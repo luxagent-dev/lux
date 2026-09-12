@@ -41,7 +41,7 @@ GET,DELETE /api/accounts/* support
 
 Paths are exact unless they end with `*`. Scope covers methods and paths, not query values. `test` allows exploration and findings. `support` allows setup and verification but cannot be the primary finding surface. `session` permits a write that only changes login/session state. Other writes require registered resource cleanup. Use that designation only for actual session operations.
 
-Same-origin scripts, styles, images, fonts, and media are permitted to render scoped pages. Document navigation and API requests still require a matching scope rule. Other origins, browser popups, downloads, service workers, and WebSockets are blocked. External assets or login providers may therefore block a journey; the run reports the missing scope rather than silently expanding it.
+Every browser request requires a matching scope rule, including scripts, styles, images, fonts, and media. Add asset directories as explicit support rules, such as `GET /assets/* support` or `GET /_next/static/* support`. Other origins, browser popups, downloads, service workers, and WebSockets are blocked. Missing asset or login-provider access can block a journey; the run reports the missing scope rather than silently expanding it.
 
 Agents with overlapping test paths or MCP tools and the same role cannot run together on the same application origin. Different roles may test the same boundary with separate browser and HTTP identities. Scope edits apply to future runs; stop unfinished work before editing an assignment.
 

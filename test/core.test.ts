@@ -394,6 +394,15 @@ test("browser login records actual responses and blocks out-of-scope navigation"
     });
     const { page } = await browser.page(s.run, "browser");
     await page.getByText("Invalid credentials (HTTP 200)").waitFor();
+    const rejectedAsset = page.waitForEvent("requestfailed", {
+      predicate: (request) => request.url().endsWith("/outside"),
+    });
+    await page.evaluate(() => {
+      const image = new Image();
+      image.src = "/outside";
+      document.body.append(image);
+    });
+    await rejectedAsset;
     const evidence = s.store.forRun("evidence", s.run.id);
     assert.ok(
       evidence.some(

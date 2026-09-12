@@ -42,13 +42,31 @@ try {
   await page
     .getByRole("heading", { name: "Login and session behavior" })
     .waitFor();
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/control") && response.status() === 200,
+    ),
+    page.getByRole("button", { name: "Pause", exact: true }).click(),
+  ]);
   const run = app.store.list("run")[0]!;
   await app.runner.step(run.id);
   await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/control") && response.status() === 200,
+    ),
+    page.getByRole("button", { name: "Resume", exact: true }).click(),
+  ]);
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Stop and clean up" }).click();
+  await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/control") && response.status() === 200,
+    ),
+    page.getByRole("button", { name: "Stop and clean up" }).click(),
+  ]);
   await app.runner.step(run.id);
   await page
     .locator(".detail-head .badge")

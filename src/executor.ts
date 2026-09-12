@@ -60,7 +60,7 @@ export class Executor {
       },
     );
   }
-  guard(run: Run, url: string, method: string, asset = false, cleanup = false) {
+  guard(run: Run, url: string, method: string, cleanup = false) {
     const current = this.store.get("run", run.id);
     ensure(
       cleanup
@@ -86,8 +86,7 @@ export class Executor {
       "The Lux control server cannot be a test target.",
     );
     ensure(
-      inScope(u.href, method, run.snapshot) ||
-        (asset && method === "GET" && u.origin === run.snapshot.project.origin),
+      inScope(u.href, method, run.snapshot),
       `Outside scope: ${method} ${u.pathname}`,
     );
     if (!cleanup && !["GET", "HEAD", "OPTIONS"].includes(method)) {
@@ -159,7 +158,7 @@ export class Executor {
     cleanup = false,
   ): Promise<Evidence> {
     const identity = this.identity(run, args.identity);
-    const url = this.guard(run, args.url, args.method, false, cleanup);
+    const url = this.guard(run, args.url, args.method, cleanup);
     const headers: Record<string, string> = {
       accept: "application/json",
       ...args.headers,
@@ -242,7 +241,7 @@ export class Executor {
             "script",
             "media",
           ].includes(request.resourceType());
-          const url = this.guard(run, request.url(), request.method(), asset);
+          const url = this.guard(run, request.url(), request.method());
           const headers = await request.allHeaders();
           for (const key of ["host", "connection", "content-length"])
             delete headers[key];
