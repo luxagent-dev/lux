@@ -11,11 +11,11 @@ export type ToolResult =
   { success: true; output: string } | { success: false; error: string };
 export class AgentsAPI {
   client: OpenAI;
-  constructor(key = process.env.OPENAI_API_KEY) {
+  constructor(key = process.env.OPENAI_API_KEY, timeout = 30000) {
     this.client = new OpenAI({
       apiKey: key || "missing",
       maxRetries: 0,
-      timeout: 30000,
+      timeout,
     });
   }
   async create(
@@ -84,12 +84,15 @@ export class AgentsAPI {
     throw new Error(`Session ${id} has not stopped; deletion is pending.`);
   }
   async findAttempt(attempt: string, since: number) {
+    const deadline = Date.now() + 10000;
     for await (const session of this.client.beta.agents.sessions.list({
       limit: 100,
       order: "desc",
     })) {
       if (session.metadata.lux_attempt === attempt) return session;
       if (session.created_at * 1000 < since - 60000) break;
+      if (Date.now() >= deadline)
+        throw new Error("Session reconciliation time limit reached.");
     }
     return undefined;
   }

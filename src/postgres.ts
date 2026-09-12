@@ -14,6 +14,8 @@ export function database() {
     connectionString: process.env.DATABASE_URL,
     max: 5,
     connectionTimeoutMillis: 10000,
+    statement_timeout: 10000,
+    query_timeout: 12000,
     idleTimeoutMillis: 10000,
   }));
 }

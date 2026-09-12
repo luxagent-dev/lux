@@ -12,6 +12,7 @@ function s3() {
   return (client ||= new S3Client({
     region: process.env.AWS_REGION,
     forcePathStyle: !!process.env.AWS_ENDPOINT_URL_S3,
+    requestHandler: { connectionTimeout: 5000, requestTimeout: 10000 },
   }));
 }
 function bucket() {
@@ -31,6 +32,7 @@ export async function putEvidence(owner: string, evidence: Evidence) {
       ServerSideEncryption: "AES256",
       IfNoneMatch: "*",
     }),
+    { abortSignal: AbortSignal.timeout(15000) },
   );
   return { key, hash };
 }
@@ -47,7 +49,9 @@ export async function readEvidence(
     500,
   );
   const response = await s3()
-    .send(new GetObjectCommand({ Bucket: bucket(), Key: key }))
+    .send(new GetObjectCommand({ Bucket: bucket(), Key: key }), {
+      abortSignal: AbortSignal.timeout(15000),
+    })
     .catch((error: unknown) => {
       if (error instanceof Error && error.name === "NoSuchKey")
         throw new UserError(

@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS lux_commands (
 CREATE TABLE IF NOT EXISTS lux_sessions (
   session_id text PRIMARY KEY, run_id uuid NOT NULL, owner text NOT NULL
 );
+ALTER TABLE lux_sessions ADD COLUMN IF NOT EXISTS closed boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS lux_session_attempts (
   run_id uuid NOT NULL, attempt_id uuid NOT NULL, PRIMARY KEY(run_id,attempt_id)
 );

@@ -6,7 +6,10 @@ import { enqueue } from "./hosted-runs.ts";
 import { ensure } from "./domain.ts";
 import { APIError } from "openai";
 
-export async function dispatch(fly = new Fly(), api = new AgentsAPI()) {
+export async function dispatch(
+  fly = new Fly(),
+  api = new AgentsAPI(undefined, 5000),
+) {
   const pool = database(),
     started = Date.now();
   const scheduled = await pool.query(
@@ -30,7 +33,7 @@ export async function dispatch(fly = new Fly(), api = new AgentsAPI()) {
   );
   let processed = 0;
   for (const job of jobs.rows) {
-    if (Date.now() - started > 40000) break;
+    if (Date.now() - started > 15000) break;
     const store = new PostgresStore(job.owner),
       run = await store.get("run", job.run_id);
     try {
@@ -114,11 +117,19 @@ export async function dispatch(fly = new Fly(), api = new AgentsAPI()) {
             "UPDATE lux_jobs SET state='retiring',token_hash='' WHERE run_id=$1",
             [run.id],
           );
+          // Remove compute before any model request can delay this invocation.
+          if (machine) await fly.destroy(machine, run.id, job.attempt_id);
           let providerStopped = true;
           const sessions = [
             run.sessionId,
             run.explorerSessionId,
             ...run.verifierSessionIds,
+            ...(
+              await store.query(
+                "SELECT session_id FROM lux_sessions WHERE run_id=$1 AND owner=$2 AND NOT closed",
+                [run.id, job.owner],
+              )
+            ).rows.map((row) => row.session_id as string),
           ];
           if (run.sessionCreating) {
             try {
@@ -139,16 +150,31 @@ export async function dispatch(fly = new Fly(), api = new AgentsAPI()) {
               providerStopped = false;
             }
           }
-          for (const id of new Set(sessions.filter((v): v is string => !!v)))
+          for (const id of new Set(sessions.filter((v): v is string => !!v))) {
+            const closed = await store.query(
+              "SELECT session_id FROM lux_sessions WHERE run_id=$1 AND session_id=$2 AND closed",
+              [run.id, id],
+            );
+            if (closed.rowCount) continue;
+            if (Date.now() - started > 40000) {
+              providerStopped = false;
+              break;
+            }
+            let stopped = false;
             try {
               await api.cancel(id);
               const session = await api.retrieve(id);
-              if (!["idle", "failed"].includes(session.status))
-                providerStopped = false;
+              stopped = ["idle", "failed"].includes(session.status);
             } catch (error) {
-              if (!(error instanceof APIError && error.status === 404))
-                providerStopped = false;
+              stopped = error instanceof APIError && error.status === 404;
             }
+            if (stopped)
+              await store.query(
+                "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES($1,$2,$3,true) ON CONFLICT(session_id) DO UPDATE SET closed=true WHERE lux_sessions.run_id=EXCLUDED.run_id AND lux_sessions.owner=EXCLUDED.owner",
+                [id, run.id, job.owner],
+              );
+            else providerStopped = false;
+          }
           if (!machine && !job.machine_id && job.started_at) {
             await store.query(
               "UPDATE lux_jobs SET error='Creation remains uncertain. Operator review is required; reconciliation will continue.' WHERE run_id=$1",
@@ -161,7 +187,6 @@ export async function dispatch(fly = new Fly(), api = new AgentsAPI()) {
             });
             continue;
           }
-          if (machine) await fly.destroy(machine, run.id, job.attempt_id);
           ensure(
             providerStopped,
             "Provider cancellation remains unconfirmed.",

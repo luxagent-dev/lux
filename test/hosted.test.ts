@@ -492,6 +492,11 @@ test(
       );
       class DownAPI extends FakeAPI {
         override async cancel(_id: string): Promise<void> {
+          assert.equal(
+            lostFly.machines.length,
+            0,
+            "Machine removal must precede model cancellation.",
+          );
           throw new Error("Provider unavailable.");
         }
       }
