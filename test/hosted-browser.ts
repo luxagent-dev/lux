@@ -82,7 +82,23 @@ try {
   const page = await context.newPage(),
     errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  let releaseSettings!: () => void, requestStarted!: () => void;
+  const settings = new Promise<void>((resolve) => {
+    releaseSettings = resolve;
+  });
+  const requested = new Promise<void>((resolve) => {
+    requestStarted = resolve;
+  });
+  await page.route("**/api/state", async (route) => {
+    requestStarted();
+    await settings;
+    await route.continue();
+  });
   await page.goto(origin);
+  await requested;
+  assert(await page.locator("#new-project").isDisabled());
+  assert(await page.locator("#new-agent").isDisabled());
+  releaseSettings();
   await page
     .getByRole("button", { name: "Add project", exact: true })
     .waitFor();

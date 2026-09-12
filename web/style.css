@@ -655,9 +655,6 @@ footer {
 [hidden] {
   display: none !important;
 }
-[hidden] {
-  display: none !important;
-}
 .account-link {
   position: fixed;
   bottom: 10px;

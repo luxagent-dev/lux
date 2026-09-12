@@ -92,6 +92,8 @@ async function refresh() {
   loading = true;
   try {
     state = await request<State>("/api/state");
+    for (const id of ["new-project", "new-agent", "credentials"])
+      $<HTMLButtonElement>(id).disabled = false;
     $("credentials").hidden = !state.hosted;
     $("connection").textContent =
       state.hosted && !state.ready
@@ -301,6 +303,10 @@ function field(
   return `<label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;
 }
 function openEditor(type: "agent" | "project" | "credential", id?: string) {
+  if (!state) {
+    notice("Wait for workspace settings to load.");
+    return;
+  }
   if (type === "credential") {
     if (!state.projects.length) {
       notice("Add a project first.");
