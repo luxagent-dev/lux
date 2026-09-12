@@ -479,6 +479,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       | "runId"
       | "state"
       | "phase"
+      | "contextId"
       | "candidateId"
     >,
   ): Resource {
@@ -495,6 +496,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     return this.store.insert("resource", {
       ...input,
       runId: run.id,
+      contextId: this.executor.identity(run, input.identity).id,
       state: "pending",
       phase: run.phase,
       ...(run.phase === "verify" ? { candidateId: run.candidateId } : {}),
@@ -788,6 +790,11 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
           candidateId: resource.candidateId,
         };
         ensure(
+          this.executor.identity(cleanupRun, resource.identity).id ===
+            resource.contextId,
+          "The original test identity was lost. Verify cleanup with the original credentials; a fresh identity cannot prove absence.",
+        );
+        ensure(
           !resource.url.includes("{{"),
           "Cleanup needs a resolved resource identifier.",
         );
@@ -847,7 +854,6 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         });
       }
     }
-    await this.executor.closeRun(run.id);
     if (failed) {
       this.store.update("run", run.id, {
         state: "blocked",
@@ -856,6 +862,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       });
       return;
     }
+    await this.executor.closeRun(run.id);
     this.store.update("run", run.id, {
       state: run.completionRequested ? "completed" : "stopped",
       error: run.uncertainWrite

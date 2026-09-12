@@ -205,6 +205,7 @@ export interface Resource extends RecordBase {
   verifyUrl: string;
   absentStatus: number;
   identity: string;
+  contextId: string;
   phase: "explore" | "verify";
   candidateId?: string;
   state: "pending" | "complete" | "failed";

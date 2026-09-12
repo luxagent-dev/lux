@@ -692,3 +692,33 @@ test("rejected session creation does not leave an unrecoverable unknown session"
     await s.close();
   }
 });
+
+test("lost identity cannot turn an unauthenticated absence response into cleanup proof", async () => {
+  const s = await setup();
+  try {
+    await s.runner.tool(s.run, "http_request", {
+      url: "/api/accounts",
+      method: "POST",
+      body: '{"id":"retained"}',
+      identity: "a",
+      cleanup: {
+        label: "Retained account",
+        method: "DELETE",
+        url: "/api/accounts/retained",
+        verifyUrl: "/api/accounts/retained",
+        absentStatus: 404,
+        identity: "a",
+      },
+    });
+    await s.runner.executor.closeRun(s.run.id);
+    await s.runner.control(s.run.id, "stop");
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "blocked");
+    assert.equal(s.target.accounts.size, 1);
+    const resource = s.store.forRun("resource", s.run.id)[0]!;
+    assert.equal(resource.state, "failed");
+    assert.match(resource.error!, /identity was lost/);
+  } finally {
+    await s.close();
+  }
+});
