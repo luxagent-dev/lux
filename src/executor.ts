@@ -1,4 +1,3 @@
-import { chromium } from "playwright";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -222,10 +221,13 @@ export class Executor {
   ): Promise<{ page: Page; identity: Identity }> {
     const identity = this.identity(run, name);
     if (!identity.page) {
-      this.browser ||= await chromium.launch({
-        headless: true,
-        chromiumSandbox: process.platform === "linux",
-      });
+      if (!this.browser) {
+        const { chromium } = await import("playwright");
+        this.browser = await chromium.launch({
+          headless: true,
+          chromiumSandbox: process.platform === "linux",
+        });
+      }
       const context = await this.browser.newContext({
         serviceWorkers: "block",
         acceptDownloads: false,
