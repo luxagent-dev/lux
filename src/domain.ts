@@ -1,0 +1,347 @@
+import { z } from "zod";
+import { createHash } from "node:crypto";
+
+export const MODEL = "gpt-5.6-luna" as const;
+export class UserError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+export function ensure(
+  condition: unknown,
+  message: string,
+  status = 400,
+): asserts condition {
+  if (!condition) throw new UserError(message, status);
+}
+const short = z.string().trim().min(1).max(200);
+const envName = z
+  .string()
+  .regex(/^LUX_TARGET_[A-Z0-9_]+$/)
+  .or(z.literal(""))
+  .default("");
+const httpUrl = z
+  .string()
+  .url()
+  .refine((v) => {
+    const u = new URL(v);
+    return (
+      ["http:", "https:"].includes(u.protocol) && !u.username && !u.password
+    );
+  }, "Use HTTP or HTTPS without credentials.");
+export const ruleSchema = z.object({
+  path: z
+    .string()
+    .min(1)
+    .max(1000)
+    .refine(
+      (p) =>
+        p.startsWith("/") &&
+        !/[?#\\%]/.test(p) &&
+        !p.includes("..") &&
+        !p.slice(0, -1).includes("*"),
+      "Use /path or /path/* without a query string.",
+    ),
+  methods: z
+    .array(z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]))
+    .min(1)
+    .max(7),
+  purpose: z.enum(["test", "support"]).default("test"),
+  effect: z.enum(["session", "resource"]).default("resource"),
+});
+export const projectSchema = z.object({
+  name: short,
+  origin: httpUrl.transform((u) => new URL(u).origin),
+  notes: z.string().max(20000).default(""),
+  allowLocal: z.boolean().default(false),
+  credentialEnv: envName,
+  mcps: z
+    .array(
+      z.object({
+        name: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
+        url: httpUrl,
+        credentialEnv: envName,
+        tools: z.array(short).max(50),
+        readOnlyTools: z.array(short).max(50).default([]),
+      }),
+    )
+    .max(10)
+    .default([]),
+});
+export const agentSchema = z
+  .object({
+    projectId: short,
+    name: short,
+    task: z.string().trim().min(1).max(12000),
+    role: short.default("Customer"),
+    rules: z.array(ruleSchema).max(100).default([]),
+    mcpTools: z
+      .array(z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/))
+      .max(50)
+      .default([]),
+    mode: z.enum(["first", "coverage"]).default("first"),
+    maxFindings: z.number().int().min(1).max(50).default(5),
+    maxActions: z.number().int().min(5).max(1000).default(100),
+    maxMinutes: z.number().int().min(1).max(240).default(20),
+    intervalMinutes: z.number().int().min(0).max(10080).default(0),
+  })
+  .refine(
+    (a) => a.rules.some((r) => r.purpose === "test") || a.mcpTools.length > 0,
+    "Add a test path or MCP tool.",
+  );
+export type ProjectInput = z.infer<typeof projectSchema>;
+export type AgentInput = z.infer<typeof agentSchema>;
+export interface RecordBase {
+  id: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+export type Project = ProjectInput & RecordBase;
+export type Agent = AgentInput & RecordBase & { nextRunAt?: number };
+export interface Snapshot {
+  agent: Agent;
+  project: Project;
+}
+export type RunState =
+  | "queued"
+  | "running"
+  | "verifying"
+  | "pausing"
+  | "paused"
+  | "stopping"
+  | "cleaning"
+  | "completed"
+  | "stopped"
+  | "blocked"
+  | "failed";
+export const ACTIVE: RunState[] = [
+  "queued",
+  "running",
+  "verifying",
+  "pausing",
+  "paused",
+  "stopping",
+  "cleaning",
+  "blocked",
+];
+export interface Run extends RecordBase {
+  agentId: string;
+  snapshot: Snapshot;
+  state: RunState;
+  phase: "explore" | "verify";
+  sessionId?: string;
+  explorerSessionId?: string;
+  verifierSessionIds: string[];
+  candidateId?: string;
+  actions: number;
+  deadline: number;
+  remainingMs?: number;
+  stopReason?: string;
+  error?: string;
+  cleanPasses: number;
+  discoveryVersion: number;
+  completionRequested?: boolean;
+  sessionCreating?: boolean;
+  remoteClosed?: boolean;
+  toolCalls?: number;
+  passEvidenceAt?: string;
+  sessionAttempt?: string;
+  uncertainWrite?: boolean;
+}
+export interface Observation {
+  status?: number;
+  body?: string;
+  url?: string;
+  blocked?: string[];
+  [key: string]: unknown;
+}
+export interface Evidence extends RecordBase {
+  runId: string;
+  phase: "explore" | "verify" | "cleanup";
+  kind: string;
+  action: Record<string, unknown>;
+  observation: Observation;
+  contextId: string;
+}
+export const assertionSchema = z.object({
+  field: z.enum(["status", "body", "url"]),
+  operator: z.enum(["equals", "contains", "not_contains"]),
+  value: z.union([z.string().min(1).max(2000), z.number()]),
+});
+export type Assertion = z.infer<typeof assertionSchema>;
+export interface Finding extends RecordBase {
+  runId: string;
+  projectId: string;
+  title: string;
+  severity: "low" | "medium" | "high" | "critical";
+  surface: string;
+  expected: string;
+  basis: string;
+  actual: string;
+  steps: string;
+  evidenceIds: string[];
+  assertion: Assertion;
+  status: "candidate" | "confirmed" | "rejected" | "unresolved" | "duplicate";
+  fingerprint: string;
+  method?: string;
+  verification?: string;
+  duplicateOf?: string;
+}
+export interface Coverage extends RecordBase {
+  runId: string;
+  key: string;
+  description: string;
+  status: "planned" | "passed" | "bug" | "blocked";
+  evidenceIds: string[];
+}
+export interface Resource extends RecordBase {
+  runId: string;
+  label: string;
+  method: "DELETE" | "POST";
+  url: string;
+  body?: string;
+  verifyUrl: string;
+  absentStatus: number;
+  identity: string;
+  phase: "explore" | "verify";
+  candidateId?: string;
+  state: "pending" | "complete" | "failed";
+  error?: string;
+}
+export interface Activity extends RecordBase {
+  runId: string;
+  message: string;
+}
+export interface Records {
+  project: Project;
+  agent: Agent;
+  run: Run;
+  evidence: Evidence;
+  finding: Finding;
+  coverage: Coverage;
+  resource: Resource;
+  event: Activity;
+}
+
+export function matches(path: string, rule: string): boolean {
+  return rule.endsWith("*")
+    ? path.startsWith(rule.slice(0, -1))
+    : path === rule;
+}
+export function inScope(
+  url: string,
+  method: string,
+  snapshot: Snapshot,
+  testOnly = false,
+): boolean {
+  const u = new URL(url, snapshot.project.origin);
+  return (
+    u.origin === snapshot.project.origin &&
+    !u.username &&
+    !u.password &&
+    !/%2f|%5c|%2e/i.test(u.pathname) &&
+    snapshot.agent.rules.some(
+      (r) =>
+        (!testOnly || r.purpose === "test") &&
+        r.methods.includes(method as (typeof r.methods)[number]) &&
+        matches(u.pathname, r.path),
+    )
+  );
+}
+export function overlap(a: AgentInput, b: AgentInput): boolean {
+  return (
+    a.projectId === b.projectId &&
+    a.role.toLowerCase() === b.role.toLowerCase() &&
+    (a.mcpTools.some((t) => b.mcpTools.includes(t)) ||
+      a.rules.some((x) =>
+        b.rules.some(
+          (y) =>
+            x.purpose === "test" &&
+            y.purpose === "test" &&
+            x.methods.some((m) => y.methods.includes(m)) &&
+            (matches(x.path.replace(/\*$/, ""), y.path) ||
+              matches(y.path.replace(/\*$/, ""), x.path)),
+        ),
+      ))
+  );
+}
+export function fingerprint(
+  finding: Pick<Finding, "surface" | "assertion" | "expected" | "method">,
+  projectId: string,
+  role: string,
+): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        projectId,
+        role.toLowerCase(),
+        finding.surface,
+        finding.method,
+        finding.assertion.field,
+        finding.assertion.operator,
+        finding.assertion.value,
+      ]),
+    )
+    .digest("hex");
+}
+export function canAssert(evidence: Evidence, assertion: Assertion): boolean {
+  return (
+    evidence.observation[assertion.field] !== undefined &&
+    !evidence.observation.blocked?.length &&
+    (assertion.field !== "body" ||
+      (!evidence.observation.bodyTruncated &&
+        !evidence.observation.body?.includes("[redacted]")))
+  );
+}
+export function redact<T>(value: T, extraSecrets: string[] = []): T {
+  const secrets = [
+    ...Object.entries(process.env)
+      .filter(
+        ([k, v]) => /KEY|TOKEN|SECRET|PASSWORD/i.test(k) && v && v.length >= 6,
+      )
+      .map(([, v]) => v!),
+    ...extraSecrets,
+  ].filter((s) => s.length >= 3);
+  const walk = (v: unknown, key = ""): unknown => {
+    if (/password|passwd|secret|token|authorization|cookie|api.?key/i.test(key))
+      return "[redacted]";
+    if (typeof v === "string") {
+      let s = v;
+      for (const secret of secrets) s = s.split(secret).join("[redacted]");
+      return s
+        .replace(/Bearer\s+[^\s"<>]+/gi, "Bearer [redacted]")
+        .replace(
+          /((?:token|password|secret|api_key|code)=)[^&\s"<>]*/gi,
+          "$1[redacted]",
+        )
+        .replace(
+          /("(?:password|secret|token|access_token|refresh_token|api_key)"\s*:\s*")[^"]*/gi,
+          "$1[redacted]",
+        );
+    }
+    if (Array.isArray(v)) return v.map((x) => walk(x));
+    if (v && typeof v === "object")
+      return Object.fromEntries(
+        Object.entries(v).map(([k, x]) => [k, walk(x, k)]),
+      );
+    return v;
+  };
+  return walk(value) as T;
+}
+export function checkAssertion(
+  evidence: Evidence,
+  assertion: Assertion,
+): boolean {
+  const actual = evidence.observation[assertion.field];
+  ensure(
+    actual !== undefined,
+    "Evidence does not contain the assertion field.",
+  );
+  if (assertion.operator === "equals")
+    return String(actual) === String(assertion.value);
+  if (assertion.operator === "contains")
+    return String(actual).includes(String(assertion.value));
+  return !String(actual).includes(String(assertion.value));
+}

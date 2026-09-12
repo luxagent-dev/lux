@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Lux · Agents</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <a class="brand" href="#agents">Lux<span>Software testing</span></a>
+      <nav>
+        <a href="#agents" id="agents-nav">Agents</a
+        ><a href="#findings" id="findings-nav">Findings</a>
+      </nav>
+      <div class="aside-bottom">
+        <span class="dot"></span> Local workspace
+        <p id="connection">Connecting…</p>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <div>
+          <span id="workspace">Workspace</span><span class="separator">/</span
+          ><span id="breadcrumb">Agents</span>
+        </div>
+        <button id="new-project" class="quiet">Add project</button>
+      </header>
+      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <section class="page-top">
+        <div>
+          <h1 id="page-title">Agents</h1>
+          <p id="page-description">Give each agent a focused assignment.</p>
+        </div>
+        <button id="new-agent" class="primary">Create agent</button>
+      </section>
+      <div class="toolbar">
+        <input
+          id="search"
+          type="search"
+          placeholder="Search agents"
+          aria-label="Search"
+        /><select id="project-filter" aria-label="Filter by project">
+          <option value="">All projects</option></select
+        ><span id="count"></span>
+      </div>
+      <div id="content"></div>
+    </main>
+    <dialog id="editor">
+      <form id="editor-form">
+        <div class="dialog-heading">
+          <h2 id="editor-title">Create agent</h2>
+          <button type="button" id="close-editor" aria-label="Close">×</button>
+        </div>
+        <div id="editor-fields"></div>
+        <p id="form-error" role="alert"></p>
+        <footer>
+          <button type="button" id="cancel-editor">Cancel</button
+          ><button class="primary" id="save-editor" type="submit">
+            Create agent
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  </body>
+</html>

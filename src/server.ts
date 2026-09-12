@@ -1,0 +1,297 @@
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { Store } from "./store.ts";
+import { Runner } from "./runner.ts";
+import {
+  agentSchema,
+  projectSchema,
+  ensure,
+  UserError,
+  redact,
+  MODEL,
+} from "./domain.ts";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export async function createLux(
+  options: { directory?: string; worker?: boolean; port?: number } = {},
+) {
+  const store = new Store(
+    options.directory || process.env.LUX_DATA_DIR || resolve(root, "data"),
+  );
+  const runner = new Runner(store);
+  const csrf = randomBytes(32).toString("base64url");
+  let origin = "";
+  function send(response: ServerResponse, status: number, data: unknown) {
+    response.writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    response.end(JSON.stringify(data));
+  }
+  async function body(request: IncomingMessage): Promise<unknown> {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) {
+      size += chunk.length;
+      ensure(size <= 128000, "Request body too large.", 413);
+      chunks.push(chunk);
+    }
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString());
+    } catch {
+      throw new UserError("Invalid JSON.");
+    }
+  }
+  const server = createServer(async (request, response) => {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    );
+    try {
+      ensure(
+        request.headers.host === new URL(origin).host,
+        "Invalid host.",
+        403,
+      );
+      const url = new URL(request.url || "/", origin),
+        path = url.pathname;
+      if (path.startsWith("/api/")) {
+        ensure(
+          !request.headers.origin || request.headers.origin === origin,
+          "Cross-origin access is not permitted.",
+          403,
+        );
+        ensure(
+          !request.headers["sec-fetch-site"] ||
+            ["same-origin", "none"].includes(
+              String(request.headers["sec-fetch-site"]),
+            ),
+          "Cross-site access is not permitted.",
+          403,
+        );
+        if (request.method !== "GET") {
+          const token = Buffer.from(
+            String(request.headers["x-lux-csrf"] || ""),
+          );
+          ensure(
+            token.length === csrf.length &&
+              timingSafeEqual(token, Buffer.from(csrf)),
+            "Reload the dashboard before making changes.",
+            403,
+          );
+          ensure(
+            request.headers["content-type"]?.startsWith("application/json"),
+            "Use JSON requests.",
+            415,
+          );
+        }
+        if (path === "/api/state" && request.method === "GET")
+          return send(response, 200, {
+            csrf,
+            model: MODEL,
+            keyPresent: Boolean(process.env.OPENAI_API_KEY),
+            projects: store.list("project"),
+            agents: store.list("agent"),
+            runs: store.list("run").map(({ snapshot, ...run }) => ({
+              ...run,
+              projectId: snapshot.project.id,
+              agentName: snapshot.agent.name,
+            })),
+            findings: store.list("finding"),
+          });
+        if (path === "/api/projects" && request.method === "POST")
+          return send(
+            response,
+            201,
+            store.insert("project", projectSchema.parse(await body(request))),
+          );
+        if (path === "/api/agents" && request.method === "POST") {
+          const input = agentSchema.parse(await body(request));
+          const project = store.get("project", input.projectId);
+          ensure(
+            input.mcpTools.every((t) =>
+              project.mcps.some((c) =>
+                c.tools.some((tool) => `${c.name}/${tool}` === t),
+              ),
+            ),
+            "Select MCP tools configured for this project.",
+          );
+          return send(
+            response,
+            201,
+            store.insert("agent", {
+              ...input,
+              ...(input.intervalMinutes
+                ? { nextRunAt: Date.now() + input.intervalMinutes * 60000 }
+                : {}),
+            }),
+          );
+        }
+        const agentMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)(\/runs)?$/);
+        if (agentMatch) {
+          const id = agentMatch[1]!;
+          if (request.method === "POST" && agentMatch[2])
+            return send(response, 201, runner.startRun(id));
+          if (request.method === "PUT" && !agentMatch[2]) {
+            ensure(
+              !store.active().some((r) => r.agentId === id),
+              "Stop the current run before changing its assignment.",
+              409,
+            );
+            const input = agentSchema.parse(await body(request));
+            const project = store.get("project", input.projectId);
+            ensure(
+              input.mcpTools.every((t) =>
+                project.mcps.some((c) =>
+                  c.tools.some((tool) => `${c.name}/${tool}` === t),
+                ),
+              ),
+              "Select MCP tools configured for this project.",
+            );
+            return send(
+              response,
+              200,
+              store.update("agent", id, {
+                ...input,
+                nextRunAt: input.intervalMinutes
+                  ? Date.now() + input.intervalMinutes * 60000
+                  : undefined,
+              }),
+            );
+          }
+        }
+        const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
+        if (evidenceMatch && request.method === "GET")
+          return send(response, 200, store.get("evidence", evidenceMatch[1]!));
+        const runMatch = path.match(
+          /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export))?$/,
+        );
+        if (runMatch) {
+          const id = runMatch[1]!,
+            run = store.get("run", id);
+          if (request.method === "POST" && runMatch[2] === "control") {
+            const data = z
+              .object({
+                command: z.enum(["pause", "resume", "stop", "message"]),
+                message: z.string().max(10000).optional(),
+              })
+              .parse(await body(request));
+            return send(
+              response,
+              200,
+              await runner.control(id, data.command, data.message),
+            );
+          }
+          if (request.method === "GET") {
+            if (runMatch[2] === "export")
+              response.setHeader(
+                "Content-Disposition",
+                `attachment; filename="lux-${id}.json"`,
+              );
+            const evidence = store.forRun("evidence", id);
+            return send(response, 200, {
+              run,
+              events: store.forRun("event", id),
+              evidence:
+                runMatch[2] === "export"
+                  ? evidence
+                  : evidence.map((e) => ({
+                      ...e,
+                      action: {},
+                      observation: {
+                        url: e.observation.url,
+                        status: e.observation.status,
+                      },
+                    })),
+              findings: store.forRun("finding", id),
+              coverage: store.forRun("coverage", id),
+              resources: store.forRun("resource", id),
+            });
+          }
+        }
+        throw new UserError("Route not found.", 404);
+      }
+      ensure(request.method === "GET", "Method not allowed.", 405);
+      const files: Record<string, [string, string]> = {
+        "/": ["web/index.html", "text/html"],
+        "/style.css": ["web/style.css", "text/css"],
+        "/app.js": ["dist/web/app.js", "text/javascript"],
+      };
+      const file = files[path];
+      ensure(file, "Not found.", 404);
+      const contents = await readFile(resolve(root, file[0]));
+      response.writeHead(200, {
+        "Content-Type": file[1],
+        "Cache-Control": "no-cache",
+      });
+      response.end(contents);
+    } catch (error) {
+      const status =
+        error instanceof UserError
+          ? error.status
+          : error instanceof z.ZodError
+            ? 400
+            : 500;
+      const message =
+        error instanceof z.ZodError
+          ? error.issues
+              .map((i) => `${i.path.join(".")}: ${i.message}`)
+              .join("; ")
+          : error instanceof UserError
+            ? error.message
+            : "Request failed. Check the server or API connection.";
+      send(response, status, { error: redact(message) });
+      if (status === 500)
+        console.error(
+          redact(error instanceof Error ? error.message : "Server error"),
+        );
+    }
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(
+      options.port ?? Number(process.env.PORT || 3100),
+      "127.0.0.1",
+      resolve,
+    ),
+  );
+  const address = server.address();
+  ensure(address && typeof address !== "string", "Server address unavailable.");
+  origin = `http://127.0.0.1:${address.port}`;
+  if (options.worker !== false) await runner.begin();
+  return {
+    server,
+    store,
+    runner,
+    origin,
+    close: async () => {
+      await runner.close();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+      store.close();
+    },
+  };
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const app = await createLux();
+  console.log(`Lux is ready at ${app.origin}`);
+  let closing = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => {
+      if (!closing) {
+        closing = true;
+        void app.close().then(() => process.exit(0));
+      }
+    });
+}

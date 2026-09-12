@@ -1,0 +1,460 @@
+import type {
+  Agent,
+  Project,
+  Run,
+  Finding,
+  Evidence,
+  Activity,
+  Coverage,
+  Resource,
+  AgentInput,
+  ProjectInput,
+} from "../src/domain.ts";
+
+type RunSummary = Omit<Run, "snapshot"> & {
+  projectId: string;
+  agentName: string;
+};
+interface State {
+  csrf: string;
+  model: string;
+  keyPresent: boolean;
+  projects: Project[];
+  agents: Agent[];
+  runs: RunSummary[];
+  findings: Finding[];
+}
+interface Detail {
+  run: Run;
+  events: Activity[];
+  evidence: Evidence[];
+  findings: Finding[];
+  coverage: Coverage[];
+  resources: Resource[];
+}
+const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
+  document.getElementById(id) as T;
+const esc = (value: unknown) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ]!,
+  );
+const badge = (state: string) =>
+  `<span class="badge ${esc(state)}">${esc(state.charAt(0).toUpperCase() + state.slice(1))}</span>`;
+const date = (value: string) =>
+  new Date(value).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+let state: State;
+let tab = "activity";
+let editing: { type: "agent" | "project"; id?: string } | undefined;
+let detail: Detail | undefined;
+let loading = false;
+function notice(message: string) {
+  $("notice").textContent = message;
+  $("notice").hidden = !message;
+}
+async function request<T>(
+  path: string,
+  method = "GET",
+  data?: unknown,
+): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(state ? { "X-Lux-Csrf": state.csrf } : {}),
+    },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  const result = (await response.json()) as T & { error?: string };
+  if (!response.ok) throw new Error(result.error || "Request failed.");
+  return result;
+}
+const currentRoute = () => location.hash.slice(1).split("/");
+async function refresh() {
+  if (loading) return;
+  loading = true;
+  try {
+    state = await request<State>("/api/state");
+    $("connection").textContent = state.keyPresent
+      ? "API key configured"
+      : "API key missing";
+    const filter = $<HTMLSelectElement>("project-filter"),
+      selected = filter.value;
+    filter.innerHTML =
+      '<option value="">All projects</option>' +
+      state.projects
+        .map((p) => `<option value="${p.id}">${esc(p.name)}</option>`)
+        .join("");
+    filter.value = selected;
+    const [route, id] = currentRoute();
+    if (route === "run" && id)
+      detail = await request<Detail>(`/api/runs/${id}`);
+    // Preserve focus, open evidence, and selection while the operator inspects a run.
+    if (
+      !$<HTMLDialogElement>("editor").open &&
+      !document.querySelector("#content input:focus") &&
+      !document.querySelector("#content details[open]")
+    )
+      render();
+  } catch (error) {
+    notice(error instanceof Error ? error.message : "Cannot reach Lux.");
+  } finally {
+    loading = false;
+  }
+}
+function render() {
+  if (!state) return;
+  const [route = "agents", id] = currentRoute();
+  const isFindings = route === "findings";
+  $("agents-nav").classList.toggle("selected", !isFindings);
+  $("findings-nav").classList.toggle("selected", isFindings);
+  $("breadcrumb").textContent = isFindings
+    ? "Findings"
+    : route === "run"
+      ? "Run"
+      : "Agents";
+  $("page-title").textContent = isFindings
+    ? "Findings"
+    : route === "run"
+      ? detail?.run.snapshot.agent.name || "Run"
+      : route === "agent"
+        ? state.agents.find((a) => a.id === id)?.name || "Agent"
+        : "Agents";
+  $("page-description").textContent = isFindings
+    ? "Confirmed failures and the evidence behind them."
+    : route === "run"
+      ? "Review progress, evidence, and cleanup."
+      : "Give each agent a focused assignment.";
+  $("new-agent").hidden = route === "run" || route === "agent";
+  document.querySelector<HTMLElement>(".toolbar")!.hidden = [
+    "run",
+    "agent",
+  ].includes(route);
+  $<HTMLInputElement>("search").placeholder = isFindings
+    ? "Search findings"
+    : "Search agents";
+  if (route === "run" && detail) return renderRun(detail);
+  if (route === "agent" && id) return renderAgent(id);
+  const query = $<HTMLInputElement>("search").value.toLowerCase(),
+    projectId = $<HTMLSelectElement>("project-filter").value;
+  if (isFindings) {
+    const findings = state.findings.filter(
+      (f) =>
+        f.status === "confirmed" &&
+        (!projectId || f.projectId === projectId) &&
+        `${f.title} ${f.surface}`.toLowerCase().includes(query),
+    );
+    $("count").textContent = `${findings.length} findings`;
+    $("content").innerHTML = findings.length
+      ? findings
+          .map(
+            (f) =>
+              `<a class="run-row" href="#run/${f.runId}"><div class="name">${esc(f.title)}<div class="sub">${esc(f.surface)}</div></div><div>${badge(f.severity)}</div></a>`,
+          )
+          .join("")
+      : '<div class="empty"><h2>No confirmed findings</h2><p>Findings appear after the recorded evidence passes verification.</p></div>';
+    return;
+  }
+  const agents = state.agents.filter(
+    (a) =>
+      (!projectId || a.projectId === projectId) &&
+      `${a.name} ${a.task}`.toLowerCase().includes(query),
+  );
+  $("count").textContent =
+    `${agents.length} ${agents.length === 1 ? "agent" : "agents"}`;
+  $("content").innerHTML = agents.length
+    ? `<table class="table"><thead><tr><th>Agent</th><th>Scope</th><th>Latest run</th><th>Controls</th></tr></thead><tbody>${agents
+        .map((agent) => {
+          const run = state.runs.find((r) => r.agentId === agent.id),
+            active =
+              run && !["completed", "stopped", "failed"].includes(run.state);
+          return `<tr><td><a class="row-link" href="#agent/${agent.id}"><div class="name">${esc(agent.name)}</div><div class="sub">${esc(state.projects.find((p) => p.id === agent.projectId)?.name)} · ${esc(agent.role)}</div></a></td><td><div class="scope">${agent.rules
+            .filter((r) => r.purpose === "test")
+            .map((r) => esc(`${r.methods.join(", ")} ${r.path}`))
+            .join(
+              "<br>",
+            )}</div></td><td>${run ? badge(run.state) : '<span class="muted">Not started</span>'}${run ? `<div class="sub">${date(run.createdAt)}</div>` : ""}</td><td><div class="actions">${active ? `<button data-view="${run.id}">Open run</button>` : `<button data-start="${agent.id}">Start agent</button>`}<button data-edit="${agent.id}" class="quiet" aria-label="Edit ${esc(agent.name)}">Edit</button></div></td></tr>`;
+        })
+        .join("")}</tbody></table>`
+    : `<div class="empty"><h2>${state.agents.length ? "No matching agents" : "Create your first test agent"}</h2><p>Choose one screen, endpoint, or workflow. Set its scope and decide when it should stop.</p><button class="primary" data-create="agent">Create agent</button></div>`;
+}
+function renderAgent(id: string) {
+  const agent = state.agents.find((a) => a.id === id);
+  if (!agent) return;
+  const runs = state.runs.filter((r) => r.agentId === id);
+  $("content").innerHTML =
+    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runs.map((r) => `<a class="run-row" href="#run/${r.id}"><span>${date(r.createdAt)}</span>${badge(r.state)}</a>`).join("") : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `Every ${agent.intervalMinutes} minutes` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
+}
+function findingHtml(f: Finding, evidence: Evidence[]): string {
+  return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${evidence
+    .filter((e) => f.evidenceIds.includes(e.id))
+    .map(evidenceHtml)
+    .join("")}</details>`;
+}
+function evidenceHtml(e: Evidence) {
+  return `<details class="evidence" data-evidence="${e.id}"><summary>${esc(e.kind)} · ${esc(e.phase)} · ${date(e.createdAt)}</summary><pre>Loading evidence…</pre></details>`;
+}
+function renderRun(data: Detail) {
+  const { run, events, findings, coverage, resources, evidence } = data;
+  const terminal = ["completed", "stopped", "failed"].includes(run.state),
+    canPause = ["queued", "running", "verifying"].includes(run.state),
+    canResume = ["paused", "blocked"].includes(run.state);
+  let pane = "";
+  if (tab === "activity")
+    pane = `<div class="feed">${
+      events.length
+        ? [...events]
+            .reverse()
+            .map(
+              (e) =>
+                `<div class="event"><time>${new Date(e.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time><span>${esc(e.message)}</span></div>`,
+            )
+            .join("")
+        : "<p>No activity yet.</p>"
+    }</div>`;
+  if (tab === "findings")
+    pane = findings.length
+      ? findings.map((f) => findingHtml(f, evidence)).join("")
+      : "<p>No findings in this run.</p>";
+  if (tab === "coverage")
+    pane = coverage.length
+      ? coverage
+          .map(
+            (c) =>
+              `<div class="run-row"><div>${esc(c.description)}<div class="sub">${esc(c.key)} · ${c.evidenceIds.length} evidence records</div></div>${badge(c.status)}</div>`,
+          )
+          .join("")
+      : "<p>The agent has not recorded its test queue yet.</p>";
+  if (tab === "evidence")
+    pane = evidence.length
+      ? evidence.map(evidenceHtml).join("")
+      : "<p>No evidence yet.</p>";
+  if (tab === "cleanup")
+    pane = resources.length
+      ? resources
+          .map(
+            (r) =>
+              `<div class="finding"><h3>${esc(r.label)} ${badge(r.state)}</h3><p class="scope">${esc(r.method)} ${esc(r.url)}</p><p>${esc(r.error || "Absence will be checked after deletion.")}</p></div>`,
+          )
+          .join("")
+      : "<p>No disposable resources registered.</p>";
+  $("content").innerHTML =
+    `<a class="back" href="#agent/${run.agentId}">← Agent history</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["activity", "findings", "coverage", "evidence", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+  $("message-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void act(async () => {
+      await request(`/api/runs/${run.id}/control`, "POST", {
+        command: "message",
+        message: $<HTMLInputElement>("message").value,
+      });
+      $<HTMLInputElement>("message").value = "";
+      notice("Instruction sent.");
+    });
+  });
+}
+function field(
+  name: string,
+  label: string,
+  value = "",
+  type = "text",
+  extra = "",
+) {
+  return `<label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;
+}
+function openEditor(type: "agent" | "project", id?: string) {
+  if (type === "agent" && !state.projects.length) {
+    notice("Add the application as a project first.");
+    return openEditor("project");
+  }
+  editing = { type, id };
+  $("form-error").textContent = "";
+  $("editor-title").textContent =
+    type === "project" ? "Add project" : id ? "Edit agent" : "Create agent";
+  $("save-editor").textContent =
+    type === "project"
+      ? "Add project"
+      : id
+        ? "Save assignment"
+        : "Create agent";
+  if (type === "project")
+    $("editor-fields").innerHTML =
+      `${field("name", "Project name", "", "text", 'required maxlength="200"')}${field("origin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<label for="f-notes">Expected behavior</label><textarea id="f-notes" name="notes" rows="3" placeholder="Example: Invalid login credentials must return 401. A customer can only read their own records."></textarea><p class="hint">Agents use these rules to establish whether an observed result is a bug.</p>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network</label><details class="section-label"><summary>MCP connections</summary><p class="hint">JSON array. Set name, url, tools, and readOnlyTools. Only explicitly permitted read tools can run.</p><textarea name="mcps" aria-label="MCP connections" rows="4" placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"]}]'></textarea></details>`;
+  else {
+    const a = state.agents.find((a) => a.id === id);
+    $("editor-fields").innerHTML =
+      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId">${state.projects.map((p) => `<option value="${p.id}" ${a?.projectId === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>${field("name", "Agent name", a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}<label for="f-rules">Scope</label><textarea id="f-rules" name="rules" rows="4" required placeholder="GET /login test\nPOST /api/login test session\nGET /api/session support">${esc(a?.rules.map((r) => `${r.methods.join(",")} ${r.path} ${r.purpose} ${r.effect}`).join("\n") || "")}</textarea><p class="hint">One rule per line: methods, path, test or support, and optional session. A final * permits a path prefix. Mark login/logout writes as session. Other writes require registered cleanup.</p><div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div>${field("intervalMinutes", "Repeat every (minutes)", String(a?.intervalMinutes || 0), "number", 'min="0" max="10080" required')}<p class="hint">Use 0 for manual runs. A scheduled run waits if this agent already has unfinished work.</p>`;
+  }
+  if (type === "agent") {
+    const agent = state.agents.find((a) => a.id === id);
+    $("editor-fields").insertAdjacentHTML(
+      "beforeend",
+      `<label for="f-mcpTools">MCP tool scope <small>Optional</small></label><textarea id="f-mcpTools" name="mcpTools" rows="2" placeholder="logs/search">${esc(agent?.mcpTools.join("\n") || "")}</textarea><p class="hint">One connection/tool per line. Select only tools configured for the project. An agent can use MCP tools without HTTP test paths.</p>`,
+    );
+    $<HTMLTextAreaElement>("f-rules").required = false;
+  } else {
+    const hint = document.querySelector("#editor-fields details .hint");
+    if (hint)
+      hint.textContent =
+        "JSON array. Set name, url, tools, and readOnlyTools. Each agent selects its own tool scope. Writes require a registered HTTP cleanup operation.";
+  }
+  $<HTMLDialogElement>("editor").showModal();
+}
+async function act(fn: () => Promise<void>) {
+  try {
+    notice("");
+    await fn();
+    await refresh();
+  } catch (error) {
+    notice(error instanceof Error ? error.message : "Action failed.");
+  }
+}
+$("new-project").addEventListener("click", () => openEditor("project"));
+$("new-agent").addEventListener("click", () => openEditor("agent"));
+for (const id of ["close-editor", "cancel-editor"])
+  $(id).addEventListener("click", () => $<HTMLDialogElement>("editor").close());
+$("search").addEventListener("input", render);
+$("project-filter").addEventListener("change", render);
+window.addEventListener("hashchange", () => {
+  detail = undefined;
+  tab = "activity";
+  void refresh();
+});
+$("content").addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+    "button",
+  );
+  if (!button) return;
+  if (button.dataset.create) return openEditor("agent");
+  if (button.dataset.edit) return openEditor("agent", button.dataset.edit);
+  if (button.dataset.view) {
+    location.hash = `run/${button.dataset.view}`;
+    return;
+  }
+  if (button.dataset.tab) {
+    tab = button.dataset.tab;
+    render();
+    return;
+  }
+  if (button.dataset.start)
+    void act(async () => {
+      button.disabled = true;
+      try {
+        const run = await request<Run>(
+          `/api/agents/${button.dataset.start}/runs`,
+          "POST",
+          {},
+        );
+        location.hash = `run/${run.id}`;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  if (button.dataset.control)
+    void act(async () => {
+      button.disabled = true;
+      try {
+        await request(`/api/runs/${button.dataset.run}/control`, "POST", {
+          command: button.dataset.control,
+        });
+      } finally {
+        button.disabled = false;
+      }
+    });
+});
+$("content").addEventListener(
+  "toggle",
+  (event) => {
+    const element = event.target as HTMLDetailsElement;
+    if (!element.open || !element.dataset.evidence || element.dataset.loaded)
+      return;
+    void request<Evidence>(`/api/evidence/${element.dataset.evidence}`)
+      .then((e) => {
+        element.querySelector("pre")!.textContent = JSON.stringify(
+          { id: e.id, action: e.action, observation: e.observation },
+          null,
+          2,
+        );
+        element.dataset.loaded = "true";
+      })
+      .catch((error) => {
+        element.querySelector("pre")!.textContent =
+          error instanceof Error
+            ? error.message
+            : "Evidence could not be loaded.";
+      });
+  },
+  true,
+);
+$("editor-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!editing) return;
+  const data = new FormData($<HTMLFormElement>("editor-form"));
+  const get = (key: string) => String(data.get(key) || "");
+  $<HTMLButtonElement>("save-editor").disabled = true;
+  try {
+    if (editing.type === "project") {
+      const project: ProjectInput = {
+        name: get("name"),
+        origin: get("origin"),
+        notes: get("notes"),
+        allowLocal: data.has("allowLocal"),
+        credentialEnv: get("credentialEnv"),
+        mcps: get("mcps") ? JSON.parse(get("mcps")) : [],
+      };
+      await request("/api/projects", "POST", project);
+    } else {
+      const rules = get("rules")
+        .split("\n")
+        .filter((l) => l.trim())
+        .map((line) => {
+          const [methods, path, purpose = "test", effect = "resource"] = line
+            .trim()
+            .split(/\s+/);
+          return {
+            methods: methods!.toUpperCase().split(","),
+            path,
+            purpose,
+            effect,
+          };
+        });
+      const agent = {
+        projectId: get("projectId"),
+        name: get("name"),
+        task: get("task"),
+        role: get("role"),
+        rules,
+        mcpTools: get("mcpTools")
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        mode: get("mode"),
+        maxFindings: Number(get("maxFindings")),
+        maxMinutes: Number(get("maxMinutes")),
+        maxActions: Number(get("maxActions")),
+        intervalMinutes: Number(get("intervalMinutes")),
+      };
+      await request(
+        editing.id ? `/api/agents/${editing.id}` : "/api/agents",
+        editing.id ? "PUT" : "POST",
+        agent,
+      );
+    }
+    $<HTMLDialogElement>("editor").close();
+    await refresh();
+  } catch (error) {
+    $("form-error").textContent =
+      error instanceof Error ? error.message : "Could not save.";
+  } finally {
+    $<HTMLButtonElement>("save-editor").disabled = false;
+  }
+});
+await refresh();
+setInterval(() => void refresh(), 2500);

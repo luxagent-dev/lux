@@ -1,0 +1,34 @@
+{
+  "name": "lux",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "prestart": "npm run build",
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "check": "tsc --noEmit",
+    "build": "tsc",
+    "format:check": "prettier --check src web test package.json tsconfig.json README.md",
+    "test": "node --test test/*.test.ts",
+    "test:browser": "node test/browser-check.ts",
+    "test:live": "node --env-file-if-exists=.env test/live-check.ts",
+    "demo": "node test/target.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "openai": "^7.15.0",
+    "playwright": "^1.58.2",
+    "tough-cookie": "^6.0.2",
+    "undici": "^7.22.0",
+    "zod": "^3.25.76",
+    "zod-to-json-schema": "^3.25.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "prettier": "^3.9.6",
+    "typescript": "^5.9.3"
+  }
+}

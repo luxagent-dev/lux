@@ -1,0 +1,685 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Store } from "../src/store.ts";
+import { Runner } from "../src/runner.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import {
+  agentSchema,
+  projectSchema,
+  inScope,
+  overlap,
+  redact,
+  MODEL,
+} from "../src/domain.ts";
+import type { Evidence, Run } from "../src/domain.ts";
+import type { PendingAction, ToolResult } from "../src/provider.ts";
+import { isPublicAddress, safeRequest } from "../src/network.ts";
+import { createTarget } from "./target.ts";
+import { createLux } from "../src/server.ts";
+import { createServer } from "node:http";
+import { APIError } from "openai";
+
+class QuietAPI extends AgentsAPI {
+  results: ToolResult[] = [];
+  cancellations: string[] = [];
+  override async cancel(id: string) {
+    this.cancellations.push(id);
+  }
+  override async result(
+    _id: string,
+    _action: PendingAction,
+    result: ToolResult,
+  ) {
+    this.results.push(result);
+  }
+  override async message(_id: string, _message: string) {}
+}
+async function setup() {
+  const directory = await mkdtemp(join(tmpdir(), "lux-test-")),
+    target = await createTarget();
+  const store = new Store(directory),
+    api = new QuietAPI(),
+    runner = new Runner(store, api);
+  const project = store.insert(
+    "project",
+    projectSchema.parse({
+      name: "Test",
+      origin: target.origin,
+      allowLocal: true,
+      notes: "Invalid credentials must return HTTP 401.",
+    }),
+  );
+  const agent = store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Login",
+      task: "Invalid credentials must return HTTP 401.",
+      rules: [
+        { path: "/login", methods: ["GET"] },
+        { path: "/api/login", methods: ["POST"], effect: "session" },
+        { path: "/api/correct/login", methods: ["POST"], effect: "session" },
+        { path: "/api/accounts", methods: ["POST"], purpose: "support" },
+        {
+          path: "/api/accounts/*",
+          methods: ["GET", "DELETE"],
+          purpose: "support",
+        },
+        { path: "/api/session", methods: ["GET"], purpose: "support" },
+        { path: "/api/secret", methods: ["GET"] },
+        { path: "/redirect", methods: ["GET"] },
+      ],
+    }),
+  );
+  const run = runner.startRun(agent.id);
+  store.update("run", run.id, {
+    state: "running",
+    sessionId: "explorer",
+    explorerSessionId: "explorer",
+  });
+  return {
+    directory,
+    target,
+    store,
+    api,
+    runner,
+    agent,
+    project,
+    get run() {
+      return store.get("run", run.id);
+    },
+    close: async () => {
+      await runner.close();
+      store.close();
+      await target.close();
+      await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+const candidate = (e: Evidence) => ({
+  title: "Invalid login returns success status",
+  severity: "medium",
+  surface: "/api/login",
+  expected: "HTTP 401",
+  basis: "Invalid credentials must return HTTP 401.",
+  actual: "HTTP 200",
+  steps: "POST invalid credentials to /api/login.",
+  evidenceIds: [e.id],
+  assertion: { field: "status", operator: "equals", value: 401 },
+});
+
+test("scope rejects other hosts, prefixes, encoded paths, private addresses and invalid rules", async () => {
+  const s = await setup();
+  try {
+    assert.equal(inScope("/api/login", "POST", s.run.snapshot), true);
+    assert.equal(inScope("/api/login/other", "POST", s.run.snapshot), false);
+    assert.equal(
+      inScope("https://elsewhere.test/api/login", "POST", s.run.snapshot),
+      false,
+    );
+    assert.equal(
+      inScope("/api/accounts/%2fsecret", "GET", s.run.snapshot),
+      false,
+    );
+    assert.equal(
+      inScope("/api/accounts/1", "GET", s.run.snapshot, true),
+      false,
+    );
+    assert.throws(() =>
+      agentSchema.parse({
+        ...s.agent,
+        rules: [{ path: "/api/*/x", methods: ["GET"] }],
+      }),
+    );
+    assert.equal(overlap(s.agent, { ...s.agent, name: "Other" }), true);
+    assert.throws(() => s.runner.startRun(s.agent.id), /unfinished run/);
+    for (const ip of [
+      "127.0.0.1",
+      "10.0.0.2",
+      "169.254.169.254",
+      "::1",
+      "::ffff:127.0.0.1",
+      "fc00::1",
+    ])
+      assert.equal(isPublicAddress(ip), false);
+    await assert.rejects(
+      safeRequest(s.target.origin, { allowLocal: false }),
+      /Private network/,
+    );
+    await assert.rejects(
+      s.runner.executor.http(s.run, {
+        url: "/outside",
+        method: "GET",
+        identity: "a",
+      }),
+      /Outside scope/,
+    );
+    assert.equal(s.target.requests.length, 0);
+  } finally {
+    await s.close();
+  }
+});
+test("tool outputs are durable and duplicate required actions never repeat a write", async () => {
+  const s = await setup();
+  try {
+    const action: PendingAction = {
+      type: "function_call",
+      turn_id: "turn",
+      call_id: "call",
+      name: "http_request",
+      arguments: {
+        url: "/api/login",
+        method: "POST",
+        body: "{}",
+        identity: "a",
+      },
+    };
+    await s.runner.execute(s.run, action);
+    await s.runner.execute(s.run, action);
+    assert.equal(s.target.requests.length, 1);
+    assert.equal(s.api.results.length, 2);
+    s.store.beginCall(s.run.id, "explore:explorer", "unknown");
+    await assert.rejects(
+      s.runner.execute(s.run, { ...action, call_id: "unknown" }),
+      /unknown result/,
+    );
+    assert.equal(s.target.requests.length, 1);
+  } finally {
+    await s.close();
+  }
+});
+test("confirmation rejects fabricated evidence, valid behavior, and reused contexts", async () => {
+  const s = await setup();
+  try {
+    const e = await s.runner.executor.http(s.run, {
+      url: "/api/login",
+      method: "POST",
+      body: "{}",
+      identity: "a",
+    });
+    await assert.rejects(
+      s.runner.tool(s.run, "candidate", {
+        ...candidate(e),
+        basis: "Invented rule",
+      }),
+      /must quote/,
+    );
+    await assert.rejects(
+      s.runner.tool(s.run, "candidate", {
+        ...candidate(e),
+        assertion: { field: "status", operator: "equals", value: 200 },
+      }),
+      /does not violate/,
+    );
+    const f = (await s.runner.tool(s.run, "candidate", candidate(e))) as {
+      id: string;
+    };
+    s.store.update("run", s.run.id, {
+      phase: "verify",
+      state: "verifying",
+      sessionId: "verifier",
+    });
+    await assert.rejects(
+      s.runner.tool(s.run, "verdict", {
+        decision: "confirmed",
+        explanation: "It is broken",
+        evidenceIds: [e.id],
+      }),
+      /new matching evidence/,
+    );
+    const fresh = await s.runner.executor.http(s.run, {
+      url: "/api/login",
+      method: "POST",
+      body: "{}",
+      identity: "a",
+    });
+    await s.runner.tool(s.run, "verdict", {
+      decision: "confirmed",
+      explanation: "Separate identity reproduces HTTP 200 for invalid login.",
+      evidenceIds: [fresh.id],
+    });
+    assert.equal(s.store.get("finding", f.id).status, "confirmed");
+    assert.notEqual(e.contextId, fresh.contextId);
+  } finally {
+    await s.close();
+  }
+});
+test("pause gates all new actions and resume keeps the remaining time", async () => {
+  const s = await setup();
+  try {
+    await s.runner.control(s.run.id, "pause");
+    await assert.rejects(
+      s.runner.executor.http(s.run, {
+        url: "/api/login",
+        method: "POST",
+        identity: "a",
+      }),
+      /not accepting/,
+    );
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "paused");
+    assert.deepEqual(s.api.cancellations, ["explorer"]);
+    const remaining = s.run.remainingMs!;
+    await s.runner.control(s.run.id, "resume");
+    assert.equal(s.run.state, "running");
+    assert.ok(Math.abs(s.run.deadline - Date.now() - remaining) < 100);
+  } finally {
+    await s.close();
+  }
+});
+test("resource writes need registered cleanup; deletion is independently verified", async () => {
+  const s = await setup();
+  try {
+    await assert.rejects(
+      s.runner.executor.http(s.run, {
+        url: "/api/accounts",
+        method: "POST",
+        identity: "a",
+        body: "{}",
+      }),
+      /cleanup before a write/,
+    );
+    await s.runner.tool(s.run, "http_request", {
+      url: "/api/accounts",
+      method: "POST",
+      body: '{"email":"disposable@example.test"}',
+      identity: "a",
+      cleanup: {
+        label: "Disposable account",
+        method: "DELETE",
+        url: "/api/accounts/{{response.id}}",
+        verifyUrl: "/api/accounts/{{response.id}}",
+        absentStatus: 404,
+        identity: "a",
+      },
+    });
+    assert.equal(s.target.accounts.size, 1);
+    await s.runner.control(s.run.id, "stop");
+    await s.runner.step(s.run.id);
+    assert.equal(s.target.accounts.size, 0);
+    assert.equal(s.run.state, "stopped");
+    assert.equal(s.store.forRun("resource", s.run.id)[0]!.state, "complete");
+    assert.equal(
+      s.store.forRun("evidence", s.run.id).at(-1)!.observation.status,
+      404,
+    );
+  } finally {
+    await s.close();
+  }
+});
+test("secrets are removed before storage and redirects are not followed", async () => {
+  const s = await setup();
+  try {
+    const e = await s.runner.executor.http(s.run, {
+      url: "/api/secret",
+      method: "GET",
+      identity: "a",
+    });
+    assert.ok(!JSON.stringify(e).includes("must-not-appear"));
+    assert.ok(!JSON.stringify(e).includes("private-test-token"));
+    const r = await s.runner.executor.http(s.run, {
+      url: "/redirect",
+      method: "GET",
+      identity: "a",
+    });
+    assert.equal(r.observation.status, 302);
+    assert.ok(!s.target.requests.some((r) => r.path === "/outside"));
+    assert.equal(redact({ password: "hidden" }).password, "[redacted]");
+  } finally {
+    await s.close();
+  }
+});
+test("coverage completion requires fresh evidence in a second pass", async () => {
+  const s = await setup();
+  try {
+    s.store.update("run", s.run.id, {
+      snapshot: { ...s.run.snapshot, agent: { ...s.agent, mode: "coverage" } },
+    });
+    const e = await s.runner.executor.http(s.run, {
+      url: "/api/correct/login",
+      method: "POST",
+      body: "{}",
+      identity: "a",
+    });
+    await s.runner.tool(s.run, "coverage", {
+      key: "invalid-login",
+      description: "Invalid credentials return 401",
+      status: "passed",
+      evidenceIds: [e.id],
+    });
+    await s.runner.tool(s.run, "finish", {
+      summary: "Pass one",
+      discoveryComplete: true,
+    });
+    assert.equal(s.run.completionRequested, undefined);
+    await assert.rejects(
+      s.runner.tool(s.run, "finish", {
+        summary: "Pass two",
+        discoveryComplete: true,
+      }),
+      /fresh evidence/,
+    );
+  } finally {
+    await s.close();
+  }
+});
+test("browser login records actual responses and blocks out-of-scope navigation", async () => {
+  const s = await setup();
+  try {
+    const browser = s.runner.executor;
+    await browser.browserAction(s.run, {
+      identity: "browser",
+      action: "navigate",
+      url: "/login",
+    });
+    await browser.browserAction(s.run, {
+      identity: "browser",
+      action: "fill",
+      selector: "#email",
+      value: "invalid@example.test",
+    });
+    await browser.browserAction(s.run, {
+      identity: "browser",
+      action: "fill",
+      selector: "#password",
+      value: "{{secret:password}}",
+    });
+    await browser.browserAction(s.run, {
+      identity: "browser",
+      action: "click",
+      selector: "button",
+    });
+    const { page } = await browser.page(s.run, "browser");
+    await page.getByText("Invalid credentials (HTTP 200)").waitFor();
+    const evidence = s.store.forRun("evidence", s.run.id);
+    assert.ok(
+      evidence.some(
+        (e) =>
+          e.kind === "browser_network" &&
+          e.observation.status === 200 &&
+          String(e.observation.url).endsWith("/api/login"),
+      ),
+    );
+    await assert.rejects(
+      browser.browserAction(s.run, {
+        identity: "browser",
+        action: "navigate",
+        url: "/outside",
+      }),
+      /Outside scope/,
+    );
+    assert.ok(!s.target.requests.some((r) => r.path === "/outside"));
+  } finally {
+    await s.close();
+  }
+});
+test("control server rejects cross-origin writes and saves valid assignments", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-server-"));
+  const app = await createLux({ directory, worker: false, port: 0 });
+  try {
+    const state = (await fetch(app.origin + "/api/state").then((r) =>
+      r.json(),
+    )) as { csrf: string; model: string };
+    assert.equal(state.model, MODEL);
+    const denied = await fetch(app.origin + "/api/projects", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://evil.test",
+        "X-Lux-Csrf": state.csrf,
+      },
+      body: "{}",
+    });
+    assert.equal(denied.status, 403);
+    const created = await fetch(app.origin + "/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Lux-Csrf": state.csrf },
+      body: JSON.stringify({ name: "App", origin: "https://example.test" }),
+    });
+    assert.equal(created.status, 201);
+  } finally {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("mixed browser and HTTP evidence verifies the same failure without treating missing fields as errors", async () => {
+  const s = await setup();
+  try {
+    const response = await s.runner.executor.http(s.run, {
+      url: "/api/login",
+      method: "POST",
+      body: "{}",
+      identity: "a",
+    });
+    const browserEvidence = s.store.insert("evidence", {
+      runId: s.run.id,
+      phase: "explore",
+      kind: "browser",
+      action: { url: "/login" },
+      observation: { url: s.target.origin + "/login", body: "Sign in" },
+      contextId: "browser",
+    });
+    await s.runner.tool(s.run, "candidate", {
+      ...candidate(response),
+      evidenceIds: [browserEvidence.id, response.id],
+    });
+    s.store.update("run", s.run.id, { phase: "verify", state: "verifying" });
+    const fresh = await s.runner.executor.http(s.run, {
+      url: "/api/login",
+      method: "POST",
+      body: "{}",
+      identity: "a",
+    });
+    const network = s.store.insert("evidence", {
+      ...fresh,
+      kind: "browser_network",
+    });
+    await s.runner.tool(s.run, "verdict", {
+      decision: "confirmed",
+      explanation:
+        "Fresh request verifies the same invalid-login status failure.",
+      evidenceIds: [browserEvidence.id, network.id],
+    });
+    assert.equal(s.store.forRun("finding", s.run.id)[0]!.status, "confirmed");
+  } finally {
+    await s.close();
+  }
+});
+test("a connection lost after a write blocks retry and preserves cleanup", async () => {
+  const s = await setup();
+  try {
+    s.store.update("run", s.run.id, {
+      snapshot: {
+        ...s.run.snapshot,
+        agent: {
+          ...s.agent,
+          rules: [
+            ...s.agent.rules,
+            {
+              path: "/api/uncertain",
+              methods: ["POST"],
+              purpose: "test",
+              effect: "resource",
+            },
+          ],
+        },
+      },
+    });
+    await assert.rejects(
+      s.runner.tool(s.run, "http_request", {
+        url: "/api/uncertain",
+        method: "POST",
+        identity: "a",
+        cleanup: {
+          label: "Uncertain write",
+          method: "DELETE",
+          url: "/api/accounts/uncertain",
+          verifyUrl: "/api/accounts/uncertain",
+          absentStatus: 404,
+          identity: "a",
+        },
+      }),
+    );
+    assert.equal(s.run.state, "blocked");
+    assert.equal(s.run.uncertainWrite, true);
+    await assert.rejects(
+      s.runner.control(s.run.id, "resume"),
+      /unknown result/,
+    );
+    await s.runner.control(s.run.id, "stop");
+    await s.runner.step(s.run.id);
+    assert.equal(s.target.accounts.size, 0);
+    assert.equal(s.run.state, "stopped");
+  } finally {
+    await s.close();
+  }
+});
+test("worker restart pauses saved work and leases exclude another worker", async () => {
+  const s = await setup();
+  let recovered: Runner | undefined;
+  try {
+    assert.equal(s.store.claim("first"), true);
+    assert.equal(s.store.claim("second"), false);
+    s.store.release("first");
+    recovered = new Runner(s.store, s.api);
+    await recovered.begin();
+    while (recovered.busy.size)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(s.run.state, "paused");
+    assert.equal(s.run.sessionId, "explorer");
+    assert.ok(
+      s.store
+        .forRun("event", s.run.id)
+        .some((e) => e.message.includes("Worker restarted")),
+    );
+  } finally {
+    await recovered?.close();
+    await s.close();
+  }
+});
+test("real MCP client enforces the per-agent tool list", async () => {
+  const s = await setup();
+  const called: string[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.method !== "POST") {
+      res.writeHead(405);
+      res.end();
+      return;
+    }
+    let body = "";
+    for await (const c of req) body += c;
+    const input = JSON.parse(body) as {
+      id?: number;
+      method: string;
+      params?: { name: string };
+    };
+    if (input.id === undefined) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    let result: unknown;
+    if (input.method === "initialize")
+      result = {
+        protocolVersion: "2025-03-26",
+        capabilities: { tools: {} },
+        serverInfo: { name: "test", version: "1" },
+      };
+    else if (input.method === "tools/list")
+      result = {
+        tools: ["inspect", "delete_all"].map((name) => ({
+          name,
+          inputSchema: { type: "object" },
+        })),
+      };
+    else {
+      called.push(input.params!.name);
+      result = { content: [{ type: "text", text: "Service is ready" }] };
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ jsonrpc: "2.0", id: input.id, result }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    s.store.update("run", s.run.id, {
+      snapshot: {
+        agent: { ...s.agent, mcpTools: ["logs/inspect"] },
+        project: {
+          ...s.project,
+          mcps: [
+            {
+              name: "logs",
+              url: `http://127.0.0.1:${address.port}/mcp`,
+              credentialEnv: "",
+              tools: ["inspect", "delete_all"],
+              readOnlyTools: ["inspect"],
+            },
+          ],
+        },
+      },
+    });
+    const discovered = (await s.runner.tool(s.run, "mcp", {
+      connection: "logs",
+    })) as Evidence;
+    assert.ok(!String(discovered.observation.body).includes("delete_all"));
+    await assert.rejects(
+      s.runner.tool(s.run, "mcp", { connection: "logs", tool: "delete_all" }),
+      /agent’s scope/,
+    );
+    const result = (await s.runner.tool(s.run, "mcp", {
+      connection: "logs",
+      tool: "inspect",
+    })) as Evidence;
+    assert.ok(result.observation.body?.includes("Service is ready"));
+    assert.deepEqual(called, ["inspect"]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await s.close();
+  }
+});
+
+test("a concurrent Stop cannot be overwritten by Resume", async () => {
+  const s = await setup();
+  try {
+    s.store.update("run", s.run.id, { state: "paused", remainingMs: 60000 });
+    let release!: () => void;
+    s.api.message = async () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    const resuming = s.runner.control(s.run.id, "resume");
+    await s.runner.control(s.run.id, "stop");
+    release();
+    await resuming;
+    assert.equal(s.run.state, "stopping");
+  } finally {
+    await s.close();
+  }
+});
+
+test("rejected session creation does not leave an unrecoverable unknown session", async () => {
+  const s = await setup();
+  try {
+    s.store.update("run", s.run.id, {
+      sessionId: undefined,
+      explorerSessionId: undefined,
+      state: "queued",
+    });
+    s.api.create = async () => {
+      throw new APIError(401, {}, "Invalid key", new Headers());
+    };
+    await assert.rejects(s.runner.step(s.run.id), { status: 401 });
+    assert.equal(s.run.sessionCreating, false);
+    await s.runner.control(s.run.id, "stop");
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "stopped");
+  } finally {
+    await s.close();
+  }
+});

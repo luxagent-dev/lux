@@ -1,0 +1,96 @@
+import OpenAI from "openai";
+import type {
+  AgentSession,
+  AgentToolParam,
+} from "openai/resources/beta/agents/agents";
+import { MODEL } from "./domain.ts";
+
+export type PendingAction =
+  AgentSession.SessionRequiredActionResourceFunctionCall;
+export type ToolResult =
+  { success: true; output: string } | { success: false; error: string };
+export class AgentsAPI {
+  client: OpenAI;
+  constructor(key = process.env.OPENAI_API_KEY) {
+    this.client = new OpenAI({
+      apiKey: key || "missing",
+      maxRetries: 0,
+      timeout: 30000,
+    });
+  }
+  async create(
+    instructions: string,
+    tools: AgentToolParam[],
+    input: string,
+    runId: string,
+    attempt?: string,
+  ) {
+    return this.client.beta.agents.sessions.create({
+      agent: {
+        model: MODEL,
+        instructions,
+        tools,
+        multi_agent: { enabled: false },
+        reasoning: { effort: "medium" },
+      },
+      environment: { type: "none" },
+      input,
+      metadata: { lux_run: runId, lux_attempt: attempt || "" },
+    });
+  }
+  async retrieve(id: string) {
+    return this.client.beta.agents.sessions.retrieve(id);
+  }
+  async result(id: string, action: PendingAction, result: ToolResult) {
+    return this.client.beta.agents.sessions.events.create(id, {
+      events: [
+        {
+          type: "agent.session.input.tool_result",
+          turn_id: action.turn_id,
+          call_id: action.call_id,
+          ...result,
+        },
+      ],
+    });
+  }
+  async message(id: string, message: string) {
+    return this.client.beta.agents.sessions.events.create(id, {
+      events: [
+        {
+          type: "agent.session.input.message",
+          input: [
+            { role: "user", content: [{ type: "input_text", text: message }] },
+          ],
+        },
+      ],
+    });
+  }
+  async cancel(id: string) {
+    return this.client.beta.agents.sessions.events.create(id, {
+      events: [{ type: "agent.session.input.cancel" }],
+    });
+  }
+  async delete(id: string) {
+    return this.client.beta.agents.sessions.delete(id);
+  }
+  async closeSession(id: string) {
+    await this.cancel(id);
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const session = await this.retrieve(id);
+      if (session.status === "idle" || session.status === "failed")
+        return this.delete(id);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    throw new Error(`Session ${id} has not stopped; deletion is pending.`);
+  }
+  async findAttempt(attempt: string, since: number) {
+    for await (const session of this.client.beta.agents.sessions.list({
+      limit: 100,
+      order: "desc",
+    })) {
+      if (session.metadata.lux_attempt === attempt) return session;
+      if (session.created_at * 1000 < since - 60000) break;
+    }
+    return undefined;
+  }
+}
