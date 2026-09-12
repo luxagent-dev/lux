@@ -13,8 +13,8 @@ import { seal } from "./secrets.ts";
 import { enqueue, command, missingServices } from "./hosted-runs.ts";
 
 export function csrf(owner: string) {
-  ensure(process.env.AUTH_SECRET, "AUTH_SECRET is required.", 503);
-  return createHmac("sha256", process.env.AUTH_SECRET)
+  ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
+  return createHmac("sha256", process.env.LUX_CSRF_SECRET)
     .update(owner)
     .digest("hex");
 }

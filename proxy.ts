@@ -1,0 +1,19 @@
+import { clerkMiddleware } from "@clerk/nextjs/server";
+
+export default clerkMiddleware({
+  signInUrl: "/sign-in",
+  signUpUrl: "/sign-up",
+  authorizedParties: process.env.APP_ORIGIN ? [process.env.APP_ORIGIN] : [],
+  jwtKey: process.env.CLERK_JWT_KEY,
+});
+
+// Workers and cron use their own scoped credentials, not browser sessions.
+export const config = {
+  matcher: [
+    "/",
+    "/sign-in(.*)",
+    "/sign-up(.*)",
+    "/__clerk(.*)",
+    "/api/((?!worker(?:/|$)|cron(?:/|$)).*)",
+  ],
+};

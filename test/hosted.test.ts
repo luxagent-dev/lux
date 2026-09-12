@@ -44,7 +44,9 @@ test(
     );
     process.env.DATABASE_URL = url;
     process.env.LUX_TEST_TRANSPORT = "1";
-    process.env.AUTH_SECRET = randomBytes(32).toString("hex");
+    process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "local-test";
+    process.env.CLERK_SECRET_KEY = "local-test";
     process.env.OPENAI_API_KEY = "local-test-not-real";
     process.env.CRON_SECRET = "local-test";
     process.env.FLY_APP = "lux-test";

@@ -1,15 +1,19 @@
 import { readFile } from "node:fs/promises";
 import Script from "next/script";
-import { auth } from "../auth";
+import { auth } from "@clerk/nextjs/server";
+import { SignOutButton } from "@clerk/nextjs";
 export const dynamic = "force-dynamic";
 export default async function Page() {
-  const session = await auth();
-  if (!session?.user?.id)
+  const { userId } = await auth();
+  if (!userId)
     return (
       <main>
         <h1>Lux</h1>
         <p>Run scoped software tests and inspect verified findings.</p>
-        <a href="/api/auth/signin">Sign in with GitHub</a>
+        <p>
+          <a href="/sign-in">Sign in</a> or{" "}
+          <a href="/sign-up">Create an account</a>
+        </p>
       </main>
     );
   const template = await readFile(`${process.cwd()}/web/index.html`, "utf8");
@@ -24,9 +28,11 @@ export default async function Page() {
         dangerouslySetInnerHTML={{ __html: body }}
       />
       <Script src="/app.js" type="module" strategy="afterInteractive" />
-      <a className="account-link" href="/api/auth/signout">
-        Sign out
-      </a>
+      <div className="account-link">
+        <SignOutButton>
+          <button className="quiet">Sign out</button>
+        </SignOutButton>
+      </div>
     </>
   );
 }

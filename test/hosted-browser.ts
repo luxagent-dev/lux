@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import {
+  randomBytes,
+  randomUUID,
+  generateKeyPairSync,
+  sign,
+} from "node:crypto";
 import { readFile, mkdir } from "node:fs/promises";
 import { Pool } from "pg";
-import { encode } from "next-auth/jwt";
 import { chromium } from "playwright";
 
 const url = process.env.LUX_TEST_DATABASE_URL;
@@ -19,11 +23,38 @@ await pool.query(
   ),
 );
 const secret = randomBytes(32).toString("hex"),
-  origin = "http://127.0.0.1:3197",
-  owner = `github:test-${randomUUID()}`;
+  origin = "http://localhost:3197",
+  userId = `user_${randomUUID()}`,
+  owner = `clerk:${userId}`;
+const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+});
+function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(
+    JSON.stringify({ alg: "RS256", typ: "JWT", kid: "local-test" }),
+  ).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({
+      v: 2,
+      sub,
+      sid: `sess_${sub}`,
+      iss: "https://clerk.lux.test",
+      azp: origin,
+      iat: now,
+      nbf: now - 5,
+      exp: now + 300,
+      sts: "active",
+      fva: [0, -1],
+      ...claims,
+    }),
+  ).toString("base64url");
+  const data = `${header}.${payload}`;
+  return `${data}.${sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")}`;
+}
 const child = spawn(
   process.execPath,
-  ["node_modules/next/dist/bin/next", "start", "-p", "3197", "-H", "127.0.0.1"],
+  ["node_modules/next/dist/bin/next", "start", "-p", "3197", "-H", "localhost"],
   {
     env: {
       ...process.env,
@@ -34,22 +65,35 @@ const child = spawn(
       FLY_IMAGE: "registry.fly.io/lux-test@sha256:" + "a".repeat(64),
       S3_BUCKET: "lux-test",
       AWS_REGION: "us-east-1",
-      AUTH_SECRET: secret,
-      AUTH_URL: origin,
-      AUTH_TRUST_HOST: "true",
+      LUX_CSRF_SECRET: secret,
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+      CLERK_SECRET_KEY: "sk_live_local_only",
+      CLERK_JWT_KEY: publicKey
+        .export({ type: "spki", format: "pem" })
+        .toString(),
       APP_ORIGIN: origin,
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       CRON_SECRET: randomBytes(32).toString("hex"),
     },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "inherit"],
   },
 );
 const browser = await chromium.launch({ headless: true });
+let releaseSDK!: () => void;
+const externalSDK = new Promise<void>((resolve) => {
+  releaseSDK = resolve;
+});
 try {
   let ready = false;
   for (let i = 0; i < 100; i++) {
     try {
-      if ((await fetch(`${origin}/api/state`)).status === 401) {
+      if (
+        (
+          await fetch(`${origin}/api/state`, {
+            signal: AbortSignal.timeout(2000),
+          })
+        ).status === 401
+      ) {
         ready = true;
         break;
       }
@@ -57,26 +101,77 @@ try {
     await new Promise((r) => setTimeout(r, 100));
   }
   assert(ready, "Next server did not start.");
+  // This test checks Clerk's real server verifier with a local signing key.
+  // Hold the external browser SDK: real Clerk sign-in, renewal and sign-out
+  // require a configured Clerk instance and a separate live acceptance check.
+  const holdClerk = async (context: import("playwright").BrowserContext) => {
+    await context.route("https://clerk.lux.test/**", async (route) => {
+      await externalSDK;
+      await route.abort();
+    });
+  };
   const anonymous = await browser.newPage();
-  await anonymous.goto(origin);
-  await anonymous.getByRole("link", { name: "Sign in with GitHub" }).waitFor();
+  await holdClerk(anonymous.context());
+  await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
+  await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+  await anonymous.getByRole("link", { name: "Create an account" }).waitFor();
   assert.equal((await fetch(`${origin}/api/cron`)).status, 401);
+  assert.equal(
+    (
+      await fetch(`${origin}/api/worker/bootstrap`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          runId: randomUUID(),
+          requestId: randomUUID(),
+          method: "get",
+          args: [],
+        }),
+      })
+    ).status,
+    401,
+  );
+  for (const token of [
+    "invalid",
+    sessionToken(userId).split(".").slice(0, 2).join(".") +
+      "." +
+      Buffer.alloc(256).toString("base64url"),
+    sessionToken(userId, { exp: 1 }),
+    sessionToken(userId, { azp: "https://attacker.test" }),
+    sessionToken(userId, { sts: "pending" }),
+  ]) {
+    const response = await fetch(`${origin}/api/state`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(response.status, 401, "Invalid sessions must be denied.");
+  }
+  assert.equal(
+    (
+      await fetch(`${origin}/api/state`, {
+        headers: {
+          "x-clerk-auth-status": "signed-in",
+          "x-clerk-auth-token": sessionToken(userId),
+        },
+      })
+    ).status,
+    401,
+    "Client-supplied middleware headers must not authenticate a request.",
+  );
   const context = await browser.newContext();
-  // Exercise real Auth.js verification with a test-only signed session. This is
-  // not a substitute for the external GitHub OAuth deployment acceptance check.
-  const jwt = await encode({
-    token: { sub: owner, name: "Test user" },
-    secret,
-    salt: "authjs.session-token",
-    maxAge: 3600,
-  });
+  await holdClerk(context);
+  const jwt = sessionToken(userId);
   await context.addCookies([
     {
-      name: "authjs.session-token",
+      name: "__session",
       value: jwt,
       url: origin,
       httpOnly: true,
       sameSite: "Lax",
+    },
+    {
+      name: "__client_uat",
+      value: String(Math.floor(Date.now() / 1000)),
+      url: origin,
     },
   ]);
   const page = await context.newPage(),
@@ -94,7 +189,7 @@ try {
     await settings;
     await route.continue();
   });
-  await page.goto(origin);
+  await page.goto(origin, { waitUntil: "domcontentloaded" });
   await requested;
   assert(await page.locator("#new-project").isDisabled());
   assert(await page.locator("#new-agent").isDisabled());
@@ -145,19 +240,19 @@ try {
   assert.equal(records.rows.length, 1);
   assert.equal(records.rows[0]!.data.state, "stopping");
   const other = await browser.newContext();
-  const otherJWT = await encode({
-    token: { sub: `github:other-${randomUUID()}` },
-    secret,
-    salt: "authjs.session-token",
-    maxAge: 3600,
-  });
+  const otherJWT = sessionToken(`user_${randomUUID()}`);
   await other.addCookies([
     {
-      name: "authjs.session-token",
+      name: "__session",
       value: otherJWT,
       url: origin,
       httpOnly: true,
       sameSite: "Lax",
+    },
+    {
+      name: "__client_uat",
+      value: String(Math.floor(Date.now() / 1000)),
+      url: origin,
     },
   ]);
   assert.equal(
@@ -194,8 +289,12 @@ try {
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
 } finally {
+  releaseSDK();
   await browser.close();
   child.kill("SIGTERM");
-  await new Promise<void>((r) => child.once("exit", () => r()));
+  const forceStop = setTimeout(() => child.kill("SIGKILL"), 5000);
+  if (child.exitCode === null && child.signalCode === null)
+    await new Promise<void>((r) => child.once("exit", () => r()));
+  clearTimeout(forceStop);
   await pool.end();
 }

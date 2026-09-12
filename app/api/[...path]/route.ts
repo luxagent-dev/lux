@@ -1,14 +1,14 @@
-import { auth } from "../../../auth";
+import { auth } from "@clerk/nextjs/server";
 import { hostedAPI, failure } from "../../../src/hosted-api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 async function handle(request: Request) {
   try {
-    const session = await auth();
-    if (!session?.user?.id)
+    const { userId } = await auth();
+    if (!userId)
       return Response.json({ error: "Sign in to continue." }, { status: 401 });
-    return await hostedAPI(request, session.user.id);
+    return await hostedAPI(request, `clerk:${userId}`);
   } catch (error) {
     return failure(error);
   }
