@@ -1,0 +1,90 @@
+import { ensure } from "./domain.ts";
+export interface FlyMachine {
+  id: string;
+  name: string;
+  state: string;
+  config: { metadata?: Record<string, string> };
+}
+export class Fly {
+  async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    ensure(
+      process.env.FLY_APP &&
+        /^[a-z0-9-]+$/.test(process.env.FLY_APP) &&
+        process.env.FLY_API_TOKEN,
+      "Fly is not configured.",
+      503,
+    );
+    const response = await fetch(
+      `https://api.machines.dev/v1/apps/${process.env.FLY_APP}/machines${path}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${process.env.FLY_API_TOKEN}`,
+          "content-type": "application/json",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(10000),
+        redirect: "error",
+      },
+    );
+    if (response.status === 404 && method === "GET") return null as T;
+    ensure(response.ok, `Fly request failed (${response.status}).`, 502);
+    if (response.status === 204) return null as T;
+    return (await response.json()) as T;
+  }
+  list() {
+    return this.request<FlyMachine[]>("");
+  }
+  get(id: string) {
+    return this.request<FlyMachine | null>(`/${encodeURIComponent(id)}`);
+  }
+  async create(
+    runId: string,
+    attempt: string,
+    token: string,
+    expiresAt: number,
+  ) {
+    ensure(
+      process.env.FLY_IMAGE?.includes("@sha256:"),
+      "FLY_IMAGE must use an immutable image digest.",
+      503,
+    );
+    ensure(
+      process.env.APP_ORIGIN?.startsWith("https://"),
+      "APP_ORIGIN must use HTTPS.",
+      503,
+    );
+    return this.request<FlyMachine>("", "POST", {
+      name: `lux-${runId}`,
+      region: process.env.FLY_REGION || "iad",
+      config: {
+        image: process.env.FLY_IMAGE,
+        guest: { cpu_kind: "shared", cpus: 2, memory_mb: 4096 },
+        env: {
+          APP_ORIGIN: process.env.APP_ORIGIN,
+          LUX_RUN_ID: runId,
+          LUX_RUN_TOKEN: token,
+          LUX_EXPIRES_AT: String(expiresAt),
+        },
+        metadata: { lux_run: runId, lux_attempt: attempt },
+        restart: { policy: "no" },
+        auto_destroy: false,
+        services: [],
+      },
+    });
+  }
+  async destroy(machine: FlyMachine, runId: string, attempt: string) {
+    ensure(
+      machine.config.metadata?.lux_run === runId &&
+        machine.config.metadata.lux_attempt === attempt,
+      "Machine ownership does not match.",
+      409,
+    );
+    await this.request(`/${machine.id}?force=true`, "DELETE");
+    ensure(
+      (await this.get(machine.id)) === null,
+      "Machine deletion is not yet confirmed.",
+      502,
+    );
+  }
+}

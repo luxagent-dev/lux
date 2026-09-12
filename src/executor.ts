@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ensure, inScope, matches, redact } from "./domain.ts";
 import type { Run, Evidence, Observation } from "./domain.ts";
 import { safeRequest } from "./network.ts";
-import { Store } from "./store.ts";
+import type { Storage } from "./storage.ts";
 
 interface Identity {
   id: string;
@@ -18,10 +18,10 @@ interface Identity {
   blocked: string[];
 }
 export class Executor {
-  store: Store;
+  store: Storage;
   browser?: Browser;
   identities = new Map<string, Identity>();
-  constructor(store: Store) {
+  constructor(store: Storage) {
     this.store = store;
   }
   identity(run: Run, name: string): Identity {
@@ -60,8 +60,9 @@ export class Executor {
       },
     );
   }
-  guard(run: Run, url: string, method: string, cleanup = false) {
-    const current = this.store.get("run", run.id);
+  async guard(run: Run, url: string, method: string, cleanup = false) {
+    await this.store.reserveAction(run.id, cleanup);
+    const current = await this.store.get("run", run.id);
     ensure(
       cleanup
         ? current.state === "cleaning"
@@ -74,7 +75,6 @@ export class Executor {
         current.actions < current.snapshot.agent.maxActions,
         "Request limit reached.",
       );
-      this.store.update("run", run.id, { actions: current.actions + 1 });
     }
     const u = new URL(url, run.snapshot.project.origin);
     const dashboardPort = process.env.PORT || "3100";
@@ -98,28 +98,26 @@ export class Executor {
       );
       ensure(
         sessionWrite ||
-          this.store
-            .forRun("resource", run.id)
-            .some(
-              (r) =>
-                r.state === "pending" &&
-                r.phase === run.phase &&
-                r.candidateId === run.candidateId,
-            ),
+          (await this.store.forRun("resource", run.id)).some(
+            (r) =>
+              r.state === "pending" &&
+              r.phase === run.phase &&
+              r.candidateId === run.candidateId,
+          ),
         "Register disposable resource cleanup before a write, or declare this endpoint as a session operation.",
       );
     }
     return u.href;
   }
-  evidence(
+  async evidence(
     run: Run,
     kind: string,
     action: Record<string, unknown>,
     observation: Observation,
     identity: Identity,
     cleanup = false,
-  ): Evidence {
-    return this.store.insert(
+  ): Promise<Evidence> {
+    return await this.store.insert(
       "evidence",
       redact(
         {
@@ -134,10 +132,10 @@ export class Executor {
       ),
     );
   }
-  uncertain(run: Run, method: string) {
+  async uncertain(run: Run, method: string) {
     if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-      const current = this.store.get("run", run.id);
-      this.store.update("run", run.id, {
+      const current = await this.store.get("run", run.id);
+      await this.store.update("run", run.id, {
         uncertainWrite: true,
         state: current.state === "cleaning" ? "cleaning" : "blocked",
         error:
@@ -158,7 +156,7 @@ export class Executor {
     cleanup = false,
   ): Promise<Evidence> {
     const identity = this.identity(run, args.identity);
-    const url = this.guard(run, args.url, args.method, cleanup);
+    const url = await this.guard(run, args.url, args.method, cleanup);
     const headers: Record<string, string> = {
       accept: "application/json",
       ...args.headers,
@@ -196,14 +194,14 @@ export class Executor {
       headers,
       body: resolvedBody,
       allowLocal: run.snapshot.project.allowLocal,
-    }).catch((error) => {
-      this.uncertain(run, args.method);
+    }).catch(async (error) => {
+      await this.uncertain(run, args.method);
       throw error;
     });
     for (const cookie of response.cookies)
       await identity.jar.setCookie(cookie, url);
     const body = response.bytes.toString("utf8");
-    return this.evidence(
+    return await this.evidence(
       run,
       "http",
       { ...args, headers: args.headers, url },
@@ -224,7 +222,10 @@ export class Executor {
   ): Promise<{ page: Page; identity: Identity }> {
     const identity = this.identity(run, name);
     if (!identity.page) {
-      this.browser ||= await chromium.launch({ headless: true });
+      this.browser ||= await chromium.launch({
+        headless: true,
+        chromiumSandbox: process.platform === "linux",
+      });
       const context = await this.browser.newContext({
         serviceWorkers: "block",
         acceptDownloads: false,
@@ -241,7 +242,7 @@ export class Executor {
             "script",
             "media",
           ].includes(request.resourceType());
-          const url = this.guard(run, request.url(), request.method());
+          const url = await this.guard(run, request.url(), request.method());
           const headers = await request.allHeaders();
           for (const key of ["host", "connection", "content-length"])
             delete headers[key];
@@ -250,15 +251,15 @@ export class Executor {
             headers,
             body: request.postDataBuffer() || undefined,
             allowLocal: run.snapshot.project.allowLocal,
-          }).catch((error) => {
-            this.uncertain(run, request.method());
+          }).catch(async (error) => {
+            await this.uncertain(run, request.method());
             throw error;
           });
           if (response.cookies.length)
             response.headers["set-cookie"] = response.cookies.join("\n");
           if (!asset) {
             const body = response.bytes.toString("utf8");
-            this.evidence(
+            await this.evidence(
               run,
               "browser_network",
               { url, method: request.method() },
@@ -281,7 +282,7 @@ export class Executor {
             error instanceof Error ? error.message : "Request failed",
           );
           identity.blocked.push(message);
-          this.store.event(run.id, `Browser request blocked: ${message}`);
+          await this.store.event(run.id, `Browser request blocked: ${message}`);
           await route.abort().catch(() => {});
         }
       });
@@ -324,10 +325,10 @@ export class Executor {
     identity.blocked = [];
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
-      const url = this.guard(run, args.url, "GET");
+      const url = await this.guard(run, args.url, "GET");
       await page.goto(url, { waitUntil: "domcontentloaded" });
     } else {
-      this.guard(run, page.url(), "GET");
+      await this.guard(run, page.url(), "GET");
       if (args.action === "fill") {
         ensure(
           args.selector && args.value !== undefined,
@@ -385,7 +386,7 @@ export class Executor {
       .locator("body")
       .innerText()
       .catch(() => "Page has no readable body.");
-    return this.evidence(
+    return await this.evidence(
       run,
       "browser",
       args,
@@ -421,14 +422,12 @@ export class Executor {
       );
       ensure(
         connection.readOnlyTools.includes(args.tool) ||
-          this.store
-            .forRun("resource", run.id)
-            .some(
-              (r) =>
-                r.state === "pending" &&
-                r.phase === run.phase &&
-                r.candidateId === run.candidateId,
-            ),
+          (await this.store.forRun("resource", run.id)).some(
+            (r) =>
+              r.state === "pending" &&
+              r.phase === run.phase &&
+              r.candidateId === run.candidateId,
+          ),
         "Register an HTTP cleanup operation before an MCP write.",
       );
     }
@@ -439,14 +438,14 @@ export class Executor {
       "MCP connection is outside this agent’s scope.",
     );
     const identity = this.identity(run, "mcp");
-    const current = this.store.get("run", run.id);
+    const current = await this.store.get("run", run.id);
     ensure(
       ["running", "verifying"].includes(current.state) &&
         Date.now() < current.deadline &&
         current.actions < current.snapshot.agent.maxActions,
       "Run limit reached or run is paused.",
     );
-    this.store.update("run", run.id, { actions: current.actions + 1 });
+    await this.store.reserveAction(run.id, false);
     const endpoint = new URL(connection.url);
     const client = new Client({ name: "lux", version: "0.1.0" });
     const transport = new StreamableHTTPClientTransport(endpoint, {
@@ -493,9 +492,9 @@ export class Executor {
               undefined,
               { timeout: 15000 },
             )
-            .catch((error) => {
+            .catch(async (error) => {
               if (!connection.readOnlyTools.includes(args.tool!))
-                this.uncertain(run, "POST");
+                await this.uncertain(run, "POST");
               throw error;
             })
         : await client.listTools();
@@ -512,7 +511,7 @@ export class Executor {
             }
           : result;
       const body = JSON.stringify(visible);
-      return this.evidence(
+      return await this.evidence(
         run,
         "mcp",
         args,

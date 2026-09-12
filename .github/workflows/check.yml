@@ -8,6 +8,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: lux
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: lux_test_hosted
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lux -d lux_test_hosted"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      LUX_TEST_DATABASE_URL: postgresql://lux:local-test-only@127.0.0.1:5432/lux_test_hosted
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,4 +33,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - run: npm run build:local
       - run: npm run test:browser
+      - run: npm run test:hosted-browser
+      - run: docker build -f Dockerfile.worker -t lux-worker:test .

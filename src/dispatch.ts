@@ -1,0 +1,206 @@
+import { database, PostgresStore } from "./postgres.ts";
+import { Fly } from "./fly.ts";
+import { unseal } from "./secrets.ts";
+import { AgentsAPI } from "./provider.ts";
+import { enqueue } from "./hosted-runs.ts";
+import { ensure } from "./domain.ts";
+import { APIError } from "openai";
+
+export async function dispatch(fly = new Fly(), api = new AgentsAPI()) {
+  const pool = database(),
+    started = Date.now();
+  const scheduled = await pool.query(
+    "SELECT owner,id FROM lux_records WHERE kind='agent' AND (data->>'intervalMinutes')::int>0 AND (data->>'nextRunAt')::bigint<=$1 ORDER BY sequence LIMIT 20",
+    [Date.now()],
+  );
+  for (const row of scheduled.rows) {
+    const store = new PostgresStore(row.owner);
+    try {
+      await store.transaction(async () => {
+        const agent = await store.get("agent", row.id);
+        if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
+        await enqueue(store, row.id);
+      });
+    } catch {
+      await store.update("agent", row.id, { nextRunAt: Date.now() + 60000 });
+    }
+  }
+  const jobs = await pool.query(
+    "SELECT * FROM lux_jobs WHERE state NOT IN ('retired','blocked') ORDER BY created_at LIMIT 50",
+  );
+  let processed = 0;
+  for (const job of jobs.rows) {
+    if (Date.now() - started > 40000) break;
+    const store = new PostgresStore(job.owner),
+      run = await store.get("run", job.run_id);
+    try {
+      const expired = new Date(job.expires_at).getTime() <= Date.now();
+      if (
+        job.state === "queued" &&
+        ["stopping", "completed", "stopped"].includes(run.state)
+      ) {
+        await store.update("run", run.id, { state: "stopped" });
+        await store.query(
+          "UPDATE lux_jobs SET state='retired',token_hash='' WHERE run_id=$1 AND state='queued'",
+          [run.id],
+        );
+        continue;
+      }
+      if (job.state === "queued" && !expired) {
+        const claimed = await store.transaction(async () => {
+          await store.query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
+          );
+          const count = (
+            await store.query(
+              "SELECT count(*)::int AS count FROM lux_jobs WHERE state IN ('launching','active','retiring')",
+            )
+          ).rows[0]!.count;
+          const cap = Number(process.env.LUX_MAX_MACHINES || 10);
+          ensure(
+            Number.isInteger(cap) && cap > 0 && cap <= 100,
+            "Invalid machine limit.",
+            503,
+          );
+          if (count >= cap) return false;
+          const changed = await store.query(
+            "UPDATE lux_jobs SET state='launching',started_at=now() WHERE run_id=$1 AND state='queued' RETURNING run_id",
+            [run.id],
+          );
+          if (!changed.rowCount) return false;
+          const expiresAt =
+            Date.now() + (run.snapshot.agent.maxMinutes + 10) * 60000;
+          await store.query(
+            "UPDATE lux_jobs SET expires_at=$2 WHERE run_id=$1",
+            [run.id, new Date(expiresAt)],
+          );
+          job.expires_at = new Date(expiresAt);
+          await store.update("run", run.id, {
+            deadline: Date.now() + run.snapshot.agent.maxMinutes * 60000,
+          });
+          return true;
+        });
+        if (!claimed) continue;
+        // Never retry creation after an uncertain response. Reconcile by metadata.
+        const machine = await fly.create(
+          run.id,
+          job.attempt_id,
+          unseal(job.token_box, run.id),
+          new Date(job.expires_at).getTime(),
+        );
+        await store.query(
+          "UPDATE lux_jobs SET machine_id=$2,state='active' WHERE run_id=$1",
+          [run.id, machine.id],
+        );
+      } else {
+        let machine = job.machine_id
+          ? await fly.get(job.machine_id)
+          : (await fly.list()).find(
+              (m) =>
+                m.config.metadata?.lux_run === run.id &&
+                m.config.metadata.lux_attempt === job.attempt_id,
+            );
+        if (machine && !job.machine_id) {
+          await store.query(
+            "UPDATE lux_jobs SET machine_id=$2,state='active' WHERE run_id=$1",
+            [run.id, machine.id],
+          );
+        }
+        const ended = ["completed", "stopped", "failed"].includes(run.state);
+        const failed =
+          machine?.state === "stopped" || machine?.state === "destroyed";
+        if (expired || ended || failed || job.state === "retiring") {
+          await store.query(
+            "UPDATE lux_jobs SET state='retiring',token_hash='' WHERE run_id=$1",
+            [run.id],
+          );
+          let providerStopped = true;
+          const sessions = [
+            run.sessionId,
+            run.explorerSessionId,
+            ...run.verifierSessionIds,
+          ];
+          if (run.sessionCreating) {
+            try {
+              const recovered = run.sessionAttempt
+                ? await api.findAttempt(
+                    run.sessionAttempt,
+                    Date.parse(run.createdAt),
+                  )
+                : undefined;
+              if (recovered) {
+                sessions.push(recovered.id);
+                await store.update("run", run.id, {
+                  sessionId: recovered.id,
+                  sessionCreating: false,
+                });
+              } else providerStopped = false;
+            } catch {
+              providerStopped = false;
+            }
+          }
+          for (const id of new Set(sessions.filter((v): v is string => !!v)))
+            try {
+              await api.cancel(id);
+              const session = await api.retrieve(id);
+              if (!["idle", "failed"].includes(session.status))
+                providerStopped = false;
+            } catch (error) {
+              if (!(error instanceof APIError && error.status === 404))
+                providerStopped = false;
+            }
+          if (!machine && !job.machine_id && job.started_at) {
+            await store.query(
+              "UPDATE lux_jobs SET error='Creation remains uncertain. Operator review is required; reconciliation will continue.' WHERE run_id=$1",
+              [run.id],
+            );
+            await store.update("run", run.id, {
+              state: "blocked",
+              error:
+                "Worker creation remains uncertain. Reconciliation will continue; no replacement will be launched.",
+            });
+            continue;
+          }
+          if (machine) await fly.destroy(machine, run.id, job.attempt_id);
+          ensure(
+            providerStopped,
+            "Provider cancellation remains unconfirmed.",
+            502,
+          );
+          await store.query(
+            "UPDATE lux_jobs SET state='retired',error=NULL,token_box='' WHERE run_id=$1",
+            [run.id],
+          );
+          if (!ended)
+            await store.update("run", run.id, {
+              state: "blocked",
+              error:
+                "Worker ended before completion. Review saved evidence and outstanding cleanup. No failed operation was repeated.",
+            });
+          await store.event(run.id, "Worker absence confirmed.");
+        } else if (
+          !machine &&
+          job.started_at &&
+          Date.now() - new Date(job.started_at).getTime() > 120000
+        ) {
+          await store.query(
+            "UPDATE lux_jobs SET state='retiring',token_hash='',error='Machine creation outcome requires operator review.' WHERE run_id=$1",
+            [run.id],
+          );
+          await store.update("run", run.id, {
+            state: "blocked",
+            error:
+              "Worker creation could not be confirmed. An operator must reconcile the Fly app before another attempt.",
+          });
+        }
+      }
+      processed++;
+    } catch {
+      await store.query(
+        "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1",
+        [run.id],
+      );
+    }
+  }
+  return { processed };
+}

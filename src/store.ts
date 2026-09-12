@@ -7,6 +7,7 @@ import type { Records, RecordBase } from "./domain.ts";
 
 export class Store {
   db: DatabaseSync;
+  private transactionQueue = Promise.resolve();
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(join(directory, "lux.sqlite"));
@@ -78,15 +79,23 @@ export class Store {
   active() {
     return this.list("run").filter((r) => ACTIVE.includes(r.state));
   }
-  transaction<T>(fn: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    const prior = this.transactionQueue;
+    let release!: () => void;
+    this.transactionQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prior;
     try {
-      const result = fn();
+      this.db.exec("BEGIN IMMEDIATE");
+      const result = await fn();
       this.db.exec("COMMIT");
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
+    } finally {
+      release();
     }
   }
   claim(owner: string): boolean {
@@ -128,5 +137,22 @@ export class Store {
   }
   close() {
     this.db.close();
+  }
+  reserveAction(runId: string, cleanup: boolean) {
+    const run = this.get("run", runId);
+    ensure(
+      cleanup
+        ? run.state === "cleaning"
+        : ["running", "verifying"].includes(run.state),
+      "Run is not accepting actions.",
+    );
+    if (!cleanup) {
+      ensure(
+        Date.now() < run.deadline &&
+          run.actions < run.snapshot.agent.maxActions,
+        "Run limit reached.",
+      );
+      this.update("run", runId, { actions: run.actions + 1 });
+    }
   }
 }

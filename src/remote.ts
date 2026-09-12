@@ -1,0 +1,109 @@
+import { randomUUID } from "node:crypto";
+import { ensure, UserError } from "./domain.ts";
+import type { Storage } from "./storage.ts";
+import { AgentsAPI } from "./provider.ts";
+import type { AgentToolParam } from "openai/resources/beta/agents/agents";
+import type { PendingAction, ToolResult } from "./provider.ts";
+
+export function remoteConnection(origin: string, runId: string, token: string) {
+  ensure(
+    new URL(origin).protocol === "https:" ||
+      process.env.LUX_TEST_TRANSPORT === "1",
+    "Worker control requests require HTTPS.",
+  );
+  return async function rpc<T>(
+    operation: string,
+    method: string,
+    args: unknown[] = [],
+  ): Promise<T> {
+    const response = await fetch(`${origin}/api/worker/${operation}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(
+        { runId, requestId: randomUUID(), method, args },
+        (_key, value) => (value === undefined ? null : value),
+      ),
+      signal: AbortSignal.timeout(45000),
+      redirect: "error",
+    });
+    const data = (await response.json()) as { value: T; error?: string };
+    if (!response.ok)
+      throw new UserError(
+        data.error || "Worker control request failed.",
+        response.status,
+      );
+    return data.value;
+  };
+}
+export type RPC = ReturnType<typeof remoteConnection>;
+export function remoteStore(rpc: RPC): Storage {
+  return new Proxy({} as Storage, {
+    get(_target, property) {
+      if (property === "transaction")
+        return () => {
+          throw new Error("Workers cannot create runs.");
+        };
+      if (property === "close" || property === "release") return async () => {};
+      if (property === "claim") return async () => true;
+      return (...args: unknown[]) => rpc("store", String(property), args);
+    },
+  });
+}
+export class RemoteAgentsAPI extends AgentsAPI {
+  rpc: RPC;
+  constructor(rpc: RPC) {
+    super("remote-only");
+    this.rpc = rpc;
+  }
+  override create(
+    _instructions: string,
+    _tools: AgentToolParam[],
+    _input: string,
+    runId: string,
+    attempt?: string,
+  ) {
+    return this.rpc<Awaited<ReturnType<AgentsAPI["create"]>>>(
+      "provider",
+      "create",
+      [runId, attempt],
+    );
+  }
+  override retrieve(id: string) {
+    return this.rpc<Awaited<ReturnType<AgentsAPI["retrieve"]>>>(
+      "provider",
+      "retrieve",
+      [id],
+    );
+  }
+  override result(id: string, action: PendingAction, result: ToolResult) {
+    return this.rpc<Awaited<ReturnType<AgentsAPI["result"]>>>(
+      "provider",
+      "result",
+      [id, action, result],
+    );
+  }
+  override message(id: string, message: string) {
+    return this.rpc<Awaited<ReturnType<AgentsAPI["message"]>>>(
+      "provider",
+      "message",
+      [id, message],
+    );
+  }
+  override cancel(id: string) {
+    return this.rpc<Awaited<ReturnType<AgentsAPI["cancel"]>>>(
+      "provider",
+      "cancel",
+      [id],
+    );
+  }
+  override findAttempt(attempt: string, since: number) {
+    return this.rpc<Awaited<ReturnType<AgentsAPI["findAttempt"]>>>(
+      "provider",
+      "findAttempt",
+      [attempt, since],
+    );
+  }
+}

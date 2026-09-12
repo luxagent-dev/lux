@@ -1,0 +1,574 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { randomBytes, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { Pool } from "pg";
+import { PostgresStore, database } from "../src/postgres.ts";
+import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
+import { seal, unseal } from "../src/secrets.ts";
+import { enqueue, command } from "../src/hosted-runs.ts";
+import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
+import { workerAPI } from "../src/worker-api.ts";
+import {
+  remoteConnection,
+  remoteStore,
+  RemoteAgentsAPI,
+} from "../src/remote.ts";
+import { Runner } from "../src/runner.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import { Fly } from "../src/fly.ts";
+import type { FlyMachine } from "../src/fly.ts";
+import { dispatch } from "../src/dispatch.ts";
+import { createTarget } from "./target.ts";
+
+test("credential encryption binds ciphertext to its owner and project", () => {
+  process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  const encrypted = seal("private target value", "alice:project");
+  assert.equal(unseal(encrypted, "alice:project"), "private target value");
+  assert.throws(() => unseal(encrypted, "bob:project"));
+  assert.throws(() => unseal(encrypted.slice(0, -4) + "AAAA", "alice:project"));
+});
+
+test(
+  "hosted storage, admission, worker boundaries, evidence and lifecycle",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async () => {
+    const url = process.env.LUX_TEST_DATABASE_URL!;
+    assert.match(
+      new URL(url).pathname,
+      /^\/lux_test_[a-z0-9_]+$/,
+      "Use a disposable test database.",
+    );
+    process.env.DATABASE_URL = url;
+    process.env.LUX_TEST_TRANSPORT = "1";
+    process.env.AUTH_SECRET = randomBytes(32).toString("hex");
+    process.env.OPENAI_API_KEY = "local-test-not-real";
+    process.env.CRON_SECRET = "local-test";
+    process.env.FLY_APP = "lux-test";
+    process.env.FLY_API_TOKEN = "local-test";
+    process.env.FLY_IMAGE = "registry.fly.io/lux-test@sha256:" + "a".repeat(64);
+    process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+    process.env.AWS_REGION = "us-east-1";
+    process.env.AWS_ACCESS_KEY_ID = "local-test";
+    process.env.AWS_SECRET_ACCESS_KEY = "local-test-only";
+    process.env.S3_BUCKET = "lux-test";
+    const pool = database();
+    await pool.query(
+      await readFile(
+        new URL("../migrations/001_hosted.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    const objects = new Map<string, Buffer>();
+    const s3 = createServer(async (req, res) => {
+      assert.match(req.headers.authorization || "", /^AWS4-HMAC-SHA256 /);
+      const key = req.url!.split("?")[0]!;
+      if (req.method === "PUT") {
+        assert.equal(req.headers["x-amz-server-side-encryption"], "AES256");
+        if (objects.has(key)) {
+          res.writeHead(412).end();
+          return;
+        }
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        objects.set(key, Buffer.concat(chunks));
+        res.writeHead(200, { ETag: '"test"' }).end();
+      } else if (req.method === "GET") {
+        const body = objects.get(key);
+        if (!body) {
+          res.writeHead(404).end();
+          return;
+        }
+        res
+          .writeHead(200, {
+            "Content-Length": body.length,
+            "Content-Type": "application/json",
+          })
+          .end(body);
+      } else res.writeHead(405).end();
+    });
+    await new Promise<void>((r) => s3.listen(0, "127.0.0.1", r));
+    const address = s3.address();
+    assert(address && typeof address === "object");
+    process.env.AWS_ENDPOINT_URL_S3 = `http://127.0.0.1:${address.port}`;
+    const target = await createTarget();
+    class FakeAPI extends AgentsAPI {
+      override async create(
+        instructions: string,
+        _tools: Parameters<AgentsAPI["create"]>[1],
+        _input: string,
+        runId: string,
+        attempt?: string,
+      ) {
+        assert(instructions.includes(MODEL));
+        assert(!instructions.includes("private-test-value"));
+        return {
+          id: `test-${runId}`,
+          agent: { model: MODEL },
+          status: "running",
+          required_actions: [],
+          metadata: { lux_run: runId, lux_attempt: attempt || "" },
+        } as unknown as Awaited<ReturnType<AgentsAPI["create"]>>;
+      }
+      override async cancel(_id: string) {}
+      override async message(_id: string, _message: string) {}
+    }
+    const fakeAPI = new FakeAPI("test");
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const request = new Request(`http://127.0.0.1${req.url}`, {
+        method: req.method,
+        headers: req.headers as Record<string, string>,
+        body: Buffer.concat(chunks),
+      });
+      let response: Response;
+      try {
+        response = await workerAPI(
+          request,
+          req.url!.split("/").at(-1)!,
+          fakeAPI,
+        );
+      } catch (error) {
+        response = failure(error);
+      }
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(await response.text());
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const serverAddress = server.address();
+    assert(serverAddress && typeof serverAddress === "object");
+    const origin = `http://127.0.0.1:${serverAddress.port}`;
+    process.env.APP_ORIGIN = origin;
+    const owner = `test:${randomUUID()}`,
+      alice = new PostgresStore(owner),
+      bob = new PostgresStore(`test:${randomUUID()}`);
+    const project = await alice.insert(
+      "project",
+      projectSchema.parse({
+        name: "Test",
+        origin: target.origin,
+        allowLocal: true,
+        credentialEnv: "LUX_TARGET_TEST",
+        notes: "Invalid credentials must return HTTP 401.",
+      }),
+    );
+    const agent = await alice.insert(
+      "agent",
+      agentSchema.parse({
+        projectId: project.id,
+        name: "Login",
+        task: project.notes,
+        maxMinutes: 5,
+        rules: [{ path: "/api/login", methods: ["POST"], effect: "session" }],
+      }),
+    );
+    let runner: Runner | undefined;
+    try {
+      await assert.rejects(() => bob.get("project", project.id), /not found/);
+      await assert.rejects(
+        () => bob.update("project", project.id, { name: "stolen" }),
+        /not found/,
+      );
+      await assert.rejects(
+        () => bob.insert("agent", { ...agent, projectId: project.id }),
+        /not found/,
+      );
+      const starts = await Promise.allSettled([
+        enqueue(alice, agent.id),
+        enqueue(new PostgresStore(owner), agent.id),
+      ]);
+      assert.equal(starts.filter((s) => s.status === "fulfilled").length, 1);
+      const run = (await alice.list("run"))[0]!;
+      const job = (
+        await pool.query("SELECT * FROM lux_jobs WHERE run_id=$1", [run.id])
+      ).rows[0]!;
+      const token = unseal(job.token_box, run.id),
+        rpc = remoteConnection(origin, run.id, token),
+        remote = remoteStore(rpc);
+      await pool.query(
+        "UPDATE lux_jobs SET state='active',machine_id='test-machine',started_at=now() WHERE run_id=$1",
+        [run.id],
+      );
+      await assert.rejects(async () => remote.get("project", project.id));
+      await assert.rejects(
+        async () => remote.get("run", randomUUID()),
+        /not found|outside/,
+      );
+      await assert.rejects(
+        async () => remote.update("run", run.id, { snapshot: run.snapshot }),
+        /Immutable/,
+      );
+      await assert.rejects(
+        () =>
+          remoteConnection(origin, run.id, "wrong")("store", "get", [
+            "run",
+            run.id,
+          ]),
+        /authorization/,
+      );
+      const unauth = new Request(`${origin}/api/projects`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://attacker.test",
+        },
+        body: "{}",
+      });
+      await assert.rejects(() => hostedAPI(unauth, owner), /Cross-origin/);
+      const save = new Request(
+        `${origin}/api/projects/${project.id}/credentials`,
+        {
+          method: "PUT",
+          headers: {
+            "content-type": "application/json",
+            origin,
+            "x-lux-csrf": csrf(owner),
+          },
+          body: JSON.stringify({
+            name: "LUX_TARGET_TEST",
+            value: "private-test-value",
+          }),
+        },
+      );
+      assert.equal((await hostedAPI(save, owner)).status, 200);
+      const credential = (
+        await pool.query("SELECT value FROM lux_secrets WHERE owner=$1", [
+          owner,
+        ])
+      ).rows[0]!.value;
+      assert(!credential.includes("private-test-value"));
+      const boot = await rpc<{ credentials: Record<string, string> }>(
+        "bootstrap",
+        "get",
+      );
+      assert.equal(boot.credentials.LUX_TARGET_TEST, "private-test-value");
+      // Use the same execution and verification code over the real HTTP broker.
+      await alice.update("run", run.id, {
+        snapshot: {
+          ...run.snapshot,
+          project: { ...project, credentialEnv: "" },
+        },
+      });
+      runner = new Runner(remote, new RemoteAgentsAPI(rpc));
+      await runner.step(run.id);
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      const current = await remote.get("run", run.id);
+      const observed = await runner.executor.http(current, {
+        url: "/api/login",
+        method: "POST",
+        body: "{}",
+        identity: "explorer",
+      });
+      assert.equal(observed.observation.status, 200);
+      assert.equal(objects.size, 1);
+      const stored = (
+        await pool.query(
+          "SELECT data FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=$2",
+          [owner, observed.id],
+        )
+      ).rows[0]!.data;
+      assert.equal(stored.observation.body, undefined);
+      assert(stored.blob);
+      assert.deepEqual(await remote.get("evidence", observed.id), observed);
+      await assert.rejects(() => bob.get("evidence", observed.id), /not found/);
+      await assert.rejects(
+        async () =>
+          remote.update("run", run.id, { sessionId: "unrelated-session" }),
+        /outside this run/,
+      );
+      const savedObject = objects.entries().next().value!;
+      objects.set(savedObject[0], Buffer.from("{}"));
+      await assert.rejects(async () => remote.get("evidence", observed.id));
+      objects.set(savedObject[0], savedObject[1]);
+      const receiptId = randomUUID(),
+        receiptBody = JSON.stringify({
+          runId: run.id,
+          requestId: receiptId,
+          method: "event",
+          args: [run.id, "Exactly once event"],
+        });
+      const eventRequest = () =>
+        fetch(`${origin}/api/worker/store`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: receiptBody,
+        });
+      const firstEvent = await (await eventRequest()).json();
+      assert.deepEqual(await (await eventRequest()).json(), firstEvent);
+      assert.equal(
+        (await alice.forRun("event", run.id)).filter(
+          (e) => e.message === "Exactly once event",
+        ).length,
+        1,
+      );
+      const finding = (await runner.tool(current, "candidate", {
+        title: "Invalid login succeeds",
+        severity: "high",
+        surface: "/api/login",
+        expected: project.notes,
+        basis: project.notes,
+        actual: "HTTP 200",
+        steps: "Send invalid credentials.",
+        evidenceIds: [observed.id],
+        assertion: { field: "status", operator: "equals", value: 401 },
+      })) as RecordsFinding;
+      await remote.update("run", run.id, {
+        phase: "verify",
+        state: "verifying",
+        sessionId: undefined,
+      });
+      assert.equal(
+        (await remote.get("run", run.id)).sessionId,
+        undefined,
+        "Undefined fields must clear across JSON transport.",
+      );
+      const verification = await remote.get("run", run.id);
+      const replay = await runner.executor.http(verification, {
+        url: "/api/login",
+        method: "POST",
+        body: "{}",
+        identity: "verifier",
+      });
+      await runner.tool(verification, "verdict", {
+        decision: "confirmed",
+        explanation: "Fresh execution returns 200 instead of 401.",
+        evidenceIds: [replay.id],
+      });
+      assert.equal(
+        (await alice.get("finding", finding.id)).status,
+        "confirmed",
+      );
+      await assert.rejects(
+        async () =>
+          remote.update("finding", finding.id, {
+            expected: "Changed expectation",
+          }),
+        /immutable/,
+      );
+      await alice.update("run", run.id, { actions: agent.maxActions - 2 });
+      const reservations = await Promise.allSettled(
+        Array.from({ length: 5 }, () => remote.reserveAction(run.id, false)),
+      );
+      assert.equal(
+        reservations.filter((r) => r.status === "fulfilled").length,
+        2,
+      );
+      assert.equal((await alice.get("run", run.id)).actions, agent.maxActions);
+      await command(alice, run.id, "pause");
+      await assert.rejects(
+        async () => remote.reserveAction(run.id, false),
+        /limit|paused/,
+      );
+      await remote.update("run", run.id, { state: "running" });
+      assert.equal((await alice.get("run", run.id)).state, "pausing");
+      await command(alice, run.id, "stop");
+      await remote.update("run", run.id, { state: "verifying" });
+      assert.equal((await alice.get("run", run.id)).state, "stopping");
+      await runner.step(run.id);
+      assert.equal((await alice.get("run", run.id)).state, "stopped");
+      class FakeFly extends Fly {
+        machine: FlyMachine | null = {
+          id: "test-machine",
+          name: `lux-${run.id}`,
+          state: "started",
+          config: {
+            metadata: { lux_run: run.id, lux_attempt: job.attempt_id },
+          },
+        };
+        override async get(_id: string) {
+          return this.machine;
+        }
+        override async destroy(
+          machine: FlyMachine,
+          id: string,
+          attempt: string,
+        ) {
+          assert.equal(machine.config.metadata?.lux_run, id);
+          assert.equal(machine.config.metadata?.lux_attempt, attempt);
+          this.machine = null;
+        }
+      }
+      // No live model session is needed for the retirement check.
+      await alice.update("run", run.id, {
+        sessionId: undefined,
+        explorerSessionId: undefined,
+        verifierSessionIds: [],
+      });
+      const fly = new FakeFly();
+      await dispatch(fly);
+      assert.equal(fly.machine, null);
+      assert.equal(
+        (
+          await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+            run.id,
+          ])
+        ).rows[0]!.state,
+        "retired",
+      );
+      await assert.rejects(
+        async () => remote.get("run", run.id),
+        /authorization/,
+      );
+      assert.equal(
+        (
+          await pool.query("SELECT minutes FROM lux_usage WHERE owner=$1", [
+            owner,
+          ])
+        ).rows[0]!.minutes,
+        15,
+        "Rejected duplicate admission must roll back budget.",
+      );
+      // A creation response can disappear after Fly has created the machine.
+      // Reconcile the existing machine; never submit a second create request.
+      const second = await enqueue(alice, agent.id);
+      class LostCreateFly extends Fly {
+        machines: FlyMachine[] = [];
+        creates = 0;
+        override async create(
+          id: string,
+          attempt: string,
+          runToken: string,
+          _expires: number,
+        ): Promise<FlyMachine> {
+          this.creates++;
+          assert(runToken && runToken !== process.env.OPENAI_API_KEY);
+          this.machines.push({
+            id: "lost-response-machine",
+            name: `lux-${id}`,
+            state: "started",
+            config: { metadata: { lux_run: id, lux_attempt: attempt } },
+          });
+          throw new Error("Response lost after creation.");
+        }
+        override async list() {
+          return this.machines;
+        }
+        override async get(id: string) {
+          return this.machines.find((m) => m.id === id) || null;
+        }
+        override async destroy(
+          machine: FlyMachine,
+          id: string,
+          attempt: string,
+        ) {
+          assert.equal(machine.config.metadata?.lux_run, id);
+          assert.equal(machine.config.metadata?.lux_attempt, attempt);
+          this.machines = [];
+        }
+      }
+      const lostFly = new LostCreateFly();
+      await dispatch(lostFly);
+      assert.equal(
+        (
+          await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+            second.id,
+          ])
+        ).rows[0]!.state,
+        "launching",
+      );
+      await dispatch(lostFly);
+      assert.equal(lostFly.creates, 1);
+      assert.equal(
+        (
+          await pool.query("SELECT machine_id FROM lux_jobs WHERE run_id=$1", [
+            second.id,
+          ])
+        ).rows[0]!.machine_id,
+        "lost-response-machine",
+      );
+      await alice.update("run", second.id, {
+        sessionId: "provider-down-session",
+      });
+      await pool.query(
+        "UPDATE lux_jobs SET expires_at=now()-interval '1 second' WHERE run_id=$1",
+        [second.id],
+      );
+      class DownAPI extends FakeAPI {
+        override async cancel(_id: string): Promise<void> {
+          throw new Error("Provider unavailable.");
+        }
+      }
+      await dispatch(lostFly, new DownAPI("test"));
+      assert.equal(
+        lostFly.machines.length,
+        0,
+        "Provider failure must not prevent machine destruction.",
+      );
+      assert.equal(
+        (
+          await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+            second.id,
+          ])
+        ).rows[0]!.state,
+        "retiring",
+        "Unconfirmed model cancellation must stay pending.",
+      );
+      await alice.update("run", second.id, { sessionId: undefined });
+      await dispatch(lostFly);
+      assert.equal(
+        (
+          await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+            second.id,
+          ])
+        ).rows[0]!.state,
+        "retired",
+      );
+      await command(alice, second.id, "close");
+      assert.equal((await alice.get("run", second.id)).state, "failed");
+      const third = await enqueue(alice, agent.id);
+      const thirdJob = (
+        await pool.query(
+          "UPDATE lux_jobs SET state='active',machine_id='process-machine' WHERE run_id=$1 RETURNING *",
+          [third.id],
+        )
+      ).rows[0]!;
+      await command(alice, third.id, "stop");
+      const child = spawn(
+        process.execPath,
+        [fileURLToPath(new URL("../src/worker.ts", import.meta.url))],
+        {
+          env: {
+            NODE_ENV: "test",
+            PATH: process.env.PATH,
+            APP_ORIGIN: origin,
+            LUX_RUN_ID: third.id,
+            LUX_RUN_TOKEN: unseal(thirdJob.token_box, third.id),
+            LUX_EXPIRES_AT: String(new Date(thirdJob.expires_at).getTime()),
+            LUX_TEST_TRANSPORT: "1",
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      let output = "";
+      child.stdout.on("data", (b) => {
+        output += b.toString();
+      });
+      child.stderr.on("data", (b) => {
+        output += b.toString();
+      });
+      const timeout = setTimeout(() => child.kill("SIGKILL"), 10000);
+      const code = await new Promise<number | null>((resolve) =>
+        child.on("exit", resolve),
+      );
+      clearTimeout(timeout);
+      assert.equal(code, 0, output);
+      assert(!output.includes("private-test-value"));
+      assert.equal((await alice.get("run", third.id)).state, "stopped");
+      await dispatch(lostFly);
+    } finally {
+      await runner?.executor.close();
+      await target.close();
+      await new Promise<void>((r) => server.close(() => r()));
+      await new Promise<void>((r) => s3.close(() => r()));
+      await pool.end();
+    }
+  },
+);
+type RecordsFinding = import("../src/domain.ts").Finding;

@@ -74,7 +74,7 @@ async function setup() {
       ],
     }),
   );
-  const run = runner.startRun(agent.id);
+  const run = await runner.startRun(agent.id);
   store.update("run", run.id, {
     state: "running",
     sessionId: "explorer",
@@ -135,7 +135,7 @@ test("scope rejects other hosts, prefixes, encoded paths, private addresses and 
       }),
     );
     assert.equal(overlap(s.agent, { ...s.agent, name: "Other" }), true);
-    assert.throws(() => s.runner.startRun(s.agent.id), /unfinished run/);
+    await assert.rejects(() => s.runner.startRun(s.agent.id), /unfinished run/);
     for (const ip of [
       "127.0.0.1",
       "10.0.0.2",

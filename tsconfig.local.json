@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "dist",
+    "rootDir": ".",
+    "jsx": "react-jsx",
+    "incremental": false
+  },
+  "include": ["src/**/*.ts", "web/**/*.ts", "test/**/*.ts"],
+  "exclude": ["node_modules"]
+}

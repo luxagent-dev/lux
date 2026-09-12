@@ -7,3 +7,9 @@ data/
 test-results/
 playwright-report/
 .DS_Store
+.next/
+public/app.js
+public/style.css
+next-env.d.ts
+*.tsbuildinfo
+.vercel/

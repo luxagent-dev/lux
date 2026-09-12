@@ -1,0 +1,8 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
+RUN npm ci --omit=dev && npx playwright install --with-deps chromium
+COPY src ./src
+USER node
+CMD ["node","src/worker.ts"]

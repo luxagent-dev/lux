@@ -300,7 +300,10 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
   const secrets = [
     ...Object.entries(process.env)
       .filter(
-        ([k, v]) => /KEY|TOKEN|SECRET|PASSWORD/i.test(k) && v && v.length >= 6,
+        ([k, v]) =>
+          /KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL|LUX_TARGET_/i.test(k) &&
+          v &&
+          v.length >= 6,
       )
       .map(([, v]) => v!),
     ...extraSecrets,

@@ -44,7 +44,7 @@ try {
         ],
       }),
     );
-    const run = runner.startRun(agent.id);
+    const run = await runner.startRun(agent.id);
     runs.push(run.id);
     let last = "";
     const until = Date.now() + 300000;

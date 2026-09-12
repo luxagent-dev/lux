@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
-import { Store } from "./store.ts";
+import type { Storage } from "./storage.ts";
 import { Executor } from "./executor.ts";
 import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
@@ -18,7 +18,7 @@ import {
 import type { Run, Evidence, Finding, Resource } from "./domain.ts";
 
 export class Runner {
-  store: Store;
+  store: Storage;
   executor: Executor;
   api: AgentsAPI;
   owner = randomUUID();
@@ -26,16 +26,16 @@ export class Runner {
   timer?: ReturnType<typeof setInterval>;
   heartbeat?: ReturnType<typeof setInterval>;
   closing = false;
-  constructor(store: Store, api = new AgentsAPI()) {
+  constructor(store: Storage, api = new AgentsAPI()) {
     this.store = store;
     this.api = api;
     this.executor = new Executor(store);
   }
-  startRun(agentId: string): Run {
-    return this.store.transaction(() => {
-      const agent = this.store.get("agent", agentId),
-        project = this.store.get("project", agent.projectId);
-      const active = this.store.active();
+  async startRun(agentId: string): Promise<Run> {
+    return await this.store.transaction(async () => {
+      const agent = await this.store.get("agent", agentId),
+        project = await this.store.get("project", agent.projectId);
+      const active = await this.store.active();
       ensure(
         !active.some((r) => r.agentId === agentId),
         "This agent already has an unfinished run.",
@@ -51,7 +51,7 @@ export class Runner {
         `This scope overlaps with ${conflict?.snapshot.agent.name}. Stop that run or narrow the assignment.`,
         409,
       );
-      const run = this.store.insert("run", {
+      const run = await this.store.insert("run", {
         agentId,
         snapshot: { agent, project },
         state: "queued",
@@ -62,27 +62,30 @@ export class Runner {
         cleanPasses: 0,
         discoveryVersion: 0,
       });
-      this.store.event(run.id, "Run queued.");
+      await this.store.event(run.id, "Run queued.");
       if (agent.intervalMinutes)
-        this.store.update("agent", agentId, {
+        await this.store.update("agent", agentId, {
           nextRunAt: Date.now() + agent.intervalMinutes * 60000,
         });
       return run;
     });
   }
   async control(runId: string, command: string, message?: string) {
-    const run = this.store.get("run", runId);
+    const run = await this.store.get("run", runId);
     if (command === "pause") {
       ensure(
         ["running", "verifying", "queued"].includes(run.state),
         "This run cannot be paused now.",
         409,
       );
-      this.store.update("run", runId, {
+      await this.store.update("run", runId, {
         state: "pausing",
         remainingMs: Math.max(0, run.deadline - Date.now()),
       });
-      this.store.event(runId, "Pause requested. New test actions are blocked.");
+      await this.store.event(
+        runId,
+        "Pause requested. New test actions are blocked.",
+      );
     } else if (command === "resume") {
       ensure(
         ["paused", "blocked"].includes(run.state),
@@ -100,7 +103,9 @@ export class Runner {
         409,
       );
       ensure(
-        !this.store.forRun("resource", runId).some((r) => r.state === "failed"),
+        !(await this.store.forRun("resource", runId)).some(
+          (r) => r.state === "failed",
+        ),
         "Cleanup is unfinished. Use Stop to recheck resource absence.",
         409,
       );
@@ -110,9 +115,9 @@ export class Runner {
           message ||
             "Resume within the same scope. Inspect current state before any write. Do not repeat uncertain operations.",
         );
-      if (this.store.get("run", runId).state !== run.state)
-        return this.store.get("run", runId);
-      this.store.update("run", runId, {
+      if ((await this.store.get("run", runId)).state !== run.state)
+        return await this.store.get("run", runId);
+      await this.store.update("run", runId, {
         state:
           run.phase === "verify"
             ? "verifying"
@@ -124,18 +129,18 @@ export class Runner {
           Date.now() +
           (run.remainingMs ?? Math.max(0, run.deadline - Date.now())),
       });
-      this.store.event(runId, "Run resumed.");
+      await this.store.event(runId, "Run resumed.");
     } else if (command === "stop") {
       ensure(
         !["completed", "stopped", "failed"].includes(run.state),
         "Run has already ended.",
         409,
       );
-      this.store.update("run", runId, {
+      await this.store.update("run", runId, {
         state: "stopping",
         stopReason: "Stopped by user",
       });
-      this.store.event(
+      await this.store.event(
         runId,
         "Stop requested. Cleanup will follow the current operation.",
       );
@@ -156,9 +161,9 @@ export class Runner {
         409,
       );
       await this.api.message(run.sessionId, message);
-      this.store.event(runId, `User instruction: ${redact(message)}`);
+      await this.store.event(runId, `User instruction: ${redact(message)}`);
     } else throw new Error("Unknown run command.");
-    return this.store.get("run", runId);
+    return await this.store.get("run", runId);
   }
   instructions(run: Run): string {
     return `You are a software test agent in Lux. Use only supplied tools. Model: ${MODEL}.
@@ -174,22 +179,22 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
   }
   async begin() {
     ensure(
-      this.store.claim(this.owner),
+      await this.store.claim(this.owner),
       "Another Lux worker owns this database.",
     );
-    this.heartbeat = setInterval(() => {
-      if (!this.store.claim(this.owner)) {
+    this.heartbeat = setInterval(async () => {
+      if (!(await this.store.claim(this.owner))) {
         this.closing = true;
         clearInterval(this.timer);
       }
     }, 5000);
-    for (const run of this.store.active()) {
+    for (const run of await this.store.active()) {
       if (["running", "verifying", "pausing", "queued"].includes(run.state)) {
-        this.store.update("run", run.id, {
+        await this.store.update("run", run.id, {
           state: "pausing",
           remainingMs: Math.max(0, run.deadline - Date.now()),
         });
-        this.store.event(
+        await this.store.event(
           run.id,
           "Worker restarted. Pausing for state review; browser identities were reset.",
         );
@@ -200,51 +205,51 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
   }
   async tick() {
     if (this.closing) return;
-    for (const agent of this.store.list("agent"))
+    for (const agent of await this.store.list("agent"))
       if (
         agent.intervalMinutes &&
         agent.nextRunAt &&
         agent.nextRunAt <= Date.now()
       ) {
-        if (!this.store.active().some((r) => r.agentId === agent.id)) {
+        if (!(await this.store.active()).some((r) => r.agentId === agent.id)) {
           try {
-            this.startRun(agent.id);
+            await this.startRun(agent.id);
           } catch {
-            this.store.update("agent", agent.id, {
+            await this.store.update("agent", agent.id, {
               nextRunAt: Date.now() + 60000,
             });
           }
         }
       }
     // Each run is user-created. Concurrent work never expands into extra explorers.
-    for (const run of this.store.active())
+    for (const run of await this.store.active())
       if (
         !this.busy.has(run.id) &&
         !["paused", "blocked"].includes(run.state)
       ) {
         this.busy.add(run.id);
         void this.step(run.id)
-          .catch((error) => {
-            const current = this.store.get("run", run.id);
+          .catch(async (error) => {
+            const current = await this.store.get("run", run.id);
             const message = redact(
               error instanceof Error ? error.message : "Run failed.",
             );
-            this.store.update("run", run.id, {
+            await this.store.update("run", run.id, {
               state: "blocked",
               error: message,
               remainingMs: Math.max(0, current.deadline - Date.now()),
             });
-            this.store.event(run.id, `Run blocked: ${message}`);
+            await this.store.event(run.id, `Run blocked: ${message}`);
           })
           .finally(() => this.busy.delete(run.id));
       }
   }
   async step(runId: string) {
-    let run = this.store.get("run", runId);
+    let run = await this.store.get("run", runId);
     if (run.state === "pausing") {
       if (run.sessionId) await this.api.cancel(run.sessionId);
-      if (this.store.get("run", runId).state === "pausing")
-        this.store.update("run", runId, { state: "paused" });
+      if ((await this.store.get("run", runId)).state === "pausing")
+        await this.store.update("run", runId, { state: "paused" });
       return;
     }
     if (run.state === "stopping" || run.state === "cleaning") {
@@ -256,14 +261,14 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       run.actions >= run.snapshot.agent.maxActions ||
       (run.toolCalls || 0) >= run.snapshot.agent.maxActions * 4
     ) {
-      this.store.update("run", runId, {
+      await this.store.update("run", runId, {
         state: "stopping",
         stopReason: "Run limit reached",
       });
       return;
     }
     if (run.completionRequested) {
-      this.store.update("run", runId, { state: "cleaning" });
+      await this.store.update("run", runId, { state: "cleaning" });
       return;
     }
     if (!run.sessionId) {
@@ -271,22 +276,21 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         !run.sessionCreating,
         "Session creation outcome is unknown. Reconcile before retrying.",
       );
-      this.store.update("run", runId, { sessionCreating: true });
+      await this.store.update("run", runId, { sessionCreating: true });
+      const candidate = run.candidateId
+        ? await this.store.get("finding", run.candidateId)
+        : undefined;
       const input =
         run.phase === "verify" && run.candidateId
           ? JSON.stringify({
-              candidate: this.store.get("finding", run.candidateId),
-              evidence: this.store
-                .forRun("evidence", runId)
-                .filter((e) =>
-                  this.store
-                    .get("finding", run.candidateId!)
-                    .evidenceIds.includes(e.id),
-                ),
+              candidate: await this.store.get("finding", run.candidateId),
+              evidence: (await this.store.forRun("evidence", runId)).filter(
+                (e) => candidate!.evidenceIds.includes(e.id),
+              ),
             })
           : "Begin the assigned test. Build scoped coverage, then use real product operations.";
       const attempt = randomUUID();
-      this.store.update("run", runId, { sessionAttempt: attempt });
+      await this.store.update("run", runId, { sessionAttempt: attempt });
       const session = await this.api
         .create(
           this.instructions(run),
@@ -295,7 +299,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
           runId,
           attempt,
         )
-        .catch((error: unknown) => {
+        .catch(async (error: unknown) => {
           if (
             error instanceof APIError &&
             error.status &&
@@ -303,15 +307,15 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
             error.status < 500 &&
             error.status !== 408
           )
-            this.store.update("run", runId, { sessionCreating: false });
+            await this.store.update("run", runId, { sessionCreating: false });
           throw error;
         });
       if (session.agent.model !== MODEL) {
         await this.api.cancel(session.id);
         throw new Error("The provider returned a different model.");
       }
-      const current = this.store.get("run", runId);
-      this.store.update("run", runId, {
+      const current = await this.store.get("run", runId);
+      await this.store.update("run", runId, {
         sessionId: session.id,
         sessionCreating: false,
         state: ["pausing", "stopping"].includes(current.state)
@@ -323,7 +327,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
           ? { verifierSessionIds: [...run.verifierSessionIds, session.id] }
           : { explorerSessionId: session.id }),
       });
-      this.store.event(
+      await this.store.event(
         runId,
         run.phase === "verify"
           ? "Independent verification started."
@@ -335,7 +339,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     ensure(session.agent.model === MODEL, "Unexpected model in session.");
     ensure(session.status !== "failed", "The agent session failed.");
     for (const action of session.required_actions) {
-      run = this.store.get("run", runId);
+      run = await this.store.get("run", runId);
       if (
         !["running", "verifying"].includes(run.state) ||
         session.id !== run.sessionId ||
@@ -347,15 +351,15 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     }
     if (
       session.status === "idle" &&
-      this.store.get("run", runId).sessionId === session.id &&
-      !this.store.get("run", runId).completionRequested
+      (await this.store.get("run", runId)).sessionId === session.id &&
+      !(await this.store.get("run", runId)).completionRequested
     ) {
-      this.store.update("run", runId, {
+      await this.store.update("run", runId, {
         state: "blocked",
         error: "Agent ended its turn without a verified completion record.",
         remainingMs: Math.max(0, run.deadline - Date.now()),
       });
-      this.store.event(
+      await this.store.event(
         runId,
         "Agent needs input. No completion was inferred from an idle session.",
       );
@@ -363,7 +367,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
   }
   async execute(run: Run, action: PendingAction) {
     const callPhase = `${run.phase}:${run.sessionId}`;
-    const previous = this.store.call(run.id, callPhase, action.call_id);
+    const previous = await this.store.call(run.id, callPhase, action.call_id);
     if (previous?.state === "started")
       throw new Error(
         "A prior tool action has an unknown result. Inspect evidence before resuming; it will not be repeated.",
@@ -371,9 +375,9 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     let result: ToolResult;
     if (previous?.result) result = JSON.parse(previous.result) as ToolResult;
     else {
-      this.store.beginCall(run.id, callPhase, action.call_id);
-      this.store.update("run", run.id, {
-        toolCalls: (this.store.get("run", run.id).toolCalls || 0) + 1,
+      await this.store.beginCall(run.id, callPhase, action.call_id);
+      await this.store.update("run", run.id, {
+        toolCalls: ((await this.store.get("run", run.id)).toolCalls || 0) + 1,
       });
       try {
         result = {
@@ -390,8 +394,8 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
           ),
         };
       }
-      this.store.finishCall(run.id, callPhase, action.call_id, result);
-      this.store.event(
+      await this.store.finishCall(run.id, callPhase, action.call_id, result);
+      await this.store.event(
         run.id,
         result.success
           ? `${action.name} completed.`
@@ -400,13 +404,13 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     }
     await this.api.result(run.sessionId!, action, result);
     // Candidate/verdict tools persist state first; transitions happen after the result is durable.
-    let current = this.store.get("run", run.id);
+    let current = await this.store.get("run", run.id);
     if (["stopping", "cleaning", "blocked"].includes(current.state)) return;
     if (current.candidateId && current.phase === "explore") {
       await this.api.cancel(run.sessionId!);
-      current = this.store.get("run", run.id);
+      current = await this.store.get("run", run.id);
       if (["stopping", "cleaning", "blocked"].includes(current.state)) return;
-      this.store.update("run", run.id, {
+      await this.store.update("run", run.id, {
         phase: "verify",
         sessionId: undefined,
         state:
@@ -415,20 +419,20 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
             : "verifying",
       });
     } else if (current.phase === "verify" && current.candidateId) {
-      const finding = this.store.get("finding", current.candidateId);
+      const finding = await this.store.get("finding", current.candidateId);
       if (finding.status !== "candidate") {
         await this.api.cancel(run.sessionId!);
-        current = this.store.get("run", run.id);
+        current = await this.store.get("run", run.id);
         if (["stopping", "cleaning", "blocked"].includes(current.state)) return;
-        const count = this.store
-          .forRun("finding", run.id)
-          .filter((f) => f.status === "confirmed").length;
+        const count = (await this.store.forRun("finding", run.id)).filter(
+          (f) => f.status === "confirmed",
+        ).length;
         if (
           (finding.status === "confirmed" &&
             current.snapshot.agent.mode === "first") ||
           count >= current.snapshot.agent.maxFindings
         ) {
-          this.store.update("run", run.id, {
+          await this.store.update("run", run.id, {
             completionRequested: true,
             stopReason:
               current.snapshot.agent.mode === "first"
@@ -436,7 +440,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
                 : "Finding limit reached",
           });
         } else if (finding.status === "unresolved") {
-          this.store.update("run", run.id, {
+          await this.store.update("run", run.id, {
             state: "blocked",
             error:
               "Finding needs additional evidence or a clearer expectation.",
@@ -447,8 +451,8 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
             current.explorerSessionId,
             `Verification result: ${JSON.stringify(finding)}. Continue with the next independent scoped test. Update coverage.`,
           );
-          current = this.store.get("run", run.id);
-          this.store.update("run", run.id, {
+          current = await this.store.get("run", run.id);
+          await this.store.update("run", run.id, {
             phase: "explore",
             sessionId: current.explorerSessionId,
             candidateId: undefined,
@@ -462,14 +466,16 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       }
     }
   }
-  evidenceFor(run: Run, ids: string[]): Evidence[] {
-    return ids.map((id) => {
-      const e = this.store.get("evidence", id);
-      ensure(e.runId === run.id, "Evidence belongs to another run.");
-      return e;
-    });
+  async evidenceFor(run: Run, ids: string[]): Promise<Evidence[]> {
+    return Promise.all(
+      ids.map(async (id) => {
+        const e = await this.store.get("evidence", id);
+        ensure(e.runId === run.id, "Evidence belongs to another run.");
+        return e;
+      }),
+    );
   }
-  register(
+  async register(
     run: Run,
     input: Omit<
       Resource,
@@ -482,7 +488,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       | "contextId"
       | "candidateId"
     >,
-  ): Resource {
+  ): Promise<Resource> {
     for (const [url, method] of [
       [input.url, input.method],
       [input.verifyUrl, "GET"],
@@ -493,7 +499,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         "Cleanup and absence verification must be within scope.",
       );
     }
-    return this.store.insert("resource", {
+    return await this.store.insert("resource", {
       ...input,
       runId: run.id,
       contextId: this.executor.identity(run, input.identity).id,
@@ -506,11 +512,10 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     if (name === "inspect_run")
       return {
         candidate: run.candidateId
-          ? this.store.get("finding", run.candidateId)
+          ? await this.store.get("finding", run.candidateId)
           : null,
-        coverage: this.store.forRun("coverage", run.id),
-        evidence: this.store
-          .forRun("evidence", run.id)
+        coverage: await this.store.forRun("coverage", run.id),
+        evidence: (await this.store.forRun("evidence", run.id))
           .slice(-60)
           .map((e) => ({
             id: e.id,
@@ -527,7 +532,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     if (name === "http_request") {
       const args = schemas.http_request.parse(raw);
       const resource = args.cleanup
-        ? this.register(run, args.cleanup)
+        ? await this.register(run, args.cleanup)
         : undefined;
       const evidence = await this.executor.http(run, args);
       if (resource) {
@@ -554,7 +559,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
               return encodeURIComponent(String(value));
             },
           );
-        this.store.update("resource", resource.id, {
+        await this.store.update("resource", resource.id, {
           url: resolve(resource.url),
           verifyUrl: resolve(resource.verifyUrl),
         });
@@ -568,26 +573,26 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       return this.executor.mcp(run, args);
     }
     if (name === "register_cleanup")
-      return this.register(run, schemas.register_cleanup.parse(raw));
+      return await this.register(run, schemas.register_cleanup.parse(raw));
     if (name === "coverage") {
       ensure(run.phase === "explore", "Only the explorer can change coverage.");
       const args = schemas.coverage.parse(raw);
-      this.evidenceFor(run, args.evidenceIds);
+      await this.evidenceFor(run, args.evidenceIds);
       ensure(
         !["passed", "bug"].includes(args.status) || args.evidenceIds.length,
         "Terminal coverage needs evidence.",
       );
-      const existing = this.store
-        .forRun("coverage", run.id)
-        .find((c) => c.key === args.key);
+      const existing = (await this.store.forRun("coverage", run.id)).find(
+        (c) => c.key === args.key,
+      );
       if (!existing || existing.description !== args.description)
-        this.store.update("run", run.id, {
+        await this.store.update("run", run.id, {
           cleanPasses: 0,
           discoveryVersion: run.discoveryVersion + 1,
         });
       return existing
-        ? this.store.update("coverage", existing.id, args)
-        : this.store.insert("coverage", { ...args, runId: run.id });
+        ? await this.store.update("coverage", existing.id, args)
+        : await this.store.insert("coverage", { ...args, runId: run.id });
     }
     if (name === "candidate") {
       ensure(
@@ -610,7 +615,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
             ),
         "Finding is outside the test scope.",
       );
-      const evidence = this.evidenceFor(run, args.evidenceIds);
+      const evidence = await this.evidenceFor(run, args.evidenceIds);
       const failure = evidence.find(
         (e) =>
           canAssert(e, args.assertion) &&
@@ -628,7 +633,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         typeof failure.action.method === "string"
           ? failure.action.method
           : undefined;
-      const finding = this.store.insert("finding", {
+      const finding = await this.store.insert("finding", {
         ...args,
         method,
         runId: run.id,
@@ -640,7 +645,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
           run.snapshot.agent.role,
         ),
       });
-      this.store.update("run", run.id, {
+      await this.store.update("run", run.id, {
         candidateId: finding.id,
         cleanPasses: 0,
       });
@@ -652,10 +657,10 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         "No candidate to verify.",
       );
       const args = schemas.verdict.parse(raw),
-        finding = this.store.get("finding", run.candidateId);
-      const evidence = this.evidenceFor(run, args.evidenceIds);
+        finding = await this.store.get("finding", run.candidateId);
+      const evidence = await this.evidenceFor(run, args.evidenceIds);
       if (args.decision === "confirmed") {
-        const original = this.evidenceFor(run, finding.evidenceIds);
+        const original = await this.evidenceFor(run, finding.evidenceIds);
         ensure(
           evidence.some(
             (e) =>
@@ -682,15 +687,13 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
           "Confirmation requires new matching evidence from a separate verification context.",
         );
       }
-      const duplicate = this.store
-        .list("finding")
-        .find(
-          (f) =>
-            f.id !== finding.id &&
-            f.status === "confirmed" &&
-            f.fingerprint === finding.fingerprint,
-        );
-      return this.store.update("finding", finding.id, {
+      const duplicate = (await this.store.list("finding")).find(
+        (f) =>
+          f.id !== finding.id &&
+          f.status === "confirmed" &&
+          f.fingerprint === finding.fingerprint,
+      );
+      return await this.store.update("finding", finding.id, {
         status:
           args.decision === "confirmed" && duplicate
             ? "duplicate"
@@ -705,31 +708,33 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     if (name === "finish") {
       ensure(run.phase === "explore", "Verifier must give a verdict.");
       const args = schemas.finish.parse(raw),
-        coverage = this.store.forRun("coverage", run.id);
+        coverage = await this.store.forRun("coverage", run.id);
       ensure(
         coverage.length &&
           coverage.every((c) => ["passed", "bug"].includes(c.status)),
         "Coverage still has untested or blocked work.",
       );
       ensure(
-        !this.store
-          .forRun("finding", run.id)
-          .some((f) => ["candidate", "unresolved"].includes(f.status)),
+        !(await this.store.forRun("finding", run.id)).some((f) =>
+          ["candidate", "unresolved"].includes(f.status),
+        ),
         "Findings still need verification.",
       );
       ensure(args.discoveryComplete, "A complete discovery pass is required.");
+      const passEvidence = await this.store.forRun("evidence", run.id);
       if (run.passEvidenceAt)
         ensure(
           coverage.every((c) =>
-            c.evidenceIds.some(
-              (id) =>
-                this.store.get("evidence", id).createdAt > run.passEvidenceAt!,
+            c.evidenceIds.some((id) =>
+              passEvidence.some(
+                (e) => e.id === id && e.createdAt > run.passEvidenceAt!,
+              ),
             ),
           ),
           "The next pass needs fresh evidence for every coverage row.",
         );
       const passes = run.cleanPasses + 1;
-      this.store.update("run", run.id, {
+      await this.store.update("run", run.id, {
         cleanPasses: passes,
         passEvidenceAt: new Date().toISOString(),
       });
@@ -738,21 +743,21 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
           message:
             "Perform a second full scoped discovery pass. Recheck coverage with new evidence. New paths or defects reset the count.",
         };
-      this.store.update("run", run.id, {
+      await this.store.update("run", run.id, {
         completionRequested: true,
         stopReason: "Scoped coverage complete",
       });
-      this.store.event(run.id, args.summary);
+      await this.store.event(run.id, args.summary);
       return { message: "Testing finished. Cleanup will be verified." };
     }
     if (name === "report_blocker") {
       const args = schemas.report_blocker.parse(raw);
-      this.store.update("run", run.id, {
+      await this.store.update("run", run.id, {
         state: "pausing",
         error: args.reason,
         remainingMs: Math.max(0, run.deadline - Date.now()),
       });
-      this.store.event(run.id, args.reason);
+      await this.store.event(run.id, args.reason);
       return { message: "Pause requested." };
     }
     throw new Error("Unknown tool.");
@@ -771,18 +776,18 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         recovered,
         "The session creation result is still unknown. Retry Stop after the provider records the session.",
       );
-      this.store.update("run", run.id, {
+      await this.store.update("run", run.id, {
         sessionId: recovered.id,
         sessionCreating: false,
       });
-      run = this.store.get("run", run.id);
+      run = await this.store.get("run", run.id);
     }
     if (run.sessionId) await this.api.cancel(run.sessionId);
-    this.store.update("run", run.id, { state: "cleaning" });
+    await this.store.update("run", run.id, { state: "cleaning" });
     let failed = false;
-    for (const resource of this.store
-      .forRun("resource", run.id)
-      .filter((r) => r.state !== "complete")) {
+    for (const resource of (await this.store.forRun("resource", run.id)).filter(
+      (r) => r.state !== "complete",
+    )) {
       try {
         const cleanupRun = {
           ...run,
@@ -812,7 +817,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
             resource.state !== "failed",
             "Prior cleanup outcome is uncertain. Reconcile before repeating a write.",
           );
-          this.store.update("resource", resource.id, {
+          await this.store.update("resource", resource.id, {
             state: "failed",
             error: "Cleanup started; result is not yet verified.",
           });
@@ -840,13 +845,13 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
             "Resource absence was not confirmed.",
           );
         }
-        this.store.update("resource", resource.id, {
+        await this.store.update("resource", resource.id, {
           state: "complete",
           error: undefined,
         });
       } catch (error) {
         failed = true;
-        this.store.update("resource", resource.id, {
+        await this.store.update("resource", resource.id, {
           state: "failed",
           error: redact(
             error instanceof Error ? error.message : "Cleanup failed.",
@@ -855,7 +860,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       }
     }
     if (failed) {
-      this.store.update("run", run.id, {
+      await this.store.update("run", run.id, {
         state: "blocked",
         error:
           "Cleanup needs attention. Inspect remaining resources before retrying Stop.",
@@ -863,13 +868,13 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       return;
     }
     await this.executor.closeRun(run.id);
-    this.store.update("run", run.id, {
+    await this.store.update("run", run.id, {
       state: run.completionRequested ? "completed" : "stopped",
       error: run.uncertainWrite
         ? "An external write had an unknown result. Review its evidence before another run."
         : undefined,
     });
-    this.store.event(
+    await this.store.event(
       run.id,
       "Run ended. Registered resource cleanup is complete.",
     );
@@ -882,6 +887,6 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
     while (this.busy.size)
       await new Promise((resolve) => setTimeout(resolve, 100));
     await this.executor.close();
-    this.store.release(this.owner);
+    await this.store.release(this.owner);
   }
 }

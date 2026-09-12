@@ -1,0 +1,39 @@
+import type { Records, RecordBase, Run } from "./domain.ts";
+
+type Result<T> = T | Promise<T>;
+export interface Storage {
+  list<K extends keyof Records>(kind: K): Result<Records[K][]>;
+  get<K extends keyof Records>(kind: K, id: string): Result<Records[K]>;
+  insert<K extends keyof Records>(
+    kind: K,
+    data: Omit<Records[K], keyof RecordBase>,
+  ): Result<Records[K]>;
+  update<K extends keyof Records>(
+    kind: K,
+    id: string,
+    changes: Partial<Omit<Records[K], keyof RecordBase>>,
+  ): Result<Records[K]>;
+  forRun<K extends "event" | "evidence" | "finding" | "coverage" | "resource">(
+    kind: K,
+    runId: string,
+  ): Result<Records[K][]>;
+  event(runId: string, message: string): Result<Records["event"]>;
+  active(): Result<Run[]>;
+  transaction<T>(fn: () => Promise<T>): Promise<T>;
+  claim(owner: string): Result<boolean>;
+  release(owner: string): Result<void>;
+  call(
+    runId: string,
+    phase: string,
+    callId: string,
+  ): Result<{ state: string; result: string | null } | undefined>;
+  beginCall(runId: string, phase: string, callId: string): Result<void>;
+  finishCall(
+    runId: string,
+    phase: string,
+    callId: string,
+    result: unknown,
+  ): Result<void>;
+  close(): Result<void>;
+  reserveAction(runId: string, cleanup: boolean): Result<void>;
+}

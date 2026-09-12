@@ -1,0 +1,99 @@
+import { remoteConnection, remoteStore, RemoteAgentsAPI } from "./remote.ts";
+import { Runner } from "./runner.ts";
+import { ensure } from "./domain.ts";
+import type { Run } from "./domain.ts";
+
+const runId = process.env.LUX_RUN_ID,
+  origin = process.env.APP_ORIGIN,
+  token = process.env.LUX_RUN_TOKEN;
+ensure(runId && origin && token, "Worker configuration is missing.");
+const hardEnd = Number(process.env.LUX_EXPIRES_AT);
+ensure(
+  Number.isFinite(hardEnd) && hardEnd > Date.now(),
+  "Worker allocation expired.",
+);
+// This timer is independent of the agent, network calls, and pause state.
+setTimeout(
+  () => process.exit(1),
+  Math.min(hardEnd - Date.now(), 250 * 60000),
+).unref();
+const rpc = remoteConnection(origin, runId, token),
+  store = remoteStore(rpc),
+  runner = new Runner(store, new RemoteAgentsAPI(rpc));
+let stopping = false;
+process.on("SIGTERM", () => {
+  stopping = true;
+});
+process.on("SIGINT", () => {
+  stopping = true;
+});
+try {
+  const boot = await rpc<{ run: Run; credentials: Record<string, string> }>(
+    "bootstrap",
+    "get",
+  );
+  for (const [name, value] of Object.entries(boot.credentials)) {
+    ensure(
+      /^LUX_TARGET_[A-Z0-9_]+$/.test(name),
+      "Invalid target credential name.",
+    );
+    process.env[name] = value;
+  }
+  if (!["queued", "stopping", "pausing"].includes(boot.run.state)) {
+    await store.update("run", runId, {
+      state: "pausing",
+      remainingMs: Math.max(0, boot.run.deadline - Date.now()),
+      error:
+        "Worker restarted. Review state before resuming; browser identities were lost.",
+    });
+  }
+  for (;;) {
+    const command = await rpc<{
+      id: string;
+      command: string;
+      message?: string;
+    } | null>("heartbeat", "get");
+    if (command) {
+      try {
+        if (["resume", "message"].includes(command.command))
+          await runner.control(runId, command.command, command.message);
+        await rpc("ack", "done", [command.id]);
+      } catch {
+        await store.event(
+          runId,
+          "Control command could not be applied. Review the run state.",
+        );
+        await rpc("ack", "done", [command.id]);
+      }
+    }
+    let run = await store.get("run", runId);
+    if (stopping || Date.now() > hardEnd - 120000) {
+      await store.update("run", runId, {
+        state: "stopping",
+        stopReason: "Worker shutdown or allocation limit",
+      });
+      run = await store.get("run", runId);
+    }
+    if (["completed", "stopped", "failed"].includes(run.state)) break;
+    if (!["paused", "blocked"].includes(run.state)) {
+      try {
+        await runner.step(runId);
+      } catch {
+        await store.update("run", runId, {
+          state: "blocked",
+          error:
+            "Worker operation failed. Inspect durable evidence before resuming; uncertain operations will not repeat.",
+        });
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+} catch {
+  // Do not print responses, tokens, target credentials, or provider errors.
+  console.error(
+    "Worker stopped after a control connection failure. Reconciliation is required.",
+  );
+  process.exitCode = 1;
+} finally {
+  await runner.executor.close();
+}

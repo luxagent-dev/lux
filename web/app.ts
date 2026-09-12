@@ -16,6 +16,8 @@ type RunSummary = Omit<Run, "snapshot"> & {
   agentName: string;
 };
 interface State {
+  hosted?: boolean;
+  ready?: boolean;
   csrf: string;
   model: string;
   keyPresent: boolean;
@@ -25,6 +27,12 @@ interface State {
   findings: Finding[];
 }
 interface Detail {
+  worker?: {
+    state: string;
+    error?: string | null;
+    expires_at: string;
+    heartbeat_at?: string | null;
+  } | null;
   run: Run;
   events: Activity[];
   evidence: Evidence[];
@@ -53,7 +61,8 @@ const date = (value: string) =>
   });
 let state: State;
 let tab = "activity";
-let editing: { type: "agent" | "project"; id?: string } | undefined;
+let editing:
+  { type: "agent" | "project" | "credential"; id?: string } | undefined;
 let detail: Detail | undefined;
 let loading = false;
 function notice(message: string) {
@@ -83,9 +92,13 @@ async function refresh() {
   loading = true;
   try {
     state = await request<State>("/api/state");
-    $("connection").textContent = state.keyPresent
-      ? "API key configured"
-      : "API key missing";
+    $("credentials").hidden = !state.hosted;
+    $("connection").textContent =
+      state.hosted && !state.ready
+        ? "Service setup is incomplete"
+        : state.keyPresent
+          ? "API key configured"
+          : "API key missing";
     const filter = $<HTMLSelectElement>("project-filter"),
       selected = filter.value;
     filter.innerHTML =
@@ -206,7 +219,9 @@ function renderRun(data: Detail) {
   const { run, events, findings, coverage, resources, evidence } = data;
   const terminal = ["completed", "stopped", "failed"].includes(run.state),
     canPause = ["queued", "running", "verifying"].includes(run.state),
-    canResume = ["paused", "blocked"].includes(run.state);
+    canResume =
+      ["paused", "blocked"].includes(run.state) &&
+      (!data.worker || data.worker.state === "active");
   let pane = "";
   if (tab === "activity")
     pane = `<div class="feed">${
@@ -248,6 +263,22 @@ function renderRun(data: Detail) {
       : "<p>No disposable resources registered.</p>";
   $("content").innerHTML =
     `<a class="back" href="#agent/${run.agentId}">← Agent history</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["activity", "findings", "coverage", "evidence", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+  if (data.worker && tab === "cleanup") {
+    document
+      .querySelector(".tabs")
+      ?.insertAdjacentHTML(
+        "afterend",
+        `<p>Worker allocation: ${esc(data.worker.state)}. ${esc(data.worker.error || "")}</p>`,
+      );
+  }
+  if (data.worker?.state === "retired" && run.state === "blocked") {
+    document
+      .querySelector(".detail-head .actions")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<button data-control="close" data-run="${run.id}">Close after manual review</button>`,
+      );
+  }
   $("message-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     void act(async () => {
@@ -269,7 +300,21 @@ function field(
 ) {
   return `<label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;
 }
-function openEditor(type: "agent" | "project", id?: string) {
+function openEditor(type: "agent" | "project" | "credential", id?: string) {
+  if (type === "credential") {
+    if (!state.projects.length) {
+      notice("Add a project first.");
+      return;
+    }
+    editing = { type };
+    $("editor-title").textContent = "Save target credential";
+    $("save-editor").textContent = "Save credential";
+    $("form-error").textContent = "";
+    $("editor-fields").innerHTML =
+      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId">${state.projects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>${field("name", "Configured credential variable", "", "text", 'required placeholder="LUX_TARGET_API_TOKEN"')}${field("value", "Credential value", "", "password", 'required autocomplete="off" maxlength="12000"')}<p class="hint">Use a credential variable configured on this project or its MCP connection. Values are encrypted and are never shown after saving.</p>`;
+    $<HTMLDialogElement>("editor").showModal();
+    return;
+  }
   if (type === "agent" && !state.projects.length) {
     notice("Add the application as a project first.");
     return openEditor("project");
@@ -306,6 +351,15 @@ function openEditor(type: "agent" | "project", id?: string) {
         "JSON array. Set name, url, tools, and readOnlyTools. Each agent selects its own tool scope. Writes require a registered HTTP cleanup operation.";
   }
   $<HTMLDialogElement>("editor").showModal();
+  if (type === "project" && state.hosted) {
+    const local = document.querySelector<HTMLInputElement>(
+      'input[name="allowLocal"]',
+    );
+    if (local) {
+      local.disabled = true;
+      local.closest("label")!.hidden = true;
+    }
+  }
 }
 async function act(fn: () => Promise<void>) {
   try {
@@ -317,6 +371,7 @@ async function act(fn: () => Promise<void>) {
   }
 }
 $("new-project").addEventListener("click", () => openEditor("project"));
+$("credentials").addEventListener("click", () => openEditor("credential"));
 $("new-agent").addEventListener("click", () => openEditor("agent"));
 for (const id of ["close-editor", "cancel-editor"])
   $(id).addEventListener("click", () => $<HTMLDialogElement>("editor").close());
@@ -359,6 +414,13 @@ $("content").addEventListener("click", (event) => {
     });
   if (button.dataset.control)
     void act(async () => {
+      if (
+        button.dataset.control === "close" &&
+        !confirm(
+          "Close this run after manual review? This does not delete resources or certify cleanup.",
+        )
+      )
+        return;
       button.disabled = true;
       try {
         await request(`/api/runs/${button.dataset.run}/control`, "POST", {
@@ -400,7 +462,13 @@ $("editor-form").addEventListener("submit", async (event) => {
   const get = (key: string) => String(data.get(key) || "");
   $<HTMLButtonElement>("save-editor").disabled = true;
   try {
-    if (editing.type === "project") {
+    if (editing.type === "credential") {
+      await request(`/api/projects/${get("projectId")}/credentials`, "PUT", {
+        name: get("name"),
+        value: get("value"),
+      });
+      $<HTMLFormElement>("editor-form").reset();
+    } else if (editing.type === "project") {
       const project: ProjectInput = {
         name: get("name"),
         origin: get("origin"),

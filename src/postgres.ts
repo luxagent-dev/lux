@@ -1,0 +1,210 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import type { PoolClient } from "pg";
+import type { Storage } from "./storage.ts";
+import { ACTIVE, ensure } from "./domain.ts";
+import type { Records, RecordBase } from "./domain.ts";
+import { putEvidence, readEvidence } from "./evidence-bucket.ts";
+
+let pool: Pool | undefined;
+export function database() {
+  ensure(process.env.DATABASE_URL, "DATABASE_URL is required.", 503);
+  return (pool ||= new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 5,
+    connectionTimeoutMillis: 10000,
+    idleTimeoutMillis: 10000,
+  }));
+}
+export class PostgresStore implements Storage {
+  readonly owner: string;
+  readonly pool: Pool;
+  private context = new AsyncLocalStorage<PoolClient>();
+  constructor(owner: string, connection = database()) {
+    ensure(owner.length > 0 && owner.length < 200, "Invalid account.", 401);
+    this.owner = owner;
+    this.pool = connection;
+  }
+  query(sql: string, values: unknown[] = []) {
+    return (this.context.getStore() || this.pool).query(sql, values);
+  }
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.context.getStore()) return fn();
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Serialize account commands and admission checks, not external test work.
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+        [this.owner],
+      );
+      const result = await this.context.run(client, fn);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  async list<K extends keyof Records>(kind: K): Promise<Records[K][]> {
+    const result = await this.query(
+      "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 ORDER BY sequence DESC",
+      [this.owner, kind],
+    );
+    return result.rows.map((r) => r.data as Records[K]);
+  }
+  async get<K extends keyof Records>(kind: K, id: string): Promise<Records[K]> {
+    ensure(
+      /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
+        id,
+      ),
+      `${kind} not found.`,
+      404,
+    );
+    const result = await this.query(
+      "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
+      [this.owner, kind, id],
+    );
+    ensure(result.rows[0], `${kind} not found.`, 404);
+    return this.hydrate(result.rows[0].data) as Promise<Records[K]>;
+  }
+  async insert<K extends keyof Records>(
+    kind: K,
+    data: Omit<Records[K], keyof RecordBase>,
+  ): Promise<Records[K]> {
+    if ("runId" in data) await this.get("run", String(data.runId));
+    if ("projectId" in data) await this.get("project", String(data.projectId));
+    const row = {
+      ...data,
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+    } as Records[K];
+    let saved: unknown = row;
+    if (kind === "evidence") {
+      const evidence = row as Records["evidence"];
+      const blob = await putEvidence(this.owner, evidence);
+      saved = {
+        ...evidence,
+        action: {},
+        observation: {
+          url: evidence.observation.url,
+          status: evidence.observation.status,
+        },
+        blob,
+      };
+    }
+    await this.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+      [this.owner, kind, row.id, JSON.stringify(saved)],
+    );
+    return row;
+  }
+  async update<K extends keyof Records>(
+    kind: K,
+    id: string,
+    changes: Partial<Omit<Records[K], keyof RecordBase>>,
+  ): Promise<Records[K]> {
+    ensure(
+      !["evidence", "event"].includes(kind),
+      "Evidence and activity are immutable.",
+    );
+    ensure(
+      /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
+        id,
+      ),
+      `${kind} not found.`,
+      404,
+    );
+    const clean = { ...changes } as Record<string, unknown>;
+    delete clean.id;
+    delete clean.createdAt;
+    delete clean.runId;
+    for (const key of Object.keys(clean))
+      if (clean[key] === undefined) clean[key] = null;
+    const result = await this.query(
+      `UPDATE lux_records SET data=jsonb_strip_nulls(data || $4::jsonb || jsonb_build_object('updatedAt', $5::text)) WHERE owner=$1 AND kind=$2 AND id=$3 RETURNING data`,
+      [this.owner, kind, id, JSON.stringify(clean), new Date().toISOString()],
+    );
+    ensure(result.rows[0], `${kind} not found.`, 404);
+    return result.rows[0].data as Records[K];
+  }
+  async forRun<
+    K extends "event" | "evidence" | "finding" | "coverage" | "resource",
+  >(kind: K, runId: string, hydrate = true): Promise<Records[K][]> {
+    await this.get("run", runId);
+    const result = await this.query(
+      "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 AND data->>'runId'=$3 ORDER BY sequence",
+      [this.owner, kind, runId],
+    );
+    if (!hydrate) return result.rows.map((r) => r.data as Records[K]);
+    return Promise.all(result.rows.map((r) => this.hydrate(r.data))) as Promise<
+      Records[K][]
+    >;
+  }
+  event(runId: string, message: string) {
+    return this.insert("event", { runId, message });
+  }
+  async active() {
+    return (await this.list("run")).filter((r) => ACTIVE.includes(r.state));
+  }
+  async call(runId: string, phase: string, callId: string) {
+    const result = await this.query(
+      "SELECT state,result FROM lux_calls WHERE owner=$1 AND run_id=$2 AND phase=$3 AND call_id=$4",
+      [this.owner, runId, phase, callId],
+    );
+    return result.rows[0] as
+      { state: string; result: string | null } | undefined;
+  }
+  async beginCall(runId: string, phase: string, callId: string) {
+    await this.query(
+      "INSERT INTO lux_calls VALUES($1,$2,$3,$4,'started',NULL)",
+      [this.owner, runId, phase, callId],
+    );
+  }
+  async finishCall(
+    runId: string,
+    phase: string,
+    callId: string,
+    result: unknown,
+  ) {
+    await this.query(
+      "UPDATE lux_calls SET state='done',result=$5 WHERE owner=$1 AND run_id=$2 AND phase=$3 AND call_id=$4",
+      [this.owner, runId, phase, callId, JSON.stringify(result)],
+    );
+  }
+  async claim(_owner: string): Promise<boolean> {
+    throw new Error("Hosted workers require a run-scoped connection.");
+  }
+  async release(_owner: string) {}
+  async close() {}
+  private async hydrate(
+    data: Records[keyof Records] & { blob?: { key: string; hash: string } },
+  ) {
+    if (data.blob && "runId" in data)
+      return readEvidence(
+        this.owner,
+        data.runId,
+        data.id,
+        data.blob.key,
+        data.blob.hash,
+      );
+    return data;
+  }
+  async reserveAction(runId: string, cleanup: boolean) {
+    if (cleanup) {
+      ensure(
+        (await this.get("run", runId)).state === "cleaning",
+        "Run is not cleaning.",
+      );
+      return;
+    }
+    const result = await this.query(
+      `UPDATE lux_records SET data=jsonb_set(data,'{actions}',to_jsonb((data->>'actions')::int+1)) WHERE owner=$1 AND kind='run' AND id=$2 AND data->>'state' IN ('running','verifying') AND (data->>'deadline')::bigint>$3 AND (data->>'actions')::int<(data#>>'{snapshot,agent,maxActions}')::int RETURNING id`,
+      [this.owner, runId, Date.now()],
+    );
+    ensure(result.rowCount === 1, "Run limit reached or run is paused.");
+  }
+}

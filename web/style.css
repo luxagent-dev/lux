@@ -10,6 +10,9 @@
   --panel: #18181b;
   --selected: #252529;
 }
+.dashboard-root {
+  display: contents;
+}
 * {
   box-sizing: border-box;
 }
@@ -651,4 +654,20 @@ footer {
 }
 [hidden] {
   display: none !important;
+}
+[hidden] {
+  display: none !important;
+}
+.account-link {
+  position: fixed;
+  bottom: 10px;
+  left: 20px;
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .account-link {
+    position: static;
+    padding: 16px;
+    align-self: flex-start;
+  }
 }

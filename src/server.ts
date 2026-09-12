@@ -97,24 +97,27 @@ export async function createLux(
             csrf,
             model: MODEL,
             keyPresent: Boolean(process.env.OPENAI_API_KEY),
-            projects: store.list("project"),
-            agents: store.list("agent"),
-            runs: store.list("run").map(({ snapshot, ...run }) => ({
+            projects: await store.list("project"),
+            agents: await store.list("agent"),
+            runs: (await store.list("run")).map(({ snapshot, ...run }) => ({
               ...run,
               projectId: snapshot.project.id,
               agentName: snapshot.agent.name,
             })),
-            findings: store.list("finding"),
+            findings: await store.list("finding"),
           });
         if (path === "/api/projects" && request.method === "POST")
           return send(
             response,
             201,
-            store.insert("project", projectSchema.parse(await body(request))),
+            await store.insert(
+              "project",
+              projectSchema.parse(await body(request)),
+            ),
           );
         if (path === "/api/agents" && request.method === "POST") {
           const input = agentSchema.parse(await body(request));
-          const project = store.get("project", input.projectId);
+          const project = await store.get("project", input.projectId);
           ensure(
             input.mcpTools.every((t) =>
               project.mcps.some((c) =>
@@ -126,7 +129,7 @@ export async function createLux(
           return send(
             response,
             201,
-            store.insert("agent", {
+            await store.insert("agent", {
               ...input,
               ...(input.intervalMinutes
                 ? { nextRunAt: Date.now() + input.intervalMinutes * 60000 }
@@ -138,15 +141,15 @@ export async function createLux(
         if (agentMatch) {
           const id = agentMatch[1]!;
           if (request.method === "POST" && agentMatch[2])
-            return send(response, 201, runner.startRun(id));
+            return send(response, 201, await runner.startRun(id));
           if (request.method === "PUT" && !agentMatch[2]) {
             ensure(
-              !store.active().some((r) => r.agentId === id),
+              !(await store.active()).some((r) => r.agentId === id),
               "Stop the current run before changing its assignment.",
               409,
             );
             const input = agentSchema.parse(await body(request));
-            const project = store.get("project", input.projectId);
+            const project = await store.get("project", input.projectId);
             ensure(
               input.mcpTools.every((t) =>
                 project.mcps.some((c) =>
@@ -158,7 +161,7 @@ export async function createLux(
             return send(
               response,
               200,
-              store.update("agent", id, {
+              await store.update("agent", id, {
                 ...input,
                 nextRunAt: input.intervalMinutes
                   ? Date.now() + input.intervalMinutes * 60000
@@ -169,13 +172,17 @@ export async function createLux(
         }
         const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
         if (evidenceMatch && request.method === "GET")
-          return send(response, 200, store.get("evidence", evidenceMatch[1]!));
+          return send(
+            response,
+            200,
+            await store.get("evidence", evidenceMatch[1]!),
+          );
         const runMatch = path.match(
           /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export))?$/,
         );
         if (runMatch) {
           const id = runMatch[1]!,
-            run = store.get("run", id);
+            run = await store.get("run", id);
           if (request.method === "POST" && runMatch[2] === "control") {
             const data = z
               .object({
@@ -195,10 +202,10 @@ export async function createLux(
                 "Content-Disposition",
                 `attachment; filename="lux-${id}.json"`,
               );
-            const evidence = store.forRun("evidence", id);
+            const evidence = await store.forRun("evidence", id);
             return send(response, 200, {
               run,
-              events: store.forRun("event", id),
+              events: await store.forRun("event", id),
               evidence:
                 runMatch[2] === "export"
                   ? evidence
@@ -210,9 +217,9 @@ export async function createLux(
                         status: e.observation.status,
                       },
                     })),
-              findings: store.forRun("finding", id),
-              coverage: store.forRun("coverage", id),
-              resources: store.forRun("resource", id),
+              findings: await store.forRun("finding", id),
+              coverage: await store.forRun("coverage", id),
+              resources: await store.forRun("resource", id),
             });
           }
         }
@@ -275,7 +282,7 @@ export async function createLux(
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );
-      store.close();
+      await store.close();
     },
   };
 }

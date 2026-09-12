@@ -1,0 +1,505 @@
+import { z } from "zod";
+import { ensure, redact } from "./domain.ts";
+import type { Records, RecordBase, Run } from "./domain.ts";
+import { PostgresStore, database } from "./postgres.ts";
+import { digest, seal, unseal } from "./secrets.ts";
+import { jsonBody } from "./hosted-api.ts";
+import { Runner } from "./runner.ts";
+import { AgentsAPI } from "./provider.ts";
+import type { PendingAction, ToolResult } from "./provider.ts";
+import { toolDefinitions } from "./tools.ts";
+import { APIError } from "openai";
+import { workerRecords, runPatch } from "./worker-records.ts";
+
+const requestSchema = z
+  .object({
+    runId: z.string().uuid(),
+    requestId: z.string().uuid(),
+    method: z.string().max(50),
+    args: z.array(z.unknown()).max(5),
+  })
+  .strict();
+const kindSchema = z.enum([
+  "run",
+  "evidence",
+  "event",
+  "resource",
+  "coverage",
+  "finding",
+]);
+const relatedSchema = z.enum([
+  "evidence",
+  "event",
+  "resource",
+  "coverage",
+  "finding",
+]);
+const idSchema = z.string().uuid();
+const text = z.string().max(100000);
+async function ownedRecord(
+  store: PostgresStore,
+  runId: string,
+  kind: keyof Records,
+  id: string,
+) {
+  const row = await store.get(kind, id);
+  ensure(
+    kind === "run" ? id === runId : "runId" in row && row.runId === runId,
+    "Record is outside this run.",
+    403,
+  );
+  return row;
+}
+async function storeOperation(
+  store: PostgresStore,
+  run: Run,
+  method: string,
+  args: unknown[],
+) {
+  const id = run.id;
+  if (method === "get")
+    return ownedRecord(
+      store,
+      id,
+      kindSchema.parse(args[0]),
+      idSchema.parse(args[1]),
+    );
+  if (method === "active") return [await store.get("run", id)];
+  if (method === "list") {
+    const kind = z.enum(["run", "finding"]).parse(args[0]);
+    return kind === "run" ? [run] : store.forRun("finding", id);
+  }
+  if (method === "forRun") {
+    ensure(args[1] === id, "Wrong run.", 403);
+    return store.forRun(relatedSchema.parse(args[0]), id, false);
+  }
+  if (method === "reserveAction") {
+    ensure(args[0] === id, "Wrong run.", 403);
+    return store.reserveAction(id, z.boolean().parse(args[1]));
+  }
+  if (method === "event") {
+    ensure(args[0] === id, "Wrong run.", 403);
+    return store.event(id, redact(text.parse(args[1])));
+  }
+  if (["call", "beginCall", "finishCall"].includes(method)) {
+    ensure(args[0] === id, "Wrong run.", 403);
+    const phase = z.string().max(200).parse(args[1]),
+      call = z.string().max(200).parse(args[2]);
+    if (method === "call") return store.call(id, phase, call);
+    if (method === "beginCall") return store.beginCall(id, phase, call);
+    return store.finishCall(id, phase, call, redact(args[3]));
+  }
+  if (method === "insert") {
+    const kind = relatedSchema.parse(args[0]),
+      data = z.record(z.unknown()).parse(args[1]);
+    ensure(
+      data.runId === id && !("id" in data) && !("blob" in data),
+      "Invalid run record.",
+      403,
+    );
+    for (const key of Object.keys(data))
+      if (data[key] === null) delete data[key];
+    workerRecords[kind].parse(data);
+    if (kind === "finding")
+      ensure(data.status === "candidate", "New findings need verification.");
+    if (kind === "finding")
+      ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
+    return store.insert(
+      kind,
+      redact(data) as Omit<Records[typeof kind], keyof RecordBase>,
+    );
+  }
+  if (method === "update") {
+    const kind = z
+        .enum(["run", "resource", "coverage", "finding"])
+        .parse(args[0]),
+      recordId = idSchema.parse(args[1]);
+    await ownedRecord(store, id, kind, recordId);
+    const data = z.record(z.unknown()).parse(args[2]);
+    if (kind === "finding")
+      ensure(
+        Object.keys(data).every((k) =>
+          ["status", "verification", "evidenceIds", "duplicateOf"].includes(k),
+        ),
+        "Finding expectations are immutable.",
+        403,
+      );
+    if (kind === "resource")
+      ensure(
+        Object.keys(data).every((k) =>
+          ["url", "verifyUrl", "state", "error"].includes(k),
+        ),
+        "Resource identity and cleanup method are immutable.",
+        403,
+      );
+    ensure(
+      ![
+        "id",
+        "createdAt",
+        "runId",
+        "projectId",
+        "snapshot",
+        "agentId",
+        "actions",
+        "blob",
+      ].some((k) => k in data),
+      "Immutable field.",
+      403,
+    );
+    if (kind === "run") {
+      runPatch.parse(data);
+      const sessions = [
+        data.sessionId,
+        data.explorerSessionId,
+        ...(Array.isArray(data.verifierSessionIds)
+          ? data.verifierSessionIds
+          : []),
+      ].filter((s): s is string => typeof s === "string");
+      for (const session of sessions) {
+        ensure(
+          (
+            await store.query(
+              "SELECT 1 FROM lux_sessions WHERE session_id=$1 AND run_id=$2 AND owner=$3",
+              [session, id, store.owner],
+            )
+          ).rowCount === 1,
+          "Session is outside this run.",
+          403,
+        );
+      }
+      const job = (
+        await store.query("SELECT expires_at FROM lux_jobs WHERE run_id=$1", [
+          id,
+        ])
+      ).rows[0]!;
+      if (data.deadline !== undefined)
+        ensure(
+          typeof data.deadline === "number" &&
+            data.deadline <= new Date(job.expires_at).getTime() - 120000,
+          "Run exceeds its hard limit.",
+        );
+      // User pause and stop requests take priority over worker transitions.
+      if (
+        run.state === "stopping" &&
+        !["stopping", "cleaning", "stopped", "blocked"].includes(
+          String(data.state),
+        )
+      )
+        delete data.state;
+      if (
+        run.state === "pausing" &&
+        !["pausing", "paused", "stopping", "cleaning", "blocked"].includes(
+          String(data.state),
+        )
+      )
+        delete data.state;
+    }
+    if (kind !== "run") {
+      const {
+        id: _id,
+        createdAt: _created,
+        updatedAt: _updated,
+        ...current
+      } = await store.get(kind, recordId);
+      const merged = { ...current, ...data };
+      for (const key of Object.keys(merged))
+        if ((merged as Record<string, unknown>)[key] === null)
+          delete (merged as Record<string, unknown>)[key];
+      workerRecords[kind].parse(merged);
+    }
+    if (kind === "finding" && data.status === "confirmed") {
+      const current = await store.get("finding", recordId);
+      const duplicate = (await store.list("finding")).find(
+        (f) =>
+          f.id !== recordId &&
+          f.status === "confirmed" &&
+          f.fingerprint === current.fingerprint,
+      );
+      if (duplicate) {
+        data.status = "duplicate";
+        data.duplicateOf = duplicate.id;
+      }
+    }
+    return store.update(kind, recordId, redact(data));
+  }
+  throw new Error("Unsupported worker storage operation.");
+}
+async function providerOperation(
+  store: PostgresStore,
+  run: Run,
+  method: string,
+  args: unknown[],
+  api: AgentsAPI,
+) {
+  if (method === "create") {
+    ensure(
+      args[0] === run.id &&
+        args[1] === run.sessionAttempt &&
+        run.sessionCreating &&
+        !run.sessionId,
+      "Session creation is not authorized.",
+      409,
+    );
+    ensure(
+      ["queued", "running", "verifying"].includes(run.state) &&
+        Date.now() < run.deadline,
+      "Run is not active.",
+      409,
+    );
+    await store.transaction(async () => {
+      const count = (
+        await store.query(
+          "SELECT count(*)::int AS count FROM lux_session_attempts WHERE run_id=$1",
+          [run.id],
+        )
+      ).rows[0]!.count;
+      ensure(
+        count < run.snapshot.agent.maxFindings + 1,
+        "The verification session limit is reached.",
+        429,
+      );
+      const saved = await store.query(
+        "INSERT INTO lux_session_attempts VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING attempt_id",
+        [run.id, run.sessionAttempt],
+      );
+      ensure(
+        saved.rowCount === 1,
+        "This session creation was already attempted. Reconcile its result.",
+        409,
+      );
+    });
+    const candidate = run.candidateId
+      ? await store.get("finding", run.candidateId)
+      : null;
+    const input = candidate
+      ? JSON.stringify({
+          candidate,
+          evidence: await Promise.all(
+            candidate.evidenceIds.map((id) => store.get("evidence", id)),
+          ),
+        })
+      : "Begin the assigned test. Build scoped coverage, then use real product operations.";
+    const session = await api
+      .create(
+        new Runner(store).instructions(run),
+        toolDefinitions(run.phase, run.snapshot.agent.mcpTools.length > 0),
+        input,
+        run.id,
+        run.sessionAttempt,
+      )
+      .catch(async (error: unknown) => {
+        if (
+          error instanceof APIError &&
+          error.status &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 408
+        )
+          await store.update("run", run.id, { sessionCreating: false });
+        throw error;
+      });
+    // Save the provider ID before returning it across the network.
+    await store.query(
+      "INSERT INTO lux_sessions VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+      [session.id, run.id, store.owner],
+    );
+    ensure(
+      (
+        await store.query(
+          "SELECT 1 FROM lux_sessions WHERE session_id=$1 AND run_id=$2 AND owner=$3",
+          [session.id, run.id, store.owner],
+        )
+      ).rowCount === 1,
+      "Provider session ownership conflict.",
+      409,
+    );
+    await store.update("run", run.id, {
+      sessionId: session.id,
+      sessionCreating: false,
+      ...(run.phase === "verify"
+        ? { verifierSessionIds: [...run.verifierSessionIds, session.id] }
+        : { explorerSessionId: session.id }),
+    });
+    return session;
+  }
+  if (method === "findAttempt") {
+    ensure(args[0] === run.sessionAttempt, "Wrong session attempt.", 403);
+    const recovered = await api.findAttempt(
+      run.sessionAttempt!,
+      Date.parse(run.createdAt),
+    );
+    if (recovered) {
+      ensure(
+        recovered.metadata.lux_run === run.id,
+        "Provider session ownership conflict.",
+        403,
+      );
+      await store.query(
+        "INSERT INTO lux_sessions VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        [recovered.id, run.id, store.owner],
+      );
+    }
+    return recovered;
+  }
+  const sessionId = z.string().max(200).parse(args[0]);
+  ensure(
+    (
+      await store.query(
+        "SELECT 1 FROM lux_sessions WHERE session_id=$1 AND run_id=$2 AND owner=$3",
+        [sessionId, run.id, store.owner],
+      )
+    ).rowCount === 1,
+    "Session is outside this run.",
+    403,
+  );
+  if (method === "retrieve") return api.retrieve(sessionId);
+  if (method === "cancel") return api.cancel(sessionId);
+  if (method === "message") {
+    ensure(
+      ["running", "verifying", "paused", "blocked"].includes(run.state) &&
+        Date.now() < run.deadline,
+      "Run is not active.",
+      409,
+    );
+    return api.message(sessionId, text.parse(args[1]));
+  }
+  if (method === "result") {
+    const action = z
+      .object({
+        type: z.literal("function_call"),
+        turn_id: z.string(),
+        call_id: z.string(),
+        name: z.string(),
+        arguments: z.unknown(),
+      })
+      .passthrough()
+      .parse(args[1]);
+    const saved = await store.call(
+      run.id,
+      `${run.phase}:${sessionId}`,
+      action.call_id,
+    );
+    ensure(
+      saved?.state === "done" && saved.result,
+      "Tool result is not durable.",
+      409,
+    );
+    return api.result(
+      sessionId,
+      action as PendingAction,
+      JSON.parse(saved.result) as ToolResult,
+    );
+  }
+  throw new Error("Unsupported provider operation.");
+}
+export async function workerAPI(
+  request: Request,
+  operation: string,
+  api = new AgentsAPI(),
+) {
+  const input = requestSchema.parse(await jsonBody(request, 256000));
+  const token =
+    request.headers.get("authorization")?.replace(/^Bearer /, "") || "";
+  const job = (
+    await database().query(
+      `UPDATE lux_jobs SET rpc_count=rpc_count+1,
+        rpc_window_count=CASE WHEN rpc_window<now()-interval '10 seconds' THEN 1 ELSE rpc_window_count+1 END,
+        rpc_window=CASE WHEN rpc_window<now()-interval '10 seconds' THEN now() ELSE rpc_window END
+        WHERE run_id=$1 AND token_hash=$2 AND state IN ('launching','active') AND expires_at>now()
+        AND rpc_count<100000 AND (rpc_window<now()-interval '10 seconds' OR rpc_window_count<200) RETURNING *`,
+      [input.runId, digest(token)],
+    )
+  ).rows[0];
+  ensure(job, "Worker authorization expired or invalid.", 401);
+  const store = new PostgresStore(job.owner as string);
+  const run = await store.get("run", input.runId);
+  let value: unknown;
+  if (operation === "bootstrap") {
+    const credentials: Record<string, string> = {};
+    const rows = await store.query(
+      "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
+      [store.owner, run.snapshot.project.id],
+    );
+    const allowed = [
+      run.snapshot.project.credentialEnv,
+      ...run.snapshot.project.mcps.map((c) => c.credentialEnv),
+    ];
+    for (const row of rows.rows)
+      if (allowed.includes(row.name))
+        credentials[row.name] = unseal(
+          row.value,
+          `${store.owner}:${run.snapshot.project.id}:${row.name}`,
+        );
+    value = {
+      run,
+      credentials,
+      expiresAt: new Date(job.expires_at).getTime(),
+    };
+  } else if (operation === "heartbeat") {
+    await store.query(
+      "UPDATE lux_jobs SET heartbeat_at=now() WHERE run_id=$1",
+      [run.id],
+    );
+    value = await store.transaction(async () => {
+      const result = await store.query(
+        "UPDATE lux_commands SET state='started' WHERE id=(SELECT id FROM lux_commands WHERE run_id=$1 AND state='pending' ORDER BY created_at LIMIT 1) RETURNING id,command,message",
+        [run.id],
+      );
+      return result.rows[0] || null;
+    });
+  } else if (operation === "ack") {
+    await store.query(
+      "UPDATE lux_commands SET state='done' WHERE run_id=$1 AND id=$2 AND state='started'",
+      [run.id, idSchema.parse(input.args[0])],
+    );
+  } else {
+    ensure(
+      ["store", "provider"].includes(operation),
+      "Unknown operation.",
+      404,
+    );
+    // Journal before any effect. A lost response must not repeat a write.
+    const prior = await store.query(
+      "SELECT state,response FROM lux_rpc WHERE run_id=$1 AND request_id=$2",
+      [run.id, input.requestId],
+    );
+    if (prior.rows[0]) {
+      ensure(
+        prior.rows[0].state === "done",
+        "Previous operation has an unknown result.",
+        409,
+      );
+      return Response.json(
+        JSON.parse(unseal(prior.rows[0].response, input.runId)),
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
+      run.id,
+      input.requestId,
+    ]);
+    value =
+      operation === "store"
+        ? await store.transaction(async () =>
+            storeOperation(
+              store,
+              await store.get("run", run.id),
+              input.method,
+              input.args,
+            ),
+          )
+        : await providerOperation(store, run, input.method, input.args, api);
+    await store.query(
+      "UPDATE lux_rpc SET state='done',response=$3 WHERE run_id=$1 AND request_id=$2",
+      [
+        run.id,
+        input.requestId,
+        seal(JSON.stringify({ value: value ?? null }), run.id),
+      ],
+    );
+  }
+  return Response.json(
+    { value: value ?? null },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}

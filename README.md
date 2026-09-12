@@ -11,13 +11,18 @@ Use Node.js 24 or later.
 ```sh
 npm ci
 npx playwright install chromium
-npm run build
-npm start
+npm run start:local
 ```
 
 Open **http://127.0.0.1:3100**. Put `OPENAI_API_KEY` in `.env`. That file is ignored by Git. The key needs Agents API read/write and Responses write permissions.
 
-The dashboard is a local, single-operator application. It binds only to loopback and checks Host, Origin, and a per-process request token. It is not a public service with user accounts. Keep the Node process running for background and scheduled work. Closing the dashboard does not stop a run.
+Local mode is a single-operator application. It binds only to loopback and checks Host, Origin, and a per-process request token. Keep this process running for local background and scheduled work. Closing the dashboard does not stop a run.
+
+## Hosted deployment
+
+The default `npm run build` and `npm start` commands build and serve Next.js. Hosted mode uses GitHub login, account-scoped Neon PostgreSQL records, a durable run queue, isolated Fly Machines, and private S3 evidence. It does not use the local SQLite file.
+
+Follow [DEPLOYMENT.md](DEPLOYMENT.md) for service setup, credentials, limits, recovery, and live acceptance checks. Installation and build commands do not create cloud resources.
 
 ## Create an agent
 
@@ -99,6 +104,7 @@ The worker polls saved API state; it does not require a public webhook endpoint.
 npm run check
 npm test
 npm run build
+npm run build:local
 npm run test:browser
 npm run test:live
 ```
@@ -109,6 +115,6 @@ For manual evaluation, run `npm run demo` and add `http://127.0.0.1:3200` as a l
 
 ## Implementation
 
-Strict TypeScript on Node.js, the official OpenAI and MCP SDKs, Playwright, and SQLite. One server process owns the worker. The browser interface uses TypeScript and native HTML controls. There is no separate queue service or frontend framework.
+Strict TypeScript on Node.js, the official OpenAI and MCP SDKs, and Playwright. Next.js reuses the native HTML dashboard and existing test engine. PostgreSQL owns hosted run state and admission; each Fly worker has only run-scoped access. S3 stores evidence bodies. Local mode retains its separate SQLite store and loopback server. The SQLite recovery descriptions above refer to local mode; see the deployment guide for hosted limits and recovery.
 
 Official API references: [sessions](https://developers.openai.com/api/docs/guides/agents-api/sessions), [function tools](https://developers.openai.com/api/docs/guides/agents-api/tools/functions), and [Luna](https://developers.openai.com/api/docs/models/gpt-5.6-luna).
