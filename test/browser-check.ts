@@ -23,6 +23,20 @@ try {
   await page.getByRole("button", { name: "Create test", exact: true }).click();
   assert.equal(await page.locator("#f-projectName").isVisible(), false);
   assert.equal(await page.locator("#f-projectNotes").isVisible(), false);
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  const findingLimit = page.getByLabel("Maximum findings");
+  assert(await findingLimit.isHidden());
+  assert(await findingLimit.isDisabled());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert(await findingLimit.isVisible());
+  await findingLimit.fill("7");
+  await page.getByLabel("Stop rule").selectOption("first");
+  assert(await findingLimit.isHidden());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert.equal(await findingLimit.inputValue(), "7");
+  await findingLimit.fill("");
+  await page.getByLabel("Stop rule").selectOption("first");
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Login and session behavior");
   await page
@@ -50,6 +64,7 @@ try {
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
   assert.equal(app.store.list("project")[0]!.name, "https://example.test");
   const savedAgent = app.store.list("agent")[0]!;
+  assert.equal(savedAgent.maxFindings, 1);
   assert.equal(savedAgent.intervalMinutes, 120);
   assert.deepEqual(savedAgent.scheduleWindow, {
     days: [1, 2, 3, 4, 5, 6],
@@ -64,6 +79,11 @@ try {
     })
     .click();
   await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  assert(await findingLimit.isHidden());
+  assert(await findingLimit.isDisabled());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert(await findingLimit.isVisible());
+  await findingLimit.fill("7");
   assert.equal(
     await page.getByLabel("Minimum interval (minutes)").inputValue(),
     "120",
@@ -84,6 +104,21 @@ try {
   page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 7);
+  await page
+    .getByRole("button", {
+      name: "Edit Login and session behavior",
+      exact: true,
+    })
+    .click();
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  assert(await findingLimit.isVisible());
+  assert.equal(await findingLimit.inputValue(), "7");
+  await page.getByLabel("Stop rule").selectOption("first");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 1);
   await page
     .getByRole("button", { name: "Check and start", exact: true })
     .click();

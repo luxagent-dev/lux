@@ -561,6 +561,16 @@ function openEditor(
         '<p class="hint">Select the project for the target environment. To add an environment, cancel and add a project with its URL first. Review the assignment and scope for that target. The copy uses its project credentials and MCP connections. Runs and history are not copied. Repeat is set to 0 to prevent automatic runs.</p>',
       );
   }
+  if (type === "agent" || type === "setup") {
+    const mode = $<HTMLSelectElement>("f-mode");
+    const maxFindings = $<HTMLInputElement>("f-maxFindings");
+    const updateFindingLimit = () => {
+      maxFindings.disabled = mode.value === "first";
+      maxFindings.parentElement!.hidden = maxFindings.disabled;
+    };
+    mode.addEventListener("change", updateFindingLimit);
+    updateFindingLimit();
+  }
   $<HTMLDialogElement>("editor").showModal();
   if (["project", "setup"].includes(type) && state.hosted) {
     const local = document.querySelector<HTMLInputElement>(
@@ -1105,7 +1115,7 @@ $("editor-form").addEventListener("submit", async (event) => {
           rules: readRules(),
           mcpTools: [],
           mode: get("mode"),
-          maxFindings: Number(get("maxFindings")),
+          maxFindings: get("mode") === "first" ? 1 : Number(get("maxFindings")),
           maxMinutes: Number(get("maxMinutes")),
           maxActions: Number(get("maxActions")),
           intervalMinutes,
@@ -1132,7 +1142,7 @@ $("editor-form").addEventListener("submit", async (event) => {
           .map((s) => s.trim())
           .filter(Boolean),
         mode: get("mode"),
-        maxFindings: Number(get("maxFindings")),
+        maxFindings: get("mode") === "first" ? 1 : Number(get("maxFindings")),
         maxMinutes: Number(get("maxMinutes")),
         maxActions: Number(get("maxActions")),
         intervalMinutes,
