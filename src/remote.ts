@@ -78,6 +78,13 @@ export class RemoteAgentsAPI extends AgentsAPI {
       [id],
     );
   }
+  override latestTurn(id: string) {
+    return this.rpc<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>(
+      "provider",
+      "latestTurn",
+      [id],
+    );
+  }
   override result(id: string, action: PendingAction, result: ToolResult) {
     return this.rpc<Awaited<ReturnType<AgentsAPI["result"]>>>(
       "provider",

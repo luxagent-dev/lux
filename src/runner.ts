@@ -110,7 +110,8 @@ export class Runner {
         409,
       );
       if (run.sessionId)
-        await this.api.message(
+        await this.message(
+          runId,
           run.sessionId,
           message ||
             "Resume within the same scope. Inspect current state before any write. Do not repeat uncertain operations.",
@@ -160,7 +161,7 @@ export class Runner {
         "Resume the run before sending instructions.",
         409,
       );
-      await this.api.message(run.sessionId, message);
+      await this.message(runId, run.sessionId, message);
       await this.store.event(runId, `User instruction: ${redact(message)}`);
     } else throw new Error("Unknown run command.");
     return await this.store.get("run", runId);
@@ -176,6 +177,17 @@ Call report_blocker for missing scope, authentication, undefined expectations, o
 ${run.phase === "verify" ? "You are the verifier. Review the candidate skeptically. Reproduce with a fresh identity using only the same authorized scope. Verify the expected behavior has a valid basis. Call verdict. If safe reproduction is impossible, return unresolved." : "You are the explorer. Submit one candidate at a time. The application performs verification separately."}
 Project: ${JSON.stringify(redact(run.snapshot.project))}
 Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
+  }
+  async message(runId: string, sessionId: string, message: string) {
+    const turn = await this.api.latestTurn(sessionId);
+    // Input acceptance does not mean the new turn is visible yet.
+    await this.store.update("run", runId, {
+      ignoredTurnId:
+        turn && ["completed", "cancelled", "failed"].includes(turn.status)
+          ? turn.id
+          : undefined,
+    });
+    await this.api.message(sessionId, message);
   }
   async begin() {
     ensure(
@@ -247,7 +259,15 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
   async step(runId: string) {
     let run = await this.store.get("run", runId);
     if (run.state === "pausing") {
-      if (run.sessionId) await this.api.cancel(run.sessionId);
+      if (run.sessionId) {
+        await this.api.cancel(run.sessionId);
+        if (
+          !["idle", "failed"].includes(
+            (await this.api.retrieve(run.sessionId)).status,
+          )
+        )
+          return;
+      }
       if ((await this.store.get("run", runId)).state === "pausing")
         await this.store.update("run", runId, { state: "paused" });
       return;
@@ -349,11 +369,18 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       ensure(action.type === "function_call", "Unexpected environment action.");
       await this.execute(run, action);
     }
-    if (
-      session.status === "idle" &&
-      (await this.store.get("run", runId)).sessionId === session.id &&
-      !(await this.store.get("run", runId)).completionRequested
-    ) {
+    if (session.status === "idle") {
+      const turn = await this.api.latestTurn(session.id);
+      const current = await this.store.get("run", runId);
+      if (
+        !turn ||
+        turn.id === current.ignoredTurnId ||
+        !["completed", "cancelled", "failed"].includes(turn.status) ||
+        !["running", "verifying"].includes(current.state) ||
+        current.sessionId !== session.id ||
+        current.completionRequested
+      )
+        return;
       await this.store.update("run", runId, {
         state: "blocked",
         error: "Agent ended its turn without a verified completion record.",
@@ -447,7 +474,8 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
           });
         } else {
           ensure(current.explorerSessionId, "Explorer session is missing.");
-          await this.api.message(
+          await this.message(
+            run.id,
             current.explorerSessionId,
             `Verification result: ${JSON.stringify(finding)}. Continue with the next independent scoped test. Update coverage.`,
           );

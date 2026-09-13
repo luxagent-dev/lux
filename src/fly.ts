@@ -80,9 +80,14 @@ export class Fly {
       "Machine ownership does not match.",
       409,
     );
-    await this.request(`/${machine.id}?force=true`, "DELETE");
+    if (machine.state !== "destroyed")
+      await this.request(`/${machine.id}?force=true`, "DELETE");
+    const remaining = await this.get(machine.id);
     ensure(
-      (await this.get(machine.id)) === null,
+      remaining === null ||
+        (remaining.state === "destroyed" &&
+          remaining.config.metadata?.lux_run === runId &&
+          remaining.config.metadata.lux_attempt === attempt),
       "Machine deletion is not yet confirmed.",
       502,
     );

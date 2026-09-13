@@ -89,6 +89,7 @@ export const runPatch = z
       .optional(),
     phase: z.enum(["explore", "verify"]).optional(),
     sessionId: z.string().max(200).nullish(),
+    ignoredTurnId: z.string().max(200).nullish(),
     explorerSessionId: z.string().max(200).nullish(),
     verifierSessionIds: z.array(z.string().max(200)).max(100).optional(),
     candidateId: id.nullish(),

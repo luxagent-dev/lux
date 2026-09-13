@@ -41,6 +41,13 @@ export class AgentsAPI {
   async retrieve(id: string) {
     return this.client.beta.agents.sessions.retrieve(id);
   }
+  async latestTurn(id: string) {
+    const page = await this.client.beta.agents.sessions.turns.list(id, {
+      limit: 1,
+      order: "desc",
+    });
+    return page.data[0] ?? null;
+  }
   async result(id: string, action: PendingAction, result: ToolResult) {
     return this.client.beta.agents.sessions.events.create(id, {
       events: [

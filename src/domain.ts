@@ -132,6 +132,7 @@ export interface Run extends RecordBase {
   state: RunState;
   phase: "explore" | "verify";
   sessionId?: string;
+  ignoredTurnId?: string;
   explorerSessionId?: string;
   verifierSessionIds: string[];
   candidateId?: string;

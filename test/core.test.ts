@@ -23,6 +23,17 @@ import { createServer } from "node:http";
 import { APIError } from "openai";
 
 class QuietAPI extends AgentsAPI {
+  override async latestTurn(_id: string) {
+    return null as Awaited<ReturnType<AgentsAPI["latestTurn"]>>;
+  }
+  override async retrieve(id: string) {
+    return {
+      id,
+      agent: { model: MODEL },
+      status: "idle",
+      required_actions: [],
+    } as unknown as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
+  }
   results: ToolResult[] = [];
   cancellations: string[] = [];
   override async cancel(id: string) {
@@ -658,14 +669,75 @@ test("a concurrent Stop cannot be overwritten by Resume", async () => {
   try {
     s.store.update("run", s.run.id, { state: "paused", remainingMs: 60000 });
     let release!: () => void;
+    let started!: () => void;
+    const sending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     s.api.message = async () =>
       new Promise<void>((resolve) => {
         release = resolve;
+        started();
       });
     const resuming = s.runner.control(s.run.id, "resume");
+    await sending;
     await s.runner.control(s.run.id, "stop");
     release();
     await resuming;
+    assert.equal(s.run.state, "stopping");
+  } finally {
+    await s.close();
+  }
+});
+
+test("Resume ignores the old terminal turn but detects a new incomplete finish", async () => {
+  const s = await setup();
+  try {
+    let turn = { id: "old", status: "cancelled" } as NonNullable<
+      Awaited<ReturnType<AgentsAPI["latestTurn"]>>
+    >;
+    s.api.latestTurn = async () => turn;
+    s.store.update("run", s.run.id, { state: "paused", remainingMs: 60000 });
+    await s.runner.control(s.run.id, "resume");
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "running");
+    turn = { ...turn, id: "new", status: "queued" };
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "running");
+    turn = { ...turn, status: "completed" };
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "blocked");
+    await s.runner.control(s.run.id, "resume");
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "running");
+    const deadline = s.run.deadline;
+    s.store.update("run", s.run.id, { deadline: Date.now() - 1 });
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "stopping");
+    assert.ok(deadline > Date.now());
+  } finally {
+    await s.close();
+  }
+});
+
+test("Pause waits for provider cancellation and idle cannot overwrite Stop", async () => {
+  const s = await setup();
+  try {
+    const idle = await s.api.retrieve("explorer");
+    s.api.retrieve = async () => ({ ...idle, status: "in_progress" });
+    await s.runner.control(s.run.id, "pause");
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "pausing");
+    s.api.retrieve = async () => idle;
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "paused");
+    await s.runner.control(s.run.id, "resume");
+    s.api.latestTurn = async () => {
+      await s.runner.control(s.run.id, "stop");
+      return { id: "done", status: "completed" } as NonNullable<
+        Awaited<ReturnType<AgentsAPI["latestTurn"]>>
+      >;
+    };
+    await s.runner.step(s.run.id);
     assert.equal(s.run.state, "stopping");
   } finally {
     await s.close();

@@ -98,6 +98,9 @@ test(
     process.env.AWS_ENDPOINT_URL_S3 = `http://127.0.0.1:${address.port}`;
     const target = await createTarget();
     class FakeAPI extends AgentsAPI {
+      override async latestTurn(_id: string) {
+        return null as Awaited<ReturnType<AgentsAPI["latestTurn"]>>;
+      }
       override async create(
         instructions: string,
         _tools: Parameters<AgentsAPI["create"]>[1],
@@ -257,6 +260,13 @@ test(
       });
       runner = new Runner(remote, new RemoteAgentsAPI(rpc));
       await runner.step(run.id);
+      assert.equal(await runner.api.latestTurn(`test-${run.id}`), null);
+      await assert.rejects(
+        () => runner!.api.latestTurn("another-session"),
+        /outside/,
+      );
+      await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
+      assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");
       const current = await remote.get("run", run.id);
       const observed = await runner.executor.http(current, {

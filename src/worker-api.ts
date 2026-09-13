@@ -353,6 +353,7 @@ async function providerOperation(
     403,
   );
   if (method === "retrieve") return api.retrieve(sessionId);
+  if (method === "latestTurn") return api.latestTurn(sessionId);
   if (method === "cancel") return api.cancel(sessionId);
   if (method === "message") {
     ensure(
