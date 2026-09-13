@@ -70,6 +70,31 @@ export const projectSchema = z.object({
     .max(10)
     .default([]),
 });
+export const scheduleWindowSchema = z
+  .object({
+    days: z
+      .array(z.number().int().min(0).max(6))
+      .min(1)
+      .max(7)
+      .refine(
+        (days) => new Set(days).size === days.length,
+        "Select each day once.",
+      )
+      .default([0, 1, 2, 3, 4, 5, 6]),
+    start: z
+      .string()
+      .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+      .default("00:00"),
+    end: z
+      .string()
+      .regex(/^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/)
+      .default("24:00"),
+    maxRunsPerMonth: z.number().int().min(1).max(1000).default(30),
+  })
+  .refine(
+    (window) => window.start !== window.end,
+    "Start and end times must differ.",
+  );
 export const agentSchema = z
   .object({
     projectId: short,
@@ -85,6 +110,7 @@ export const agentSchema = z
     maxFindings: z.number().int().min(1).max(50).default(5),
     maxActions: z.number().int().min(5).max(1000).default(100),
     maxMinutes: z.number().int().min(1).max(240).default(20),
+    scheduleWindow: scheduleWindowSchema.default({}),
     intervalMinutes: z.number().int().min(0).max(10080).default(0),
   })
   .refine(
@@ -99,7 +125,13 @@ export interface RecordBase {
   updatedAt?: string;
 }
 export type Project = ProjectInput & RecordBase;
-export type Agent = AgentInput & RecordBase & { nextRunAt?: number };
+export type Agent = AgentInput &
+  RecordBase & {
+    nextRunAt?: number;
+    lastRunAt?: number;
+    scheduledMonth?: string;
+    scheduledRuns?: number;
+  };
 export interface Snapshot {
   agent: Agent;
   project: Project;

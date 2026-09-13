@@ -50,7 +50,11 @@ export function missingServices() {
   ].filter((name) => !process.env[name]);
 }
 
-export async function enqueue(store: PostgresStore, agentId: string) {
+export async function enqueue(
+  store: PostgresStore,
+  agentId: string,
+  scheduled = false,
+) {
   ensure(
     !missingServices().length,
     "Hosted services are not configured. Ask the operator to complete deployment.",
@@ -113,7 +117,7 @@ export async function enqueue(store: PostgresStore, agentId: string) {
       "Your monthly run-time allowance is reached.",
       429,
     );
-    const run = await new Runner(store).startRun(agentId);
+    const run = await new Runner(store).startRun(agentId, scheduled);
     const token = randomBytes(32).toString("base64url");
     await store.query(
       `INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,
