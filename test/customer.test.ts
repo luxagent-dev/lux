@@ -16,6 +16,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { enqueue } from "../src/hosted-runs.ts";
 import { cleanupTest, testReport } from "../src/customer-lifecycle.ts";
 import { customerGuide } from "../src/customer-guide.ts";
+import { dispatch } from "../src/dispatch.ts";
 
 test("customer token validation and every published operation's permission", () => {
   for (const [method, path, scope] of customerGuide.operations)
@@ -150,7 +151,10 @@ test(
         }),
       };
       const requestTest = () => api("/tests", "POST", input, testKey);
-      const first = await (await requestTest()).json();
+      const simultaneous = await Promise.all([requestTest(), requestTest()]);
+      const first = await simultaneous[0]!.json();
+      assert.equal((await simultaneous[1]!.json()).id, first.id);
+      assert.equal((await store.list("project")).length, 1);
       const retry = await requestTest();
       assert.equal(retry.headers.get("Idempotency-Replayed"), "true");
       assert.equal((await retry.json()).id, first.id);
@@ -216,12 +220,42 @@ test(
         [owner, run.id],
       );
       await store.update("run", run.id, { state: "stopped" });
+      const resource = await store.insert("resource", {
+        runId: run.id,
+        label: "Disposable deployment",
+        method: "DELETE",
+        url: "https://target.example.test/deployments/test",
+        verifyUrl: "https://target.example.test/deployments/test",
+        absentStatus: 404,
+        identity: "customer",
+        contextId: "test-context",
+        phase: "explore",
+        state: "pending",
+      });
+      assert.equal((await cleanupTest(store, first.id)).cleanupComplete, false);
+      await assert.rejects(api(`/agents/${agent.id}`, "DELETE"), /cleanup/);
+      await store.update("resource", resource.id, { state: "complete" });
+      await store.query(
+        "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES($1,$2,$3,false)",
+        ["local-session", run.id, owner],
+      );
+      assert.equal((await cleanupTest(store, first.id)).cleanupComplete, false);
+      await store.query("UPDATE lux_sessions SET closed=true WHERE owner=$1", [
+        owner,
+      ]);
       report = await cleanupTest(store, first.id);
       assert.equal(report.cleanupComplete, true);
       await assert.rejects(enqueue(store, agent.id), /closed or expired/);
       await api(`/agents/${agent.id}`, "DELETE");
       await api(`/projects/${first.project.id}`, "DELETE");
       assert.equal((await testReport(store, first.id)).runs[0]!.run.id, run.id);
+      const expired = await (await api("/tests", "POST", input)).json();
+      await store.query(
+        "UPDATE lux_tests SET expires_at=now()-interval '1 second' WHERE owner=$1 AND id=$2",
+        [owner, expired.id],
+      );
+      await dispatch();
+      assert.equal((await testReport(store, expired.id)).cleanupComplete, true);
       const isolated = await new PostgresStore(other).insert(
         "project",
         input.project,
