@@ -654,12 +654,7 @@ test("guided setup is atomic and reports exact invalid fields", async () => {
           "X-Lux-Csrf": state.csrf,
         },
         body: JSON.stringify({
-          project: {
-            name: "Guided project",
-            origin: target.origin,
-            allowLocal: true,
-            notes: "The page must load.",
-          },
+          project: { origin: target.origin, allowLocal: true },
           agent: {
             name: "Guided agent",
             task: "Check the page.",
@@ -675,6 +670,17 @@ test("guided setup is atomic and reports exact invalid fields", async () => {
     assert.equal(created.status, 201);
     const result = await created.json();
     assert.equal(result.agent.projectId, result.project.id);
+    assert.equal(result.project.name, target.origin);
+    const duplicate = await fetch(app.origin + "/api/projects", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Lux-Csrf": state.csrf,
+      },
+      body: JSON.stringify({ origin: target.origin, allowLocal: true }),
+    });
+    assert.equal(duplicate.status, 201);
+    assert.equal((await duplicate.json()).name, `${target.origin} (2)`);
     const checked = await fetch(
       `${app.origin}/api/agents/${result.agent.id}/preflight`,
       {
