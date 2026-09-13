@@ -496,7 +496,8 @@ label small {
 #token-form input[type="checkbox"] {
   width: auto;
 }
-#token-form fieldset {
+#token-form fieldset,
+#editor fieldset {
   border: 1px solid var(--line);
   margin: 16px 0;
   min-width: 0;

@@ -1,3 +1,4 @@
+import { scheduleDue } from "./schedule.ts";
 import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import type { Storage } from "./storage.ts";
@@ -35,15 +36,26 @@ export class Runner {
   }
   async startFix(findingId: string): Promise<Run> {
     const fix = await prepareFix(this.store, findingId);
-    return this.startRun(fix.snapshot.agent.id, fix);
+    return this.startRun(fix.snapshot.agent.id, false, fix);
   }
-  async startRun(agentId: string, fix?: FixPreparation): Promise<Run> {
+  async startRun(
+    agentId: string,
+    scheduled = false,
+    fix?: FixPreparation,
+  ): Promise<Run> {
     return await this.store.transaction(async () => {
       const agent =
           fix?.snapshot.agent || (await this.store.get("agent", agentId)),
         project =
           fix?.snapshot.project ||
           (await this.store.get("project", agent.projectId));
+      const now = Date.now();
+      if (scheduled)
+        ensure(
+          scheduleDue(agent, now),
+          "The schedule does not permit a run now.",
+          409,
+        );
       const active = await this.store.active();
       ensure(
         !active.some((r) => r.agentId === agentId),
@@ -87,10 +99,22 @@ export class Runner {
         discoveryVersion: 0,
       });
       await this.store.event(run.id, "Run queued.");
-      if (agent.intervalMinutes)
-        await this.store.update("agent", agentId, {
-          nextRunAt: Date.now() + agent.intervalMinutes * 60000,
-        });
+      const month = new Date(now).toISOString().slice(0, 7);
+      await this.store.update("agent", agentId, {
+        lastRunAt: now,
+        ...(agent.intervalMinutes
+          ? { nextRunAt: now + agent.intervalMinutes * 60000 }
+          : {}),
+        ...(scheduled
+          ? {
+              scheduledMonth: month,
+              scheduledRuns:
+                (agent.scheduledMonth === month
+                  ? (agent.scheduledRuns ?? 0)
+                  : 0) + 1,
+            }
+          : {}),
+      });
       return run;
     });
   }
@@ -256,7 +280,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       ) {
         if (!(await this.store.active()).some((r) => r.agentId === agent.id)) {
           try {
-            await this.startRun(agent.id);
+            if (scheduleDue(agent)) await this.startRun(agent.id, true);
           } catch {
             await this.store.update("agent", agent.id, {
               nextRunAt: Date.now() + 60000,

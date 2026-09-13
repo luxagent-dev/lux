@@ -150,7 +150,7 @@ export async function hostedAPI(
       .parse(await jsonBody(request));
     const finding = await store.get("finding", fixFinding);
     const source = await store.get("run", finding.runId);
-    return send(await enqueue(store, source.agentId, finding.id), 201);
+    return send(await enqueue(store, source.agentId, false, finding.id), 201);
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {

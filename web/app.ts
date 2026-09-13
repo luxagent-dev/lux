@@ -11,6 +11,16 @@ import type {
   ProjectInput,
 } from "../src/domain.ts";
 
+const weekDays = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
 type RunSummary = Omit<Run, "snapshot" | "prompts" | "fixCheck"> & {
   projectId: string;
   agentName: string;
@@ -250,7 +260,7 @@ function renderAgent(id: string) {
   if (!agent) return;
   const runs = state.runs.filter((r) => r.agentId === id);
   $("content").innerHTML =
-    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button data-copy="${id}">Copy agent</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `Every ${agent.intervalMinutes} minutes` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button data-copy="${id}">Copy agent</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `At least ${agent.intervalMinutes} minutes apart · ${esc((agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", "))} · ${esc(agent.scheduleWindow?.start ?? "00:00")}–${esc(agent.scheduleWindow?.end ?? "24:00")} UTC · Maximum ${agent.scheduleWindow?.maxRunsPerMonth ?? 30} scheduled runs per month` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
 }
 function runRow(run: RunSummary): string {
   const count = state.findings.filter(
@@ -450,7 +460,7 @@ function openEditor(
   else {
     const a = state.agents.find((a) => a.id === id);
     $("editor-fields").innerHTML =
-      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}<label for="f-rules">Scope</label><textarea id="f-rules" name="rules" rows="4" required placeholder="GET /login test\nPOST /api/login test session\nGET /api/session support">${esc(a?.rules.map((r) => `${r.methods.join(",")} ${r.path} ${r.purpose} ${r.effect}`).join("\n") || "")}</textarea><p class="hint">One rule per line: methods, path, test or support, and optional session. A final * permits a path prefix. Mark login/logout writes as session. Other writes require registered cleanup.</p><div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div>${field("intervalMinutes", "Repeat every (minutes)", String(copy ? 0 : a?.intervalMinutes || 0), "number", 'min="0" max="10080" required')}<p class="hint">Use 0 for manual runs. A scheduled run waits if this agent already has unfinished work.</p>`;
+      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}<label for="f-rules">Scope</label><textarea id="f-rules" name="rules" rows="4" required placeholder="GET /login test\nPOST /api/login test session\nGET /api/session support">${esc(a?.rules.map((r) => `${r.methods.join(",")} ${r.path} ${r.purpose} ${r.effect}`).join("\n") || "")}</textarea><p class="hint">One rule per line: methods, path, test or support, and optional session. A final * permits a path prefix. Mark login/logout writes as session. Other writes require registered cleanup.</p><div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div>${field("intervalMinutes", "Minimum interval (minutes)", String(copy ? 0 : a?.intervalMinutes || 0), "number", 'min="0" max="10080" required')}<p class="hint">Use 0 for manual runs. Scheduled runs wait until the interval has passed since the last run.</p><fieldset><legend>Schedule days (UTC)</legend>${weekDays.map((day, index) => `<label class="check-label"><input type="checkbox" name="scheduleDays" value="${index}" ${(a?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).includes(index) ? "checked" : ""}> ${day}</label>`).join("")}</fieldset><div class="field-row"><div>${field("scheduleStart", "Start time (UTC)", a?.scheduleWindow?.start ?? "00:00", "time", "required")}</div><div>${field("scheduleEnd", "End time (UTC)", a?.scheduleWindow?.end === "24:00" || !a?.scheduleWindow ? "00:00" : a.scheduleWindow.end, "time", "required")}</div></div>${field("maxRunsPerMonth", "Maximum scheduled runs per month", String(a?.scheduleWindow?.maxRunsPerMonth ?? 30), "number", 'min="1" max="1000" required')}<p class="hint">An end time of 00:00 means midnight at the end of the day. Overnight windows use the selected start day. Runs can finish after the window ends. Failed and stopped runs count toward the monthly limit. Manual starts do not use this count. A scheduled run waits if this agent has unfinished work.</p>`;
   }
   if (type === "agent") {
     const agent = state.agents.find((a) => a.id === id);
@@ -743,6 +753,12 @@ $("editor-form").addEventListener("submit", async (event) => {
         maxMinutes: Number(get("maxMinutes")),
         maxActions: Number(get("maxActions")),
         intervalMinutes: Number(get("intervalMinutes")),
+        scheduleWindow: {
+          days: data.getAll("scheduleDays").map(Number),
+          start: get("scheduleStart"),
+          end: get("scheduleEnd") === "00:00" ? "24:00" : get("scheduleEnd"),
+          maxRunsPerMonth: Number(get("maxRunsPerMonth")),
+        },
       };
       const saved = await request<Agent>(
         editing.id ? `/api/agents/${editing.id}` : "/api/agents",

@@ -54,6 +54,7 @@ export function missingServices() {
 export async function enqueue(
   store: PostgresStore,
   agentId: string,
+  scheduled = false,
   findingId?: string,
 ) {
   ensure(
@@ -119,7 +120,7 @@ export async function enqueue(
       "Your monthly run-time allowance is reached.",
       429,
     );
-    const run = await new Runner(store).startRun(agent.id, fix);
+    const run = await new Runner(store).startRun(agent.id, scheduled, fix);
     const token = randomBytes(32).toString("base64url");
     await store.query(
       `INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,
