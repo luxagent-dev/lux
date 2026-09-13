@@ -10,19 +10,29 @@ export const customerGuide = {
     "Authorization: Bearer <token>. Create and revoke tokens in the signed-in API tokens dialog. Tokens cannot create tokens or bypass account ownership.",
   scopes,
   scheduledAgents:
-    "Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
+    "Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission. A schedule is disabled when the remaining account or platform allowance cannot cover its next run. Check scheduleDisabledReason. Edit the assignment to enable the schedule again.",
   idempotency:
     "POST projects, agents, tests, and agents/{id}/runs require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
   operations: [
     ["GET", "/", "read", "This guide"],
-    ["GET", "/account", "read", "Account identity, limits, reserved minutes"],
+    [
+      "GET",
+      "/account",
+      "read",
+      "Account identity, limits, month, reserved and remaining minutes, active workers. Minutes are not a dollar estimate.",
+    ],
     [
       "PUT",
       "/account",
       "write",
       "Lower limits: {concurrentRuns,monthlyMinutes}. Ask the operator to raise limits.",
     ],
-    ["GET", "/state", "read", "Projects, agents, runs, and findings"],
+    [
+      "GET",
+      "/state",
+      "read",
+      "Projects, agents, runs, findings, and the account usage ledger",
+    ],
     ["GET", "/projects", "read", "List projects"],
     ["GET", "/projects/{id}", "read", "Get a project"],
     ["POST", "/projects", "write", "Create using project schema"],
@@ -64,7 +74,7 @@ export const customerGuide = {
       "GET",
       "/runs/{id}",
       "read",
-      "State, worker, findings, coverage, resources, evidence summaries",
+      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries",
     ],
     [
       "GET",

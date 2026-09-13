@@ -8,6 +8,7 @@ import {
   command,
   missingServices,
   validateTestAgent,
+  usageLedger,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -135,11 +136,12 @@ export async function hostedAPI(
   if (lifecycle) return lifecycle;
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
-    const [projects, agents, runs, findings] = await Promise.all([
+    const [projects, agents, runs, findings, usage] = await Promise.all([
       store.list("project"),
       store.list("agent"),
       store.list("run"),
       store.list("finding"),
+      usageLedger(store),
     ]);
     return send({
       ...(!access ? { csrf: csrf(owner) } : {}),
@@ -155,6 +157,7 @@ export async function hostedAPI(
         agentName: snapshot.agent.name,
       })),
       findings,
+      usage,
     });
   }
   if (path === "/api/projects" && method === "POST") {
@@ -220,6 +223,7 @@ export async function hostedAPI(
         }
         const data = {
           ...input,
+          scheduleDisabledReason: undefined,
           nextRunAt: input.intervalMinutes
             ? Date.now() + input.intervalMinutes * 60000
             : undefined,
@@ -268,6 +272,12 @@ export async function hostedAPI(
             [owner, id],
           )
         ).rows[0] || null;
+      const sessionsStarted = (
+        await store.query(
+          "SELECT count(*)::int AS count FROM lux_sessions WHERE owner=$1 AND run_id=$2",
+          [owner, id],
+        )
+      ).rows[0]!.count as number;
       if (runMatch[2] === "export") {
         async function* parts() {
           yield JSON.stringify({
@@ -277,6 +287,7 @@ export async function hostedAPI(
             coverage,
             resources,
             worker,
+            sessionsStarted,
           }).slice(0, -1) + ',"evidence":[';
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
@@ -315,6 +326,7 @@ export async function hostedAPI(
       }
       const response = send({
         worker,
+        sessionsStarted,
         run,
         events,
         evidence: evidence.map((e) => ({

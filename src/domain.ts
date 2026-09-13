@@ -99,7 +99,19 @@ export interface RecordBase {
   updatedAt?: string;
 }
 export type Project = ProjectInput & RecordBase;
-export type Agent = AgentInput & RecordBase & { nextRunAt?: number };
+export type Agent = AgentInput &
+  RecordBase & {
+    nextRunAt?: number;
+    scheduleDisabledReason?: string;
+  };
+export interface UsageLedger {
+  month: string;
+  reservedMinutes: number;
+  monthlyMinutes: number;
+  remainingMinutes: number;
+  activeWorkers: number;
+  concurrentRuns: number;
+}
 export interface Snapshot {
   agent: Agent;
   project: Project;

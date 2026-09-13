@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ensure, projectSchema } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { jsonBody } from "./hosted-api.ts";
-import { command } from "./hosted-runs.ts";
+import { command, usageLedger } from "./hosted-runs.ts";
 
 export function hostedProject(input: unknown) {
   const project = projectSchema.parse(input);
@@ -126,20 +126,15 @@ export async function customerLifecycle(
   const send = (value: unknown, status = 200) =>
     Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
   if (path === "/api/account" && method === "GET") {
-    const limits = (
-      await store.query(
-        "SELECT concurrent_runs,monthly_minutes FROM lux_limits WHERE owner=$1",
-        [store.owner],
-      )
-    ).rows[0] || { concurrent_runs: 2, monthly_minutes: 300 };
-    const usage =
-      (
-        await store.query(
-          "SELECT minutes FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
-          [store.owner],
-        )
-      ).rows[0]?.minutes || 0;
-    return send({ owner: store.owner, limits, reservedMinutes: usage });
+    const usage = await usageLedger(store);
+    return send({
+      owner: store.owner,
+      limits: {
+        concurrent_runs: usage.concurrentRuns,
+        monthly_minutes: usage.monthlyMinutes,
+      },
+      ...usage,
+    });
   }
   if (path === "/api/account" && method === "PUT") {
     const limits = z

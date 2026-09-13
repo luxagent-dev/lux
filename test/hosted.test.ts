@@ -9,7 +9,12 @@ import { Pool } from "pg";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
 import { seal, unseal } from "../src/secrets.ts";
-import { enqueue, command } from "../src/hosted-runs.ts";
+import {
+  enqueue,
+  command,
+  enqueueScheduled,
+  usageLedger,
+} from "../src/hosted-runs.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import {
@@ -285,6 +290,36 @@ test(
         identity: "explorer",
       });
       assert.equal(observed.observation.status, 200);
+      const stateResponse = await hostedAPI(
+        new Request(`${origin}/api/state`),
+        owner,
+      );
+      const ledger = (await stateResponse.json()).usage;
+      assert.equal(ledger.reservedMinutes, 15);
+      assert.equal(ledger.remainingMinutes, 285);
+      assert.equal(ledger.activeWorkers, 1);
+      assert.equal(ledger.concurrentRuns, 2);
+      const account = await (
+        await hostedAPI(new Request(`${origin}/api/v1/account`), owner)
+      ).json();
+      assert.equal(account.reservedMinutes, ledger.reservedMinutes);
+      assert.equal(account.remainingMinutes, ledger.remainingMinutes);
+      assert.equal(account.limits.monthly_minutes, ledger.monthlyMinutes);
+      const detailResponse = await hostedAPI(
+        new Request(`${origin}/api/runs/${run.id}`),
+        owner,
+      );
+      const detail = await detailResponse.json();
+      assert.equal(detail.sessionsStarted, 1);
+      assert.equal(detail.run.actions, 1);
+      assert.equal(
+        Date.parse(detail.worker.expires_at),
+        new Date(job.expires_at).getTime(),
+      );
+      const otherLedger = await usageLedger(bob);
+      assert.equal(otherLedger.reservedMinutes, 0);
+      assert.equal(otherLedger.remainingMinutes, 300);
+      assert.equal(otherLedger.activeWorkers, 0);
       assert.equal(objects.size, 1);
       const stored = (
         await pool.query(
@@ -627,6 +662,110 @@ test(
       assert(!output.includes("private-test-value"));
       assert.equal((await alice.get("run", third.id)).state, "stopped");
       await dispatch(lostFly);
+
+      // An allowance rejection rolls back both ledgers and disables the schedule.
+      await pool.query(
+        "UPDATE lux_limits SET monthly_minutes=59 WHERE owner=$1",
+        [owner],
+      );
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: Date.now() - 1,
+      });
+      const platformBefore = (
+        await pool.query(
+          "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+        )
+      ).rows[0]!.minutes;
+      await enqueueScheduled(alice, agent.id);
+      assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
+      assert.equal((await alice.get("agent", agent.id)).nextRunAt, undefined);
+      assert.match(
+        (await alice.get("agent", agent.id)).scheduleDisabledReason!,
+        /insufficient minutes/,
+      );
+      assert.equal((await usageLedger(alice)).reservedMinutes, 45);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+          )
+        ).rows[0]!.minutes,
+        platformBefore,
+      );
+      await enqueueScheduled(alice, agent.id);
+      assert.equal((await alice.list("run")).length, 3);
+
+      // A full final reservation also disables the schedule immediately.
+      await pool.query(
+        "UPDATE lux_limits SET monthly_minutes=60 WHERE owner=$1",
+        [owner],
+      );
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: Date.now() - 1,
+      });
+      await Promise.all([
+        enqueueScheduled(alice, agent.id),
+        enqueueScheduled(new PostgresStore(owner), agent.id),
+      ]);
+      assert.equal((await alice.list("run")).length, 4);
+      assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
+      assert.equal((await usageLedger(alice)).remainingMinutes, 0);
+      assert.equal(
+        (await usageLedger(alice)).activeWorkers,
+        0,
+        "Queued jobs are not active workers.",
+      );
+      const lastRun = (await alice.list("run"))[0]!;
+      await command(alice, lastRun.id, "stop");
+      await dispatch(lostFly);
+
+      // A previous month's reservations do not reduce the new allowance.
+      await pool.query(
+        "UPDATE lux_usage SET month=(date_trunc('month',now())-interval '1 month')::date WHERE owner=$1",
+        [owner],
+      );
+      assert.equal((await usageLedger(alice)).remainingMinutes, 60);
+      assert.equal(
+        (await alice.get("agent", agent.id)).intervalMinutes,
+        0,
+        "A new month must not enable a disabled schedule.",
+      );
+      const waitingRun = await enqueue(alice, agent.id);
+      await pool.query(
+        "UPDATE lux_limits SET concurrent_runs=1 WHERE owner=$1",
+        [owner],
+      );
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: Date.now() - 1,
+      });
+      await enqueueScheduled(alice, agent.id);
+      assert.equal(
+        (await alice.get("agent", agent.id)).intervalMinutes,
+        60,
+        "A full run slot must delay the schedule, not disable it.",
+      );
+      assert((await alice.get("agent", agent.id)).nextRunAt! > Date.now());
+      await command(alice, waitingRun.id, "stop");
+      await dispatch(lostFly);
+      const oldGlobalLimit = process.env.LUX_MONTHLY_MINUTES;
+      try {
+        process.env.LUX_MONTHLY_MINUTES = "1";
+        await alice.update("agent", agent.id, { nextRunAt: Date.now() - 1 });
+        await enqueueScheduled(alice, agent.id);
+        assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
+        assert.match(
+          (await alice.get("agent", agent.id)).scheduleDisabledReason!,
+          /platform/,
+        );
+        assert.equal((await usageLedger(alice)).reservedMinutes, 15);
+      } finally {
+        if (oldGlobalLimit === undefined)
+          delete process.env.LUX_MONTHLY_MINUTES;
+        else process.env.LUX_MONTHLY_MINUTES = oldGlobalLimit;
+      }
     } finally {
       await runner?.executor.close();
       await target.close();

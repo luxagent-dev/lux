@@ -9,6 +9,7 @@ import type {
   Resource,
   AgentInput,
   ProjectInput,
+  UsageLedger,
 } from "../src/domain.ts";
 
 type RunSummary = Omit<Run, "snapshot"> & {
@@ -16,6 +17,7 @@ type RunSummary = Omit<Run, "snapshot"> & {
   agentName: string;
 };
 interface State {
+  usage?: UsageLedger;
   hosted?: boolean;
   ready?: boolean;
   csrf: string;
@@ -27,6 +29,7 @@ interface State {
   findings: Finding[];
 }
 interface Detail {
+  sessionsStarted?: number;
   worker?: {
     state: string;
     error?: string | null;
@@ -92,6 +95,7 @@ async function refresh() {
   loading = true;
   try {
     state = await request<State>("/api/state");
+    renderUsage();
     for (const id of ["new-project", "new-agent", "credentials"])
       $<HTMLButtonElement>(id).disabled = false;
     $("credentials").hidden = !state.hosted;
@@ -125,6 +129,14 @@ async function refresh() {
     notice(error instanceof Error ? error.message : "Cannot reach Lux.");
   } finally {
     loading = false;
+  }
+}
+function renderUsage() {
+  const ledger = $("usage-ledger");
+  ledger.hidden = !state.usage;
+  if (state.usage) {
+    const usage = state.usage;
+    ledger.innerHTML = `<h2>Cost and limits</h2><dl class="facts"><div><dt>Month</dt><dd>${esc(usage.month)}</dd></div><div><dt>Reserved minutes</dt><dd>${usage.reservedMinutes}</dd></div><div><dt>Remaining monthly minutes</dt><dd>${usage.remainingMinutes} / ${usage.monthlyMinutes}</dd></div><div><dt>Active workers</dt><dd>${usage.activeWorkers} / ${usage.concurrentRuns}</dd></div></dl><p>Each run reserves its time limit plus 10 minutes. Reservations remain after the run ends. Minutes are not a bill or a dollar estimate. Workers being started or removed count as active. Queued runs also use a run slot.</p>`;
   }
 }
 function render() {
@@ -193,7 +205,7 @@ function render() {
           const run = state.runs.find((r) => r.agentId === agent.id),
             active =
               run && !["completed", "stopped", "failed"].includes(run.state);
-          return `<tr><td><a class="row-link" href="#agent/${agent.id}"><div class="name">${esc(agent.name)}</div><div class="sub">${esc(state.projects.find((p) => p.id === agent.projectId)?.name)} · ${esc(agent.role)}</div></a></td><td><div class="scope">${agent.rules
+          return `<tr><td><a class="row-link" href="#agent/${agent.id}"><div class="name">${esc(agent.name)}</div><div class="sub">${esc(state.projects.find((p) => p.id === agent.projectId)?.name)} · ${esc(agent.role)}</div>${agent.scheduleDisabledReason ? `<div class="sub">Schedule disabled: ${esc(agent.scheduleDisabledReason)}</div>` : ""}</a></td><td><div class="scope">${agent.rules
             .filter((r) => r.purpose === "test")
             .map((r) => esc(`${r.methods.join(", ")} ${r.path}`))
             .join(
@@ -208,7 +220,7 @@ function renderAgent(id: string) {
   if (!agent) return;
   const runs = state.runs.filter((r) => r.agentId === id);
   $("content").innerHTML =
-    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runs.map((r) => `<a class="run-row" href="#run/${r.id}"><span>${date(r.createdAt)}</span>${badge(r.state)}</a>`).join("") : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `Every ${agent.intervalMinutes} minutes` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p>${agent.scheduleDisabledReason ? `<p>Schedule disabled: ${esc(agent.scheduleDisabledReason)}</p>` : ""}<div class="actions"><button data-edit="${id}">Edit assignment</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runs.map((r) => `<a class="run-row" href="#run/${r.id}"><span>${date(r.createdAt)}</span>${badge(r.state)}</a>`).join("") : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `Every ${agent.intervalMinutes} minutes` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
 }
 function findingHtml(f: Finding, evidence: Evidence[]): string {
   return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${evidence
@@ -266,7 +278,7 @@ function renderRun(data: Detail) {
           .join("")
       : "<p>No disposable resources registered.</p>";
   $("content").innerHTML =
-    `<a class="back" href="#agent/${run.agentId}">← Agent history</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["activity", "findings", "coverage", "evidence", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#agent/${run.agentId}">← Agent history</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["activity", "findings", "coverage", "evidence", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Actions used</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd>${data.sessionsStarted !== undefined ? `<dt>Model sessions started</dt><dd>${data.sessionsStarted}${run.sessionCreating ? " (another session awaits confirmation)" : ""}</dd>` : ""}${data.worker ? `<dt>Reserved minutes</dt><dd>${run.snapshot.agent.maxMinutes + 10}</dd><dt>Worker</dt><dd>${esc(data.worker.state)}</dd><dt>Worker expiry</dt><dd>${esc(date(data.worker.expires_at))}</dd>` : ""}<dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
   if (data.worker && tab === "cleanup") {
     document
       .querySelector(".tabs")

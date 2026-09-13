@@ -2,8 +2,68 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { PostgresStore } from "./postgres.ts";
 import { Runner } from "./runner.ts";
 import { seal, digest } from "./secrets.ts";
-import { ensure, redact } from "./domain.ts";
-import type { AgentInput } from "./domain.ts";
+import { ensure, redact, UserError } from "./domain.ts";
+import type { AgentInput, UsageLedger } from "./domain.ts";
+
+class AllowanceError extends UserError {
+  constructor(message: string) {
+    super(message, 429);
+  }
+}
+
+export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
+  const {
+    rows: [row],
+  } = await store.query(
+    `SELECT to_char(date_trunc('month',now()),'YYYY-MM') AS month,
+      COALESCE(u.minutes,0) AS reserved, COALESCE(l.monthly_minutes,300) AS allowance,
+      COALESCE(l.concurrent_runs,2) AS concurrent,
+      (SELECT count(*)::int FROM lux_jobs WHERE owner=$1 AND state IN ('launching','active','retiring')) AS workers
+    FROM (VALUES ($1::text)) AS account(owner)
+    LEFT JOIN lux_limits l USING(owner)
+    LEFT JOIN lux_usage u ON u.owner=account.owner AND u.month=date_trunc('month',now())::date`,
+    [store.owner],
+  );
+  return {
+    month: row!.month,
+    reservedMinutes: row!.reserved,
+    monthlyMinutes: row!.allowance,
+    remainingMinutes: Math.max(0, row!.allowance - row!.reserved),
+    activeWorkers: row!.workers,
+    concurrentRuns: row!.concurrent,
+  };
+}
+
+export async function enqueueScheduled(store: PostgresStore, agentId: string) {
+  return store.transaction(async () => {
+    const agent = await store.get("agent", agentId);
+    if (
+      !agent.intervalMinutes ||
+      !agent.nextRunAt ||
+      agent.nextRunAt > Date.now()
+    )
+      return;
+    // Keep the account lock while rolling back a rejected reservation.
+    await store.query("SAVEPOINT scheduled_admission");
+    try {
+      await enqueue(store, agentId);
+      await store.query("RELEASE SAVEPOINT scheduled_admission");
+    } catch (error) {
+      await store.query("ROLLBACK TO SAVEPOINT scheduled_admission");
+      await store.update(
+        "agent",
+        agentId,
+        error instanceof AllowanceError
+          ? {
+              intervalMinutes: 0,
+              nextRunAt: undefined,
+              scheduleDisabledReason: error.message,
+            }
+          : { nextRunAt: Date.now() + 60000 },
+      );
+    }
+  });
+}
 
 export async function validateTestAgent(
   store: PostgresStore,
@@ -99,20 +159,18 @@ export async function enqueue(store: PostgresStore, agentId: string) {
       `INSERT INTO lux_usage(owner,month,minutes) VALUES('__platform__',date_trunc('month',now())::date,$1) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$2 RETURNING minutes`,
       [reservedMinutes, globalLimit],
     );
-    ensure(
-      reservedMinutes <= globalLimit && globalUsage.rowCount === 1,
-      "The platform run-time allowance is reached.",
-      429,
-    );
+    if (reservedMinutes > globalLimit || globalUsage.rowCount !== 1)
+      throw new AllowanceError(
+        "The platform has insufficient minutes for this run.",
+      );
     const usage = await store.query(
       `INSERT INTO lux_usage(owner,month,minutes) VALUES($1,date_trunc('month',now())::date,$2) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$3 RETURNING minutes`,
       [store.owner, reservedMinutes, limits.monthly_minutes],
     );
-    ensure(
-      reservedMinutes <= limits.monthly_minutes && usage.rowCount === 1,
-      "Your monthly run-time allowance is reached.",
-      429,
-    );
+    if (reservedMinutes > limits.monthly_minutes || usage.rowCount !== 1)
+      throw new AllowanceError(
+        "Your monthly allowance has insufficient minutes for this run.",
+      );
     const run = await new Runner(store).startRun(agentId);
     const token = randomBytes(32).toString("base64url");
     await store.query(
@@ -126,6 +184,17 @@ export async function enqueue(store: PostgresStore, agentId: string) {
         new Date(Date.now() + (agent.maxMinutes + 15) * 60000),
       ],
     );
+    if (
+      agent.intervalMinutes &&
+      (limits.monthly_minutes - usage.rows[0]!.minutes < reservedMinutes ||
+        globalLimit - globalUsage.rows[0]!.minutes < reservedMinutes)
+    )
+      await store.update("agent", agentId, {
+        intervalMinutes: 0,
+        nextRunAt: undefined,
+        scheduleDisabledReason:
+          "The remaining allowance cannot cover another run. Edit the assignment to enable its schedule again.",
+      });
     return run;
   });
 }
