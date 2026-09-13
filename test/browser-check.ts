@@ -153,6 +153,19 @@ try {
   });
   await page.reload();
   await page.getByRole("heading", { name: "Result", exact: true }).waitFor();
+  const heading = await page
+    .getByRole("heading", { name: "Result", exact: true })
+    .elementHandle();
+  assert(heading);
+  const poll = await page.waitForResponse((r) =>
+    r.url().endsWith(`/api/runs/${run.id}`),
+  );
+  await poll.finished();
+  await page.waitForTimeout(100);
+  assert(
+    await heading.evaluate((element) => element.isConnected),
+    "Unchanged polling must preserve the controls",
+  );
   await page
     .getByText(
       "1 confirmed findings · 0 candidates or unresolved findings · 2 evidence records",
@@ -277,6 +290,8 @@ try {
       exact: true,
     })
     .waitFor();
+  await page.getByRole("link", { name: "Runs", exact: true }).click();
+  await page.getByText("51 runs", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",

@@ -66,6 +66,8 @@ let editing:
   { type: "agent" | "project" | "credential"; id?: string } | undefined;
 let detail: Detail | undefined;
 let loading = false;
+let renderedData = "";
+let renderRequested = false;
 function notice(message: string) {
   $("notice").textContent = message;
   $("notice").hidden = !message;
@@ -88,7 +90,8 @@ async function request<T>(
   return result;
 }
 const currentRoute = () => location.hash.slice(1).split("/");
-async function refresh() {
+async function refresh(force = false) {
+  renderRequested ||= force;
   if (loading) return;
   loading = true;
   try {
@@ -112,14 +115,21 @@ async function refresh() {
         .map((p) => `<option value="${p.id}">${esc(p.name)}</option>`)
         .join("");
     filter.value = selected;
+    const routeKey = location.hash;
     const [route, id] = currentRoute();
     if (route === "run" && id)
       detail = await request<Detail>(`/api/runs/${id}`);
+    if (location.hash !== routeKey) {
+      renderRequested = true;
+      return;
+    }
     // Preserve focus, open evidence, and selection while the operator inspects a run.
     if (
-      !$<HTMLDialogElement>("editor").open &&
-      !document.querySelector("#content input:focus") &&
-      !document.querySelector("#content details[open]")
+      renderRequested ||
+      (!$<HTMLDialogElement>("editor").open &&
+        !document.querySelector("#content input:focus") &&
+        !document.querySelector("#content details[open]") &&
+        JSON.stringify({ state, detail }) !== renderedData)
     )
       render();
   } catch (error) {
@@ -130,6 +140,8 @@ async function refresh() {
 }
 function render() {
   if (!state) return;
+  renderedData = JSON.stringify({ state, detail });
+  renderRequested = false;
   const [route = "agents", id] = currentRoute();
   const isFindings = route === "findings";
   const isRuns = route === "runs";
@@ -326,7 +338,7 @@ function renderRun(data: Detail) {
           .join("")
       : "<p>No disposable resources registered.</p>";
   $("content").innerHTML =
-    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${run.actions} actions · ${run.snapshot.agent.rules.length} scope rules</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
   if (data.worker && tab === "cleanup") {
     document
       .querySelector(".tabs")
@@ -543,7 +555,7 @@ window.addEventListener("hashchange", () => {
   detail = undefined;
   runPage = 0;
   tab = "overview";
-  void refresh();
+  void refresh(true);
 });
 $("content").addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
