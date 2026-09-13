@@ -56,7 +56,7 @@ export function requiredScope(
   if (method === "GET") return "read";
   if (/\/credentials$/.test(path)) return "credentials";
   if (method === "DELETE" || /\/cleanup$/.test(path)) return "cleanup";
-  if (/\/runs$|\/control$/.test(path)) return "run";
+  if (/\/runs$|\/control$|\/verify-fix$/.test(path)) return "run";
   return "write";
 }
 

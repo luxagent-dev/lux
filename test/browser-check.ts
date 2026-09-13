@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createLux } from "../src/server.ts";
+import { projectSchema } from "../src/domain.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-ui-"));
 const app = await createLux({ directory, port: 0, worker: false }),
@@ -36,8 +37,46 @@ try {
     .fill(
       "GET /login test\nPOST /api/login test session\nPOST /api/correct/login test session",
     );
+  await page.getByLabel("Minimum interval (minutes)").fill("120");
+  await page.getByLabel("Sunday", { exact: true }).uncheck();
+  await page.getByLabel("Start time (UTC)").fill("09:00");
+  await page.getByLabel("End time (UTC)").fill("17:00");
+  await page.getByLabel("Maximum scheduled runs per month").fill("12");
   await page.locator("#save-editor").click();
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
+  const savedAgent = app.store.list("agent")[0]!;
+  assert.equal(savedAgent.intervalMinutes, 120);
+  assert.deepEqual(savedAgent.scheduleWindow, {
+    days: [1, 2, 3, 4, 5, 6],
+    start: "09:00",
+    end: "17:00",
+    maxRunsPerMonth: 12,
+  });
+  await page
+    .getByRole("button", {
+      name: "Edit Login and session behavior",
+      exact: true,
+    })
+    .click();
+  assert.equal(
+    await page.getByLabel("Minimum interval (minutes)").inputValue(),
+    "120",
+  );
+  assert.equal(
+    await page.getByLabel("Sunday", { exact: true }).isChecked(),
+    false,
+  );
+  assert.equal(await page.getByLabel("End time (UTC)").inputValue(), "17:00");
+  await mkdir("test-results", { recursive: true });
+  await page
+    .getByLabel("Maximum scheduled runs per month")
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "test-results/schedule-editor.png",
+    fullPage: true,
+  });
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
     .getByRole("heading", { name: "Login and session behavior" })
@@ -153,9 +192,22 @@ try {
   });
   await page.reload();
   await page.getByRole("heading", { name: "Result", exact: true }).waitFor();
+  const heading = await page
+    .getByRole("heading", { name: "Result", exact: true })
+    .elementHandle();
+  assert(heading);
+  const poll = await page.waitForResponse((r) =>
+    r.url().endsWith(`/api/runs/${run.id}`),
+  );
+  await poll.finished();
+  await page.waitForTimeout(100);
+  assert(
+    await heading.evaluate((element) => element.isConnected),
+    "Unchanged polling must preserve the controls",
+  );
   await page
     .getByText(
-      "1 confirmed findings · 0 candidates or unresolved findings · 2 evidence records",
+      "Confirmed findings: 1 · Pending review: 0 · Evidence records: 2",
       { exact: true },
     )
     .waitFor();
@@ -234,6 +286,112 @@ try {
     path: "test-results/agents-mobile.png",
     fullPage: true,
   });
+  // A copy uses the destination configuration and never starts a schedule by default.
+  const connection = {
+    name: "logs",
+    url: "https://logs.example.test/mcp",
+    credentialEnv: "",
+    tools: ["search"],
+    readOnlyTools: ["search"],
+  };
+  const destination = app.store.insert(
+    "project",
+    projectSchema.parse({
+      name: "Staging",
+      origin: "https://staging.example.test",
+      mcps: [connection],
+    }),
+  );
+  const incompatible = app.store.insert(
+    "project",
+    projectSchema.parse({
+      name: "No tools",
+      origin: "https://other.example.test",
+    }),
+  );
+  const source = app.store.update("agent", run.agentId, {
+    intervalMinutes: 60,
+    nextRunAt: Date.now() + 3600000,
+    mcpTools: ["logs/search"],
+    maxActions: 37,
+    maxMinutes: 9,
+    maxFindings: 3,
+    mode: "coverage",
+    role: "Tester",
+  });
+  await page.goto(`${app.origin}/#agent/${source.id}`);
+  await page.getByRole("button", { name: "Copy agent", exact: true }).click();
+  assert.equal(
+    await page
+      .getByLabel("Minimum interval (minutes)", { exact: true })
+      .inputValue(),
+    "0",
+  );
+  assert.equal(
+    await page.getByLabel("Project", { exact: true }).inputValue(),
+    "",
+  );
+  assert.equal(
+    await page.getByLabel("Assignment", { exact: true }).inputValue(),
+    source.task,
+  );
+  await page.screenshot({
+    path: "test-results/copy-agent-mobile.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(app.store.list("agent").length, 1);
+  await page.getByRole("button", { name: "Copy agent", exact: true }).click();
+  await page
+    .getByLabel("Project", { exact: true })
+    .selectOption(incompatible.id);
+  await page.getByRole("button", { name: "Create copy", exact: true }).click();
+  await page
+    .locator("#form-error")
+    .filter({ hasText: "Select MCP tools configured for this project." })
+    .waitFor();
+  assert.equal(app.store.list("agent").length, 1);
+  await page
+    .getByLabel("Project", { exact: true })
+    .selectOption(destination.id);
+  await page.getByRole("button", { name: "Create copy", exact: true }).click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  const copied = app.store.list("agent").find((a) => a.id !== source.id)!;
+  assert(copied);
+  assert.equal(copied.projectId, destination.id);
+  assert.equal(copied.name, `${source.name} (copy)`);
+  for (const key of [
+    "task",
+    "role",
+    "rules",
+    "mcpTools",
+    "mode",
+    "maxActions",
+    "maxMinutes",
+    "maxFindings",
+  ] as const)
+    assert.deepEqual(copied[key], source[key]);
+  assert.equal(copied.intervalMinutes, 0);
+  assert.equal(copied.nextRunAt, undefined);
+  assert.deepEqual(app.store.get("agent", source.id), source);
+  assert.equal(app.store.list("run").length, 1);
+  await page.getByRole("heading", { name: copied.name, exact: true }).waitFor();
+  await page.getByText("No runs yet.", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Edit assignment", exact: true })
+    .click();
+  await page
+    .getByLabel("Assignment", { exact: true })
+    .fill("Only the copy changes.");
+  await page
+    .getByRole("button", { name: "Save assignment", exact: true })
+    .click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", source.id).task, source.task);
+  assert.equal(
+    app.store.get("agent", copied.id).task,
+    "Only the copy changes.",
+  );
   app.store.db
     .prepare("DELETE FROM records WHERE kind=? AND id=?")
     .run("agent", run.agentId);
@@ -252,6 +410,9 @@ try {
     });
   await page.goto(app.origin + "/#runs");
   await page.getByText("51 runs", { exact: true }).waitFor();
+  assert(
+    (await page.locator("#content .badge").first().boundingBox())!.height < 30,
+  );
   assert.equal(await page.locator("#content a.run-row").count(), 50);
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByText("Page 2 of 2", { exact: true }).waitFor();
@@ -259,7 +420,7 @@ try {
   await page
     .getByLabel("Search", { exact: true })
     .fill("Login and session behavior");
-  await page.getByText("1 runs", { exact: true }).waitFor();
+  await page.getByText("1 run", { exact: true }).waitFor();
   await page.locator("#content a.run-row").click();
   await page.getByRole("heading", { name: "Result", exact: true }).waitFor();
   const stateResponse = await page.request.get(app.origin + "/api/state");
@@ -277,6 +438,8 @@ try {
       exact: true,
     })
     .waitFor();
+  await page.getByRole("link", { name: "Runs", exact: true }).click();
+  await page.getByText("51 runs", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",

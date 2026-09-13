@@ -31,6 +31,7 @@ try {
   const boot = await rpc<{ run: Run; credentials: Record<string, string> }>(
     "bootstrap",
     "get",
+    ["verify-fix-v1"],
   );
   for (const [name, value] of Object.entries(boot.credentials)) {
     ensure(

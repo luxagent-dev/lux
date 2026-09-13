@@ -145,7 +145,11 @@ export class PostgresStore implements Storage {
     return this.insert("event", { runId, message });
   }
   async active() {
-    return (await this.list("run")).filter((r) => ACTIVE.includes(r.state));
+    const result = await this.query(
+      "SELECT data FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'state'=ANY($2::text[]) ORDER BY sequence DESC",
+      [this.owner, ACTIVE],
+    );
+    return result.rows.map((r) => r.data as Records["run"]);
   }
   async call(runId: string, phase: string, callId: string) {
     const result = await this.query(

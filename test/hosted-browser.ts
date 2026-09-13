@@ -271,7 +271,7 @@ try {
   await page
     .getByLabel("Scope", { exact: true })
     .fill("POST /api/login test session");
-  await page.getByLabel("Repeat every (minutes)", { exact: true }).fill("60");
+  await page.getByLabel("Minimum interval (minutes)", { exact: true }).fill("60");
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30)",
     [owner],
@@ -299,6 +299,37 @@ try {
   );
   assert.equal(records.rows.length, 1);
   assert.equal(records.rows[0]!.data.state, "stopping");
+  await page.getByRole("button", { name: "Add project", exact: true }).click();
+  await page.getByLabel("Project name").fill("Staging");
+  await page.getByLabel("Application URL").fill("https://staging.example.test");
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await page.locator("a.row-link").first().click();
+  await page.getByRole("button", { name: "Copy agent", exact: true }).click();
+  await page
+    .getByLabel("Project", { exact: true })
+    .selectOption({ label: "Staging · https://staging.example.test" });
+  await page.getByRole("button", { name: "Create copy", exact: true }).click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  await page
+    .getByRole("heading", { name: "Hosted login (copy)", exact: true })
+    .waitFor();
+  await page.getByText("No runs yet.", { exact: true }).waitFor();
+  const copiedState = await (
+    await context.request.get(`${origin}/api/state`)
+  ).json();
+  assert.equal(copiedState.agents.length, 2);
+  assert.equal(copiedState.runs.length, 1);
+  const copy = copiedState.agents.find(
+    (a: { name: string }) => a.name === "Hosted login (copy)",
+  );
+  assert.equal(copy.intervalMinutes, 0);
+  assert.equal(copy.nextRunAt, undefined);
+  assert.notEqual(
+    copy.projectId,
+    records.rows[0]!.data.snapshot.agent.projectId,
+  );
   const other = await browser.newContext();
   const otherJWT = sessionToken(`user_${randomUUID()}`);
   await other.addCookies([

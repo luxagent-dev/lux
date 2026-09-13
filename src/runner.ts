@@ -1,3 +1,4 @@
+import { scheduleDue } from "./schedule.ts";
 import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import type { Storage } from "./storage.ts";
@@ -16,6 +17,8 @@ import {
   MODEL,
 } from "./domain.ts";
 import type { Run, Evidence, Finding, Resource } from "./domain.ts";
+import { prepareFix, matchingFixEvidence } from "./fix-check.ts";
+import type { FixPreparation } from "./fix-check.ts";
 
 export class Runner {
   store: Storage;
@@ -31,10 +34,28 @@ export class Runner {
     this.api = api;
     this.executor = new Executor(store);
   }
-  async startRun(agentId: string): Promise<Run> {
+  async startFix(findingId: string): Promise<Run> {
+    const fix = await prepareFix(this.store, findingId);
+    return this.startRun(fix.snapshot.agent.id, false, fix);
+  }
+  async startRun(
+    agentId: string,
+    scheduled = false,
+    fix?: FixPreparation,
+  ): Promise<Run> {
     return await this.store.transaction(async () => {
-      const agent = await this.store.get("agent", agentId),
-        project = await this.store.get("project", agent.projectId);
+      const agent =
+          fix?.snapshot.agent || (await this.store.get("agent", agentId)),
+        project =
+          fix?.snapshot.project ||
+          (await this.store.get("project", agent.projectId));
+      const now = Date.now();
+      if (scheduled)
+        ensure(
+          scheduleDue(agent, now),
+          "The schedule does not permit a run now.",
+          409,
+        );
       const active = await this.store.active();
       ensure(
         !active.some((r) => r.agentId === agentId),
@@ -53,20 +74,24 @@ export class Runner {
       );
       const run = await this.store.insert("run", {
         agentId,
-        model: MODEL,
-        prompts: {
-          explore: this.instructions({
-            snapshot: { agent, project },
-            phase: "explore",
-          }),
-          verify: this.instructions({
-            snapshot: { agent, project },
-            phase: "verify",
-          }),
-        },
+        model: fix ? "No model — saved procedure replay" : MODEL,
+        ...(fix
+          ? { fixCheck: fix.check, fixIndex: 0 }
+          : {
+              prompts: {
+                explore: this.instructions({
+                  snapshot: { agent, project },
+                  phase: "explore",
+                }),
+                verify: this.instructions({
+                  snapshot: { agent, project },
+                  phase: "verify",
+                }),
+              },
+            }),
         snapshot: { agent, project },
         state: "queued",
-        phase: "explore",
+        phase: fix ? "verify" : "explore",
         verifierSessionIds: [],
         actions: 0,
         deadline: Date.now() + agent.maxMinutes * 60000,
@@ -74,15 +99,32 @@ export class Runner {
         discoveryVersion: 0,
       });
       await this.store.event(run.id, "Run queued.");
-      if (agent.intervalMinutes)
-        await this.store.update("agent", agentId, {
-          nextRunAt: Date.now() + agent.intervalMinutes * 60000,
-        });
+      const month = new Date(now).toISOString().slice(0, 7);
+      await this.store.update("agent", agentId, {
+        lastRunAt: now,
+        ...(agent.intervalMinutes
+          ? { nextRunAt: now + agent.intervalMinutes * 60000 }
+          : {}),
+        ...(scheduled
+          ? {
+              scheduledMonth: month,
+              scheduledRuns:
+                (agent.scheduledMonth === month
+                  ? (agent.scheduledRuns ?? 0)
+                  : 0) + 1,
+            }
+          : {}),
+      });
       return run;
     });
   }
   async control(runId: string, command: string, message?: string) {
     const run = await this.store.get("run", runId);
+    ensure(
+      !run.fixCheck || command !== "message",
+      "A fix check cannot change its saved procedure.",
+      409,
+    );
     if (command === "pause") {
       ensure(
         ["running", "verifying", "queued"].includes(run.state),
@@ -238,7 +280,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       ) {
         if (!(await this.store.active()).some((r) => r.agentId === agent.id)) {
           try {
-            await this.startRun(agent.id);
+            if (scheduleDue(agent)) await this.startRun(agent.id, true);
           } catch {
             await this.store.update("agent", agent.id, {
               nextRunAt: Date.now() + 60000,
@@ -304,6 +346,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       await this.store.update("run", runId, { state: "cleaning" });
       return;
     }
+    if (run.fixCheck) return this.stepFix(run);
     if (!run.sessionId) {
       ensure(
         !run.sessionCreating,
@@ -635,7 +678,105 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       ...(run.phase === "verify" ? { candidateId: run.candidateId } : {}),
     });
   }
+  async stepFix(run: Run) {
+    const check = run.fixCheck!;
+    const identity = this.executor.identity(
+      run,
+      check.steps[0]?.kind === "mcp" ? "mcp" : "fix-check",
+    );
+    ensure(
+      !run.fixInFlight,
+      "A saved action has an unknown outcome. Stop this check; it cannot safely repeat.",
+      409,
+    );
+    ensure(
+      !run.fixContext || run.fixContext === identity.id,
+      "The replay identity was lost. Stop this check and start a fresh one.",
+      409,
+    );
+    const index = run.fixIndex || 0;
+    if (index < check.steps.length) {
+      const step = check.steps[index]!;
+      const current = await this.store.get("run", run.id);
+      if (!["queued", "verifying"].includes(current.state)) return;
+      run = await this.store.update("run", run.id, {
+        state: "verifying",
+        fixInFlight: true,
+        fixContext: identity.id,
+      });
+      await this.store.event(
+        run.id,
+        `Replaying saved action ${index + 1} of ${check.steps.length}.`,
+      );
+      const finalStep = index === check.steps.length - 1;
+      const before = finalStep
+        ? (await this.store.forRun("evidence", run.id)).length
+        : 0;
+      let observed: Evidence;
+      if (step.kind === "http")
+        observed = await this.executor.http(
+          run,
+          schemas.http_request.parse(step.action),
+        );
+      else if (step.kind === "browser")
+        observed = await this.executor.browserAction(
+          run,
+          schemas.browser.parse(step.action),
+        );
+      else
+        observed = await this.executor.mcp(run, schemas.mcp.parse(step.action));
+      let result: Evidence | undefined;
+      if (finalStep && !observed.observation.blocked?.length) {
+        const records = await this.store.forRun("evidence", run.id);
+        const end = records.findIndex((e) => e.id === observed.id);
+        const fresh = await Promise.all(
+          records
+            .slice(before, end + 1)
+            .map((e) => this.store.get("evidence", e.id)),
+        );
+        result = fresh.reverse().find((e) => matchingFixEvidence(run, e));
+      }
+      await this.store.update("run", run.id, {
+        fixIndex: index + 1,
+        fixInFlight: false,
+        ...(result ? { fixEvidenceId: result.id } : {}),
+      });
+      return;
+    }
+    const result = run.fixEvidenceId
+      ? await this.store.get("evidence", run.fixEvidenceId)
+      : undefined;
+    ensure(
+      result && matchingFixEvidence(run, result),
+      "No complete matching response was recorded. The issue remains open.",
+      409,
+    );
+    const status = checkAssertion(result, check.assertion)
+      ? "fixed"
+      : "still_failing";
+    const current = await this.store.get("run", run.id);
+    if (current.state !== "verifying" || current.uncertainWrite) return;
+    await this.store.update("run", run.id, {
+      fixResult: { status, evidenceId: result.id },
+      completionRequested: true,
+      stopReason:
+        status === "fixed"
+          ? "Saved assertion passed"
+          : "Saved assertion still fails",
+    });
+    await this.store.event(
+      run.id,
+      status === "fixed"
+        ? "Saved assertion passed with a fresh identity."
+        : "Saved assertion still fails with a fresh identity.",
+    );
+  }
   async tool(run: Run, name: string, raw: unknown): Promise<unknown> {
+    ensure(
+      !run.fixCheck,
+      "Fix checks execute only their recorded procedure.",
+      403,
+    );
     if (name === "inspect_run")
       return {
         candidate: run.candidateId

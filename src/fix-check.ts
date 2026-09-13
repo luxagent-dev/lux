@@ -1,0 +1,246 @@
+import {
+  canAssert,
+  checkAssertion,
+  ensure,
+  inScope,
+  matches,
+} from "./domain.ts";
+import type { Evidence, Finding, Run, Snapshot } from "./domain.ts";
+import type { Storage } from "./storage.ts";
+import { schemas } from "./tools.ts";
+
+export interface FixPreparation {
+  snapshot: Snapshot;
+  check: NonNullable<Run["fixCheck"]>;
+}
+
+export function findingResolutions(
+  findings: Finding[],
+  runs: Run[],
+): Finding[] {
+  return findings.map((finding) => {
+    if (finding.status !== "confirmed") return finding;
+    // Storage returns newest runs first. Keep each attempt and its evidence.
+    const run = runs.find((r) => r.fixCheck?.findingId === finding.id);
+    return {
+      ...finding,
+      resolution:
+        run?.state === "completed" && !run.uncertainWrite
+          ? run.fixResult?.status || "open"
+          : "open",
+      fixRunId: run?.id,
+    };
+  });
+}
+
+export async function prepareFix(
+  store: Storage,
+  findingId: string,
+): Promise<FixPreparation> {
+  const finding = await store.get("finding", findingId);
+  ensure(
+    finding.status === "confirmed",
+    "Only confirmed findings can be checked.",
+    409,
+  );
+  const source = await store.get("run", finding.runId);
+  ensure(
+    ["completed", "stopped"].includes(source.state),
+    "Finish the original run and cleanup first.",
+    409,
+  );
+  ensure(
+    !(await store.forRun("resource", source.id)).some(
+      (r) => r.state !== "complete",
+    ),
+    "Original cleanup is incomplete.",
+    409,
+  );
+  const evidence = await store.forRun("evidence", source.id);
+  const targets = evidence.filter(
+    (e) =>
+      finding.evidenceIds.includes(e.id) &&
+      e.phase === "verify" &&
+      (String(e.observation.url).startsWith("mcp:")
+        ? e.observation.url === finding.surface
+        : new URL(String(e.observation.url), source.snapshot.project.origin)
+            .pathname ===
+          new URL(finding.surface, source.snapshot.project.origin).pathname) &&
+      canAssert(e, finding.assertion) &&
+      (!finding.method || e.action.method === finding.method) &&
+      !checkAssertion(e, finding.assertion),
+  );
+  ensure(
+    targets.length,
+    "Saved failing verification evidence is unavailable.",
+    409,
+  );
+  let reason = "The saved procedure cannot be replayed safely.";
+  for (const target of targets) {
+    try {
+      return prepareProcedure(source, finding, evidence, target);
+    } catch (error) {
+      reason = error instanceof Error ? error.message : reason;
+    }
+  }
+  ensure(false, reason, 409);
+}
+
+function prepareProcedure(
+  source: Run,
+  finding: Finding,
+  evidence: Evidence[],
+  target: Evidence,
+): FixPreparation {
+  const context = evidence.filter(
+    (e) => e.contextId === target.contextId && e.phase === "verify",
+  );
+  let end = context.findIndex((e) => e.id === target.id);
+  if (target.kind === "browser_network") {
+    end = context.findIndex((e, i) => i > end && e.kind === "browser");
+    ensure(
+      end >= 0,
+      "The browser action for the saved response is missing.",
+      409,
+    );
+  }
+  const records = context.slice(0, end + 1);
+  const steps: NonNullable<Run["fixCheck"]>["steps"] = records
+    .filter((e) => e.kind !== "browser_network")
+    .map((e) => {
+      ensure(
+        ["http", "browser", "mcp"].includes(e.kind),
+        "Unsupported saved action.",
+        409,
+      );
+      ensure(
+        !JSON.stringify(e.action).includes("[redacted]"),
+        "Saved inputs were removed. Record a fresh failing procedure before checking this fix.",
+        409,
+      );
+      const kind = e.kind as "http" | "browser" | "mcp";
+      const action = (
+        kind === "http"
+          ? schemas.http_request
+          : kind === "browser"
+            ? schemas.browser
+            : schemas.mcp
+      ).parse(e.action);
+      ensure(
+        !("cleanup" in action && action.cleanup),
+        "A resource-creation procedure needs fresh cleanup identifiers; it cannot be replayed automatically.",
+        409,
+      );
+      if (kind === "mcp") {
+        const args = schemas.mcp.parse(action);
+        const connection = source.snapshot.project.mcps.find(
+          (c) => c.name === args.connection,
+        );
+        ensure(
+          connection &&
+            (!args.tool || connection.readOnlyTools.includes(args.tool)),
+          "A writing MCP procedure cannot be replayed automatically.",
+          409,
+        );
+      }
+      return {
+        kind,
+        action: {
+          ...action,
+          ...(kind !== "mcp" ? { identity: "fix-check" } : {}),
+        },
+      };
+    });
+  ensure(
+    steps.length > 0 && steps.length <= 40,
+    "The saved procedure must contain 1 to 40 actions.",
+    409,
+  );
+  if (steps.some((s) => s.kind === "browser"))
+    ensure(
+      steps[0]?.kind === "browser" && steps[0].action.action === "navigate",
+      "A fresh browser procedure must start with navigation.",
+      409,
+    );
+  const rules: Snapshot["agent"]["rules"] = source.snapshot.agent.rules
+    .filter((r) => r.purpose === "support")
+    .map((r) => ({
+      ...r,
+      methods: r.methods.filter((m) => ["GET", "HEAD", "OPTIONS"].includes(m)),
+    }))
+    .filter((r) => r.methods.length > 0);
+  for (const record of records) {
+    if (record.kind === "mcp") continue;
+    const url = String(record.action.url || record.observation.url);
+    const method = String(record.action.method || "GET");
+    ensure(
+      inScope(url, method, source.snapshot),
+      "The saved action is outside the original scope.",
+      409,
+    );
+    const path = new URL(url, source.snapshot.project.origin).pathname;
+    const rule = source.snapshot.agent.rules.find(
+      (r) => matches(path, r.path) && r.methods.includes(method as never),
+    )!;
+    ensure(
+      ["GET", "HEAD", "OPTIONS"].includes(method) || rule.effect === "session",
+      "Resource writes need fresh cleanup identifiers; this procedure cannot be replayed automatically.",
+      409,
+    );
+    if (
+      !rules.some((r) => r.path === path && r.methods.includes(method as never))
+    )
+      rules.push({
+        ...rule,
+        path,
+        methods: [method as (typeof rule.methods)[number]],
+      });
+  }
+  const snapshot: Snapshot = {
+    project: source.snapshot.project,
+    agent: {
+      ...source.snapshot.agent,
+      rules,
+      mcpTools: [
+        ...new Set(
+          steps
+            .filter((s) => s.kind === "mcp" && s.action.tool)
+            .map((s) => `${s.action.connection}/${s.action.tool}`),
+        ),
+      ],
+      task: `Verify the saved failing procedure only. ${finding.steps}`,
+      intervalMinutes: 0,
+      maxMinutes: Math.min(10, source.snapshot.agent.maxMinutes),
+      maxActions: Math.min(40, source.snapshot.agent.maxActions),
+    },
+  };
+  return {
+    snapshot,
+    check: {
+      findingId: finding.id,
+      sourceRunId: source.id,
+      assertion: finding.assertion,
+      sourceContext: target.contextId,
+      target: {
+        kind: target.kind,
+        url: String(target.observation.url),
+        method: target.action.method as string | undefined,
+      },
+      steps,
+    },
+  };
+}
+
+export function matchingFixEvidence(run: Run, evidence: Evidence): boolean {
+  const check = run.fixCheck!;
+  return (
+    evidence.runId === run.id &&
+    evidence.phase === "verify" &&
+    evidence.contextId === run.fixContext &&
+    evidence.contextId !== check.sourceContext &&
+    evidence.kind === check.target.kind &&
+    evidence.observation.url === check.target.url &&
+    (!check.target.method || evidence.action.method === check.target.method) &&
+    canAssert(evidence, check.assertion)
+  );
+}
