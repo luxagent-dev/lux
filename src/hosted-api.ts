@@ -1,3 +1,8 @@
+import {
+  findingReport,
+  saveAttachments,
+  evidenceScreenshot,
+} from "./finding-report.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
@@ -18,6 +23,7 @@ import {
   command,
   missingServices,
   validateTestAgent,
+  usageLedger,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -27,6 +33,12 @@ import {
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
 import { customerGuide } from "./customer-guide.ts";
+import {
+  OpenAIKeyError,
+  openaiKeyStatus,
+  saveOpenAIKey,
+  deleteOpenAIKey,
+} from "./account-openai.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { preflight } from "./preflight.ts";
 
@@ -72,6 +84,7 @@ export function failure(error: unknown) {
         : 500;
   return Response.json(
     {
+      ...(error instanceof OpenAIKeyError ? { code: error.code } : {}),
       error:
         status === 500
           ? "Request failed. Check the service configuration."
@@ -143,6 +156,12 @@ export async function hostedAPI(
     ensure(result.rowCount, "API token not found.", 404);
     return send({ revoked: true });
   }
+  if (path === "/api/account/openai-key") {
+    if (method === "GET") return send(await openaiKeyStatus(store));
+    if (method === "PUT")
+      return send(await saveOpenAIKey(store, await jsonBody(request, 2048)));
+    if (method === "DELETE") return send(await deleteOpenAIKey(store));
+  }
   const lifecycle = await customerLifecycle(request, store, path);
   if (lifecycle) return lifecycle;
   const fixFinding = path.match(
@@ -158,23 +177,27 @@ export async function hostedAPI(
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
-    const [projects, agents, runs, findings, credentials] = await Promise.all([
-      store.list("project"),
-      store.list("agent"),
-      store.list("run"),
-      store.list("finding"),
-      store.query(
-        "SELECT project_id,name FROM lux_secrets WHERE owner=$1 ORDER BY project_id,name",
-        [owner],
-      ),
-    ]);
+    const [projects, agents, runs, findings, credentials, usage, openaiKey] =
+      await Promise.all([
+        store.list("project"),
+        store.list("agent"),
+        store.list("run"),
+        store.list("finding"),
+        store.query(
+          "SELECT project_id,name FROM lux_secrets WHERE owner=$1 ORDER BY project_id,name",
+          [owner],
+        ),
+        usageLedger(store),
+        openaiKeyStatus(store),
+      ]);
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
     return send({
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
-      keyPresent: !!process.env.OPENAI_API_KEY,
+      keyPresent: openaiKey.configured && openaiKey.validated,
+      openaiKey,
       hosted: true,
       ready: missingServices().length === 0,
       projects,
@@ -186,6 +209,7 @@ export async function hostedAPI(
       })),
       findings: findingResolutions(findings, runs),
       savedCredentials,
+      usage,
     });
   }
   if (path === "/api/projects" && method === "POST") {
@@ -258,6 +282,7 @@ export async function hostedAPI(
         }
         const data = {
           ...input,
+          scheduleDisabledReason: undefined,
           nextRunAt: input.intervalMinutes
             ? Date.now() + input.intervalMinutes * 60000
             : undefined,
@@ -284,6 +309,15 @@ export async function hostedAPI(
         return saved.rowCount === new Set(names).size;
       },
     );
+    const openaiKey = await openaiKeyStatus(store);
+    result.checks.unshift({
+      label: "OpenAI access",
+      status: openaiKey.configured && openaiKey.validated ? "pass" : "fail",
+      detail:
+        openaiKey.configured && openaiKey.validated
+          ? "The account OpenAI key is ready."
+          : "Add and validate the account OpenAI key before this run.",
+    });
     const missing = missingServices();
     result.checks.unshift({
       label: "Hosted services",
@@ -363,6 +397,34 @@ export async function hostedAPI(
       },
     });
   }
+  const findingMatch = path.match(
+    /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,
+  );
+  if (findingMatch) {
+    if (method === "PUT" && findingMatch[2] === "attachments")
+      return send(
+        await saveAttachments(store, findingMatch[1]!, await jsonBody(request)),
+      );
+    if (method === "GET" && findingMatch[2] === "report")
+      return Response.json(await findingReport(store, findingMatch[1]!), {
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Disposition": `attachment; filename="finding-${findingMatch[1]}.json"`,
+        },
+      });
+  }
+  const screenshotMatch = path.match(
+    /^\/api\/evidence\/([a-f0-9-]+)\/screenshot$/,
+  );
+  if (screenshotMatch && method === "GET")
+    return new Response(
+      new Uint8Array(
+        evidenceScreenshot(await store.get("evidence", screenshotMatch[1]!)),
+      ),
+      {
+        headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
+      },
+    );
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
@@ -398,6 +460,12 @@ export async function hostedAPI(
             [owner, id],
           )
         ).rows[0] || null;
+      const sessionsStarted = (
+        await store.query(
+          "SELECT count(*)::int AS count FROM lux_sessions WHERE owner=$1 AND run_id=$2",
+          [owner, id],
+        )
+      ).rows[0]!.count as number;
       if (runMatch[2] === "export") {
         const resolvedFindings = findingResolutions(
           findings,
@@ -411,6 +479,7 @@ export async function hostedAPI(
             coverage,
             resources,
             worker,
+            sessionsStarted,
           }).slice(0, -1) + ',"evidence":[';
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
@@ -449,6 +518,7 @@ export async function hostedAPI(
       }
       const response = send({
         worker,
+        sessionsStarted,
         run,
         events,
         evidence: evidence.map(evidenceSummary),

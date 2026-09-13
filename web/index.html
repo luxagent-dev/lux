@@ -33,6 +33,9 @@
           <button id="api-tokens" class="quiet" hidden disabled>
             API tokens
           </button>
+          <button id="openai-settings" class="quiet" hidden disabled>
+            OpenAI key
+          </button>
           <button id="credentials" class="quiet" hidden disabled>
             Credentials</button
           ><button id="new-project" class="quiet" disabled>Add project</button>
@@ -46,6 +49,12 @@
         </div>
         <button id="new-agent" class="primary" disabled>Create agent</button>
       </section>
+      <section
+        id="usage-ledger"
+        class="panel"
+        aria-label="Cost and limits"
+        hidden
+      ></section>
       <div class="toolbar">
         <input
           id="search"
@@ -58,6 +67,45 @@
       </div>
       <div id="content"></div>
     </main>
+    <dialog id="openai-editor">
+      <form id="openai-form">
+        <div class="dialog-heading">
+          <h2>Your OpenAI key</h2>
+          <button
+            type="button"
+            id="close-openai"
+            aria-label="Close OpenAI settings"
+          >
+            ×
+          </button>
+        </div>
+        <p>
+          Use a dedicated OpenAI project key for Lux. Model usage is charged to
+          your OpenAI account. Do not use an administrator key. The key stays
+          encrypted on the server and is never sent to a worker.
+        </p>
+        <p id="openai-status"></p>
+        <label for="openai-key">OpenAI API key</label
+        ><input
+          id="openai-key"
+          type="password"
+          required
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="512"
+        />
+        <p>
+          Validation checks access to gpt-5.6-luna. It does not confirm
+          available quota. Stop all runs and wait for cleanup before replacing
+          or removing the key.
+        </p>
+        <p id="openai-error" role="alert"></p>
+        <footer>
+          <button type="button" id="remove-openai">Remove key</button
+          ><button type="submit" id="save-openai">Validate and save</button>
+        </footer>
+      </form>
+    </dialog>
     <dialog id="token-editor">
       <form id="token-form">
         <div class="dialog-heading">
@@ -104,7 +152,7 @@
           >
           <label
             ><input type="checkbox" name="scope" value="credentials" /> Manage
-            target credentials</label
+            target and OpenAI credentials</label
           >
           <label
             ><input type="checkbox" name="scope" value="cleanup" /> Clean up

@@ -40,11 +40,13 @@ try {
     await rule.getByLabel("Request path").fill(path);
     await rule.getByLabel("Write effect").selectOption("session");
   }
+  await page.getByText("Limits and schedule", { exact: true }).click();
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page.getByLabel("Sunday", { exact: true }).uncheck();
   await page.getByLabel("Start time (UTC)").fill("09:00");
   await page.getByLabel("End time (UTC)").fill("17:00");
   await page.getByLabel("Maximum scheduled runs per month").fill("12");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
@@ -79,6 +81,7 @@ try {
     path: "test-results/schedule-editor.png",
     fullPage: true,
   });
+  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
@@ -181,7 +184,23 @@ try {
     status: "passed",
     evidenceIds: [control.id],
   });
-  app.store.insert("finding", {
+  const screenshot = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "browser",
+    contextId: "fixture",
+    action: { action: "screenshot" },
+    observation: {
+      url: "https://example.test/login",
+      screenshot: {
+        mediaType: "image/jpeg",
+        data: (await page.screenshot({ type: "jpeg", quality: 30 })).toString(
+          "base64",
+        ),
+      },
+    },
+  });
+  const reportFinding = app.store.insert("finding", {
     runId: run.id,
     projectId: run.snapshot.project.id,
     title: "Invalid login returns success",
@@ -214,7 +233,14 @@ try {
     await heading.evaluate((element) => element.isConnected),
     "Unchanged polling must preserve the controls",
   );
-  await page.getByText("1", { exact: true }).first().waitFor();
+  assert.equal(
+    await page
+      .locator(".result-summary section")
+      .first()
+      .locator("strong")
+      .innerText(),
+    "1",
+  );
   await page.getByText("gpt-5.6-luna", { exact: true }).waitFor();
   assert(
     !(await page
@@ -222,6 +248,41 @@ try {
       .innerText()
       .then((text) => text.includes("A later assignment"))),
   );
+  await page
+    .getByText("Invalid login returns success", { exact: true })
+    .click();
+  await page.getByText("Report attachments", { exact: true }).click();
+  await page
+    .locator(`input[data-attachment="network"][value="${evidence.id}"]`)
+    .check();
+  await page
+    .locator(`input[data-attachment="screenshot"][value="${screenshot.id}"]`)
+    .check();
+  await page
+    .getByRole("button", { name: "Save attachments", exact: true })
+    .click();
+  await page.getByText("Attachments saved.", { exact: true }).waitFor();
+  assert.deepEqual(
+    app.store.get("finding", reportFinding.id).reportAttachments,
+    [
+      { evidenceId: evidence.id, kind: "network" },
+      { evidenceId: screenshot.id, kind: "screenshot" },
+    ],
+  );
+  const report = await (
+    await page.request.get(
+      `${app.origin}/api/findings/${reportFinding.id}/report`,
+    )
+  ).json();
+  assert.equal(report.attachments.length, 2);
+  assert.equal(report.attachments[1].mediaType, "image/jpeg");
+  await mkdir("test-results", { recursive: true });
+  await page.locator(".report-attachments").scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "test-results/finding-attachments.png",
+    fullPage: true,
+  });
+  assert.equal(report.attachments[0].body, undefined);
   await page.getByRole("button", { name: "Evidence", exact: true }).click();
   await page
     .locator("summary")
@@ -352,7 +413,7 @@ try {
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page
     .locator("#form-error")
-    .filter({ hasText: "Select MCP tools configured for this project." })
+    .filter({ hasText: "Select only MCP tools configured for this project." })
     .waitFor();
   assert.equal(app.store.list("agent").length, 1);
   await page
@@ -439,6 +500,7 @@ try {
   await page
     .getByText("Not saved for this older run", { exact: true })
     .waitFor();
+  await page.getByText("Run configuration", { exact: true }).click();
   await page.getByText("System prompts", { exact: true }).click();
   await page
     .getByText("System prompts were not saved for this older run.", {

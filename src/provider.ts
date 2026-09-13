@@ -11,11 +11,15 @@ export type ToolResult =
   { success: true; output: string } | { success: false; error: string };
 export class AgentsAPI {
   client: OpenAI;
-  constructor(key = process.env.OPENAI_API_KEY, timeout = 30000) {
+  constructor(key?: string, timeout = 30000) {
     this.client = new OpenAI({
       apiKey: key || "missing",
       maxRetries: 0,
       timeout,
+      baseURL: "https://api.openai.com/v1",
+      organization: null,
+      project: null,
+      logLevel: "off",
     });
   }
   async create(

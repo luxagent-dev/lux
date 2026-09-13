@@ -1,3 +1,4 @@
+import { attachmentSelectionSchema } from "./finding-report.ts";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { agentSchema, projectSchema, setupSchema, MODEL } from "./domain.ts";
 import { scopes } from "./customer-access.ts";
@@ -9,10 +10,12 @@ export const customerGuide = {
   authentication:
     "Authorization: Bearer <token>. Create and revoke tokens in the signed-in API tokens dialog. Tokens cannot create tokens or bypass account ownership.",
   scopes,
+  openaiKey:
+    "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
   copyAgent:
     "Read GET /agents/{id}, then POST /agents with its assignment fields, a new name, the destination projectId, and intervalMinutes:0. Use a new Idempotency-Key. Send only fields in the agent schema. The destination must belong to your account and provide the selected MCP tools. Its URL, credentials, and project notes apply to the copy. Runs and history are not copied. Review the target scope before enabling a schedule.",
   scheduledAgents:
-    "Schedule windows use UTC. Set scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). The start is included; the end is excluded. Overnight windows belong to the start day. The interval is measured from the last run, including manual runs. Monthly counts include all admitted scheduled runs, even failed or stopped runs, and reset in a new UTC month. Windows control run admission; active work can finish after the window ends. Manual starts bypass windows and do not use the scheduled run count. Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
+    "Schedule windows use UTC. Set scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). The start is included; the end is excluded. Overnight windows belong to the start day. The interval is measured from the last run, including manual runs. Monthly counts include all admitted scheduled runs, even failed or stopped runs, and reset in a new UTC month. Windows control run admission; active work can finish after the window ends. Manual starts bypass windows and do not use the scheduled run count. Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission. A schedule is disabled when the remaining account or platform allowance cannot cover its next run. Check scheduleDisabledReason. Edit the assignment to enable the schedule again.",
   idempotency:
     "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
   operations: [
@@ -23,14 +26,37 @@ export const customerGuide = {
       "Replay the saved failing procedure with a fresh identity. Body: {}. Requires Idempotency-Key. No new exploration. Missing inputs or unsafe resource writes return an error, not a fixed result.",
     ],
     ["GET", "/", "read", "This guide"],
-    ["GET", "/account", "read", "Account identity, limits, reserved minutes"],
+    [
+      "GET",
+      "/account",
+      "read",
+      "Account identity, limits, month, reserved and remaining minutes, active workers. Minutes are not a dollar estimate.",
+    ],
+    [
+      "GET",
+      "/account/openai-key",
+      "read",
+      "OpenAI key status; never the saved key",
+    ],
+    ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
+    [
+      "DELETE",
+      "/account/openai-key",
+      "credentials",
+      "Remove the saved key after run cleanup",
+    ],
     [
       "PUT",
       "/account",
       "write",
       "Lower limits: {concurrentRuns,monthlyMinutes}. Ask the operator to raise limits.",
     ],
-    ["GET", "/state", "read", "Projects, agents, runs, and findings"],
+    [
+      "GET",
+      "/state",
+      "read",
+      "Projects, agents, runs, findings, and the account usage ledger",
+    ],
     ["GET", "/projects", "read", "List projects"],
     ["GET", "/projects/{id}", "read", "Get a project"],
     ["POST", "/projects", "write", "Create using project schema"],
@@ -84,7 +110,7 @@ export const customerGuide = {
       "GET",
       "/runs/{id}",
       "read",
-      "State, worker, findings, coverage, resources, evidence summaries",
+      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries",
     ],
     [
       "GET",
@@ -98,7 +124,25 @@ export const customerGuide = {
       "run",
       "{command:pause|resume|stop|message|close,message?}. Close acknowledges unverified cleanup; it does not certify it.",
     ],
-    ["GET", "/evidence/{id}", "read", "Read evidence"],
+    ["GET", "/evidence/{id}", "read", "Read private evidence"],
+    [
+      "GET",
+      "/evidence/{id}/screenshot",
+      "read",
+      "Read a private JPEG screenshot",
+    ],
+    [
+      "PUT",
+      "/findings/{id}/attachments",
+      "write",
+      "Replace report attachments using the attachmentSelection schema. Select at most 10 records from this finding's run. Review screenshot content before selection.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/report",
+      "read",
+      "Download a finding report with selected attachments only. Network records omit headers, bodies, query strings, and fragments. Full evidence remains private.",
+    ],
     [
       "POST",
       "/tests",
@@ -120,6 +164,7 @@ export const customerGuide = {
     ],
   ],
   schemas: {
+    attachmentSelection: zodToJsonSchema(attachmentSelectionSchema),
     project: zodToJsonSchema(projectSchema),
     agent: zodToJsonSchema(agentSchema),
     setup: zodToJsonSchema(setupSchema),

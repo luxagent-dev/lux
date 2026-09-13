@@ -1,5 +1,6 @@
+import { redactEvidence } from "./finding-report.ts";
 import { z } from "zod";
-import { ensure, redact, checkAssertion } from "./domain.ts";
+import { ensure, redact, evidenceText, checkAssertion } from "./domain.ts";
 import { matchingFixEvidence } from "./fix-check.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
@@ -11,6 +12,7 @@ import type { PendingAction, ToolResult } from "./provider.ts";
 import { toolDefinitions } from "./tools.ts";
 import { APIError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
+import { accountProvider, providerError } from "./account-openai.ts";
 
 const requestSchema = z
   .object({
@@ -101,13 +103,25 @@ async function storeOperation(
     for (const key of Object.keys(data))
       if (data[key] === null) delete data[key];
     workerRecords[kind].parse(data);
+    if (
+      kind === "evidence" &&
+      (data.observation as Records["evidence"]["observation"]).screenshot
+    )
+      ensure(
+        (await store.forRun("evidence", id, false)).filter(
+          (e) => e.observation.hasScreenshot,
+        ).length < 10,
+        "This run already has 10 screenshots.",
+      );
     if (kind === "finding")
       ensure(data.status === "candidate", "New findings need verification.");
     if (kind === "finding")
       ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
     return store.insert(
       kind,
-      redact(data) as Omit<Records[typeof kind], keyof RecordBase>,
+      (kind === "evidence"
+        ? redactEvidence(data as unknown as Records["evidence"])
+        : redact(data)) as Omit<Records[typeof kind], keyof RecordBase>,
     );
   }
   if (method === "update") {
@@ -276,6 +290,8 @@ async function storeOperation(
       for (const key of Object.keys(merged))
         if ((merged as Record<string, unknown>)[key] === null)
           delete (merged as Record<string, unknown>)[key];
+      // Owner-selected report attachments are outside the worker contract.
+      if ("reportAttachments" in merged) delete merged.reportAttachments;
       workerRecords[kind].parse(merged);
     }
     if (kind === "finding" && data.status === "confirmed") {
@@ -350,9 +366,11 @@ async function providerOperation(
     const input = candidate
       ? JSON.stringify({
           candidate,
-          evidence: await Promise.all(
-            candidate.evidenceIds.map((id) => store.get("evidence", id)),
-          ),
+          evidence: (
+            await Promise.all(
+              candidate.evidenceIds.map((id) => store.get("evidence", id)),
+            )
+          ).map(evidenceText),
         })
       : "Begin the assigned test. Build scoped coverage, then use real product operations.";
     const session = await api
@@ -472,7 +490,7 @@ async function providerOperation(
 export async function workerAPI(
   request: Request,
   operation: string,
-  api = new AgentsAPI(),
+  api?: AgentsAPI,
 ) {
   const input = requestSchema.parse(await jsonBody(request, 256000));
   const token =
@@ -570,7 +588,28 @@ export async function workerAPI(
               input.args,
             ),
           )
-        : await providerOperation(store, run, input.method, input.args, api);
+        : await providerOperation(
+            store,
+            run,
+            input.method,
+            input.args,
+            api || (await accountProvider(store)),
+          ).catch(async (error) => {
+            if (error instanceof APIError) {
+              const safe = providerError(error);
+              if (
+                ["openai_key_invalid", "openai_model_unavailable"].includes(
+                  safe.code,
+                )
+              )
+                await store.query(
+                  "UPDATE lux_openai_keys SET validated=false WHERE owner=$1",
+                  [store.owner],
+                );
+              throw safe;
+            }
+            throw error;
+          });
     await store.query(
       "UPDATE lux_rpc SET state='done',response=$3 WHERE run_id=$1 AND request_id=$2",
       [

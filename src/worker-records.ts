@@ -1,3 +1,4 @@
+import { screenshotSchema } from "./finding-report.ts";
 import { z } from "zod";
 import { assertionSchema } from "./domain.ts";
 import { cleanupSchema } from "./tools.ts";
@@ -15,6 +16,7 @@ export const workerRecords = {
       action: z.record(z.unknown()),
       observation: z
         .object({
+          screenshot: screenshotSchema.optional(),
           status: z.number().int().min(100).max(599).optional(),
           url: z.string().max(4000).optional(),
           body: z.string().max(30000).optional(),

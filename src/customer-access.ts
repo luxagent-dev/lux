@@ -54,6 +54,7 @@ export function requiredScope(
   path: string,
 ): (typeof scopes)[number] {
   if (method === "GET") return "read";
+  if (/\/account\/openai-key$/.test(path)) return "credentials";
   if (/\/credentials$/.test(path)) return "credentials";
   if (method === "DELETE" || /\/cleanup$/.test(path)) return "cleanup";
   if (/\/runs$|\/control$|\/verify-fix$|\/preflight$/.test(path)) return "run";
