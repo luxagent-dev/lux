@@ -1,3 +1,4 @@
+import { screenshotSchema } from "./finding-report.ts";
 import { z } from "zod";
 import { assertionSchema } from "./domain.ts";
 import { cleanupSchema } from "./tools.ts";
@@ -15,6 +16,7 @@ export const workerRecords = {
       action: z.record(z.unknown()),
       observation: z
         .object({
+          screenshot: screenshotSchema.optional(),
           status: z.number().int().min(100).max(599).optional(),
           url: z.string().max(4000).optional(),
           body: z.string().max(30000).optional(),
@@ -72,6 +74,14 @@ export const workerRecords = {
 };
 export const runPatch = z
   .object({
+    fixIndex: z.number().int().min(0).max(40).optional(),
+    fixInFlight: z.boolean().optional(),
+    fixContext: id.optional(),
+    fixEvidenceId: id.optional(),
+    fixResult: z
+      .object({ status: z.enum(["fixed", "still_failing"]), evidenceId: id })
+      .strict()
+      .optional(),
     state: z
       .enum([
         "queued",

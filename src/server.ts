@@ -1,3 +1,8 @@
+import {
+  findingReport,
+  saveAttachments,
+  evidenceScreenshot,
+} from "./finding-report.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -8,6 +13,7 @@ import { z } from "zod";
 import { Store } from "./store.ts";
 import { Runner } from "./runner.ts";
 import { AgentsAPI } from "./provider.ts";
+import { findingResolutions } from "./fix-check.ts";
 import {
   agentSchema,
   projectSchema,
@@ -102,14 +108,26 @@ export async function createLux(
             projects: await store.list("project"),
             agents: await store.list("agent"),
             runs: (await store.list("run")).map(
-              ({ snapshot, prompts, ...run }) => ({
+              ({ snapshot, prompts, fixCheck, ...run }) => ({
                 ...run,
                 projectId: snapshot.project.id,
                 agentName: snapshot.agent.name,
               }),
             ),
-            findings: await store.list("finding"),
+            findings: findingResolutions(
+              await store.list("finding"),
+              await store.list("run"),
+            ),
           });
+        const fixFinding = path.match(
+          /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
+        )?.[1];
+        if (fixFinding && request.method === "POST") {
+          z.object({})
+            .strict()
+            .parse(await body(request));
+          return send(response, 201, await runner.startFix(fixFinding));
+        }
         if (path === "/api/projects" && request.method === "POST")
           return send(
             response,
@@ -174,6 +192,42 @@ export async function createLux(
             );
           }
         }
+        const findingMatch = path.match(
+          /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,
+        );
+        if (findingMatch) {
+          if (request.method === "PUT" && findingMatch[2] === "attachments")
+            return send(
+              response,
+              200,
+              await saveAttachments(
+                store,
+                findingMatch[1]!,
+                await body(request),
+              ),
+            );
+          if (request.method === "GET" && findingMatch[2] === "report") {
+            const report = await findingReport(store, findingMatch[1]!);
+            response.setHeader(
+              "Content-Disposition",
+              `attachment; filename="finding-${findingMatch[1]}.json"`,
+            );
+            return send(response, 200, report);
+          }
+        }
+        const screenshotMatch = path.match(
+          /^\/api\/evidence\/([a-f0-9-]+)\/screenshot$/,
+        );
+        if (screenshotMatch && request.method === "GET") {
+          const image = evidenceScreenshot(
+            await store.get("evidence", screenshotMatch[1]!),
+          );
+          response.writeHead(200, {
+            "Content-Type": "image/jpeg",
+            "Cache-Control": "no-store",
+          });
+          return response.end(image);
+        }
         const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
         if (evidenceMatch && request.method === "GET")
           return send(
@@ -214,7 +268,10 @@ export async function createLux(
                 runMatch[2] === "export"
                   ? evidence
                   : evidence.map(evidenceSummary),
-              findings: await store.forRun("finding", id),
+              findings: findingResolutions(
+                await store.forRun("finding", id),
+                await store.list("run"),
+              ),
               coverage: await store.forRun("coverage", id),
               resources: await store.forRun("resource", id),
             });

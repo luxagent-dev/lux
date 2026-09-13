@@ -9,8 +9,14 @@ import { Pool } from "pg";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
 import { seal, unseal } from "../src/secrets.ts";
-import { enqueue, command } from "../src/hosted-runs.ts";
+import {
+  enqueue,
+  command,
+  enqueueScheduled,
+  usageLedger,
+} from "../src/hosted-runs.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
+import { customerRequest } from "../src/customer-requests.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import {
   remoteConnection,
@@ -207,10 +213,181 @@ test(
         () => bob.insert("agent", { ...agent, projectId: project.id }),
         /not found/,
       );
+      // Use a saved failing response to check the hosted replay boundary.
+      {
+        const sourceRunner = new Runner(alice, fakeAPI);
+        const source = await sourceRunner.startRun(agent.id);
+        const saved = await alice.insert("evidence", {
+          runId: source.id,
+          phase: "verify",
+          kind: "http",
+          contextId: randomUUID(),
+          action: {
+            identity: "original",
+            method: "POST",
+            url: target.origin + "/api/correct/login",
+            body: "{}",
+          },
+          observation: {
+            url: target.origin + "/api/correct/login",
+            status: 200,
+            body: "{}",
+          },
+        });
+        const finding = await alice.insert("finding", {
+          runId: source.id,
+          projectId: project.id,
+          title: "Saved rejection failure",
+          surface: "/api/correct/login",
+          method: "POST",
+          severity: "medium",
+          expected: "Invalid credentials in the response body",
+          actual: "Empty response object",
+          basis: project.notes,
+          steps: "Submit an empty login request",
+          evidenceIds: [saved.id],
+          assertion: {
+            field: "body",
+            operator: "contains",
+            value: "Invalid credentials",
+          },
+          status: "confirmed",
+          fingerprint: "hosted-fix-fixture",
+        });
+        await alice.update("run", source.id, { state: "completed" });
+        const fixRequest = (who: string) =>
+          new Request(origin + `/api/findings/${finding.id}/verify-fix`, {
+            method: "POST",
+            headers: {
+              origin,
+              "x-lux-csrf": csrf(who),
+              "content-type": "application/json",
+            },
+            body: "{}",
+          });
+        await assert.rejects(
+          () => hostedAPI(fixRequest(bob.owner), bob.owner),
+          /not found/,
+        );
+        const fixResponse = await hostedAPI(fixRequest(owner), owner);
+        assert.equal(fixResponse.status, 201);
+        const fix = await fixResponse.json();
+        const access = { id: randomUUID(), owner, scopes: ["run"] };
+        const requestKey = randomUUID();
+        let executions = 0;
+        const retry = () =>
+          customerRequest(
+            new Request(origin + `/api/v1/findings/${finding.id}/verify-fix`, {
+              method: "POST",
+              headers: {
+                "idempotency-key": requestKey,
+                "content-type": "application/json",
+              },
+              body: "{}",
+            }),
+            access,
+            async () => {
+              executions++;
+              return Response.json(fix, { status: 201 });
+            },
+          );
+        await retry();
+        assert.equal(
+          (await retry()).headers.get("Idempotency-Replayed"),
+          "true",
+        );
+        assert.equal(executions, 1);
+        const fixJob = (
+          await pool.query("SELECT * FROM lux_jobs WHERE run_id=$1", [fix.id])
+        ).rows[0]!;
+        await pool.query("UPDATE lux_jobs SET state='active' WHERE run_id=$1", [
+          fix.id,
+        ]);
+        const fixRpc = remoteConnection(
+          origin,
+          fix.id,
+          unseal(fixJob.token_box, fix.id),
+        );
+        const fixStore = remoteStore(fixRpc);
+        await assert.rejects(
+          () => fixRpc("bootstrap", "get"),
+          /does not support/,
+        );
+        await fixRpc("bootstrap", "get", ["verify-fix-v1"]);
+        await assert.rejects(
+          () => fixRpc("provider", "create", []),
+          /model|exploration/i,
+        );
+        await assert.rejects(
+          async () =>
+            fixStore.update("run", fix.id, {
+              fixResult: { status: "fixed", evidenceId: saved.id },
+            }),
+          /incomplete/,
+        );
+        await assert.rejects(
+          () => command(alice, fix.id, "message", "Change the assertion"),
+          /saved|instructions/i,
+        );
+        const replay = new Runner(fixStore, new RemoteAgentsAPI(fixRpc));
+        process.env.LUX_TARGET_TEST = "fix-test-only";
+        await replay.step(fix.id);
+        const currentFix = await alice.get("run", fix.id);
+        assert(currentFix.fixEvidenceId);
+        for (const result of [
+          {
+            status: "still_failing" as const,
+            evidenceId: currentFix.fixEvidenceId,
+          },
+          { status: "fixed" as const, evidenceId: saved.id },
+        ])
+          await assert.rejects(
+            async () => fixStore.update("run", fix.id, { fixResult: result }),
+            /does not match/,
+          );
+        for (
+          let i = 0;
+          i < 6 && (await alice.get("run", fix.id)).state !== "completed";
+          i++
+        )
+          await replay.step(fix.id);
+        delete process.env.LUX_TARGET_TEST;
+        assert.equal(
+          (await alice.get("run", fix.id)).fixResult?.status,
+          "fixed",
+        );
+        assert.equal((await alice.get("run", fix.id)).state, "completed");
+        await replay.executor.closeRun(fix.id);
+        await pool.query(
+          "UPDATE lux_jobs SET state='retired' WHERE run_id=$1",
+          [fix.id],
+        );
+      }
+      const usageBefore = (
+        await pool.query("SELECT * FROM lux_usage ORDER BY owner,month")
+      ).rows;
+      await assert.rejects(enqueue(alice, agent.id, true), /schedule/);
+      assert.deepEqual(
+        (await pool.query("SELECT * FROM lux_usage ORDER BY owner,month")).rows,
+        usageBefore,
+      );
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: 1,
+        lastRunAt: 0,
+        scheduleWindow: {
+          days: [0, 1, 2, 3, 4, 5, 6],
+          start: "00:00",
+          end: "24:00",
+          maxRunsPerMonth: 1,
+        },
+      });
       const starts = await Promise.allSettled([
-        enqueue(alice, agent.id),
-        enqueue(new PostgresStore(owner), agent.id),
+        enqueue(alice, agent.id, true),
+        enqueue(new PostgresStore(owner), agent.id, true),
       ]);
+      assert.equal((await alice.get("agent", agent.id)).scheduledRuns, 1);
+      await alice.update("agent", agent.id, { intervalMinutes: 0 });
       assert.equal(starts.filter((s) => s.status === "fulfilled").length, 1);
       const run = (await alice.list("run"))[0]!;
       const job = (
@@ -294,6 +471,7 @@ test(
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");
       const current = await remote.get("run", run.id);
+      const priorObjects = objects.size;
       const observed = await runner.executor.http(current, {
         url: "/api/login",
         method: "POST",
@@ -301,7 +479,37 @@ test(
         identity: "explorer",
       });
       assert.equal(observed.observation.status, 200);
-      assert.equal(objects.size, 1);
+      const stateResponse = await hostedAPI(
+        new Request(`${origin}/api/state`),
+        owner,
+      );
+      const ledger = (await stateResponse.json()).usage;
+      assert.equal(ledger.reservedMinutes, 30);
+      assert.equal(ledger.remainingMinutes, 270);
+      assert.equal(ledger.activeWorkers, 1);
+      assert.equal(ledger.concurrentRuns, 2);
+      const account = await (
+        await hostedAPI(new Request(`${origin}/api/v1/account`), owner)
+      ).json();
+      assert.equal(account.reservedMinutes, ledger.reservedMinutes);
+      assert.equal(account.remainingMinutes, ledger.remainingMinutes);
+      assert.equal(account.limits.monthly_minutes, ledger.monthlyMinutes);
+      const detailResponse = await hostedAPI(
+        new Request(`${origin}/api/runs/${run.id}`),
+        owner,
+      );
+      const detail = await detailResponse.json();
+      assert.equal(detail.sessionsStarted, 1);
+      assert.equal(detail.run.actions, 1);
+      assert.equal(
+        Date.parse(detail.worker.expires_at),
+        new Date(job.expires_at).getTime(),
+      );
+      const otherLedger = await usageLedger(bob);
+      assert.equal(otherLedger.reservedMinutes, 0);
+      assert.equal(otherLedger.remainingMinutes, 300);
+      assert.equal(otherLedger.activeWorkers, 0);
+      assert.equal(objects.size, priorObjects + 1);
       const stored = (
         await pool.query(
           "SELECT data FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=$2",
@@ -318,7 +526,7 @@ test(
           remote.update("run", run.id, { sessionId: "unrelated-session" }),
         /outside this run/,
       );
-      const savedObject = objects.entries().next().value!;
+      const savedObject = [...objects.entries()].at(-1)!;
       objects.set(savedObject[0], Buffer.from("{}"));
       await assert.rejects(async () => remote.get("evidence", observed.id));
       objects.set(savedObject[0], savedObject[1]);
@@ -388,6 +596,118 @@ test(
         evidenceIds: [observed.id],
         assertion: { field: "status", operator: "equals", value: 401 },
       })) as RecordsFinding;
+      // Synthetic JPEG marker bytes test private transport and report selection.
+      const shot = await remote.insert("evidence", {
+        runId: run.id,
+        phase: "explore",
+        kind: "browser",
+        contextId: randomUUID(),
+        action: { action: "screenshot" },
+        observation: {
+          url: target.origin + "/login",
+          screenshot: { mediaType: "image/jpeg", data: "/9j/2Q==" },
+        },
+      });
+      const { id: _shotId, createdAt: _shotCreated, ...shotInput } = shot;
+      for (let i = 1; i < 9; i++) await remote.insert("evidence", shotInput);
+      const objectCount = objects.size;
+      const finalSlots = await Promise.allSettled([
+        remote.insert("evidence", shotInput),
+        remote.insert("evidence", shotInput),
+      ]);
+      assert.equal(
+        finalSlots.filter((result) => result.status === "fulfilled").length,
+        1,
+      );
+      assert.match(
+        String(
+          finalSlots.find((result) => result.status === "rejected")?.reason,
+        ),
+        /10 screenshots/,
+      );
+      assert.equal(objects.size, objectCount + 1);
+      const shotMetadata = (await alice.forRun("evidence", run.id, false)).find(
+        (e) => e.id === shot.id,
+      )!;
+      assert.equal(shotMetadata.observation.hasScreenshot, true);
+      assert.equal(shotMetadata.observation.screenshot, undefined);
+      const selection = {
+        attachments: [
+          { evidenceId: observed.id, kind: "network" },
+          { evidenceId: shot.id, kind: "screenshot" },
+        ],
+      };
+      const attachmentRequest = (
+        method: string,
+        suffix: string,
+        body?: unknown,
+      ) =>
+        new Request(`${origin}/api/v1/findings/${finding.id}/${suffix}`, {
+          method,
+          headers: { "content-type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+      await assert.rejects(
+        hostedAPI(attachmentRequest("PUT", "attachments", selection), owner, {
+          id: "test",
+          owner,
+          scopes: ["read"],
+        }),
+        /permit/,
+      );
+      await assert.rejects(
+        hostedAPI(attachmentRequest("GET", "report"), "bob", {
+          id: "test",
+          owner: "bob",
+          scopes: ["read"],
+        }),
+        /not found/,
+      );
+      const selectedResponse = await hostedAPI(
+        attachmentRequest("PUT", "attachments", selection),
+        owner,
+        { id: "test", owner, scopes: ["write"] },
+      );
+      assert.equal(selectedResponse.status, 200);
+      const findingResponse = await hostedAPI(
+        attachmentRequest("GET", "report"),
+        owner,
+        { id: "test", owner, scopes: ["read"] },
+      );
+      const report = await findingResponse.json();
+      assert.equal(report.attachments.length, 2);
+      assert.equal(report.attachments[1].data, "/9j/2Q==");
+      const previewRequest = new Request(
+        `${origin}/api/v1/evidence/${shot.id}/screenshot`,
+      );
+      await assert.rejects(
+        hostedAPI(previewRequest, "bob", {
+          id: "test",
+          owner: "bob",
+          scopes: ["read"],
+        }),
+        /not found/,
+      );
+      const preview = await hostedAPI(previewRequest, owner, {
+        id: "test",
+        owner,
+        scopes: ["read"],
+      });
+      assert.equal(preview.headers.get("cache-control"), "no-store");
+      assert.equal(preview.headers.get("content-type"), "image/jpeg");
+      assert.deepEqual(
+        Buffer.from(await preview.arrayBuffer()),
+        Buffer.from("/9j/2Q==", "base64"),
+      );
+      assert.equal(report.attachments[0].status, 200);
+      assert.equal(report.attachments[0].body, undefined);
+      assert.equal(report.evidence, undefined);
+      assert.equal(report.run, undefined);
+      await assert.rejects(
+        async () =>
+          remote.update("finding", finding.id, { reportAttachments: [] }),
+        /immutable/,
+      );
       await remote.update("run", run.id, {
         phase: "verify",
         state: "verifying",
@@ -450,6 +770,9 @@ test(
       await runner.step(run.id);
       assert.equal((await alice.get("run", run.id)).state, "stopped");
       class FakeFly extends Fly {
+        override async create(): Promise<never> {
+          assert.fail("This check must not create a worker.");
+        }
         machine: FlyMachine | null = {
           id: "test-machine",
           name: `lux-${run.id}`,
@@ -480,6 +803,35 @@ test(
       const fly = new FakeFly();
       await dispatch(fly, fakeAPI);
       assert.equal(fly.machine, null);
+      // Due records outside their window, or over their cap, must not queue work.
+      const runCount = (await alice.list("run")).length;
+      const today = new Date().getUTCDay();
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: 1,
+        lastRunAt: 1,
+        scheduleWindow: {
+          days: [(today + 1) % 7],
+          start: "00:00",
+          end: "24:00",
+          maxRunsPerMonth: 30,
+        },
+      });
+      await dispatch(fly);
+      assert.equal((await alice.list("run")).length, runCount);
+      await alice.update("agent", agent.id, {
+        nextRunAt: 1,
+        scheduleWindow: {
+          days: [0, 1, 2, 3, 4, 5, 6],
+          start: "00:00",
+          end: "24:00",
+          maxRunsPerMonth: 1,
+        },
+      });
+      await dispatch(fly);
+      assert.equal((await alice.list("run")).length, runCount);
+      assert.equal((await alice.get("agent", agent.id)).scheduledRuns, 1);
+      await alice.update("agent", agent.id, { intervalMinutes: 0 });
       assert.equal(
         (
           await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
@@ -498,7 +850,7 @@ test(
             owner,
           ])
         ).rows[0]!.minutes,
-        15,
+        30,
         "Rejected duplicate admission must roll back budget.",
       );
       // A creation response can disappear after Fly has created the machine.
@@ -643,6 +995,117 @@ test(
       assert(!output.includes("private-test-value"));
       assert.equal((await alice.get("run", third.id)).state, "stopped");
       await dispatch(lostFly, fakeAPI);
+
+      // An allowance rejection rolls back both ledgers and disables the schedule.
+      await pool.query(
+        "UPDATE lux_limits SET monthly_minutes=74 WHERE owner=$1",
+        [owner],
+      );
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: Date.now() - 1,
+      });
+      const platformBefore = (
+        await pool.query(
+          "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+        )
+      ).rows[0]!.minutes;
+      await enqueueScheduled(alice, agent.id);
+      assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
+      assert.equal((await alice.get("agent", agent.id)).nextRunAt, undefined);
+      assert.match(
+        (await alice.get("agent", agent.id)).scheduleDisabledReason!,
+        /insufficient minutes/,
+      );
+      assert.equal((await usageLedger(alice)).reservedMinutes, 60);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+          )
+        ).rows[0]!.minutes,
+        platformBefore,
+      );
+      await enqueueScheduled(alice, agent.id);
+      assert.equal((await alice.list("run")).length, 5);
+
+      // A full final reservation also disables the schedule immediately.
+      await pool.query(
+        "UPDATE lux_limits SET monthly_minutes=75 WHERE owner=$1",
+        [owner],
+      );
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: Date.now() - 1,
+        lastRunAt: 0,
+        scheduleWindow: {
+          days: [0, 1, 2, 3, 4, 5, 6],
+          start: "00:00",
+          end: "24:00",
+          maxRunsPerMonth: 100,
+        },
+      });
+      await Promise.all([
+        enqueueScheduled(alice, agent.id),
+        enqueueScheduled(new PostgresStore(owner), agent.id),
+      ]);
+      assert.equal((await alice.list("run")).length, 6);
+      assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
+      assert.equal((await usageLedger(alice)).remainingMinutes, 0);
+      assert.equal(
+        (await usageLedger(alice)).activeWorkers,
+        0,
+        "Queued jobs are not active workers.",
+      );
+      const lastRun = (await alice.list("run"))[0]!;
+      await command(alice, lastRun.id, "stop");
+      await dispatch(lostFly, fakeAPI);
+
+      // A previous month's reservations do not reduce the new allowance.
+      await pool.query(
+        "UPDATE lux_usage SET month=(date_trunc('month',now())-interval '1 month')::date WHERE owner=$1",
+        [owner],
+      );
+      assert.equal((await usageLedger(alice)).remainingMinutes, 75);
+      assert.equal(
+        (await alice.get("agent", agent.id)).intervalMinutes,
+        0,
+        "A new month must not enable a disabled schedule.",
+      );
+      const waitingRun = await enqueue(alice, agent.id);
+      await pool.query(
+        "UPDATE lux_limits SET concurrent_runs=1 WHERE owner=$1",
+        [owner],
+      );
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: Date.now() - 1,
+      });
+      await enqueueScheduled(alice, agent.id);
+      assert.equal(
+        (await alice.get("agent", agent.id)).intervalMinutes,
+        60,
+        "A full run slot must delay the schedule, not disable it.",
+      );
+      assert((await alice.get("agent", agent.id)).nextRunAt! > Date.now());
+      await command(alice, waitingRun.id, "stop");
+      await dispatch(lostFly, fakeAPI);
+      const oldGlobalLimit = process.env.LUX_MONTHLY_MINUTES;
+      try {
+        process.env.LUX_MONTHLY_MINUTES = "1";
+        await alice.update("agent", agent.id, { nextRunAt: Date.now() - 1 });
+        await enqueueScheduled(alice, agent.id);
+        assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
+        assert.match(
+          (await alice.get("agent", agent.id)).scheduleDisabledReason!,
+          /platform/,
+        );
+        assert.equal((await usageLedger(alice)).reservedMinutes, 15);
+      } finally {
+        if (oldGlobalLimit === undefined)
+          delete process.env.LUX_MONTHLY_MINUTES;
+        else process.env.LUX_MONTHLY_MINUTES = oldGlobalLimit;
+      }
     } finally {
       await runner?.executor.close();
       await target.close();

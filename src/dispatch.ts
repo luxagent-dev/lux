@@ -2,7 +2,7 @@ import { database, PostgresStore } from "./postgres.ts";
 import { Fly } from "./fly.ts";
 import { unseal } from "./secrets.ts";
 import { AgentsAPI } from "./provider.ts";
-import { enqueue } from "./hosted-runs.ts";
+import { enqueueScheduled } from "./hosted-runs.ts";
 import { ensure } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
@@ -12,19 +12,15 @@ export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
   const pool = database(),
     started = Date.now();
   const scheduled = await pool.query(
-    "SELECT owner,id FROM lux_records WHERE kind='agent' AND (data->>'intervalMinutes')::int>0 AND (data->>'nextRunAt')::bigint<=$1 ORDER BY sequence LIMIT 20",
+    "SELECT owner,id FROM lux_records WHERE kind='agent' AND (data->>'intervalMinutes')::int>0 AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
     [Date.now()],
   );
   for (const row of scheduled.rows) {
     const store = new PostgresStore(row.owner);
     try {
-      await store.transaction(async () => {
-        const agent = await store.get("agent", row.id);
-        if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
-        await enqueue(store, row.id);
-      });
+      await enqueueScheduled(store, row.id);
     } catch {
-      await store.update("agent", row.id, { nextRunAt: Date.now() + 60000 });
+      // A database failure leaves this schedule due for the next dispatch.
     }
   }
   const jobs = await pool.query(

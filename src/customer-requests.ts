@@ -21,7 +21,7 @@ export async function customerRequest(
   );
   if (
     request.method !== "POST" ||
-    !/^\/api\/v1\/(projects|agents|tests|agents\/[a-f0-9-]{36}\/runs)$/.test(
+    !/^\/api\/v1\/(projects|agents|tests|agents\/[a-f0-9-]{36}\/runs|findings\/[a-f0-9-]{36}\/verify-fix)$/.test(
       path,
     )
   )

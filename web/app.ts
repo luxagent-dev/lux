@@ -9,13 +9,25 @@ import type {
   Resource,
   AgentInput,
   ProjectInput,
+  UsageLedger,
 } from "../src/domain.ts";
 
-type RunSummary = Omit<Run, "snapshot" | "prompts"> & {
+const weekDays = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+type RunSummary = Omit<Run, "snapshot" | "prompts" | "fixCheck"> & {
   projectId: string;
   agentName: string;
 };
 interface State {
+  usage?: UsageLedger;
   hosted?: boolean;
   ready?: boolean;
   csrf: string;
@@ -27,6 +39,7 @@ interface State {
   findings: Finding[];
 }
 interface Detail {
+  sessionsStarted?: number;
   worker?: {
     state: string;
     error?: string | null;
@@ -97,6 +110,7 @@ async function refresh(force = false) {
   loading = true;
   try {
     state = await request<State>("/api/state");
+    renderUsage();
     for (const id of ["new-project", "new-agent", "credentials"])
       $<HTMLButtonElement>(id).disabled = false;
     $("credentials").hidden = !state.hosted;
@@ -141,6 +155,14 @@ async function refresh(force = false) {
     notice(error instanceof Error ? error.message : "Cannot reach Lux.");
   } finally {
     loading = false;
+  }
+}
+function renderUsage() {
+  const ledger = $("usage-ledger");
+  ledger.hidden = !state.usage;
+  if (state.usage) {
+    const usage = state.usage;
+    ledger.innerHTML = `<h2>Cost and limits</h2><dl class="facts"><div><dt>Month</dt><dd>${esc(usage.month)}</dd></div><div><dt>Reserved minutes</dt><dd>${usage.reservedMinutes}</dd></div><div><dt>Remaining monthly minutes</dt><dd>${usage.remainingMinutes} / ${usage.monthlyMinutes}</dd></div><div><dt>Active workers</dt><dd>${usage.activeWorkers} / ${usage.concurrentRuns}</dd></div></dl><p>Each run reserves its time limit plus 10 minutes. Reservations remain after the run ends. Minutes are not a bill or a dollar estimate. Workers being started or removed count as active. Queued runs also use a run slot.</p>`;
   }
 }
 function render() {
@@ -220,7 +242,7 @@ function render() {
       ? findings
           .map(
             (f) =>
-              `<a class="run-row" href="#run/${f.runId}"><div class="name">${esc(f.title)}<div class="sub">${esc(f.surface)}</div></div><div>${badge(f.severity)}</div></a>`,
+              `<div class="run-row"><a href="#run/${f.runId}"><div class="name">${esc(f.title)}<div class="sub">${esc(f.surface)}</div></div><div>${badge(f.severity)}</div></a>${fixAction(f)}</div>`,
           )
           .join("")
       : '<div class="empty"><h2>No confirmed findings</h2><p>Findings appear after the recorded evidence passes verification.</p></div>';
@@ -239,7 +261,7 @@ function render() {
           const run = state.runs.find((r) => r.agentId === agent.id),
             active =
               run && !["completed", "stopped", "failed"].includes(run.state);
-          return `<tr><td><a class="row-link" href="#agent/${agent.id}"><div class="name">${esc(agent.name)}</div><div class="sub">${esc(state.projects.find((p) => p.id === agent.projectId)?.name)} · ${esc(agent.role)}</div></a></td><td><div class="scope">${agent.rules
+          return `<tr><td><a class="row-link" href="#agent/${agent.id}"><div class="name">${esc(agent.name)}</div><div class="sub">${esc(state.projects.find((p) => p.id === agent.projectId)?.name)} · ${esc(agent.role)}</div>${agent.scheduleDisabledReason ? `<div class="sub">Schedule disabled: ${esc(agent.scheduleDisabledReason)}</div>` : ""}</a></td><td><div class="scope">${agent.rules
             .filter((r) => r.purpose === "test")
             .map((r) => esc(`${r.methods.join(", ")} ${r.path}`))
             .join(
@@ -254,29 +276,48 @@ function renderAgent(id: string) {
   if (!agent) return;
   const runs = state.runs.filter((r) => r.agentId === id);
   $("content").innerHTML =
-    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button data-copy="${id}">Copy agent</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `Every ${agent.intervalMinutes} minutes` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p>${agent.scheduleDisabledReason ? `<p>Schedule disabled: ${esc(agent.scheduleDisabledReason)}</p>` : ""}<div class="actions"><button data-edit="${id}">Edit assignment</button><button data-copy="${id}">Copy agent</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `At least ${agent.intervalMinutes} minutes apart · ${esc((agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", "))} · ${esc(agent.scheduleWindow?.start ?? "00:00")}–${esc(agent.scheduleWindow?.end ?? "24:00")} UTC · Maximum ${agent.scheduleWindow?.maxRunsPerMonth ?? 30} scheduled runs per month` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
 }
-function runRow(run: RunSummary): string {
-  const count = state.findings.filter(
-    (f) => f.runId === run.id && f.status === "confirmed",
-  ).length;
+function runRow(run: RunSummary, count: number): string {
   return `<a class="run-row" href="#run/${run.id}"><div><div class="name">${esc(run.agentName)}</div><div class="sub">${date(run.createdAt)} · ${run.actions} actions · confirmed findings: ${count}</div><div class="sub">${esc(run.stopReason || "")}</div></div>${badge(run.state)}</a>`;
 }
 function runList(runs: RunSummary[]): string {
   runPage = Math.min(runPage, Math.max(0, Math.ceil(runs.length / 50) - 1));
+  const counts = new Map<string, number>();
+  for (const finding of state.findings)
+    if (finding.status === "confirmed")
+      counts.set(finding.runId, (counts.get(finding.runId) ?? 0) + 1);
   return (
     runs
       .slice(runPage * 50, (runPage + 1) * 50)
-      .map(runRow)
+      .map((run) => runRow(run, counts.get(run.id) ?? 0))
       .join("") +
     `<div class="actions"><button data-run-page="${runPage - 1}" ${runPage === 0 ? "disabled" : ""}>Previous</button><span>Page ${runPage + 1} of ${Math.max(1, Math.ceil(runs.length / 50))}</span><button data-run-page="${runPage + 1}" ${(runPage + 1) * 50 >= runs.length ? "disabled" : ""}>Next</button></div>`
   );
 }
+function attachmentEditor(f: Finding, evidence: Evidence[]): string {
+  const options = evidence.flatMap((e) => [
+    ...(e.observation.hasScreenshot || e.observation.screenshot
+      ? [{ e, kind: "screenshot" }]
+      : []),
+    ...(["http", "browser_network"].includes(e.kind)
+      ? [{ e, kind: "network" }]
+      : []),
+  ]);
+  return `<details class="report-attachments"><summary>Report attachments</summary><p>Select up to 10 records. Network attachments contain only the method, URL path, status, and time. Review screenshots for private content before selection.</p><div class="attachment-options">${options.map(({ e, kind }) => `<label class="check-label"><input type="checkbox" data-attachment="${kind}" value="${e.id}" ${f.reportAttachments?.some((a) => a.evidenceId === e.id && a.kind === kind) ? "checked" : ""}>${kind === "screenshot" ? "Screenshot" : "Network record"} · ${esc(e.action.method || "")} ${esc(e.observation.url || "")} · ${date(e.createdAt)}</label>${kind === "screenshot" ? `<a href="/api/evidence/${e.id}/screenshot" target="_blank" rel="noopener">View private screenshot</a>` : ""}`).join("") || "<p>No screenshots or network records saved.</p>"}</div><button data-save-attachments="${f.id}">Save attachments</button><span role="status" class="attachment-status"></span></details><a href="/api/findings/${f.id}/report">Download finding report</a>`;
+}
 function findingHtml(f: Finding, evidence: Evidence[]): string {
-  return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${evidence
+  return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${fixAction(f)}${attachmentEditor(f, evidence)}${evidence
     .filter((e) => f.evidenceIds.includes(e.id))
     .map(evidenceHtml)
     .join("")}</details>`;
+}
+function fixAction(f: Finding): string {
+  if (f.status !== "confirmed") return "";
+  const latest = state.runs.find((r) => r.id === f.fixRunId);
+  const active =
+    latest && !["completed", "stopped", "failed"].includes(latest.state);
+  return `<div class="actions">${badge((f.resolution || "open").replaceAll("_", " "))}<button data-verify-fix="${f.id}" ${active ? "disabled" : ""}>Verify fix</button>${f.fixRunId ? `<a class="back" href="#run/${f.fixRunId}">Latest fix check</a>` : ""}</div>`;
 }
 function evidenceHtml(e: Evidence) {
   return `<details class="evidence" data-evidence="${e.id}"><summary><span class="scope">${esc(e.action.method || `${e.kind}${e.action.action ? ` ${e.action.action}` : ""}`)} ${esc(e.observation.url || "Recorded action")}</span><span class="sub">${e.observation.status === undefined ? "Response recorded" : `HTTP ${esc(e.observation.status)}`} · ${esc(e.phase)} · ${date(e.createdAt)}</span></summary><div class="trace-detail">Loading saved inputs and result…</div></details>`;
@@ -317,6 +358,15 @@ function renderRun(data: Detail) {
             .join("")
         : "<p>No activity yet.</p>"
     }</div>`;
+  if (tab === "overview" && run.fixCheck)
+    pane = `<h3>Fix verification</h3><p>${run.state === "completed" ? esc((run.fixResult?.status || "open").replaceAll("_", " ")) : "Open — the check has not completed."}</p><p>Only the saved procedure is replayed. No model exploration is used.</p><p>${run.fixIndex || 0} / ${run.fixCheck.steps.length} saved actions completed.</p><h3>Saved assertion</h3><pre>${esc(JSON.stringify(run.fixCheck.assertion, null, 2))}</pre><a class="back" href="#run/${run.fixCheck.sourceRunId}">Original finding and procedure</a>${
+      run.fixResult
+        ? evidence
+            .filter((e) => e.id === run.fixResult!.evidenceId)
+            .map(evidenceHtml)
+            .join("")
+        : ""
+    }`;
   if (tab === "findings")
     pane = findings.length
       ? findings.map((f) => findingHtml(f, evidence)).join("")
@@ -344,7 +394,8 @@ function renderRun(data: Detail) {
           .join("")
       : "<p>No disposable resources registered.</p>";
   $("content").innerHTML =
-    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${run.actions} actions · ${run.snapshot.agent.rules.length} scope rules</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${run.actions} actions · ${run.snapshot.agent.rules.length} scope rules</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export private run</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Actions used</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd>${data.sessionsStarted !== undefined ? `<dt>Model sessions started</dt><dd>${data.sessionsStarted}${run.sessionCreating ? " (another session awaits confirmation)" : ""}</dd>` : ""}${data.worker ? `<dt>Reserved minutes</dt><dd>${run.snapshot.agent.maxMinutes + 10}</dd><dt>Worker</dt><dd>${esc(data.worker.state)}</dd><dt>Worker expiry</dt><dd>${esc(date(data.worker.expires_at))}</dd>` : ""}<dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+  if (run.fixCheck) document.getElementById("message-form")?.remove();
   if (data.worker && tab === "cleanup") {
     document
       .querySelector(".tabs")
@@ -437,7 +488,7 @@ function openEditor(
   else {
     const a = state.agents.find((a) => a.id === id);
     $("editor-fields").innerHTML =
-      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}<label for="f-rules">Scope</label><textarea id="f-rules" name="rules" rows="4" required placeholder="GET /login test\nPOST /api/login test session\nGET /api/session support">${esc(a?.rules.map((r) => `${r.methods.join(",")} ${r.path} ${r.purpose} ${r.effect}`).join("\n") || "")}</textarea><p class="hint">One rule per line: methods, path, test or support, and optional session. A final * permits a path prefix. Mark login/logout writes as session. Other writes require registered cleanup.</p><div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div>${field("intervalMinutes", "Repeat every (minutes)", String(copy ? 0 : a?.intervalMinutes || 0), "number", 'min="0" max="10080" required')}<p class="hint">Use 0 for manual runs. A scheduled run waits if this agent already has unfinished work.</p>`;
+      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}<label for="f-rules">Scope</label><textarea id="f-rules" name="rules" rows="4" required placeholder="GET /login test\nPOST /api/login test session\nGET /api/session support">${esc(a?.rules.map((r) => `${r.methods.join(",")} ${r.path} ${r.purpose} ${r.effect}`).join("\n") || "")}</textarea><p class="hint">One rule per line: methods, path, test or support, and optional session. A final * permits a path prefix. Mark login/logout writes as session. Other writes require registered cleanup.</p><div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div>${field("intervalMinutes", "Minimum interval (minutes)", String(copy ? 0 : a?.intervalMinutes || 0), "number", 'min="0" max="10080" required')}<p class="hint">Use 0 for manual runs. Scheduled runs wait until the interval has passed since the last run.</p><fieldset><legend>Schedule days (UTC)</legend>${weekDays.map((day, index) => `<label class="check-label"><input type="checkbox" name="scheduleDays" value="${index}" ${(a?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).includes(index) ? "checked" : ""}> ${day}</label>`).join("")}</fieldset><div class="field-row"><div>${field("scheduleStart", "Start time (UTC)", a?.scheduleWindow?.start ?? "00:00", "time", "required")}</div><div>${field("scheduleEnd", "End time (UTC)", a?.scheduleWindow?.end === "24:00" || !a?.scheduleWindow ? "00:00" : a.scheduleWindow.end, "time", "required")}</div></div>${field("maxRunsPerMonth", "Maximum scheduled runs per month", String(a?.scheduleWindow?.maxRunsPerMonth ?? 30), "number", 'min="1" max="1000" required')}<p class="hint">An end time of 00:00 means midnight at the end of the day. Overnight windows use the selected start day. Runs can finish after the window ends. Failed and stopped runs count toward the monthly limit. Manual starts do not use this count. A scheduled run waits if this agent has unfinished work.</p>`;
   }
   if (type === "agent") {
     const agent = state.agents.find((a) => a.id === id);
@@ -642,9 +693,61 @@ $("content").addEventListener("click", (event) => {
     "button",
   );
   if (!button) return;
+  if (button.dataset.saveAttachments) {
+    const editor = button.closest(".report-attachments")!;
+    const status = editor.querySelector(".attachment-status")!;
+    button.disabled = true;
+    void request<Finding>(
+      `/api/findings/${button.dataset.saveAttachments}/attachments`,
+      "PUT",
+      {
+        attachments: Array.from(
+          editor.querySelectorAll<HTMLInputElement>(
+            "input[data-attachment]:checked",
+          ),
+        ).map((input) => ({
+          evidenceId: input.value,
+          kind: input.dataset.attachment,
+        })),
+      },
+    )
+      .then((saved) => {
+        status.textContent = "Attachments saved.";
+        if (detail)
+          detail.findings = detail.findings.map((f) =>
+            f.id === saved.id ? saved : f,
+          );
+        state.findings = state.findings.map((f) =>
+          f.id === saved.id ? saved : f,
+        );
+      })
+      .catch((error) => {
+        status.textContent = error.message;
+      })
+      .finally(() => {
+        button.disabled = false;
+      });
+    return;
+  }
   if (button.dataset.runPage !== undefined) {
     runPage = Number(button.dataset.runPage);
     render();
+    return;
+  }
+  if (button.dataset.verifyFix) {
+    void act(async () => {
+      button.disabled = true;
+      try {
+        const run = await request<Run>(
+          `/api/findings/${button.dataset.verifyFix}/verify-fix`,
+          "POST",
+          {},
+        );
+        location.hash = `run/${run.id}`;
+      } finally {
+        button.disabled = false;
+      }
+    });
     return;
   }
   if (button.dataset.create) return openEditor("agent");
@@ -702,8 +805,9 @@ $("content").addEventListener(
       return;
     void request<Evidence>(`/api/evidence/${element.dataset.evidence}`)
       .then((e) => {
+        const { screenshot, ...observation } = e.observation;
         element.querySelector(".trace-detail")!.innerHTML =
-          `<h3>Inputs</h3><pre>${esc(JSON.stringify(e.action, null, 2))}</pre><h3>Result</h3><pre>${esc(JSON.stringify(e.observation, null, 2))}</pre>`;
+          `<h3>Inputs</h3><pre>${esc(JSON.stringify(e.action, null, 2))}</pre><h3>Result</h3><pre>${esc(JSON.stringify(observation, null, 2))}</pre>${screenshot ? `<a href="/api/evidence/${e.id}/screenshot" target="_blank" rel="noopener">View private screenshot</a>` : ""}`;
         element.dataset.loaded = "true";
       })
       .catch((error) => {
@@ -768,6 +872,12 @@ $("editor-form").addEventListener("submit", async (event) => {
         maxMinutes: Number(get("maxMinutes")),
         maxActions: Number(get("maxActions")),
         intervalMinutes: Number(get("intervalMinutes")),
+        scheduleWindow: {
+          days: data.getAll("scheduleDays").map(Number),
+          start: get("scheduleStart"),
+          end: get("scheduleEnd") === "00:00" ? "24:00" : get("scheduleEnd"),
+          maxRunsPerMonth: Number(get("maxRunsPerMonth")),
+        },
       };
       const saved = await request<Agent>(
         editing.id ? `/api/agents/${editing.id}` : "/api/agents",

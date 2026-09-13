@@ -1,3 +1,4 @@
+import type { AttachmentSelection } from "./finding-report.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 
@@ -70,6 +71,31 @@ export const projectSchema = z.object({
     .max(10)
     .default([]),
 });
+export const scheduleWindowSchema = z
+  .object({
+    days: z
+      .array(z.number().int().min(0).max(6))
+      .min(1)
+      .max(7)
+      .refine(
+        (days) => new Set(days).size === days.length,
+        "Select each day once.",
+      )
+      .default([0, 1, 2, 3, 4, 5, 6]),
+    start: z
+      .string()
+      .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+      .default("00:00"),
+    end: z
+      .string()
+      .regex(/^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/)
+      .default("24:00"),
+    maxRunsPerMonth: z.number().int().min(1).max(1000).default(30),
+  })
+  .refine(
+    (window) => window.start !== window.end,
+    "Start and end times must differ.",
+  );
 export const agentSchema = z
   .object({
     projectId: short,
@@ -85,6 +111,7 @@ export const agentSchema = z
     maxFindings: z.number().int().min(1).max(50).default(5),
     maxActions: z.number().int().min(5).max(1000).default(100),
     maxMinutes: z.number().int().min(1).max(240).default(20),
+    scheduleWindow: scheduleWindowSchema.default({}),
     intervalMinutes: z.number().int().min(0).max(10080).default(0),
   })
   .refine(
@@ -99,7 +126,22 @@ export interface RecordBase {
   updatedAt?: string;
 }
 export type Project = ProjectInput & RecordBase;
-export type Agent = AgentInput & RecordBase & { nextRunAt?: number };
+export type Agent = AgentInput &
+  RecordBase & {
+    nextRunAt?: number;
+    scheduleDisabledReason?: string;
+    lastRunAt?: number;
+    scheduledMonth?: string;
+    scheduledRuns?: number;
+  };
+export interface UsageLedger {
+  month: string;
+  reservedMinutes: number;
+  monthlyMinutes: number;
+  remainingMinutes: number;
+  activeWorkers: number;
+  concurrentRuns: number;
+}
 export interface Snapshot {
   agent: Agent;
   project: Project;
@@ -128,6 +170,22 @@ export const ACTIVE: RunState[] = [
 ];
 export interface Run extends RecordBase {
   agentId: string;
+  fixCheck?: {
+    findingId: string;
+    sourceRunId: string;
+    assertion: Assertion;
+    sourceContext: string;
+    target: { kind: string; url: string; method?: string };
+    steps: {
+      kind: "http" | "browser" | "mcp";
+      action: Record<string, unknown>;
+    }[];
+  };
+  fixIndex?: number;
+  fixInFlight?: boolean;
+  fixContext?: string;
+  fixEvidenceId?: string;
+  fixResult?: { status: "fixed" | "still_failing"; evidenceId: string };
   model?: string;
   prompts?: { explore: string; verify: string };
   snapshot: Snapshot;
@@ -168,12 +226,29 @@ export interface Evidence extends RecordBase {
   observation: Observation;
   contextId: string;
 }
+// Image bytes stay in private storage, not in model text prompts.
+export function evidenceText(e: Evidence): Evidence {
+  const { screenshot, ...observation } = e.observation;
+  return {
+    ...e,
+    observation: {
+      ...observation,
+      ...(screenshot ? { hasScreenshot: true } : {}),
+    },
+  };
+}
 // Keep list responses small. Full saved inputs and results load on demand.
 export function evidenceSummary(e: Evidence): Evidence {
   return {
     ...e,
     action: { method: e.action.method, action: e.action.action },
-    observation: { url: e.observation.url, status: e.observation.status },
+    observation: {
+      url: e.observation.url,
+      status: e.observation.status,
+      ...(e.observation.screenshot || e.observation.hasScreenshot
+        ? { hasScreenshot: true }
+        : {}),
+    },
   };
 }
 export const assertionSchema = z.object({
@@ -183,6 +258,7 @@ export const assertionSchema = z.object({
 });
 export type Assertion = z.infer<typeof assertionSchema>;
 export interface Finding extends RecordBase {
+  reportAttachments?: AttachmentSelection;
   runId: string;
   projectId: string;
   title: string;
@@ -199,6 +275,8 @@ export interface Finding extends RecordBase {
   method?: string;
   verification?: string;
   duplicateOf?: string;
+  resolution?: "open" | "fixed" | "still_failing";
+  fixRunId?: string;
 }
 export interface Coverage extends RecordBase {
   runId: string;
@@ -308,6 +386,11 @@ export function canAssert(evidence: Evidence, assertion: Assertion): boolean {
   );
 }
 export function redact<T>(value: T, extraSecrets: string[] = []): T {
+  const reference = (v: unknown) =>
+    typeof v === "string" &&
+    /^(?:Bearer )?\{\{(?:secret:[A-Za-z0-9_-]+|env:LUX_TARGET_[A-Z0-9_]+)\}\}$/.test(
+      v,
+    );
   const secrets = [
     ...Object.entries(process.env)
       .filter(
@@ -321,19 +404,23 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
   ].filter((s) => s.length >= 3);
   const walk = (v: unknown, key = ""): unknown => {
     if (/password|passwd|secret|token|authorization|cookie|api.?key/i.test(key))
-      return "[redacted]";
+      return reference(v) ? v : "[redacted]";
     if (typeof v === "string") {
       let s = v;
       for (const secret of secrets) s = s.split(secret).join("[redacted]");
       return s
-        .replace(/Bearer\s+[^\s"<>]+/gi, "Bearer [redacted]")
-        .replace(
-          /((?:token|password|secret|api_key|code)=)[^&\s"<>]*/gi,
-          "$1[redacted]",
+        .replace(/Bearer\s+[^\s"<>]+/gi, (value) =>
+          reference(value) ? value : "Bearer [redacted]",
         )
         .replace(
-          /("(?:password|secret|token|access_token|refresh_token|api_key)"\s*:\s*")[^"]*/gi,
-          "$1[redacted]",
+          /((?:token|password|secret|api_key|code)=)([^&\s"<>]*)/gi,
+          (_match, prefix: string, value: string) =>
+            prefix + (reference(value) ? value : "[redacted]"),
+        )
+        .replace(
+          /("(?:password|secret|token|access_token|refresh_token|api_key)"\s*:\s*")([^"]*)/gi,
+          (_match, prefix: string, value: string) =>
+            prefix + (reference(value) ? value : "[redacted]"),
         );
     }
     if (Array.isArray(v)) return v.map((x) => walk(x));
