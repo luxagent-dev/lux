@@ -12,8 +12,14 @@ export const customerGuide = {
   scheduledAgents:
     "Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
   idempotency:
-    "POST projects, agents, tests, and agents/{id}/runs require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
+    "POST projects, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
   operations: [
+    [
+      "POST",
+      "/findings/{id}/verify-fix",
+      "run",
+      "Replay the saved failing procedure with a fresh identity. Body: {}. Requires Idempotency-Key. No new exploration. Missing inputs or unsafe resource writes return an error, not a fixed result.",
+    ],
     ["GET", "/", "read", "This guide"],
     ["GET", "/account", "read", "Account identity, limits, reserved minutes"],
     [

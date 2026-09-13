@@ -1,0 +1,318 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
+import ts from "typescript";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:http";
+import { createLux } from "../src/server.ts";
+import { chromium } from "playwright";
+import { Runner } from "../src/runner.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import { projectSchema, agentSchema, redact } from "../src/domain.ts";
+import type { Run } from "../src/domain.ts";
+import { findingResolutions, prepareFix } from "../src/fix-check.ts";
+
+class NoModel extends AgentsAPI {
+  override async create(): Promise<never> {
+    throw new Error("A fix check must not call a model");
+  }
+}
+async function fixture(browser = false) {
+  const directory = await mkdtemp(join(tmpdir(), "lux-fix-check-"));
+  let fixed = false;
+  const requests: { path: string; cookie?: string }[] = [];
+  const target = createServer((req, res) => {
+    requests.push({ path: req.url!, cookie: req.headers.cookie });
+    res.writeHead(fixed ? 401 : 200, {
+      "content-type": browser ? "text/html" : "application/json",
+      "set-cookie": "visit=yes; Path=/",
+    });
+    res.end(
+      browser
+        ? `<html><body>${fixed ? "Correct response" : "Broken response"}</body></html>`
+        : '{"authenticated":false}',
+    );
+  });
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const address = target.address() as { port: number };
+  const origin = `http://127.0.0.1:${address.port}`;
+  const app = await createLux({ directory, port: 0, worker: false });
+  const { store, runner } = app;
+  runner.api = new NoModel();
+  const project = store.insert(
+    "project",
+    projectSchema.parse({ name: "Fix target", origin, allowLocal: true }),
+  );
+  const agent = store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Saved login",
+      task: "Invalid credentials must return HTTP 401.",
+      rules: [{ path: "/login", methods: ["GET"] }],
+      maxActions: 40,
+      maxMinutes: 10,
+    }),
+  );
+  const source = await runner.startRun(agent.id);
+  const original = store.update("run", source.id, {
+    state: "verifying",
+    phase: "verify",
+  });
+  const evidence = browser
+    ? await runner.executor.browserAction(original, {
+        identity: "original",
+        action: "navigate",
+        url: origin + "/login",
+      })
+    : await runner.executor.http(original, {
+        identity: "original",
+        method: "GET",
+        url: origin + "/login",
+      });
+  const finding = store.insert("finding", {
+    runId: source.id,
+    projectId: project.id,
+    title: "Login failure",
+    surface: "/login",
+    severity: "medium",
+    expected: "Correct response",
+    actual: "Broken response",
+    basis: "Saved expectation",
+    steps: "GET /login and check the response",
+    evidenceIds: [evidence.id],
+    assertion: browser
+      ? { field: "body", operator: "contains", value: "Correct response" }
+      : { field: "status", operator: "equals", value: 401 },
+    status: "confirmed",
+    fingerprint: "a".repeat(64),
+  });
+  store.update("run", source.id, { state: "completed" });
+  await runner.executor.closeRun(source.id);
+  return {
+    origin: app.origin,
+    store,
+    runner,
+    agent,
+    source,
+    finding,
+    evidence,
+    requests,
+    setFixed: () => {
+      fixed = true;
+    },
+    async close() {
+      await app.close();
+      await new Promise<void>((resolve) => target.close(() => resolve()));
+      await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+async function complete(runner: Runner, run: Run) {
+  for (let i = 0; i < 10; i++) {
+    await runner.step(run.id);
+    const current = await runner.store.get("run", run.id);
+    if (current.state === "completed") return current;
+  }
+  throw new Error("Replay did not complete");
+}
+test("fix check replays only saved HTTP actions, preserves evidence, and uses fresh identities", async () => {
+  const f = await fixture();
+  try {
+    f.store.update("agent", f.agent.id, {
+      task: "Changed assignment",
+      rules: [
+        {
+          path: "/unrelated",
+          methods: ["GET"],
+          purpose: "test",
+          effect: "resource",
+        },
+      ],
+    });
+    const attempts = await Promise.allSettled([
+      f.runner.startFix(f.finding.id),
+      f.runner.startFix(f.finding.id),
+    ]);
+    assert.equal(attempts.filter((a) => a.status === "fulfilled").length, 1);
+    const run = (
+      attempts.find(
+        (a) => a.status === "fulfilled",
+      ) as PromiseFulfilledResult<Run>
+    ).value;
+    assert.equal(
+      findingResolutions([f.finding], f.store.list("run"))[0]!.resolution,
+      "open",
+    );
+    const failed = await complete(f.runner, run);
+    assert.equal(failed.fixResult?.status, "still_failing");
+    assert.equal(
+      findingResolutions([f.finding], f.store.list("run"))[0]!.resolution,
+      "still_failing",
+    );
+    f.setFixed();
+    const passed = await complete(
+      f.runner,
+      await f.runner.startFix(f.finding.id),
+    );
+    assert.equal(passed.fixResult?.status, "fixed");
+    assert.equal(
+      findingResolutions([f.finding], f.store.list("run"))[0]!.resolution,
+      "fixed",
+    );
+    assert.deepEqual(f.store.get("finding", f.finding.id), f.finding);
+    assert(f.requests.every((r) => r.path === "/login" && !r.cookie));
+    const contexts = f.store.list("evidence").map((e) => e.contextId);
+    assert.equal(new Set(contexts).size, 3);
+    const stopped = await f.runner.startFix(f.finding.id);
+    await f.runner.control(stopped.id, "stop");
+    await f.runner.step(stopped.id);
+    assert.equal(
+      findingResolutions([f.finding], f.store.list("run"))[0]!.resolution,
+      "open",
+    );
+  } finally {
+    await f.close();
+  }
+});
+test("browser fix replay uses the saved navigation and assertion", async () => {
+  const f = await fixture(true);
+  try {
+    f.setFixed();
+    const run = await complete(f.runner, await f.runner.startFix(f.finding.id));
+    assert.equal(run.fixResult?.status, "fixed");
+    assert(f.requests.every((r) => r.path === "/login" && !r.cookie));
+  } finally {
+    await f.close();
+  }
+});
+test("browser response verification replays its parent action once", async () => {
+  const f = await fixture(true);
+  try {
+    const response = f.store
+      .forRun("evidence", f.source.id)
+      .find((e) => e.kind === "browser_network")!;
+    assert(response);
+    f.store.update("finding", f.finding.id, {
+      evidenceIds: [response.id],
+      assertion: { field: "status", operator: "equals", value: 401 },
+    });
+    f.setFixed();
+    const run = await complete(f.runner, await f.runner.startFix(f.finding.id));
+    assert.equal(run.fixCheck?.steps.length, 1);
+    assert.equal(run.fixResult?.status, "fixed");
+    assert.equal(f.requests.length, 2);
+  } finally {
+    await f.close();
+  }
+});
+test("missing inputs, changed assertion targets, and lost identities cannot pass", async () => {
+  const f = await fixture();
+  try {
+    f.store.update("finding", f.finding.id, { surface: "/other" });
+    await assert.rejects(prepareFix(f.store, f.finding.id), /unavailable/);
+    f.store.update("finding", f.finding.id, { surface: "/login" });
+    const run = await f.runner.startFix(f.finding.id);
+    await f.runner.step(run.id);
+    await f.runner.executor.closeRun(run.id);
+    await assert.rejects(f.runner.step(run.id), /identity was lost/);
+    assert.equal(
+      findingResolutions([f.finding], f.store.list("run"))[0]!.resolution,
+      "open",
+    );
+    f.store.update("evidence", f.evidence.id, {
+      action: {
+        ...f.evidence.action,
+        headers: { authorization: "[redacted]" },
+      },
+    });
+    await assert.rejects(
+      prepareFix(f.store, f.finding.id),
+      /inputs were removed/,
+    );
+  } finally {
+    await f.close();
+  }
+});
+test("Verify fix button starts the saved check and shows its result", async () => {
+  const f = await fixture();
+  const browser = await chromium.launch();
+  try {
+    f.setFixed();
+    const page = await browser.newPage();
+    const uiSource = await readFile(
+      new URL("../web/app.ts", import.meta.url),
+      "utf8",
+    );
+    await page.route("**/app.js", (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: ts.transpileModule(uiSource, {
+          compilerOptions: {
+            target: ts.ScriptTarget.ES2023,
+            module: ts.ModuleKind.ESNext,
+          },
+        }).outputText,
+      }),
+    );
+    await page.goto(f.origin + "/#findings");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Verify fix", exact: true }).click();
+    await page.getByRole("heading", { name: "Fix verification" }).waitFor();
+    const run = f.store.list("run")[0]!;
+    assert.equal(run.fixCheck?.findingId, f.finding.id);
+    await page.goto(f.origin + "/#findings");
+    await page
+      .getByRole("button", { name: "Verify fix", exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Verify fix", exact: true })
+        .isDisabled(),
+      true,
+    );
+    await complete(f.runner, run);
+    await page.reload();
+    await page.getByText("Fixed", { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      true,
+    );
+    await page.getByRole("link", { name: "Latest fix check" }).click();
+    await page.getByRole("heading", { name: "Saved assertion" }).waitFor();
+    assert.equal(f.requests.length, 2);
+  } finally {
+    await browser.close();
+    await f.close();
+  }
+});
+test("redaction preserves only safe credential references, never literal secrets", () => {
+  assert.equal(redact({ password: "literal-secret" }).password, "[redacted]");
+  assert.equal(
+    redact({ password: "{{secret:password}}" }).password,
+    "{{secret:password}}",
+  );
+  assert.equal(
+    redact('{"password":"{{secret:password}}"}'),
+    '{"password":"{{secret:password}}"}',
+  );
+  assert.equal(
+    redact({ authorization: "Bearer {{env:LUX_TARGET_AUTH}}" }).authorization,
+    "Bearer {{env:LUX_TARGET_AUTH}}",
+  );
+  assert.equal(
+    redact({ authorization: "Bearer actual-secret" }).authorization,
+    "[redacted]",
+  );
+  assert.equal(
+    redact('{"password":"actual-secret"}'),
+    '{"password":"[redacted]"}',
+  );
+  assert.equal(
+    redact({ password: "{{env:OPENAI_API_KEY}}" }).password,
+    "[redacted]",
+  );
+});

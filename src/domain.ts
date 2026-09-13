@@ -128,6 +128,21 @@ export const ACTIVE: RunState[] = [
 ];
 export interface Run extends RecordBase {
   agentId: string;
+  fixCheck?: {
+    findingId: string;
+    sourceRunId: string;
+    assertion: Assertion;
+    sourceContext: string;
+    target: { kind: string; url: string; method?: string };
+    steps: {
+      kind: "http" | "browser" | "mcp";
+      action: Record<string, unknown>;
+    }[];
+  };
+  fixIndex?: number;
+  fixInFlight?: boolean;
+  fixContext?: string;
+  fixResult?: { status: "fixed" | "still_failing"; evidenceId: string };
   model?: string;
   prompts?: { explore: string; verify: string };
   snapshot: Snapshot;
@@ -199,6 +214,8 @@ export interface Finding extends RecordBase {
   method?: string;
   verification?: string;
   duplicateOf?: string;
+  resolution?: "open" | "fixed" | "still_failing";
+  fixRunId?: string;
 }
 export interface Coverage extends RecordBase {
   runId: string;
@@ -308,6 +325,11 @@ export function canAssert(evidence: Evidence, assertion: Assertion): boolean {
   );
 }
 export function redact<T>(value: T, extraSecrets: string[] = []): T {
+  const reference = (v: unknown) =>
+    typeof v === "string" &&
+    /^(?:Bearer )?\{\{(?:secret:[A-Za-z0-9_-]+|env:LUX_TARGET_[A-Z0-9_]+)\}\}$/.test(
+      v,
+    );
   const secrets = [
     ...Object.entries(process.env)
       .filter(
@@ -321,19 +343,23 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
   ].filter((s) => s.length >= 3);
   const walk = (v: unknown, key = ""): unknown => {
     if (/password|passwd|secret|token|authorization|cookie|api.?key/i.test(key))
-      return "[redacted]";
+      return reference(v) ? v : "[redacted]";
     if (typeof v === "string") {
       let s = v;
       for (const secret of secrets) s = s.split(secret).join("[redacted]");
       return s
-        .replace(/Bearer\s+[^\s"<>]+/gi, "Bearer [redacted]")
-        .replace(
-          /((?:token|password|secret|api_key|code)=)[^&\s"<>]*/gi,
-          "$1[redacted]",
+        .replace(/Bearer\s+[^\s"<>]+/gi, (value) =>
+          reference(value) ? value : "Bearer [redacted]",
         )
         .replace(
-          /("(?:password|secret|token|access_token|refresh_token|api_key)"\s*:\s*")[^"]*/gi,
-          "$1[redacted]",
+          /((?:token|password|secret|api_key|code)=)([^&\s"<>]*)/gi,
+          (_match, prefix: string, value: string) =>
+            prefix + (reference(value) ? value : "[redacted]"),
+        )
+        .replace(
+          /("(?:password|secret|token|access_token|refresh_token|api_key)"\s*:\s*")([^"]*)/gi,
+          (_match, prefix: string, value: string) =>
+            prefix + (reference(value) ? value : "[redacted]"),
         );
     }
     if (Array.isArray(v)) return v.map((x) => walk(x));

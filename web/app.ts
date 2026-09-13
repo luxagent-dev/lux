@@ -11,7 +11,7 @@ import type {
   ProjectInput,
 } from "../src/domain.ts";
 
-type RunSummary = Omit<Run, "snapshot" | "prompts"> & {
+type RunSummary = Omit<Run, "snapshot" | "prompts" | "fixCheck"> & {
   projectId: string;
   agentName: string;
 };
@@ -215,7 +215,7 @@ function render() {
       ? findings
           .map(
             (f) =>
-              `<a class="run-row" href="#run/${f.runId}"><div class="name">${esc(f.title)}<div class="sub">${esc(f.surface)}</div></div><div>${badge(f.severity)}</div></a>`,
+              `<div class="run-row"><a href="#run/${f.runId}"><div class="name">${esc(f.title)}<div class="sub">${esc(f.surface)}</div></div><div>${badge(f.severity)}</div></a>${fixAction(f)}</div>`,
           )
           .join("")
       : '<div class="empty"><h2>No confirmed findings</h2><p>Findings appear after the recorded evidence passes verification.</p></div>';
@@ -268,10 +268,17 @@ function runList(runs: RunSummary[]): string {
   );
 }
 function findingHtml(f: Finding, evidence: Evidence[]): string {
-  return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${evidence
+  return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${fixAction(f)}${evidence
     .filter((e) => f.evidenceIds.includes(e.id))
     .map(evidenceHtml)
     .join("")}</details>`;
+}
+function fixAction(f: Finding): string {
+  if (f.status !== "confirmed") return "";
+  const latest = state.runs.find((r) => r.id === f.fixRunId);
+  const active =
+    latest && !["completed", "stopped", "failed"].includes(latest.state);
+  return `<div class="actions">${badge((f.resolution || "open").replaceAll("_", " "))}<button data-verify-fix="${f.id}" ${active ? "disabled" : ""}>Verify fix</button>${f.fixRunId ? `<a class="back" href="#run/${f.fixRunId}">Latest fix check</a>` : ""}</div>`;
 }
 function evidenceHtml(e: Evidence) {
   return `<details class="evidence" data-evidence="${e.id}"><summary><span class="scope">${esc(e.action.method || `${e.kind}${e.action.action ? ` ${e.action.action}` : ""}`)} ${esc(e.observation.url || "Recorded action")}</span><span class="sub">${e.observation.status === undefined ? "Response recorded" : `HTTP ${esc(e.observation.status)}`} · ${esc(e.phase)} · ${date(e.createdAt)}</span></summary><div class="trace-detail">Loading saved inputs and result…</div></details>`;
@@ -312,6 +319,15 @@ function renderRun(data: Detail) {
             .join("")
         : "<p>No activity yet.</p>"
     }</div>`;
+  if (tab === "overview" && run.fixCheck)
+    pane = `<h3>Fix verification</h3><p>${run.state === "completed" ? esc((run.fixResult?.status || "open").replaceAll("_", " ")) : "Open — the check has not completed."}</p><p>Only the saved procedure is replayed. No model exploration is used.</p><p>${run.fixIndex || 0} / ${run.fixCheck.steps.length} saved actions completed.</p><h3>Saved assertion</h3><pre>${esc(JSON.stringify(run.fixCheck.assertion, null, 2))}</pre><a class="back" href="#run/${run.fixCheck.sourceRunId}">Original finding and procedure</a>${
+      run.fixResult
+        ? evidence
+            .filter((e) => e.id === run.fixResult!.evidenceId)
+            .map(evidenceHtml)
+            .join("")
+        : ""
+    }`;
   if (tab === "findings")
     pane = findings.length
       ? findings.map((f) => findingHtml(f, evidence)).join("")
@@ -340,6 +356,7 @@ function renderRun(data: Detail) {
       : "<p>No disposable resources registered.</p>";
   $("content").innerHTML =
     `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${run.actions} actions · ${run.snapshot.agent.rules.length} scope rules</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+  if (run.fixCheck) document.getElementById("message-form")?.remove();
   if (data.worker && tab === "cleanup") {
     document
       .querySelector(".tabs")
@@ -566,6 +583,22 @@ $("content").addEventListener("click", (event) => {
   if (button.dataset.runPage !== undefined) {
     runPage = Number(button.dataset.runPage);
     render();
+    return;
+  }
+  if (button.dataset.verifyFix) {
+    void act(async () => {
+      button.disabled = true;
+      try {
+        const run = await request<Run>(
+          `/api/findings/${button.dataset.verifyFix}/verify-fix`,
+          "POST",
+          {},
+        );
+        location.hash = `run/${run.id}`;
+      } finally {
+        button.disabled = false;
+      }
+    });
     return;
   }
   if (button.dataset.create) return openEditor("agent");

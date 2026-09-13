@@ -4,6 +4,7 @@ import { Runner } from "./runner.ts";
 import { seal, digest } from "./secrets.ts";
 import { ensure, redact } from "./domain.ts";
 import type { AgentInput } from "./domain.ts";
+import { prepareFix } from "./fix-check.ts";
 
 export async function validateTestAgent(
   store: PostgresStore,
@@ -50,7 +51,11 @@ export function missingServices() {
   ].filter((name) => !process.env[name]);
 }
 
-export async function enqueue(store: PostgresStore, agentId: string) {
+export async function enqueue(
+  store: PostgresStore,
+  agentId: string,
+  findingId?: string,
+) {
   ensure(
     !missingServices().length,
     "Hosted services are not configured. Ask the operator to complete deployment.",
@@ -77,7 +82,8 @@ export async function enqueue(store: PostgresStore, agentId: string) {
       "Your concurrent run limit is reached.",
       429,
     );
-    const agent = await store.get("agent", agentId);
+    const fix = findingId ? await prepareFix(store, findingId) : undefined;
+    const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     const test = await validateTestAgent(store, agent);
     if (test) {
       ensure(
@@ -113,7 +119,7 @@ export async function enqueue(store: PostgresStore, agentId: string) {
       "Your monthly run-time allowance is reached.",
       429,
     );
-    const run = await new Runner(store).startRun(agentId);
+    const run = await new Runner(store).startRun(agent.id, fix);
     const token = randomBytes(32).toString("base64url");
     await store.query(
       `INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,
@@ -137,6 +143,11 @@ export async function command(
 ) {
   return store.transaction(async () => {
     const run = await store.get("run", runId);
+    ensure(
+      !run.fixCheck || name !== "message",
+      "A fix check cannot change its saved procedure.",
+      409,
+    );
     ensure(
       !["completed", "stopped", "failed"].includes(run.state),
       "Run has already ended.",

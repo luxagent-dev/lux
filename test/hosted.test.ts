@@ -11,6 +11,7 @@ import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
 import { seal, unseal } from "../src/secrets.ts";
 import { enqueue, command } from "../src/hosted-runs.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
+import { customerRequest } from "../src/customer-requests.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import {
   remoteConnection,
@@ -191,6 +192,138 @@ test(
         () => bob.insert("agent", { ...agent, projectId: project.id }),
         /not found/,
       );
+      // Use a saved failing response to check the hosted replay boundary.
+      {
+        const sourceRunner = new Runner(alice, fakeAPI);
+        const source = await sourceRunner.startRun(agent.id);
+        const saved = await alice.insert("evidence", {
+          runId: source.id,
+          phase: "verify",
+          kind: "http",
+          contextId: randomUUID(),
+          action: {
+            identity: "original",
+            method: "POST",
+            url: target.origin + "/api/correct/login",
+            body: "{}",
+          },
+          observation: {
+            url: target.origin + "/api/correct/login",
+            status: 200,
+            body: "{}",
+          },
+        });
+        const finding = await alice.insert("finding", {
+          runId: source.id,
+          projectId: project.id,
+          title: "Saved rejection failure",
+          surface: "/api/correct/login",
+          method: "POST",
+          severity: "medium",
+          expected: "HTTP 401",
+          actual: "HTTP 200",
+          basis: project.notes,
+          steps: "Submit an empty login request",
+          evidenceIds: [saved.id],
+          assertion: { field: "status", operator: "equals", value: 401 },
+          status: "confirmed",
+          fingerprint: "hosted-fix-fixture",
+        });
+        await alice.update("run", source.id, { state: "completed" });
+        const fixRequest = (who: string) =>
+          new Request(origin + `/api/findings/${finding.id}/verify-fix`, {
+            method: "POST",
+            headers: {
+              origin,
+              "x-lux-csrf": csrf(who),
+              "content-type": "application/json",
+            },
+            body: "{}",
+          });
+        await assert.rejects(
+          () => hostedAPI(fixRequest(bob.owner), bob.owner),
+          /not found/,
+        );
+        const fixResponse = await hostedAPI(fixRequest(owner), owner);
+        assert.equal(fixResponse.status, 201);
+        const fix = await fixResponse.json();
+        const access = { id: randomUUID(), owner, scopes: ["run"] };
+        const requestKey = randomUUID();
+        let executions = 0;
+        const retry = () =>
+          customerRequest(
+            new Request(origin + `/api/v1/findings/${finding.id}/verify-fix`, {
+              method: "POST",
+              headers: {
+                "idempotency-key": requestKey,
+                "content-type": "application/json",
+              },
+              body: "{}",
+            }),
+            access,
+            async () => {
+              executions++;
+              return Response.json(fix, { status: 201 });
+            },
+          );
+        await retry();
+        assert.equal(
+          (await retry()).headers.get("Idempotency-Replayed"),
+          "true",
+        );
+        assert.equal(executions, 1);
+        const fixJob = (
+          await pool.query("SELECT * FROM lux_jobs WHERE run_id=$1", [fix.id])
+        ).rows[0]!;
+        await pool.query("UPDATE lux_jobs SET state='active' WHERE run_id=$1", [
+          fix.id,
+        ]);
+        const fixRpc = remoteConnection(
+          origin,
+          fix.id,
+          unseal(fixJob.token_box, fix.id),
+        );
+        const fixStore = remoteStore(fixRpc);
+        await assert.rejects(
+          () => fixRpc("bootstrap", "get"),
+          /does not support/,
+        );
+        await fixRpc("bootstrap", "get", ["verify-fix-v1"]);
+        await assert.rejects(
+          () => fixRpc("provider", "create", []),
+          /model|exploration/i,
+        );
+        await assert.rejects(
+          async () =>
+            fixStore.update("run", fix.id, {
+              fixResult: { status: "fixed", evidenceId: saved.id },
+            }),
+          /incomplete/,
+        );
+        await assert.rejects(
+          () => command(alice, fix.id, "message", "Change the assertion"),
+          /saved|instructions/i,
+        );
+        const replay = new Runner(fixStore, new RemoteAgentsAPI(fixRpc));
+        process.env.LUX_TARGET_TEST = "fix-test-only";
+        for (
+          let i = 0;
+          i < 6 && (await alice.get("run", fix.id)).state !== "completed";
+          i++
+        )
+          await replay.step(fix.id);
+        delete process.env.LUX_TARGET_TEST;
+        assert.equal(
+          (await alice.get("run", fix.id)).fixResult?.status,
+          "fixed",
+        );
+        assert.equal((await alice.get("run", fix.id)).state, "completed");
+        await replay.executor.closeRun(fix.id);
+        await pool.query(
+          "UPDATE lux_jobs SET state='retired' WHERE run_id=$1",
+          [fix.id],
+        );
+      }
       const starts = await Promise.allSettled([
         enqueue(alice, agent.id),
         enqueue(new PostgresStore(owner), agent.id),
@@ -278,6 +411,7 @@ test(
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");
       const current = await remote.get("run", run.id);
+      const priorObjects = objects.size;
       const observed = await runner.executor.http(current, {
         url: "/api/login",
         method: "POST",
@@ -285,7 +419,7 @@ test(
         identity: "explorer",
       });
       assert.equal(observed.observation.status, 200);
-      assert.equal(objects.size, 1);
+      assert.equal(objects.size, priorObjects + 1);
       const stored = (
         await pool.query(
           "SELECT data FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=$2",
@@ -302,7 +436,7 @@ test(
           remote.update("run", run.id, { sessionId: "unrelated-session" }),
         /outside this run/,
       );
-      const savedObject = objects.entries().next().value!;
+      const savedObject = [...objects.entries()].at(-1)!;
       objects.set(savedObject[0], Buffer.from("{}"));
       await assert.rejects(async () => remote.get("evidence", observed.id));
       objects.set(savedObject[0], savedObject[1]);
@@ -482,7 +616,7 @@ test(
             owner,
           ])
         ).rows[0]!.minutes,
-        15,
+        30,
         "Rejected duplicate admission must roll back budget.",
       );
       // A creation response can disappear after Fly has created the machine.
