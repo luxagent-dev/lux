@@ -25,7 +25,7 @@ try {
     .getByLabel("Expected behavior")
     .fill("Invalid credentials must return HTTP 401.");
   await page.locator("#save-editor").click();
-  await page.locator("dialog").waitFor({ state: "hidden" });
+  await page.locator("#editor").waitFor({ state: "hidden" });
   await page.locator("#new-agent").click();
   await page.getByLabel("Agent name").fill("Login and session behavior");
   await page

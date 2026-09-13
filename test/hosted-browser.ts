@@ -245,14 +245,14 @@ try {
     false,
   );
   await page.locator("#save-editor").click();
-  await page.locator("dialog").waitFor({ state: "hidden" });
+  await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Credentials", exact: true }).click();
   await page
     .getByLabel("Configured credential variable")
     .fill("LUX_TARGET_API_TOKEN");
   await page.getByLabel("Credential value").fill("private-browser-test-value");
   await page.locator("#save-editor").click();
-  await page.locator("dialog").waitFor({ state: "hidden" });
+  await page.locator("#editor").waitFor({ state: "hidden" });
   const state = await context.request.get(`${origin}/api/state`);
   assert.equal(state.status(), 200);
   assert(!(await state.text()).includes("private-browser-test-value"));
@@ -265,7 +265,7 @@ try {
     .getByLabel("Scope", { exact: true })
     .fill("POST /api/login test session");
   await page.locator("#save-editor").click();
-  await page.locator("dialog").waitFor({ state: "hidden" });
+  await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
