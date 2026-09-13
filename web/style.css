@@ -204,6 +204,18 @@ textarea::placeholder {
 #content {
   margin: 0 36px 36px;
 }
+#usage-ledger {
+  margin: 0 36px;
+}
+#usage-ledger .facts {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+#usage-ledger dd {
+  margin-top: 6px;
+}
+#usage-ledger p {
+  margin-top: 16px;
+}
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -496,7 +508,8 @@ label small {
 #token-form input[type="checkbox"] {
   width: auto;
 }
-#token-form fieldset {
+#token-form fieldset,
+#editor fieldset {
   border: 1px solid var(--line);
   margin: 16px 0;
   min-width: 0;
@@ -623,6 +636,9 @@ footer {
   }
   #content {
     margin: 0 16px 24px;
+  }
+  #usage-ledger {
+    margin: 0 16px;
   }
   .table th:nth-child(2),
   .table td:nth-child(2) {

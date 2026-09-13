@@ -20,6 +20,7 @@ import {
   command,
   missingServices,
   validateTestAgent,
+  usageLedger,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -29,6 +30,7 @@ import {
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
 import { customerGuide } from "./customer-guide.ts";
+import { findingResolutions } from "./fix-check.ts";
 
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
@@ -145,13 +147,25 @@ export async function hostedAPI(
   }
   const lifecycle = await customerLifecycle(request, store, path);
   if (lifecycle) return lifecycle;
+  const fixFinding = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
+  )?.[1];
+  if (fixFinding && method === "POST") {
+    z.object({})
+      .strict()
+      .parse(await jsonBody(request));
+    const finding = await store.get("finding", fixFinding);
+    const source = await store.get("run", finding.runId);
+    return send(await enqueue(store, source.agentId, false, finding.id), 201);
+  }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
-    const [projects, agents, runs, findings] = await Promise.all([
+    const [projects, agents, runs, findings, usage] = await Promise.all([
       store.list("project"),
       store.list("agent"),
       store.list("run"),
       store.list("finding"),
+      usageLedger(store),
     ]);
     return send({
       ...(!access ? { csrf: csrf(owner) } : {}),
@@ -161,12 +175,13 @@ export async function hostedAPI(
       ready: missingServices().length === 0,
       projects,
       agents,
-      runs: runs.map(({ snapshot, prompts, ...run }) => ({
+      runs: runs.map(({ snapshot, prompts, fixCheck, ...run }) => ({
         ...run,
         projectId: snapshot.project.id,
         agentName: snapshot.agent.name,
       })),
-      findings,
+      findings: findingResolutions(findings, runs),
+      usage,
     });
   }
   if (path === "/api/projects" && method === "POST") {
@@ -232,6 +247,7 @@ export async function hostedAPI(
         }
         const data = {
           ...input,
+          scheduleDisabledReason: undefined,
           nextRunAt: input.intervalMinutes
             ? Date.now() + input.intervalMinutes * 60000
             : undefined,
@@ -308,15 +324,26 @@ export async function hostedAPI(
             [owner, id],
           )
         ).rows[0] || null;
+      const sessionsStarted = (
+        await store.query(
+          "SELECT count(*)::int AS count FROM lux_sessions WHERE owner=$1 AND run_id=$2",
+          [owner, id],
+        )
+      ).rows[0]!.count as number;
       if (runMatch[2] === "export") {
+        const resolvedFindings = findingResolutions(
+          findings,
+          await store.list("run"),
+        );
         async function* parts() {
           yield JSON.stringify({
             run,
             events,
-            findings,
+            findings: resolvedFindings,
             coverage,
             resources,
             worker,
+            sessionsStarted,
           }).slice(0, -1) + ',"evidence":[';
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
@@ -355,10 +382,11 @@ export async function hostedAPI(
       }
       const response = send({
         worker,
+        sessionsStarted,
         run,
         events,
         evidence: evidence.map(evidenceSummary),
-        findings,
+        findings: findingResolutions(findings, await store.list("run")),
         coverage,
         resources,
       });

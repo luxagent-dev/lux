@@ -1,6 +1,7 @@
 import { redactEvidence } from "./finding-report.ts";
 import { z } from "zod";
-import { ensure, redact, evidenceText } from "./domain.ts";
+import { ensure, redact, evidenceText, checkAssertion } from "./domain.ts";
+import { matchingFixEvidence } from "./fix-check.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
 import { digest, seal, unseal } from "./secrets.ts";
@@ -152,6 +153,9 @@ async function storeOperation(
         "runId",
         "projectId",
         "snapshot",
+        "fixCheck",
+        "prompts",
+        "model",
         "agentId",
         "actions",
         "blob",
@@ -161,6 +165,73 @@ async function storeOperation(
     );
     if (kind === "run") {
       runPatch.parse(data);
+      if (
+        [
+          "fixIndex",
+          "fixInFlight",
+          "fixContext",
+          "fixEvidenceId",
+          "fixResult",
+        ].some((k) => k in data)
+      )
+        ensure(run.fixCheck, "This is not a fix check.", 403);
+      if (run.fixCheck) {
+        ensure(
+          data.phase === undefined || data.phase === "verify",
+          "A fix check cannot enter exploration.",
+          403,
+        );
+        ensure(
+          data.fixContext === undefined ||
+            !run.fixContext ||
+            data.fixContext === run.fixContext,
+          "A fix check cannot replace its identity.",
+          409,
+        );
+        ensure(
+          data.fixIndex === undefined ||
+            (run.fixInFlight &&
+              data.fixInFlight === false &&
+              data.fixIndex === (run.fixIndex || 0) + 1 &&
+              Number(data.fixIndex) <= run.fixCheck.steps.length),
+          "Saved actions must complete in order.",
+          409,
+        );
+        if (data.fixEvidenceId !== undefined) {
+          ensure(
+            run.fixInFlight &&
+              data.fixIndex === run.fixCheck.steps.length &&
+              matchingFixEvidence(
+                run,
+                await store.get("evidence", String(data.fixEvidenceId)),
+              ),
+            "Fix evidence must come from the completed saved procedure.",
+            409,
+          );
+        }
+      }
+      if (data.fixResult) {
+        const result = data.fixResult as NonNullable<Run["fixResult"]>;
+        ensure(
+          run.fixCheck &&
+            run.fixIndex === run.fixCheck.steps.length &&
+            !run.fixInFlight &&
+            run.state === "verifying",
+          "The saved procedure is incomplete.",
+          409,
+        );
+        const evidence = await store.get("evidence", result.evidenceId);
+        ensure(
+          result.evidenceId === run.fixEvidenceId &&
+            matchingFixEvidence(run, evidence) &&
+            result.status ===
+              (checkAssertion(evidence, run.fixCheck.assertion)
+                ? "fixed"
+                : "still_failing"),
+          "Fix result does not match the saved assertion and fresh evidence.",
+          409,
+        );
+      }
       const sessions = [
         data.sessionId,
         data.explorerSessionId,
@@ -246,6 +317,11 @@ async function providerOperation(
   args: unknown[],
   api: AgentsAPI,
 ) {
+  ensure(
+    !run.fixCheck,
+    "Saved procedure replay cannot start model sessions.",
+    403,
+  );
   if (method === "create") {
     ensure(
       args[0] === run.id &&
@@ -433,6 +509,11 @@ export async function workerAPI(
   const run = await store.get("run", input.runId);
   let value: unknown;
   if (operation === "bootstrap") {
+    ensure(
+      !run.fixCheck || input.args[0] === "verify-fix-v1",
+      "This worker image does not support saved procedure replay.",
+      409,
+    );
     const credentials: Record<string, string> = {};
     const rows = await store.query(
       "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",

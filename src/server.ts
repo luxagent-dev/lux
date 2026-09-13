@@ -12,6 +12,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { Store } from "./store.ts";
 import { Runner } from "./runner.ts";
+import { findingResolutions } from "./fix-check.ts";
 import {
   agentSchema,
   projectSchema,
@@ -106,14 +107,26 @@ export async function createLux(
             projects: await store.list("project"),
             agents: await store.list("agent"),
             runs: (await store.list("run")).map(
-              ({ snapshot, prompts, ...run }) => ({
+              ({ snapshot, prompts, fixCheck, ...run }) => ({
                 ...run,
                 projectId: snapshot.project.id,
                 agentName: snapshot.agent.name,
               }),
             ),
-            findings: await store.list("finding"),
+            findings: findingResolutions(
+              await store.list("finding"),
+              await store.list("run"),
+            ),
           });
+        const fixFinding = path.match(
+          /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
+        )?.[1];
+        if (fixFinding && request.method === "POST") {
+          z.object({})
+            .strict()
+            .parse(await body(request));
+          return send(response, 201, await runner.startFix(fixFinding));
+        }
         if (path === "/api/projects" && request.method === "POST")
           return send(
             response,
@@ -254,7 +267,10 @@ export async function createLux(
                 runMatch[2] === "export"
                   ? evidence
                   : evidence.map(evidenceSummary),
-              findings: await store.forRun("finding", id),
+              findings: findingResolutions(
+                await store.forRun("finding", id),
+                await store.list("run"),
+              ),
               coverage: await store.forRun("coverage", id),
               resources: await store.forRun("resource", id),
             });
