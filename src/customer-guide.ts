@@ -9,6 +9,8 @@ export const customerGuide = {
   authentication:
     "Authorization: Bearer <token>. Create and revoke tokens in the signed-in API tokens dialog. Tokens cannot create tokens or bypass account ownership.",
   scopes,
+  scheduledAgents:
+    "Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
   idempotency:
     "POST projects, agents, tests, and agents/{id}/runs require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
   operations: [

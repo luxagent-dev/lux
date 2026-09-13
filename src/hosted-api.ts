@@ -9,7 +9,11 @@ import {
   missingServices,
   validateTestAgent,
 } from "./hosted-runs.ts";
-import { createToken, requiredScope } from "./customer-access.ts";
+import {
+  createToken,
+  requiredScope,
+  requireSchedulePermission,
+} from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
 import { customerGuide } from "./customer-guide.ts";
@@ -194,6 +198,7 @@ export async function hostedAPI(
       (id && !agentMatch[2] && method === "PUT")
     ) {
       const input = agentSchema.parse(await jsonBody(request));
+      requireSchedulePermission(access, input);
       return store.transaction(async () => {
         const project = await store.get("project", input.projectId);
         await validateTestAgent(store, input);
@@ -206,7 +211,7 @@ export async function hostedAPI(
           "Select configured MCP tools.",
         );
         if (id) {
-          await store.get("agent", id);
+          requireSchedulePermission(access, await store.get("agent", id));
           ensure(
             !(await store.active()).some((r) => r.agentId === id),
             "Stop the current run before editing.",

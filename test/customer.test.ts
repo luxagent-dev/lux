@@ -117,10 +117,16 @@ test(
           },
           body: body === undefined ? undefined : JSON.stringify(body),
         });
-        // Route performs this check before reading an idempotency receipt too.
-        assert(permissions.includes(requiredScope(method, path)));
-        return customerRequest(request, owner, (s) =>
-          hostedAPI(request, owner, { ...access, scopes: permissions }, s),
+        return customerRequest(
+          request,
+          { ...access, scopes: permissions },
+          (bufferedRequest, s) =>
+            hostedAPI(
+              bufferedRequest,
+              owner,
+              { ...access, scopes: permissions },
+              s,
+            ),
         );
       };
       await assert.rejects(
@@ -266,6 +272,66 @@ test(
         /not found/,
       );
       await api("/account", "PUT", { concurrentRuns: 1, monthlyMinutes: 20 });
+      const scheduledProject = await store.insert("project", input.project);
+      const scheduledInput = agentSchema.parse({
+        projectId: scheduledProject.id,
+        name: "Scheduled permission check",
+        task: "Check login",
+        rules: [{ path: "/login", methods: ["GET"] }],
+        intervalMinutes: 5,
+      });
+      await assert.rejects(
+        api("/agents", "POST", scheduledInput, randomUUID(), ["write"]),
+        /run permission/,
+      );
+      const scheduleKey = randomUUID();
+      const scheduled = await (
+        await api("/agents", "POST", scheduledInput, scheduleKey, [
+          "write",
+          "run",
+        ])
+      ).json();
+      await assert.rejects(
+        api("/agents", "POST", scheduledInput, scheduleKey, ["write"]),
+        /run permission/,
+      );
+      await assert.rejects(
+        api(
+          `/agents/${scheduled.id}`,
+          "PUT",
+          { ...scheduledInput, task: "Changed task" },
+          randomUUID(),
+          ["write"],
+        ),
+        /run permission/,
+      );
+      await assert.rejects(
+        api(
+          `/agents/${scheduled.id}`,
+          "PUT",
+          { ...scheduledInput, intervalMinutes: 0 },
+          randomUUID(),
+          ["write"],
+        ),
+        /run permission/,
+      );
+      await api(
+        `/agents/${scheduled.id}`,
+        "PUT",
+        { ...scheduledInput, intervalMinutes: 0 },
+        randomUUID(),
+        ["write", "run"],
+      );
+      await api(
+        `/agents/${scheduled.id}`,
+        "PUT",
+        { ...scheduledInput, intervalMinutes: 0, task: "Manual assignment" },
+        randomUUID(),
+        ["write"],
+      );
+      await api(`/agents/${scheduled.id}`, "DELETE", undefined, randomUUID(), [
+        "cleanup",
+      ]);
       await assert.rejects(
         api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 300 }),
         /only lower/,
@@ -317,3 +383,48 @@ test(
     }
   },
 );
+
+test("an oversized request is rejected without waiting for an unread body copy", async () => {
+  let cancelled = false;
+  const request = new Request("https://lux.test/api/v1/projects", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "idempotency-key": randomUUID(),
+    },
+    body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(128001));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }),
+    duplex: "half",
+  } as RequestInit);
+  const result = customerRequest(
+    request,
+    { id: "test", owner: "clerk:test", scopes: ["write"] },
+    async () => {
+      throw new Error("Must not execute");
+    },
+  ).then(
+    () => "accepted",
+    (error) => error.message,
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race([
+      result,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve("timed out"), 500);
+      }),
+    ]);
+    assert.equal(outcome, "Request body too large.");
+    assert.equal(cancelled, true);
+  } finally {
+    clearTimeout(timer);
+    if (!request.body?.locked) await request.body?.cancel();
+    await result;
+  }
+});

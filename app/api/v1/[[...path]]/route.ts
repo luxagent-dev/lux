@@ -1,8 +1,5 @@
 import { clerkClient } from "@clerk/nextjs/server";
-import {
-  authenticateCustomer,
-  requiredScope,
-} from "../../../../src/customer-access";
+import { authenticateCustomer } from "../../../../src/customer-access";
 import { customerRequest } from "../../../../src/customer-requests";
 import { hostedAPI, failure } from "../../../../src/hosted-api";
 import { ensure } from "../../../../src/domain";
@@ -17,15 +14,8 @@ async function handle(request: Request) {
       await clerkClient()
     ).users.getUser(access.owner.replace(/^clerk:/, ""));
     ensure(!user.banned && !user.locked, "Account access is disabled.", 403);
-    ensure(
-      access.scopes.includes(
-        requiredScope(request.method, new URL(request.url).pathname),
-      ),
-      "API token does not permit this operation.",
-      403,
-    );
-    return await customerRequest(request, access.owner, (store) =>
-      hostedAPI(request, access.owner, access, store),
+    return await customerRequest(request, access, (bufferedRequest, store) =>
+      hostedAPI(bufferedRequest, access.owner, access, store),
     );
   } catch (error) {
     return failure(error);

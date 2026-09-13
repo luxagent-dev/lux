@@ -12,6 +12,16 @@ export const scopes = [
   "cleanup",
 ] as const;
 export type CustomerAccess = { id: string; owner: string; scopes: string[] };
+export function requireSchedulePermission(
+  access: CustomerAccess | undefined,
+  agent: { intervalMinutes: number },
+) {
+  ensure(
+    !access || agent.intervalMinutes === 0 || access.scopes.includes("run"),
+    "Scheduled agents require run permission as well as write permission.",
+    403,
+  );
+}
 export const tokenSchema = z
   .object({
     name: z.string().trim().min(1).max(100),

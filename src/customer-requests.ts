@@ -1,32 +1,51 @@
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
-import { ensure } from "./domain.ts";
+import { ensure, agentSchema } from "./domain.ts";
 import { jsonBody } from "./hosted-api.ts";
+import { requiredScope, requireSchedulePermission } from "./customer-access.ts";
+import type { CustomerAccess } from "./customer-access.ts";
 
 // The account lock also covers the normal UI operations. A lost response must
 // not create another project, agent, test, or billable run when it is retried.
 export async function customerRequest(
   request: Request,
-  owner: string,
-  execute: (store?: PostgresStore) => Promise<Response>,
+  access: CustomerAccess,
+  execute: (request: Request, store?: PostgresStore) => Promise<Response>,
 ) {
   const path = new URL(request.url).pathname;
+  const owner = access.owner;
+  ensure(
+    access.scopes.includes(requiredScope(request.method, path)),
+    "API token does not permit this operation.",
+    403,
+  );
   if (
     request.method !== "POST" ||
     !/^\/api\/v1\/(projects|agents|tests|agents\/[a-f0-9-]{36}\/runs)$/.test(
       path,
     )
   )
-    return execute();
+    return execute(request);
   const key = request.headers.get("idempotency-key");
   ensure(
     key && /^[A-Za-z0-9_-]{16,100}$/.test(key),
     "Supply an Idempotency-Key of 16 to 100 letters, digits, underscores, or hyphens.",
   );
   const body =
-    path.endsWith("/runs") && !request.body
-      ? null
-      : await jsonBody(request.clone());
+    path.endsWith("/runs") && !request.body ? null : await jsonBody(request);
+  if (path === "/api/v1/agents")
+    requireSchedulePermission(access, agentSchema.parse(body));
+  // Read the bounded body once. Cancelling one side of a cloned stream can
+  // wait forever for the other, unread side to be cancelled.
+  const bufferedRequest = new Request(request.url, {
+    method: request.method,
+    headers: request.headers,
+    signal: request.signal,
+    body:
+      body === null && path.endsWith("/runs")
+        ? undefined
+        : JSON.stringify(body),
+  });
   const fingerprint = digest(JSON.stringify([request.method, path, body]));
   const store = new PostgresStore(owner);
   // The handler must use this store so admission and the receipt commit together.
@@ -51,7 +70,7 @@ export async function customerRequest(
         },
       });
     }
-    const response = await execute(store);
+    const response = await execute(bufferedRequest, store);
     if (response.ok)
       await store.query(
         "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,$4,$5)",
