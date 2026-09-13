@@ -384,6 +384,24 @@ test(
           screenshot: { mediaType: "image/jpeg", data: "/9j/2Q==" },
         },
       });
+      const { id: _shotId, createdAt: _shotCreated, ...shotInput } = shot;
+      for (let i = 1; i < 9; i++) await remote.insert("evidence", shotInput);
+      const objectCount = objects.size;
+      const finalSlots = await Promise.allSettled([
+        remote.insert("evidence", shotInput),
+        remote.insert("evidence", shotInput),
+      ]);
+      assert.equal(
+        finalSlots.filter((result) => result.status === "fulfilled").length,
+        1,
+      );
+      assert.match(
+        String(
+          finalSlots.find((result) => result.status === "rejected")?.reason,
+        ),
+        /10 screenshots/,
+      );
+      assert.equal(objects.size, objectCount + 1);
       const shotMetadata = (await alice.forRun("evidence", run.id, false)).find(
         (e) => e.id === shot.id,
       )!;

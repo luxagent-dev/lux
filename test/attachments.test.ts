@@ -49,12 +49,26 @@ test("finding attachments preserve private evidence and expose only selected fie
       action: "navigate",
       url: "/login",
     });
+    const { page } = await app.runner.executor.page(active, "test");
+    await page.locator("#email").fill("first-private@example.test");
+    await page.locator("#password").fill("first-private-password");
     const shot = await app.runner.executor.browserAction(active, {
       identity: "test",
       action: "screenshot",
     });
     const image = screenshotSchema.parse(shot.observation.screenshot);
     assert(Buffer.from(image.data, "base64").length <= 120000);
+    await page.locator("#email").fill("second-private@example.test");
+    await page.locator("#password").fill("second-private-password");
+    const secondShot = await app.runner.executor.browserAction(active, {
+      identity: "test",
+      action: "screenshot",
+    });
+    assert.equal(
+      screenshotSchema.parse(secondShot.observation.screenshot).data,
+      image.data,
+      "Masked input values must not change screenshot pixels.",
+    );
     assert.equal(evidenceSummary(shot).observation.screenshot, undefined);
     assert.equal(evidenceSummary(shot).observation.hasScreenshot, true);
     assert.equal(evidenceText(shot).observation.screenshot, undefined);
@@ -71,7 +85,7 @@ test("finding attachments preserve private evidence and expose only selected fie
       }).success,
       false,
     );
-    for (let i = 1; i < 10; i++) app.store.insert("evidence", shot);
+    for (let i = 2; i < 10; i++) app.store.insert("evidence", shot);
     await assert.rejects(
       app.runner.executor.browserAction(active, {
         identity: "test",
