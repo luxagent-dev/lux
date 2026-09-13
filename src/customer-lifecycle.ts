@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ensure, projectSchema } from "./domain.ts";
+import { ensure, projectSchema, uniqueProjectName } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { command, usageLedger } from "./hosted-runs.ts";
@@ -190,7 +190,10 @@ export async function customerLifecycle(
           "Clean up the current test before creating another.",
           409,
         );
-        const project = await store.insert("project", projectInput);
+        const project = await store.insert(
+          "project",
+          uniqueProjectName(projectInput, await store.list("project")),
+        );
         const id = randomUUID();
         await store.query(
           "INSERT INTO lux_tests(id,owner,project_id,name,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour')",

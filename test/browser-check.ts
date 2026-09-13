@@ -21,7 +21,9 @@ try {
     .getByRole("heading", { name: "Create your first test agent" })
     .waitFor();
   await page.getByRole("button", { name: "Create test", exact: true }).click();
-  await page.getByText("Limits and schedule", { exact: true }).click();
+  assert.equal(await page.locator("#f-projectName").isVisible(), false);
+  assert.equal(await page.locator("#f-projectNotes").isVisible(), false);
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   const findingLimit = page.getByLabel("Maximum findings");
   assert(await findingLimit.isHidden());
   assert(await findingLimit.isDisabled());
@@ -34,12 +36,8 @@ try {
   assert.equal(await findingLimit.inputValue(), "7");
   await findingLimit.fill("");
   await page.getByLabel("Stop rule").selectOption("first");
-  await page.getByText("Limits and schedule", { exact: true }).click();
-  await page.getByLabel("Project name").fill("Example application");
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
-  await page
-    .getByLabel("Expected behavior")
-    .fill("Invalid credentials must return HTTP 401.");
   await page.getByLabel("Agent name").fill("Login and session behavior");
   await page
     .getByLabel("Assignment")
@@ -54,7 +52,7 @@ try {
     await rule.getByLabel("Request path").fill(path);
     await rule.getByLabel("Write effect").selectOption("session");
   }
-  await page.getByText("Limits and schedule", { exact: true }).click();
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page.getByLabel("Sunday", { exact: true }).uncheck();
   await page.getByLabel("Start time (UTC)").fill("09:00");
@@ -64,6 +62,7 @@ try {
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
+  assert.equal(app.store.list("project")[0]!.name, "https://example.test");
   const savedAgent = app.store.list("agent")[0]!;
   assert.equal(savedAgent.maxFindings, 1);
   assert.equal(savedAgent.intervalMinutes, 120);
@@ -79,6 +78,7 @@ try {
       exact: true,
     })
     .click();
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   assert(await findingLimit.isHidden());
   assert(await findingLimit.isDisabled());
   await page.getByLabel("Stop rule").selectOption("coverage");
@@ -111,6 +111,7 @@ try {
       exact: true,
     })
     .click();
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   assert(await findingLimit.isVisible());
   assert.equal(await findingLimit.inputValue(), "7");
   await page.getByLabel("Stop rule").selectOption("first");
@@ -420,20 +421,11 @@ try {
   });
   await page.goto(`${app.origin}/#agent/${source.id}`);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
-  assert.equal(
-    await page
-      .getByLabel("Minimum interval (minutes)", { exact: true })
-      .inputValue(),
-    "0",
-  );
-  assert.equal(
-    await page.getByLabel("Project", { exact: true }).inputValue(),
-    "",
-  );
-  assert.equal(
-    await page.getByLabel("Assignment", { exact: true }).inputValue(),
-    source.task,
-  );
+  assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  assert.equal(await page.locator("#f-intervalMinutes").inputValue(), "0");
+  assert.equal(await page.locator("#f-projectId").inputValue(), "");
+  assert.equal(await page.locator("#f-task").inputValue(), source.task);
   await page.screenshot({
     path: "test-results/copy-agent-mobile.png",
     fullPage: true,
@@ -441,18 +433,14 @@ try {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(app.store.list("agent").length, 1);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
-  await page
-    .getByLabel("Project", { exact: true })
-    .selectOption(incompatible.id);
+  await page.locator("#f-projectId").selectOption(incompatible.id);
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page
     .locator("#form-error")
     .filter({ hasText: "Select only MCP tools configured for this project." })
     .waitFor();
   assert.equal(app.store.list("agent").length, 1);
-  await page
-    .getByLabel("Project", { exact: true })
-    .selectOption(destination.id);
+  await page.locator("#f-projectId").selectOption(destination.id);
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   const copied = app.store.list("agent").find((a) => a.id !== source.id)!;
@@ -479,9 +467,7 @@ try {
   await page
     .getByRole("button", { name: "Edit assignment", exact: true })
     .click();
-  await page
-    .getByLabel("Assignment", { exact: true })
-    .fill("Only the copy changes.");
+  await page.locator("#f-task").fill("Only the copy changes.");
   await page
     .getByRole("button", { name: "Save assignment", exact: true })
     .click();

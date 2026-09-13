@@ -262,6 +262,7 @@ try {
     "",
   );
   await page.getByRole("button", { name: "Add project", exact: true }).click();
+  await page.locator("summary").filter({ hasText: "Project options" }).click();
   await page.getByLabel("Project name").fill("Hosted project");
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("API credential variable").fill("LUX_TARGET_API_TOKEN");
@@ -290,9 +291,8 @@ try {
   await rule.getByLabel("Request method").selectOption("POST");
   await rule.getByLabel("Request path").fill("/api/login");
   await rule.getByLabel("Write effect").selectOption("session");
-  await page
-    .getByLabel("Minimum interval (minutes)", { exact: true })
-    .fill("60");
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  await page.getByLabel("Minimum interval (minutes)").fill("60");
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30)",
     [owner],
@@ -372,6 +372,7 @@ try {
   assert.equal(records.rows.length, 1);
   assert.equal(records.rows[0]!.data.state, "stopping");
   await page.getByRole("button", { name: "Add project", exact: true }).click();
+  await page.locator("summary").filter({ hasText: "Project options" }).click();
   await page.getByLabel("Project name").fill("Staging");
   await page.getByLabel("Application URL").fill("https://staging.example.test");
   await page.locator("#save-editor").click();
@@ -380,7 +381,7 @@ try {
   await page.locator("a.row-link").first().click();
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
   await page
-    .getByLabel("Project", { exact: true })
+    .locator("#f-projectId")
     .selectOption({ label: "Staging · https://staging.example.test" });
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page.locator("#editor").waitFor({ state: "hidden" });

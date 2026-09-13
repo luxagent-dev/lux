@@ -500,7 +500,9 @@ label {
   margin: 16px 0 7px;
   font-size: 13px;
 }
-label small {
+label small,
+.field-label small,
+.section-label summary small {
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;

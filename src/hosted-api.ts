@@ -14,6 +14,7 @@ import {
   redact,
   evidenceSummary,
   setupSchema,
+  uniqueProjectName,
   validateAgentProject,
   validationError,
 } from "./domain.ts";
@@ -230,7 +231,15 @@ export async function hostedAPI(
   }
   if (path === "/api/projects" && method === "POST") {
     const input = hostedProject(await jsonBody(request));
-    return send(await store.insert("project", input), 201);
+    return store.transaction(async () =>
+      send(
+        await store.insert(
+          "project",
+          uniqueProjectName(input, await store.list("project")),
+        ),
+        201,
+      ),
+    );
   }
   if (path === "/api/setup" && method === "POST") {
     const input = setupSchema.parse(await jsonBody(request));
@@ -238,7 +247,10 @@ export async function hostedAPI(
     return store.transaction(async () => {
       const project = await store.insert(
         "project",
-        hostedProject(input.project),
+        uniqueProjectName(
+          hostedProject(input.project),
+          await store.list("project"),
+        ),
       );
       const agentInput = { ...input.agent, projectId: project.id };
       validateAgentProject(agentInput, project);
