@@ -21,6 +21,32 @@ export function hostedProject(input: unknown) {
   return project;
 }
 
+async function runCleanup(store: PostgresStore, id: string) {
+  const worker =
+    (
+      await store.query(
+        "SELECT state,machine_id,expires_at FROM lux_jobs WHERE owner=$1 AND run_id=$2",
+        [store.owner, id],
+      )
+    ).rows[0] || null;
+  const resources = await store.forRun("resource", id);
+  const sessions = (
+    await store.query(
+      "SELECT session_id,closed FROM lux_sessions WHERE owner=$1 AND run_id=$2",
+      [store.owner, id],
+    )
+  ).rows;
+  return {
+    worker,
+    resources,
+    sessions,
+    cleanupComplete:
+      worker?.state === "retired" &&
+      sessions.every((s) => s.closed) &&
+      resources.every((r) => r.state === "complete"),
+  };
+}
+
 export async function testReport(store: PostgresStore, id: string) {
   const row = (
     await store.query("SELECT * FROM lux_tests WHERE owner=$1 AND id=$2", [
@@ -34,20 +60,9 @@ export async function testReport(store: PostgresStore, id: string) {
   );
   const details = [];
   for (const run of runs) {
-    const jobs = await store.query(
-      "SELECT state,machine_id,expires_at FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-      [store.owner, run.id],
-    );
-    const resources = await store.forRun("resource", run.id);
-    const sessions = await store.query(
-      "SELECT session_id,closed FROM lux_sessions WHERE owner=$1 AND run_id=$2",
-      [store.owner, run.id],
-    );
     details.push({
       run,
-      worker: jobs.rows[0] || null,
-      sessions: sessions.rows,
-      resources,
+      ...(await runCleanup(store, run.id)),
       findings: await store.forRun("finding", run.id),
       coverage: await store.forRun("coverage", run.id),
       exportUrl: `/api/v1/runs/${run.id}/export`,
@@ -58,12 +73,7 @@ export async function testReport(store: PostgresStore, id: string) {
     runs: details,
     cleanupComplete:
       Boolean(row.cleanup_requested_at) &&
-      details.every(
-        (d) =>
-          d.worker?.state === "retired" &&
-          d.sessions.every((s) => s.closed) &&
-          d.resources.every((r) => r.state === "complete"),
-      ),
+      details.every((d) => d.cleanupComplete),
     retention:
       "Run records and evidence are retained. Closed model sessions are not a provider-record deletion claim. This record does not certify public sign-up.",
   };
@@ -232,17 +242,8 @@ export async function customerLifecycle(
         kind === "project" ? r.snapshot.project.id === id : r.agentId === id,
       );
       for (const run of runs) {
-        const job = (
-          await store.query(
-            "SELECT state FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-            [store.owner, run.id],
-          )
-        ).rows[0];
         ensure(
-          job?.state === "retired" &&
-            (await store.forRun("resource", run.id)).every(
-              (r) => r.state === "complete",
-            ),
+          (await runCleanup(store, run.id)).cleanupComplete,
           "Finish and verify resource cleanup before deletion.",
           409,
         );
@@ -282,17 +283,8 @@ export async function customerLifecycle(
         (r) => r.snapshot.project.id === credential[1],
       );
       for (const run of runs) {
-        const job = (
-          await store.query(
-            "SELECT state FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-            [store.owner, run.id],
-          )
-        ).rows[0];
         ensure(
-          job?.state === "retired" &&
-            (await store.forRun("resource", run.id)).every(
-              (r) => r.state === "complete",
-            ),
+          (await runCleanup(store, run.id)).cleanupComplete,
           "Finish resource cleanup before removing credentials.",
           409,
         );

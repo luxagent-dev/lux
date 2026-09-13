@@ -380,16 +380,15 @@ async function act(fn: () => Promise<void>) {
 }
 $("new-project").addEventListener("click", () => openEditor("project"));
 async function loadTokens() {
-  const tokens =
-    await request<
-      {
-        id: string;
-        name: string;
-        scopes: string[];
-        expires_at: string;
-        revoked_at: string | null;
-      }[]
-    >("/api/tokens");
+  const tokens = await request<
+    {
+      id: string;
+      name: string;
+      scopes: string[];
+      expires_at: string;
+      revoked_at: string | null;
+    }[]
+  >("/api/tokens");
   $("token-list").innerHTML =
     tokens
       .map(
@@ -405,27 +404,48 @@ $("api-tokens").addEventListener("click", () =>
     $<HTMLDialogElement>("token-editor").showModal();
   }),
 );
-$("close-tokens").addEventListener("click", () =>
-  $<HTMLDialogElement>("token-editor").close(),
-);
+let tokenDialogVersion = 0;
+function clearNewToken() {
+  tokenDialogVersion++;
+  $<HTMLInputElement>("new-token").value = "";
+}
+$("close-tokens").addEventListener("click", () => {
+  clearNewToken();
+  $<HTMLDialogElement>("token-editor").close();
+});
+$("token-editor").addEventListener("cancel", clearNewToken);
 $("token-editor").addEventListener("close", () => {
   $<HTMLInputElement>("new-token").value = "";
 });
 $("token-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = $<HTMLButtonElement>("create-token");
+  const version = tokenDialogVersion;
   button.disabled = true;
   $("token-error").textContent = "";
   try {
     const data = new FormData($<HTMLFormElement>("token-form"));
-    const result = await request<{ token: string }>("/api/tokens", "POST", {
-      name: data.get("name"),
-      expiresInDays: Number(data.get("days")),
-      scopes: data.getAll("scope"),
-    });
-    $<HTMLInputElement>("new-token").value = result.token;
+    const result = await request<{ id: string; token: string }>(
+      "/api/tokens",
+      "POST",
+      {
+        name: data.get("name"),
+        expiresInDays: Number(data.get("days")),
+        scopes: data.getAll("scope"),
+      },
+    );
+    if (
+      version !== tokenDialogVersion ||
+      !$<HTMLDialogElement>("token-editor").open
+    ) {
+      await request(`/api/tokens/${result.id}`, "DELETE");
+    } else $<HTMLInputElement>("new-token").value = result.token;
     await loadTokens();
   } catch (error) {
+    if (!$<HTMLDialogElement>("token-editor").open)
+      notice(
+        "Check API tokens: the request could not be confirmed. Revoke any unused token.",
+      );
     $("token-error").textContent =
       error instanceof Error ? error.message : "Token creation failed.";
   } finally {

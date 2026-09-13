@@ -240,6 +240,7 @@ test(
         ["local-session", run.id, owner],
       );
       assert.equal((await cleanupTest(store, first.id)).cleanupComplete, false);
+      await assert.rejects(api(`/agents/${agent.id}`, "DELETE"), /cleanup/);
       await store.query("UPDATE lux_sessions SET closed=true WHERE owner=$1", [
         owner,
       ]);
