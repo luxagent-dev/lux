@@ -160,6 +160,8 @@ export const ACTIVE: RunState[] = [
 ];
 export interface Run extends RecordBase {
   agentId: string;
+  model?: string;
+  prompts?: { explore: string; verify: string };
   snapshot: Snapshot;
   state: RunState;
   phase: "explore" | "verify";
@@ -197,6 +199,14 @@ export interface Evidence extends RecordBase {
   action: Record<string, unknown>;
   observation: Observation;
   contextId: string;
+}
+// Keep list responses small. Full saved inputs and results load on demand.
+export function evidenceSummary(e: Evidence): Evidence {
+  return {
+    ...e,
+    action: { method: e.action.method, action: e.action.action },
+    observation: { url: e.observation.url, status: e.observation.status },
+  };
 }
 export const assertionSchema = z.object({
   field: z.enum(["status", "body", "url"]),

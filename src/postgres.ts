@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import type { Storage } from "./storage.ts";
-import { ACTIVE, ensure } from "./domain.ts";
+import { ACTIVE, ensure, evidenceSummary } from "./domain.ts";
 import type { Records, RecordBase } from "./domain.ts";
 import { putEvidence, readEvidence } from "./evidence-bucket.ts";
 
@@ -89,12 +89,7 @@ export class PostgresStore implements Storage {
       const evidence = row as Records["evidence"];
       const blob = await putEvidence(this.owner, evidence);
       saved = {
-        ...evidence,
-        action: { method: evidence.action.method },
-        observation: {
-          url: evidence.observation.url,
-          status: evidence.observation.status,
-        },
+        ...evidenceSummary(evidence),
         blob,
       };
     }

@@ -14,6 +14,7 @@ import {
   UserError,
   redact,
   MODEL,
+  evidenceSummary,
 } from "./domain.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -99,11 +100,13 @@ export async function createLux(
             keyPresent: Boolean(process.env.OPENAI_API_KEY),
             projects: await store.list("project"),
             agents: await store.list("agent"),
-            runs: (await store.list("run")).map(({ snapshot, ...run }) => ({
-              ...run,
-              projectId: snapshot.project.id,
-              agentName: snapshot.agent.name,
-            })),
+            runs: (await store.list("run")).map(
+              ({ snapshot, prompts, ...run }) => ({
+                ...run,
+                projectId: snapshot.project.id,
+                agentName: snapshot.agent.name,
+              }),
+            ),
             findings: await store.list("finding"),
           });
         if (path === "/api/projects" && request.method === "POST")
@@ -209,14 +212,7 @@ export async function createLux(
               evidence:
                 runMatch[2] === "export"
                   ? evidence
-                  : evidence.map((e) => ({
-                      ...e,
-                      action: {},
-                      observation: {
-                        url: e.observation.url,
-                        status: e.observation.status,
-                      },
-                    })),
+                  : evidence.map(evidenceSummary),
               findings: await store.forRun("finding", id),
               coverage: await store.forRun("coverage", id),
               resources: await store.forRun("resource", id),

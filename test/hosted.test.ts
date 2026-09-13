@@ -454,6 +454,9 @@ test(
       await runner.step(run.id);
       assert.equal((await alice.get("run", run.id)).state, "stopped");
       class FakeFly extends Fly {
+        override async create(): Promise<never> {
+          assert.fail("This check must not create a worker.");
+        }
         machine: FlyMachine | null = {
           id: "test-machine",
           name: `lux-${run.id}`,
@@ -484,6 +487,35 @@ test(
       const fly = new FakeFly();
       await dispatch(fly);
       assert.equal(fly.machine, null);
+      // Due records outside their window, or over their cap, must not queue work.
+      const runCount = (await alice.list("run")).length;
+      const today = new Date().getUTCDay();
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: 1,
+        lastRunAt: 1,
+        scheduleWindow: {
+          days: [(today + 1) % 7],
+          start: "00:00",
+          end: "24:00",
+          maxRunsPerMonth: 30,
+        },
+      });
+      await dispatch(fly);
+      assert.equal((await alice.list("run")).length, runCount);
+      await alice.update("agent", agent.id, {
+        nextRunAt: 1,
+        scheduleWindow: {
+          days: [0, 1, 2, 3, 4, 5, 6],
+          start: "00:00",
+          end: "24:00",
+          maxRunsPerMonth: 1,
+        },
+      });
+      await dispatch(fly);
+      assert.equal((await alice.list("run")).length, runCount);
+      assert.equal((await alice.get("agent", agent.id)).scheduledRuns, 1);
+      await alice.update("agent", agent.id, { intervalMinutes: 0 });
       assert.equal(
         (
           await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [

@@ -136,6 +136,10 @@ test("scheduled admission is atomic and retains counts through edits and restart
     store = new Store(directory);
     const restarted = new Runner(store);
     await assert.rejects(restarted.startRun(agent.id, true), /schedule/);
+    // The monthly limit must still block after the interval has passed.
+    store.update("agent", agent.id, { lastRunAt: 1 });
+    await assert.rejects(restarted.startRun(agent.id, true), /schedule/);
+    assert.equal(store.list("run").length, 1);
     const manual = await restarted.startRun(agent.id);
     assert.equal(store.get("agent", agent.id).scheduledRuns, 1);
     store.update("run", manual.id, { state: "stopped" });
@@ -146,6 +150,46 @@ test("scheduled admission is atomic and retains counts through edits and restart
     });
     await restarted.startRun(agent.id, true);
     assert.equal(store.get("agent", agent.id).scheduledRuns, 1);
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("local scheduler checks windows and charges only scheduled runs", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-schedule-tick-"));
+  const store = new Store(directory);
+  class IdleRunner extends Runner {
+    override async step(_runId: string) {}
+  }
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ name: "Test", origin: "https://example.com" }),
+    );
+    const today = new Date().getUTCDay();
+    const agent = store.insert("agent", {
+      ...input,
+      projectId: project.id,
+      scheduleWindow: scheduleWindowSchema.parse({
+        days: [(today + 1) % 7],
+        maxRunsPerMonth: 1,
+      }),
+      nextRunAt: 1,
+    });
+    const runner = new IdleRunner(store);
+    await runner.tick();
+    assert.equal(store.list("run").length, 0);
+    store.update("agent", agent.id, {
+      scheduleWindow: scheduleWindowSchema.parse({ maxRunsPerMonth: 1 }),
+    });
+    await runner.tick();
+    assert.equal(store.list("run").length, 1);
+    assert.equal(store.get("agent", agent.id).scheduledRuns, 1);
+    store.update("run", store.list("run")[0]!.id, { state: "stopped" });
+    store.update("agent", agent.id, { lastRunAt: 1, nextRunAt: 1 });
+    await runner.tick();
+    assert.equal(store.list("run").length, 1);
   } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });
