@@ -638,6 +638,68 @@ test("control server rejects cross-origin writes and saves valid assignments", a
   }
 });
 
+test("guided setup is atomic and reports exact invalid fields", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-setup-"));
+  const target = await createTarget();
+  const app = await createLux({ directory, worker: false, port: 0 });
+  try {
+    const state = (await fetch(app.origin + "/api/state").then((response) =>
+      response.json(),
+    )) as { csrf: string };
+    const request = (agentPath: string) =>
+      fetch(app.origin + "/api/setup", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Lux-Csrf": state.csrf,
+        },
+        body: JSON.stringify({
+          project: {
+            name: "Guided project",
+            origin: target.origin,
+            allowLocal: true,
+            notes: "The page must load.",
+          },
+          agent: {
+            name: "Guided agent",
+            task: "Check the page.",
+            rules: [{ path: agentPath, methods: ["GET"] }],
+          },
+        }),
+      });
+    const invalid = await request("bad");
+    assert.equal(invalid.status, 400);
+    assert.match((await invalid.json()).error, /agent\.rules\.0\.path/);
+    assert.equal(app.store.list("project").length, 0);
+    const created = await request("/");
+    assert.equal(created.status, 201);
+    const result = await created.json();
+    assert.equal(result.agent.projectId, result.project.id);
+    const checked = await fetch(
+      `${app.origin}/api/agents/${result.agent.id}/preflight`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Lux-Csrf": state.csrf,
+        },
+        body: "{}",
+      },
+    );
+    assert.equal(checked.status, 200);
+    assert.equal(
+      (await checked.json()).checks.find(
+        (check: { label: string }) => check.label === "Target access",
+      ).status,
+      "pass",
+    );
+  } finally {
+    await app.close();
+    await target.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("mixed browser and HTTP evidence verifies the same failure without treating missing fields as errors", async () => {
   const s = await setup();
   try {

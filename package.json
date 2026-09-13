@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "next start",
-    "dev": "node scripts/build-web.mjs && next dev",
+    "dev": "node scripts/build-web.mjs --watch",
     "start:local": "npm run build:local && node --env-file-if-exists=.env src/server.ts",
     "worker": "node src/worker.ts",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
@@ -20,7 +20,9 @@
     "test:browser": "node test/browser-check.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
     "test:live": "node --env-file-if-exists=.env test/live-check.ts",
-    "demo": "node test/target.ts"
+    "demo": "node test/target.ts",
+    "doctor": "node --env-file-if-exists=.env scripts/doctor.ts",
+    "verify": "node scripts/verify.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",

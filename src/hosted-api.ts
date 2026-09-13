@@ -13,6 +13,9 @@ import {
   agentSchema,
   redact,
   evidenceSummary,
+  setupSchema,
+  validateAgentProject,
+  validationError,
 } from "./domain.ts";
 import { seal } from "./secrets.ts";
 import {
@@ -37,6 +40,7 @@ import {
   deleteOpenAIKey,
 } from "./account-openai.ts";
 import { findingResolutions } from "./fix-check.ts";
+import { preflight } from "./preflight.ts";
 
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
@@ -85,7 +89,7 @@ export function failure(error: unknown) {
         status === 500
           ? "Request failed. Check the service configuration."
           : error instanceof z.ZodError
-            ? "Invalid request fields."
+            ? validationError(error)
             : redact((error as Error).message),
     },
     { status, headers: { "Cache-Control": "no-store" } },
@@ -173,15 +177,22 @@ export async function hostedAPI(
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
-    const [projects, agents, runs, findings, usage, openaiKey] =
+    const [projects, agents, runs, findings, credentials, usage, openaiKey] =
       await Promise.all([
         store.list("project"),
         store.list("agent"),
         store.list("run"),
         store.list("finding"),
+        store.query(
+          "SELECT project_id,name FROM lux_secrets WHERE owner=$1 ORDER BY project_id,name",
+          [owner],
+        ),
         usageLedger(store),
         openaiKeyStatus(store),
       ]);
+    const savedCredentials: Record<string, string[]> = {};
+    for (const row of credentials.rows)
+      (savedCredentials[row.project_id] ||= []).push(row.name);
     return send({
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
@@ -197,12 +208,27 @@ export async function hostedAPI(
         agentName: snapshot.agent.name,
       })),
       findings: findingResolutions(findings, runs),
+      savedCredentials,
       usage,
     });
   }
   if (path === "/api/projects" && method === "POST") {
     const input = hostedProject(await jsonBody(request));
     return send(await store.insert("project", input), 201);
+  }
+  if (path === "/api/setup" && method === "POST") {
+    const input = setupSchema.parse(await jsonBody(request));
+    requireSchedulePermission(access, input.agent);
+    return store.transaction(async () => {
+      const project = await store.insert(
+        "project",
+        hostedProject(input.project),
+      );
+      const agentInput = { ...input.agent, projectId: project.id };
+      validateAgentProject(agentInput, project);
+      const agent = await store.insert("agent", agentInput);
+      return send({ project, agent }, 201);
+    });
   }
   const secretMatch = path.match(
     /^\/api\/projects\/([a-f0-9-]+)\/credentials$/,
@@ -245,14 +271,7 @@ export async function hostedAPI(
       return store.transaction(async () => {
         const project = await store.get("project", input.projectId);
         await validateTestAgent(store, input);
-        ensure(
-          input.mcpTools.every((t) =>
-            project.mcps.some((c) =>
-              c.tools.some((tool) => `${c.name}/${tool}` === t),
-            ),
-          ),
-          "Select configured MCP tools.",
-        );
+        validateAgentProject(input, project);
         if (id) {
           requireSchedulePermission(access, await store.get("agent", id));
           ensure(
@@ -276,6 +295,107 @@ export async function hostedAPI(
         );
       });
     }
+  }
+  const preflightMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)\/preflight$/);
+  if (preflightMatch && method === "POST") {
+    const result = await preflight(
+      store,
+      preflightMatch[1]!,
+      async (project, names) => {
+        const saved = await store.query(
+          "SELECT name FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=ANY($3)",
+          [owner, project.id, names],
+        );
+        return saved.rowCount === new Set(names).size;
+      },
+    );
+    const openaiKey = await openaiKeyStatus(store);
+    result.checks.unshift({
+      label: "OpenAI access",
+      status: openaiKey.configured && openaiKey.validated ? "pass" : "fail",
+      detail:
+        openaiKey.configured && openaiKey.validated
+          ? "The account OpenAI key is ready."
+          : "Add and validate the account OpenAI key before this run.",
+    });
+    const missing = missingServices();
+    result.checks.unshift({
+      label: "Hosted services",
+      status: missing.length ? "fail" : "pass",
+      detail: missing.length
+        ? `Missing settings: ${missing.join(", ")}.`
+        : "All required hosted settings are present.",
+    });
+    const limits = (
+      await store.query(
+        "SELECT concurrent_runs,monthly_minutes FROM lux_limits WHERE owner=$1",
+        [owner],
+      )
+    ).rows[0] || { concurrent_runs: 2, monthly_minutes: 300 };
+    const reservedMinutes =
+      (
+        await store.query(
+          "SELECT minutes FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
+          [owner],
+        )
+      ).rows[0]?.minutes || 0;
+    const activeRuns = (
+      await store.query(
+        "SELECT count(*)::int AS count FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked')",
+        [owner],
+      )
+    ).rows[0]!.count as number;
+    const reservation = result.agent.maxMinutes + 10;
+    const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
+    const globalReserved =
+      (
+        await store.query(
+          "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+        )
+      ).rows[0]?.minutes || 0;
+    const machineLimit = Number(process.env.LUX_MAX_MACHINES || 10);
+    const activeMachines = (
+      await store.query(
+        "SELECT count(*)::int AS count FROM lux_jobs WHERE state IN ('launching','active','retiring')",
+      )
+    ).rows[0]!.count as number;
+    result.checks.push({
+      label: "Account allowance",
+      status:
+        activeRuns < limits.concurrent_runs &&
+        reservedMinutes + reservation <= limits.monthly_minutes
+          ? "pass"
+          : "fail",
+      detail: `${reservedMinutes} of ${limits.monthly_minutes} minutes are reserved. This run reserves ${reservation} more minutes.`,
+    });
+    result.checks.push({
+      label: "Platform allowance",
+      status:
+        Number.isInteger(globalLimit) &&
+        globalLimit > 0 &&
+        globalReserved + reservation <= globalLimit &&
+        Number.isInteger(machineLimit) &&
+        machineLimit > 0 &&
+        machineLimit <= 100 &&
+        activeMachines < machineLimit
+          ? "pass"
+          : "fail",
+      detail:
+        "Lux checked the platform run-time and worker limits for this run.",
+    });
+    return send({
+      ready:
+        result.ready && !result.checks.some((check) => check.status === "fail"),
+      checks: result.checks,
+      reservation: {
+        minutes: reservation,
+        actions: result.agent.maxActions,
+        remainingAfterRun: Math.max(
+          0,
+          limits.monthly_minutes - reservedMinutes - reservation,
+        ),
+      },
+    });
   }
   const findingMatch = path.match(
     /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,

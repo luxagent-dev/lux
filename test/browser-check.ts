@@ -7,6 +7,7 @@ import { createLux } from "../src/server.ts";
 import { projectSchema } from "../src/domain.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-ui-"));
+process.env.OPENAI_API_KEY = "local-test-not-real";
 const app = await createLux({ directory, port: 0, worker: false }),
   browser = await chromium.launch();
 try {
@@ -19,30 +20,35 @@ try {
   await page
     .getByRole("heading", { name: "Create your first test agent" })
     .waitFor();
-  await page.getByRole("button", { name: "Add project", exact: true }).click();
+  await page.getByRole("button", { name: "Create test", exact: true }).click();
   await page.getByLabel("Project name").fill("Example application");
   await page.getByLabel("Application URL").fill("https://example.test");
   await page
     .getByLabel("Expected behavior")
     .fill("Invalid credentials must return HTTP 401.");
-  await page.locator("#save-editor").click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
-  await page.locator("#new-agent").click();
   await page.getByLabel("Agent name").fill("Login and session behavior");
   await page
     .getByLabel("Assignment")
     .fill("Test login. Invalid credentials must return HTTP 401.");
-  await page
-    .getByLabel("Scope", { exact: true })
-    .fill(
-      "GET /login test\nPOST /api/login test session\nPOST /api/correct/login test session",
-    );
+  const firstRule = page.locator(".scope-row").first();
+  await firstRule.getByLabel("Request method").selectOption("GET");
+  await firstRule.getByLabel("Request path").fill("/login");
+  for (const path of ["/api/login", "/api/correct/login"]) {
+    await page.getByRole("button", { name: "Add scope rule" }).click();
+    const rule = page.locator(".scope-row").last();
+    await rule.getByLabel("Request method").selectOption("POST");
+    await rule.getByLabel("Request path").fill(path);
+    await rule.getByLabel("Write effect").selectOption("session");
+  }
+  await page.getByText("Limits and schedule", { exact: true }).click();
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page.getByLabel("Sunday", { exact: true }).uncheck();
   await page.getByLabel("Start time (UTC)").fill("09:00");
   await page.getByLabel("End time (UTC)").fill("17:00");
   await page.getByLabel("Maximum scheduled runs per month").fill("12");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
   const savedAgent = app.store.list("agent")[0]!;
   assert.equal(savedAgent.intervalMinutes, 120);
@@ -75,8 +81,12 @@ try {
     path: "test-results/schedule-editor.png",
     fullPage: true,
   });
+  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
+  await page
+    .getByRole("button", { name: "Check and start", exact: true })
+    .click();
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
     .getByRole("heading", { name: "Login and session behavior" })
@@ -207,9 +217,11 @@ try {
     verification: "Fixture for presentation testing only",
   });
   await page.reload();
-  await page.getByRole("heading", { name: "Result", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { name: "What failed?", exact: true })
+    .waitFor();
   const heading = await page
-    .getByRole("heading", { name: "Result", exact: true })
+    .getByRole("heading", { name: "What failed?", exact: true })
     .elementHandle();
   assert(heading);
   const poll = await page.waitForResponse((r) =>
@@ -221,12 +233,14 @@ try {
     await heading.evaluate((element) => element.isConnected),
     "Unchanged polling must preserve the controls",
   );
-  await page
-    .getByText(
-      "Confirmed findings: 1 · Pending review: 0 · Evidence records: 3",
-      { exact: true },
-    )
-    .waitFor();
+  assert.equal(
+    await page
+      .locator(".result-summary section")
+      .first()
+      .locator("strong")
+      .innerText(),
+    "1",
+  );
   await page.getByText("gpt-5.6-luna", { exact: true }).waitFor();
   assert(
     !(await page
@@ -269,7 +283,7 @@ try {
     fullPage: true,
   });
   assert.equal(report.attachments[0].body, undefined);
-  await page.getByRole("button", { name: "Traces", exact: true }).click();
+  await page.getByRole("button", { name: "Evidence", exact: true }).click();
   await page
     .locator("summary")
     .filter({ hasText: "POST https://example.test/api/login" })
@@ -399,7 +413,7 @@ try {
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page
     .locator("#form-error")
-    .filter({ hasText: "Select MCP tools configured for this project." })
+    .filter({ hasText: "Select only MCP tools configured for this project." })
     .waitFor();
   assert.equal(app.store.list("agent").length, 1);
   await page
@@ -443,9 +457,10 @@ try {
     app.store.get("agent", copied.id).task,
     "Only the copy changes.",
   );
-  app.store.db
-    .prepare("DELETE FROM records WHERE kind=? AND id=?")
-    .run("agent", run.agentId);
+  await page.goto(`${app.origin}/#agent/${run.agentId}`);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Delete agent" }).click();
+  await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
   const {
     id: _id,
     createdAt: _created,
@@ -473,7 +488,9 @@ try {
     .fill("Login and session behavior");
   await page.getByText("1 run", { exact: true }).waitFor();
   await page.locator("#content a.run-row").click();
-  await page.getByRole("heading", { name: "Result", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { name: "What failed?", exact: true })
+    .waitFor();
   const stateResponse = await page.request.get(app.origin + "/api/state");
   assert(
     (await stateResponse.json()).runs.every((r: object) => !("prompts" in r)),
@@ -483,6 +500,7 @@ try {
   await page
     .getByText("Not saved for this older run", { exact: true })
     .waitFor();
+  await page.getByText("Run configuration", { exact: true }).click();
   await page.getByText("System prompts", { exact: true }).click();
   await page
     .getByText("System prompts were not saved for this older run.", {

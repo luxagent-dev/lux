@@ -286,9 +286,10 @@ try {
   await page
     .getByLabel("Assignment")
     .fill("Invalid credentials must return 401.");
-  await page
-    .getByLabel("Scope", { exact: true })
-    .fill("POST /api/login test session");
+  const rule = page.locator(".scope-row").first();
+  await rule.getByLabel("Request method").selectOption("POST");
+  await rule.getByLabel("Request path").fill("/api/login");
+  await rule.getByLabel("Write effect").selectOption("session");
   await page
     .getByLabel("Minimum interval (minutes)", { exact: true })
     .fill("60");
@@ -296,9 +297,12 @@ try {
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30)",
     [owner],
   );
+  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "Start agent", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Check and start", exact: true })
+    .click();
   await page
     .getByRole("heading", { name: "Your OpenAI key", exact: true })
     .waitFor();
@@ -329,6 +333,10 @@ try {
       "sk-test-browser-openai",
     ),
   );
+  await page
+    .getByRole("button", { name: "Check and start", exact: true })
+    .click();
+  await page.getByText("OpenAI access", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })

@@ -1,0 +1,56 @@
+import { missingServices } from "../src/hosted-runs.ts";
+
+const mode = process.argv[2];
+const major = Number(process.versions.node.split(".")[0]);
+const localMissing = process.env.OPENAI_API_KEY ? [] : ["OPENAI_API_KEY"];
+const hostedMissing = missingServices();
+let testDatabaseReady = false;
+try {
+  testDatabaseReady = Boolean(
+    process.env.LUX_TEST_DATABASE_URL &&
+    /^\/lux_test_[a-z0-9_]+$/.test(
+      new URL(process.env.LUX_TEST_DATABASE_URL).pathname,
+    ),
+  );
+} catch {}
+const machineLimit = Number(process.env.LUX_MAX_MACHINES || 10);
+const minuteLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
+const limitsValid =
+  Number.isInteger(machineLimit) &&
+  machineLimit > 0 &&
+  machineLimit <= 100 &&
+  Number.isInteger(minuteLimit) &&
+  minuteLimit > 0;
+
+console.log(
+  `Node.js ${process.versions.node}: ${major >= 24 ? "ready" : "Node.js 24 or later is required"}`,
+);
+console.log(
+  testDatabaseReady
+    ? "Hosted test database: ready"
+    : "Hosted test database: set LUX_TEST_DATABASE_URL to a disposable lux_test_* database",
+);
+console.log(
+  localMissing.length
+    ? `Local run missing: ${localMissing.join(", ")}`
+    : "Local run settings: ready",
+);
+console.log(
+  hostedMissing.length
+    ? `Hosted run missing: ${hostedMissing.join(", ")}`
+    : "Hosted run settings: ready",
+);
+console.log(
+  limitsValid
+    ? `Cost limits: ${machineLimit} machines, ${minuteLimit} monthly minutes`
+    : "Cost limits: invalid. Use 1 to 100 machines and a positive whole number of monthly minutes.",
+);
+
+if (
+  major < 24 ||
+  !limitsValid ||
+  (mode === "--verify" && !testDatabaseReady) ||
+  (mode === "--local" && localMissing.length) ||
+  (mode === "--hosted" && hostedMissing.length)
+)
+  process.exitCode = 1;
