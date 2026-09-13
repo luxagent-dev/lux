@@ -1,5 +1,6 @@
+import { redactEvidence } from "./finding-report.ts";
 import { z } from "zod";
-import { ensure, redact } from "./domain.ts";
+import { ensure, redact, evidenceText } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
 import { digest, seal, unseal } from "./secrets.ts";
@@ -100,13 +101,25 @@ async function storeOperation(
     for (const key of Object.keys(data))
       if (data[key] === null) delete data[key];
     workerRecords[kind].parse(data);
+    if (
+      kind === "evidence" &&
+      (data.observation as Records["evidence"]["observation"]).screenshot
+    )
+      ensure(
+        (await store.forRun("evidence", id, false)).filter(
+          (e) => e.observation.hasScreenshot,
+        ).length < 10,
+        "This run already has 10 screenshots.",
+      );
     if (kind === "finding")
       ensure(data.status === "candidate", "New findings need verification.");
     if (kind === "finding")
       ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
     return store.insert(
       kind,
-      redact(data) as Omit<Records[typeof kind], keyof RecordBase>,
+      (kind === "evidence"
+        ? redactEvidence(data as unknown as Records["evidence"])
+        : redact(data)) as Omit<Records[typeof kind], keyof RecordBase>,
     );
   }
   if (method === "update") {
@@ -205,6 +218,8 @@ async function storeOperation(
       for (const key of Object.keys(merged))
         if ((merged as Record<string, unknown>)[key] === null)
           delete (merged as Record<string, unknown>)[key];
+      // Owner-selected report attachments are outside the worker contract.
+      if ("reportAttachments" in merged) delete merged.reportAttachments;
       workerRecords[kind].parse(merged);
     }
     if (kind === "finding" && data.status === "confirmed") {
@@ -274,9 +289,11 @@ async function providerOperation(
     const input = candidate
       ? JSON.stringify({
           candidate,
-          evidence: await Promise.all(
-            candidate.evidenceIds.map((id) => store.get("evidence", id)),
-          ),
+          evidence: (
+            await Promise.all(
+              candidate.evidenceIds.map((id) => store.get("evidence", id)),
+            )
+          ).map(evidenceText),
         })
       : "Begin the assigned test. Build scoped coverage, then use real product operations.";
     const session = await api

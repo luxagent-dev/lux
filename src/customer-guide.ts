@@ -1,3 +1,4 @@
+import { attachmentSelectionSchema } from "./finding-report.ts";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { agentSchema, projectSchema, MODEL } from "./domain.ts";
 import { scopes } from "./customer-access.ts";
@@ -78,7 +79,25 @@ export const customerGuide = {
       "run",
       "{command:pause|resume|stop|message|close,message?}. Close acknowledges unverified cleanup; it does not certify it.",
     ],
-    ["GET", "/evidence/{id}", "read", "Read evidence"],
+    ["GET", "/evidence/{id}", "read", "Read private evidence"],
+    [
+      "GET",
+      "/evidence/{id}/screenshot",
+      "read",
+      "Read a private JPEG screenshot",
+    ],
+    [
+      "PUT",
+      "/findings/{id}/attachments",
+      "write",
+      "Replace report attachments using the attachmentSelection schema. Select at most 10 records from this finding's run. Review screenshot content before selection.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/report",
+      "read",
+      "Download a finding report with selected attachments only. Network records omit headers, bodies, query strings, and fragments. Full evidence remains private.",
+    ],
     [
       "POST",
       "/tests",
@@ -100,6 +119,7 @@ export const customerGuide = {
     ],
   ],
   schemas: {
+    attachmentSelection: zodToJsonSchema(attachmentSelectionSchema),
     project: zodToJsonSchema(projectSchema),
     agent: zodToJsonSchema(agentSchema),
   },

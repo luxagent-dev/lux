@@ -1,3 +1,4 @@
+import type { AttachmentSelection } from "./finding-report.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 
@@ -168,12 +169,29 @@ export interface Evidence extends RecordBase {
   observation: Observation;
   contextId: string;
 }
+// Image bytes stay in private storage, not in model text prompts.
+export function evidenceText(e: Evidence): Evidence {
+  const { screenshot, ...observation } = e.observation;
+  return {
+    ...e,
+    observation: {
+      ...observation,
+      ...(screenshot ? { hasScreenshot: true } : {}),
+    },
+  };
+}
 // Keep list responses small. Full saved inputs and results load on demand.
 export function evidenceSummary(e: Evidence): Evidence {
   return {
     ...e,
     action: { method: e.action.method, action: e.action.action },
-    observation: { url: e.observation.url, status: e.observation.status },
+    observation: {
+      url: e.observation.url,
+      status: e.observation.status,
+      ...(e.observation.screenshot || e.observation.hasScreenshot
+        ? { hasScreenshot: true }
+        : {}),
+    },
   };
 }
 export const assertionSchema = z.object({
@@ -183,6 +201,7 @@ export const assertionSchema = z.object({
 });
 export type Assertion = z.infer<typeof assertionSchema>;
 export interface Finding extends RecordBase {
+  reportAttachments?: AttachmentSelection;
   runId: string;
   projectId: string;
   title: string;

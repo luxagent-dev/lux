@@ -1,3 +1,4 @@
+import { screenshotSchema, redactEvidence } from "./finding-report.ts";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -118,7 +119,7 @@ export class Executor {
   ): Promise<Evidence> {
     return await this.store.insert(
       "evidence",
-      redact(
+      redactEvidence(
         {
           runId: run.id,
           phase: cleanup ? "cleanup" : run.phase,
@@ -231,6 +232,7 @@ export class Executor {
       const context = await this.browser.newContext({
         serviceWorkers: "block",
         acceptDownloads: false,
+        viewport: { width: 1280, height: 720 },
       });
       identity.context = context;
       await context.routeWebSocket("**/*", (route) => route.close());
@@ -365,8 +367,39 @@ export class Executor {
         await page.keyboard.press(args.key);
       } else if (args.action === "reload")
         await page.reload({ waitUntil: "domcontentloaded" });
-      else ensure(args.action === "inspect", "Unsupported browser action.");
+      else
+        ensure(
+          ["inspect", "screenshot"].includes(args.action),
+          "Unsupported browser action.",
+        );
     }
+    if (args.action === "screenshot")
+      ensure(
+        (await this.store.forRun("evidence", run.id)).filter(
+          (e) => e.observation.screenshot || e.observation.hasScreenshot,
+        ).length < 10,
+        "This run already has 10 screenshots.",
+      );
+    const screenshot =
+      args.action === "screenshot"
+        ? screenshotSchema.parse({
+            mediaType: "image/jpeg",
+            data: (
+              await page.screenshot({
+                type: "jpeg",
+                quality: 40,
+                fullPage: false,
+                timeout: 5000,
+                animations: "disabled",
+                mask: [
+                  page.locator(
+                    "input,textarea,select,[contenteditable],[data-private]",
+                  ),
+                ],
+              })
+            ).toString("base64"),
+          })
+        : undefined;
     // Accessible structure includes input labels but never input values.
     const controls = await page
       .locator("input,button,a,select,textarea")
@@ -397,6 +430,7 @@ export class Executor {
         body: body.slice(0, 20000),
         bodyTruncated: body.length > 20000,
         controls,
+        ...(screenshot ? { screenshot } : {}),
         blocked: identity.blocked,
       },
       identity,

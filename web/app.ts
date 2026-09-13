@@ -254,8 +254,19 @@ function runList(runs: RunSummary[]): string {
     `<div class="actions"><button data-run-page="${runPage - 1}" ${runPage === 0 ? "disabled" : ""}>Previous</button><span>Page ${runPage + 1} of ${Math.max(1, Math.ceil(runs.length / 50))}</span><button data-run-page="${runPage + 1}" ${(runPage + 1) * 50 >= runs.length ? "disabled" : ""}>Next</button></div>`
   );
 }
+function attachmentEditor(f: Finding, evidence: Evidence[]): string {
+  const options = evidence.flatMap((e) => [
+    ...(e.observation.hasScreenshot || e.observation.screenshot
+      ? [{ e, kind: "screenshot" }]
+      : []),
+    ...(["http", "browser_network"].includes(e.kind)
+      ? [{ e, kind: "network" }]
+      : []),
+  ]);
+  return `<details class="report-attachments"><summary>Report attachments</summary><p>Select up to 10 records. Network attachments contain only the method, URL path, status, and time. Review screenshots for private content before selection.</p><div class="attachment-options">${options.map(({ e, kind }) => `<label class="check-label"><input type="checkbox" data-attachment="${kind}" value="${e.id}" ${f.reportAttachments?.some((a) => a.evidenceId === e.id && a.kind === kind) ? "checked" : ""}>${kind === "screenshot" ? "Screenshot" : "Network record"} · ${esc(e.action.method || "")} ${esc(e.observation.url || "")} · ${date(e.createdAt)}</label>${kind === "screenshot" ? `<a href="/api/evidence/${e.id}/screenshot" target="_blank" rel="noopener">View private screenshot</a>` : ""}`).join("") || "<p>No screenshots or network records saved.</p>"}</div><button data-save-attachments="${f.id}">Save attachments</button><span role="status" class="attachment-status"></span></details><a href="/api/findings/${f.id}/report">Download finding report</a>`;
+}
 function findingHtml(f: Finding, evidence: Evidence[]): string {
-  return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${evidence
+  return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${attachmentEditor(f, evidence)}${evidence
     .filter((e) => f.evidenceIds.includes(e.id))
     .map(evidenceHtml)
     .join("")}</details>`;
@@ -326,7 +337,7 @@ function renderRun(data: Detail) {
           .join("")
       : "<p>No disposable resources registered.</p>";
   $("content").innerHTML =
-    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export private run</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
   if (data.worker && tab === "cleanup") {
     document
       .querySelector(".tabs")
@@ -550,6 +561,42 @@ $("content").addEventListener("click", (event) => {
     "button",
   );
   if (!button) return;
+  if (button.dataset.saveAttachments) {
+    const editor = button.closest(".report-attachments")!;
+    const status = editor.querySelector(".attachment-status")!;
+    button.disabled = true;
+    void request<Finding>(
+      `/api/findings/${button.dataset.saveAttachments}/attachments`,
+      "PUT",
+      {
+        attachments: Array.from(
+          editor.querySelectorAll<HTMLInputElement>(
+            "input[data-attachment]:checked",
+          ),
+        ).map((input) => ({
+          evidenceId: input.value,
+          kind: input.dataset.attachment,
+        })),
+      },
+    )
+      .then((saved) => {
+        status.textContent = "Attachments saved.";
+        if (detail)
+          detail.findings = detail.findings.map((f) =>
+            f.id === saved.id ? saved : f,
+          );
+        state.findings = state.findings.map((f) =>
+          f.id === saved.id ? saved : f,
+        );
+      })
+      .catch((error) => {
+        status.textContent = error.message;
+      })
+      .finally(() => {
+        button.disabled = false;
+      });
+    return;
+  }
   if (button.dataset.runPage !== undefined) {
     runPage = Number(button.dataset.runPage);
     render();
@@ -607,8 +654,9 @@ $("content").addEventListener(
       return;
     void request<Evidence>(`/api/evidence/${element.dataset.evidence}`)
       .then((e) => {
+        const { screenshot, ...observation } = e.observation;
         element.querySelector(".trace-detail")!.innerHTML =
-          `<h3>Inputs</h3><pre>${esc(JSON.stringify(e.action, null, 2))}</pre><h3>Result</h3><pre>${esc(JSON.stringify(e.observation, null, 2))}</pre>`;
+          `<h3>Inputs</h3><pre>${esc(JSON.stringify(e.action, null, 2))}</pre><h3>Result</h3><pre>${esc(JSON.stringify(observation, null, 2))}</pre>${screenshot ? `<a href="/api/evidence/${e.id}/screenshot" target="_blank" rel="noopener">View private screenshot</a>` : ""}`;
         element.dataset.loaded = "true";
       })
       .catch((error) => {
