@@ -1,3 +1,8 @@
+import {
+  findingReport,
+  saveAttachments,
+  evidenceScreenshot,
+} from "./finding-report.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -185,6 +190,42 @@ export async function createLux(
               }),
             );
           }
+        }
+        const findingMatch = path.match(
+          /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,
+        );
+        if (findingMatch) {
+          if (request.method === "PUT" && findingMatch[2] === "attachments")
+            return send(
+              response,
+              200,
+              await saveAttachments(
+                store,
+                findingMatch[1]!,
+                await body(request),
+              ),
+            );
+          if (request.method === "GET" && findingMatch[2] === "report") {
+            const report = await findingReport(store, findingMatch[1]!);
+            response.setHeader(
+              "Content-Disposition",
+              `attachment; filename="finding-${findingMatch[1]}.json"`,
+            );
+            return send(response, 200, report);
+          }
+        }
+        const screenshotMatch = path.match(
+          /^\/api\/evidence\/([a-f0-9-]+)\/screenshot$/,
+        );
+        if (screenshotMatch && request.method === "GET") {
+          const image = evidenceScreenshot(
+            await store.get("evidence", screenshotMatch[1]!),
+          );
+          response.writeHead(200, {
+            "Content-Type": "image/jpeg",
+            "Cache-Control": "no-store",
+          });
+          return response.end(image);
         }
         const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
         if (evidenceMatch && request.method === "GET")

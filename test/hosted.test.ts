@@ -580,6 +580,118 @@ test(
         evidenceIds: [observed.id],
         assertion: { field: "status", operator: "equals", value: 401 },
       })) as RecordsFinding;
+      // Synthetic JPEG marker bytes test private transport and report selection.
+      const shot = await remote.insert("evidence", {
+        runId: run.id,
+        phase: "explore",
+        kind: "browser",
+        contextId: randomUUID(),
+        action: { action: "screenshot" },
+        observation: {
+          url: target.origin + "/login",
+          screenshot: { mediaType: "image/jpeg", data: "/9j/2Q==" },
+        },
+      });
+      const { id: _shotId, createdAt: _shotCreated, ...shotInput } = shot;
+      for (let i = 1; i < 9; i++) await remote.insert("evidence", shotInput);
+      const objectCount = objects.size;
+      const finalSlots = await Promise.allSettled([
+        remote.insert("evidence", shotInput),
+        remote.insert("evidence", shotInput),
+      ]);
+      assert.equal(
+        finalSlots.filter((result) => result.status === "fulfilled").length,
+        1,
+      );
+      assert.match(
+        String(
+          finalSlots.find((result) => result.status === "rejected")?.reason,
+        ),
+        /10 screenshots/,
+      );
+      assert.equal(objects.size, objectCount + 1);
+      const shotMetadata = (await alice.forRun("evidence", run.id, false)).find(
+        (e) => e.id === shot.id,
+      )!;
+      assert.equal(shotMetadata.observation.hasScreenshot, true);
+      assert.equal(shotMetadata.observation.screenshot, undefined);
+      const selection = {
+        attachments: [
+          { evidenceId: observed.id, kind: "network" },
+          { evidenceId: shot.id, kind: "screenshot" },
+        ],
+      };
+      const attachmentRequest = (
+        method: string,
+        suffix: string,
+        body?: unknown,
+      ) =>
+        new Request(`${origin}/api/v1/findings/${finding.id}/${suffix}`, {
+          method,
+          headers: { "content-type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+      await assert.rejects(
+        hostedAPI(attachmentRequest("PUT", "attachments", selection), owner, {
+          id: "test",
+          owner,
+          scopes: ["read"],
+        }),
+        /permit/,
+      );
+      await assert.rejects(
+        hostedAPI(attachmentRequest("GET", "report"), "bob", {
+          id: "test",
+          owner: "bob",
+          scopes: ["read"],
+        }),
+        /not found/,
+      );
+      const selectedResponse = await hostedAPI(
+        attachmentRequest("PUT", "attachments", selection),
+        owner,
+        { id: "test", owner, scopes: ["write"] },
+      );
+      assert.equal(selectedResponse.status, 200);
+      const findingResponse = await hostedAPI(
+        attachmentRequest("GET", "report"),
+        owner,
+        { id: "test", owner, scopes: ["read"] },
+      );
+      const report = await findingResponse.json();
+      assert.equal(report.attachments.length, 2);
+      assert.equal(report.attachments[1].data, "/9j/2Q==");
+      const previewRequest = new Request(
+        `${origin}/api/v1/evidence/${shot.id}/screenshot`,
+      );
+      await assert.rejects(
+        hostedAPI(previewRequest, "bob", {
+          id: "test",
+          owner: "bob",
+          scopes: ["read"],
+        }),
+        /not found/,
+      );
+      const preview = await hostedAPI(previewRequest, owner, {
+        id: "test",
+        owner,
+        scopes: ["read"],
+      });
+      assert.equal(preview.headers.get("cache-control"), "no-store");
+      assert.equal(preview.headers.get("content-type"), "image/jpeg");
+      assert.deepEqual(
+        Buffer.from(await preview.arrayBuffer()),
+        Buffer.from("/9j/2Q==", "base64"),
+      );
+      assert.equal(report.attachments[0].status, 200);
+      assert.equal(report.attachments[0].body, undefined);
+      assert.equal(report.evidence, undefined);
+      assert.equal(report.run, undefined);
+      await assert.rejects(
+        async () =>
+          remote.update("finding", finding.id, { reportAttachments: [] }),
+        /immutable/,
+      );
       await remote.update("run", run.id, {
         phase: "verify",
         state: "verifying",

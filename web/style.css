@@ -711,3 +711,15 @@ footer {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.attachment-options {
+  max-height: 280px;
+  overflow: auto;
+  margin: 12px 0;
+}
+.attachment-options label {
+  overflow-wrap: anywhere;
+}
+.attachment-status {
+  margin-left: 12px;
+}

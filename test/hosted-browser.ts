@@ -271,7 +271,9 @@ try {
   await page
     .getByLabel("Scope", { exact: true })
     .fill("POST /api/login test session");
-  await page.getByLabel("Minimum interval (minutes)", { exact: true }).fill("60");
+  await page
+    .getByLabel("Minimum interval (minutes)", { exact: true })
+    .fill("60");
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30)",
     [owner],

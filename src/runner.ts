@@ -7,6 +7,7 @@ import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import { schemas, toolDefinitions } from "./tools.ts";
 import {
+  evidenceText,
   ensure,
   overlap,
   inScope,
@@ -360,9 +361,9 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         run.phase === "verify" && run.candidateId
           ? JSON.stringify({
               candidate: await this.store.get("finding", run.candidateId),
-              evidence: (await this.store.forRun("evidence", runId)).filter(
-                (e) => candidate!.evidenceIds.includes(e.id),
-              ),
+              evidence: (await this.store.forRun("evidence", runId))
+                .filter((e) => candidate!.evidenceIds.includes(e.id))
+                .map(evidenceText),
             })
           : "Begin the assigned test. Build scoped coverage, then use real product operations.";
       const attempt = randomUUID();
@@ -785,6 +786,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         coverage: await this.store.forRun("coverage", run.id),
         evidence: (await this.store.forRun("evidence", run.id))
           .slice(-60)
+          .map(evidenceText)
           .map((e) => ({
             id: e.id,
             kind: e.kind,
@@ -835,7 +837,9 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       return evidence;
     }
     if (name === "browser")
-      return this.executor.browserAction(run, schemas.browser.parse(raw));
+      return evidenceText(
+        await this.executor.browserAction(run, schemas.browser.parse(raw)),
+      );
     if (name === "mcp") {
       const args = schemas.mcp.parse(raw);
       return this.executor.mcp(run, args);

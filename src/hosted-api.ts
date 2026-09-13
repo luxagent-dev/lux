@@ -1,3 +1,8 @@
+import {
+  findingReport,
+  saveAttachments,
+  evidenceScreenshot,
+} from "./finding-report.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
@@ -256,6 +261,34 @@ export async function hostedAPI(
       });
     }
   }
+  const findingMatch = path.match(
+    /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,
+  );
+  if (findingMatch) {
+    if (method === "PUT" && findingMatch[2] === "attachments")
+      return send(
+        await saveAttachments(store, findingMatch[1]!, await jsonBody(request)),
+      );
+    if (method === "GET" && findingMatch[2] === "report")
+      return Response.json(await findingReport(store, findingMatch[1]!), {
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Disposition": `attachment; filename="finding-${findingMatch[1]}.json"`,
+        },
+      });
+  }
+  const screenshotMatch = path.match(
+    /^\/api\/evidence\/([a-f0-9-]+)\/screenshot$/,
+  );
+  if (screenshotMatch && method === "GET")
+    return new Response(
+      new Uint8Array(
+        evidenceScreenshot(await store.get("evidence", screenshotMatch[1]!)),
+      ),
+      {
+        headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
+      },
+    );
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));

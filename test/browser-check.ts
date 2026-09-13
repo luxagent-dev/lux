@@ -174,7 +174,23 @@ try {
     status: "passed",
     evidenceIds: [control.id],
   });
-  app.store.insert("finding", {
+  const screenshot = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "browser",
+    contextId: "fixture",
+    action: { action: "screenshot" },
+    observation: {
+      url: "https://example.test/login",
+      screenshot: {
+        mediaType: "image/jpeg",
+        data: (await page.screenshot({ type: "jpeg", quality: 30 })).toString(
+          "base64",
+        ),
+      },
+    },
+  });
+  const reportFinding = app.store.insert("finding", {
     runId: run.id,
     projectId: run.snapshot.project.id,
     title: "Invalid login returns success",
@@ -207,7 +223,7 @@ try {
   );
   await page
     .getByText(
-      "Confirmed findings: 1 · Pending review: 0 · Evidence records: 2",
+      "Confirmed findings: 1 · Pending review: 0 · Evidence records: 3",
       { exact: true },
     )
     .waitFor();
@@ -218,6 +234,41 @@ try {
       .innerText()
       .then((text) => text.includes("A later assignment"))),
   );
+  await page
+    .getByText("Invalid login returns success", { exact: true })
+    .click();
+  await page.getByText("Report attachments", { exact: true }).click();
+  await page
+    .locator(`input[data-attachment="network"][value="${evidence.id}"]`)
+    .check();
+  await page
+    .locator(`input[data-attachment="screenshot"][value="${screenshot.id}"]`)
+    .check();
+  await page
+    .getByRole("button", { name: "Save attachments", exact: true })
+    .click();
+  await page.getByText("Attachments saved.", { exact: true }).waitFor();
+  assert.deepEqual(
+    app.store.get("finding", reportFinding.id).reportAttachments,
+    [
+      { evidenceId: evidence.id, kind: "network" },
+      { evidenceId: screenshot.id, kind: "screenshot" },
+    ],
+  );
+  const report = await (
+    await page.request.get(
+      `${app.origin}/api/findings/${reportFinding.id}/report`,
+    )
+  ).json();
+  assert.equal(report.attachments.length, 2);
+  assert.equal(report.attachments[1].mediaType, "image/jpeg");
+  await mkdir("test-results", { recursive: true });
+  await page.locator(".report-attachments").scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "test-results/finding-attachments.png",
+    fullPage: true,
+  });
+  assert.equal(report.attachments[0].body, undefined);
   await page.getByRole("button", { name: "Traces", exact: true }).click();
   await page
     .locator("summary")
