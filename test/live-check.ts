@@ -12,7 +12,7 @@ assert.ok(process.env.OPENAI_API_KEY, "OPENAI_API_KEY is required");
 const directory = await mkdtemp(join(tmpdir(), "lux-live-"));
 const target = await createTarget(),
   store = new Store(directory),
-  api = new AgentsAPI(),
+  api = new AgentsAPI(process.env.OPENAI_API_KEY),
   runner = new Runner(store, api);
 const runs: string[] = [];
 await runner.begin();

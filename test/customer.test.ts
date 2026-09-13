@@ -17,6 +17,7 @@ import { enqueue } from "../src/hosted-runs.ts";
 import { cleanupTest, testReport } from "../src/customer-lifecycle.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import { dispatch } from "../src/dispatch.ts";
+import { seal } from "../src/secrets.ts";
 
 test("customer token validation and every published operation's permission", () => {
   for (const [method, path, scope] of customerGuide.operations)
@@ -47,6 +48,7 @@ test(
       "OPENAI_API_KEY",
       "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
       "CLERK_SECRET_KEY",
+      "CLERK_WEBHOOK_SIGNING_SECRET",
       "CRON_SECRET",
       "FLY_APP",
       "FLY_API_TOKEN",
@@ -57,7 +59,11 @@ test(
       process.env[name] = "local-test";
     process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString("base64");
     const pool = database();
-    for (const file of ["001_hosted.sql", "002_customer_access.sql"])
+    for (const file of [
+      "001_hosted.sql",
+      "002_customer_access.sql",
+      "003_openai_keys.sql",
+    ])
       await pool.query(
         await readFile(
           new URL(`../migrations/${file}`, import.meta.url),
@@ -67,6 +73,10 @@ test(
     const owner = `clerk:customer_${randomUUID()}`,
       other = `clerk:other_${randomUUID()}`;
     const store = new PostgresStore(owner);
+    await store.query(
+      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+      [owner, seal("sk-test-customer-openai", `${owner}:openai`)],
+    );
     const session = (path: string, method = "GET", body?: unknown) =>
       hostedAPI(
         new Request(`https://lux.test/api${path}`, {

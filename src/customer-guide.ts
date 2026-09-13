@@ -9,6 +9,8 @@ export const customerGuide = {
   authentication:
     "Authorization: Bearer <token>. Create and revoke tokens in the signed-in API tokens dialog. Tokens cannot create tokens or bypass account ownership.",
   scopes,
+  openaiKey:
+    "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
   scheduledAgents:
     "Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
   idempotency:
@@ -16,6 +18,19 @@ export const customerGuide = {
   operations: [
     ["GET", "/", "read", "This guide"],
     ["GET", "/account", "read", "Account identity, limits, reserved minutes"],
+    [
+      "GET",
+      "/account/openai-key",
+      "read",
+      "OpenAI key status; never the saved key",
+    ],
+    ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
+    [
+      "DELETE",
+      "/account/openai-key",
+      "credentials",
+      "Remove the saved key after run cleanup",
+    ],
     [
       "PUT",
       "/account",

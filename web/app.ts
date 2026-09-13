@@ -100,13 +100,17 @@ async function refresh(force = false) {
       $<HTMLButtonElement>(id).disabled = false;
     $("credentials").hidden = !state.hosted;
     $("api-tokens").hidden = !state.hosted;
+    $("openai-settings").hidden = !state.hosted;
+    $<HTMLButtonElement>("openai-settings").disabled = false;
     $<HTMLButtonElement>("api-tokens").disabled = false;
     $("connection").textContent =
       state.hosted && !state.ready
         ? "Service setup is incomplete"
         : state.keyPresent
           ? "API key configured"
-          : "API key missing";
+          : state.hosted
+            ? "Add your OpenAI key to start runs"
+            : "API key missing";
     const filter = $<HTMLSelectElement>("project-filter"),
       selected = filter.value;
     filter.innerHTML =
@@ -452,6 +456,59 @@ async function act(fn: () => Promise<void>) {
   }
 }
 $("new-project").addEventListener("click", () => openEditor("project"));
+async function openOpenAISettings() {
+  const status = await request<{
+    configured: boolean;
+    validated: boolean;
+    updatedAt: string | null;
+  }>("/api/account/openai-key");
+  $("openai-status").textContent =
+    status.configured && !status.validated
+      ? "OpenAI rejected the saved key or its model access. Stop runs and complete cleanup before saving a valid key."
+      : status.configured
+        ? `Key configured. Last validated: ${status.updatedAt ? date(status.updatedAt) : "Unknown"}.`
+        : "No key saved. Your own OpenAI key is required to start runs.";
+  $("openai-error").textContent = "";
+  $<HTMLInputElement>("openai-key").value = "";
+  $<HTMLButtonElement>("remove-openai").disabled = !status.configured;
+  $<HTMLDialogElement>("openai-editor").showModal();
+}
+$("openai-settings").addEventListener("click", () => act(openOpenAISettings));
+const clearOpenAIInput = () => {
+  $<HTMLInputElement>("openai-key").value = "";
+};
+$("close-openai").addEventListener("click", () => {
+  clearOpenAIInput();
+  $<HTMLDialogElement>("openai-editor").close();
+});
+$("openai-editor").addEventListener("cancel", clearOpenAIInput);
+$("openai-editor").addEventListener("close", clearOpenAIInput);
+async function changeOpenAIKey(remove: boolean) {
+  for (const id of ["save-openai", "remove-openai"])
+    $<HTMLButtonElement>(id).disabled = true;
+  $("openai-error").textContent = "";
+  try {
+    await request(
+      "/api/account/openai-key",
+      remove ? "DELETE" : "PUT",
+      remove ? undefined : { apiKey: $<HTMLInputElement>("openai-key").value },
+    );
+    $<HTMLDialogElement>("openai-editor").close();
+    await refresh();
+  } catch (error) {
+    $("openai-error").textContent =
+      error instanceof Error ? error.message : "Could not save key settings.";
+  } finally {
+    clearOpenAIInput();
+    for (const id of ["save-openai", "remove-openai"])
+      $<HTMLButtonElement>(id).disabled = false;
+  }
+}
+$("openai-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void changeOpenAIKey(false);
+});
+$("remove-openai").addEventListener("click", () => void changeOpenAIKey(true));
 async function loadTokens() {
   const tokens = await request<
     {
@@ -581,6 +638,7 @@ $("content").addEventListener("click", (event) => {
   }
   if (button.dataset.start)
     void act(async () => {
+      if (state.hosted && !state.keyPresent) return openOpenAISettings();
       button.disabled = true;
       try {
         const run = await request<Run>(

@@ -1,0 +1,170 @@
+import { APIError } from "openai";
+import { z } from "zod";
+import { PostgresStore } from "./postgres.ts";
+import { AgentsAPI } from "./provider.ts";
+import { seal, unseal } from "./secrets.ts";
+import { MODEL, UserError, ensure } from "./domain.ts";
+
+export class OpenAIKeyError extends UserError {
+  code: string;
+  constructor(code: string, message: string, status: number) {
+    super(message, status);
+    this.code = code;
+  }
+}
+export function providerError(error: unknown, modelLookup = false) {
+  if (error instanceof OpenAIKeyError) return error;
+  if (error instanceof APIError) {
+    if (error.status === 401)
+      return new OpenAIKeyError(
+        "openai_key_invalid",
+        "Your OpenAI key was rejected. Check the key in account settings.",
+        422,
+      );
+    if (
+      error.status === 403 ||
+      error.code === "model_not_found" ||
+      (modelLookup && error.status === 404)
+    )
+      return new OpenAIKeyError(
+        "openai_model_unavailable",
+        `Your OpenAI key cannot access ${MODEL}.`,
+        422,
+      );
+    if (error.code === "insufficient_quota")
+      return new OpenAIKeyError(
+        "openai_quota_reached",
+        "Your OpenAI account has no available quota. Check its billing limits.",
+        429,
+      );
+    if (error.status === 429)
+      return new OpenAIKeyError(
+        "openai_rate_limited",
+        "Your OpenAI request limit was reached. Try again later.",
+        429,
+      );
+  }
+  return new OpenAIKeyError(
+    "openai_provider_unavailable",
+    "OpenAI could not complete the request. Try again later.",
+    502,
+  );
+}
+export async function openaiKeyStatus(store: PostgresStore) {
+  const row = (
+    await store.query(
+      "SELECT value IS NOT NULL AS configured,validated,updated_at,deleted_at FROM lux_openai_keys WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows[0];
+  return {
+    configured: !!row?.configured && !row?.deleted_at,
+    validated: !!row?.validated && !row?.deleted_at,
+    updatedAt: row?.updated_at || null,
+    model: MODEL,
+  };
+}
+export async function accountProvider(store: PostgresStore, cleanup = false) {
+  const row = (
+    await store.query(
+      "SELECT value,validated,deleted_at FROM lux_openai_keys WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows[0];
+  if (!row?.value || (!cleanup && (!row.validated || row.deleted_at)))
+    throw new OpenAIKeyError(
+      "openai_key_required",
+      "Save your own OpenAI key in account settings before starting a run.",
+      409,
+    );
+  return new AgentsAPI(unseal(row.value, `${store.owner}:openai`), 10000);
+}
+async function requireIdle(store: PostgresStore) {
+  const jobs = await store.query(
+    "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked') LIMIT 1",
+    [store.owner],
+  );
+  const sessions = await store.query(
+    "SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed LIMIT 1",
+    [store.owner],
+  );
+  ensure(
+    !jobs.rowCount && !sessions.rowCount && !(await store.active()).length,
+    "Stop all runs and wait for worker cleanup before changing your OpenAI key.",
+    409,
+  );
+}
+export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
+  const { apiKey } = z
+    .object({
+      apiKey: z.string().trim().max(512),
+    })
+    .strict()
+    .parse(input);
+  if (!/^sk-(?!admin-)[A-Za-z0-9_-]{7,}$/.test(apiKey))
+    throw new OpenAIKeyError(
+      "openai_key_invalid",
+      "Use a valid OpenAI project key, not an administrator key.",
+      422,
+    );
+  return store.transaction(async () => {
+    ensure(
+      !(
+        await store.query(
+          "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
+          [store.owner],
+        )
+      ).rowCount,
+      "Account is deleted.",
+      403,
+    );
+    await requireIdle(store);
+    try {
+      await new AgentsAPI(apiKey, 10000).client.models.retrieve(MODEL);
+    } catch (error) {
+      throw providerError(error, true);
+    }
+    await store.query(
+      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true) ON CONFLICT(owner) DO UPDATE SET value=EXCLUDED.value,validated=true,updated_at=now()",
+      [store.owner, seal(apiKey, `${store.owner}:openai`)],
+    );
+    return openaiKeyStatus(store);
+  });
+}
+export async function deleteOpenAIKey(store: PostgresStore) {
+  return store.transaction(async () => {
+    await requireIdle(store);
+    await store.query(
+      "UPDATE lux_openai_keys SET value=NULL,validated=false,updated_at=now() WHERE owner=$1",
+      [store.owner],
+    );
+    return openaiKeyStatus(store);
+  });
+}
+export async function eraseDeletedAccountKey(store: PostgresStore) {
+  await store.query(
+    "UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked')) AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed)",
+    [store.owner],
+  );
+}
+export async function requestAccountDeletion(store: PostgresStore) {
+  await store.transaction(async () => {
+    await store.query(
+      "INSERT INTO lux_openai_keys(owner,deleted_at) VALUES($1,now()) ON CONFLICT(owner) DO UPDATE SET deleted_at=COALESCE(lux_openai_keys.deleted_at,now())",
+      [store.owner],
+    );
+    await store.query(
+      "UPDATE lux_records SET data=(data-'nextRunAt') || '{\"intervalMinutes\":0}'::jsonb WHERE owner=$1 AND kind='agent'",
+      [store.owner],
+    );
+    await store.query(
+      "UPDATE lux_jobs SET expires_at=now() WHERE owner=$1 AND state NOT IN ('retired','blocked')",
+      [store.owner],
+    );
+    await store.query(
+      "UPDATE lux_customer_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1",
+      [store.owner],
+    );
+    await eraseDeletedAccountKey(store);
+  });
+}
