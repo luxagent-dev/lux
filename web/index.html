@@ -172,12 +172,19 @@
           <h2 id="editor-title">Create agent</h2>
           <button type="button" id="close-editor" aria-label="Close">×</button>
         </div>
+        <p class="hint">
+          <span class="required-mark" aria-hidden="true">*</span> Required
+          fields. Other settings are optional.
+        </p>
         <div id="editor-fields"></div>
         <p id="form-error" role="alert"></p>
         <footer>
           <button type="button" id="cancel-editor">Cancel</button
           ><button class="primary" id="save-editor" type="submit">
             Create agent
+          </button>
+          <button class="primary" id="save-run-editor" type="submit" hidden>
+            Create and run now
           </button>
         </footer>
       </form>

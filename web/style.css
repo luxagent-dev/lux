@@ -902,3 +902,18 @@ footer {
 .attachment-status {
   margin-left: 12px;
 }
+
+label:has(+ :required)::after {
+  content: " *" / "";
+  color: #ef9a9a;
+}
+label:not(:has(small)):has(
+    + :is(input, textarea):not(:required, :read-only)
+  )::after {
+  content: " Optional";
+  color: var(--muted);
+  font-size: 12px;
+}
+.required-mark {
+  color: #ef9a9a;
+}

@@ -297,7 +297,7 @@ function render() {
             .map((r) => esc(`${r.methods.join(", ")} ${r.path}`))
             .join(
               "<br>",
-            )}</div></td><td>${run ? badge(run.state) : '<span class="muted">Not started</span>'}${run ? `<div class="sub">${date(run.createdAt)}</div>` : ""}</td><td><div class="actions">${active ? `<button data-view="${run.id}">Open run</button>` : `<button data-start="${agent.id}">Check and start</button>`}<button data-edit="${agent.id}" class="quiet" aria-label="Edit ${esc(agent.name)}">Edit</button></div></td></tr>`;
+            )}</div></td><td>${run ? badge(run.state) : '<span class="muted">Not started</span>'}${run ? `<div class="sub">${date(run.createdAt)}</div>` : ""}</td><td><div class="actions">${active ? `<button data-view="${run.id}">Open run</button>` : `<button data-start="${agent.id}">Run now</button>`}<button data-edit="${agent.id}" class="quiet" aria-label="Edit ${esc(agent.name)}">Edit</button></div></td></tr>`;
         })
         .join("")}</tbody></table>`
     : `<div class="empty"><h2>${state.agents.length ? "No matching agents" : "Create your first test agent"}</h2><p>Choose one screen, endpoint, or workflow. Set its scope and decide when it should stop.</p><button class="primary" data-create="${state.projects.length ? "agent" : "setup"}">${state.projects.length ? "Create agent" : "Create test"}</button></div>`;
@@ -307,7 +307,7 @@ function renderAgent(id: string) {
   if (!agent) return;
   const runs = state.runs.filter((r) => r.agentId === id);
   $("content").innerHTML =
-    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p>${agent.scheduleDisabledReason ? `<p>Schedule disabled: ${esc(agent.scheduleDisabledReason)}</p>` : ""}<div class="actions"><button data-edit="${id}">Edit assignment</button><button data-copy="${id}">Copy agent</button><button data-delete-agent="${id}" class="quiet">Delete agent</button><button class="primary" data-start="${id}">Check and start</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `At least ${agent.intervalMinutes} minutes apart · ${esc((agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", "))} · ${esc(agent.scheduleWindow?.start ?? "00:00")}–${esc(agent.scheduleWindow?.end ?? "24:00")} UTC · Maximum ${agent.scheduleWindow?.maxRunsPerMonth ?? 30} scheduled runs per month` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p>${agent.scheduleDisabledReason ? `<p>Schedule disabled: ${esc(agent.scheduleDisabledReason)}</p>` : ""}<div class="actions"><button data-edit="${id}">Edit assignment</button><button data-copy="${id}">Copy agent</button><button data-delete-agent="${id}" class="quiet">Delete agent</button><button class="primary" data-start="${id}">Run now</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `At least ${agent.intervalMinutes} minutes apart · ${esc((agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", "))} · ${esc(agent.scheduleWindow?.start ?? "00:00")}–${esc(agent.scheduleWindow?.end ?? "24:00")} UTC · Maximum ${agent.scheduleWindow?.maxRunsPerMonth ?? 30} scheduled runs per month` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
 }
 function runRow(run: RunSummary, count: number): string {
   return `<a class="run-row" href="#run/${run.id}"><div><div class="name">${esc(run.agentName)}</div><div class="sub">${date(run.createdAt)} · ${run.actions} actions · confirmed findings: ${count}</div><div class="sub">${esc(run.stopReason || "")}</div></div>${badge(run.state)}</a>`;
@@ -450,7 +450,7 @@ function scopeRows(rules?: Agent["rules"]) {
     .join("");
 }
 function scopeEditor(rules?: Agent["rules"]) {
-  return `<div id="scope-label" class="field-label">Scope</div><div role="group" aria-labelledby="scope-label"><div class="scope-head" aria-hidden="true"><span>Method</span><span>Path</span><span>Purpose</span><span>Effect</span><span></span></div><div id="scope-rules">${scopeRows(rules)}</div><button type="button" id="add-rule">Add scope rule</button></div><p class="hint">Test marks the surface under review. Support permits setup. Use session only for login or logout writes. Other writes require registered cleanup.</p>`;
+  return `<div id="scope-label" class="field-label">Scope <span class="required-mark" aria-hidden="true">*</span></div><div role="group" aria-labelledby="scope-label"><div class="scope-head" aria-hidden="true"><span>Method</span><span>Path</span><span>Purpose</span><span>Effect</span><span></span></div><div id="scope-rules">${scopeRows(rules)}</div><button type="button" id="add-rule">Add scope rule</button></div><p class="hint">Test marks the surface under review. Support permits setup. Use session only for login or logout writes. Other writes require registered cleanup.</p>`;
 }
 function readRules() {
   return [...document.querySelectorAll<HTMLElement>(".scope-row")].map(
@@ -466,7 +466,14 @@ function readRules() {
     }),
   );
 }
+function scheduleEditor(agent?: Agent, copy = false) {
+  const enabled = !copy && Boolean(agent?.intervalMinutes);
+  return `<label class="check-label"><input type="checkbox" name="scheduled" aria-label="Run on a schedule" ${enabled ? "checked" : ""}>Run on a schedule <small aria-hidden="true">Optional</small></label><p class="hint">Optional. You can run this agent now without a schedule.</p><fieldset id="schedule-fields" ${enabled ? "" : "hidden disabled"}><legend>Schedule</legend>${field("intervalMinutes", "Minimum interval (minutes)", String(agent?.intervalMinutes || 60), "number", 'min="1" max="10080" required')}<fieldset><legend>Schedule days (UTC)</legend>${weekDays.map((day, index) => `<label class="check-label"><input type="checkbox" name="scheduleDays" value="${index}" ${(agent?.scheduleWindow.days ?? [0, 1, 2, 3, 4, 5, 6]).includes(index) ? "checked" : ""}> ${day}</label>`).join("")}</fieldset><div class="field-row"><div>${field("scheduleStart", "Start time (UTC)", agent?.scheduleWindow.start ?? "00:00", "time", "required")}</div><div>${field("scheduleEnd", "End time (UTC)", agent?.scheduleWindow.end === "24:00" ? "00:00" : (agent?.scheduleWindow.end ?? "00:00"), "time", "required")}</div></div>${field("maxRunsPerMonth", "Maximum scheduled runs per month", String(agent?.scheduleWindow.maxRunsPerMonth ?? 30), "number", 'min="1" max="1000" required')}<p class="hint">An end time of 00:00 means midnight at the end of the day. Overnight windows use the selected start day. Failed and stopped runs count toward the monthly limit. Manual starts do not use this count. A scheduled run waits if this agent has unfinished work.</p></fieldset>`;
+}
 function readScheduleWindow(data: FormData) {
+  if (!data.has("scheduled"))
+    return state.agents.find((agent) => agent.id === editing?.id)
+      ?.scheduleWindow;
   return {
     days: data.getAll("scheduleDays").map(Number),
     start: String(data.get("scheduleStart")),
@@ -490,6 +497,11 @@ function openEditor(
     notice("This agent is no longer available. Reload the page.");
     return;
   }
+  $("save-run-editor").hidden = !(
+    type === "setup" ||
+    (type === "agent" && (!id || copy))
+  );
+  $("save-editor").classList.toggle("primary", $("save-run-editor").hidden);
   if (type === "credential") {
     if (!state.projects.length) {
       notice("Add a project first.");
@@ -500,7 +512,7 @@ function openEditor(
     $("save-editor").textContent = "Save credential";
     $("form-error").textContent = "";
     $("editor-fields").innerHTML =
-      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId">${state.projects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>${field("name", "Configured credential variable", "", "text", 'required placeholder="LUX_TARGET_API_TOKEN"')}${field("value", "Credential value", "", "password", 'required autocomplete="off" maxlength="12000"')}<p class="hint">Use a credential variable configured on this project or its MCP connection. Values are encrypted and are never shown after saving.</p>`;
+      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${state.projects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>${field("name", "Configured credential variable", "", "text", 'required placeholder="LUX_TARGET_API_TOKEN"')}${field("value", "Credential value", "", "password", 'required autocomplete="off" maxlength="12000"')}<p class="hint">Use a credential variable configured on this project or its MCP connection. Values are encrypted and are never shown after saving.</p>`;
     $<HTMLDialogElement>("editor").showModal();
     return;
   }
@@ -532,28 +544,33 @@ function openEditor(
             : "Create agent";
   if (type === "setup")
     $("editor-fields").innerHTML =
-      `<div class="setup-step"><span>1</span><div><h3>Target</h3><p>Define the application and the expected result.</p></div></div>${field("projectName", "Project name", "", "text", 'required maxlength="200" placeholder="Customer portal"')}${field("projectOrigin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<label for="f-projectNotes">Expected behavior</label><textarea id="f-projectNotes" name="projectNotes" rows="3" required placeholder="Invalid login credentials must return 401."></textarea>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network</label><div class="setup-step"><span>2</span><div><h3>Assignment</h3><p>Give the agent one clear job and an explicit boundary.</p></div></div>${field("agentName", "Agent name", "", "text", 'required maxlength="200" placeholder="Login validation"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test invalid login behavior and session persistence."></textarea>${field("role", "User role", "Customer", "text", "required")}${scopeEditor()}<label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage">Complete scoped coverage</option></select><details class="section-label"><summary>Limits and schedule</summary><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", "10", "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", "40", "number", 'min="5" max="1000" required')}</div></div><div class="field-row"><div>${field("maxFindings", "Maximum findings", "3", "number", 'min="1" max="50" required')}</div><div>${field("intervalMinutes", "Minimum interval (minutes)", "0", "number", 'min="0" max="10080" required')}</div></div><fieldset><legend>Schedule days (UTC)</legend>${weekDays.map((day, index) => `<label class="check-label"><input type="checkbox" name="scheduleDays" value="${index}" checked> ${day}</label>`).join("")}</fieldset><div class="field-row"><div>${field("scheduleStart", "Start time (UTC)", "00:00", "time", "required")}</div><div>${field("scheduleEnd", "End time (UTC)", "00:00", "time", "required")}</div></div>${field("maxRunsPerMonth", "Maximum scheduled runs per month", "30", "number", 'min="1" max="1000" required')}<p class="hint">Manual runs use 0. A hosted run reserves its time limit plus 10 cleanup minutes. An end time of 00:00 means midnight at the end of the day.</p></details>`;
+      `<div class="setup-step"><span>1</span><div><h3>Target</h3><p>Define the application and the expected result.</p></div></div>${field("projectName", "Project name", "", "text", 'required maxlength="200" placeholder="Customer portal"')}${field("projectOrigin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<label for="f-projectNotes">Expected behavior</label><textarea id="f-projectNotes" name="projectNotes" rows="3" required placeholder="Invalid login credentials must return 401."></textarea><div class="setup-step"><span>2</span><div><h3>Assignment</h3><p>Give the agent one clear job and an explicit boundary.</p></div></div>${field("agentName", "Agent name", "", "text", 'required maxlength="200" placeholder="Login validation"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test invalid login behavior and session persistence."></textarea>${field("role", "User role", "Customer", "text", "required")}${scopeEditor()}<label for="f-mode">Stop rule</label><select id="f-mode" name="mode" required><option value="first">First confirmed bug</option><option value="coverage">Complete scoped coverage</option></select><details class="section-label"><summary>Run limits</summary><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", "10", "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", "40", "number", 'min="5" max="1000" required')}</div></div><div class="field-row"><div>${field("maxFindings", "Maximum findings", "3", "number", 'min="1" max="50" required')}</div></div><p class="hint">A hosted run reserves its time limit plus 10 cleanup minutes.</p></details><details class="section-label" data-options><summary>Options</summary>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network <small aria-hidden="true">Optional</small></label>${scheduleEditor()}</details>`;
   else if (type === "project")
     $("editor-fields").innerHTML =
-      `${field("name", "Project name", "", "text", 'required maxlength="200"')}${field("origin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<label for="f-notes">Expected behavior</label><textarea id="f-notes" name="notes" rows="3" placeholder="Example: Invalid login credentials must return 401. A customer can only read their own records."></textarea><p class="hint">Agents use these rules to establish whether an observed result is a bug.</p>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network</label><details class="section-label"><summary>MCP connections</summary><p class="hint">JSON array. Set name, url, tools, and readOnlyTools. Only explicitly permitted read tools can run.</p><textarea name="mcps" aria-label="MCP connections" rows="4" placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"]}]'></textarea></details>`;
+      `${field("name", "Project name", "", "text", 'required maxlength="200"')}${field("origin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<details class="section-label" data-options><summary>Options</summary><label for="f-notes">Expected behavior</label><textarea id="f-notes" name="notes" rows="3" placeholder="Example: Invalid login credentials must return 401. A customer can only read their own records."></textarea><p class="hint">Agents use these rules to establish whether an observed result is a bug.</p>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network <small aria-hidden="true">Optional</small></label><details class="section-label"><summary>MCP connections <small>Optional</small></summary><p class="hint">JSON array. Set name, url, tools, and readOnlyTools. Only explicitly permitted read tools can run.</p><textarea name="mcps" aria-label="MCP connections" rows="4" placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"]}]'></textarea></details></details>`;
   else {
     const a = state.agents.find((a) => a.id === id);
     $("editor-fields").innerHTML =
-      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}${scopeEditor(a?.rules)}<div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div>${field("intervalMinutes", "Minimum interval (minutes)", String(copy ? 0 : a?.intervalMinutes || 0), "number", 'min="0" max="10080" required')}<p class="hint">Use 0 for manual runs. Scheduled runs wait until the interval has passed since the last run.</p><fieldset><legend>Schedule days (UTC)</legend>${weekDays.map((day, index) => `<label class="check-label"><input type="checkbox" name="scheduleDays" value="${index}" ${(a?.scheduleWindow.days ?? [0, 1, 2, 3, 4, 5, 6]).includes(index) ? "checked" : ""}> ${day}</label>`).join("")}</fieldset><div class="field-row"><div>${field("scheduleStart", "Start time (UTC)", a?.scheduleWindow.start ?? "00:00", "time", "required")}</div><div>${field("scheduleEnd", "End time (UTC)", a?.scheduleWindow.end === "24:00" ? "00:00" : (a?.scheduleWindow.end ?? "00:00"), "time", "required")}</div></div>${field("maxRunsPerMonth", "Maximum scheduled runs per month", String(a?.scheduleWindow.maxRunsPerMonth ?? 30), "number", 'min="1" max="1000" required')}<p class="hint">An end time of 00:00 means midnight at the end of the day. Overnight windows use the selected start day. Failed and stopped runs count toward the monthly limit. Manual starts do not use this count. A scheduled run waits if this agent has unfinished work.</p>`;
+      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}${scopeEditor(a?.rules)}<div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode" required><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div><details class="section-label" data-options ${!copy && a?.intervalMinutes ? "open" : ""}><summary>Options</summary>${scheduleEditor(a, copy)}</details>`;
   }
   if (type === "agent") {
     const agent = state.agents.find((a) => a.id === id);
-    $("editor-fields").insertAdjacentHTML(
-      "beforeend",
-      `<label for="f-mcpTools">MCP tool scope <small>Optional</small></label><textarea id="f-mcpTools" name="mcpTools" rows="2" placeholder="logs/search">${esc(agent?.mcpTools.join("\n") || "")}</textarea><p class="hint">One connection/tool per line. Select only tools configured for the project. An agent can use MCP tools without HTTP test paths.</p>`,
-    );
+    document
+      .querySelector("#editor-fields [data-options]")!
+      .insertAdjacentHTML(
+        "beforeend",
+        `<label for="f-mcpTools">MCP tool scope <small>Optional</small></label><textarea id="f-mcpTools" name="mcpTools" rows="2" placeholder="logs/search">${esc(agent?.mcpTools.join("\n") || "")}</textarea><p class="hint">One connection/tool per line. Select only tools configured for the project. An agent can use MCP tools without HTTP test paths.</p>`,
+      );
     if (copy)
       $("editor-fields").insertAdjacentHTML(
         "afterbegin",
-        '<p class="hint">Select the project for the target environment. To add an environment, cancel and add a project with its URL first. Review the assignment and scope for that target. The copy uses its project credentials and MCP connections. Runs and history are not copied. Repeat is set to 0 to prevent automatic runs.</p>',
+        '<p class="hint">Select the project for the target environment. To add an environment, cancel and add a project with its URL first. Review the assignment and scope for that target. The copy uses its project credentials and MCP connections. Runs and history are not copied. The schedule is off to prevent automatic runs.</p>',
       );
   } else if (type === "project") {
-    const hint = document.querySelector("#editor-fields details .hint");
+    const hint = document
+      .querySelector('#editor-fields textarea[name="mcps"]')
+      ?.closest("details")
+      ?.querySelector(".hint");
     if (hint)
       hint.textContent =
         "JSON array. Set name, url, tools, and readOnlyTools. Each agent selects its own tool scope. Writes require a registered HTTP cleanup operation.";
@@ -579,6 +596,7 @@ async function act(fn: () => Promise<void>) {
   }
 }
 async function showPreflight(agentId: string) {
+  if (state.hosted && !state.keyPresent) return act(openOpenAISettings);
   pendingAgentId = agentId;
   const dialog = $<HTMLDialogElement>("preflight-dialog");
   $("preflight-results").innerHTML = "<p>Checking the run boundary…</p>";
@@ -976,8 +994,7 @@ $("content").addEventListener("click", (event) => {
     return;
   }
   if (button.dataset.start) {
-    if (state.hosted && !state.keyPresent) void act(openOpenAISettings);
-    else void showPreflight(button.dataset.start);
+    void showPreflight(button.dataset.start);
     return;
   }
   if (button.dataset.deleteAgent) {
@@ -1054,12 +1071,33 @@ $("content").addEventListener(
   },
   true,
 );
+$("editor-fields").addEventListener("change", (event) => {
+  const input = event.target as HTMLInputElement;
+  if (input.name !== "scheduled") return;
+  const fields = $<HTMLFieldSetElement>("schedule-fields");
+  fields.hidden = fields.disabled = !input.checked;
+});
+$("editor-form").addEventListener(
+  "invalid",
+  (event) => {
+    let section = (event.target as HTMLElement).closest("details");
+    while (section) {
+      section.open = true;
+      section = section.parentElement?.closest("details") ?? null;
+    }
+  },
+  true,
+);
 $("editor-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!editing) return;
+  if ($<HTMLButtonElement>("save-editor").disabled) return;
+  const runNow = (event as SubmitEvent).submitter?.id === "save-run-editor";
+  let savedAgentId = "";
   const data = new FormData($<HTMLFormElement>("editor-form"));
   const get = (key: string) => String(data.get(key) || "");
   $<HTMLButtonElement>("save-editor").disabled = true;
+  $<HTMLButtonElement>("save-run-editor").disabled = true;
   try {
     if (editing.type === "credential") {
       await request(`/api/projects/${get("projectId")}/credentials`, "PUT", {
@@ -1086,7 +1124,7 @@ $("editor-form").addEventListener("submit", async (event) => {
         )
       )
         return;
-      await request("/api/setup", "POST", {
+      const saved = await request<{ agent: Agent }>("/api/setup", "POST", {
         project: {
           name: get("projectName"),
           origin: get("projectOrigin"),
@@ -1109,6 +1147,7 @@ $("editor-form").addEventListener("submit", async (event) => {
           scheduleWindow: readScheduleWindow(data),
         },
       });
+      savedAgentId = saved.agent.id;
     } else {
       const intervalMinutes = Number(get("intervalMinutes"));
       if (
@@ -1140,15 +1179,21 @@ $("editor-form").addEventListener("submit", async (event) => {
         editing.id ? "PUT" : "POST",
         agent,
       );
+      savedAgentId = saved.id;
       if (editing.copy) location.hash = `agent/${saved.id}`;
     }
     $<HTMLDialogElement>("editor").close();
+    if (runNow && savedAgentId) {
+      location.hash = `agent/${savedAgentId}`;
+      await showPreflight(savedAgentId);
+    }
     await refresh();
   } catch (error) {
     $("form-error").textContent =
       error instanceof Error ? error.message : "Could not save.";
   } finally {
     $<HTMLButtonElement>("save-editor").disabled = false;
+    $<HTMLButtonElement>("save-run-editor").disabled = false;
   }
 });
 await refresh();

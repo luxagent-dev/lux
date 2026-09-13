@@ -21,6 +21,39 @@ try {
     .getByRole("heading", { name: "Create your first test agent" })
     .waitFor();
   await page.getByRole("button", { name: "Create test", exact: true }).click();
+  assert.equal(
+    await page
+      .locator("#editor-fields [data-options]")
+      .evaluate((element) => (element as HTMLDetailsElement).open),
+    false,
+  );
+  assert(
+    await page
+      .locator('label[for="f-projectName"]')
+      .evaluate((element) =>
+        getComputedStyle(element, "::after").content.includes("*"),
+      ),
+  );
+  assert.equal(
+    await page
+      .locator('label[for="f-projectName"]')
+      .evaluate((element) => getComputedStyle(element, "::after").color),
+    "rgb(239, 154, 154)",
+  );
+  await page.getByText("Options", { exact: true }).click();
+  assert(
+    await page
+      .locator('label[for="f-credentialEnv"]')
+      .innerText()
+      .then((text) => text.includes("Optional")),
+  );
+  assert.equal(
+    await page
+      .locator('label[for="f-credentialEnv"]')
+      .evaluate((element) => getComputedStyle(element, "::after").content),
+    "none",
+  );
+  await page.getByText("Options", { exact: true }).click();
   await page.getByLabel("Project name").fill("Example application");
   await page.getByLabel("Application URL").fill("https://example.test");
   await page
@@ -40,7 +73,55 @@ try {
     await rule.getByLabel("Request path").fill(path);
     await rule.getByLabel("Write effect").selectOption("session");
   }
-  await page.getByText("Limits and schedule", { exact: true }).click();
+  assert.equal(
+    await page.getByLabel("Run on a schedule", { exact: true }).isChecked(),
+    false,
+  );
+  assert.equal(await page.getByLabel("Start time (UTC)").isVisible(), false);
+  await page.getByText("Run limits", { exact: true }).click();
+  await page.getByLabel("Time limit (minutes)").fill("");
+  await page.getByText("Run limits", { exact: true }).click();
+  await page.locator("#save-run-editor").click();
+  assert.equal(await page.getByLabel("Time limit (minutes)").isVisible(), true);
+  assert.equal(app.store.list("agent").length, 0);
+  await page.getByLabel("Time limit (minutes)").fill("10");
+  await page.getByText("Run limits", { exact: true }).click();
+  await mkdir("test-results", { recursive: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#save-run-editor").scrollIntoViewIfNeeded();
+  assert(
+    await page
+      .locator("#editor")
+      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+  );
+  await page.screenshot({
+    path: "test-results/run-now-mobile.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page
+    .getByRole("button", { name: "Create and run now", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Start agent", exact: true })
+    .waitFor();
+  assert.equal(app.store.list("agent")[0]!.intervalMinutes, 0);
+  assert.equal(app.store.list("run").length, 0);
+  await page
+    .locator("#preflight-dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await page.goto(app.origin + "/#agents");
+  await page
+    .getByRole("button", {
+      name: "Edit Login and session behavior",
+      exact: true,
+    })
+    .click();
+  await page.locator("#editor-fields [data-options]").evaluate((element) => {
+    (element as HTMLDetailsElement).open = true;
+  });
+  await page.getByLabel("Run on a schedule", { exact: true }).check();
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page.getByLabel("Sunday", { exact: true }).uncheck();
   await page.getByLabel("Start time (UTC)").fill("09:00");
@@ -85,8 +166,20 @@ try {
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
-    .getByRole("button", { name: "Check and start", exact: true })
+    .getByRole("button", {
+      name: "Edit Login and session behavior",
+      exact: true,
+    })
     .click();
+  await page.getByLabel("Run on a schedule", { exact: true }).uncheck();
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", savedAgent.id).intervalMinutes, 0);
+  assert.deepEqual(
+    app.store.get("agent", savedAgent.id).scheduleWindow,
+    savedAgent.scheduleWindow,
+  );
+  await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
     .getByRole("heading", { name: "Login and session behavior" })
@@ -387,10 +480,14 @@ try {
   await page.goto(`${app.origin}/#agent/${source.id}`);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
   assert.equal(
+    await page.getByLabel("Run on a schedule", { exact: true }).isChecked(),
+    false,
+  );
+  assert.equal(
     await page
       .getByLabel("Minimum interval (minutes)", { exact: true })
-      .inputValue(),
-    "0",
+      .isVisible(),
+    false,
   );
   assert.equal(
     await page.getByLabel("Project", { exact: true }).inputValue(),
@@ -419,8 +516,14 @@ try {
   await page
     .getByLabel("Project", { exact: true })
     .selectOption(destination.id);
-  await page.getByRole("button", { name: "Create copy", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Create and run now", exact: true })
+    .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
+  await page
+    .locator("#preflight-dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
   const copied = app.store.list("agent").find((a) => a.id !== source.id)!;
   assert(copied);
   assert.equal(copied.projectId, destination.id);

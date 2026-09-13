@@ -264,6 +264,7 @@ try {
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   await page.getByLabel("Project name").fill("Hosted project");
   await page.getByLabel("Application URL").fill("https://example.test");
+  await page.getByText("Options", { exact: true }).click();
   await page.getByLabel("API credential variable").fill("LUX_TARGET_API_TOKEN");
   assert.equal(
     await page.locator('input[name="allowLocal"]').isVisible(),
@@ -290,6 +291,8 @@ try {
   await rule.getByLabel("Request method").selectOption("POST");
   await rule.getByLabel("Request path").fill("/api/login");
   await rule.getByLabel("Write effect").selectOption("session");
+  await page.getByText("Options", { exact: true }).click();
+  await page.getByLabel("Run on a schedule", { exact: true }).check();
   await page
     .getByLabel("Minimum interval (minutes)", { exact: true })
     .fill("60");
@@ -300,9 +303,7 @@ try {
   page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  await page
-    .getByRole("button", { name: "Check and start", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page
     .getByRole("heading", { name: "Your OpenAI key", exact: true })
     .waitFor();
@@ -333,9 +334,7 @@ try {
       "sk-test-browser-openai",
     ),
   );
-  await page
-    .getByRole("button", { name: "Check and start", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByText("OpenAI access", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
