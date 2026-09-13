@@ -176,6 +176,13 @@ test(
         }),
       );
       await store.update("agent", agent.id, { maxActions: 41 });
+      await assert.rejects(
+        api("/agents", "POST", {
+          ...agentSchema.parse(agent),
+          intervalMinutes: 1,
+        }),
+        /40 actions/,
+      );
       await assert.rejects(enqueue(store, agent.id), /40 actions/);
       await store.update("agent", agent.id, { maxActions: 40 });
       const runKey = randomUUID();

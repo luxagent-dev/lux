@@ -3,6 +3,34 @@ import { PostgresStore } from "./postgres.ts";
 import { Runner } from "./runner.ts";
 import { seal, digest } from "./secrets.ts";
 import { ensure, redact } from "./domain.ts";
+import type { AgentInput } from "./domain.ts";
+
+export async function validateTestAgent(
+  store: PostgresStore,
+  agent: AgentInput,
+) {
+  const test = (
+    await store.query(
+      "SELECT * FROM lux_tests WHERE owner=$1 AND project_id=$2",
+      [store.owner, agent.projectId],
+    )
+  ).rows[0];
+  if (test) {
+    ensure(
+      !test.cleanup_requested_at &&
+        new Date(test.expires_at).getTime() > Date.now(),
+      "This test is closed or expired.",
+      409,
+    );
+    ensure(
+      agent.maxActions <= 40 &&
+        agent.maxMinutes <= 10 &&
+        agent.intervalMinutes === 0,
+      "Tests allow at most 40 actions, 10 minutes, and no repeat schedule.",
+    );
+  }
+  return test;
+}
 
 export function missingServices() {
   return [
@@ -50,25 +78,8 @@ export async function enqueue(store: PostgresStore, agentId: string) {
       429,
     );
     const agent = await store.get("agent", agentId);
-    const test = (
-      await store.query(
-        "SELECT * FROM lux_tests WHERE owner=$1 AND project_id=$2",
-        [store.owner, agent.projectId],
-      )
-    ).rows[0];
+    const test = await validateTestAgent(store, agent);
     if (test) {
-      ensure(
-        !test.cleanup_requested_at &&
-          new Date(test.expires_at).getTime() > Date.now(),
-        "This test is closed or expired.",
-        409,
-      );
-      ensure(
-        agent.maxActions <= 40 &&
-          agent.maxMinutes <= 10 &&
-          agent.intervalMinutes === 0,
-        "Tests allow at most 40 actions, 10 minutes, and no repeat schedule.",
-      );
       ensure(
         !(await store.list("run")).some(
           (r) => r.snapshot.project.id === agent.projectId,

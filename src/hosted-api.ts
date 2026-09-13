@@ -1,15 +1,14 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
-import {
-  ensure,
-  UserError,
-  MODEL,
-  agentSchema,
-  redact,
-} from "./domain.ts";
+import { ensure, UserError, MODEL, agentSchema, redact } from "./domain.ts";
 import { seal } from "./secrets.ts";
-import { enqueue, command, missingServices } from "./hosted-runs.ts";
+import {
+  enqueue,
+  command,
+  missingServices,
+  validateTestAgent,
+} from "./hosted-runs.ts";
 import { createToken, requiredScope } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
@@ -197,6 +196,7 @@ export async function hostedAPI(
       const input = agentSchema.parse(await jsonBody(request));
       return store.transaction(async () => {
         const project = await store.get("project", input.projectId);
+        await validateTestAgent(store, input);
         ensure(
           input.mcpTools.every((t) =>
             project.mcps.some((c) =>
