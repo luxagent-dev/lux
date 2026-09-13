@@ -50,6 +50,33 @@ export async function enqueue(store: PostgresStore, agentId: string) {
       429,
     );
     const agent = await store.get("agent", agentId);
+    const test = (
+      await store.query(
+        "SELECT * FROM lux_tests WHERE owner=$1 AND project_id=$2",
+        [store.owner, agent.projectId],
+      )
+    ).rows[0];
+    if (test) {
+      ensure(
+        !test.cleanup_requested_at &&
+          new Date(test.expires_at).getTime() > Date.now(),
+        "This test is closed or expired.",
+        409,
+      );
+      ensure(
+        agent.maxActions <= 40 &&
+          agent.maxMinutes <= 10 &&
+          agent.intervalMinutes === 0,
+        "Tests allow at most 40 actions, 10 minutes, and no repeat schedule.",
+      );
+      ensure(
+        !(await store.list("run")).some(
+          (r) => r.snapshot.project.id === agent.projectId,
+        ),
+        "Each test permits one run. Create a new test for another run.",
+        409,
+      );
+    }
     const reservedMinutes = agent.maxMinutes + 10;
     const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
     ensure(

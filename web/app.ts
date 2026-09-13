@@ -95,6 +95,8 @@ async function refresh() {
     for (const id of ["new-project", "new-agent", "credentials"])
       $<HTMLButtonElement>(id).disabled = false;
     $("credentials").hidden = !state.hosted;
+    $("api-tokens").hidden = !state.hosted;
+    $<HTMLButtonElement>("api-tokens").disabled = false;
     $("connection").textContent =
       state.hosted && !state.ready
         ? "Service setup is incomplete"
@@ -377,6 +379,74 @@ async function act(fn: () => Promise<void>) {
   }
 }
 $("new-project").addEventListener("click", () => openEditor("project"));
+async function loadTokens() {
+  const tokens =
+    await request<
+      {
+        id: string;
+        name: string;
+        scopes: string[];
+        expires_at: string;
+        revoked_at: string | null;
+      }[]
+    >("/api/tokens");
+  $("token-list").innerHTML =
+    tokens
+      .map(
+        (t) =>
+          `<p>${esc(t.name)} · ${esc(t.scopes.join(", "))} · ${t.revoked_at ? "Revoked" : `Expires ${esc(date(t.expires_at))}`} ${!t.revoked_at ? `<button type="button" data-revoke-token="${esc(t.id)}">Revoke</button>` : ""}</p>`,
+      )
+      .join("") || "<p>No tokens.</p>";
+}
+$("api-tokens").addEventListener("click", () =>
+  act(async () => {
+    await loadTokens();
+    $("token-error").textContent = "";
+    $<HTMLDialogElement>("token-editor").showModal();
+  }),
+);
+$("close-tokens").addEventListener("click", () =>
+  $<HTMLDialogElement>("token-editor").close(),
+);
+$("token-editor").addEventListener("close", () => {
+  $<HTMLInputElement>("new-token").value = "";
+});
+$("token-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $<HTMLButtonElement>("create-token");
+  button.disabled = true;
+  $("token-error").textContent = "";
+  try {
+    const data = new FormData($<HTMLFormElement>("token-form"));
+    const result = await request<{ token: string }>("/api/tokens", "POST", {
+      name: data.get("name"),
+      expiresInDays: Number(data.get("days")),
+      scopes: data.getAll("scope"),
+    });
+    $<HTMLInputElement>("new-token").value = result.token;
+    await loadTokens();
+  } catch (error) {
+    $("token-error").textContent =
+      error instanceof Error ? error.message : "Token creation failed.";
+  } finally {
+    button.disabled = false;
+  }
+});
+$("token-list").addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+    "[data-revoke-token]",
+  );
+  if (!button) return;
+  button.disabled = true;
+  void act(async () => {
+    try {
+      await request(`/api/tokens/${button.dataset.revokeToken}`, "DELETE");
+      await loadTokens();
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
 $("credentials").addEventListener("click", () => openEditor("credential"));
 $("new-agent").addEventListener("click", () => openEditor("agent"));
 for (const id of ["close-editor", "cancel-editor"])

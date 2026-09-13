@@ -14,6 +14,6 @@ export const config = {
     "/sign-in(.*)",
     "/sign-up(.*)",
     "/__clerk(.*)",
-    "/api/((?!worker(?:/|$)|cron(?:/|$)).*)",
+    "/api/((?!worker(?:/|$)|cron(?:/|$)|v1(?:/|$)).*)",
   ],
 };

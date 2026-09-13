@@ -22,6 +22,9 @@
     <main>
       <header>
         <div>
+          <button id="api-tokens" class="quiet" hidden disabled>
+            API tokens
+          </button>
           <span id="workspace">Workspace</span><span class="separator">/</span
           ><span id="breadcrumb">Agents</span>
         </div>
@@ -51,6 +54,66 @@
       </div>
       <div id="content"></div>
     </main>
+    <dialog id="token-editor">
+      <form id="token-form">
+        <div class="dialog-heading">
+          <h2>API tokens</h2>
+          <button type="button" id="close-tokens" aria-label="Close API tokens">
+            ×
+          </button>
+        </div>
+        <p>
+          Tokens act only within your account. Save a new token before closing
+          this window.
+        </p>
+        <label for="token-name">Token name</label
+        ><input
+          id="token-name"
+          name="name"
+          required
+          maxlength="100"
+          autocomplete="off"
+        />
+        <label for="token-days">Expires in days</label
+        ><input
+          id="token-days"
+          name="days"
+          type="number"
+          min="1"
+          max="90"
+          value="7"
+          required
+        />
+        <fieldset>
+          <legend>Permissions</legend>
+          <label
+            ><input type="checkbox" name="scope" value="read" checked /> Read
+            records and evidence</label
+          >
+          <label
+            ><input type="checkbox" name="scope" value="write" /> Create and
+            edit projects and agents</label
+          >
+          <label
+            ><input type="checkbox" name="scope" value="run" /> Start and
+            control runs</label
+          >
+          <label
+            ><input type="checkbox" name="scope" value="credentials" /> Manage
+            target credentials</label
+          >
+          <label
+            ><input type="checkbox" name="scope" value="cleanup" /> Clean up
+            tests and delete projects and agents</label
+          >
+        </fieldset>
+        <button id="create-token" type="submit">Create token</button>
+        <p id="token-error" role="alert"></p>
+        <label for="new-token">New token (shown once)</label
+        ><input id="new-token" readonly autocomplete="off" spellcheck="false" />
+        <div id="token-list"></div>
+      </form>
+    </dialog>
     <dialog id="editor">
       <form id="editor-form">
         <div class="dialog-heading">

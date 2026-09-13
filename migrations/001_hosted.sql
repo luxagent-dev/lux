@@ -1,4 +1,5 @@
 BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('lux-schema-migration',0));
 CREATE TABLE IF NOT EXISTS lux_migrations (version integer PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS lux_records (
   owner text NOT NULL,

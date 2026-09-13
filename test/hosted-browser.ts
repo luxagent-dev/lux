@@ -22,6 +22,12 @@ await pool.query(
     "utf8",
   ),
 );
+await pool.query(
+  await readFile(
+    new URL("../migrations/002_customer_access.sql", import.meta.url),
+    "utf8",
+  ),
+);
 const secret = randomBytes(32).toString("hex"),
   origin = "http://localhost:3197",
   userId = `user_${randomUUID()}`,
@@ -197,6 +203,39 @@ try {
   await page
     .getByRole("button", { name: "Add project", exact: true })
     .waitFor();
+  await page.getByRole("button", { name: "API tokens", exact: true }).click();
+  await page
+    .getByLabel("Token name", { exact: true })
+    .fill("Browser access test");
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await page.waitForFunction(() =>
+    (
+      document.getElementById("new-token") as HTMLInputElement
+    )?.value.startsWith("lux_"),
+  );
+  const customerToken = await page
+    .getByLabel("New token (shown once)")
+    .inputValue();
+  assert.match(customerToken, /^lux_[A-Za-z0-9_-]{43}$/);
+  const tokenList = await context.request.get(`${origin}/api/tokens`);
+  assert(!(await tokenList.text()).includes(customerToken));
+  await page.getByRole("button", { name: "Revoke", exact: true }).click();
+  await page.getByText(/Browser access test.*Revoked/).waitFor();
+  assert.equal(
+    (
+      await fetch(`${origin}/api/v1/account`, {
+        headers: { authorization: `Bearer ${customerToken}` },
+      })
+    ).status,
+    401,
+  );
+  await page
+    .getByRole("button", { name: "Close API tokens", exact: true })
+    .click();
+  assert.equal(
+    await page.getByLabel("New token (shown once)").inputValue(),
+    "",
+  );
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   await page.getByLabel("Project name").fill("Hosted project");
   await page.getByLabel("Application URL").fill("https://example.test");

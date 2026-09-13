@@ -5,6 +5,7 @@ import { AgentsAPI } from "./provider.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { ensure } from "./domain.ts";
 import { APIError } from "openai";
+import { cleanupTest } from "./customer-lifecycle.ts";
 
 export async function dispatch(
   fly = new Fly(),
@@ -224,6 +225,26 @@ export async function dispatch(
       await store.query(
         "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1",
         [run.id],
+      );
+    }
+  }
+  // Reconcile workers first. Rotate failed test cleanups so one unresolved
+  // target cannot prevent other tests from being cleaned up.
+  const expiredTests = await pool.query(
+    "SELECT owner,id FROM lux_tests WHERE cleanup_completed_at IS NULL AND (expires_at<=now() OR cleanup_requested_at IS NOT NULL) ORDER BY cleanup_attempted_at NULLS FIRST,expires_at LIMIT 1",
+  );
+  for (const row of expiredTests.rows) {
+    await pool.query(
+      "UPDATE lux_tests SET cleanup_attempted_at=now() WHERE owner=$1 AND id=$2",
+      [row.owner, row.id],
+    );
+    try {
+      await cleanupTest(new PostgresStore(row.owner), row.id);
+    } catch (error) {
+      console.error(
+        "Test cleanup needs another attempt",
+        row.id,
+        error instanceof Error ? error.name : "Error",
       );
     }
   }

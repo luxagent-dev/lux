@@ -65,6 +65,12 @@ test(
       ),
     );
     const objects = new Map<string, Buffer>();
+    await pool.query(
+      await readFile(
+        new URL("../migrations/002_customer_access.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const s3 = createServer(async (req, res) => {
       assert.match(req.headers.authorization || "", /^AWS4-HMAC-SHA256 /);
       const key = req.url!.split("?")[0]!;

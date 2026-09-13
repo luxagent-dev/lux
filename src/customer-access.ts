@@ -1,0 +1,80 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { database, PostgresStore } from "./postgres.ts";
+import { digest } from "./secrets.ts";
+import { ensure } from "./domain.ts";
+
+export const scopes = [
+  "read",
+  "write",
+  "run",
+  "credentials",
+  "cleanup",
+] as const;
+export type CustomerAccess = { id: string; owner: string; scopes: string[] };
+export const tokenSchema = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+    scopes: z.array(z.enum(scopes)).min(1).max(scopes.length),
+    expiresInDays: z.number().int().min(1).max(90),
+  })
+  .strict();
+
+export async function authenticateCustomer(
+  request: Request,
+): Promise<CustomerAccess> {
+  const header = request.headers.get("authorization") || "";
+  ensure(
+    /^Bearer lux_[A-Za-z0-9_-]{43}$/.test(header),
+    "A customer API token is required.",
+    401,
+  );
+  const result = await database().query(
+    `UPDATE lux_customer_tokens SET last_used_at=now()
+     WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()
+     RETURNING id,owner,scopes`,
+    [digest(header.slice(7))],
+  );
+  ensure(result.rows[0], "API token is invalid, expired, or revoked.", 401);
+  return result.rows[0];
+}
+
+export function requiredScope(
+  method: string,
+  path: string,
+): (typeof scopes)[number] {
+  if (method === "GET") return "read";
+  if (/\/credentials$/.test(path)) return "credentials";
+  if (method === "DELETE" || /\/cleanup$/.test(path)) return "cleanup";
+  if (/\/runs$|\/control$/.test(path)) return "run";
+  return "write";
+}
+
+export async function createToken(store: PostgresStore, input: unknown) {
+  const data = tokenSchema.parse(input);
+  return store.transaction(async () => {
+    const count = await store.query(
+      "SELECT count(*)::int AS n FROM lux_customer_tokens WHERE owner=$1 AND revoked_at IS NULL AND expires_at>now()",
+      [store.owner],
+    );
+    ensure(
+      count.rows[0].n < 20,
+      "Revoke an API token before creating another.",
+      409,
+    );
+    const token = `lux_${randomBytes(32).toString("base64url")}`;
+    const result = await store.query(
+      `INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at)
+       VALUES($1,$2,$3,$4,$5,$6) RETURNING id,name,scopes,created_at,expires_at`,
+      [
+        randomUUID(),
+        store.owner,
+        data.name,
+        digest(token),
+        [...new Set(data.scopes)],
+        new Date(Date.now() + data.expiresInDays * 86400000),
+      ],
+    );
+    return { ...result.rows[0], token };
+  });
+}

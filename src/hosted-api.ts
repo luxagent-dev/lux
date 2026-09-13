@@ -5,12 +5,15 @@ import {
   ensure,
   UserError,
   MODEL,
-  projectSchema,
   agentSchema,
   redact,
 } from "./domain.ts";
 import { seal } from "./secrets.ts";
 import { enqueue, command, missingServices } from "./hosted-runs.ts";
+import { createToken, requiredScope } from "./customer-access.ts";
+import type { CustomerAccess } from "./customer-access.ts";
+import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
+import { customerGuide } from "./customer-guide.ts";
 
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
@@ -64,13 +67,31 @@ export function failure(error: unknown) {
     { status, headers: { "Cache-Control": "no-store" } },
   );
 }
-export async function hostedAPI(request: Request, owner: string) {
-  const store = new PostgresStore(owner),
-    path = new URL(request.url).pathname,
+export async function hostedAPI(
+  request: Request,
+  owner: string,
+  access?: CustomerAccess,
+  sharedStore?: PostgresStore,
+) {
+  const store = sharedStore || new PostgresStore(owner),
+    path = new URL(request.url).pathname.replace(/^\/api\/v1(?=\/|$)/, "/api"),
     method = request.method;
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-  if (method !== "GET") {
+  if (access) {
+    ensure(
+      access.owner === owner &&
+        access.scopes.includes(requiredScope(method, path)),
+      "API token does not permit this operation.",
+      403,
+    );
+    ensure(
+      !path.startsWith("/api/tokens"),
+      "Manage API tokens through a signed-in browser session.",
+      403,
+    );
+  }
+  if (!access && method !== "GET") {
     ensure(
       process.env.APP_ORIGIN &&
         request.headers.get("origin") === process.env.APP_ORIGIN,
@@ -85,6 +106,31 @@ export async function hostedAPI(request: Request, owner: string) {
       403,
     );
   }
+  if (path === "/api/tokens") {
+    if (method === "POST")
+      return send(await createToken(store, await jsonBody(request)), 201);
+    if (method === "GET")
+      return send(
+        (
+          await store.query(
+            "SELECT id,name,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_customer_tokens WHERE owner=$1 ORDER BY created_at DESC",
+            [owner],
+          )
+        ).rows,
+      );
+  }
+  const tokenId = path.match(/^\/api\/tokens\/([a-f0-9-]{36})$/)?.[1];
+  if (tokenId && method === "DELETE") {
+    const result = await store.query(
+      "UPDATE lux_customer_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1 AND id=$2 RETURNING id",
+      [owner, z.string().uuid().parse(tokenId)],
+    );
+    ensure(result.rowCount, "API token not found.", 404);
+    return send({ revoked: true });
+  }
+  const lifecycle = await customerLifecycle(request, store, path);
+  if (lifecycle) return lifecycle;
+  if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
     const [projects, agents, runs, findings] = await Promise.all([
       store.list("project"),
@@ -93,7 +139,7 @@ export async function hostedAPI(request: Request, owner: string) {
       store.list("finding"),
     ]);
     return send({
-      csrf: csrf(owner),
+      ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
       keyPresent: !!process.env.OPENAI_API_KEY,
       hosted: true,
@@ -109,18 +155,7 @@ export async function hostedAPI(request: Request, owner: string) {
     });
   }
   if (path === "/api/projects" && method === "POST") {
-    const input = projectSchema.parse(await jsonBody(request));
-    ensure(
-      !input.allowLocal,
-      "Hosted projects cannot access private networks.",
-    );
-    ensure(
-      input.origin !== process.env.APP_ORIGIN &&
-        input.mcps.every(
-          (c) => new URL(c.url).origin !== process.env.APP_ORIGIN,
-        ),
-      "Lux cannot be a test target.",
-    );
+    const input = hostedProject(await jsonBody(request));
     return send(await store.insert("project", input), 201);
   }
   const secretMatch = path.match(

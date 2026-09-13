@@ -13,4 +13,4 @@ async function handle(request: Request) {
     return failure(error);
   }
 }
-export { handle as GET, handle as POST, handle as PUT };
+export { handle as GET, handle as POST, handle as PUT, handle as DELETE };

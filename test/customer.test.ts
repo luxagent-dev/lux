@@ -1,0 +1,277 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { Pool } from "pg";
+import {
+  authenticateCustomer,
+  createToken,
+  requiredScope,
+  tokenSchema,
+} from "../src/customer-access.ts";
+import { customerRequest } from "../src/customer-requests.ts";
+import { hostedAPI, csrf } from "../src/hosted-api.ts";
+import { database, PostgresStore } from "../src/postgres.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { enqueue } from "../src/hosted-runs.ts";
+import { cleanupTest, testReport } from "../src/customer-lifecycle.ts";
+import { customerGuide } from "../src/customer-guide.ts";
+
+test("customer token validation and every published operation's permission", () => {
+  for (const [method, path, scope] of customerGuide.operations)
+    assert.equal(requiredScope(method!, path!), scope);
+  for (const input of [
+    { name: "a", scopes: ["admin"], expiresInDays: 1 },
+    { name: "a", scopes: [], expiresInDays: 1 },
+    { name: "a", scopes: ["read"], expiresInDays: 91 },
+  ])
+    assert(!tokenSchema.safeParse(input).success);
+});
+
+test(
+  "customer access, retries, limits, durable records, and cleanup",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async () => {
+    const url = process.env.LUX_TEST_DATABASE_URL!;
+    assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
+    const schema = `customer_${randomUUID().replaceAll("-", "")}`;
+    const admin = new Pool({ connectionString: url });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const isolatedURL = new URL(url);
+    isolatedURL.searchParams.set("options", `-c search_path=${schema}`);
+    process.env.DATABASE_URL = isolatedURL.toString();
+    process.env.APP_ORIGIN = "https://lux.test";
+    process.env.LUX_CSRF_SECRET = "customer-test-secret";
+    for (const name of [
+      "OPENAI_API_KEY",
+      "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+      "CLERK_SECRET_KEY",
+      "CRON_SECRET",
+      "FLY_APP",
+      "FLY_API_TOKEN",
+      "FLY_IMAGE",
+      "S3_BUCKET",
+      "AWS_REGION",
+    ])
+      process.env[name] = "local-test";
+    process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString("base64");
+    const pool = database();
+    for (const file of ["001_hosted.sql", "002_customer_access.sql"])
+      await pool.query(
+        await readFile(
+          new URL(`../migrations/${file}`, import.meta.url),
+          "utf8",
+        ),
+      );
+    const owner = `clerk:customer_${randomUUID()}`,
+      other = `clerk:other_${randomUUID()}`;
+    const store = new PostgresStore(owner);
+    const session = (path: string, method = "GET", body?: unknown) =>
+      hostedAPI(
+        new Request(`https://lux.test/api${path}`, {
+          method,
+          headers: {
+            "content-type": "application/json",
+            origin: "https://lux.test",
+            "x-lux-csrf": csrf(owner),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+        owner,
+      );
+    try {
+      const created = await createToken(store, {
+        name: "Customer tests",
+        scopes: ["read", "write", "run", "credentials", "cleanup"],
+        expiresInDays: 1,
+      });
+      assert.match(created.token, /^lux_[A-Za-z0-9_-]{43}$/);
+      const access = await authenticateCustomer(
+        new Request("https://lux.test/api/v1", {
+          headers: { authorization: `Bearer ${created.token}` },
+        }),
+      );
+      assert.equal(access.owner, owner);
+      const rows = (
+        await pool.query("SELECT * FROM lux_customer_tokens WHERE id=$1", [
+          created.id,
+        ])
+      ).rows;
+      assert(!JSON.stringify(rows).includes(created.token));
+      const listed = await (await session("/tokens")).text();
+      assert(!listed.includes(created.token));
+      assert(!listed.includes("token_hash"));
+      const api = async (
+        path: string,
+        method = "GET",
+        body?: unknown,
+        key = randomUUID(),
+        permissions = access.scopes,
+      ) => {
+        const request = new Request(`https://lux.test/api/v1${path}`, {
+          method,
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": key,
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        // Route performs this check before reading an idempotency receipt too.
+        assert(permissions.includes(requiredScope(method, path)));
+        return customerRequest(request, owner, (s) =>
+          hostedAPI(request, owner, { ...access, scopes: permissions }, s),
+        );
+      };
+      await assert.rejects(
+        hostedAPI(
+          new Request("https://lux.test/api/v1/projects", { method: "POST" }),
+          owner,
+          { ...access, scopes: ["read"] },
+        ),
+        /does not permit/,
+      );
+      await assert.rejects(
+        hostedAPI(new Request("https://lux.test/api/v1/tokens"), owner, access),
+        /signed-in browser/,
+      );
+      await assert.rejects(
+        hostedAPI(
+          new Request("https://lux.test/api/projects", { method: "POST" }),
+          owner,
+        ),
+        /Cross-origin/,
+      );
+      const testKey = randomUUID();
+      const input = {
+        name: "Customer journey",
+        project: projectSchema.parse({
+          name: "Disposable target",
+          origin: "https://target.example.test",
+        }),
+      };
+      const requestTest = () => api("/tests", "POST", input, testKey);
+      const first = await (await requestTest()).json();
+      const retry = await requestTest();
+      assert.equal(retry.headers.get("Idempotency-Replayed"), "true");
+      assert.equal((await retry.json()).id, first.id);
+      await assert.rejects(
+        api("/tests", "POST", { ...input, name: "Changed" }, testKey),
+        /different request/,
+      );
+      await assert.rejects(
+        testReport(new PostgresStore(other), first.id),
+        /not found/,
+      );
+      await assert.rejects(api("/tests", "POST", input), /current test/);
+      const agent = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: first.project.id,
+          name: "Test agent",
+          task: "Verify the response",
+          rules: [{ path: "/login", methods: ["GET"] }],
+          maxMinutes: 10,
+          maxActions: 40,
+          intervalMinutes: 0,
+        }),
+      );
+      await store.update("agent", agent.id, { maxActions: 41 });
+      await assert.rejects(enqueue(store, agent.id), /40 actions/);
+      await store.update("agent", agent.id, { maxActions: 40 });
+      const runKey = randomUUID();
+      const run = await (
+        await api(`/agents/${agent.id}/runs`, "POST", undefined, runKey)
+      ).json();
+      assert.equal(
+        (
+          await (
+            await api(`/agents/${agent.id}/runs`, "POST", undefined, runKey)
+          ).json()
+        ).id,
+        run.id,
+      );
+      assert.equal((await store.list("run")).length, 1);
+      await assert.rejects(api(`/agents/${agent.id}`, "DELETE"), /cleanup/);
+      let report = await cleanupTest(store, first.id);
+      assert.equal(report.cleanupComplete, false);
+      assert.equal((await store.get("run", run.id)).state, "stopping");
+      await cleanupTest(store, first.id);
+      assert.equal(
+        (
+          await store.query("SELECT * FROM lux_commands WHERE owner=$1", [
+            owner,
+          ])
+        ).rowCount,
+        1,
+      );
+      await store.query(
+        "UPDATE lux_jobs SET state='retired',token_hash='' WHERE owner=$1 AND run_id=$2",
+        [owner, run.id],
+      );
+      await store.update("run", run.id, { state: "stopped" });
+      report = await cleanupTest(store, first.id);
+      assert.equal(report.cleanupComplete, true);
+      await assert.rejects(enqueue(store, agent.id), /closed or expired/);
+      await api(`/agents/${agent.id}`, "DELETE");
+      await api(`/projects/${first.project.id}`, "DELETE");
+      assert.equal((await testReport(store, first.id)).runs[0]!.run.id, run.id);
+      const isolated = await new PostgresStore(other).insert(
+        "project",
+        input.project,
+      );
+      await assert.rejects(
+        api(`/projects/${isolated.id}`, "DELETE"),
+        /not found/,
+      );
+      await api("/account", "PUT", { concurrentRuns: 1, monthlyMinutes: 20 });
+      await assert.rejects(
+        api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 300 }),
+        /only lower/,
+      );
+      await session(`/tokens/${created.id}`, "DELETE");
+      await session(`/tokens/${created.id}`, "DELETE");
+      await assert.rejects(
+        authenticateCustomer(
+          new Request("https://lux.test", {
+            headers: { authorization: `Bearer ${created.token}` },
+          }),
+        ),
+        /invalid, expired, or revoked/,
+      );
+      const expiring = await createToken(store, {
+        name: "Expired",
+        scopes: ["read"],
+        expiresInDays: 1,
+      });
+      await pool.query(
+        "UPDATE lux_customer_tokens SET expires_at=now()-interval '1 second' WHERE id=$1",
+        [expiring.id],
+      );
+      await assert.rejects(
+        authenticateCustomer(
+          new Request("https://lux.test", {
+            headers: { authorization: `Bearer ${expiring.token}` },
+          }),
+        ),
+        /expired/,
+      );
+    } finally {
+      for (const table of [
+        "lux_customer_requests",
+        "lux_customer_tokens",
+        "lux_tests",
+        "lux_commands",
+        "lux_jobs",
+        "lux_usage",
+        "lux_limits",
+        "lux_records",
+      ])
+        await pool.query(`DELETE FROM ${table} WHERE owner=ANY($1::text[])`, [
+          [owner, other],
+        ]);
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    }
+  },
+);
