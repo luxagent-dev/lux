@@ -13,6 +13,7 @@ import {
   overlap,
   redact,
   MODEL,
+  evidenceSummary,
 } from "../src/domain.ts";
 import type { Evidence, Run } from "../src/domain.ts";
 import type { PendingAction, ToolResult } from "../src/provider.ts";
@@ -21,6 +22,31 @@ import { createTarget } from "./target.ts";
 import { createLux } from "../src/server.ts";
 import { createServer } from "node:http";
 import { APIError } from "openai";
+
+test("trace summaries retain operation metadata but omit input and response bodies", () => {
+  const evidence: Evidence = {
+    id: "evidence",
+    createdAt: new Date().toISOString(),
+    runId: "run",
+    phase: "explore",
+    kind: "browser",
+    contextId: "identity",
+    action: { action: "fill", selector: "#email", value: "private input" },
+    observation: {
+      url: "https://example.test/login",
+      body: "private response",
+      controls: ["private control"],
+    },
+  };
+  const summary = evidenceSummary(evidence);
+  assert.deepEqual(summary.action, { method: undefined, action: "fill" });
+  assert.deepEqual(summary.observation, {
+    url: "https://example.test/login",
+    status: undefined,
+  });
+  assert(!JSON.stringify(summary).includes("private"));
+  assert.equal(evidence.action.value, "private input");
+});
 
 class QuietAPI extends AgentsAPI {
   override async latestTurn(_id: string) {

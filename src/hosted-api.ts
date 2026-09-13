@@ -1,7 +1,14 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
-import { ensure, UserError, MODEL, agentSchema, redact } from "./domain.ts";
+import {
+  ensure,
+  UserError,
+  MODEL,
+  agentSchema,
+  redact,
+  evidenceSummary,
+} from "./domain.ts";
 import { seal } from "./secrets.ts";
 import {
   enqueue,
@@ -151,7 +158,7 @@ export async function hostedAPI(
       ready: missingServices().length === 0,
       projects,
       agents,
-      runs: runs.map(({ snapshot, ...run }) => ({
+      runs: runs.map(({ snapshot, prompts, ...run }) => ({
         ...run,
         projectId: snapshot.project.id,
         agentName: snapshot.agent.name,
@@ -329,14 +336,7 @@ export async function hostedAPI(
         sessionsStarted,
         run,
         events,
-        evidence: evidence.map((e) => ({
-          ...e,
-          action: {},
-          observation: {
-            url: e.observation.url,
-            status: e.observation.status,
-          },
-        })),
+        evidence: evidence.map(evidenceSummary),
         findings,
         coverage,
         resources,

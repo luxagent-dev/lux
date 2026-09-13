@@ -288,7 +288,8 @@ try {
   await page.getByText("Actions used", { exact: true }).waitFor();
   assert.match(await page.locator("#usage-ledger").innerText(), /0 \/ 30/);
   await page.getByText("Stopping", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "← Agent history" }).click();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.run-row").first().click();
   await page.getByText("Worker expiry", { exact: true }).waitFor();

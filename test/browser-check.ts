@@ -34,7 +34,7 @@ try {
   await page
     .getByLabel("Scope", { exact: true })
     .fill(
-      "GET /login test\nPOST /api/login test session\nGET /api/session support",
+      "GET /login test\nPOST /api/login test session\nPOST /api/correct/login test session",
     );
   await page.locator("#save-editor").click();
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
@@ -72,6 +72,134 @@ try {
     .locator(".detail-head .badge")
     .filter({ hasText: "Stopped" })
     .waitFor();
+  // Saved test records check presentation without model calls or cloud resources.
+  assert.equal(run.model, "gpt-5.6-luna");
+  assert(run.prompts);
+  assert(run.prompts?.explore.includes(run.snapshot.agent.task));
+  assert(run.prompts?.verify.includes("You are the verifier"));
+  app.store.update("agent", run.agentId, { task: "A later assignment" });
+  assert.equal(
+    app.runner.instructions({ ...run, phase: "explore" }),
+    run.prompts.explore,
+  );
+  const evidence = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "verify",
+    kind: "http",
+    contextId: "test-browser",
+    action: {
+      method: "POST",
+      url: "https://example.test/api/login",
+      body: '{"email":"invalid@example.test","password":"[redacted]"}',
+    },
+    observation: {
+      url: "https://example.test/api/login",
+      status: 200,
+      body: '<script>throw new Error("untrusted")</script>',
+    },
+  });
+  app.store.insert("coverage", {
+    runId: run.id,
+    key: "POST /api/login",
+    description: "Invalid credentials",
+    status: "bug",
+    evidenceIds: [evidence.id],
+  });
+  app.store.insert("coverage", {
+    runId: run.id,
+    key: "GET /login",
+    description: "Login page",
+    status: "planned",
+    evidenceIds: [],
+  });
+  const control = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    contextId: "test-control",
+    action: {
+      method: "POST",
+      url: "https://example.test/api/correct/login",
+      body: '{"email":"invalid@example.test","password":"[redacted]"}',
+    },
+    observation: {
+      url: "https://example.test/api/correct/login",
+      status: 401,
+      body: '{"error":"Invalid credentials"}',
+    },
+  });
+  app.store.insert("coverage", {
+    runId: run.id,
+    key: "POST /api/correct/login",
+    description: "Correct login rejection",
+    status: "passed",
+    evidenceIds: [control.id],
+  });
+  app.store.insert("finding", {
+    runId: run.id,
+    projectId: run.snapshot.project.id,
+    title: "Invalid login returns success",
+    severity: "medium",
+    surface: "/api/login",
+    expected: "HTTP 401",
+    actual: "HTTP 200",
+    basis: "Invalid credentials must return HTTP 401.",
+    steps: "Submit invalid credentials",
+    evidenceIds: [evidence.id],
+    assertion: { field: "status", operator: "equals", value: 401 },
+    status: "confirmed",
+    fingerprint: "browser-fixture",
+    verification: "Fixture for presentation testing only",
+  });
+  await page.reload();
+  await page.getByRole("heading", { name: "Result", exact: true }).waitFor();
+  await page
+    .getByText(
+      "1 confirmed findings · 0 candidates or unresolved findings · 2 evidence records",
+      { exact: true },
+    )
+    .waitFor();
+  await page.getByText("gpt-5.6-luna", { exact: true }).waitFor();
+  assert(
+    !(await page
+      .locator("#content")
+      .innerText()
+      .then((text) => text.includes("A later assignment"))),
+  );
+  await page.getByRole("button", { name: "Traces", exact: true }).click();
+  await page
+    .locator("summary")
+    .filter({ hasText: "POST https://example.test/api/login" })
+    .click();
+  await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
+  assert(
+    (await page.locator(".evidence[open] .trace-detail").innerText()).includes(
+      "invalid@example.test",
+    ),
+  );
+  assert(
+    (await page.locator(".evidence[open] .trace-detail").innerText()).includes(
+      "[redacted]",
+    ),
+  );
+  assert(
+    (await page.locator(".evidence[open] .trace-detail").innerText()).includes(
+      "<script>",
+    ),
+  );
+  assert.equal(await page.locator("#content script").count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.screenshot({
+    path: "test-results/traces-mobile.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
   await mkdir("test-results", { recursive: true });
   await page.screenshot({
     path: "test-results/run-desktop.png",
@@ -106,6 +234,49 @@ try {
     path: "test-results/agents-mobile.png",
     fullPage: true,
   });
+  app.store.db
+    .prepare("DELETE FROM records WHERE kind=? AND id=?")
+    .run("agent", run.agentId);
+  const {
+    id: _id,
+    createdAt: _created,
+    ...savedRun
+  } = app.store.get("run", run.id);
+  for (let i = 0; i < 50; i++)
+    app.store.insert("run", {
+      ...savedRun,
+      snapshot: {
+        ...savedRun.snapshot,
+        agent: { ...savedRun.snapshot.agent, name: `Archived run ${i}` },
+      },
+    });
+  await page.goto(app.origin + "/#runs");
+  await page.getByText("51 runs", { exact: true }).waitFor();
+  assert.equal(await page.locator("#content a.run-row").count(), 50);
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByText("Page 2 of 2", { exact: true }).waitFor();
+  assert.equal(await page.locator("#content a.run-row").count(), 1);
+  await page
+    .getByLabel("Search", { exact: true })
+    .fill("Login and session behavior");
+  await page.getByText("1 runs", { exact: true }).waitFor();
+  await page.locator("#content a.run-row").click();
+  await page.getByRole("heading", { name: "Result", exact: true }).waitFor();
+  const stateResponse = await page.request.get(app.origin + "/api/state");
+  assert(
+    (await stateResponse.json()).runs.every((r: object) => !("prompts" in r)),
+  );
+  app.store.update("run", run.id, { prompts: undefined, model: undefined });
+  await page.reload();
+  await page
+    .getByText("Not saved for this older run", { exact: true })
+    .waitFor();
+  await page.getByText("System prompts", { exact: true }).click();
+  await page
+    .getByText("System prompts were not saved for this older run.", {
+      exact: true,
+    })
+    .waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",
