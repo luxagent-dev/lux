@@ -168,7 +168,7 @@ try {
   );
   await page
     .getByText(
-      "1 confirmed findings · 0 candidates or unresolved findings · 2 evidence records",
+      "Confirmed findings: 1 · Pending review: 0 · Evidence records: 2",
       { exact: true },
     )
     .waitFor();
@@ -265,6 +265,9 @@ try {
     });
   await page.goto(app.origin + "/#runs");
   await page.getByText("51 runs", { exact: true }).waitFor();
+  assert(
+    (await page.locator("#content .badge").first().boundingBox())!.height < 30,
+  );
   assert.equal(await page.locator("#content a.run-row").count(), 50);
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByText("Page 2 of 2", { exact: true }).waitFor();
@@ -272,7 +275,7 @@ try {
   await page
     .getByLabel("Search", { exact: true })
     .fill("Login and session behavior");
-  await page.getByText("1 runs", { exact: true }).waitFor();
+  await page.getByText("1 run", { exact: true }).waitFor();
   await page.locator("#content a.run-row").click();
   await page.getByRole("heading", { name: "Result", exact: true }).waitFor();
   const stateResponse = await page.request.get(app.origin + "/api/state");

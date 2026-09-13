@@ -196,7 +196,8 @@ function render() {
           .toLowerCase()
           .includes(query),
     );
-    $("count").textContent = `${runs.length} runs`;
+    $("count").textContent =
+      `${runs.length} ${runs.length === 1 ? "run" : "runs"}`;
     $("content").innerHTML = runs.length
       ? runList(runs)
       : '<div class="empty"><h2>No matching runs</h2><p>Start an agent to record its tests and results.</p></div>';
@@ -254,7 +255,7 @@ function runRow(run: RunSummary): string {
   const count = state.findings.filter(
     (f) => f.runId === run.id && f.status === "confirmed",
   ).length;
-  return `<a class="run-row" href="#run/${run.id}"><div><div class="name">${esc(run.agentName)}</div><div class="sub">${date(run.createdAt)} · ${run.actions} actions · ${count} confirmed findings</div><div class="sub">${esc(run.stopReason || "")}</div></div>${badge(run.state)}</a>`;
+  return `<a class="run-row" href="#run/${run.id}"><div><div class="name">${esc(run.agentName)}</div><div class="sub">${date(run.createdAt)} · ${run.actions} actions · confirmed findings: ${count}</div><div class="sub">${esc(run.stopReason || "")}</div></div>${badge(run.state)}</a>`;
 }
 function runList(runs: RunSummary[]): string {
   runPage = Math.min(runPage, Math.max(0, Math.ceil(runs.length / 50) - 1));
@@ -288,7 +289,7 @@ function renderRun(data: Detail) {
     const pending = findings.filter((f) =>
       ["candidate", "unresolved"].includes(f.status),
     );
-    pane = `<h3>Result</h3><p>${confirmed.length} confirmed findings · ${pending.length} candidates or unresolved findings · ${evidence.length} evidence records</p><p>${esc(run.stopReason || (terminal ? "No stop reason recorded." : "This run is not complete."))}</p>${confirmed.map((f) => findingHtml(f, evidence)).join("") || "<p>No confirmed defect recorded. This does not prove that the software has no defects.</p>"}<h3>Test coverage</h3>${coverage.length ? coverage.map((c) => `<div class="run-row"><div>${esc(c.description)}<div class="sub">${esc(c.key)} · ${c.evidenceIds.length} evidence records</div></div>${badge(c.status)}</div>`).join("") : "<p>No coverage records saved.</p>"}<p class="muted">Planned means not completed. An action or an HTTP success status alone is not a passed test.</p><h3>Task prompt</h3><p class="prompt-text">${esc(run.snapshot.agent.task)}</p><h3>Expected behavior</h3><p class="prompt-text">${esc(run.snapshot.project.notes || "No project notes saved.")}</p><details class="finding"><summary>System prompts</summary><p>Saved configuration for this run. Action evidence shows what executed.</p>${run.prompts ? `<h3>Explorer</h3><p class="prompt-text">${esc(run.prompts.explore)}</p><h3>Verifier</h3><p class="prompt-text">${esc(run.prompts.verify)}</p>` : "<p>System prompts were not saved for this older run.</p>"}</details>`;
+    pane = `<h3>Result</h3><p>Confirmed findings: ${confirmed.length} · Pending review: ${pending.length} · Evidence records: ${evidence.length}</p><p>${esc(run.stopReason || (terminal ? "No stop reason recorded." : "This run is not complete."))}</p>${confirmed.map((f) => findingHtml(f, evidence)).join("") || "<p>No confirmed defect recorded. This does not prove that the software has no defects.</p>"}<h3>Test coverage</h3>${coverage.length ? coverage.map((c) => `<div class="run-row"><div>${esc(c.description)}<div class="sub">${esc(c.key)} · ${c.evidenceIds.length} evidence records</div></div>${badge(c.status)}</div>`).join("") : "<p>No coverage records saved.</p>"}<p class="muted">Planned means not completed. An action or an HTTP success status alone is not a passed test.</p><h3>Task prompt</h3><p class="prompt-text">${esc(run.snapshot.agent.task)}</p><h3>Expected behavior</h3><p class="prompt-text">${esc(run.snapshot.project.notes || "No project notes saved.")}</p><details class="finding"><summary>System prompts</summary><p>Saved configuration for this run. Action evidence shows what executed.</p>${run.prompts ? `<h3>Explorer</h3><p class="prompt-text">${esc(run.prompts.explore)}</p><h3>Verifier</h3><p class="prompt-text">${esc(run.prompts.verify)}</p>` : "<p>System prompts were not saved for this older run.</p>"}</details>`;
   }
   if (tab === "traces")
     pane = `<p>Recorded actions in time order. Expand an action for saved inputs and results. Secrets are removed. These records are not the model's private reasoning.</p>${
