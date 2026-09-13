@@ -168,7 +168,10 @@ test(
         name: "Login",
         task: project.notes,
         maxMinutes: 5,
-        rules: [{ path: "/api/login", methods: ["POST"], effect: "session" }],
+        rules: [
+          { path: "/api/login", methods: ["POST"], effect: "session" },
+          { path: "/api/correct/login", methods: ["POST"], effect: "session" },
+        ],
       }),
     );
     let runner: Runner | undefined;
@@ -284,6 +287,7 @@ test(
         )
       ).rows[0]!.data;
       assert.equal(stored.observation.body, undefined);
+      assert.deepEqual(stored.action, { method: "POST" });
       assert(stored.blob);
       assert.deepEqual(await remote.get("evidence", observed.id), observed);
       await assert.rejects(() => bob.get("evidence", observed.id), /not found/);
@@ -320,6 +324,37 @@ test(
         ).length,
         1,
       );
+      await runner.tool(current, "coverage", {
+        key: "login",
+        description: "Invalid login",
+        status: "planned",
+        evidenceIds: [observed.id],
+      });
+      const control = await runner.executor.http(current, {
+        url: "/api/correct/login",
+        method: "POST",
+        body: "{}",
+        identity: "control",
+      });
+      await assert.rejects(
+        () => runner!.requireRecordedCoverage(current, [observed]),
+        /correct\/login/,
+      );
+      // Older rows have no method in their metadata. Read their verified S3 body.
+      await pool.query(
+        "UPDATE lux_records SET data=jsonb_set(data,'{action}','{}') WHERE owner=$1 AND kind='evidence' AND id=$2",
+        [owner, control.id],
+      );
+      await assert.rejects(
+        () => runner!.requireRecordedCoverage(current, [observed]),
+        /correct\/login/,
+      );
+      await runner.tool(current, "coverage", {
+        key: "control",
+        description: "Expected rejection",
+        status: "passed",
+        evidenceIds: [control.id],
+      });
       const finding = (await runner.tool(current, "candidate", {
         title: "Invalid login succeeds",
         severity: "high",
@@ -357,6 +392,13 @@ test(
         (await alice.get("finding", finding.id)).status,
         "confirmed",
       );
+      const coverage = await alice.forRun("coverage", run.id);
+      assert.equal(coverage.find((c) => c.key === "login")!.status, "bug");
+      assert.deepEqual(coverage.find((c) => c.key === "login")!.evidenceIds, [
+        observed.id,
+        replay.id,
+      ]);
+      assert.equal(coverage.find((c) => c.key === "control")!.status, "passed");
       await assert.rejects(
         async () =>
           remote.update("finding", finding.id, {

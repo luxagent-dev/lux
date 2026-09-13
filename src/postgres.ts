@@ -90,7 +90,7 @@ export class PostgresStore implements Storage {
       const blob = await putEvidence(this.owner, evidence);
       saved = {
         ...evidence,
-        action: {},
+        action: { method: evidence.action.method },
         observation: {
           url: evidence.observation.url,
           status: evidence.observation.status,

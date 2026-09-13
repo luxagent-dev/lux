@@ -86,9 +86,9 @@ const descriptions: Record<ToolName, string> = {
   register_cleanup:
     "Register deletion and independent absence verification for a disposable resource BEFORE creating it. Both URLs must be scoped. Browser writes require a registered resource. Use a known test identifier, not an unrelated existing record.",
   coverage:
-    "Record one distinct journey or boundary in the coverage queue. Passed and bug rows require real evidence. Record blockers honestly.",
+    "Record one distinct journey or boundary. Attach evidence for every tested surface, including negative controls. Passed rows need evidence. Keep suspected defects planned with their failing evidence; Lux sets bug only after verification. Record blockers honestly.",
   candidate:
-    "Submit a possible defect. basis must quote the user assignment or project expectations exactly. assertion describes EXPECTED behavior and must evaluate false on observed evidence. surface must be in the TEST scope. Verification is a separate session.",
+    "Submit a possible defect. First link the failing evidence to a coverage row and record results for other tested surfaces. basis must quote the user assignment or project expectations exactly. assertion describes EXPECTED behavior and must evaluate false on observed evidence. surface must be in the TEST scope. Verification is a separate session.",
   verdict:
     "Verifier only: confirm, reject, or leave unresolved. Confirmation needs a new failing execution from a separate identity context. Do not repeat harmful actions; leave unresolved when a safe replay is unavailable.",
   finish:

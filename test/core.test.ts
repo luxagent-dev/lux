@@ -121,6 +121,17 @@ const candidate = (e: Evidence) => ({
   evidenceIds: [e.id],
   assertion: { field: "status", operator: "equals", value: 401 },
 });
+async function recordCoverage(
+  s: Awaited<ReturnType<typeof setup>>,
+  evidence: Evidence[],
+) {
+  return s.runner.tool(s.run, "coverage", {
+    key: "login",
+    description: "Invalid login",
+    status: "planned",
+    evidenceIds: evidence.map((e) => e.id),
+  });
+}
 
 test("scope rejects other hosts, prefixes, encoded paths, private addresses and invalid rules", async () => {
   const s = await setup();
@@ -225,6 +236,7 @@ test("confirmation rejects fabricated evidence, valid behavior, and reused conte
       }),
       /does not violate/,
     );
+    await recordCoverage(s, [e]);
     const f = (await s.runner.tool(s.run, "candidate", candidate(e))) as {
       id: string;
     };
@@ -279,6 +291,140 @@ test("pause gates all new actions and resume keeps the remaining time", async ()
     assert.ok(Math.abs(s.run.deadline - Date.now() - remaining) < 100);
   } finally {
     await s.close();
+  }
+});
+test("first-finding completion records verified coverage and preserves the negative control and untested work", async () => {
+  const s = await setup();
+  try {
+    const failure = await s.runner.executor.http(s.run, {
+      url: "/api/login",
+      method: "POST",
+      body: "{}",
+      identity: "explorer",
+    });
+    const control = await s.runner.executor.http(s.run, {
+      url: "/api/correct/login",
+      method: "POST",
+      body: "{}",
+      identity: "control",
+    });
+    await assert.rejects(
+      s.runner.tool(s.run, "candidate", candidate(failure)),
+      /Attach the failing evidence/,
+    );
+    await recordCoverage(s, [failure]);
+    await assert.rejects(
+      s.runner.tool(s.run, "candidate", candidate(failure)),
+      /Record passed or blocked coverage.*correct\/login/,
+    );
+    await assert.rejects(
+      s.runner.tool(s.run, "coverage", {
+        key: "login",
+        description: "Invalid login",
+        status: "bug",
+        evidenceIds: [failure.id],
+      }),
+      /verified finding/,
+    );
+    await s.runner.tool(s.run, "coverage", {
+      key: "control",
+      description: "Expected invalid login rejection",
+      status: "passed",
+      evidenceIds: [control.id],
+    });
+    await s.runner.tool(s.run, "coverage", {
+      key: "future",
+      description: "Untested work",
+      status: "planned",
+      evidenceIds: [],
+    });
+    await s.runner.execute(s.run, {
+      type: "function_call",
+      call_id: "candidate",
+      turn_id: "explore-turn",
+      name: "candidate",
+      arguments: candidate(failure),
+    } as PendingAction);
+    assert.equal(s.run.phase, "verify");
+    s.store.update("run", s.run.id, { sessionId: "verifier" });
+    const fresh = await s.runner.executor.http(s.run, {
+      url: "/api/login",
+      method: "POST",
+      body: "{}",
+      identity: "verifier",
+    });
+    await s.runner.execute(s.run, {
+      type: "function_call",
+      call_id: "verdict",
+      turn_id: "verify-turn",
+      name: "verdict",
+      arguments: {
+        decision: "confirmed",
+        explanation: "Fresh identity reproduced the failure.",
+        evidenceIds: [fresh.id, control.id],
+      },
+    } as PendingAction);
+    assert.equal(s.run.completionRequested, true);
+    await s.runner.step(s.run.id);
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "completed");
+    const rows = s.store.forRun("coverage", s.run.id);
+    assert.equal(rows.find((c) => c.key === "login")!.status, "bug");
+    assert.deepEqual(rows.find((c) => c.key === "login")!.evidenceIds, [
+      failure.id,
+      fresh.id,
+    ]);
+    assert.equal(rows.find((c) => c.key === "control")!.status, "passed");
+    assert.equal(rows.find((c) => c.key === "future")!.status, "planned");
+    // The control was included in the verdict, but it is not evidence of a bug.
+    await assert.rejects(
+      s.runner.tool({ ...s.run, phase: "explore" }, "coverage", {
+        key: "control",
+        description: "Expected invalid login rejection",
+        status: "bug",
+        evidenceIds: [control.id],
+      }),
+      /verified finding/,
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("coverage verdict updates are repeatable and never turn rejection into a pass", async () => {
+  for (const decision of ["rejected", "unresolved", "duplicate"] as const) {
+    const s = await setup();
+    try {
+      const failure = await s.runner.executor.http(s.run, {
+        url: "/api/login",
+        method: "POST",
+        body: "{}",
+        identity: "explorer",
+      });
+      await recordCoverage(s, [failure]);
+      const finding = (await s.runner.tool(
+        s.run,
+        "candidate",
+        candidate(failure),
+      )) as import("../src/domain.ts").Finding;
+      const updated = s.store.update("finding", finding.id, {
+        status: decision,
+      });
+      await s.runner.updateFindingCoverage(s.run, updated);
+      await s.runner.updateFindingCoverage(s.run, updated);
+      const row = s.store.forRun("coverage", s.run.id)[0]!;
+      assert.equal(
+        row.status,
+        decision === "duplicate"
+          ? "bug"
+          : decision === "unresolved"
+            ? "blocked"
+            : "planned",
+      );
+      assert.deepEqual(row.evidenceIds, [failure.id]);
+    } finally {
+      await s.close();
+    }
   }
 });
 test("resource writes need registered cleanup; deletion is independently verified", async () => {
@@ -483,6 +629,7 @@ test("mixed browser and HTTP evidence verifies the same failure without treating
       observation: { url: s.target.origin + "/login", body: "Sign in" },
       contextId: "browser",
     });
+    await recordCoverage(s, [browserEvidence, response]);
     await s.runner.tool(s.run, "candidate", {
       ...candidate(response),
       evidenceIds: [browserEvidence.id, response.id],
