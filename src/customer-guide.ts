@@ -12,7 +12,7 @@ export const customerGuide = {
   copyAgent:
     "Read GET /agents/{id}, then POST /agents with its assignment fields, a new name, the destination projectId, and intervalMinutes:0. Use a new Idempotency-Key. Send only fields in the agent schema. The destination must belong to your account and provide the selected MCP tools. Its URL, credentials, and project notes apply to the copy. Runs and history are not copied. Review the target scope before enabling a schedule.",
   scheduledAgents:
-    "Schedule windows use UTC. Set scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). The start is included; the end is excluded. Overnight windows belong to the start day. The interval is measured from the last run, including manual runs. Monthly counts include all admitted scheduled runs, even failed or stopped runs, and reset in a new UTC month. Windows control run admission; active work can finish after the window ends. Manual starts bypass windows and do not use the scheduled run count. Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
+    "Schedule windows use UTC. Set scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). The start is included; the end is excluded. Overnight windows belong to the start day. The interval is measured from the last run, including manual runs. Monthly counts include all admitted scheduled runs, even failed or stopped runs, and reset in a new UTC month. Windows control run admission; active work can finish after the window ends. Manual starts bypass windows and do not use the scheduled run count. Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission. A schedule is disabled when the remaining account or platform allowance cannot cover its next run. Check scheduleDisabledReason. Edit the assignment to enable the schedule again.",
   idempotency:
     "POST projects, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
   operations: [
@@ -23,14 +23,24 @@ export const customerGuide = {
       "Replay the saved failing procedure with a fresh identity. Body: {}. Requires Idempotency-Key. No new exploration. Missing inputs or unsafe resource writes return an error, not a fixed result.",
     ],
     ["GET", "/", "read", "This guide"],
-    ["GET", "/account", "read", "Account identity, limits, reserved minutes"],
+    [
+      "GET",
+      "/account",
+      "read",
+      "Account identity, limits, month, reserved and remaining minutes, active workers. Minutes are not a dollar estimate.",
+    ],
     [
       "PUT",
       "/account",
       "write",
       "Lower limits: {concurrentRuns,monthlyMinutes}. Ask the operator to raise limits.",
     ],
-    ["GET", "/state", "read", "Projects, agents, runs, and findings"],
+    [
+      "GET",
+      "/state",
+      "read",
+      "Projects, agents, runs, findings, and the account usage ledger",
+    ],
     ["GET", "/projects", "read", "List projects"],
     ["GET", "/projects/{id}", "read", "Get a project"],
     ["POST", "/projects", "write", "Create using project schema"],
@@ -72,7 +82,7 @@ export const customerGuide = {
       "GET",
       "/runs/{id}",
       "read",
-      "State, worker, findings, coverage, resources, evidence summaries",
+      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries",
     ],
     [
       "GET",
