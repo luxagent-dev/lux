@@ -681,3 +681,16 @@ footer {
     align-self: flex-start;
   }
 }
+:root .prompt-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.evidence summary .sub {
+  display: block;
+  margin-top: 4px;
+}
+.trace-detail,
+.run-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

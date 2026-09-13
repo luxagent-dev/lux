@@ -11,7 +11,7 @@ import type {
   ProjectInput,
 } from "../src/domain.ts";
 
-type RunSummary = Omit<Run, "snapshot"> & {
+type RunSummary = Omit<Run, "snapshot" | "prompts"> & {
   projectId: string;
   agentName: string;
 };
@@ -60,7 +60,8 @@ const date = (value: string) =>
     minute: "2-digit",
   });
 let state: State;
-let tab = "activity";
+let tab = "overview";
+let runPage = 0;
 let editing:
   { type: "agent" | "project" | "credential"; id?: string } | undefined;
 let detail: Detail | undefined;
@@ -131,37 +132,64 @@ function render() {
   if (!state) return;
   const [route = "agents", id] = currentRoute();
   const isFindings = route === "findings";
-  $("agents-nav").classList.toggle("selected", !isFindings);
+  const isRuns = route === "runs";
+  $("runs-nav").classList.toggle("selected", isRuns || route === "run");
+  $("agents-nav").classList.toggle(
+    "selected",
+    !isFindings && !isRuns && route !== "run",
+  );
   $("findings-nav").classList.toggle("selected", isFindings);
   $("breadcrumb").textContent = isFindings
     ? "Findings"
-    : route === "run"
-      ? "Run"
-      : "Agents";
+    : isRuns
+      ? "Runs"
+      : route === "run"
+        ? "Run"
+        : "Agents";
   $("page-title").textContent = isFindings
     ? "Findings"
-    : route === "run"
-      ? detail?.run.snapshot.agent.name || "Run"
-      : route === "agent"
-        ? state.agents.find((a) => a.id === id)?.name || "Agent"
-        : "Agents";
+    : isRuns
+      ? "Runs"
+      : route === "run"
+        ? detail?.run.snapshot.agent.name || "Run"
+        : route === "agent"
+          ? state.agents.find((a) => a.id === id)?.name || "Agent"
+          : "Agents";
   $("page-description").textContent = isFindings
     ? "Confirmed failures and the evidence behind them."
-    : route === "run"
-      ? "Review progress, evidence, and cleanup."
-      : "Give each agent a focused assignment.";
-  $("new-agent").hidden = route === "run" || route === "agent";
+    : isRuns
+      ? "Every saved run, including runs from deleted agents."
+      : route === "run"
+        ? "Review progress, evidence, and cleanup."
+        : "Give each agent a focused assignment.";
+  $("new-agent").hidden = isRuns || route === "run" || route === "agent";
   document.querySelector<HTMLElement>(".toolbar")!.hidden = [
     "run",
     "agent",
   ].includes(route);
   $<HTMLInputElement>("search").placeholder = isFindings
     ? "Search findings"
-    : "Search agents";
+    : isRuns
+      ? "Search runs"
+      : "Search agents";
   if (route === "run" && detail) return renderRun(detail);
   if (route === "agent" && id) return renderAgent(id);
   const query = $<HTMLInputElement>("search").value.toLowerCase(),
     projectId = $<HTMLSelectElement>("project-filter").value;
+  if (isRuns) {
+    const runs = state.runs.filter(
+      (r) =>
+        (!projectId || r.projectId === projectId) &&
+        `${r.agentName} ${r.id} ${r.state} ${r.stopReason || ""}`
+          .toLowerCase()
+          .includes(query),
+    );
+    $("count").textContent = `${runs.length} runs`;
+    $("content").innerHTML = runs.length
+      ? runList(runs)
+      : '<div class="empty"><h2>No matching runs</h2><p>Start an agent to record its tests and results.</p></div>';
+    return;
+  }
   if (isFindings) {
     const findings = state.findings.filter(
       (f) =>
@@ -208,7 +236,23 @@ function renderAgent(id: string) {
   if (!agent) return;
   const runs = state.runs.filter((r) => r.agentId === id);
   $("content").innerHTML =
-    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runs.map((r) => `<a class="run-row" href="#run/${r.id}"><span>${date(r.createdAt)}</span>${badge(r.state)}</a>`).join("") : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `Every ${agent.intervalMinutes} minutes` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `Every ${agent.intervalMinutes} minutes` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
+}
+function runRow(run: RunSummary): string {
+  const count = state.findings.filter(
+    (f) => f.runId === run.id && f.status === "confirmed",
+  ).length;
+  return `<a class="run-row" href="#run/${run.id}"><div><div class="name">${esc(run.agentName)}</div><div class="sub">${date(run.createdAt)} · ${run.actions} actions · ${count} confirmed findings</div><div class="sub">${esc(run.stopReason || "")}</div></div>${badge(run.state)}</a>`;
+}
+function runList(runs: RunSummary[]): string {
+  runPage = Math.min(runPage, Math.max(0, Math.ceil(runs.length / 50) - 1));
+  return (
+    runs
+      .slice(runPage * 50, (runPage + 1) * 50)
+      .map(runRow)
+      .join("") +
+    `<div class="actions"><button data-run-page="${runPage - 1}" ${runPage === 0 ? "disabled" : ""}>Previous</button><span>Page ${runPage + 1} of ${Math.max(1, Math.ceil(runs.length / 50))}</span><button data-run-page="${runPage + 1}" ${(runPage + 1) * 50 >= runs.length ? "disabled" : ""}>Next</button></div>`
+  );
 }
 function findingHtml(f: Finding, evidence: Evidence[]): string {
   return `<details class="finding"><summary>${badge(f.status)}<strong>${esc(f.title)}</strong>${badge(f.severity)}</summary><dl class="facts"><dt>Surface</dt><dd class="scope">${esc(f.surface)}</dd><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>Basis</dt><dd>${esc(f.basis)}</dd><dt>Actual</dt><dd>${esc(f.actual)}</dd><dt>Reproduce</dt><dd>${esc(f.steps)}</dd><dt>Verification</dt><dd>${esc(f.verification || "Pending")}</dd></dl>${evidence
@@ -217,7 +261,7 @@ function findingHtml(f: Finding, evidence: Evidence[]): string {
     .join("")}</details>`;
 }
 function evidenceHtml(e: Evidence) {
-  return `<details class="evidence" data-evidence="${e.id}"><summary>${esc(e.kind)} · ${esc(e.phase)} · ${date(e.createdAt)}</summary><pre>Loading evidence…</pre></details>`;
+  return `<details class="evidence" data-evidence="${e.id}"><summary><span class="scope">${esc(e.action.method || `${e.kind}${e.action.action ? ` ${e.action.action}` : ""}`)} ${esc(e.observation.url || "Recorded action")}</span><span class="sub">${e.observation.status === undefined ? "Response recorded" : `HTTP ${esc(e.observation.status)}`} · ${esc(e.phase)} · ${date(e.createdAt)}</span></summary><div class="trace-detail">Loading saved inputs and result…</div></details>`;
 }
 function renderRun(data: Detail) {
   const { run, events, findings, coverage, resources, evidence } = data;
@@ -227,6 +271,22 @@ function renderRun(data: Detail) {
       ["paused", "blocked"].includes(run.state) &&
       (!data.worker || data.worker.state === "active");
   let pane = "";
+  if (tab === "overview") {
+    const confirmed = findings.filter((f) => f.status === "confirmed");
+    const pending = findings.filter((f) =>
+      ["candidate", "unresolved"].includes(f.status),
+    );
+    pane = `<h3>Result</h3><p>${confirmed.length} confirmed findings · ${pending.length} candidates or unresolved findings · ${evidence.length} evidence records</p><p>${esc(run.stopReason || (terminal ? "No stop reason recorded." : "This run is not complete."))}</p>${confirmed.map((f) => findingHtml(f, evidence)).join("") || "<p>No confirmed defect recorded. This does not prove that the software has no defects.</p>"}<h3>Test coverage</h3>${coverage.length ? coverage.map((c) => `<div class="run-row"><div>${esc(c.description)}<div class="sub">${esc(c.key)} · ${c.evidenceIds.length} evidence records</div></div>${badge(c.status)}</div>`).join("") : "<p>No coverage records saved.</p>"}<p class="muted">Planned means not completed. An action or an HTTP success status alone is not a passed test.</p><h3>Task prompt</h3><p class="prompt-text">${esc(run.snapshot.agent.task)}</p><h3>Expected behavior</h3><p class="prompt-text">${esc(run.snapshot.project.notes || "No project notes saved.")}</p><details class="finding"><summary>System prompts</summary><p>Saved configuration for this run. Action evidence shows what executed.</p>${run.prompts ? `<h3>Explorer</h3><p class="prompt-text">${esc(run.prompts.explore)}</p><h3>Verifier</h3><p class="prompt-text">${esc(run.prompts.verify)}</p>` : "<p>System prompts were not saved for this older run.</p>"}</details>`;
+  }
+  if (tab === "traces")
+    pane = `<p>Recorded actions in time order. Expand an action for saved inputs and results. Secrets are removed. These records are not the model's private reasoning.</p>${
+      evidence.length
+        ? [...evidence]
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            .map(evidenceHtml)
+            .join("")
+        : "<p>No action evidence saved yet. Check Activity for progress or errors.</p>"
+    }`;
   if (tab === "activity")
     pane = `<div class="feed">${
       events.length
@@ -266,7 +326,7 @@ function renderRun(data: Detail) {
           .join("")
       : "<p>No disposable resources registered.</p>";
   $("content").innerHTML =
-    `<a class="back" href="#agent/${run.agentId}">← Agent history</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["activity", "findings", "coverage", "evidence", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
   if (data.worker && tab === "cleanup") {
     document
       .querySelector(".tabs")
@@ -471,11 +531,18 @@ $("credentials").addEventListener("click", () => openEditor("credential"));
 $("new-agent").addEventListener("click", () => openEditor("agent"));
 for (const id of ["close-editor", "cancel-editor"])
   $(id).addEventListener("click", () => $<HTMLDialogElement>("editor").close());
-$("search").addEventListener("input", render);
-$("project-filter").addEventListener("change", render);
+$("search").addEventListener("input", () => {
+  runPage = 0;
+  render();
+});
+$("project-filter").addEventListener("change", () => {
+  runPage = 0;
+  render();
+});
 window.addEventListener("hashchange", () => {
   detail = undefined;
-  tab = "activity";
+  runPage = 0;
+  tab = "overview";
   void refresh();
 });
 $("content").addEventListener("click", (event) => {
@@ -483,6 +550,11 @@ $("content").addEventListener("click", (event) => {
     "button",
   );
   if (!button) return;
+  if (button.dataset.runPage !== undefined) {
+    runPage = Number(button.dataset.runPage);
+    render();
+    return;
+  }
   if (button.dataset.create) return openEditor("agent");
   if (button.dataset.edit) return openEditor("agent", button.dataset.edit);
   if (button.dataset.view) {
@@ -535,15 +607,12 @@ $("content").addEventListener(
       return;
     void request<Evidence>(`/api/evidence/${element.dataset.evidence}`)
       .then((e) => {
-        element.querySelector("pre")!.textContent = JSON.stringify(
-          { id: e.id, action: e.action, observation: e.observation },
-          null,
-          2,
-        );
+        element.querySelector(".trace-detail")!.innerHTML =
+          `<h3>Inputs</h3><pre>${esc(JSON.stringify(e.action, null, 2))}</pre><h3>Result</h3><pre>${esc(JSON.stringify(e.observation, null, 2))}</pre>`;
         element.dataset.loaded = "true";
       })
       .catch((error) => {
-        element.querySelector("pre")!.textContent =
+        element.querySelector(".trace-detail")!.textContent =
           error instanceof Error
             ? error.message
             : "Evidence could not be loaded.";
