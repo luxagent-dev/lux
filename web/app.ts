@@ -262,18 +262,19 @@ function renderAgent(id: string) {
   $("content").innerHTML =
     `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button data-copy="${id}">Copy agent</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `At least ${agent.intervalMinutes} minutes apart · ${esc((agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", "))} · ${esc(agent.scheduleWindow?.start ?? "00:00")}–${esc(agent.scheduleWindow?.end ?? "24:00")} UTC · Maximum ${agent.scheduleWindow?.maxRunsPerMonth ?? 30} scheduled runs per month` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
 }
-function runRow(run: RunSummary): string {
-  const count = state.findings.filter(
-    (f) => f.runId === run.id && f.status === "confirmed",
-  ).length;
+function runRow(run: RunSummary, count: number): string {
   return `<a class="run-row" href="#run/${run.id}"><div><div class="name">${esc(run.agentName)}</div><div class="sub">${date(run.createdAt)} · ${run.actions} actions · confirmed findings: ${count}</div><div class="sub">${esc(run.stopReason || "")}</div></div>${badge(run.state)}</a>`;
 }
 function runList(runs: RunSummary[]): string {
   runPage = Math.min(runPage, Math.max(0, Math.ceil(runs.length / 50) - 1));
+  const counts = new Map<string, number>();
+  for (const finding of state.findings)
+    if (finding.status === "confirmed")
+      counts.set(finding.runId, (counts.get(finding.runId) ?? 0) + 1);
   return (
     runs
       .slice(runPage * 50, (runPage + 1) * 50)
-      .map(runRow)
+      .map((run) => runRow(run, counts.get(run.id) ?? 0))
       .join("") +
     `<div class="actions"><button data-run-page="${runPage - 1}" ${runPage === 0 ? "disabled" : ""}>Previous</button><span>Page ${runPage + 1} of ${Math.max(1, Math.ceil(runs.length / 50))}</span><button data-run-page="${runPage + 1}" ${(runPage + 1) * 50 >= runs.length ? "disabled" : ""}>Next</button></div>`
   );
