@@ -34,10 +34,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
       # The disposable runner must permit Chromium's user-namespace sandbox.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: npm run check
-      - run: npm test
-      - run: npm run build
-      - run: npm run build:local
-      - run: npm run test:browser
-      - run: npm run test:hosted-browser
-      - run: docker build -f Dockerfile.worker -t lux-worker:test .
+      - run: npm run verify
+        env:
+          LUX_CONTAINER_ENGINE: docker

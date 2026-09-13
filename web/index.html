@@ -27,6 +27,9 @@
           ><span id="breadcrumb">Agents</span>
         </div>
         <div>
+          <button id="workspace-settings" class="quiet" disabled>
+            Workspace
+          </button>
           <button id="api-tokens" class="quiet" hidden disabled>
             API tokens
           </button>
@@ -129,6 +132,77 @@
             Create agent
           </button>
         </footer>
+      </form>
+    </dialog>
+    <dialog id="preflight-dialog">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <h2>Ready to start?</h2>
+          <button type="submit" aria-label="Close run check">×</button>
+        </div>
+        <div id="preflight-results"></div>
+        <p id="preflight-error" role="alert"></p>
+        <footer>
+          <button type="submit">Cancel</button>
+          <button class="primary" id="confirm-start" type="button">
+            Start agent
+          </button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="workspace-dialog">
+      <form id="workspace-form">
+        <div class="dialog-heading">
+          <h2>Workspace</h2>
+          <button
+            type="button"
+            id="close-workspace"
+            aria-label="Close workspace"
+          >
+            ×
+          </button>
+        </div>
+        <section id="account-settings" hidden>
+          <h3>Usage limits</h3>
+          <p id="account-usage"></p>
+          <div class="field-row">
+            <div>
+              <label for="account-concurrent">Concurrent runs</label>
+              <input
+                id="account-concurrent"
+                name="concurrentRuns"
+                type="number"
+                min="1"
+                max="2"
+                required
+              />
+            </div>
+            <div>
+              <label for="account-minutes">Monthly minutes</label>
+              <input
+                id="account-minutes"
+                name="monthlyMinutes"
+                type="number"
+                min="1"
+                max="300"
+                required
+              />
+            </div>
+          </div>
+          <p class="hint">
+            You can lower these limits. Ask the operator to raise them.
+          </p>
+          <button type="submit">Save limits</button>
+        </section>
+        <section class="workspace-projects">
+          <h3>Projects</h3>
+          <div id="workspace-project-list"></div>
+        </section>
+        <section id="customer-tests" class="workspace-projects" hidden>
+          <h3>Customer tests</h3>
+          <div id="customer-test-list"></div>
+        </section>
+        <p id="workspace-error" role="alert"></p>
       </form>
     </dialog>
   </body>

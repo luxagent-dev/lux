@@ -95,30 +95,64 @@ export const scheduleWindowSchema = z
     (window) => window.start !== window.end,
     "Start and end times must differ.",
   );
+const agentFields = {
+  name: short,
+  task: z.string().trim().min(1).max(12000),
+  role: short.default("Customer"),
+  rules: z.array(ruleSchema).max(100).default([]),
+  mcpTools: z
+    .array(z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/))
+    .max(50)
+    .default([]),
+  mode: z.enum(["first", "coverage"]).default("first"),
+  maxFindings: z.number().int().min(1).max(50).default(5),
+  maxActions: z.number().int().min(5).max(1000).default(100),
+  maxMinutes: z.number().int().min(1).max(240).default(20),
+  scheduleWindow: scheduleWindowSchema.default({}),
+  intervalMinutes: z.number().int().min(0).max(10080).default(0),
+};
+const hasTestSurface = (agent: {
+  rules: { purpose: "test" | "support" }[];
+  mcpTools: string[];
+}) =>
+  agent.rules.some((rule) => rule.purpose === "test") ||
+  agent.mcpTools.length > 0;
 export const agentSchema = z
-  .object({
-    projectId: short,
-    name: short,
-    task: z.string().trim().min(1).max(12000),
-    role: short.default("Customer"),
-    rules: z.array(ruleSchema).max(100).default([]),
-    mcpTools: z
-      .array(z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/))
-      .max(50)
-      .default([]),
-    mode: z.enum(["first", "coverage"]).default("first"),
-    maxFindings: z.number().int().min(1).max(50).default(5),
-    maxActions: z.number().int().min(5).max(1000).default(100),
-    maxMinutes: z.number().int().min(1).max(240).default(20),
-    scheduleWindow: scheduleWindowSchema.default({}),
-    intervalMinutes: z.number().int().min(0).max(10080).default(0),
-  })
-  .refine(
-    (a) => a.rules.some((r) => r.purpose === "test") || a.mcpTools.length > 0,
-    "Add a test path or MCP tool.",
+  .object({ projectId: short, ...agentFields })
+  .refine(hasTestSurface, "Add a test path or MCP tool.");
+export const agentDraftSchema = z
+  .object(agentFields)
+  .refine(hasTestSurface, "Add a test path or MCP tool.");
+export const setupSchema = z
+  .object({ project: projectSchema, agent: agentDraftSchema })
+  .strict();
+export function validateAgentProject(
+  agent: Pick<AgentInput, "mcpTools">,
+  project: Pick<ProjectInput, "mcps">,
+) {
+  ensure(
+    agent.mcpTools.every((selected) =>
+      project.mcps.some((connection) =>
+        connection.tools.some(
+          (tool) => `${connection.name}/${tool}` === selected,
+        ),
+      ),
+    ),
+    "Select only MCP tools configured for this project.",
   );
+}
+export function validationError(error: z.ZodError): string {
+  return error.issues
+    .map((issue) =>
+      issue.path.length
+        ? `${issue.path.join(".")}: ${issue.message}`
+        : issue.message,
+    )
+    .join("; ");
+}
 export type ProjectInput = z.infer<typeof projectSchema>;
 export type AgentInput = z.infer<typeof agentSchema>;
+export type AgentDraft = z.infer<typeof agentDraftSchema>;
 export interface RecordBase {
   id: string;
   createdAt: string;

@@ -1,5 +1,5 @@
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { agentSchema, projectSchema, MODEL } from "./domain.ts";
+import { agentSchema, projectSchema, setupSchema, MODEL } from "./domain.ts";
 import { scopes } from "./customer-access.ts";
 
 export const customerGuide = {
@@ -14,7 +14,7 @@ export const customerGuide = {
   scheduledAgents:
     "Schedule windows use UTC. Set scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). The start is included; the end is excluded. Overnight windows belong to the start day. The interval is measured from the last run, including manual runs. Monthly counts include all admitted scheduled runs, even failed or stopped runs, and reset in a new UTC month. Windows control run admission; active work can finish after the window ends. Manual starts bypass windows and do not use the scheduled run count. Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
   idempotency:
-    "POST projects, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
+    "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
   operations: [
     [
       "POST",
@@ -34,6 +34,12 @@ export const customerGuide = {
     ["GET", "/projects", "read", "List projects"],
     ["GET", "/projects/{id}", "read", "Get a project"],
     ["POST", "/projects", "write", "Create using project schema"],
+    [
+      "POST",
+      "/setup",
+      "write",
+      "Create one project and its first agent as one atomic operation: {project,agent}",
+    ],
     [
       "DELETE",
       "/projects/{id}",
@@ -68,6 +74,12 @@ export const customerGuide = {
       "Delete after resource cleanup; retain run evidence",
     ],
     ["POST", "/agents/{id}/runs", "run", "Start one run; body may be empty"],
+    [
+      "POST",
+      "/agents/{id}/preflight",
+      "run",
+      "Check scope, credentials, target access, conflicts, services, and account allowance without starting a run",
+    ],
     [
       "GET",
       "/runs/{id}",
@@ -110,6 +122,7 @@ export const customerGuide = {
   schemas: {
     project: zodToJsonSchema(projectSchema),
     agent: zodToJsonSchema(agentSchema),
+    setup: zodToJsonSchema(setupSchema),
   },
   customerTesting: {
     account:

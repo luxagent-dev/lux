@@ -1,0 +1,88 @@
+import type { Storage } from "./storage.ts";
+import { overlap } from "./domain.ts";
+import type { Project } from "./domain.ts";
+import { safeRequest } from "./network.ts";
+
+export interface PreflightCheck {
+  label: string;
+  status: "pass" | "warning" | "fail";
+  detail: string;
+}
+
+export async function preflight(
+  store: Storage,
+  agentId: string,
+  credentialPresent: (project: Project, names: string[]) => Promise<boolean>,
+) {
+  const agent = await store.get("agent", agentId);
+  const project = await store.get("project", agent.projectId);
+  const active = await store.active();
+  const conflict = active.find(
+    (run) =>
+      run.snapshot.project.origin === project.origin &&
+      overlap(agent, { ...run.snapshot.agent, projectId: agent.projectId }),
+  );
+  const credentialNames = [
+    project.credentialEnv,
+    ...project.mcps
+      .filter((connection) =>
+        connection.tools.some((tool) =>
+          agent.mcpTools.includes(`${connection.name}/${tool}`),
+        ),
+      )
+      .map((connection) => connection.credentialEnv),
+  ].filter((name): name is string => Boolean(name));
+  const checks: PreflightCheck[] = [
+    {
+      label: "Test scope",
+      status:
+        agent.rules.some((rule) => rule.purpose === "test") ||
+        agent.mcpTools.length
+          ? "pass"
+          : "fail",
+      detail: `${agent.rules.length} path rules and ${agent.mcpTools.length} MCP tools`,
+    },
+    {
+      label: "Run conflict",
+      status: conflict ? "fail" : "pass",
+      detail: conflict
+        ? `${conflict.snapshot.agent.name} has overlapping active work.`
+        : "No overlapping active run was found.",
+    },
+    {
+      label: "Credentials",
+      status:
+        !credentialNames.length ||
+        (await credentialPresent(project, credentialNames))
+          ? "pass"
+          : "fail",
+      detail: credentialNames.length
+        ? "All configured target credentials must be present."
+        : "This project does not require a stored credential.",
+    },
+  ];
+  try {
+    const response = await safeRequest(project.origin, {
+      method: "HEAD",
+      allowLocal: project.allowLocal,
+    });
+    checks.push({
+      label: "Target access",
+      status: "pass",
+      detail: `The target answered with HTTP ${response.status}.`,
+    });
+  } catch {
+    checks.push({
+      label: "Target access",
+      status: "warning",
+      detail:
+        "Lux could not reach the target with a HEAD request. The target can still permit browser or GET access.",
+    });
+  }
+  return {
+    agent,
+    project,
+    checks,
+    ready: !checks.some((check) => check.status === "fail"),
+  };
+}

@@ -62,6 +62,10 @@ export class Store {
       .run(JSON.stringify(row), id, kind);
     return row;
   }
+  remove<K extends keyof Records>(kind: K, id: string) {
+    this.get(kind, id);
+    this.db.prepare("DELETE FROM records WHERE kind=? AND id=?").run(kind, id);
+  }
   forRun<K extends "event" | "evidence" | "finding" | "coverage" | "resource">(
     kind: K,
     runId: string,

@@ -1,6 +1,6 @@
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
-import { ensure, agentSchema } from "./domain.ts";
+import { ensure, agentSchema, setupSchema } from "./domain.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { requiredScope, requireSchedulePermission } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
@@ -21,7 +21,7 @@ export async function customerRequest(
   );
   if (
     request.method !== "POST" ||
-    !/^\/api\/v1\/(projects|agents|tests|agents\/[a-f0-9-]{36}\/runs|findings\/[a-f0-9-]{36}\/verify-fix)$/.test(
+    !/^\/api\/v1\/(projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/runs|findings\/[a-f0-9-]{36}\/verify-fix)$/.test(
       path,
     )
   )
@@ -35,6 +35,8 @@ export async function customerRequest(
     path.endsWith("/runs") && !request.body ? null : await jsonBody(request);
   if (path === "/api/v1/agents")
     requireSchedulePermission(access, agentSchema.parse(body));
+  if (path === "/api/v1/setup")
+    requireSchedulePermission(access, setupSchema.parse(body).agent);
   // Read the bounded body once. Cancelling one side of a cloned stream can
   // wait forever for the other, unread side to be cancelled.
   const bufferedRequest = new Request(request.url, {

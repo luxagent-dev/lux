@@ -16,7 +16,11 @@ import {
   redact,
   MODEL,
   evidenceSummary,
+  setupSchema,
+  validateAgentProject,
+  validationError,
 } from "./domain.ts";
+import { preflight } from "./preflight.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export async function createLux(
@@ -131,17 +135,24 @@ export async function createLux(
               projectSchema.parse(await body(request)),
             ),
           );
+        if (path === "/api/setup" && request.method === "POST") {
+          const input = setupSchema.parse(await body(request));
+          return send(
+            response,
+            201,
+            await store.transaction(async () => {
+              const project = store.insert("project", input.project);
+              const agentInput = { ...input.agent, projectId: project.id };
+              validateAgentProject(agentInput, project);
+              const agent = store.insert("agent", agentInput);
+              return { project, agent };
+            }),
+          );
+        }
         if (path === "/api/agents" && request.method === "POST") {
           const input = agentSchema.parse(await body(request));
           const project = await store.get("project", input.projectId);
-          ensure(
-            input.mcpTools.every((t) =>
-              project.mcps.some((c) =>
-                c.tools.some((tool) => `${c.name}/${tool}` === t),
-              ),
-            ),
-            "Select MCP tools configured for this project.",
-          );
+          validateAgentProject(input, project);
           return send(
             response,
             201,
@@ -185,6 +196,32 @@ export async function createLux(
               }),
             );
           }
+        }
+        const preflightMatch = path.match(
+          /^\/api\/agents\/([a-f0-9-]+)\/preflight$/,
+        );
+        if (preflightMatch && request.method === "POST") {
+          const result = await preflight(
+            store,
+            preflightMatch[1]!,
+            async (_project, names) => names.every((name) => process.env[name]),
+          );
+          if (!process.env.OPENAI_API_KEY)
+            result.checks.unshift({
+              label: "OpenAI access",
+              status: "fail",
+              detail: "Set OPENAI_API_KEY before this run.",
+            });
+          return send(response, 200, {
+            ready:
+              result.ready &&
+              !result.checks.some((check) => check.status === "fail"),
+            checks: result.checks,
+            reservation: {
+              minutes: result.agent.maxMinutes,
+              actions: result.agent.maxActions,
+            },
+          });
         }
         const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
         if (evidenceMatch && request.method === "GET")
@@ -235,6 +272,50 @@ export async function createLux(
             });
           }
         }
+        const entity = path.match(/^\/api\/(projects|agents)\/([a-f0-9-]+)$/);
+        if (entity && request.method === "DELETE") {
+          const kind = entity[1] === "projects" ? "project" : "agent",
+            id = entity[2]!;
+          store.get(kind, id);
+          const runs = store
+            .list("run")
+            .filter((run) =>
+              kind === "project"
+                ? run.snapshot.project.id === id
+                : run.agentId === id,
+            );
+          ensure(
+            !runs.some((run) =>
+              store
+                .forRun("resource", run.id)
+                .some((resource) => resource.state !== "complete"),
+            ),
+            "Finish and verify resource cleanup before deletion.",
+            409,
+          );
+          ensure(
+            !store
+              .active()
+              .some((run) =>
+                kind === "project"
+                  ? run.snapshot.project.id === id
+                  : run.agentId === id,
+              ),
+            "Stop unfinished runs before deletion.",
+            409,
+          );
+          if (kind === "project")
+            ensure(
+              !store.list("agent").some((agent) => agent.projectId === id),
+              "Delete the project's agents first.",
+              409,
+            );
+          store.remove(kind, id);
+          return send(response, 200, {
+            deleted: true,
+            retained: "Historical run records and evidence",
+          });
+        }
         throw new UserError("Route not found.", 404);
       }
       ensure(request.method === "GET", "Method not allowed.", 405);
@@ -260,9 +341,7 @@ export async function createLux(
             : 500;
       const message =
         error instanceof z.ZodError
-          ? error.issues
-              .map((i) => `${i.path.join(".")}: ${i.message}`)
-              .join("; ")
+          ? validationError(error)
           : error instanceof UserError
             ? error.message
             : "Request failed. Check the server or API connection.";
