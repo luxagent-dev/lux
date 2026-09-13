@@ -6,6 +6,11 @@ if (!["podman", "docker"].includes(engine))
 
 const commands = [
   ["node", ["--env-file-if-exists=.env", "scripts/doctor.ts", "--verify"]],
+  [
+    "node",
+    ["--env-file-if-exists=.env", "scripts/migrate.ts"],
+    { DATABASE_URL: process.env.LUX_TEST_DATABASE_URL },
+  ],
   ["npm", ["run", "format:check"]],
   ["npm", ["run", "check"]],
   ["npm", ["test"]],
@@ -16,9 +21,12 @@ const commands = [
   [engine, ["build", "-f", "Dockerfile.worker", "-t", "lux-worker:test", "."]],
 ];
 
-for (const [command, args] of commands) {
+for (const [command, args, environment] of commands) {
   const code = await new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: "inherit" });
+    const child = spawn(command, args, {
+      stdio: "inherit",
+      env: { ...process.env, ...environment },
+    });
     child.once("error", reject);
     child.once("exit", (value) => resolve(value ?? 1));
   });

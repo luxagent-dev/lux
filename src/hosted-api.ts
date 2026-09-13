@@ -41,6 +41,7 @@ import {
 } from "./account-openai.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { preflight } from "./preflight.ts";
+import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
 
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
@@ -76,21 +77,35 @@ export async function jsonBody(request: Request, limit = 128000) {
   }
 }
 export function failure(error: unknown) {
+  const missingTable =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "42P01";
+  const cause =
+    error instanceof DatabaseMigrationError
+      ? error
+      : missingTable
+        ? new DatabaseMigrationError()
+        : error;
   const status =
-    error instanceof UserError
-      ? error.status
-      : error instanceof z.ZodError
+    cause instanceof UserError
+      ? cause.status
+      : cause instanceof z.ZodError
         ? 400
         : 500;
   return Response.json(
     {
-      ...(error instanceof OpenAIKeyError ? { code: error.code } : {}),
+      ...(cause instanceof OpenAIKeyError ||
+      cause instanceof DatabaseMigrationError
+        ? { code: cause.code }
+        : {}),
       error:
         status === 500
           ? "Request failed. Check the service configuration."
-          : error instanceof z.ZodError
-            ? validationError(error)
-            : redact((error as Error).message),
+          : cause instanceof z.ZodError
+            ? validationError(cause)
+            : redact((cause as Error).message),
     },
     { status, headers: { "Cache-Control": "no-store" } },
   );
@@ -104,6 +119,7 @@ export async function hostedAPI(
   const store = sharedStore || new PostgresStore(owner),
     path = new URL(request.url).pathname.replace(/^\/api\/v1(?=\/|$)/, "/api"),
     method = request.method;
+  await requireCurrentSchema(store);
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   if (access) {

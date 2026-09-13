@@ -12,6 +12,7 @@
     "start:local": "npm run build:local && node --env-file-if-exists=.env src/server.ts",
     "worker": "node src/worker.ts",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
+    "deploy:build": "node scripts/vercel-build.ts",
     "check": "tsc --noEmit",
     "build": "node scripts/build-web.mjs && next build",
     "build:local": "tsc -p tsconfig.local.json",
