@@ -21,6 +21,20 @@ try {
     .getByRole("heading", { name: "Create your first test agent" })
     .waitFor();
   await page.getByRole("button", { name: "Create test", exact: true }).click();
+  await page.getByText("Limits and schedule", { exact: true }).click();
+  const findingLimit = page.getByLabel("Maximum findings");
+  assert(await findingLimit.isHidden());
+  assert(await findingLimit.isDisabled());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert(await findingLimit.isVisible());
+  await findingLimit.fill("7");
+  await page.getByLabel("Stop rule").selectOption("first");
+  assert(await findingLimit.isHidden());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert.equal(await findingLimit.inputValue(), "7");
+  await findingLimit.fill("");
+  await page.getByLabel("Stop rule").selectOption("first");
+  await page.getByText("Limits and schedule", { exact: true }).click();
   await page.getByLabel("Project name").fill("Example application");
   await page.getByLabel("Application URL").fill("https://example.test");
   await page
@@ -51,6 +65,7 @@ try {
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
   const savedAgent = app.store.list("agent")[0]!;
+  assert.equal(savedAgent.maxFindings, 1);
   assert.equal(savedAgent.intervalMinutes, 120);
   assert.deepEqual(savedAgent.scheduleWindow, {
     days: [1, 2, 3, 4, 5, 6],
@@ -64,6 +79,11 @@ try {
       exact: true,
     })
     .click();
+  assert(await findingLimit.isHidden());
+  assert(await findingLimit.isDisabled());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert(await findingLimit.isVisible());
+  await findingLimit.fill("7");
   assert.equal(
     await page.getByLabel("Minimum interval (minutes)").inputValue(),
     "120",
@@ -84,6 +104,20 @@ try {
   page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 7);
+  await page
+    .getByRole("button", {
+      name: "Edit Login and session behavior",
+      exact: true,
+    })
+    .click();
+  assert(await findingLimit.isVisible());
+  assert.equal(await findingLimit.inputValue(), "7");
+  await page.getByLabel("Stop rule").selectOption("first");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 1);
   await page
     .getByRole("button", { name: "Check and start", exact: true })
     .click();

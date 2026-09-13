@@ -558,6 +558,16 @@ function openEditor(
       hint.textContent =
         "JSON array. Set name, url, tools, and readOnlyTools. Each agent selects its own tool scope. Writes require a registered HTTP cleanup operation.";
   }
+  if (type === "agent" || type === "setup") {
+    const mode = $<HTMLSelectElement>("f-mode");
+    const maxFindings = $<HTMLInputElement>("f-maxFindings");
+    const updateFindingLimit = () => {
+      maxFindings.disabled = mode.value === "first";
+      maxFindings.parentElement!.hidden = maxFindings.disabled;
+    };
+    mode.addEventListener("change", updateFindingLimit);
+    updateFindingLimit();
+  }
   $<HTMLDialogElement>("editor").showModal();
   if (["project", "setup"].includes(type) && state.hosted) {
     const local = document.querySelector<HTMLInputElement>(
@@ -1102,7 +1112,7 @@ $("editor-form").addEventListener("submit", async (event) => {
           rules: readRules(),
           mcpTools: [],
           mode: get("mode"),
-          maxFindings: Number(get("maxFindings")),
+          maxFindings: get("mode") === "first" ? 1 : Number(get("maxFindings")),
           maxMinutes: Number(get("maxMinutes")),
           maxActions: Number(get("maxActions")),
           intervalMinutes,
@@ -1129,7 +1139,7 @@ $("editor-form").addEventListener("submit", async (event) => {
           .map((s) => s.trim())
           .filter(Boolean),
         mode: get("mode"),
-        maxFindings: Number(get("maxFindings")),
+        maxFindings: get("mode") === "first" ? 1 : Number(get("maxFindings")),
         maxMinutes: Number(get("maxMinutes")),
         maxActions: Number(get("maxActions")),
         intervalMinutes,
