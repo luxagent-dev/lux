@@ -12,6 +12,7 @@ import type { PendingAction, ToolResult } from "./provider.ts";
 import { toolDefinitions } from "./tools.ts";
 import { APIError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
+import { accountProvider, providerError } from "./account-openai.ts";
 
 const requestSchema = z
   .object({
@@ -489,7 +490,7 @@ async function providerOperation(
 export async function workerAPI(
   request: Request,
   operation: string,
-  api = new AgentsAPI(),
+  api?: AgentsAPI,
 ) {
   const input = requestSchema.parse(await jsonBody(request, 256000));
   const token =
@@ -587,7 +588,28 @@ export async function workerAPI(
               input.args,
             ),
           )
-        : await providerOperation(store, run, input.method, input.args, api);
+        : await providerOperation(
+            store,
+            run,
+            input.method,
+            input.args,
+            api || (await accountProvider(store)),
+          ).catch(async (error) => {
+            if (error instanceof APIError) {
+              const safe = providerError(error);
+              if (
+                ["openai_key_invalid", "openai_model_unavailable"].includes(
+                  safe.code,
+                )
+              )
+                await store.query(
+                  "UPDATE lux_openai_keys SET validated=false WHERE owner=$1",
+                  [store.owner],
+                );
+              throw safe;
+            }
+            throw error;
+          });
     await store.query(
       "UPDATE lux_rpc SET state='done',response=$3 WHERE run_id=$1 AND request_id=$2",
       [

@@ -12,6 +12,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { Store } from "./store.ts";
 import { Runner } from "./runner.ts";
+import { AgentsAPI } from "./provider.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
   agentSchema,
@@ -30,7 +31,7 @@ export async function createLux(
   const store = new Store(
     options.directory || process.env.LUX_DATA_DIR || resolve(root, "data"),
   );
-  const runner = new Runner(store);
+  const runner = new Runner(store, new AgentsAPI(process.env.OPENAI_API_KEY));
   const csrf = randomBytes(32).toString("base64url");
   let origin = "";
   function send(response: ServerResponse, status: number, data: unknown) {

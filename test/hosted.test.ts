@@ -53,6 +53,7 @@ test(
     process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "local-test";
     process.env.CLERK_SECRET_KEY = "local-test";
+    process.env.CLERK_WEBHOOK_SIGNING_SECRET = "local-test";
     process.env.OPENAI_API_KEY = "local-test-not-real";
     process.env.CRON_SECRET = "local-test";
     process.env.FLY_APP = "lux-test";
@@ -67,6 +68,12 @@ test(
     await pool.query(
       await readFile(
         new URL("../migrations/001_hosted.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/003_openai_keys.sql", import.meta.url),
         "utf8",
       ),
     );
@@ -110,6 +117,11 @@ test(
     process.env.AWS_ENDPOINT_URL_S3 = `http://127.0.0.1:${address.port}`;
     const target = await createTarget();
     class FakeAPI extends AgentsAPI {
+      override async retrieve(id: string) {
+        return { id, status: "idle" } as Awaited<
+          ReturnType<AgentsAPI["retrieve"]>
+        >;
+      }
       override async latestTurn(_id: string) {
         return null as Awaited<ReturnType<AgentsAPI["latestTurn"]>>;
       }
@@ -163,6 +175,10 @@ test(
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);
+    await alice.query(
+      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+      [owner, seal("sk-test-alice-openai", `${owner}:openai`)],
+    );
     const project = await alice.insert(
       "project",
       projectSchema.parse({
@@ -785,7 +801,7 @@ test(
         verifierSessionIds: [],
       });
       const fly = new FakeFly();
-      await dispatch(fly);
+      await dispatch(fly, fakeAPI);
       assert.equal(fly.machine, null);
       // Due records outside their window, or over their cap, must not queue work.
       const runCount = (await alice.list("run")).length;
@@ -876,7 +892,7 @@ test(
         }
       }
       const lostFly = new LostCreateFly();
-      await dispatch(lostFly);
+      await dispatch(lostFly, fakeAPI);
       assert.equal(
         (
           await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
@@ -885,7 +901,7 @@ test(
         ).rows[0]!.state,
         "launching",
       );
-      await dispatch(lostFly);
+      await dispatch(lostFly, fakeAPI);
       assert.equal(lostFly.creates, 1);
       assert.equal(
         (
@@ -928,7 +944,7 @@ test(
         "Unconfirmed model cancellation must stay pending.",
       );
       await alice.update("run", second.id, { sessionId: undefined });
-      await dispatch(lostFly);
+      await dispatch(lostFly, fakeAPI);
       assert.equal(
         (
           await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
@@ -978,7 +994,7 @@ test(
       assert.equal(code, 0, output);
       assert(!output.includes("private-test-value"));
       assert.equal((await alice.get("run", third.id)).state, "stopped");
-      await dispatch(lostFly);
+      await dispatch(lostFly, fakeAPI);
 
       // An allowance rejection rolls back both ledgers and disables the schedule.
       await pool.query(
@@ -1043,7 +1059,7 @@ test(
       );
       const lastRun = (await alice.list("run"))[0]!;
       await command(alice, lastRun.id, "stop");
-      await dispatch(lostFly);
+      await dispatch(lostFly, fakeAPI);
 
       // A previous month's reservations do not reduce the new allowance.
       await pool.query(
@@ -1073,7 +1089,7 @@ test(
       );
       assert((await alice.get("agent", agent.id)).nextRunAt! > Date.now());
       await command(alice, waitingRun.id, "stop");
-      await dispatch(lostFly);
+      await dispatch(lostFly, fakeAPI);
       const oldGlobalLimit = process.env.LUX_MONTHLY_MINUTES;
       try {
         process.env.LUX_MONTHLY_MINUTES = "1";

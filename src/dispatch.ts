@@ -6,11 +6,9 @@ import { enqueueScheduled } from "./hosted-runs.ts";
 import { ensure } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
+import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
 
-export async function dispatch(
-  fly = new Fly(),
-  api = new AgentsAPI(undefined, 5000),
-) {
+export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
   const pool = database(),
     started = Date.now();
   const scheduled = await pool.query(
@@ -48,6 +46,7 @@ export async function dispatch(
       }
       if (job.state === "queued" && !expired) {
         const claimed = await store.transaction(async () => {
+          await accountProvider(store);
           await store.query(
             "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
           );
@@ -116,6 +115,9 @@ export async function dispatch(
           );
           // Remove compute before any model request can delay this invocation.
           if (machine) await fly.destroy(machine, run.id, job.attempt_id);
+          // Resolve the owner's key only after compute removal. Missing keys
+          // must never prevent worker destruction or select a platform key.
+          let api: AgentsAPI | undefined = injectedAPI;
           let providerStopped = true;
           const sessions = [
             run.sessionId,
@@ -131,10 +133,10 @@ export async function dispatch(
           if (run.sessionCreating) {
             try {
               const recovered = run.sessionAttempt
-                ? await api.findAttempt(
-                    run.sessionAttempt,
-                    Date.parse(run.createdAt),
-                  )
+                ? await (api ||= await accountProvider(
+                    store,
+                    true,
+                  )).findAttempt(run.sessionAttempt, Date.parse(run.createdAt))
                 : undefined;
               if (recovered) {
                 sessions.push(recovered.id);
@@ -159,6 +161,7 @@ export async function dispatch(
             }
             let stopped = false;
             try {
+              api ||= await accountProvider(store, true);
               await api.cancel(id);
               const session = await api.retrieve(id);
               stopped = ["idle", "failed"].includes(session.status);
@@ -244,5 +247,10 @@ export async function dispatch(
       );
     }
   }
+  const deleted = await pool.query(
+    "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND value IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) LIMIT 20",
+  );
+  for (const row of deleted.rows)
+    await eraseDeletedAccountKey(new PostgresStore(row.owner));
   return { processed };
 }

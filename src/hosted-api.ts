@@ -30,6 +30,12 @@ import {
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
 import { customerGuide } from "./customer-guide.ts";
+import {
+  OpenAIKeyError,
+  openaiKeyStatus,
+  saveOpenAIKey,
+  deleteOpenAIKey,
+} from "./account-openai.ts";
 import { findingResolutions } from "./fix-check.ts";
 
 export function csrf(owner: string) {
@@ -74,6 +80,7 @@ export function failure(error: unknown) {
         : 500;
   return Response.json(
     {
+      ...(error instanceof OpenAIKeyError ? { code: error.code } : {}),
       error:
         status === 500
           ? "Request failed. Check the service configuration."
@@ -145,6 +152,12 @@ export async function hostedAPI(
     ensure(result.rowCount, "API token not found.", 404);
     return send({ revoked: true });
   }
+  if (path === "/api/account/openai-key") {
+    if (method === "GET") return send(await openaiKeyStatus(store));
+    if (method === "PUT")
+      return send(await saveOpenAIKey(store, await jsonBody(request, 2048)));
+    if (method === "DELETE") return send(await deleteOpenAIKey(store));
+  }
   const lifecycle = await customerLifecycle(request, store, path);
   if (lifecycle) return lifecycle;
   const fixFinding = path.match(
@@ -160,17 +173,20 @@ export async function hostedAPI(
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
-    const [projects, agents, runs, findings, usage] = await Promise.all([
-      store.list("project"),
-      store.list("agent"),
-      store.list("run"),
-      store.list("finding"),
-      usageLedger(store),
-    ]);
+    const [projects, agents, runs, findings, usage, openaiKey] =
+      await Promise.all([
+        store.list("project"),
+        store.list("agent"),
+        store.list("run"),
+        store.list("finding"),
+        usageLedger(store),
+        openaiKeyStatus(store),
+      ]);
     return send({
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
-      keyPresent: !!process.env.OPENAI_API_KEY,
+      keyPresent: openaiKey.configured && openaiKey.validated,
+      openaiKey,
       hosted: true,
       ready: missingServices().length === 0,
       projects,

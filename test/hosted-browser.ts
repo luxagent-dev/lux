@@ -5,6 +5,7 @@ import {
   randomUUID,
   generateKeyPairSync,
   sign,
+  createHmac,
 } from "node:crypto";
 import { readFile, mkdir } from "node:fs/promises";
 import { Pool } from "pg";
@@ -25,6 +26,12 @@ await pool.query(
 await pool.query(
   await readFile(
     new URL("../migrations/002_customer_access.sql", import.meta.url),
+    "utf8",
+  ),
+);
+await pool.query(
+  await readFile(
+    new URL("../migrations/003_openai_keys.sql", import.meta.url),
     "utf8",
   ),
 );
@@ -60,7 +67,16 @@ function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
 }
 const child = spawn(
   process.execPath,
-  ["node_modules/next/dist/bin/next", "start", "-p", "3197", "-H", "localhost"],
+  [
+    "--import",
+    "./test/openai-fixture.ts",
+    "node_modules/next/dist/bin/next",
+    "start",
+    "-p",
+    "3197",
+    "-H",
+    "localhost",
+  ],
   {
     env: {
       ...process.env,
@@ -74,6 +90,8 @@ const child = spawn(
       LUX_CSRF_SECRET: secret,
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
       CLERK_SECRET_KEY: "sk_live_local_only",
+      CLERK_WEBHOOK_SIGNING_SECRET:
+        "whsec_" + Buffer.alloc(32, 3).toString("base64"),
       CLERK_JWT_KEY: publicKey
         .export({ type: "spki", format: "pem" })
         .toString(),
@@ -282,6 +300,37 @@ try {
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
+    .getByRole("heading", { name: "Your OpenAI key", exact: true })
+    .waitFor();
+  assert.equal(
+    (await pool.query("SELECT 1 FROM lux_jobs WHERE owner=$1", [owner]))
+      .rowCount,
+    0,
+  );
+  await page
+    .getByLabel("OpenAI API key", { exact: true })
+    .fill("sk-test-invalid-openai");
+  await page.getByRole("button", { name: "Validate and save" }).click();
+  await page
+    .locator("#openai-error")
+    .filter({ hasText: "Your OpenAI key was rejected" })
+    .waitFor();
+  assert.equal(
+    await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
+    "",
+  );
+  await page
+    .getByLabel("OpenAI API key", { exact: true })
+    .fill("sk-test-browser-openai");
+  await page.getByRole("button", { name: "Validate and save" }).click();
+  await page.locator("#openai-editor").waitFor({ state: "hidden" });
+  assert(
+    !(await (await context.request.get(`${origin}/api/state`)).text()).includes(
+      "sk-test-browser-openai",
+    ),
+  );
+  await page.getByRole("button", { name: "Start agent", exact: true }).click();
+  await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
   await page.getByRole("button", { name: "Stop and clean up" }).click();
@@ -290,6 +339,19 @@ try {
   await page.getByText("Actions used", { exact: true }).waitFor();
   assert.match(await page.locator("#usage-ledger").innerText(), /0 \/ 30/);
   await page.getByText("Stopping", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "OpenAI key", exact: true }).click();
+  assert.equal(
+    await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
+    "",
+  );
+  await page.getByRole("button", { name: "Remove key", exact: true }).click();
+  await page
+    .locator("#openai-error")
+    .filter({ hasText: "Stop all runs" })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Close OpenAI settings", exact: true })
+    .click();
   await page.getByRole("link", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
@@ -378,6 +440,62 @@ try {
     fullPage: true,
   });
   assert.deepEqual(errors, []);
+  const deletedUser = `user_deleted_${randomUUID()}`;
+  await pool.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,'encrypted-test-value',true)",
+    [`clerk:${deletedUser}`],
+  );
+  const webhookBody = JSON.stringify({
+    type: "user.deleted",
+    data: { id: deletedUser, deleted: true },
+    object: "event",
+  });
+  assert.equal(
+    (
+      await fetch(`${origin}/api/clerk-webhook`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: webhookBody,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await pool.query("SELECT value FROM lux_openai_keys WHERE owner=$1", [
+        `clerk:${deletedUser}`,
+      ])
+    ).rows[0]!.value,
+    "encrypted-test-value",
+  );
+  const webhookId = randomUUID(),
+    timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac("sha256", Buffer.alloc(32, 3))
+    .update(`${webhookId}.${timestamp}.${webhookBody}`)
+    .digest("base64");
+  assert.equal(
+    (
+      await fetch(`${origin}/api/clerk-webhook`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "svix-id": webhookId,
+          "svix-timestamp": timestamp,
+          "svix-signature": `v1,${signature}`,
+        },
+        body: webhookBody,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await pool.query("SELECT value FROM lux_openai_keys WHERE owner=$1", [
+        `clerk:${deletedUser}`,
+      ])
+    ).rows[0]!.value,
+    null,
+  );
   console.log(
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );

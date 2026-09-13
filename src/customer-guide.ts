@@ -10,6 +10,8 @@ export const customerGuide = {
   authentication:
     "Authorization: Bearer <token>. Create and revoke tokens in the signed-in API tokens dialog. Tokens cannot create tokens or bypass account ownership.",
   scopes,
+  openaiKey:
+    "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
   copyAgent:
     "Read GET /agents/{id}, then POST /agents with its assignment fields, a new name, the destination projectId, and intervalMinutes:0. Use a new Idempotency-Key. Send only fields in the agent schema. The destination must belong to your account and provide the selected MCP tools. Its URL, credentials, and project notes apply to the copy. Runs and history are not copied. Review the target scope before enabling a schedule.",
   scheduledAgents:
@@ -29,6 +31,19 @@ export const customerGuide = {
       "/account",
       "read",
       "Account identity, limits, month, reserved and remaining minutes, active workers. Minutes are not a dollar estimate.",
+    ],
+    [
+      "GET",
+      "/account/openai-key",
+      "read",
+      "OpenAI key status; never the saved key",
+    ],
+    ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
+    [
+      "DELETE",
+      "/account/openai-key",
+      "credentials",
+      "Remove the saved key after run cleanup",
     ],
     [
       "PUT",

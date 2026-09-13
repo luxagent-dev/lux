@@ -4,6 +4,7 @@ import { Runner } from "./runner.ts";
 import { seal, digest } from "./secrets.ts";
 import { ensure, redact, UserError } from "./domain.ts";
 import type { AgentInput, UsageLedger } from "./domain.ts";
+import { accountProvider } from "./account-openai.ts";
 import { prepareFix } from "./fix-check.ts";
 
 class AllowanceError extends UserError {
@@ -96,10 +97,10 @@ export function missingServices() {
   return [
     "APP_ORIGIN",
     "DATABASE_URL",
-    "OPENAI_API_KEY",
     "LUX_CSRF_SECRET",
     "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
     "CLERK_SECRET_KEY",
+    "CLERK_WEBHOOK_SIGNING_SECRET",
     "LUX_ENCRYPTION_KEY",
     "CRON_SECRET",
     "FLY_APP",
@@ -122,6 +123,7 @@ export async function enqueue(
     503,
   );
   return store.transaction(async () => {
+    await accountProvider(store);
     await store.query(
       "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
       [store.owner],
