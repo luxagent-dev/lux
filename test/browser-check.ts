@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createLux } from "../src/server.ts";
+import { projectSchema } from "../src/domain.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-ui-"));
 const app = await createLux({ directory, port: 0, worker: false }),
@@ -247,6 +248,112 @@ try {
     path: "test-results/agents-mobile.png",
     fullPage: true,
   });
+  // A copy uses the destination configuration and never starts a schedule by default.
+  const connection = {
+    name: "logs",
+    url: "https://logs.example.test/mcp",
+    credentialEnv: "",
+    tools: ["search"],
+    readOnlyTools: ["search"],
+  };
+  const destination = app.store.insert(
+    "project",
+    projectSchema.parse({
+      name: "Staging",
+      origin: "https://staging.example.test",
+      mcps: [connection],
+    }),
+  );
+  const incompatible = app.store.insert(
+    "project",
+    projectSchema.parse({
+      name: "No tools",
+      origin: "https://other.example.test",
+    }),
+  );
+  const source = app.store.update("agent", run.agentId, {
+    intervalMinutes: 60,
+    nextRunAt: Date.now() + 3600000,
+    mcpTools: ["logs/search"],
+    maxActions: 37,
+    maxMinutes: 9,
+    maxFindings: 3,
+    mode: "coverage",
+    role: "Tester",
+  });
+  await page.goto(`${app.origin}/#agent/${source.id}`);
+  await page.getByRole("button", { name: "Copy agent", exact: true }).click();
+  assert.equal(
+    await page
+      .getByLabel("Repeat every (minutes)", { exact: true })
+      .inputValue(),
+    "0",
+  );
+  assert.equal(
+    await page.getByLabel("Project", { exact: true }).inputValue(),
+    "",
+  );
+  assert.equal(
+    await page.getByLabel("Assignment", { exact: true }).inputValue(),
+    source.task,
+  );
+  await page.screenshot({
+    path: "test-results/copy-agent-mobile.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(app.store.list("agent").length, 1);
+  await page.getByRole("button", { name: "Copy agent", exact: true }).click();
+  await page
+    .getByLabel("Project", { exact: true })
+    .selectOption(incompatible.id);
+  await page.getByRole("button", { name: "Create copy", exact: true }).click();
+  await page
+    .locator("#form-error")
+    .filter({ hasText: "Select MCP tools configured for this project." })
+    .waitFor();
+  assert.equal(app.store.list("agent").length, 1);
+  await page
+    .getByLabel("Project", { exact: true })
+    .selectOption(destination.id);
+  await page.getByRole("button", { name: "Create copy", exact: true }).click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  const copied = app.store.list("agent").find((a) => a.id !== source.id)!;
+  assert(copied);
+  assert.equal(copied.projectId, destination.id);
+  assert.equal(copied.name, `${source.name} (copy)`);
+  for (const key of [
+    "task",
+    "role",
+    "rules",
+    "mcpTools",
+    "mode",
+    "maxActions",
+    "maxMinutes",
+    "maxFindings",
+  ] as const)
+    assert.deepEqual(copied[key], source[key]);
+  assert.equal(copied.intervalMinutes, 0);
+  assert.equal(copied.nextRunAt, undefined);
+  assert.deepEqual(app.store.get("agent", source.id), source);
+  assert.equal(app.store.list("run").length, 1);
+  await page.getByRole("heading", { name: copied.name, exact: true }).waitFor();
+  await page.getByText("No runs yet.", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Edit assignment", exact: true })
+    .click();
+  await page
+    .getByLabel("Assignment", { exact: true })
+    .fill("Only the copy changes.");
+  await page
+    .getByRole("button", { name: "Save assignment", exact: true })
+    .click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", source.id).task, source.task);
+  assert.equal(
+    app.store.get("agent", copied.id).task,
+    "Only the copy changes.",
+  );
   app.store.db
     .prepare("DELETE FROM records WHERE kind=? AND id=?")
     .run("agent", run.agentId);
