@@ -10,7 +10,7 @@ export const customerGuide = {
     "Authorization: Bearer <token>. Create and revoke tokens in the signed-in API tokens dialog. Tokens cannot create tokens or bypass account ownership.",
   scopes,
   scheduledAgents:
-    "Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
+    "Schedule windows use UTC. Set scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). The start is included; the end is excluded. Overnight windows belong to the start day. The interval is measured from the last run, including manual runs. Monthly counts include all admitted scheduled runs, even failed or stopped runs, and reset in a new UTC month. Windows control run admission; active work can finish after the window ends. Manual starts bypass windows and do not use the scheduled run count. Creating or changing a scheduled agent requires both write and run permissions. This also applies when disabling a schedule or replaying a create request. Manual agents only require write permission.",
   idempotency:
     "POST projects, agents, tests, and agents/{id}/runs require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
   operations: [

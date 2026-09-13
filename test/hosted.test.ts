@@ -191,10 +191,30 @@ test(
         () => bob.insert("agent", { ...agent, projectId: project.id }),
         /not found/,
       );
+      const usageBefore = (
+        await pool.query("SELECT * FROM lux_usage ORDER BY owner,month")
+      ).rows;
+      await assert.rejects(enqueue(alice, agent.id, true), /schedule/);
+      assert.deepEqual(
+        (await pool.query("SELECT * FROM lux_usage ORDER BY owner,month")).rows,
+        usageBefore,
+      );
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: 1,
+        scheduleWindow: {
+          days: [0, 1, 2, 3, 4, 5, 6],
+          start: "00:00",
+          end: "24:00",
+          maxRunsPerMonth: 1,
+        },
+      });
       const starts = await Promise.allSettled([
-        enqueue(alice, agent.id),
-        enqueue(new PostgresStore(owner), agent.id),
+        enqueue(alice, agent.id, true),
+        enqueue(new PostgresStore(owner), agent.id, true),
       ]);
+      assert.equal((await alice.get("agent", agent.id)).scheduledRuns, 1);
+      await alice.update("agent", agent.id, { intervalMinutes: 0 });
       assert.equal(starts.filter((s) => s.status === "fulfilled").length, 1);
       const run = (await alice.list("run"))[0]!;
       const job = (

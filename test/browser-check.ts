@@ -36,8 +36,46 @@ try {
     .fill(
       "GET /login test\nPOST /api/login test session\nGET /api/session support",
     );
+  await page.getByLabel("Minimum interval (minutes)").fill("120");
+  await page.getByLabel("Sunday", { exact: true }).uncheck();
+  await page.getByLabel("Start time (UTC)").fill("09:00");
+  await page.getByLabel("End time (UTC)").fill("17:00");
+  await page.getByLabel("Maximum scheduled runs per month").fill("12");
   await page.locator("#save-editor").click();
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
+  const savedAgent = app.store.list("agent")[0]!;
+  assert.equal(savedAgent.intervalMinutes, 120);
+  assert.deepEqual(savedAgent.scheduleWindow, {
+    days: [1, 2, 3, 4, 5, 6],
+    start: "09:00",
+    end: "17:00",
+    maxRunsPerMonth: 12,
+  });
+  await page
+    .getByRole("button", {
+      name: "Edit Login and session behavior",
+      exact: true,
+    })
+    .click();
+  assert.equal(
+    await page.getByLabel("Minimum interval (minutes)").inputValue(),
+    "120",
+  );
+  assert.equal(
+    await page.getByLabel("Sunday", { exact: true }).isChecked(),
+    false,
+  );
+  assert.equal(await page.getByLabel("End time (UTC)").inputValue(), "17:00");
+  await mkdir("test-results", { recursive: true });
+  await page
+    .getByLabel("Maximum scheduled runs per month")
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "test-results/schedule-editor.png",
+    fullPage: true,
+  });
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
     .getByRole("heading", { name: "Login and session behavior" })

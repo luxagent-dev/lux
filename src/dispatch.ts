@@ -14,7 +14,7 @@ export async function dispatch(
   const pool = database(),
     started = Date.now();
   const scheduled = await pool.query(
-    "SELECT owner,id FROM lux_records WHERE kind='agent' AND (data->>'intervalMinutes')::int>0 AND (data->>'nextRunAt')::bigint<=$1 ORDER BY sequence LIMIT 20",
+    "SELECT owner,id FROM lux_records WHERE kind='agent' AND (data->>'intervalMinutes')::int>0 AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
     [Date.now()],
   );
   for (const row of scheduled.rows) {
@@ -23,7 +23,7 @@ export async function dispatch(
       await store.transaction(async () => {
         const agent = await store.get("agent", row.id);
         if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
-        await enqueue(store, row.id);
+        await enqueue(store, row.id, true);
       });
     } catch {
       await store.update("agent", row.id, { nextRunAt: Date.now() + 60000 });
