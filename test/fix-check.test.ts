@@ -207,6 +207,62 @@ test("browser response verification replays its parent action once", async () =>
     await f.close();
   }
 });
+test("a missing final response cannot reuse a passing earlier response", async () => {
+  const f = await fixture(true);
+  try {
+    const network = f.store
+      .forRun("evidence", f.source.id)
+      .find((e) => e.kind === "browser_network")!;
+    const lastNetwork = f.store.insert("evidence", network);
+    f.store.insert("evidence", {
+      ...f.evidence,
+      action: { identity: "original", action: "inspect" },
+    });
+    f.store.update("finding", f.finding.id, {
+      evidenceIds: [lastNetwork.id],
+      assertion: { field: "status", operator: "equals", value: 401 },
+    });
+    f.setFixed();
+    const run = await f.runner.startFix(f.finding.id);
+    assert.equal(run.fixCheck?.steps.length, 2);
+    await f.runner.step(run.id);
+    await f.runner.step(run.id);
+    await assert.rejects(f.runner.step(run.id), /matching response/);
+    assert.equal(f.store.get("run", run.id).fixResult, undefined);
+  } finally {
+    await f.close();
+  }
+});
+test("a blocked final browser action cannot clear a finding", async () => {
+  const f = await fixture(true);
+  try {
+    const network = f.store
+      .forRun("evidence", f.source.id)
+      .find((e) => e.kind === "browser_network")!;
+    f.store.update("finding", f.finding.id, {
+      evidenceIds: [network.id],
+      assertion: { field: "status", operator: "equals", value: 401 },
+    });
+    f.setFixed();
+    const execute = f.runner.executor.browserAction.bind(f.runner.executor);
+    f.runner.executor.browserAction = async (...args) => {
+      const observed = await execute(...args);
+      return {
+        ...observed,
+        observation: {
+          ...observed.observation,
+          blocked: ["A required request was blocked"],
+        },
+      };
+    };
+    const run = await f.runner.startFix(f.finding.id);
+    await f.runner.step(run.id);
+    await assert.rejects(f.runner.step(run.id), /matching response/);
+    assert.equal(f.store.get("run", run.id).fixResult, undefined);
+  } finally {
+    await f.close();
+  }
+});
 test("missing inputs, changed assertion targets, and lost identities cannot pass", async () => {
   const f = await fixture();
   try {

@@ -153,9 +153,13 @@ async function storeOperation(
     if (kind === "run") {
       runPatch.parse(data);
       if (
-        ["fixIndex", "fixInFlight", "fixContext", "fixResult"].some(
-          (k) => k in data,
-        )
+        [
+          "fixIndex",
+          "fixInFlight",
+          "fixContext",
+          "fixEvidenceId",
+          "fixResult",
+        ].some((k) => k in data)
       )
         ensure(run.fixCheck, "This is not a fix check.", 403);
       if (run.fixCheck) {
@@ -180,6 +184,18 @@ async function storeOperation(
           "Saved actions must complete in order.",
           409,
         );
+        if (data.fixEvidenceId !== undefined) {
+          ensure(
+            run.fixInFlight &&
+              data.fixIndex === run.fixCheck.steps.length &&
+              matchingFixEvidence(
+                run,
+                await store.get("evidence", String(data.fixEvidenceId)),
+              ),
+            "Fix evidence must come from the completed saved procedure.",
+            409,
+          );
+        }
       }
       if (data.fixResult) {
         const result = data.fixResult as NonNullable<Run["fixResult"]>;
@@ -193,7 +209,8 @@ async function storeOperation(
         );
         const evidence = await store.get("evidence", result.evidenceId);
         ensure(
-          matchingFixEvidence(run, evidence) &&
+          result.evidenceId === run.fixEvidenceId &&
+            matchingFixEvidence(run, evidence) &&
             result.status ===
               (checkAssertion(evidence, run.fixCheck.assertion)
                 ? "fixed"

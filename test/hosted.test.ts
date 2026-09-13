@@ -220,12 +220,16 @@ test(
           surface: "/api/correct/login",
           method: "POST",
           severity: "medium",
-          expected: "HTTP 401",
-          actual: "HTTP 200",
+          expected: "Invalid credentials in the response body",
+          actual: "Empty response object",
           basis: project.notes,
           steps: "Submit an empty login request",
           evidenceIds: [saved.id],
-          assertion: { field: "status", operator: "equals", value: 401 },
+          assertion: {
+            field: "body",
+            operator: "contains",
+            value: "Invalid credentials",
+          },
           status: "confirmed",
           fingerprint: "hosted-fix-fixture",
         });
@@ -306,6 +310,20 @@ test(
         );
         const replay = new Runner(fixStore, new RemoteAgentsAPI(fixRpc));
         process.env.LUX_TARGET_TEST = "fix-test-only";
+        await replay.step(fix.id);
+        const currentFix = await alice.get("run", fix.id);
+        assert(currentFix.fixEvidenceId);
+        for (const result of [
+          {
+            status: "still_failing" as const,
+            evidenceId: currentFix.fixEvidenceId,
+          },
+          { status: "fixed" as const, evidenceId: saved.id },
+        ])
+          await assert.rejects(
+            async () => fixStore.update("run", fix.id, { fixResult: result }),
+            /does not match/,
+          );
         for (
           let i = 0;
           i < 6 && (await alice.get("run", fix.id)).state !== "completed";

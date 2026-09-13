@@ -684,31 +684,46 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         run.id,
         `Replaying saved action ${index + 1} of ${check.steps.length}.`,
       );
+      const finalStep = index === check.steps.length - 1;
+      const before = finalStep
+        ? (await this.store.forRun("evidence", run.id)).length
+        : 0;
+      let observed: Evidence;
       if (step.kind === "http")
-        await this.executor.http(run, schemas.http_request.parse(step.action));
+        observed = await this.executor.http(
+          run,
+          schemas.http_request.parse(step.action),
+        );
       else if (step.kind === "browser")
-        await this.executor.browserAction(
+        observed = await this.executor.browserAction(
           run,
           schemas.browser.parse(step.action),
         );
-      else await this.executor.mcp(run, schemas.mcp.parse(step.action));
+      else
+        observed = await this.executor.mcp(run, schemas.mcp.parse(step.action));
+      let result: Evidence | undefined;
+      if (finalStep && !observed.observation.blocked?.length) {
+        const records = await this.store.forRun("evidence", run.id);
+        const end = records.findIndex((e) => e.id === observed.id);
+        const fresh = await Promise.all(
+          records
+            .slice(before, end + 1)
+            .map((e) => this.store.get("evidence", e.id)),
+        );
+        result = fresh.reverse().find((e) => matchingFixEvidence(run, e));
+      }
       await this.store.update("run", run.id, {
         fixIndex: index + 1,
         fixInFlight: false,
+        ...(result ? { fixEvidenceId: result.id } : {}),
       });
       return;
     }
-    const records = await this.store.forRun("evidence", run.id);
-    let result: Evidence | undefined;
-    for (const record of [...records].reverse()) {
-      const full = await this.store.get("evidence", record.id);
-      if (matchingFixEvidence(run, full)) {
-        result = full;
-        break;
-      }
-    }
+    const result = run.fixEvidenceId
+      ? await this.store.get("evidence", run.fixEvidenceId)
+      : undefined;
     ensure(
-      result,
+      result && matchingFixEvidence(run, result),
       "No complete matching response was recorded. The issue remains open.",
       409,
     );

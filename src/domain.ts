@@ -142,6 +142,7 @@ export interface Run extends RecordBase {
   fixIndex?: number;
   fixInFlight?: boolean;
   fixContext?: string;
+  fixEvidenceId?: string;
   fixResult?: { status: "fixed" | "still_failing"; evidenceId: string };
   model?: string;
   prompts?: { explore: string; verify: string };

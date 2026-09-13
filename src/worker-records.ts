@@ -75,6 +75,7 @@ export const runPatch = z
     fixIndex: z.number().int().min(0).max(40).optional(),
     fixInFlight: z.boolean().optional(),
     fixContext: id.optional(),
+    fixEvidenceId: id.optional(),
     fixResult: z
       .object({ status: z.enum(["fixed", "still_failing"]), evidenceId: id })
       .strict()
