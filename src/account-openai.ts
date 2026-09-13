@@ -81,7 +81,7 @@ export async function accountProvider(store: PostgresStore, cleanup = false) {
 }
 async function requireIdle(store: PostgresStore) {
   const jobs = await store.query(
-    "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked') LIMIT 1",
+    "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired' LIMIT 1",
     [store.owner],
   );
   const sessions = await store.query(
@@ -143,7 +143,7 @@ export async function deleteOpenAIKey(store: PostgresStore) {
 }
 export async function eraseDeletedAccountKey(store: PostgresStore) {
   await store.query(
-    "UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked')) AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed)",
+    "UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed)",
     [store.owner],
   );
 }
@@ -158,7 +158,7 @@ export async function requestAccountDeletion(store: PostgresStore) {
       [store.owner],
     );
     await store.query(
-      "UPDATE lux_jobs SET expires_at=now() WHERE owner=$1 AND state NOT IN ('retired','blocked')",
+      "UPDATE lux_jobs SET expires_at=now(),state=CASE WHEN state='blocked' THEN 'retiring' ELSE state END WHERE owner=$1 AND state<>'retired'",
       [store.owner],
     );
     await store.query(

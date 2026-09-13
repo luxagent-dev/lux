@@ -248,7 +248,7 @@ export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
     }
   }
   const deleted = await pool.query(
-    "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND value IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state NOT IN ('retired','blocked')) AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) LIMIT 20",
+    "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND value IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) LIMIT 20",
   );
   for (const row of deleted.rows)
     await eraseDeletedAccountKey(new PostgresStore(row.owner));

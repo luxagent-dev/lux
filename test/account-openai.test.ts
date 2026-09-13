@@ -247,6 +247,9 @@ test(
         assert(!JSON.stringify(body).includes(keys.get(alice.owner)!));
       }
       rejectKey = false;
+      await alice.query("UPDATE lux_jobs SET state='blocked' WHERE run_id=$1", [
+        run.id,
+      ]);
       await requestAccountDeletion(alice);
       await requestAccountDeletion(alice);
       assert.equal((await openaiKeyStatus(alice)).configured, false);
@@ -258,6 +261,14 @@ test(
           )
         ).rows[0]!.value,
         "Keep cleanup credential until sessions stop.",
+      );
+      assert.equal(
+        (
+          await alice.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+            run.id,
+          ])
+        ).rows[0]!.state,
+        "retiring",
       );
       await assert.rejects(() => enqueue(alice, agent.id), {
         code: "openai_key_required",
