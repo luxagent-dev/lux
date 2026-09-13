@@ -73,9 +73,12 @@ let state: State;
 let tab = "overview";
 let runPage = 0;
 let editing:
-  { type: "agent" | "project" | "credential"; id?: string } | undefined;
+  | { type: "agent" | "project" | "credential"; id?: string; copy?: boolean }
+  | undefined;
 let detail: Detail | undefined;
 let loading = false;
+let renderedData = "";
+let renderRequested = false;
 function notice(message: string) {
   $("notice").textContent = message;
   $("notice").hidden = !message;
@@ -98,7 +101,8 @@ async function request<T>(
   return result;
 }
 const currentRoute = () => location.hash.slice(1).split("/");
-async function refresh() {
+async function refresh(force = false) {
+  renderRequested ||= force;
   if (loading) return;
   loading = true;
   try {
@@ -122,14 +126,21 @@ async function refresh() {
         .map((p) => `<option value="${p.id}">${esc(p.name)}</option>`)
         .join("");
     filter.value = selected;
+    const routeKey = location.hash;
     const [route, id] = currentRoute();
     if (route === "run" && id)
       detail = await request<Detail>(`/api/runs/${id}`);
+    if (location.hash !== routeKey) {
+      renderRequested = true;
+      return;
+    }
     // Preserve focus, open evidence, and selection while the operator inspects a run.
     if (
-      !$<HTMLDialogElement>("editor").open &&
-      !document.querySelector("#content input:focus") &&
-      !document.querySelector("#content details[open]")
+      renderRequested ||
+      (!$<HTMLDialogElement>("editor").open &&
+        !document.querySelector("#content input:focus") &&
+        !document.querySelector("#content details[open]") &&
+        JSON.stringify({ state, detail }) !== renderedData)
     )
       render();
   } catch (error) {
@@ -140,6 +151,8 @@ async function refresh() {
 }
 function render() {
   if (!state) return;
+  renderedData = JSON.stringify({ state, detail });
+  renderRequested = false;
   const [route = "agents", id] = currentRoute();
   const isFindings = route === "findings";
   const isRuns = route === "runs";
@@ -194,7 +207,8 @@ function render() {
           .toLowerCase()
           .includes(query),
     );
-    $("count").textContent = `${runs.length} runs`;
+    $("count").textContent =
+      `${runs.length} ${runs.length === 1 ? "run" : "runs"}`;
     $("content").innerHTML = runs.length
       ? runList(runs)
       : '<div class="empty"><h2>No matching runs</h2><p>Start an agent to record its tests and results.</p></div>';
@@ -246,13 +260,13 @@ function renderAgent(id: string) {
   if (!agent) return;
   const runs = state.runs.filter((r) => r.agentId === id);
   $("content").innerHTML =
-    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `At least ${agent.intervalMinutes} minutes apart · ${esc((agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", "))} · ${esc(agent.scheduleWindow?.start ?? "00:00")}–${esc(agent.scheduleWindow?.end ?? "24:00")} UTC · Maximum ${agent.scheduleWindow?.maxRunsPerMonth ?? 30} scheduled runs per month` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#agents">← All agents</a><div class="detail-head"><p>${esc(agent.task)}</p><div class="actions"><button data-edit="${id}">Edit assignment</button><button data-copy="${id}">Copy agent</button><button class="primary" data-start="${id}">Start agent</button></div></div><div class="detail-grid"><div class="panel"><h3>Runs</h3>${runs.length ? runList(runs) : "<p>No runs yet.</p>"}</div><div class="panel"><h3>Assignment</h3><dl class="facts"><dt>Role</dt><dd>${esc(agent.role)}</dd><dt>Stop rule</dt><dd>${agent.mode === "first" ? "First confirmed bug" : "Complete scoped coverage"}</dd><dt>Limits</dt><dd>${agent.maxMinutes} minutes · ${agent.maxActions} requests</dd><dt>Schedule</dt><dd>${agent.intervalMinutes ? `At least ${agent.intervalMinutes} minutes apart · ${esc((agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", "))} · ${esc(agent.scheduleWindow?.start ?? "00:00")}–${esc(agent.scheduleWindow?.end ?? "24:00")} UTC · Maximum ${agent.scheduleWindow?.maxRunsPerMonth ?? 30} scheduled runs per month` : "Manual"}</dd><dt>Model</dt><dd>${esc(state.model)}</dd></dl><h3>Scope</h3>${agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)} · ${esc(r.effect)}</p>`).join("")}</div></div>`;
 }
 function runRow(run: RunSummary): string {
   const count = state.findings.filter(
     (f) => f.runId === run.id && f.status === "confirmed",
   ).length;
-  return `<a class="run-row" href="#run/${run.id}"><div><div class="name">${esc(run.agentName)}</div><div class="sub">${date(run.createdAt)} · ${run.actions} actions · ${count} confirmed findings</div><div class="sub">${esc(run.stopReason || "")}</div></div>${badge(run.state)}</a>`;
+  return `<a class="run-row" href="#run/${run.id}"><div><div class="name">${esc(run.agentName)}</div><div class="sub">${date(run.createdAt)} · ${run.actions} actions · confirmed findings: ${count}</div><div class="sub">${esc(run.stopReason || "")}</div></div>${badge(run.state)}</a>`;
 }
 function runList(runs: RunSummary[]): string {
   runPage = Math.min(runPage, Math.max(0, Math.ceil(runs.length / 50) - 1));
@@ -286,7 +300,7 @@ function renderRun(data: Detail) {
     const pending = findings.filter((f) =>
       ["candidate", "unresolved"].includes(f.status),
     );
-    pane = `<h3>Result</h3><p>${confirmed.length} confirmed findings · ${pending.length} candidates or unresolved findings · ${evidence.length} evidence records</p><p>${esc(run.stopReason || (terminal ? "No stop reason recorded." : "This run is not complete."))}</p>${confirmed.map((f) => findingHtml(f, evidence)).join("") || "<p>No confirmed defect recorded. This does not prove that the software has no defects.</p>"}<h3>Test coverage</h3>${coverage.length ? coverage.map((c) => `<div class="run-row"><div>${esc(c.description)}<div class="sub">${esc(c.key)} · ${c.evidenceIds.length} evidence records</div></div>${badge(c.status)}</div>`).join("") : "<p>No coverage records saved.</p>"}<p class="muted">Planned means not completed. An action or an HTTP success status alone is not a passed test.</p><h3>Task prompt</h3><p class="prompt-text">${esc(run.snapshot.agent.task)}</p><h3>Expected behavior</h3><p class="prompt-text">${esc(run.snapshot.project.notes || "No project notes saved.")}</p><details class="finding"><summary>System prompts</summary><p>Saved configuration for this run. Action evidence shows what executed.</p>${run.prompts ? `<h3>Explorer</h3><p class="prompt-text">${esc(run.prompts.explore)}</p><h3>Verifier</h3><p class="prompt-text">${esc(run.prompts.verify)}</p>` : "<p>System prompts were not saved for this older run.</p>"}</details>`;
+    pane = `<h3>Result</h3><p>Confirmed findings: ${confirmed.length} · Pending review: ${pending.length} · Evidence records: ${evidence.length}</p><p>${esc(run.stopReason || (terminal ? "No stop reason recorded." : "This run is not complete."))}</p>${confirmed.map((f) => findingHtml(f, evidence)).join("") || "<p>No confirmed defect recorded. This does not prove that the software has no defects.</p>"}<h3>Test coverage</h3>${coverage.length ? coverage.map((c) => `<div class="run-row"><div>${esc(c.description)}<div class="sub">${esc(c.key)} · ${c.evidenceIds.length} evidence records</div></div>${badge(c.status)}</div>`).join("") : "<p>No coverage records saved.</p>"}<p class="muted">Planned means not completed. An action or an HTTP success status alone is not a passed test.</p><h3>Task prompt</h3><p class="prompt-text">${esc(run.snapshot.agent.task)}</p><h3>Expected behavior</h3><p class="prompt-text">${esc(run.snapshot.project.notes || "No project notes saved.")}</p><details class="finding"><summary>System prompts</summary><p>Saved configuration for this run. Action evidence shows what executed.</p>${run.prompts ? `<h3>Explorer</h3><p class="prompt-text">${esc(run.prompts.explore)}</p><h3>Verifier</h3><p class="prompt-text">${esc(run.prompts.verify)}</p>` : "<p>System prompts were not saved for this older run.</p>"}</details>`;
   }
   if (tab === "traces")
     pane = `<p>Recorded actions in time order. Expand an action for saved inputs and results. Secrets are removed. These records are not the model's private reasoning.</p>${
@@ -336,7 +350,7 @@ function renderRun(data: Detail) {
           .join("")
       : "<p>No disposable resources registered.</p>";
   $("content").innerHTML =
-    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${esc(run.snapshot.agent.task)}</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
+    `<a class="back" href="#runs">← All runs</a><div class="detail-head"><div>${badge(run.state)}<p>${run.actions} actions · ${run.snapshot.agent.rules.length} scope rules</p></div><div class="actions">${canPause ? `<button data-control="pause" data-run="${run.id}">Pause</button>` : ""}${canResume ? `<button data-control="resume" data-run="${run.id}">Resume</button>` : ""}${!terminal ? `<button data-control="stop" data-run="${run.id}">Stop and clean up</button>` : ""}<a href="/api/runs/${run.id}/export"><button>Export</button></a></div></div>${run.error ? `<div class="status-note">${esc(run.error)}</div>` : ""}<div class="detail-grid"><div><div class="tabs">${["overview", "traces", "activity", "findings", "coverage", "cleanup"].map((t) => `<button data-tab="${t}" class="${tab === t ? "selected" : ""}">${t.charAt(0).toUpperCase() + t.slice(1)}${t === "findings" && findings.length ? ` (${findings.length})` : ""}</button>`).join("")}</div>${pane}${["running", "verifying"].includes(run.state) ? `<form id="message-form" class="message-form"><input id="message" aria-label="Instructions for agent" placeholder="Guide the agent within its current scope" required maxlength="10000"><button type="submit">Send</button></form>` : ""}</div><div class="panel"><h3>Run details</h3><dl class="facts"><dt>Model</dt><dd>${esc(run.model || "Not saved for this older run")}</dd><dt>Started</dt><dd>${date(run.createdAt)}</dd><dt>Role</dt><dd>${esc(run.snapshot.agent.role)}</dd><dt>Requests</dt><dd>${run.actions} / ${run.snapshot.agent.maxActions}</dd><dt>Time limit</dt><dd>${run.snapshot.agent.maxMinutes} minutes</dd><dt>Phase</dt><dd>${run.phase === "verify" ? "Verification" : "Exploration"}</dd><dt>Clean passes</dt><dd>${run.cleanPasses}</dd><dt>Stop reason</dt><dd>${esc(run.stopReason || "—")}</dd></dl><h3>Test scope</h3>${run.snapshot.agent.rules.map((r) => `<p><span class="scope">${esc(r.methods.join(", "))} ${esc(r.path)}</span><br>${esc(r.purpose)}</p>`).join("")}</div></div>`;
   if (data.worker && tab === "cleanup") {
     document
       .querySelector(".tabs")
@@ -374,9 +388,17 @@ function field(
 ) {
   return `<label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;
 }
-function openEditor(type: "agent" | "project" | "credential", id?: string) {
+function openEditor(
+  type: "agent" | "project" | "credential",
+  id?: string,
+  copy = false,
+) {
   if (!state) {
     notice("Wait for workspace settings to load.");
+    return;
+  }
+  if (copy && !state.agents.some((agent) => agent.id === id)) {
+    notice("This agent is no longer available. Reload the page.");
     return;
   }
   if (type === "credential") {
@@ -397,23 +419,31 @@ function openEditor(type: "agent" | "project" | "credential", id?: string) {
     notice("Add the application as a project first.");
     return openEditor("project");
   }
-  editing = { type, id };
+  editing = { type, id: copy ? undefined : id, copy };
   $("form-error").textContent = "";
   $("editor-title").textContent =
-    type === "project" ? "Add project" : id ? "Edit agent" : "Create agent";
+    type === "project"
+      ? "Add project"
+      : copy
+        ? "Copy agent"
+        : id
+          ? "Edit agent"
+          : "Create agent";
   $("save-editor").textContent =
     type === "project"
       ? "Add project"
-      : id
-        ? "Save assignment"
-        : "Create agent";
+      : copy
+        ? "Create copy"
+        : id
+          ? "Save assignment"
+          : "Create agent";
   if (type === "project")
     $("editor-fields").innerHTML =
       `${field("name", "Project name", "", "text", 'required maxlength="200"')}${field("origin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<label for="f-notes">Expected behavior</label><textarea id="f-notes" name="notes" rows="3" placeholder="Example: Invalid login credentials must return 401. A customer can only read their own records."></textarea><p class="hint">Agents use these rules to establish whether an observed result is a bug.</p>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network</label><details class="section-label"><summary>MCP connections</summary><p class="hint">JSON array. Set name, url, tools, and readOnlyTools. Only explicitly permitted read tools can run.</p><textarea name="mcps" aria-label="MCP connections" rows="4" placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"]}]'></textarea></details>`;
   else {
     const a = state.agents.find((a) => a.id === id);
     $("editor-fields").innerHTML =
-      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId">${state.projects.map((p) => `<option value="${p.id}" ${a?.projectId === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>${field("name", "Agent name", a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}<label for="f-rules">Scope</label><textarea id="f-rules" name="rules" rows="4" required placeholder="GET /login test\nPOST /api/login test session\nGET /api/session support">${esc(a?.rules.map((r) => `${r.methods.join(",")} ${r.path} ${r.purpose} ${r.effect}`).join("\n") || "")}</textarea><p class="hint">One rule per line: methods, path, test or support, and optional session. A final * permits a path prefix. Mark login/logout writes as session. Other writes require registered cleanup.</p><div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div>${field("intervalMinutes", "Minimum interval (minutes)", String(a?.intervalMinutes || 0), "number", 'min="0" max="10080" required')}<p class="hint">Use 0 for manual runs. Scheduled runs wait until the interval has passed since the last run.</p><fieldset><legend>Schedule days (UTC)</legend>${weekDays.map((day, index) => `<label class="check-label"><input type="checkbox" name="scheduleDays" value="${index}" ${(a?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).includes(index) ? "checked" : ""}> ${day}</label>`).join("")}</fieldset><div class="field-row"><div>${field("scheduleStart", "Start time (UTC)", a?.scheduleWindow?.start ?? "00:00", "time", "required")}</div><div>${field("scheduleEnd", "End time (UTC)", a?.scheduleWindow?.end === "24:00" || !a?.scheduleWindow ? "00:00" : a.scheduleWindow.end, "time", "required")}</div></div>${field("maxRunsPerMonth", "Maximum scheduled runs per month", String(a?.scheduleWindow?.maxRunsPerMonth ?? 30), "number", 'min="1" max="1000" required')}<p class="hint">An end time of 00:00 means midnight at the end of the day. Overnight windows use the selected start day. Runs can finish after the window ends. Failed and stopped runs count toward the monthly limit. Manual starts do not use this count. A scheduled run waits if this agent has unfinished work.</p>`;
+      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}<label for="f-rules">Scope</label><textarea id="f-rules" name="rules" rows="4" required placeholder="GET /login test\nPOST /api/login test session\nGET /api/session support">${esc(a?.rules.map((r) => `${r.methods.join(",")} ${r.path} ${r.purpose} ${r.effect}`).join("\n") || "")}</textarea><p class="hint">One rule per line: methods, path, test or support, and optional session. A final * permits a path prefix. Mark login/logout writes as session. Other writes require registered cleanup.</p><div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div>${field("intervalMinutes", "Minimum interval (minutes)", String(copy ? 0 : a?.intervalMinutes || 0), "number", 'min="0" max="10080" required')}<p class="hint">Use 0 for manual runs. Scheduled runs wait until the interval has passed since the last run.</p><fieldset><legend>Schedule days (UTC)</legend>${weekDays.map((day, index) => `<label class="check-label"><input type="checkbox" name="scheduleDays" value="${index}" ${(a?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).includes(index) ? "checked" : ""}> ${day}</label>`).join("")}</fieldset><div class="field-row"><div>${field("scheduleStart", "Start time (UTC)", a?.scheduleWindow?.start ?? "00:00", "time", "required")}</div><div>${field("scheduleEnd", "End time (UTC)", a?.scheduleWindow?.end === "24:00" || !a?.scheduleWindow ? "00:00" : a.scheduleWindow.end, "time", "required")}</div></div>${field("maxRunsPerMonth", "Maximum scheduled runs per month", String(a?.scheduleWindow?.maxRunsPerMonth ?? 30), "number", 'min="1" max="1000" required')}<p class="hint">An end time of 00:00 means midnight at the end of the day. Overnight windows use the selected start day. Runs can finish after the window ends. Failed and stopped runs count toward the monthly limit. Manual starts do not use this count. A scheduled run waits if this agent has unfinished work.</p>`;
   }
   if (type === "agent") {
     const agent = state.agents.find((a) => a.id === id);
@@ -422,6 +452,11 @@ function openEditor(type: "agent" | "project" | "credential", id?: string) {
       `<label for="f-mcpTools">MCP tool scope <small>Optional</small></label><textarea id="f-mcpTools" name="mcpTools" rows="2" placeholder="logs/search">${esc(agent?.mcpTools.join("\n") || "")}</textarea><p class="hint">One connection/tool per line. Select only tools configured for the project. An agent can use MCP tools without HTTP test paths.</p>`,
     );
     $<HTMLTextAreaElement>("f-rules").required = false;
+    if (copy)
+      $("editor-fields").insertAdjacentHTML(
+        "afterbegin",
+        '<p class="hint">Select the project for the target environment. To add an environment, cancel and add a project with its URL first. Review the assignment and scope for that target. The copy uses its project credentials and MCP connections. Runs and history are not copied. Repeat is set to 0 to prevent automatic runs.</p>',
+      );
   } else {
     const hint = document.querySelector("#editor-fields details .hint");
     if (hint)
@@ -553,7 +588,7 @@ window.addEventListener("hashchange", () => {
   detail = undefined;
   runPage = 0;
   tab = "overview";
-  void refresh();
+  void refresh(true);
 });
 $("content").addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
@@ -567,6 +602,8 @@ $("content").addEventListener("click", (event) => {
   }
   if (button.dataset.create) return openEditor("agent");
   if (button.dataset.edit) return openEditor("agent", button.dataset.edit);
+  if (button.dataset.copy)
+    return openEditor("agent", button.dataset.copy, true);
   if (button.dataset.view) {
     location.hash = `run/${button.dataset.view}`;
     return;
@@ -690,11 +727,12 @@ $("editor-form").addEventListener("submit", async (event) => {
           maxRunsPerMonth: Number(get("maxRunsPerMonth")),
         },
       };
-      await request(
+      const saved = await request<Agent>(
         editing.id ? `/api/agents/${editing.id}` : "/api/agents",
         editing.id ? "PUT" : "POST",
         agent,
       );
+      if (editing.copy) location.hash = `agent/${saved.id}`;
     }
     $<HTMLDialogElement>("editor").close();
     await refresh();
