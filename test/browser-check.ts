@@ -812,7 +812,9 @@ try {
       name: `Inventory agent ${index}`,
     });
   await page.goto(app.origin + "/#agents");
-  await page.getByRole("table").waitFor();
+  await page
+    .getByText(`${app.store.list("agent").length} agents`, { exact: true })
+    .waitFor();
   assert.equal(await page.locator("tbody tr").count(), 50);
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await page.waitForFunction(
