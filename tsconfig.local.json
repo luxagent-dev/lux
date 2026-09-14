@@ -9,6 +9,6 @@
     "jsx": "react-jsx",
     "incremental": false
   },
-  "include": ["src/**/*.ts", "web/**/*.ts", "test/**/*.ts"],
+  "include": ["src/**/*.ts", "web/**/*.ts", "web/**/*.tsx", "test/**/*.ts"],
   "exclude": ["node_modules"]
 }

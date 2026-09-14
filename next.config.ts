@@ -3,7 +3,6 @@ const config: NextConfig = {
   // Missing keys must not provision an unclaimed Clerk application.
   env: { NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: "true" },
   serverExternalPackages: ["playwright", "pg"],
-  outputFileTracingIncludes: { "/": ["./web/index.html"] },
   async headers() {
     return [
       {

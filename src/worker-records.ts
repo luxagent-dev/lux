@@ -13,7 +13,7 @@ export const workerRecords = {
       runId: id,
       phase: z.enum(["explore", "verify", "cleanup"]),
       kind: z.enum(["http", "browser", "browser_network", "mcp"]),
-      action: z.record(z.unknown()),
+      action: z.record(z.string(), z.unknown()),
       observation: z
         .object({
           screenshot: screenshotSchema.optional(),

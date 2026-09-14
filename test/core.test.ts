@@ -679,8 +679,25 @@ test("guided setup is atomic and reports exact invalid fields", async () => {
       },
       body: JSON.stringify({ origin: target.origin, allowLocal: true }),
     });
-    assert.equal(duplicate.status, 201);
-    assert.equal((await duplicate.json()).name, `${target.origin} (2)`);
+    assert.equal(duplicate.status, 409);
+    assert.equal(
+      (await duplicate.json()).error,
+      "A project already exists for this application URL.",
+    );
+    assert.equal(app.store.list("project").length, 1);
+    const sameName = await fetch(app.origin + "/api/projects", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Lux-Csrf": state.csrf,
+      },
+      body: JSON.stringify({
+        name: target.origin,
+        origin: "https://other.example.test",
+      }),
+    });
+    assert.equal(sameName.status, 201);
+    assert.equal((await sameName.json()).name, `${target.origin} (2)`);
     const checked = await fetch(
       `${app.origin}/api/agents/${result.agent.id}/preflight`,
       {

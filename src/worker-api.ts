@@ -94,7 +94,7 @@ async function storeOperation(
   }
   if (method === "insert") {
     const kind = relatedSchema.parse(args[0]),
-      data = z.record(z.unknown()).parse(args[1]);
+      data = z.record(z.string(), z.unknown()).parse(args[1]);
     ensure(
       data.runId === id && !("id" in data) && !("blob" in data),
       "Invalid run record.",
@@ -130,7 +130,7 @@ async function storeOperation(
         .parse(args[0]),
       recordId = idSchema.parse(args[1]);
     await ownedRecord(store, id, kind, recordId);
-    const data = z.record(z.unknown()).parse(args[2]);
+    const data = z.record(z.string(), z.unknown()).parse(args[2]);
     if (kind === "finding")
       ensure(
         Object.keys(data).every((k) =>

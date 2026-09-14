@@ -1,33 +1,32 @@
-import { watch } from "node:fs";
 import { spawn } from "node:child_process";
-import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
-import ts from "typescript";
+import { copyFile, mkdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { build, context } from "esbuild";
 
-async function build() {
-  await mkdir("public", { recursive: true });
-  const source = await readFile("web/app.ts", "utf8");
-  await Promise.all([
-    writeFile(
-      "public/app.js",
-      ts.transpileModule(source, {
-        compilerOptions: {
-          target: ts.ScriptTarget.ES2023,
-          module: ts.ModuleKind.ESNext,
-        },
-      }).outputText,
+const watching = process.argv.includes("--watch");
+await mkdir("dist/web", { recursive: true });
+await copyFile(
+  createRequire(import.meta.url).resolve("@cloudflare/kumo/styles/standalone"),
+  "dist/web/kumo.css",
+);
+const options = {
+  entryPoints: ["web/main.tsx"],
+  outfile: "dist/web/app.js",
+  bundle: true,
+  format: "esm",
+  platform: "browser",
+  target: "es2023",
+  minify: !watching,
+  define: {
+    "process.env.NODE_ENV": JSON.stringify(
+      watching ? "development" : "production",
     ),
-    copyFile("web/style.css", "public/style.css"),
-  ]);
-}
+  },
+};
 
-await build();
-if (process.argv.includes("--watch")) {
-  let pending = Promise.resolve();
-  const watchers = ["web/app.ts", "web/style.css"].map((file) =>
-    watch(file, () => {
-      pending = pending.then(build).catch((error) => console.error(error));
-    }),
-  );
+if (watching) {
+  const builder = await context(options);
+  await builder.watch();
   const next = spawn(
     process.execPath,
     ["node_modules/next/dist/bin/next", "dev"],
@@ -37,7 +36,7 @@ if (process.argv.includes("--watch")) {
   const close = (signal) => {
     if (closed) return;
     closed = true;
-    for (const watcher of watchers) watcher.close();
+    void builder.dispose();
     if (signal) next.kill(signal);
   };
   process.on("SIGINT", () => close("SIGINT"));
@@ -47,4 +46,4 @@ if (process.argv.includes("--watch")) {
   );
   close();
   process.exitCode = code;
-}
+} else await build(options);

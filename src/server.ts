@@ -23,7 +23,7 @@ import {
   MODEL,
   evidenceSummary,
   setupSchema,
-  uniqueProjectName,
+  prepareProject,
   validateAgentProject,
   validationError,
 } from "./domain.ts";
@@ -141,7 +141,7 @@ export async function createLux(
             await store.transaction(async () =>
               store.insert(
                 "project",
-                uniqueProjectName(input, store.list("project")),
+                prepareProject(input, store.list("project")),
               ),
             ),
           );
@@ -154,7 +154,7 @@ export async function createLux(
             await store.transaction(async () => {
               const project = store.insert(
                 "project",
-                uniqueProjectName(input.project, store.list("project")),
+                prepareProject(input.project, store.list("project")),
               );
               const agentInput = { ...input.agent, projectId: project.id };
               validateAgentProject(agentInput, project);
@@ -371,6 +371,7 @@ export async function createLux(
       ensure(request.method === "GET", "Method not allowed.", 405);
       const files: Record<string, [string, string]> = {
         "/": ["web/index.html", "text/html"],
+        "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
         "/app.js": ["dist/web/app.js", "text/javascript"],
       };

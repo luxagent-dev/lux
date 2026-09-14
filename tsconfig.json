@@ -27,6 +27,7 @@
   "include": [
     "src/**/*.ts",
     "web/**/*.ts",
+    "web/**/*.tsx",
     "test/**/*.ts",
     "app/**/*.ts",
     "app/**/*.tsx",

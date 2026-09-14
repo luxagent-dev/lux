@@ -1,7 +1,6 @@
-import { readFile } from "node:fs/promises";
-import Script from "next/script";
 import { auth } from "@clerk/nextjs/server";
 import { SignOutButton } from "@clerk/nextjs";
+import { Dashboard } from "../web/app.tsx";
 export const dynamic = "force-dynamic";
 export default async function Page() {
   const { userId } = await auth();
@@ -16,23 +15,13 @@ export default async function Page() {
         </p>
       </main>
     );
-  const template = await readFile(`${process.cwd()}/web/index.html`, "utf8");
-  const body = template
-    .split("<body>")[1]!
-    .split("</body>")[0]!
-    .replace("Local workspace", "Your workspace");
   return (
-    <>
-      <div
-        className="dashboard-root"
-        dangerouslySetInnerHTML={{ __html: body }}
-      />
-      <Script src="/app.js" type="module" strategy="afterInteractive" />
-      <div className="account-link">
+    <Dashboard
+      accountAction={
         <SignOutButton>
-          <button className="quiet">Sign out</button>
+          <button className="account-action">Sign out</button>
         </SignOutButton>
-      </div>
-    </>
+      }
+    />
   );
 }

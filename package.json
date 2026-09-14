@@ -15,7 +15,7 @@
     "deploy:build": "node scripts/vercel-build.ts",
     "check": "tsc --noEmit",
     "build": "node scripts/build-web.mjs && next build",
-    "build:local": "tsc -p tsconfig.local.json",
+    "build:local": "tsc -p tsconfig.local.json && node scripts/build-web.mjs",
     "format:check": "prettier --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github/workflows/check.yml",
     "test": "node --test test/*.test.ts",
     "test:browser": "node test/browser-check.ts",
@@ -28,7 +28,9 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
     "@clerk/nextjs": "^7.9.2",
+    "@cloudflare/kumo": "^2.13.2",
     "@modelcontextprotocol/sdk": "^1.27.1",
+    "@phosphor-icons/react": "^2.1.10",
     "next": "^16.3.5",
     "openai": "^7.15.0",
     "pg": "^8.23.0",
@@ -37,14 +39,14 @@
     "react-dom": "^19.3.0",
     "tough-cookie": "^6.0.2",
     "undici": "^7.22.0",
-    "zod": "^3.25.76",
-    "zod-to-json-schema": "^3.25.2"
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.25.10",
     "prettier": "^3.9.6",
     "typescript": "^5.9.3"
   }

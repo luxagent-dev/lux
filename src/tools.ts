@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
 import type { AgentToolParam } from "openai/resources/beta/agents/agents";
 import { assertionSchema } from "./domain.ts";
 
@@ -32,7 +31,7 @@ export const schemas = {
     ]),
     identity,
     body: z.string().max(20000).optional(),
-    headers: z.record(z.string().max(2000)).optional(),
+    headers: z.record(z.string(), z.string().max(2000)).optional(),
     cleanup: cleanupSchema.optional(),
   }),
   browser: z.object({
@@ -54,7 +53,7 @@ export const schemas = {
   mcp: z.object({
     connection: line,
     tool: line.optional(),
-    arguments: z.record(z.unknown()).optional(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
   }),
   register_cleanup: cleanupSchema,
   coverage: z.object({
@@ -120,8 +119,9 @@ export function toolDefinitions(
       type: "function",
       name,
       description: descriptions[name],
-      parameters: zodToJsonSchema(schemas[name], {
-        $refStrategy: "none",
+      parameters: z.toJSONSchema(schemas[name], {
+        io: "input",
+        reused: "inline",
       }) as Record<string, unknown>,
     }));
 }

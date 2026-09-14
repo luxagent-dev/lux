@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { chromium, type Locator } from "playwright";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,6 +15,10 @@ try {
     viewport: { width: 1440, height: 960 },
   });
   const errors: string[] = [];
+  const choose = async (control: Locator, option: string) => {
+    await control.click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+  };
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(app.origin);
   await page
@@ -23,20 +27,19 @@ try {
   await page.getByRole("button", { name: "Create test", exact: true }).click();
   assert.equal(await page.locator("#f-projectName").isVisible(), false);
   assert.equal(await page.locator("#f-projectNotes").isVisible(), false);
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  await page.getByRole("button", { name: /^Agent options/ }).click();
   const findingLimit = page.getByLabel("Maximum findings");
   assert(await findingLimit.isHidden());
-  assert(await findingLimit.isDisabled());
-  await page.getByLabel("Stop rule").selectOption("coverage");
+  await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
   assert(await findingLimit.isVisible());
   await findingLimit.fill("7");
-  await page.getByLabel("Stop rule").selectOption("first");
+  await choose(page.getByLabel("Stop rule"), "First confirmed bug");
   assert(await findingLimit.isHidden());
-  await page.getByLabel("Stop rule").selectOption("coverage");
+  await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
   assert.equal(await findingLimit.inputValue(), "7");
   await findingLimit.fill("");
-  await page.getByLabel("Stop rule").selectOption("first");
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  await choose(page.getByLabel("Stop rule"), "First confirmed bug");
+  await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Login and session behavior");
   await page
@@ -61,33 +64,29 @@ try {
   await page.locator("#save-editor").click();
   assert(await page.locator("#scope-error").isVisible());
   assert.equal(
-    await page
-      .getByLabel("Request path")
-      .evaluate((el) => getComputedStyle(el).outlineColor),
-    "rgb(239, 154, 154)",
+    await page.locator("#scope-fields").getAttribute("aria-invalid"),
+    "true",
   );
   await page.getByLabel("Request path").fill("/login");
   assert(await page.locator("#scope-error").isHidden());
-  await page.getByLabel("Scope purpose").selectOption("support");
+  await choose(page.getByLabel("Scope purpose"), "Support");
   await page.locator("#save-editor").click();
   await page.locator("#scope-error").waitFor({ state: "visible" });
-  await page.getByLabel("Scope purpose").selectOption("test");
+  await choose(page.getByLabel("Scope purpose"), "Test");
   const firstRule = page.locator(".scope-row").first();
-  await firstRule.getByLabel("Request method").selectOption("GET");
+  await choose(firstRule.getByLabel("Request method"), "GET");
   await firstRule.getByLabel("Request path").fill("/login");
   for (const path of ["/api/login", "/api/correct/login"]) {
     await page.getByRole("button", { name: "Add scope rule" }).click();
     const rule = page.locator(".scope-row").last();
-    await rule.getByLabel("Request method").selectOption("POST");
+    await choose(rule.getByLabel("Request method"), "POST");
     await rule.getByLabel("Request path").fill(path);
-    await rule.getByLabel("Write effect").selectOption("session");
+    await choose(rule.getByLabel("Write effect"), "Session");
   }
   assert(
     await page
       .locator('label[for="f-projectOrigin"]')
-      .evaluate((element) =>
-        getComputedStyle(element, "::after").content.includes("*"),
-      ),
+      .evaluate((element) => element.textContent?.includes("Required")),
   );
   await page
     .getByRole("button", { name: "Create and run now", exact: true })
@@ -127,20 +126,28 @@ try {
       exact: true,
     })
     .click();
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
-  await page.getByLabel("Run on a schedule", { exact: true }).check();
+  await page.getByRole("button", { name: /^Agent options/ }).click();
+  await page
+    .getByRole("checkbox", { name: "Run on a schedule", exact: true })
+    .last()
+    .check();
   await page.getByLabel("Time limit (minutes)").fill("");
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.locator("#save-editor").click();
   assert(await page.getByLabel("Time limit (minutes)").isVisible());
   await page.getByLabel("Time limit (minutes)").fill("10");
   await page.getByLabel("Minimum interval (minutes)").fill("120");
-  await page.getByLabel("Sunday", { exact: true }).uncheck();
+  await page
+    .getByRole("checkbox", { name: "Sunday", exact: true })
+    .last()
+    .uncheck();
   await page.getByLabel("Start time (UTC)").fill("09:00");
   await page.getByLabel("End time (UTC)").fill("17:00");
   await page.getByLabel("Maximum scheduled runs per month").fill("12");
-  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
+  await page
+    .getByRole("button", { name: "Schedule agent", exact: true })
+    .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
   assert.equal(app.store.list("project")[0]!.name, "https://example.test");
@@ -159,10 +166,9 @@ try {
       exact: true,
     })
     .click();
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  await page.getByRole("button", { name: /^Agent options/ }).click();
   assert(await findingLimit.isHidden());
-  assert(await findingLimit.isDisabled());
-  await page.getByLabel("Stop rule").selectOption("coverage");
+  await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
   assert(await findingLimit.isVisible());
   await findingLimit.fill("7");
   assert.equal(
@@ -170,7 +176,10 @@ try {
     "120",
   );
   assert.equal(
-    await page.getByLabel("Sunday", { exact: true }).isChecked(),
+    await page
+      .getByRole("checkbox", { name: "Sunday", exact: true })
+      .last()
+      .isChecked(),
     false,
   );
   assert.equal(await page.getByLabel("End time (UTC)").inputValue(), "17:00");
@@ -182,8 +191,10 @@ try {
     path: "test-results/schedule-editor.png",
     fullPage: true,
   });
-  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
+  await page
+    .getByRole("button", { name: "Schedule agent", exact: true })
+    .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 7);
   await page
@@ -192,12 +203,14 @@ try {
       exact: true,
     })
     .click();
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  await page.getByRole("button", { name: /^Agent options/ }).click();
   assert(await findingLimit.isVisible());
   assert.equal(await findingLimit.inputValue(), "7");
-  await page.getByLabel("Stop rule").selectOption("first");
-  page.once("dialog", (dialog) => dialog.accept());
+  await choose(page.getByLabel("Stop rule"), "First confirmed bug");
   await page.locator("#save-editor").click();
+  await page
+    .getByRole("button", { name: "Schedule agent", exact: true })
+    .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 1);
   await page
@@ -206,8 +219,11 @@ try {
       exact: true,
     })
     .click();
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
-  await page.getByLabel("Run on a schedule", { exact: true }).uncheck();
+  await page.getByRole("button", { name: /^Agent options/ }).click();
+  await page
+    .getByRole("checkbox", { name: "Run on a schedule", exact: true })
+    .last()
+    .uncheck();
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).intervalMinutes, 0);
@@ -404,11 +420,9 @@ try {
     .click();
   await page.getByText("Report attachments", { exact: true }).click();
   await page
-    .locator(`input[data-attachment="network"][value="${evidence.id}"]`)
+    .getByRole("checkbox", { name: /^Network record.*\/api\/login/ })
     .check();
-  await page
-    .locator(`input[data-attachment="screenshot"][value="${screenshot.id}"]`)
-    .check();
+  await page.getByRole("checkbox", { name: /^Screenshot.*\/login/ }).check();
   await page
     .getByRole("button", { name: "Save attachments", exact: true })
     .click();
@@ -434,29 +448,25 @@ try {
     fullPage: true,
   });
   assert.equal(report.attachments[0].body, undefined);
-  await page.getByRole("button", { name: "Evidence", exact: true }).click();
+  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
   await page
-    .locator("summary")
-    .filter({ hasText: "POST https://example.test/api/login" })
+    .getByRole("button", { name: /POST https:\/\/example\.test\/api\/login/ })
     .click();
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
   assert(
-    (await page.locator(".evidence[open] .trace-detail").innerText()).includes(
+    (await page.locator(".trace-detail").innerText()).includes(
       "invalid@example.test",
     ),
   );
   assert(
-    (await page.locator(".evidence[open] .trace-detail").innerText()).includes(
-      "[redacted]",
-    ),
+    (await page.locator(".trace-detail").innerText()).includes("[redacted]"),
   );
   assert(
-    (await page.locator(".evidence[open] .trace-detail").innerText()).includes(
-      "<script>",
-    ),
+    (await page.locator(".trace-detail").innerText()).includes("<script>"),
   );
   assert.equal(await page.locator("#content script").count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-sidebar="sidebar"][data-mobile="true"]').waitFor();
   assert(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -467,7 +477,7 @@ try {
     fullPage: true,
   });
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await mkdir("test-results", { recursive: true });
   await page.screenshot({
     path: "test-results/run-desktop.png",
@@ -492,6 +502,7 @@ try {
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-sidebar="sidebar"][data-mobile="true"]').waitFor();
   assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -538,13 +549,19 @@ try {
   await page.goto(`${app.origin}/#agent/${source.id}`);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
   assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  await page.getByRole("button", { name: /^Agent options/ }).click();
   assert.equal(
-    await page.getByLabel("Run on a schedule", { exact: true }).isChecked(),
+    await page
+      .getByRole("checkbox", { name: "Run on a schedule", exact: true })
+      .last()
+      .isChecked(),
     false,
   );
   assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
-  assert.equal(await page.locator("#f-projectId").inputValue(), "");
+  assert.match(
+    (await page.getByRole("combobox", { name: "Project" }).textContent()) ?? "",
+    /Select destination project/,
+  );
   assert.equal(await page.locator("#f-task").inputValue(), source.task);
   await page.screenshot({
     path: "test-results/copy-agent-mobile.png",
@@ -553,14 +570,20 @@ try {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(app.store.list("agent").length, 1);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
-  await page.locator("#f-projectId").selectOption(incompatible.id);
+  await choose(
+    page.getByRole("combobox", { name: "Project" }),
+    `${incompatible.name} · ${incompatible.origin}`,
+  );
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page
     .locator("#form-error")
     .filter({ hasText: "Select only MCP tools configured for this project." })
     .waitFor();
   assert.equal(app.store.list("agent").length, 1);
-  await page.locator("#f-projectId").selectOption(destination.id);
+  await choose(
+    page.getByRole("combobox", { name: "Project" }),
+    `${destination.name} · ${destination.origin}`,
+  );
   await page
     .getByRole("button", { name: "Create and run now", exact: true })
     .click();
@@ -604,8 +627,11 @@ try {
     "Only the copy changes.",
   );
   await page.goto(`${app.origin}/#agent/${run.agentId}`);
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Delete agent" }).click();
+  await page
+    .getByRole("button", { name: "Delete agent", exact: true })
+    .last()
+    .click();
   await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
   const {
     id: _id,
@@ -626,8 +652,10 @@ try {
     (await page.locator("#content .badge").first().boundingBox())!.height < 30,
   );
   assert.equal(await page.locator("#content a.run-row").count(), 50);
-  await page.getByRole("button", { name: "Next", exact: true }).click();
-  await page.getByText("Page 2 of 2", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll("#content a.run-row").length === 1,
+  );
   assert.equal(await page.locator("#content a.run-row").count(), 1);
   await page
     .getByLabel("Search", { exact: true })
@@ -653,7 +681,8 @@ try {
       exact: true,
     })
     .waitFor();
-  await page.getByRole("link", { name: "Runs", exact: true }).click();
+  await page.locator(".mobile-nav-trigger button").click();
+  await page.getByRole("button", { name: "Runs", exact: true }).click();
   await page.getByText("51 runs", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
