@@ -1,0 +1,385 @@
+import { z } from "zod";
+import { agentSchema, agentDraftSchema, ensure, redact } from "./domain.ts";
+import type {
+  Agent,
+  Project,
+  Run,
+  Finding,
+  Coverage,
+  Resource,
+} from "./domain.ts";
+
+export const discordHelp = `Mention me with one of these commands (or use /lux command):
+help — show commands
+projects / agents / runs — list your records
+create <URL> | <agent name> | <task> — create an agent; does not start a run
+configure <agent ID> <JSON> — change agent settings or scope
+preflight <agent ID> — check readiness without starting
+start <agent ID> — start one run
+status <run ID> / results <run ID> — get progress or findings
+pause / resume / stop <run ID> — control a run
+close <run ID> — close a blocked run after manual cleanup review
+message <run ID> <instruction> — give the run an instruction
+verify-fix <finding ID> — start a bounded fix check
+limits — show account allowance
+limits <concurrent runs> <monthly minutes> — lower account limits
+delete-agent <ID> / delete-project <ID> — remove idle records after cleanup
+config — show this bot's scope and connection status
+Create defaults: GET/HEAD on the URL path, 5 minutes, 40 actions, 3 findings, no schedule. Use configure for explicit write scope. Keep keys and passwords in Lux account/project settings, never in Discord.`;
+
+const uuid = z.uuid();
+export type DiscordCommand = { name: string; argument: string };
+export function parseDiscordCommand(text: string): DiscordCommand {
+  ensure(text.length <= 12000, "Command is too long.");
+  const value = text.trim();
+  if (!value) return { name: "help", argument: "" };
+  const [name = "help"] = value.split(/\s+/, 1);
+  return {
+    name: name.toLowerCase(),
+    argument: value.slice(name.length).trim(),
+  };
+}
+export function mentionCommand(content: string, applicationId: string) {
+  const match = content.match(
+    new RegExp(`^\\s*<@!?${applicationId}>\\s*([\\s\\S]*)$`),
+  );
+  return match ? match[1]!.trim() : null;
+}
+export function createInput(argument: string) {
+  const parts = argument.split("|");
+  ensure(parts.length >= 3, "Use create <URL> | <agent name> | <task>.");
+  const url = new URL(parts[0]!.trim().replace(/^<|>$/g, ""));
+  ensure(
+    ["https:", "http:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash,
+    "Use an HTTP(S) URL without credentials, query, or fragment.",
+  );
+  const name = parts[1]!.trim(),
+    task = parts.slice(2).join("|").trim();
+  const agent = agentDraftSchema.parse({
+    name,
+    task,
+    rules: [
+      {
+        path: url.pathname,
+        methods: ["GET", "HEAD"],
+        purpose: "test",
+        effect: "resource",
+      },
+    ],
+    maxMinutes: 5,
+    maxActions: 40,
+    maxFindings: 3,
+    intervalMinutes: 0,
+  });
+  return { origin: url.origin, agent };
+}
+export type RunReport = {
+  run: Run;
+  findings: Finding[];
+  coverage: Coverage[];
+  resources: Resource[];
+  worker: { state: string; error?: string } | null;
+};
+export function safeText(value: string) {
+  return redact(value)
+    .replace(/@/g, "＠")
+    .replace(/[<>]/g, "")
+    .replace(/`/g, "'");
+}
+export function reportText(report: RunReport, origin: string) {
+  const { run, findings, coverage, resources, worker } = report;
+  const confirmed = findings.filter((f) => f.status === "confirmed");
+  const unresolved = findings.filter((f) =>
+    ["candidate", "unresolved"].includes(f.status),
+  );
+  return [
+    `${safeText(run.snapshot.agent.name)}: ${run.state}.`,
+    `Run: ${run.id}`,
+    run.fixCheck
+      ? `Fix check: ${run.fixResult?.status === "fixed" ? "fixed; saved assertions passed" : run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
+      : confirmed.length
+        ? `${confirmed.length} confirmed bug(s):\n${confirmed
+            .slice(0, 5)
+            .map(
+              (f) =>
+                `• ${f.severity}: ${safeText(f.title).slice(0, 100)} (${f.id})`,
+            )
+            .join("\n")}`
+        : "No confirmed bugs found in the recorded tests.",
+    ...(confirmed.length > 5
+      ? [
+          `Showing 5 of ${confirmed.length} bugs. All findings are in the full results.`,
+        ]
+      : []),
+    ...(unresolved.length
+      ? [`${unresolved.length} finding(s) still need verification.`]
+      : []),
+    `Coverage: ${coverage.filter((c) => c.status === "passed").length} passed, ${coverage.filter((c) => c.status === "bug").length} bug, ${coverage.filter((c) => c.status === "blocked").length} blocked, ${coverage.filter((c) => c.status === "planned").length} untested.`,
+    `${run.actions}/${run.snapshot.agent.maxActions} actions. Cleanup: ${resources.filter((r) => r.state !== "complete").length} resource(s) outstanding. Worker: ${worker?.state || "unknown"}.`,
+    ...(["stopped", "failed", "blocked"].includes(run.state)
+      ? ["This run did not complete all planned tests."]
+      : []),
+    ...(run.stopReason
+      ? [`Stop reason: ${safeText(run.stopReason).slice(0, 250)}`]
+      : []),
+    ...(run.error ? [`Error: ${safeText(run.error).slice(0, 250)}`] : []),
+    `Full results: ${origin}/#run/${run.id}`,
+  ].join("\n");
+}
+
+export class LuxDiscordAPI {
+  readonly origin: string;
+  private token: string;
+  constructor(origin: string, token: string) {
+    this.origin = origin;
+    this.token = token;
+    const url = new URL(origin);
+    ensure(
+      url.origin === origin &&
+        !url.username &&
+        !url.password &&
+        (url.protocol === "https:" ||
+          (url.protocol === "http:" &&
+            ["127.0.0.1", "localhost", "host.containers.internal"].includes(
+              url.hostname,
+            ))),
+      "Invalid Lux API origin.",
+    );
+    ensure(
+      /^lux_[A-Za-z0-9_-]{43}$/.test(token),
+      "A scoped Lux API token is required.",
+    );
+  }
+  async request<T>(
+    path: string,
+    method = "GET",
+    body?: unknown,
+    key?: string,
+  ): Promise<T> {
+    const response = await fetch(`${this.origin}/api/v1${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${this.token}`,
+        "content-type": "application/json",
+        ...(key ? { "idempotency-key": key } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = await response.json();
+    if (!response.ok)
+      throw new LuxRequestError(
+        response.status,
+        typeof data.error === "string"
+          ? safeText(data.error)
+          : `Lux request failed (${response.status}).`,
+      );
+    return data as T;
+  }
+}
+export class LuxRequestError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export type CommandResult = { text: string; runId?: string };
+export async function executeDiscordCommand(
+  api: Pick<LuxDiscordAPI, "request" | "origin">,
+  input: DiscordCommand,
+  id: string,
+): Promise<CommandResult> {
+  const { name, argument } = input;
+  const key = (step: string) => `discord-${id}-${step}`;
+  const noArgument = () =>
+    ensure(!argument, "This command takes no arguments.");
+  if (name === "help") {
+    noArgument();
+    return { text: discordHelp };
+  }
+  if (name === "projects" || name === "agents" || name === "runs") {
+    noArgument();
+    const state = await api.request<{
+      projects: Project[];
+      agents: Agent[];
+      runs: Run[];
+    }>("/state");
+    const records =
+      name === "projects"
+        ? state.projects
+        : name === "agents"
+          ? state.agents
+          : state.runs;
+    return {
+      text: records.length
+        ? records
+            .slice(0, 20)
+            .map((r) => `${r.id} — ${safeText("name" in r ? r.name : r.state)}`)
+            .join("\n") +
+          (records.length > 20
+            ? `\nShowing 20 of ${records.length}. See ${api.origin}.`
+            : "")
+        : "No records yet.",
+    };
+  }
+  if (name === "create") {
+    const { origin, agent } = createInput(argument);
+    const projects = await api.request<Project[]>("/projects");
+    const project =
+      projects.find((p) => p.origin === origin) ||
+      (await api.request<Project>(
+        "/projects",
+        "POST",
+        { origin },
+        key("project"),
+      ));
+    const created = await api.request<Agent>(
+      "/agents",
+      "POST",
+      { ...agent, projectId: project.id },
+      key("agent"),
+    );
+    return {
+      text: `Created agent ${safeText(created.name)}.\nAgent: ${created.id}\nScope: GET/HEAD ${origin}${created.rules[0]!.path}\nLimits: ${created.maxMinutes} minutes, ${created.maxActions} actions, ${created.maxFindings} findings. No schedule.\nStart with: @Lux start ${created.id}`,
+    };
+  }
+  if (name === "configure") {
+    const boundary = argument.indexOf(" ");
+    ensure(boundary > 0, "Use configure <agent ID> <JSON>.");
+    const id = uuid.parse(argument.slice(0, boundary));
+    let patch: unknown;
+    try {
+      patch = JSON.parse(
+        argument
+          .slice(boundary)
+          .trim()
+          .replace(/^```(?:json)?\s*|\s*```$/g, ""),
+      );
+    } catch {
+      throw new Error("Configuration must be valid JSON.");
+    }
+    const requested = z.record(z.string(), z.unknown()).parse(patch);
+    // Zod defaults also apply to optional fields. Keep only explicitly supplied settings.
+    const changes = Object.fromEntries(
+      Object.entries(
+        z.object(agentSchema.shape).partial().strict().parse(requested),
+      ).filter(([key]) => Object.hasOwn(requested, key)),
+    );
+    ensure(
+      !("projectId" in changes),
+      "An agent cannot move to another project.",
+    );
+    const current = await api.request<Agent>(`/agents/${id}`);
+    ensure(
+      (changes.intervalMinutes ?? current.intervalMinutes) === 0,
+      "Discord agents must use manual runs. Set intervalMinutes to 0; manage schedules in Lux.",
+    );
+    const configured = await api.request<Agent>(
+      `/agents/${id}`,
+      "PUT",
+      agentSchema.parse({ ...current, ...changes }),
+    );
+    return {
+      text: `Agent ${configured.id} configured.\nLimits: ${configured.maxMinutes} minutes, ${configured.maxActions} actions, ${configured.maxFindings} findings.\nSchedule interval: ${configured.intervalMinutes} minutes (0 means manual only).\nScope: ${JSON.stringify(configured.rules).slice(0, 900)}\nFull configuration: ${api.origin}/#agent/${configured.id}`,
+    };
+  }
+  if (name === "start" || name === "verify-fix") {
+    const target = uuid.parse(argument);
+    const run = await api.request<Run>(
+      name === "start"
+        ? `/agents/${target}/runs`
+        : `/findings/${target}/verify-fix`,
+      "POST",
+      {},
+      key("run"),
+    );
+    return {
+      text: `Run accepted: ${run.id}\nState: ${run.state}. I will post the final results here.\n${api.origin}/#run/${run.id}`,
+      runId: run.id,
+    };
+  }
+  if (name === "status" || name === "results") {
+    return {
+      text: reportText(
+        await api.request<RunReport>(`/runs/${uuid.parse(argument)}`),
+        api.origin,
+      ),
+    };
+  }
+  if (["pause", "resume", "stop", "message", "close"].includes(name)) {
+    const [id, ...words] = argument.split(/\s+/);
+    uuid.parse(id);
+    const message = words.join(" ");
+    ensure(
+      name === "message" ? !!message : !message,
+      name === "message"
+        ? "Include an instruction."
+        : "Supply only the run ID.",
+    );
+    const run = await api.request<Run>(
+      `/runs/${id}/control`,
+      "POST",
+      {
+        command: name,
+        ...(message ? { message } : {}),
+      },
+      key("control"),
+    );
+    return { text: `Run ${run.id}: ${run.state}.` };
+  }
+  if (name === "preflight") {
+    const data = await api.request<{
+      ready: boolean;
+      checks: { label: string; status: string; detail: string }[];
+    }>(`/agents/${uuid.parse(argument)}/preflight`, "POST", {});
+    return {
+      text: `Ready: ${data.ready ? "yes" : "no"}\n${data.checks.map((c) => `${c.label}: ${c.status} — ${safeText(c.detail)}`).join("\n")}`,
+    };
+  }
+  if (name === "limits") {
+    const data = argument
+      ? await api.request(
+          "/account",
+          "PUT",
+          z
+            .object({
+              concurrentRuns: z.number().int().min(1).max(2),
+              monthlyMinutes: z.number().int().min(1).max(300),
+            })
+            .parse(
+              (() => {
+                const values = argument.split(/\s+/);
+                ensure(
+                  values.length === 2,
+                  "Use limits <concurrent runs> <monthly minutes>.",
+                );
+                return {
+                  concurrentRuns: Number(values[0]),
+                  monthlyMinutes: Number(values[1]),
+                };
+              })(),
+            ),
+        )
+      : await api.request("/account");
+    return { text: JSON.stringify(data, null, 2) };
+  }
+  if (name === "delete-agent" || name === "delete-project") {
+    const id = uuid.parse(argument);
+    await api.request(
+      `/${name === "delete-agent" ? "agents" : "projects"}/${id}`,
+      "DELETE",
+    );
+    return {
+      text: `Deleted ${name === "delete-agent" ? "agent" : "project"} ${id}. Recorded run evidence is retained.`,
+    };
+  }
+  throw new Error(
+    "Unknown command. Mention @Lux help for the supported commands.",
+  );
+}

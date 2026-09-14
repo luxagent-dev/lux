@@ -218,6 +218,36 @@ test(
         run.id,
       );
       assert.equal((await store.list("run")).length, 1);
+      await store.update("run", run.id, { state: "running" });
+      const controlKey = randomUUID();
+      const controlPath = `/runs/${run.id}/control`;
+      await api(
+        controlPath,
+        "POST",
+        { command: "message", message: "Check the exact response." },
+        controlKey,
+      );
+      const controlRetry = await api(
+        controlPath,
+        "POST",
+        { command: "message", message: "Check the exact response." },
+        controlKey,
+      );
+      assert.equal(controlRetry.headers.get("Idempotency-Replayed"), "true");
+      assert.equal(
+        (
+          await store.query(
+            "SELECT * FROM lux_commands WHERE owner=$1 AND command='message'",
+            [owner],
+          )
+        ).rowCount,
+        1,
+      );
+      await assert.rejects(
+        api(controlPath, "POST", { command: "stop" }, controlKey),
+        /different request/,
+      );
+
       await assert.rejects(api(`/agents/${agent.id}`, "DELETE"), /cleanup/);
       let report = await cleanupTest(store, first.id);
       assert.equal(report.cleanupComplete, false);
@@ -225,9 +255,10 @@ test(
       await cleanupTest(store, first.id);
       assert.equal(
         (
-          await store.query("SELECT * FROM lux_commands WHERE owner=$1", [
-            owner,
-          ])
+          await store.query(
+            "SELECT * FROM lux_commands WHERE owner=$1 AND command='stop'",
+            [owner],
+          )
         ).rowCount,
         1,
       );
