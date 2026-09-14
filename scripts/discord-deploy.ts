@@ -159,6 +159,14 @@ if (existing[0]) {
     config: machineConfig,
   });
 }
+if (machine.state !== "started")
+  await fly(`/machines/${machine.id}/start`, "POST");
+for (let attempt = 0; attempt < 60; attempt++) {
+  const current = await fly<Machine>(`/machines/${machine.id}`);
+  if (current.state === "started") break;
+  if (attempt === 59) throw new Error("Discord machine did not start.");
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}
 console.log(
   `Discord machine: ${machine.id}. Volume: ${volume.id}. Image: ${image}.`,
 );
