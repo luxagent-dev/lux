@@ -1,0 +1,417 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { Store } from "./sqlite-store.ts";
+import { Runner } from "../src/runner.ts";
+import { agentSchema, projectSchema, redact } from "../src/domain.ts";
+import { PostgresStore, database } from "../src/postgres.ts";
+import { hostedAPI } from "../src/hosted-api.ts";
+import { saveLogin, readLogin } from "../src/login-credentials.ts";
+import { digest, unseal } from "../src/secrets.ts";
+import { workerAPI } from "../src/worker-api.ts";
+
+test(
+  "login credentials stay encrypted, isolated, immutable during work, and worker-only",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async () => {
+    const url = process.env.LUX_TEST_DATABASE_URL!;
+    assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
+    process.env.DATABASE_URL = url;
+    process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+    const pool = database();
+    for (const name of ["001_hosted", "002_customer_access", "003_openai_keys"])
+      await pool.query(
+        await readFile(
+          new URL(`../migrations/${name}.sql`, import.meta.url),
+          "utf8",
+        ),
+      );
+    const store = new PostgresStore(`login-${randomUUID()}`);
+    const other = new PostgresStore(`other-${randomUUID()}`);
+    const login = {
+      username: "dummy@example.test",
+      password: 'quoted-"<&-password',
+    };
+    try {
+      const project = await store.insert(
+        "project",
+        projectSchema.parse({ origin: "https://example.test" }),
+      );
+      const api = (
+        method: string,
+        body?: unknown,
+        scopes = ["credentials", "read"],
+        owner = store.owner,
+      ) =>
+        hostedAPI(
+          new Request(
+            `https://lux.test/api/v1/projects/${project.id}/login-credentials`,
+            {
+              method,
+              headers: { "content-type": "application/json" },
+              body: body === undefined ? undefined : JSON.stringify(body),
+            },
+          ),
+          owner,
+          { id: "test", owner, scopes },
+        );
+      assert.deepEqual(await (await api("GET")).json(), { configured: false });
+      await assert.rejects(
+        () => api("PUT", login, ["write"]),
+        /does not permit/,
+      );
+      await assert.rejects(
+        () => api("DELETE", undefined, ["cleanup"]),
+        /does not permit/,
+      );
+      await assert.rejects(
+        () => api("PUT", login, undefined, other.owner),
+        /not found/,
+      );
+      await assert.rejects(
+        () => api("PUT", { ...login, password: "" }),
+        /password/,
+      );
+      assert.deepEqual(await (await api("PUT", login)).json(), {
+        configured: true,
+      });
+      assert.deepEqual(await (await api("GET")).json(), { configured: true });
+      const cipher = (
+        await store.query("SELECT value FROM lux_secrets WHERE owner=$1", [
+          store.owner,
+        ])
+      ).rows[0].value;
+      assert(!cipher.includes(login.password));
+      assert.throws(() => unseal(cipher, `${other.owner}:${project.id}:login`));
+      assert.deepEqual(await readLogin(store, project.id), login);
+      assert.equal(await readLogin(other, project.id), undefined);
+      await api("PUT", { ...login, password: "replacement-password" });
+      assert.equal(
+        (await readLogin(store, project.id))?.password,
+        "replacement-password",
+      );
+      await api("PUT", login);
+      const agent = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: project.id,
+          name: "Login",
+          task: "Use {{login:username}} and {{login:password}}",
+        }),
+      );
+      const runner = new Runner(store);
+      const run = await runner.startRun(agent.id);
+      assert(!JSON.stringify(run).includes(login.password));
+      await assert.rejects(
+        () => saveLogin(store, project.id, login),
+        /Stop this project/,
+      );
+      const token = randomBytes(32).toString("hex");
+      await store.query(
+        "INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,state,expires_at) VALUES($1,$2,$3,'unused',$4,'active',now()+interval '10 minutes')",
+        [run.id, store.owner, digest(token), randomUUID()],
+      );
+      const rpc = (
+        operation: string,
+        args: unknown[],
+        method = "get",
+        auth = token,
+      ) =>
+        workerAPI(
+          new Request("https://lux.test/api/worker/" + operation, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${auth}`,
+            },
+            body: JSON.stringify({
+              runId: run.id,
+              requestId: randomUUID(),
+              method,
+              args,
+            }),
+          }),
+          operation,
+        );
+      await assert.rejects(
+        () => rpc("bootstrap", ["verify-fix-v1"]),
+        /does not support login/,
+      );
+      await assert.rejects(
+        () =>
+          rpc(
+            "bootstrap",
+            ["verify-fix-v1", "login-credentials-v1"],
+            "get",
+            "wrong",
+          ),
+        /authorization/,
+      );
+      const boot = await (
+        await rpc("bootstrap", ["verify-fix-v1", "login-credentials-v1"])
+      ).json();
+      assert.deepEqual(boot.value.login, login);
+      assert.deepEqual(boot.value.credentials, {});
+      await rpc("store", [run.id, `Echo ${login.password}`], "event");
+      assert(
+        !JSON.stringify(await store.forRun("event", run.id)).includes(
+          login.password,
+        ),
+      );
+      await store.update("run", run.id, { state: "stopped" });
+      await assert.rejects(() => api("DELETE"), /Stop this project/);
+      await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
+        run.id,
+      ]);
+      assert.deepEqual(await (await api("DELETE")).json(), {
+        configured: false,
+      });
+      assert.equal(await readLogin(store, project.id), undefined);
+    } finally {
+      for (const table of [
+        "lux_rpc",
+        "lux_jobs",
+        "lux_calls",
+        "lux_secrets",
+        "lux_records",
+      ]) {
+        if (table === "lux_rpc")
+          await store.query(
+            "DELETE FROM lux_rpc WHERE run_id IN (SELECT run_id FROM lux_jobs WHERE owner=$1)",
+            [store.owner],
+          );
+        else
+          await store.query(`DELETE FROM ${table} WHERE owner=$1`, [
+            store.owner,
+          ]);
+      }
+      await pool.end();
+    }
+  },
+);
+
+test("saved login resolves only in login fields, keeps sessions, and redacts evidence", async (t) => {
+  const directory = await mkdtemp("/tmp/lux-login-test-");
+  const store = new Store(directory);
+  const runner = new Runner(store);
+  const login = {
+    username: "dummy@example.test",
+    password: 'quoted-"<& password',
+  };
+  const requests: {
+    url: string;
+    body: string;
+    authorization: string | undefined;
+  }[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks).toString();
+    requests.push({
+      url: req.url!,
+      body,
+      authorization: req.headers.authorization,
+    });
+    if (req.method === "POST") {
+      const fields = req.headers["content-type"]?.includes("json")
+        ? JSON.parse(body)
+        : Object.fromEntries(new URLSearchParams(body));
+      const success =
+        fields.username === login.username &&
+        fields.password === login.password;
+      res.writeHead(success ? 200 : 401, {
+        "set-cookie": "session=test; HttpOnly; Path=/",
+      });
+      res.end(JSON.stringify({ echo: fields.password, ok: success }));
+    } else if (req.url === "/session") {
+      res.end(
+        req.headers.cookie?.includes("session=test")
+          ? "Authenticated"
+          : "Anonymous",
+      );
+    } else {
+      res.setHeader("content-type", "text/html");
+      res.end(
+        '<form method="post" action="/login"><input name="username"><input name="password" type="password"><button>Login</button></form>',
+      );
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert(address && typeof address === "object");
+  const origin = `http://127.0.0.1:${address.port}`;
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin, allowLocal: true }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({
+        projectId: project.id,
+        name: "Login",
+        task: "Test login",
+        rules: [
+          { path: "/*", methods: ["GET"] },
+          { path: "/login", methods: ["POST"], effect: "session" },
+        ],
+      }),
+    );
+    const run = await runner.startRun(agent.id);
+    store.update("run", run.id, { state: "running" });
+    run.state = "running";
+    runner.executor.login = { projectId: project.id, ...login };
+    const identity = runner.executor.identity(run, "http");
+    assert.notEqual(
+      runner.executor.resolve("{{secret:login-0}}", identity, run),
+      login.password,
+    );
+    assert(![...identity.secrets.values()].includes(login.password));
+    assert.throws(
+      () => runner.executor.resolve("{{login:password}}", identity, run),
+      /only as a complete/,
+    );
+    assert.throws(
+      () =>
+        runner.executor.resolve(
+          "{{login:password}}",
+          identity,
+          {
+            ...run,
+            snapshot: { ...run.snapshot, project: { ...project, id: "other" } },
+          },
+          true,
+        ),
+      /No login/,
+    );
+    for (const form of [false, true]) {
+      const body = {
+        username: "{{login:username}}",
+        password: "{{login:password}}",
+      };
+      const evidence = await runner.executor.http(run, {
+        identity: "http",
+        url: origin + "/login",
+        method: "POST",
+        headers: {
+          "Content-Type": form
+            ? "application/x-www-form-urlencoded"
+            : "application/json",
+        },
+        body: form
+          ? new URLSearchParams(body).toString()
+          : JSON.stringify(body),
+      });
+      assert.equal(evidence.observation.status, 200);
+      assert.equal(
+        evidence.action.body,
+        form ? new URLSearchParams(body).toString() : JSON.stringify(body),
+      );
+      assert(!JSON.stringify(evidence).includes(login.password));
+      assert(evidence.observation.body?.includes("[redacted]"));
+    }
+    const browser = (action: string, args = {}) =>
+      runner.executor.browserAction(run, {
+        identity: "browser",
+        action,
+        ...args,
+      });
+    await browser("navigate", { url: origin });
+    await browser("fill", {
+      selector: "[name=username]",
+      value: "{{login:username}}",
+    });
+    await browser("fill", {
+      selector: "[name=password]",
+      value: "{{login:password}}",
+    });
+    await browser("click", { selector: "button" });
+    await browser("navigate", { url: origin + "/session" });
+    const session = await browser("inspect");
+    assert(session.observation.body?.includes("Authenticated"));
+    const page = runner.executor.identity(run, "browser").page!;
+    await page.setContent(
+      `<p>${login.password.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</p>`,
+    );
+    const original = page.screenshot.bind(page);
+    let masked = false;
+    t.mock.method(
+      page,
+      "screenshot",
+      async (options: Parameters<typeof page.screenshot>[0]) => {
+        for (const locator of options?.mask || [])
+          if (await locator.count()) masked = true;
+        return original(options);
+      },
+    );
+    const shot = await browser("screenshot");
+    assert(masked);
+    assert(shot.observation.screenshot);
+    assert(!JSON.stringify(store.list("evidence")).includes(login.password));
+    assert(requests.every((request) => request.authorization === undefined));
+    const requestsBefore = requests.length;
+    store.update("run", run.id, { state: "cleaning" });
+    await assert.rejects(
+      () =>
+        runner.executor.http(
+          {
+            ...run,
+            snapshot: {
+              ...run.snapshot,
+              agent: {
+                ...run.snapshot.agent,
+                rules: [
+                  {
+                    path: "/*",
+                    methods: ["GET", "POST"],
+                    purpose: "test",
+                    effect: "resource",
+                  },
+                ],
+              },
+            },
+          },
+          {
+            identity: "http",
+            url: origin + "/login",
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              password: "{{login:password}}",
+            }).toString(),
+          },
+          true,
+        ),
+      /authorized POST session path/,
+    );
+    assert.equal(requests.length, requestsBefore);
+    store.update("run", run.id, { state: "running" });
+    await assert.rejects(
+      () =>
+        runner.executor.http(run, {
+          identity: "http",
+          url: origin + "/other",
+          method: "POST",
+          body: "{}",
+        }),
+      /Outside scope/,
+    );
+    assert.equal(
+      redact({ password: "{{login:password}}" }).password,
+      "{{login:password}}",
+    );
+    assert.equal(
+      redact({ echo: encodeURIComponent(login.password) }, [login.password])
+        .echo,
+      "[redacted]",
+    );
+  } finally {
+    await runner.executor.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -1,4 +1,5 @@
 import { localRuntime } from "./runtime.ts";
+import { saveLogin, LOGIN_CREDENTIAL } from "./login-credentials.ts";
 import {
   findingReport,
   saveAttachments,
@@ -272,6 +273,23 @@ export async function hostedAPI(
   const secretMatch = path.match(
     /^\/api\/projects\/([a-f0-9-]+)\/credentials$/,
   );
+  const loginMatch = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/login-credentials$/,
+  );
+  if (loginMatch) {
+    const projectId = loginMatch[1]!;
+    await store.get("project", projectId);
+    if (method === "GET") {
+      const rows = await store.query(
+        "SELECT 1 FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=$3",
+        [owner, projectId, LOGIN_CREDENTIAL],
+      );
+      return send({ configured: Boolean(rows.rowCount) });
+    }
+    if (method === "PUT")
+      return send(await saveLogin(store, projectId, await jsonBody(request)));
+    if (method === "DELETE") return send(await saveLogin(store, projectId));
+  }
   if (secretMatch && method === "PUT") {
     const project = await store.get("project", secretMatch[1]!);
     const input = z

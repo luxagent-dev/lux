@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
-export async function createTarget(port = 0) {
+export async function createTarget(
+  port = 0,
+  login?: { username: string; password: string },
+) {
   const accounts = new Map<string, { id: string; email: string }>();
   const requests: { path: string; method: string }[] = [];
   const server = createServer(async (req, res) => {
@@ -13,6 +16,31 @@ export async function createTarget(port = 0) {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    if (login && path === "/api/test-login" && req.method === "POST") {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      let input;
+      try {
+        input = JSON.parse(raw);
+      } catch {
+        json(400, { error: "Invalid JSON" });
+        return;
+      }
+      if (
+        input.username !== login.username ||
+        input.password !== login.password ||
+        req.headers.authorization
+      ) {
+        json(401, { authenticated: false });
+        return;
+      }
+      res.setHeader(
+        "Set-Cookie",
+        "session=test-login; HttpOnly; SameSite=Lax; Path=/",
+      );
+      json(200, { authenticated: true, echo: login.password });
+      return;
+    }
     if (path === "/login") {
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end(

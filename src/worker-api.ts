@@ -1,4 +1,5 @@
 import { redactEvidence } from "./finding-report.ts";
+import { readLogin } from "./login-credentials.ts";
 import { z } from "zod";
 import { ensure, redact, evidenceText, checkAssertion } from "./domain.ts";
 import { matchingFixEvidence } from "./fix-check.ts";
@@ -58,6 +59,7 @@ async function storeOperation(
   run: Run,
   method: string,
   args: unknown[],
+  secrets: string[] = [],
 ) {
   const id = run.id;
   if (method === "get")
@@ -82,7 +84,7 @@ async function storeOperation(
   }
   if (method === "event") {
     ensure(args[0] === id, "Wrong run.", 403);
-    return store.event(id, redact(text.parse(args[1])));
+    return store.event(id, redact(text.parse(args[1]), secrets));
   }
   if (["call", "beginCall", "finishCall"].includes(method)) {
     ensure(args[0] === id, "Wrong run.", 403);
@@ -90,7 +92,7 @@ async function storeOperation(
       call = z.string().max(200).parse(args[2]);
     if (method === "call") return store.call(id, phase, call);
     if (method === "beginCall") return store.beginCall(id, phase, call);
-    return store.finishCall(id, phase, call, redact(args[3]));
+    return store.finishCall(id, phase, call, redact(args[3], secrets));
   }
   if (method === "insert") {
     const kind = relatedSchema.parse(args[0]),
@@ -120,8 +122,11 @@ async function storeOperation(
     return store.insert(
       kind,
       (kind === "evidence"
-        ? redactEvidence(data as unknown as Records["evidence"])
-        : redact(data)) as Omit<Records[typeof kind], keyof RecordBase>,
+        ? redactEvidence(data as unknown as Records["evidence"], secrets)
+        : redact(data, secrets)) as Omit<
+        Records[typeof kind],
+        keyof RecordBase
+      >,
     );
   }
   if (method === "update") {
@@ -307,7 +312,7 @@ async function storeOperation(
         data.duplicateOf = duplicate.id;
       }
     }
-    return store.update(kind, recordId, redact(data));
+    return store.update(kind, recordId, redact(data, secrets));
   }
   throw new Error("Unsupported worker storage operation.");
 }
@@ -510,6 +515,12 @@ export async function workerAPI(
   const run = await store.get("run", input.runId);
   let value: unknown;
   if (operation === "bootstrap") {
+    const login = await readLogin(store, run.snapshot.project.id);
+    ensure(
+      !login || input.args[1] === "login-credentials-v1",
+      "This worker image does not support login credentials.",
+      409,
+    );
     ensure(
       !run.fixCheck || input.args[0] === "verify-fix-v1",
       "This worker image does not support saved procedure replay.",
@@ -533,6 +544,7 @@ export async function workerAPI(
     value = {
       run,
       credentials,
+      login,
       expiresAt: new Date(job.expires_at).getTime(),
     };
   } else if (operation === "heartbeat") {
@@ -586,6 +598,11 @@ export async function workerAPI(
               await store.get("run", run.id),
               input.method,
               input.args,
+              ["event", "insert", "update", "finishCall"].includes(input.method)
+                ? Object.values(
+                    (await readLogin(store, run.snapshot.project.id)) || {},
+                  )
+                : [],
             ),
           )
         : await providerOperation(

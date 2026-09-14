@@ -1,6 +1,12 @@
 import { attachmentSelectionSchema } from "./finding-report.ts";
 import { z } from "zod";
-import { agentSchema, projectSchema, setupSchema, MODEL } from "./domain.ts";
+import {
+  agentSchema,
+  projectSchema,
+  setupSchema,
+  loginCredentialsSchema,
+  MODEL,
+} from "./domain.ts";
 import { scopes } from "./customer-access.ts";
 
 export const customerGuide = {
@@ -19,6 +25,24 @@ export const customerGuide = {
   idempotency:
     "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). Reuse the key and body after a lost response. A different body with the same key returns 409.",
   operations: [
+    [
+      "GET",
+      "/projects/{id}/login-credentials",
+      "read",
+      "Return configured status only; never login values",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/login-credentials",
+      "credentials",
+      "Save or replace encrypted {username,password}. Stop project runs and wait for worker cleanup first. Use {{login:username}} and {{login:password}} in browser fill or JSON/form POST fields; login needs session scope. Does not configure a bearer token.",
+    ],
+    [
+      "DELETE",
+      "/projects/{id}/login-credentials",
+      "credentials",
+      "Remove the test login after all project runs and workers stop",
+    ],
     [
       "POST",
       "/findings/{id}/verify-fix",
@@ -164,6 +188,7 @@ export const customerGuide = {
     ],
   ],
   schemas: {
+    loginCredentials: z.toJSONSchema(loginCredentialsSchema, { io: "input" }),
     attachmentSelection: z.toJSONSchema(attachmentSelectionSchema, {
       io: "input",
     }),

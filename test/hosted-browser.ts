@@ -319,6 +319,42 @@ try {
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await openSetting("Credentials");
+  await page.getByLabel("Test username").fill("browser-login@example.test");
+  await page.getByLabel("Test password").fill("browser-login-password");
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  await openSetting("Credentials");
+  assert.equal(await page.getByLabel("Test password").inputValue(), "");
+  assert.equal(await page.getByLabel("Test username").inputValue(), "");
+  await page
+    .getByText("A test login is saved. Enter both fields to replace it.", {
+      exact: true,
+    })
+    .waitFor();
+  await page.getByLabel("Test username").fill("replacement@example.test");
+  await page.getByLabel("Test password").fill("replacement-login-password");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(
+    await page
+      .locator("#editor")
+      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+  );
+  await page.screenshot({ path: "test-results/login-credentials-mobile.png" });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  await openSetting("Credentials");
+  await page
+    .getByRole("button", { name: "Remove test login", exact: true })
+    .click();
+  await page
+    .getByRole("alertdialog", { name: "Remove test login?" })
+    .getByRole("button", { name: "Remove test login", exact: true })
+    .click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  await openSetting("Credentials");
+  await page.getByText("No test login is saved.", { exact: true }).waitFor();
+  await choose(page.getByLabel("Credential type"), "API token");
   await page
     .getByLabel("Configured credential variable")
     .fill("LUX_TARGET_API_TOKEN");
@@ -395,6 +431,17 @@ try {
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
+  await openSetting("Credentials");
+  await page.getByLabel("Test username").fill("blocked@example.test");
+  await page.getByLabel("Test password").fill("blocked-login-password");
+  await page.locator("#save-editor").click();
+  await page
+    .locator("#form-error")
+    .filter({ hasText: "Stop this project's runs" })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Close Save target credential", exact: true })
+    .click();
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page
     .getByRole("menuitem", { name: "Stop and clean up", exact: true })

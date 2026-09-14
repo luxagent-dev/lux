@@ -17,8 +17,15 @@ import { enqueue, command } from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import { failure, hostedAPI, csrf } from "../src/hosted-api.ts";
 import { seal, digest } from "../src/secrets.ts";
-import { MODEL, agentSchema, projectSchema } from "../src/domain.ts";
+import {
+  MODEL,
+  agentSchema,
+  projectSchema,
+  redact,
+  secretVariants,
+} from "../src/domain.ts";
 import { createTarget } from "./target.ts";
+import { saveLogin } from "../src/login-credentials.ts";
 import { until } from "../scripts/local.ts";
 
 assert.equal(process.env.LUX_RUNTIME, "local");
@@ -50,7 +57,16 @@ for (const file of (await readdir(new URL("../migrations", import.meta.url)))
 const owner = `local-test:${randomUUID()}`,
   store = new PostgresStore(owner);
 const workers = new Podman();
-const target = await createTarget();
+const testLogin = {
+  username: "container-test@example.test",
+  password: 'container-"<&-password',
+};
+function assertPrivate(value: unknown) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  for (const secret of secretVariants(Object.values(testLogin)))
+    assert(!text.includes(secret), "Saved login appeared in public output.");
+}
+const target = await createTarget(0, testLogin);
 const targetOrigin = target.origin;
 const sessions = new Map<
   string,
@@ -64,6 +80,8 @@ class ScriptedAPI extends AgentsAPI {
     _input: string,
     runId: string,
   ) {
+    assertPrivate(_instructions);
+    assertPrivate(_input);
     const id = `session-${randomUUID()}`;
     sessions.set(id, {
       runId,
@@ -96,6 +114,15 @@ class ScriptedAPI extends AgentsAPI {
         e.kind === "http" &&
         String(e.observation.url).endsWith("/api/accounts"),
     );
+    const loginEvidence = evidence.find(
+      (e) =>
+        e.kind === "http" &&
+        String(e.observation.url).endsWith("/api/test-login"),
+    );
+    const sessionEvidence = evidence.find(
+      (e) =>
+        e.kind === "http" && String(e.observation.url).endsWith("/api/session"),
+    );
     const sequence: [string, unknown][] = session.verify
       ? [
           [
@@ -119,6 +146,40 @@ class ScriptedAPI extends AgentsAPI {
       : [
           ["browser", { action: "navigate", url: "/login" }],
           ["browser", { action: "screenshot" }],
+          [
+            "http_request",
+            {
+              identity: "saved-login",
+              url: "/api/test-login",
+              method: "POST",
+              body: JSON.stringify({
+                username: "{{login:username}}",
+                password: "{{login:password}}",
+              }),
+            },
+          ],
+          [
+            "http_request",
+            { identity: "saved-login", url: "/api/session", method: "GET" },
+          ],
+          [
+            "coverage",
+            {
+              key: "saved-login",
+              description: "Saved login accepts the test account",
+              status: "passed",
+              evidenceIds: [loginEvidence?.id],
+            },
+          ],
+          [
+            "coverage",
+            {
+              key: "saved-session",
+              description: "The saved login session persists",
+              status: "passed",
+              evidenceIds: [sessionEvidence?.id],
+            },
+          ],
           [
             "coverage",
             {
@@ -215,6 +276,7 @@ class ScriptedAPI extends AgentsAPI {
     _action: PendingAction,
     result: ToolResult,
   ) {
+    assertPrivate(result);
     if (!result.success) errors.push(result.error);
     assert(result.success, JSON.stringify(result));
     sessions.get(id)!.step++;
@@ -257,6 +319,12 @@ const server = createServer(async (req, res) => {
           req.headers["x-test-owner"] === "other" ? "other" : owner,
         );
   } catch (error) {
+    errors.push(
+      redact(
+        `${req.url}: ${error instanceof Error ? error.message : "Request failed"}`,
+        Object.values(testLogin),
+      ),
+    );
     response = failure(error);
   }
   res.writeHead(response.status, Object.fromEntries(response.headers));
@@ -292,8 +360,10 @@ try {
       projectId: project.id,
       task: "Invalid credentials must return HTTP 401.",
       maxMinutes: 3,
-      maxActions: 20,
+      maxActions: 30,
       rules: [
+        { path: "/api/test-login", methods: ["POST"], effect: "session" },
+        { path: "/api/session", methods: ["GET"] },
         { path: "/api/login", methods: ["POST"], effect: "session" },
         { path: "/login", methods: ["GET"] },
         { path: "/api/correct/login", methods: ["POST"], effect: "session" },
@@ -307,6 +377,7 @@ try {
       ],
     }),
   );
+  await saveLogin(store, project.id, testLogin);
   const run = await enqueue(store, agent.id);
   await assert.rejects(
     () => enqueue(store, agent.id),
@@ -381,6 +452,18 @@ try {
     404,
   );
   const evidence = await store.forRun("evidence", run.id);
+  assert.equal(
+    evidence.find((e) => String(e.observation.url).endsWith("/api/test-login"))
+      ?.observation.status,
+    200,
+  );
+  assert.equal(
+    evidence.find((e) => String(e.observation.url).endsWith("/api/session"))
+      ?.observation.status,
+    200,
+  );
+  assertPrivate(evidence);
+  assertPrivate(await store.forRun("event", run.id));
   assert(
     evidence.some((e) => e.kind === "browser" && e.observation.screenshot),
   );
@@ -414,7 +497,9 @@ try {
     `${process.env.APP_ORIGIN}/api/runs/${run.id}/export`,
   );
   assert.equal(download.status, 200);
-  assert.equal((await download.json()).findings[0].status, "confirmed");
+  const exported = await download.json();
+  assert.equal(exported.findings[0].status, "confirmed");
+  assertPrivate(exported);
   assert.equal(
     (
       await fetch(`${process.env.APP_ORIGIN}/api/runs/${run.id}/export`, {
@@ -510,6 +595,14 @@ try {
     "Local infrastructure passed: real browser worker, pause/resume/stop, independent verification, negative control, target cleanup, schedules, uncertain creation recovery, encrypted private evidence, export isolation, worker expiry, and confirmed container removal.",
   );
 } finally {
+  console.log(
+    "Local run states:",
+    (await store.list("run")).map(({ state, error }) => ({
+      state,
+      error: redact(error, Object.values(testLogin)),
+    })),
+    errors,
+  );
   releaseBootstrap?.();
   for (const machine of await workers.list())
     await workers.destroy(

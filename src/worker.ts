@@ -2,6 +2,7 @@ import { remoteConnection, remoteStore, RemoteAgentsAPI } from "./remote.ts";
 import { Runner } from "./runner.ts";
 import { ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
+import type { LoginCredentials } from "./domain.ts";
 
 const runId = process.env.LUX_RUN_ID,
   origin = process.env.APP_ORIGIN,
@@ -28,11 +29,16 @@ process.on("SIGINT", () => {
   stopping = true;
 });
 try {
-  const boot = await rpc<{ run: Run; credentials: Record<string, string> }>(
-    "bootstrap",
-    "get",
-    ["verify-fix-v1"],
-  );
+  const boot = await rpc<{
+    run: Run;
+    credentials: Record<string, string>;
+    login?: LoginCredentials;
+  }>("bootstrap", "get", ["verify-fix-v1", "login-credentials-v1"]);
+  if (boot.login)
+    runner.executor.login = {
+      projectId: boot.run.snapshot.project.id,
+      ...boot.login,
+    };
   for (const [name, value] of Object.entries(boot.credentials)) {
     ensure(
       /^LUX_TARGET_[A-Z0-9_]+$/.test(name),

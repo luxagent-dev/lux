@@ -53,6 +53,8 @@ type Draft = {
   scheduleEnd: string;
   maxRunsPerMonth: string;
   credentialValue: string;
+  credentialKind: string;
+  loginUsername: string;
 };
 
 const methods = HTTP_METHODS;
@@ -130,6 +132,8 @@ function draftFor(editor: EditorState, state: State): Draft {
         : (source?.scheduleWindow?.end ?? "00:00"),
     maxRunsPerMonth: String(source?.scheduleWindow?.maxRunsPerMonth ?? 30),
     credentialValue: "",
+    credentialKind: "login",
+    loginUsername: "",
   };
 }
 
@@ -218,10 +222,16 @@ export function EditorDialog({
     setError("");
     try {
       if (editor.type === "credential") {
-        await request(`/api/projects/${draft.projectId}/credentials`, "PUT", {
-          name: draft.credentialEnv,
-          value: draft.credentialValue,
-        });
+        await request(
+          `/api/projects/${draft.projectId}/${draft.credentialKind === "login" ? "login-credentials" : "credentials"}`,
+          "PUT",
+          draft.credentialKind === "login"
+            ? {
+                username: draft.loginUsername,
+                password: draft.credentialValue,
+              }
+            : { name: draft.credentialEnv, value: draft.credentialValue },
+        );
         notify("Credential saved.");
         close();
         await refresh();
@@ -418,6 +428,35 @@ export function EditorDialog({
               draft={draft}
               projectItems={projectItems}
               update={update}
+              configured={
+                state.savedCredentials?.[draft.projectId]?.includes("login") ??
+                false
+              }
+              removeLogin={async () => {
+                if (
+                  !(await confirmChoice(
+                    "Remove test login?",
+                    "New runs will no longer have access to this account.",
+                    "Remove test login",
+                  ))
+                )
+                  return;
+                try {
+                  await request(
+                    `/api/projects/${draft.projectId}/login-credentials`,
+                    "DELETE",
+                  );
+                  notify("Test login removed.");
+                  close();
+                  await refresh();
+                } catch (cause) {
+                  setError(
+                    cause instanceof Error
+                      ? cause.message
+                      : "Could not remove the test login.",
+                  );
+                }
+              }}
             />
           ) : editor.type === "project" ? (
             <>
@@ -553,10 +592,14 @@ function CredentialFields({
   draft,
   projectItems,
   update,
+  configured,
+  removeLogin,
 }: {
   draft: Draft;
   projectItems: Record<string, string>;
   update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+  configured: boolean;
+  removeLogin: () => Promise<void>;
 }) {
   return (
     <>
@@ -565,28 +608,86 @@ function CredentialFields({
         label={marker("Project", true)}
         aria-label="Project"
         value={draft.projectId}
-        onValueChange={(value) => update("projectId", String(value ?? ""))}
+        onValueChange={(value) => {
+          update("projectId", String(value ?? ""));
+          update("credentialValue", "");
+          update("loginUsername", "");
+        }}
         items={projectItems}
         required
       />
-      <Input
-        label={marker("Configured credential variable", true)}
-        required
-        value={draft.credentialEnv}
-        onValueChange={(value) => update("credentialEnv", value)}
-        placeholder="LUX_TARGET_API_TOKEN"
+      <Select
+        label={marker("Credential type", true)}
+        aria-label="Credential type"
+        value={draft.credentialKind}
+        onValueChange={(value) => {
+          update("credentialKind", String(value));
+          update("credentialValue", "");
+        }}
+        items={{ login: "Test login", api: "API token" }}
       />
-      <Input
-        id="f-value"
-        label={marker("Credential value", true)}
-        type="password"
-        required
-        autoComplete="off"
-        maxLength={12000}
-        value={draft.credentialValue}
-        onValueChange={(value) => update("credentialValue", value)}
-        description="Use a credential variable configured on this project or its MCP connection. Values are encrypted and are never shown after saving."
-      />
+      {draft.credentialKind === "login" ? (
+        <>
+          <p>
+            {configured
+              ? "A test login is saved. Enter both fields to replace it."
+              : "No test login is saved."}
+          </p>
+          <Input
+            label={marker("Test username", true)}
+            value={draft.loginUsername}
+            required
+            maxLength={320}
+            autoComplete="off"
+            onValueChange={(value) => update("loginUsername", value)}
+          />
+          <Input
+            label={marker("Test password", true)}
+            value={draft.credentialValue}
+            required
+            type="password"
+            maxLength={1024}
+            autoComplete="new-password"
+            onValueChange={(value) => update("credentialValue", value)}
+          />
+          <p className="hint">
+            Values are encrypted and are never shown after saving. In the
+            assignment, use {"{{login:username}}"} and {"{{login:password}}"}.
+            Login still needs a session scope rule. Stop project runs and wait
+            for cleanup before replacing or removing this login.
+          </p>
+          {configured ? (
+            <Button
+              type="button"
+              variant="secondary-destructive"
+              onClick={() => void removeLogin()}
+            >
+              Remove test login
+            </Button>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <Input
+            label={marker("Configured credential variable", true)}
+            required
+            value={draft.credentialEnv}
+            onValueChange={(value) => update("credentialEnv", value)}
+            placeholder="LUX_TARGET_API_TOKEN"
+          />
+          <Input
+            id="f-value"
+            label={marker("Credential value", true)}
+            type="password"
+            required
+            autoComplete="off"
+            maxLength={12000}
+            value={draft.credentialValue}
+            onValueChange={(value) => update("credentialValue", value)}
+            description="Use a credential variable configured on this project or its MCP connection. Values are encrypted and are never shown after saving."
+          />
+        </>
+      )}
     </>
   );
 }

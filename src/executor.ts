@@ -4,10 +4,11 @@ import { CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ensure, inScope, matches, redact } from "./domain.ts";
+import { ensure, inScope, matches, redact, secretVariants } from "./domain.ts";
 import type { Run, Evidence, Observation } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import type { Storage } from "./storage.ts";
+import type { LoginCredentials } from "./domain.ts";
 
 interface Identity {
   id: string;
@@ -21,6 +22,39 @@ export class Executor {
   store: Storage;
   browser?: Browser;
   identities = new Map<string, Identity>();
+  login?: LoginCredentials & { projectId: string };
+  private loginSecrets() {
+    return this.login
+      ? secretVariants(
+          Object.values({
+            username: this.login.username,
+            password: this.login.password,
+          }),
+        )
+      : [];
+  }
+  redact<T>(value: T) {
+    return redact(value, this.loginSecrets());
+  }
+  private loginRequest(run: Run, url: string, method: string, body: string) {
+    if (
+      !this.login ||
+      !secretVariants([this.login.password]).some((value) =>
+        body.includes(value),
+      )
+    )
+      return;
+    ensure(
+      method === "POST" &&
+        run.snapshot.agent.rules.some(
+          (rule) =>
+            rule.effect === "session" &&
+            rule.methods.includes("POST") &&
+            matches(new URL(url).pathname, rule.path),
+        ),
+      "Send saved login credentials only to an authorized POST session path.",
+    );
+  }
   constructor(store: Storage) {
     this.store = store;
   }
@@ -43,7 +77,25 @@ export class Executor {
     }
     return identity;
   }
-  resolve(value: string, identity: Identity, run: Run): string {
+  resolve(
+    value: string,
+    identity: Identity,
+    run: Run,
+    allowLogin = false,
+  ): string {
+    if (value.includes("{{login:")) {
+      ensure(
+        allowLogin && /^\{\{login:(username|password)\}\}$/.test(value),
+        "Use a login reference only as a complete login field value.",
+      );
+      ensure(
+        this.login?.projectId === run.snapshot.project.id,
+        "No login credentials are available for this project.",
+      );
+      return value === "{{login:username}}"
+        ? this.login.username
+        : this.login.password;
+    }
     return value.replace(
       /\{\{(secret|env):([A-Za-z0-9_-]+)\}\}/g,
       (_match, kind: string, name: string) => {
@@ -77,6 +129,10 @@ export class Executor {
       );
     }
     const u = new URL(url, run.snapshot.project.origin);
+    ensure(
+      !this.loginSecrets().some((secret) => u.search.includes(secret)),
+      "Login credentials must not be sent in a URL.",
+    );
     const dashboardPort = process.env.PORT || "3100";
     ensure(
       !(
@@ -128,7 +184,7 @@ export class Executor {
           observation,
           contextId: identity.id,
         },
-        [...identity.secrets.values()],
+        [...identity.secrets.values(), ...this.loginSecrets()],
       ),
     );
   }
@@ -157,10 +213,12 @@ export class Executor {
   ): Promise<Evidence> {
     const identity = this.identity(run, args.identity);
     const url = await this.guard(run, args.url, args.method, cleanup);
-    const headers: Record<string, string> = {
-      accept: "application/json",
-      ...args.headers,
-    };
+    const headers: Record<string, string> = Object.fromEntries(
+      Object.entries({
+        accept: "application/json",
+        ...args.headers,
+      }).map(([key, value]) => [key.toLowerCase(), value]),
+    );
     for (const key of Object.keys(headers)) {
       ensure(
         !/^(host|cookie|authorization|proxy-authorization|connection|transfer-encoding|content-length)$/i.test(
@@ -186,9 +244,56 @@ export class Executor {
     }
     if (args.body && !headers["content-type"])
       headers["content-type"] = "application/json";
-    const resolvedBody = args.body
-      ? this.resolve(args.body, identity, run)
-      : undefined;
+    let resolvedBody: string | undefined;
+    if (
+      args.body &&
+      (args.body.includes("{{login:") || /%7b%7blogin%3a/i.test(args.body))
+    ) {
+      ensure(
+        args.method === "POST",
+        "Login credentials require a POST request.",
+      );
+      if (headers["content-type"]?.startsWith("application/json")) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(args.body);
+        } catch {
+          throw new Error("Login request body must be valid JSON.");
+        }
+        const resolveFields = (value: unknown): unknown => {
+          if (typeof value === "string")
+            return this.resolve(value, identity, run, true);
+          if (Array.isArray(value)) return value.map(resolveFields);
+          if (value && typeof value === "object")
+            return Object.fromEntries(
+              Object.entries(value).map(([key, field]) => [
+                key,
+                resolveFields(field),
+              ]),
+            );
+          return value;
+        };
+        resolvedBody = JSON.stringify(resolveFields(parsed));
+      } else {
+        ensure(
+          headers["content-type"]?.startsWith(
+            "application/x-www-form-urlencoded",
+          ),
+          "Use JSON or form encoding for login credentials.",
+        );
+        const fields = new URLSearchParams(args.body);
+        resolvedBody = new URLSearchParams(
+          [...fields].map(([key, value]) => [
+            key,
+            this.resolve(value, identity, run, true),
+          ]),
+        ).toString();
+      }
+    } else
+      resolvedBody = args.body
+        ? this.resolve(args.body, identity, run)
+        : undefined;
+    this.loginRequest(run, url, args.method, resolvedBody || "");
     const response = await safeRequest(url, {
       method: args.method,
       headers,
@@ -248,6 +353,12 @@ export class Executor {
           ].includes(request.resourceType());
           const url = await this.guard(run, request.url(), request.method());
           const headers = await request.allHeaders();
+          this.loginRequest(
+            run,
+            url,
+            request.method(),
+            request.postData() || "",
+          );
           for (const key of ["host", "connection", "content-length"])
             delete headers[key];
           const response = await safeRequest(url, {
@@ -284,6 +395,7 @@ export class Executor {
         } catch (error) {
           const message = redact(
             error instanceof Error ? error.message : "Request failed",
+            this.loginSecrets(),
           );
           identity.blocked.push(message);
           await this.store.event(run.id, `Browser request blocked: ${message}`);
@@ -346,7 +458,7 @@ export class Executor {
           identity.secrets.set("typed-password", args.value);
         await page
           .locator(args.selector)
-          .fill(this.resolve(args.value, identity, run));
+          .fill(this.resolve(args.value, identity, run, true));
       } else if (args.action === "click") {
         ensure(args.selector, "Click needs a selector.");
         await page.locator(args.selector).click();
@@ -392,6 +504,9 @@ export class Executor {
                 timeout: 5000,
                 animations: "disabled",
                 mask: [
+                  ...this.loginSecrets().map((value) =>
+                    page.getByText(value, { exact: false }),
+                  ),
                   page.locator(
                     "input,textarea,select,[contenteditable],[data-private]",
                   ),
