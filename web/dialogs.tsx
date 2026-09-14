@@ -12,9 +12,11 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Loader } from "@cloudflare/kumo/components/loader";
-import { CheckCircleIcon } from "@phosphor-icons/react/CheckCircle";
-import { WarningCircleIcon } from "@phosphor-icons/react/WarningCircle";
-import { XCircleIcon } from "@phosphor-icons/react/XCircle";
+import {
+  IconCheckOutline18 as CheckCircleIcon,
+  IconTriangleWarningOutline18 as WarningCircleIcon,
+  IconXmarkOutline18 as XCircleIcon,
+} from "nucleo-ui-essential-outline-18";
 import type { Run } from "../src/domain.ts";
 import type {
   Account,
@@ -61,7 +63,12 @@ export function ConfirmDialog({
               Cancel
             </Button>
             <Button
-              variant={confirmation.destructive ? "destructive" : "primary"}
+              variant={
+                confirmation.destructive ? "secondary-destructive" : "secondary"
+              }
+              className={
+                confirmation.destructive ? undefined : "primary-action"
+              }
               onClick={() => close(true)}
             >
               {confirmation.action}
@@ -191,7 +198,7 @@ export function PreflightDialog({
                     className={`preflight-check ${check.status}`}
                     key={check.label}
                   >
-                    <Icon weight="fill" />
+                    <Icon />
                     <div>
                       <strong>{check.label}</strong>
                       <p>{check.detail}</p>
@@ -299,7 +306,7 @@ export function OpenAISettingsDialog({
           <>
             <Button
               id="remove-openai"
-              variant="destructive"
+              variant="secondary-destructive"
               disabled={!status?.configured || saving}
               onClick={() => void change(true)}
             >
@@ -697,7 +704,7 @@ export function WorkspaceDialog({
                           ))
                         : null}
                       <Button
-                        variant="destructive"
+                        variant="secondary-destructive"
                         onClick={() =>
                           void deleteProject(project.id, project.name)
                         }

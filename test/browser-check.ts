@@ -21,10 +21,24 @@ try {
   };
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(app.origin);
+  assert.equal(await page.locator("html").getAttribute("data-mode"), "dark");
+  assert.deepEqual(
+    await page.locator("body").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.fontSize, style.backgroundColor];
+    }),
+    ["13px", "rgb(17, 17, 19)"],
+  );
   await page
     .getByRole("heading", { name: "Create your first test agent" })
     .waitFor();
   await page.getByRole("button", { name: "Create test", exact: true }).click();
+  assert.equal(
+    await page
+      .locator("#save-run-editor")
+      .evaluate((element) => getComputedStyle(element).color),
+    "rgb(23, 23, 25)",
+  );
   assert.equal(await page.locator("#f-projectName").isVisible(), false);
   assert.equal(await page.locator("#f-projectNotes").isVisible(), false);
   await page.getByRole("button", { name: /^Agent options/ }).click();
@@ -131,6 +145,14 @@ try {
     .getByRole("checkbox", { name: "Run on a schedule", exact: true })
     .last()
     .check();
+  assert.equal(
+    await page.getByRole("checkbox", { name: "Sunday", exact: true }).count(),
+    1,
+  );
+  assert.equal(
+    await page.locator(".schedule-days").getByRole("checkbox").count(),
+    7,
+  );
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.locator("#save-editor").click();
@@ -145,6 +167,15 @@ try {
   await page.getByLabel("End time (UTC)").fill("17:00");
   await page.getByLabel("Maximum scheduled runs per month").fill("12");
   await page.locator("#save-editor").click();
+  await page
+    .getByRole("button", { name: "Schedule agent", exact: true })
+    .waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Schedule agent", exact: true })
+      .evaluate((element) => getComputedStyle(element).color),
+    "rgb(23, 23, 25)",
+  );
   await page
     .getByRole("button", { name: "Schedule agent", exact: true })
     .click();
@@ -513,6 +544,25 @@ try {
     path: "test-results/agents-mobile.png",
     fullPage: true,
   });
+  assert(
+    await page
+      .locator(".table-card")
+      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+  );
+  for (const button of await page.locator("table button").all()) {
+    const bounds = await button.boundingBox();
+    assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+  }
+  await page.locator(".mobile-nav-trigger button").click();
+  await page
+    .locator('[data-sidebar="sidebar"][data-mobile="true"]')
+    .getByRole("button", { name: "Runs", exact: true })
+    .click();
+  await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+  await page
+    .locator('[data-sidebar="sidebar"][data-mobile="true"][aria-hidden="true"]')
+    .waitFor({ state: "attached" });
+  await page.goto(app.origin + "/#agents");
   // A copy uses the destination configuration and never starts a schedule by default.
   const connection = {
     name: "logs",
@@ -684,6 +734,27 @@ try {
   await page.locator(".mobile-nav-trigger button").click();
   await page.getByRole("button", { name: "Runs", exact: true }).click();
   await page.getByText("51 runs", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const { id: _agentId, createdAt: _agentCreated, ...agentData } = savedAgent;
+  for (let index = 0; index < 55; index++)
+    app.store.insert("agent", {
+      ...agentData,
+      name: `Inventory agent ${index}`,
+    });
+  await page.goto(app.origin + "/#agents");
+  await page.getByRole("table").waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 50);
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll("tbody tr").length < 50,
+  );
+  await page.getByLabel("Search", { exact: true }).fill("Inventory agent 54");
+  await page.getByText("1 agent", { exact: true }).waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 1);
+  await choose(page.getByLabel("Filter by project"), "Staging");
+  await page.getByRole("heading", { name: "No matching agents" }).waitFor();
+  await choose(page.getByLabel("Filter by project"), "All projects");
+  await page.getByText("Inventory agent 54", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",

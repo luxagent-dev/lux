@@ -23,22 +23,25 @@ import { Loader, SkeletonLine } from "@cloudflare/kumo/components/loader";
 import { Meter } from "@cloudflare/kumo/components/meter";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
-import { Sidebar } from "@cloudflare/kumo/components/sidebar";
+import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import { Table } from "@cloudflare/kumo/components/table";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
-import { BugIcon } from "@phosphor-icons/react/Bug";
-import { CaretLeftIcon } from "@phosphor-icons/react/CaretLeft";
-import { ClipboardTextIcon } from "@phosphor-icons/react/ClipboardText";
-import { GearIcon } from "@phosphor-icons/react/Gear";
-import { KeyIcon } from "@phosphor-icons/react/Key";
-import { ListChecksIcon } from "@phosphor-icons/react/ListChecks";
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/MagnifyingGlass";
-import { PlayIcon } from "@phosphor-icons/react/Play";
-import { PlusIcon } from "@phosphor-icons/react/Plus";
-import { RobotIcon } from "@phosphor-icons/react/Robot";
-import { ShieldCheckIcon } from "@phosphor-icons/react/ShieldCheck";
-import { StopIcon } from "@phosphor-icons/react/Stop";
-import { WrenchIcon } from "@phosphor-icons/react/Wrench";
+import {
+  IconBugOutline18 as BugIcon,
+  IconChevronLeftOutline18 as CaretLeftIcon,
+  IconClipboardOutline18 as ClipboardTextIcon,
+  IconGear2Outline18 as GearIcon,
+  IconLockOutline18 as KeyIcon,
+  IconTasks2Outline18 as ListChecksIcon,
+  IconMagnifierOutline18 as MagnifyingGlassIcon,
+  IconHalfDottedCirclePlayOutline18 as PlayIcon,
+  IconPlusOutline18 as PlusIcon,
+  IconTargetOutline18 as RobotIcon,
+  IconShieldCheckOutline18 as ShieldCheckIcon,
+  IconHandOutline18 as StopIcon,
+  IconSlidersOutline18 as WrenchIcon,
+  IconPen3Outline18 as EditIcon,
+} from "nucleo-ui-essential-outline-18";
 import type { Agent, Evidence, Finding, Run } from "../src/domain.ts";
 import {
   ConfirmDialog,
@@ -197,69 +200,16 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
   const page = pageCopy(route, state, detail);
   const canCreate = !["run", "agent"].includes(route.name);
   return (
-    <Sidebar.Provider defaultOpen mobileBreakpoint={760}>
-      <Sidebar className="lux-sidebar">
-        <Sidebar.Header>
-          <button
-            className="brand"
-            onClick={() => navigate("agents")}
-            type="button"
-          >
-            <span className="brand-mark">L</span>
-            <span>
-              <strong>Lux</strong>
-              <small>Software testing</small>
-            </span>
-          </button>
-        </Sidebar.Header>
-        <Sidebar.Content>
-          <Sidebar.Group>
-            <Sidebar.GroupLabel>Workspace</Sidebar.GroupLabel>
-            <Sidebar.Menu>
-              <Sidebar.MenuButton
-                id="agents-nav"
-                icon={RobotIcon}
-                active={section === "agents"}
-                tooltip="Agents"
-                onClick={() => navigate("agents")}
-              >
-                Agents
-              </Sidebar.MenuButton>
-              <Sidebar.MenuButton
-                id="runs-nav"
-                icon={ListChecksIcon}
-                active={section === "runs"}
-                tooltip="Runs"
-                onClick={() => navigate("runs")}
-              >
-                Runs
-              </Sidebar.MenuButton>
-              <Sidebar.MenuButton
-                id="findings-nav"
-                icon={BugIcon}
-                active={section === "findings"}
-                tooltip="Findings"
-                onClick={() => navigate("findings")}
-              >
-                Findings
-              </Sidebar.MenuButton>
-            </Sidebar.Menu>
-          </Sidebar.Group>
-        </Sidebar.Content>
-        <Sidebar.Footer>
-          <div className="connection-card">
-            <span className="connection-dot" />
-            <div>
-              <strong>
-                {state.hosted ? "Your workspace" : "Local workspace"}
-              </strong>
-              <small>{connectionText(state)}</small>
-            </div>
-          </div>
-          {accountAction}
-          <Sidebar.Trigger />
-        </Sidebar.Footer>
-      </Sidebar>
+    <Sidebar.Provider
+      defaultOpen
+      mobileBreakpoint={760}
+      style={{ "--sidebar-width": "204px" } as React.CSSProperties}
+    >
+      <WorkspaceSidebar
+        section={section}
+        state={state}
+        accountAction={accountAction}
+      />
       <main className="app-main">
         <header className="app-header">
           <div className="mobile-nav-trigger">
@@ -280,14 +230,14 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
             />
             <DropdownMenu.Content align="end">
               <DropdownMenu.Item
-                icon={GearIcon}
+                icon={<GearIcon />}
                 onClick={() => setDialog("workspace")}
               >
                 Workspace
               </DropdownMenu.Item>
               {state.hosted ? (
                 <DropdownMenu.Item
-                  icon={ShieldCheckIcon}
+                  icon={<ShieldCheckIcon />}
                   onClick={() => setDialog("tokens")}
                 >
                   API tokens
@@ -295,7 +245,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
               ) : null}
               {state.hosted ? (
                 <DropdownMenu.Item
-                  icon={KeyIcon}
+                  icon={<KeyIcon />}
                   onClick={() => setDialog("openai")}
                 >
                   OpenAI key
@@ -303,7 +253,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
               ) : null}
               {state.hosted ? (
                 <DropdownMenu.Item
-                  icon={KeyIcon}
+                  icon={<KeyIcon />}
                   onClick={() => openEditor({ type: "credential" })}
                 >
                   Credentials
@@ -311,7 +261,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
               ) : null}
               <DropdownMenu.Separator />
               <DropdownMenu.Item
-                icon={PlusIcon}
+                icon={<PlusIcon />}
                 onClick={() => openEditor({ type: "project" })}
               >
                 Add project
@@ -331,6 +281,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
             {canCreate ? (
               <Button
                 id="new-agent"
+                className="primary-action"
                 icon={<PlusIcon />}
                 onClick={() =>
                   openEditor({
@@ -366,9 +317,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
                   setRunPage(1);
                 }}
                 placeholder="All projects"
-                items={Object.fromEntries(
-                  state.projects.map((project) => [project.id, project.name]),
-                )}
+                items={{
+                  "": "All projects",
+                  ...Object.fromEntries(
+                    state.projects.map((project) => [project.id, project.name]),
+                  ),
+                }}
               />
             </div>
           ) : null}
@@ -476,6 +430,80 @@ function pageCopy(route: Route, state: State, detail?: Detail) {
     title: "Agents",
     description: "Give each agent a focused assignment.",
   };
+}
+
+function WorkspaceSidebar({
+  section,
+  state,
+  accountAction,
+}: {
+  section: string;
+  state: State;
+  accountAction?: ReactNode;
+}) {
+  const { isMobile, setOpenMobile } = useSidebar();
+  const go = (path: string) => {
+    navigate(path);
+    if (isMobile) setOpenMobile(false);
+  };
+  return (
+    <Sidebar className="lux-sidebar">
+      <Sidebar.Header>
+        <button className="brand" onClick={() => go("agents")} type="button">
+          <span>
+            <strong>Lux</strong>
+            <small>Software testing</small>
+          </span>
+        </button>
+      </Sidebar.Header>
+      <Sidebar.Content>
+        <Sidebar.Group>
+          <Sidebar.Menu>
+            <Sidebar.MenuButton
+              id="agents-nav"
+              icon={RobotIcon}
+              active={section === "agents"}
+              tooltip="Agents"
+              onClick={() => go("agents")}
+            >
+              Agents
+            </Sidebar.MenuButton>
+            <Sidebar.MenuButton
+              id="runs-nav"
+              icon={ListChecksIcon}
+              active={section === "runs"}
+              tooltip="Runs"
+              onClick={() => go("runs")}
+            >
+              Runs
+            </Sidebar.MenuButton>
+            <Sidebar.MenuButton
+              id="findings-nav"
+              icon={BugIcon}
+              active={section === "findings"}
+              tooltip="Findings"
+              onClick={() => go("findings")}
+            >
+              Findings
+            </Sidebar.MenuButton>
+          </Sidebar.Menu>
+        </Sidebar.Group>
+      </Sidebar.Content>
+      <Sidebar.Footer>
+        <div className="connection-card">
+          <span className="connection-dot" />
+          <div>
+            <strong>
+              {state.hosted ? "Your workspace" : "Local workspace"}
+            </strong>
+            <small>{connectionText(state)}</small>
+          </div>
+        </div>
+        {accountAction}
+        <Sidebar.Trigger />
+      </Sidebar.Footer>
+    </Sidebar>
+  );
 }
 
 function connectionText(state: State) {
@@ -592,6 +620,8 @@ function AgentsView({
   state,
   search,
   projectFilter,
+  runPage,
+  setRunPage,
   openEditor,
   start,
 }: Parameters<typeof WorkspaceView>[0]) {
@@ -602,6 +632,8 @@ function AgentsView({
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
+  const pages = Math.max(1, Math.ceil(agents.length / 50));
+  const current = Math.min(runPage, pages);
   if (!agents.length)
     return (
       <EmptyState
@@ -641,7 +673,7 @@ function AgentsView({
           </Table.Row>
         </Table.Header>
         <Table.Body>
-          {agents.map((agent) => (
+          {agents.slice((current - 1) * 50, current * 50).map((agent) => (
             <AgentRow
               key={agent.id}
               agent={agent}
@@ -652,6 +684,15 @@ function AgentsView({
           ))}
         </Table.Body>
       </Table>
+      {pages > 1 ? (
+        <Pagination
+          page={current}
+          perPage={50}
+          totalCount={agents.length}
+          setPage={setRunPage}
+          controls="simple"
+        />
+      ) : null}
     </LayerCard>
   );
 }
@@ -711,22 +752,30 @@ function AgentRow({
           {active ? (
             <Button
               variant="secondary"
+              shape="square"
+              icon={<ListChecksIcon />}
+              aria-label="Open run"
+              title="Open run"
               onClick={() => navigate(`run/${run.id}`)}
-            >
-              Open run
-            </Button>
+            />
           ) : (
-            <Button icon={<PlayIcon />} onClick={() => start(agent.id)}>
-              Run now
-            </Button>
+            <Button
+              variant="secondary"
+              shape="square"
+              icon={<PlayIcon />}
+              aria-label="Run now"
+              title="Run now"
+              onClick={() => start(agent.id)}
+            />
           )}
           <Button
             variant="ghost"
+            shape="square"
+            icon={<EditIcon />}
+            title={`Edit ${agent.name}`}
             aria-label={`Edit ${agent.name}`}
             onClick={() => openEditor({ type: "agent", id: agent.id })}
-          >
-            Edit
-          </Button>
+          ></Button>
         </div>
       </Table.Cell>
     </Table.Row>
@@ -783,7 +832,7 @@ function AgentView({
           >
             Copy agent
           </Button>
-          <Button variant="destructive" onClick={() => void remove()}>
+          <Button variant="secondary-destructive" onClick={() => void remove()}>
             Delete agent
           </Button>
           <Button icon={<PlayIcon />} onClick={() => start(id)}>
@@ -1060,7 +1109,7 @@ function RunView(
           ) : null}
           {!terminal ? (
             <Button
-              variant="destructive"
+              variant="secondary-destructive"
               icon={<StopIcon />}
               onClick={() => void control("stop")}
             >
@@ -1238,7 +1287,7 @@ function RunOverview({
       : 0);
   return (
     <>
-      <Grid variant="3up" className="result-summary">
+      <Grid variant="3up" gap="sm" className="result-summary">
         <Metric label="What failed?" value={String(confirmed.length)} />
         <Metric
           label="What was tested?"
@@ -1271,7 +1320,7 @@ function RunOverview({
           software has no defects.
         </p>
       )}
-      <Collapsible.Root>
+      <Collapsible.Root className="run-disclosure">
         <Collapsible.DefaultTrigger>
           Coverage details
         </Collapsible.DefaultTrigger>
@@ -1297,7 +1346,7 @@ function RunOverview({
           </p>
         </Collapsible.DefaultPanel>
       </Collapsible.Root>
-      <Collapsible.Root>
+      <Collapsible.Root className="run-disclosure">
         <Collapsible.DefaultTrigger>Cleanup details</Collapsible.DefaultTrigger>
         <Collapsible.DefaultPanel className="options-panel">
           {detail.worker ? (
@@ -1325,7 +1374,7 @@ function RunOverview({
           )}
         </Collapsible.DefaultPanel>
       </Collapsible.Root>
-      <Collapsible.Root>
+      <Collapsible.Root className="run-disclosure">
         <Collapsible.DefaultTrigger>
           Run configuration
         </Collapsible.DefaultTrigger>

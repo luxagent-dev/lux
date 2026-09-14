@@ -8,7 +8,7 @@ export const metadata = {
 };
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" data-mode="dark">
       <body>
         <ClerkProvider
           signInUrl="/sign-in"

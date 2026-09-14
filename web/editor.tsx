@@ -5,8 +5,10 @@ import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
-import { PlusIcon } from "@phosphor-icons/react/Plus";
-import { TrashIcon } from "@phosphor-icons/react/Trash";
+import {
+  IconPlusOutline18 as PlusIcon,
+  IconTrashOutline18 as TrashIcon,
+} from "nucleo-ui-essential-outline-18";
 import type { Agent, ProjectInput } from "../src/domain.ts";
 import { weekDays, type RequestFn, type State } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
@@ -367,6 +369,7 @@ export function EditorDialog({
             (editor.type === "agent" && (!editor.id || editor.copy)) ? (
               <Button
                 id="save-run-editor"
+                className="primary-action"
                 form="editor-form"
                 type="submit"
                 disabled={saving}
@@ -585,7 +588,6 @@ function ProjectOptions({
         <Input
           id="f-projectName"
           label={marker("Project name", false)}
-          required={false}
           maxLength={200}
           value={draft.projectName}
           onValueChange={(value) => update("projectName", value)}
@@ -594,7 +596,6 @@ function ProjectOptions({
         <InputArea
           id="f-projectNotes"
           label={marker("Expected behavior", false)}
-          required={false}
           rows={3}
           value={draft.projectNotes}
           onValueChange={(value) => update("projectNotes", value)}
@@ -603,7 +604,6 @@ function ProjectOptions({
         />
         <Input
           label={marker("API credential variable", false)}
-          required={false}
           value={draft.credentialEnv}
           onValueChange={(value) => update("credentialEnv", value)}
           placeholder="LUX_TARGET_API_TOKEN"
@@ -618,7 +618,6 @@ function ProjectOptions({
         {!setup ? (
           <InputArea
             label={marker("MCP connections", false)}
-            required={false}
             rows={4}
             value={draft.mcps}
             onValueChange={(value) => update("mcps", value)}
@@ -746,7 +745,6 @@ function AgentOptions({
       <Collapsible.DefaultPanel className="options-panel">
         <Input
           label={marker("User role", false)}
-          required={false}
           value={draft.role}
           onValueChange={(value) => update("role", value)}
         />
@@ -807,50 +805,15 @@ function AgentOptions({
               value={draft.intervalMinutes}
               onValueChange={(value) => update("intervalMinutes", value)}
             />
-            <div
-              className="schedule-days"
-              role="group"
-              aria-label="Schedule days (UTC)"
-            >
-              <span>Schedule days (UTC)</span>
-              <div>
-                {weekDays.map((day, index) => (
-                  <Checkbox
-                    key={day}
-                    label={day}
-                    checked={draft.scheduleDays.includes(index)}
-                    onCheckedChange={(checked) =>
-                      update(
-                        "scheduleDays",
-                        checked
-                          ? [...draft.scheduleDays, index].sort()
-                          : draft.scheduleDays.filter(
-                              (value) => value !== index,
-                            ),
-                      )
-                    }
-                  />
-                ))}
-              </div>
-            </div>
             <Checkbox.Group
+              className="schedule-days"
               legend="Schedule days (UTC)"
               value={draft.scheduleDays.map(String)}
               onValueChange={(values) =>
                 update("scheduleDays", values.map(Number))
               }
             >
-              {(
-                [
-                  "Sunday",
-                  "Monday",
-                  "Tuesday",
-                  "Wednesday",
-                  "Thursday",
-                  "Friday",
-                  "Saturday",
-                ] as const
-              ).map((day, index) => (
+              {weekDays.map((day, index) => (
                 <Checkbox.Item key={day} value={String(index)} label={day} />
               ))}
             </Checkbox.Group>
@@ -889,7 +852,6 @@ function AgentOptions({
         {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}
-            required={false}
             rows={2}
             value={draft.mcpTools}
             onValueChange={(value) => update("mcpTools", value)}

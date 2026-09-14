@@ -4,7 +4,7 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
-import { XIcon } from "@phosphor-icons/react/X";
+import { IconXmarkOutline18 as XIcon } from "nucleo-ui-essential-outline-18";
 
 const badgeVariant = (value: string) => {
   if (["completed", "confirmed", "passed", "active", "fixed"].includes(value))
