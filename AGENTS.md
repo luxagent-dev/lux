@@ -1,3 +1,13 @@
+Never create or edit any .MD files.
+
+Prefer using Kumo https://kumo-ui.com/ for UI components.
+
+Use podman instead of Docker.
+
+Make sure that local development stays as close to production feature parity as possible.
+
+Be obsessed with minimizing runaway costs. There should be no suprisingly large bills or usage for any platform. This means you must be critically aware of any potential infinite loops that generate resources, unnecessary service or resource creation, and resources or services that get forgotten about and stay running forever, even though they aren't being used for anything critical.
+
 Before implementing a change, review the relevant existing code and identify whether the new work overlaps with logic, data structures, APIs, validation, state handling, or behavior that already exists.
 
 Use the existing code as context to decide whether the system needs better primitives.
