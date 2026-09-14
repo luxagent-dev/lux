@@ -14,7 +14,6 @@ import {
   fingerprint,
   checkAssertion,
   canAssert,
-  redact,
   MODEL,
 } from "./domain.ts";
 import type { Run, Evidence, Finding, Resource } from "./domain.ts";
@@ -216,7 +215,10 @@ export class Runner {
         409,
       );
       await this.message(runId, run.sessionId, message);
-      await this.store.event(runId, `User instruction: ${redact(message)}`);
+      await this.store.event(
+        runId,
+        `User instruction: ${this.executor.redact(message)}`,
+      );
     } else throw new Error("Unknown run command.");
     return await this.store.get("run", runId);
   }
@@ -230,9 +232,10 @@ Before submitting a candidate, attach its failing evidence to the relevant cover
 For a defect, quote the relevant expected behavior from the user's assignment or project notes in basis. Supply an assertion of EXPECTED behavior; observed evidence must fail it. No evidence means no confirmed defect.
 Register cleanup before resource writes. Prefer test identifiers that make deletion and absence checks possible before creation. If a HTTP result creates an ID, provide cleanup templates using {{response.id}}. Browser resource writes require prior registration with known identifiers. Never expose credentials. Use {{secret:password}} for generated passwords; the tool resolves it privately. Credentials and browser sessions do not survive server restart: establish a fresh identity after recovery.
 Call report_blocker for missing scope, authentication, undefined expectations, or setup that cannot be cleaned. At completion use finish; text alone does not mark a run complete.
+If a test login is configured, use {{login:username}} and {{login:password}} as complete browser fill values or JSON/form POST field values. These references resolve only in the worker; never request or print their values. They are not API bearer tokens. Login still requires an authorized session write path. Do not delete the supplied account or change its password.
 ${run.phase === "verify" ? "You are the verifier. Review the candidate skeptically. Reproduce with a fresh identity using only the same authorized scope. Verify the expected behavior has a valid basis. Call verdict. If safe reproduction is impossible, return unresolved." : "You are the explorer. Submit one candidate at a time. The application performs verification separately."}
-Project: ${JSON.stringify(redact(run.snapshot.project))}
-Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
+Project: ${JSON.stringify(this.executor.redact(run.snapshot.project))}
+Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
   }
   async message(runId: string, sessionId: string, message: string) {
     const turn = await this.api.latestTurn(sessionId);
@@ -299,7 +302,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         void this.step(run.id)
           .catch(async (error) => {
             const current = await this.store.get("run", run.id);
-            const message = redact(
+            const message = this.executor.redact(
               error instanceof Error ? error.message : "Run failed.",
             );
             await this.store.update("run", run.id, {
@@ -473,7 +476,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
       } catch (error) {
         result = {
           success: false,
-          error: redact(
+          error: this.executor.redact(
             error instanceof Error ? error.message : "Tool failed.",
           ),
         };
@@ -1142,7 +1145,7 @@ Assignment: ${JSON.stringify(redact(run.snapshot.agent))}`;
         failed = true;
         await this.store.update("resource", resource.id, {
           state: "failed",
-          error: redact(
+          error: this.executor.redact(
             error instanceof Error ? error.message : "Cleanup failed.",
           ),
         });

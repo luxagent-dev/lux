@@ -20,7 +20,7 @@ export function hostedProject(input: unknown) {
   return project;
 }
 
-async function runCleanup(store: PostgresStore, id: string) {
+export async function runCleanup(store: PostgresStore, id: string) {
   const worker =
     (
       await store.query(
@@ -274,6 +274,10 @@ export async function customerLifecycle(
       .object({ name: z.string().min(1).max(100) })
       .strict()
       .parse(await jsonBody(request));
+    ensure(
+      input.name !== "login",
+      "Use the login-credentials endpoint for a test login.",
+    );
     return store.transaction(async () => {
       await store.get("project", credential[1]!);
       const runs = (await store.list("run")).filter(

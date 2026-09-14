@@ -19,6 +19,13 @@ export function ensure(
   if (!condition) throw new UserError(message, status);
 }
 const short = z.string().trim().min(1).max(200);
+export const loginCredentialsSchema = z
+  .object({
+    username: z.string().trim().min(1).max(320),
+    password: z.string().min(1).max(1024),
+  })
+  .strict();
+export type LoginCredentials = z.infer<typeof loginCredentialsSchema>;
 const envName = z
   .string()
   .regex(/^LUX_TARGET_[A-Z0-9_]+$/)
@@ -443,13 +450,38 @@ export function canAssert(evidence: Evidence, assertion: Assertion): boolean {
         !evidence.observation.body?.includes("[redacted]")))
   );
 }
+export function secretVariants(values: string[]) {
+  return [
+    ...new Set(
+      values
+        .filter(Boolean)
+        .flatMap((value) => [
+          value,
+          encodeURIComponent(value),
+          new URLSearchParams({ value }).toString().slice(6),
+          JSON.stringify(value).slice(1, -1),
+          value
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll('"', "&quot;")
+            .replaceAll("'", "&#39;"),
+        ]),
+    ),
+  ].sort((a, b) => b.length - a.length);
+}
 export function redact<T>(value: T, extraSecrets: string[] = []): T {
-  const reference = (v: unknown) =>
-    typeof v === "string" &&
-    /^(?:Bearer )?\{\{(?:secret:[A-Za-z0-9_-]+|env:LUX_TARGET_[A-Z0-9_]+)\}\}$/.test(
-      v,
-    );
-  const secrets = [
+  const reference = (v: unknown) => {
+    if (typeof v !== "string") return false;
+    try {
+      return /^(?:Bearer )?\{\{(?:secret:[A-Za-z0-9_-]+|env:LUX_TARGET_[A-Z0-9_]+|login:(?:username|password))\}\}$/.test(
+        decodeURIComponent(v),
+      );
+    } catch {
+      return false;
+    }
+  };
+  const secrets = secretVariants([
     ...Object.entries(process.env)
       .filter(
         ([k, v]) =>
@@ -459,13 +491,18 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
       )
       .map(([, v]) => v!),
     ...extraSecrets,
-  ].filter((s) => s.length >= 3);
+  ]);
   const walk = (v: unknown, key = ""): unknown => {
     if (/password|passwd|secret|token|authorization|cookie|api.?key/i.test(key))
       return reference(v) ? v : "[redacted]";
     if (typeof v === "string") {
+      if (reference(v)) return v;
       let s = v;
-      for (const secret of secrets) s = s.split(secret).join("[redacted]");
+      for (const secret of secrets)
+        s = s
+          .split("[redacted]")
+          .map((part) => part.split(secret).join("[redacted]"))
+          .join("[redacted]");
       return s
         .replace(/Bearer\s+[^\s"<>]+/gi, (value) =>
           reference(value) ? value : "Bearer [redacted]",
