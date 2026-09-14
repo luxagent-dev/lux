@@ -500,7 +500,9 @@ label {
   margin: 16px 0 7px;
   font-size: 13px;
 }
-label small {
+label small,
+.field-label small,
+.section-label summary small {
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
@@ -903,7 +905,7 @@ footer {
   margin-left: 12px;
 }
 
-label:has(+ :required)::after {
+label:not(:has(small)):has(+ :required)::after {
   content: " *" / "";
   color: #ef9a9a;
 }

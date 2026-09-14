@@ -23,6 +23,7 @@ import {
   MODEL,
   evidenceSummary,
   setupSchema,
+  uniqueProjectName,
   validateAgentProject,
   validationError,
 } from "./domain.ts";
@@ -132,22 +133,29 @@ export async function createLux(
             .parse(await body(request));
           return send(response, 201, await runner.startFix(fixFinding));
         }
-        if (path === "/api/projects" && request.method === "POST")
+        if (path === "/api/projects" && request.method === "POST") {
+          const input = projectSchema.parse(await body(request));
           return send(
             response,
             201,
-            await store.insert(
-              "project",
-              projectSchema.parse(await body(request)),
+            await store.transaction(async () =>
+              store.insert(
+                "project",
+                uniqueProjectName(input, store.list("project")),
+              ),
             ),
           );
+        }
         if (path === "/api/setup" && request.method === "POST") {
           const input = setupSchema.parse(await body(request));
           return send(
             response,
             201,
             await store.transaction(async () => {
-              const project = store.insert("project", input.project);
+              const project = store.insert(
+                "project",
+                uniqueProjectName(input.project, store.list("project")),
+              );
               const agentInput = { ...input.agent, projectId: project.id };
               validateAgentProject(agentInput, project);
               const agent = store.insert("agent", agentInput);

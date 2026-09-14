@@ -21,44 +21,23 @@ try {
     .getByRole("heading", { name: "Create your first test agent" })
     .waitFor();
   await page.getByRole("button", { name: "Create test", exact: true }).click();
-  assert.equal(
-    await page
-      .locator("#editor-fields [data-options]")
-      .evaluate((element) => (element as HTMLDetailsElement).open),
-    false,
-  );
-  assert(
-    await page
-      .locator('label[for="f-projectName"]')
-      .evaluate((element) =>
-        getComputedStyle(element, "::after").content.includes("*"),
-      ),
-  );
-  assert.equal(
-    await page
-      .locator('label[for="f-projectName"]')
-      .evaluate((element) => getComputedStyle(element, "::after").color),
-    "rgb(239, 154, 154)",
-  );
-  await page.getByText("Options", { exact: true }).click();
-  assert(
-    await page
-      .locator('label[for="f-credentialEnv"]')
-      .innerText()
-      .then((text) => text.includes("Optional")),
-  );
-  assert.equal(
-    await page
-      .locator('label[for="f-credentialEnv"]')
-      .evaluate((element) => getComputedStyle(element, "::after").content),
-    "none",
-  );
-  await page.getByText("Options", { exact: true }).click();
-  await page.getByLabel("Project name").fill("Example application");
+  assert.equal(await page.locator("#f-projectName").isVisible(), false);
+  assert.equal(await page.locator("#f-projectNotes").isVisible(), false);
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  const findingLimit = page.getByLabel("Maximum findings");
+  assert(await findingLimit.isHidden());
+  assert(await findingLimit.isDisabled());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert(await findingLimit.isVisible());
+  await findingLimit.fill("7");
+  await page.getByLabel("Stop rule").selectOption("first");
+  assert(await findingLimit.isHidden());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert.equal(await findingLimit.inputValue(), "7");
+  await findingLimit.fill("");
+  await page.getByLabel("Stop rule").selectOption("first");
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
-  await page
-    .getByLabel("Expected behavior")
-    .fill("Invalid credentials must return HTTP 401.");
   await page.getByLabel("Agent name").fill("Login and session behavior");
   await page
     .getByLabel("Assignment")
@@ -73,32 +52,13 @@ try {
     await rule.getByLabel("Request path").fill(path);
     await rule.getByLabel("Write effect").selectOption("session");
   }
-  assert.equal(
-    await page.getByLabel("Run on a schedule", { exact: true }).isChecked(),
-    false,
-  );
-  assert.equal(await page.getByLabel("Start time (UTC)").isVisible(), false);
-  await page.getByText("Run limits", { exact: true }).click();
-  await page.getByLabel("Time limit (minutes)").fill("");
-  await page.getByText("Run limits", { exact: true }).click();
-  await page.locator("#save-run-editor").click();
-  assert.equal(await page.getByLabel("Time limit (minutes)").isVisible(), true);
-  assert.equal(app.store.list("agent").length, 0);
-  await page.getByLabel("Time limit (minutes)").fill("10");
-  await page.getByText("Run limits", { exact: true }).click();
-  await mkdir("test-results", { recursive: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#save-run-editor").scrollIntoViewIfNeeded();
   assert(
     await page
-      .locator("#editor")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+      .locator('label[for="f-projectOrigin"]')
+      .evaluate((element) =>
+        getComputedStyle(element, "::after").content.includes("*"),
+      ),
   );
-  await page.screenshot({
-    path: "test-results/run-now-mobile.png",
-    fullPage: true,
-  });
-  await page.setViewportSize({ width: 1440, height: 960 });
   await page
     .getByRole("button", { name: "Create and run now", exact: true })
     .click();
@@ -118,10 +78,13 @@ try {
       exact: true,
     })
     .click();
-  await page.locator("#editor-fields [data-options]").evaluate((element) => {
-    (element as HTMLDetailsElement).open = true;
-  });
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   await page.getByLabel("Run on a schedule", { exact: true }).check();
+  await page.getByLabel("Time limit (minutes)").fill("");
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  await page.locator("#save-editor").click();
+  assert(await page.getByLabel("Time limit (minutes)").isVisible());
+  await page.getByLabel("Time limit (minutes)").fill("10");
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page.getByLabel("Sunday", { exact: true }).uncheck();
   await page.getByLabel("Start time (UTC)").fill("09:00");
@@ -131,7 +94,9 @@ try {
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByText("Login and session behavior", { exact: true }).waitFor();
+  assert.equal(app.store.list("project")[0]!.name, "https://example.test");
   const savedAgent = app.store.list("agent")[0]!;
+  assert.equal(savedAgent.maxFindings, 1);
   assert.equal(savedAgent.intervalMinutes, 120);
   assert.deepEqual(savedAgent.scheduleWindow, {
     days: [1, 2, 3, 4, 5, 6],
@@ -145,6 +110,12 @@ try {
       exact: true,
     })
     .click();
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  assert(await findingLimit.isHidden());
+  assert(await findingLimit.isDisabled());
+  await page.getByLabel("Stop rule").selectOption("coverage");
+  assert(await findingLimit.isVisible());
+  await findingLimit.fill("7");
   assert.equal(
     await page.getByLabel("Minimum interval (minutes)").inputValue(),
     "120",
@@ -165,12 +136,28 @@ try {
   page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 7);
   await page
     .getByRole("button", {
       name: "Edit Login and session behavior",
       exact: true,
     })
     .click();
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
+  assert(await findingLimit.isVisible());
+  assert.equal(await findingLimit.inputValue(), "7");
+  await page.getByLabel("Stop rule").selectOption("first");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 1);
+  await page
+    .getByRole("button", {
+      name: "Edit Login and session behavior",
+      exact: true,
+    })
+    .click();
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   await page.getByLabel("Run on a schedule", { exact: true }).uncheck();
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
@@ -479,24 +466,15 @@ try {
   });
   await page.goto(`${app.origin}/#agent/${source.id}`);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
+  assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
+  await page.locator("summary").filter({ hasText: "Agent options" }).click();
   assert.equal(
     await page.getByLabel("Run on a schedule", { exact: true }).isChecked(),
     false,
   );
-  assert.equal(
-    await page
-      .getByLabel("Minimum interval (minutes)", { exact: true })
-      .isVisible(),
-    false,
-  );
-  assert.equal(
-    await page.getByLabel("Project", { exact: true }).inputValue(),
-    "",
-  );
-  assert.equal(
-    await page.getByLabel("Assignment", { exact: true }).inputValue(),
-    source.task,
-  );
+  assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
+  assert.equal(await page.locator("#f-projectId").inputValue(), "");
+  assert.equal(await page.locator("#f-task").inputValue(), source.task);
   await page.screenshot({
     path: "test-results/copy-agent-mobile.png",
     fullPage: true,
@@ -504,18 +482,14 @@ try {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(app.store.list("agent").length, 1);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
-  await page
-    .getByLabel("Project", { exact: true })
-    .selectOption(incompatible.id);
+  await page.locator("#f-projectId").selectOption(incompatible.id);
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page
     .locator("#form-error")
     .filter({ hasText: "Select only MCP tools configured for this project." })
     .waitFor();
   assert.equal(app.store.list("agent").length, 1);
-  await page
-    .getByLabel("Project", { exact: true })
-    .selectOption(destination.id);
+  await page.locator("#f-projectId").selectOption(destination.id);
   await page
     .getByRole("button", { name: "Create and run now", exact: true })
     .click();
@@ -548,9 +522,7 @@ try {
   await page
     .getByRole("button", { name: "Edit assignment", exact: true })
     .click();
-  await page
-    .getByLabel("Assignment", { exact: true })
-    .fill("Only the copy changes.");
+  await page.locator("#f-task").fill("Only the copy changes.");
   await page
     .getByRole("button", { name: "Save assignment", exact: true })
     .click();

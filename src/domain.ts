@@ -53,7 +53,7 @@ export const ruleSchema = z.object({
   effect: z.enum(["session", "resource"]).default("resource"),
 });
 export const projectSchema = z.object({
-  name: short,
+  name: z.string().trim().max(200).default(""),
   origin: httpUrl.transform((u) => new URL(u).origin),
   notes: z.string().max(20000).default(""),
   allowLocal: z.boolean().default(false),
@@ -71,6 +71,20 @@ export const projectSchema = z.object({
     .max(10)
     .default([]),
 });
+export function uniqueProjectName(
+  project: z.infer<typeof projectSchema>,
+  existing: readonly { name: string }[],
+) {
+  const used = new Set(existing.map(({ name }) => name.toLowerCase()));
+  const base = (project.name || project.origin).slice(0, 200);
+  if (!used.has(base.toLowerCase())) return { ...project, name: base };
+  for (let number = 2; number <= used.size + 2; number++) {
+    const suffix = ` (${number})`;
+    const name = `${base.slice(0, 200 - suffix.length)}${suffix}`;
+    if (!used.has(name.toLowerCase())) return { ...project, name };
+  }
+  return project;
+}
 export const scheduleWindowSchema = z
   .object({
     days: z

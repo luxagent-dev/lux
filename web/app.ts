@@ -484,6 +484,19 @@ function readScheduleWindow(data: FormData) {
     maxRunsPerMonth: Number(data.get("maxRunsPerMonth")),
   };
 }
+function projectOptions(setup = false) {
+  const name = setup ? "projectName" : "name";
+  const notes = setup ? "projectNotes" : "notes";
+  return `<details class="section-label"><summary>Project options <small>Optional</small></summary>${field(name, "Project name <small>Optional</small>", "", "text", 'maxlength="200" placeholder="Defaults to the application URL"')}<label for="f-${notes}">Expected behavior <small>Optional</small></label><textarea id="f-${notes}" name="${notes}" rows="3" placeholder="Invalid login credentials must return 401."></textarea><p class="hint">Use this when the agent needs a specific result to test.</p>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network <small>Optional</small></label>${setup ? "" : '<label for="f-mcps">MCP connections <small>Optional</small></label><p class="hint">JSON array. Set name, url, tools, and readOnlyTools. Only explicitly permitted read tools can run.</p><textarea id="f-mcps" name="mcps" rows="4" placeholder=\'[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"]}]\'></textarea>'}</details>`;
+}
+function agentOptions(
+  agent?: Agent,
+  copy = false,
+  includeMcp = true,
+  guidedSetup = false,
+) {
+  return `<details class="section-label"><summary>Agent options <small>Optional</small></summary>${field("role", "User role <small>Optional</small>", agent?.role || "Customer", "text", "required")}<label for="f-mode">Stop rule <small>Optional</small></label><select id="f-mode" name="mode"><option value="first">First confirmed bug</option><option value="coverage" ${agent?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select><div class="field-row"><div>${field("maxFindings", "Maximum findings <small>Optional</small>", String(agent?.maxFindings || (guidedSetup ? 3 : 5)), "number", 'min="1" max="50" required')}</div><div>${field("maxMinutes", "Time limit (minutes) <small>Optional</small>", String(agent?.maxMinutes || (guidedSetup ? 10 : 20)), "number", 'min="1" max="240" required')}</div></div><div class="field-row"><div>${field("maxActions", "Request limit <small>Optional</small>", String(agent?.maxActions || (guidedSetup ? 40 : 100)), "number", 'min="5" max="1000" required')}</div></div>${scheduleEditor(agent, copy)}${includeMcp ? '<label for="f-mcpTools">MCP tool scope <small>Optional</small></label><textarea id="f-mcpTools" name="mcpTools" rows="2" placeholder="logs/search">' + esc(agent?.mcpTools.join("\n") || "") + '</textarea><p class="hint">One connection/tool per line. Select only tools configured for the project.</p>' : ""}</details>`;
+}
 function openEditor(
   type: "setup" | "agent" | "project" | "credential",
   id?: string,
@@ -544,36 +557,31 @@ function openEditor(
             : "Create agent";
   if (type === "setup")
     $("editor-fields").innerHTML =
-      `<div class="setup-step"><span>1</span><div><h3>Target</h3><p>Define the application and the expected result.</p></div></div>${field("projectName", "Project name", "", "text", 'required maxlength="200" placeholder="Customer portal"')}${field("projectOrigin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<label for="f-projectNotes">Expected behavior</label><textarea id="f-projectNotes" name="projectNotes" rows="3" required placeholder="Invalid login credentials must return 401."></textarea><div class="setup-step"><span>2</span><div><h3>Assignment</h3><p>Give the agent one clear job and an explicit boundary.</p></div></div>${field("agentName", "Agent name", "", "text", 'required maxlength="200" placeholder="Login validation"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test invalid login behavior and session persistence."></textarea>${field("role", "User role", "Customer", "text", "required")}${scopeEditor()}<label for="f-mode">Stop rule</label><select id="f-mode" name="mode" required><option value="first">First confirmed bug</option><option value="coverage">Complete scoped coverage</option></select><details class="section-label"><summary>Run limits</summary><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", "10", "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", "40", "number", 'min="5" max="1000" required')}</div></div><div class="field-row"><div>${field("maxFindings", "Maximum findings", "3", "number", 'min="1" max="50" required')}</div></div><p class="hint">A hosted run reserves its time limit plus 10 cleanup minutes.</p></details><details class="section-label" data-options><summary>Options</summary>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network <small aria-hidden="true">Optional</small></label>${scheduleEditor()}</details>`;
+      `<div class="setup-step"><span>1</span><div><h3>Target</h3><p>Enter the application URL.</p></div></div>${field("projectOrigin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<div class="setup-step"><span>2</span><div><h3>Assignment</h3><p>Give the agent one clear job and an explicit boundary.</p></div></div>${field("agentName", "Agent name", "", "text", 'required maxlength="200" placeholder="Login validation"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test invalid login behavior and session persistence."></textarea>${scopeEditor()}${projectOptions(true)}${agentOptions(undefined, false, false, true)}`;
   else if (type === "project")
     $("editor-fields").innerHTML =
-      `${field("name", "Project name", "", "text", 'required maxlength="200"')}${field("origin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}<details class="section-label" data-options><summary>Options</summary><label for="f-notes">Expected behavior</label><textarea id="f-notes" name="notes" rows="3" placeholder="Example: Invalid login credentials must return 401. A customer can only read their own records."></textarea><p class="hint">Agents use these rules to establish whether an observed result is a bug.</p>${field("credentialEnv", "API credential variable <small>Optional</small>", "", "text", 'placeholder="LUX_TARGET_API_TOKEN"')}<label class="check-label"><input name="allowLocal" type="checkbox">Allow this target on a local or private network <small aria-hidden="true">Optional</small></label><details class="section-label"><summary>MCP connections <small>Optional</small></summary><p class="hint">JSON array. Set name, url, tools, and readOnlyTools. Only explicitly permitted read tools can run.</p><textarea name="mcps" aria-label="MCP connections" rows="4" placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"]}]'></textarea></details></details>`;
+      `${field("origin", "Application URL", "", "url", 'required placeholder="https://staging.example.com"')}${projectOptions()}`;
   else {
     const a = state.agents.find((a) => a.id === id);
     $("editor-fields").innerHTML =
-      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${field("role", "User role", a?.role || "Customer", "text", "required")}${scopeEditor(a?.rules)}<div class="field-row"><div><label for="f-mode">Stop rule</label><select id="f-mode" name="mode" required><option value="first">First confirmed bug</option><option value="coverage" ${a?.mode === "coverage" ? "selected" : ""}>Complete scoped coverage</option></select></div><div>${field("maxFindings", "Maximum findings", String(a?.maxFindings || 5), "number", 'min="1" max="50" required')}</div></div><div class="field-row"><div>${field("maxMinutes", "Time limit (minutes)", String(a?.maxMinutes || 20), "number", 'min="1" max="240" required')}</div><div>${field("maxActions", "Request limit", String(a?.maxActions || 100), "number", 'min="5" max="1000" required')}</div></div><details class="section-label" data-options ${!copy && a?.intervalMinutes ? "open" : ""}><summary>Options</summary>${scheduleEditor(a, copy)}</details>`;
+      `<label for="f-projectId">Project</label><select id="f-projectId" name="projectId" required>${copy ? '<option value="">Select destination project</option>' : ""}${state.projects.map((p) => `<option value="${p.id}" ${!copy && a?.projectId === p.id ? "selected" : ""}>${esc(p.name)} · ${esc(p.origin)}</option>`).join("")}</select>${field("name", "Agent name", copy ? `${a!.name.slice(0, 193)} (copy)` : a?.name || "", "text", 'required placeholder="Login behavior" maxlength="200"')}<label for="f-task">Assignment</label><textarea id="f-task" name="task" rows="3" required placeholder="Test login validation and persistence. Invalid credentials must return 401.">${esc(a?.task || "")}</textarea>${scopeEditor(a?.rules)}${agentOptions(a, copy)}`;
   }
   if (type === "agent") {
-    const agent = state.agents.find((a) => a.id === id);
-    document
-      .querySelector("#editor-fields [data-options]")!
-      .insertAdjacentHTML(
-        "beforeend",
-        `<label for="f-mcpTools">MCP tool scope <small>Optional</small></label><textarea id="f-mcpTools" name="mcpTools" rows="2" placeholder="logs/search">${esc(agent?.mcpTools.join("\n") || "")}</textarea><p class="hint">One connection/tool per line. Select only tools configured for the project. An agent can use MCP tools without HTTP test paths.</p>`,
-      );
     if (copy)
       $("editor-fields").insertAdjacentHTML(
         "afterbegin",
         '<p class="hint">Select the project for the target environment. To add an environment, cancel and add a project with its URL first. Review the assignment and scope for that target. The copy uses its project credentials and MCP connections. Runs and history are not copied. The schedule is off to prevent automatic runs.</p>',
       );
-  } else if (type === "project") {
-    const hint = document
-      .querySelector('#editor-fields textarea[name="mcps"]')
-      ?.closest("details")
-      ?.querySelector(".hint");
-    if (hint)
-      hint.textContent =
-        "JSON array. Set name, url, tools, and readOnlyTools. Each agent selects its own tool scope. Writes require a registered HTTP cleanup operation.";
+  }
+  if (type === "agent" || type === "setup") {
+    const mode = $<HTMLSelectElement>("f-mode");
+    const maxFindings = $<HTMLInputElement>("f-maxFindings");
+    const updateFindingLimit = () => {
+      maxFindings.disabled = mode.value === "first";
+      maxFindings.parentElement!.hidden = maxFindings.disabled;
+    };
+    mode.addEventListener("change", updateFindingLimit);
+    updateFindingLimit();
   }
   $<HTMLDialogElement>("editor").showModal();
   if (["project", "setup"].includes(type) && state.hosted) {
@@ -1140,7 +1148,7 @@ $("editor-form").addEventListener("submit", async (event) => {
           rules: readRules(),
           mcpTools: [],
           mode: get("mode"),
-          maxFindings: Number(get("maxFindings")),
+          maxFindings: get("mode") === "first" ? 1 : Number(get("maxFindings")),
           maxMinutes: Number(get("maxMinutes")),
           maxActions: Number(get("maxActions")),
           intervalMinutes,
@@ -1168,7 +1176,7 @@ $("editor-form").addEventListener("submit", async (event) => {
           .map((s) => s.trim())
           .filter(Boolean),
         mode: get("mode"),
-        maxFindings: Number(get("maxFindings")),
+        maxFindings: get("mode") === "first" ? 1 : Number(get("maxFindings")),
         maxMinutes: Number(get("maxMinutes")),
         maxActions: Number(get("maxActions")),
         intervalMinutes,
