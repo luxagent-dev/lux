@@ -764,7 +764,7 @@ pre {
 .scope-head,
 .scope-row {
   display: grid;
-  grid-template-columns: 96px minmax(100px, 1fr) 106px 106px 32px;
+  grid-template-columns: 96px minmax(100px, 1fr) 32px;
   align-items: start;
   gap: 8px;
 }
@@ -1032,4 +1032,20 @@ textarea,
 }
 #scope-fields[aria-invalid="true"] #scope-error {
   color: var(--color-kumo-danger);
+}
+
+.scope-options {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+.run-layout {
+  display: block;
+}
+#run-details {
+  margin-top: 24px;
+}
+.prompt-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

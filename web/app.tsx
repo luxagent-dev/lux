@@ -8,6 +8,7 @@ import {
   useState,
   type FormEvent,
   type ReactNode,
+  type ReactElement,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
@@ -69,7 +70,7 @@ import { EmptyState, StatusBadge } from "./ui.tsx";
 
 type DialogName = "workspace" | "tokens" | "openai";
 
-export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
+export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
   const [detail, setDetail] = useState<Detail>();
   const [route, setRoute] = useState<Route>({ name: "agents" });
@@ -205,21 +206,17 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
       mobileBreakpoint={760}
       style={{ "--sidebar-width": "204px" } as React.CSSProperties}
     >
-      <WorkspaceSidebar
-        section={section}
-        state={state}
-        accountAction={accountAction}
-      />
+      <WorkspaceSidebar section={section} />
       <main className="app-main">
         <header className="app-header">
           <div className="mobile-nav-trigger">
             <Sidebar.Trigger />
           </div>
-          <div className="breadcrumb">
-            <span>Workspace</span>
-            <span>/</span>
-            <strong>{page.breadcrumb}</strong>
-          </div>
+          {route.name === "run" ? (
+            <BackLink href="#runs">All runs</BackLink>
+          ) : (
+            <span>Your workspace</span>
+          )}
           <DropdownMenu>
             <DropdownMenu.Trigger
               render={
@@ -229,6 +226,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
               }
             />
             <DropdownMenu.Content align="end">
+              <p className="hint">{connectionText(state)}</p>
               <DropdownMenu.Item
                 icon={<GearIcon />}
                 onClick={() => setDialog("workspace")}
@@ -266,6 +264,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
               >
                 Add project
               </DropdownMenu.Item>
+              {accountAction ? (
+                <>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Item render={accountAction} />
+                </>
+              ) : null}
             </DropdownMenu.Content>
           </DropdownMenu>
         </header>
@@ -276,7 +280,6 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
           <section className="page-top">
             <div>
               <h1>{page.title}</h1>
-              <p>{page.description}</p>
             </div>
             {canCreate ? (
               <Button
@@ -293,7 +296,16 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
               </Button>
             ) : null}
           </section>
-          {state.usage ? <UsageCard state={state} /> : null}
+          {state.usage &&
+          route.name !== "run" &&
+          (state.usage.remainingMinutes <= 0 ||
+            state.usage.activeWorkers >= state.usage.concurrentRuns) ? (
+            <p id="usage-warning" role="status">
+              {state.usage.remainingMinutes <= 0
+                ? "Your monthly allowance is fully reserved. New runs cannot start."
+                : "All run slots are in use. New runs must wait for a slot."}
+            </p>
+          ) : null}
           {!["run", "agent"].includes(route.name) ? (
             <div className="toolbar">
               <div className="search-field">
@@ -346,6 +358,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactNode }) {
               confirmChoice={confirmChoice}
             />
           </div>
+          {state.usage ? <UsageCard state={state} /> : null}
         </div>
       </main>
       {editor ? (
@@ -404,43 +417,30 @@ function pageCopy(route: Route, state: State, detail?: Detail) {
     return {
       breadcrumb: "Findings",
       title: "Findings",
-      description: "Confirmed failures and the evidence behind them.",
     };
   if (route.name === "runs")
     return {
       breadcrumb: "Runs",
       title: "Runs",
-      description: "Every saved run, including runs from deleted agents.",
     };
   if (route.name === "run")
     return {
       breadcrumb: "Run",
       title: detail?.run.snapshot.agent.name ?? "Run",
-      description: "Review progress, evidence, and cleanup.",
     };
   if (route.name === "agent")
     return {
       breadcrumb: "Agents",
       title:
         state.agents.find((agent) => agent.id === route.id)?.name ?? "Agent",
-      description: "Review this assignment, its boundary, and its run history.",
     };
   return {
     breadcrumb: "Agents",
     title: "Agents",
-    description: "Give each agent a focused assignment.",
   };
 }
 
-function WorkspaceSidebar({
-  section,
-  state,
-  accountAction,
-}: {
-  section: string;
-  state: State;
-  accountAction?: ReactNode;
-}) {
+function WorkspaceSidebar({ section }: { section: string }) {
   const { isMobile, setOpenMobile } = useSidebar();
   const go = (path: string) => {
     navigate(path);
@@ -490,16 +490,6 @@ function WorkspaceSidebar({
         </Sidebar.Group>
       </Sidebar.Content>
       <Sidebar.Footer>
-        <div className="connection-card">
-          <span className="connection-dot" />
-          <div>
-            <strong>
-              {state.hosted ? "Your workspace" : "Local workspace"}
-            </strong>
-            <small>{connectionText(state)}</small>
-          </div>
-        </div>
-        {accountAction}
         <Sidebar.Trigger />
       </Sidebar.Footer>
     </Sidebar>
@@ -507,7 +497,7 @@ function WorkspaceSidebar({
 }
 
 function connectionText(state: State) {
-  if (state.hosted && !state.ready) return "Service setup is incomplete";
+  if (state.hosted && !state.ready) return "Lux is temporarily unavailable";
   if (state.keyPresent) return "API key configured";
   return state.hosted ? "Add your OpenAI key to start runs" : "API key missing";
 }
@@ -516,56 +506,57 @@ function UsageCard({ state }: { state: State }) {
   const usage = state.usage!;
   const used = usage.monthlyMinutes - usage.remainingMinutes;
   return (
-    <LayerCard
-      id="usage-ledger"
-      role="region"
-      className="usage-card"
-      aria-label="Cost and limits"
-    >
-      <div className="card-heading">
-        <div>
-          <h2>Cost and limits</h2>
-          <p>{usage.month}</p>
-        </div>
-        <StatusBadge value={usage.activeWorkers ? "warning" : "active"} />
-      </div>
-      <Grid variant="4up" className="usage-grid">
-        <Metric
-          label="Reserved minutes"
-          value={String(usage.reservedMinutes)}
-        />
-        <Metric
-          label="Remaining monthly minutes"
-          value={`${usage.remainingMinutes} / ${usage.monthlyMinutes}`}
-        />
-        <Metric
-          label="Active workers"
-          value={`${usage.activeWorkers} / ${usage.concurrentRuns}`}
-        />
-        <div>
-          <Meter
-            label="Monthly use"
-            value={used}
-            max={usage.monthlyMinutes}
-            customValue={`${used} / ${usage.monthlyMinutes}`}
+    <Collapsible.Root id="usage-ledger" className="usage-card">
+      <Collapsible.DefaultTrigger>Usage and limits</Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel id="usage-content" className="options-panel">
+        <p>{usage.month}</p>
+        <Grid variant="4up" className="usage-grid">
+          <Metric
+            label="Reserved minutes"
+            value={String(usage.reservedMinutes)}
           />
-        </div>
-      </Grid>
-      <p className="hint">
-        Each run reserves its time limit plus 10 minutes. Reservations remain
-        after the run ends. Minutes are not a bill or a dollar estimate. Workers
-        being started or removed count as active. Queued runs also use a run
-        slot.
-      </p>
-    </LayerCard>
+          <Metric
+            label="Remaining monthly minutes"
+            value={`${usage.remainingMinutes} / ${usage.monthlyMinutes}`}
+          />
+          <Metric
+            label="Active workers"
+            value={`${usage.activeWorkers} / ${usage.concurrentRuns}`}
+          />
+          <div>
+            <Meter
+              label="Monthly use"
+              value={used}
+              max={usage.monthlyMinutes}
+              customValue={`${used} / ${usage.monthlyMinutes}`}
+            />
+          </div>
+        </Grid>
+        <p className="hint">
+          Each run reserves its time limit plus 10 minutes. Reservations remain
+          after the run ends. Minutes are not a bill or a dollar estimate.
+          Workers being started or removed count as active. Queued runs also use
+          a run slot.
+        </p>
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({
+  label,
+  value,
+  children,
+}: {
+  label: string;
+  value: string;
+  children?: ReactNode;
+}) {
   return (
     <section className="metric">
       <h3 className="metric-label">{label}</h3>
       <strong>{value}</strong>
+      {children ? <p>{children}</p> : null}
     </section>
   );
 }
@@ -595,7 +586,7 @@ function WorkspaceView(props: {
 }) {
   if (props.route.name === "run")
     return props.detail ? (
-      <RunView {...props} detail={props.detail} />
+      <RunView key={props.detail.run.id} {...props} detail={props.detail} />
     ) : (
       <SkeletonView />
     );
@@ -637,24 +628,17 @@ function AgentsView({
   if (!agents.length)
     return (
       <EmptyState
-        title={
-          state.agents.length
-            ? "No matching agents"
-            : "Create your first test agent"
-        }
+        title={state.agents.length ? "No matching agents" : "No agents"}
         action={
           <Button
             onClick={() =>
               openEditor({ type: state.projects.length ? "agent" : "setup" })
             }
           >
-            {state.projects.length ? "Create agent" : "Create test"}
+            Create agent
           </Button>
         }
-      >
-        Choose one screen, endpoint, or workflow. Set its scope and decide when
-        it should stop.
-      </EmptyState>
+      ></EmptyState>
     );
   return (
     <LayerCard className="table-card">
@@ -868,7 +852,7 @@ function AgentView({
               ],
               [
                 "Limits",
-                `${agent.maxMinutes} minutes · ${agent.maxActions} requests`,
+                `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
               ],
               ["Schedule", scheduleText(agent)],
               ["Model", state.model],
@@ -1087,13 +1071,12 @@ function RunView(
   };
   return (
     <>
-      <BackLink href="#runs">All runs</BackLink>
       <div className="detail-head">
         <div>
-          <StatusBadge value={run.state} />
+          <h2>{run.state.charAt(0).toUpperCase() + run.state.slice(1)}</h2>
           <p>
-            {run.actions} actions · {run.snapshot.agent.rules.length} scope
-            rules
+            {run.snapshot.agent.maxMinutes}-minute limit · {run.actions} /{" "}
+            {run.snapshot.agent.maxActions} actions
           </p>
         </div>
         <div className="actions">
@@ -1121,13 +1104,11 @@ function RunView(
               Close after manual review
             </Button>
           ) : null}
-          <LinkButton href={`/api/runs/${run.id}/export`} variant="secondary">
-            Export
-          </LinkButton>
         </div>
       </div>
       {run.error ? <Banner variant="error" title={run.error} /> : null}
-      <div className="detail-grid run-layout">
+      {runTab !== "overview" && run.stopReason ? <p>{run.stopReason}</p> : null}
+      <div className="run-layout">
         <div>
           <Tabs
             variant="underline"
@@ -1164,58 +1145,83 @@ function RunView(
             />
           ) : null}
         </div>
-        <LayerCard className="panel">
-          <h3>Run details</h3>
-          <Facts
-            items={[
-              ["Model", run.model || "Not saved for this older run"],
-              ["Started", date(run.createdAt)],
-              ["Role", run.snapshot.agent.role],
-              [
-                "Actions used",
-                `${run.actions} / ${run.snapshot.agent.maxActions}`,
-              ],
-              ...(detail.sessionsStarted === undefined
-                ? []
-                : [
-                    [
-                      "Model sessions started",
-                      `${detail.sessionsStarted}${run.sessionCreating ? " (another session awaits confirmation)" : ""}`,
-                    ] as [string, string],
-                  ]),
-              ...(detail.worker
-                ? [
-                    [
-                      "Reserved minutes",
-                      String(run.snapshot.agent.maxMinutes + 10),
-                    ] as [string, string],
-                    ["Worker", detail.worker.state] as [string, string],
-                    ["Worker expiry", date(detail.worker.expires_at)] as [
-                      string,
-                      string,
-                    ],
-                  ]
-                : []),
-              ["Time limit", `${run.snapshot.agent.maxMinutes} minutes`],
-              [
-                "Phase",
-                run.phase === "verify" ? "Verification" : "Exploration",
-              ],
-              ["Clean passes", String(run.cleanPasses)],
-              ["Stop reason", run.stopReason || "—"],
-            ]}
-          />
-          <h3>Test scope</h3>
-          {run.snapshot.agent.rules.map((rule, index) => (
-            <p key={`${rule.path}-${index}`}>
-              <span className="scope">
-                {rule.methods.join(", ")} {rule.path}
-              </span>
-              <br />
-              {rule.purpose}
+        <Collapsible.Root id="run-details" className="run-disclosure">
+          <Collapsible.DefaultTrigger>Run details</Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel className="options-panel">
+            <LinkButton href={`/api/runs/${run.id}/export`} variant="secondary">
+              Export
+            </LinkButton>
+            <Facts
+              items={[
+                ["Model", run.model || "Not recorded"],
+                ["Started", date(run.createdAt)],
+                ["Role", run.snapshot.agent.role],
+                ...(detail.sessionsStarted === undefined
+                  ? []
+                  : [
+                      [
+                        "Model sessions started",
+                        `${detail.sessionsStarted}${run.sessionCreating ? " (another session awaits confirmation)" : ""}`,
+                      ] as [string, string],
+                    ]),
+                ...(detail.worker
+                  ? [
+                      [
+                        "Reserved minutes",
+                        String(run.snapshot.agent.maxMinutes + 10),
+                      ] as [string, string],
+                      ["Worker", detail.worker.state] as [string, string],
+                      ["Worker expiry", date(detail.worker.expires_at)] as [
+                        string,
+                        string,
+                      ],
+                    ]
+                  : []),
+                [
+                  "Phase",
+                  run.phase === "verify" ? "Verification" : "Exploration",
+                ],
+                ["Clean passes", String(run.cleanPasses)],
+                ...(run.stopReason
+                  ? [["Stop reason", run.stopReason] as [string, string]]
+                  : []),
+              ]}
+            />
+            <h3>Test scope</h3>
+            {run.snapshot.agent.rules.map((rule, index) => (
+              <p key={`${rule.path}-${index}`}>
+                <span className="scope">
+                  {rule.methods.join(", ")} {rule.path}
+                </span>
+                <br />
+                {rule.purpose}
+              </p>
+            ))}
+            <h3>Task</h3>
+            <p>{run.snapshot.agent.task}</p>
+            <h3>Expected behavior</h3>
+            <p>
+              {run.snapshot.project.notes || "No expected behavior specified."}
             </p>
-          ))}
-        </LayerCard>
+            <Collapsible.Root>
+              <Collapsible.DefaultTrigger>
+                System prompts
+              </Collapsible.DefaultTrigger>
+              <Collapsible.DefaultPanel className="options-panel">
+                {run.prompts ? (
+                  <>
+                    <h3>Explorer</h3>
+                    <p className="prompt-text">{run.prompts.explore}</p>
+                    <h3>Verifier</h3>
+                    <p className="prompt-text">{run.prompts.verify}</p>
+                  </>
+                ) : (
+                  <p>Prompts not recorded.</p>
+                )}
+              </Collapsible.DefaultPanel>
+            </Collapsible.Root>
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
       </div>
     </>
   );
@@ -1244,11 +1250,9 @@ function RunOverview({
         <p>
           {run.state === "completed"
             ? (run.fixResult?.status || "open").replaceAll("_", " ")
-            : "Open — the check has not completed."}
+            : "Pending"}
         </p>
-        <p>
-          Only the saved procedure is replayed. No model exploration is used.
-        </p>
+        <p>Replays the saved test without model calls.</p>
         <p>
           {run.fixIndex || 0} / {run.fixCheck.steps.length} saved actions
           completed.
@@ -1279,47 +1283,63 @@ function RunOverview({
     ["passed", "bug"].includes(item.status),
   ).length;
   const blocked = coverage.filter((item) => item.status === "blocked").length;
-  const cleanupCount =
-    resources.filter((resource) => resource.state !== "complete").length +
-    (!terminalRun(run.state) ||
-    Boolean(detail.worker && detail.worker.state !== "retired")
-      ? 1
-      : 0);
+  if (
+    run.state === "queued" &&
+    !findings.length &&
+    !coverage.length &&
+    !resources.length
+  )
+    return null;
+  const resourceCleanup = resources.filter(
+    (resource) => resource.state !== "complete",
+  );
+  const lifecycleCleanup =
+    !terminalRun(run.state) ||
+    Boolean(detail.worker && detail.worker.state !== "retired");
+  const cleanupStatus =
+    resources.some((resource) => resource.state === "failed") ||
+    detail.worker?.state === "blocked"
+      ? "Needs attention"
+      : resourceCleanup.length || lifecycleCleanup
+        ? "Pending"
+        : "Complete";
   return (
     <>
       <Grid variant="3up" gap="sm" className="result-summary">
-        <Metric label="What failed?" value={String(confirmed.length)} />
-        <Metric
-          label="What was tested?"
-          value={`${tested} / ${coverage.length}`}
-        />
-        <Metric label="What needs cleanup?" value={String(cleanupCount)} />
+        <Metric label="Findings" value={String(confirmed.length)}>
+          Confirmed{pending.length ? ` · ${pending.length} need review` : ""}
+        </Metric>
+        <Metric label="Coverage" value={`${tested} / ${coverage.length}`}>
+          {blocked ? `${blocked} blocked · ` : ""}
+          {coverage.length - tested - blocked} planned
+        </Metric>
+        <Metric label="Cleanup" value={cleanupStatus}>
+          {resourceCleanup.length
+            ? `${resourceCleanup.length} resource${resourceCleanup.length === 1 ? "" : "s"} pending`
+            : lifecycleCleanup
+              ? terminalRun(run.state)
+                ? "Worker removal pending"
+                : "After the run ends"
+              : "No resources remaining"}
+        </Metric>
       </Grid>
-      <p className="run-conclusion">
-        {run.stopReason ||
-          (terminalRun(run.state)
-            ? "No stop reason recorded."
-            : "This run is not complete.")}
-      </p>
-      {confirmed.length ? (
-        confirmed.map((finding) => (
-          <FindingCard
-            key={finding.id}
-            finding={finding}
-            evidence={evidence}
-            state={state}
-            request={request}
-            act={act}
-            notify={notify}
-            refresh={refresh}
-          />
-        ))
-      ) : (
-        <p>
-          No confirmed defect was recorded. This does not prove that the
-          software has no defects.
-        </p>
-      )}
+      {run.stopReason ? (
+        <p className="run-conclusion">{run.stopReason}</p>
+      ) : null}
+      {confirmed.length
+        ? confirmed.map((finding) => (
+            <FindingCard
+              key={finding.id}
+              finding={finding}
+              evidence={evidence}
+              state={state}
+              request={request}
+              act={act}
+              notify={notify}
+              refresh={refresh}
+            />
+          ))
+        : null}
       <Collapsible.Root className="run-disclosure">
         <Collapsible.DefaultTrigger>
           Coverage details
@@ -1338,7 +1358,7 @@ function RunOverview({
               </div>
             ))
           ) : (
-            <p>No coverage records were saved.</p>
+            <p>No coverage recorded.</p>
           )}
           <p className="hint">
             Planned means not completed. An action or an HTTP success status
@@ -1365,41 +1385,16 @@ function RunOverview({
                   {resource.method} {resource.url}
                 </p>
                 <p>
-                  {resource.error || "Absence will be checked after deletion."}
+                  {resource.error ||
+                    (resource.state === "complete"
+                      ? "Removal confirmed."
+                      : "Removal must be confirmed.")}
                 </p>
               </LayerCard>
             ))
           ) : (
-            <p>No disposable resources were registered.</p>
+            <p>No resources to clean up.</p>
           )}
-        </Collapsible.DefaultPanel>
-      </Collapsible.Root>
-      <Collapsible.Root className="run-disclosure">
-        <Collapsible.DefaultTrigger>
-          Run configuration
-        </Collapsible.DefaultTrigger>
-        <Collapsible.DefaultPanel className="options-panel">
-          <h3>Task</h3>
-          <p>{run.snapshot.agent.task}</p>
-          <h3>Expected behavior</h3>
-          <p>{run.snapshot.project.notes || "No project notes were saved."}</p>
-          <Collapsible.Root>
-            <Collapsible.DefaultTrigger>
-              System prompts
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel className="options-panel">
-              {run.prompts ? (
-                <>
-                  <h3>Explorer</h3>
-                  <pre>{run.prompts.explore}</pre>
-                  <h3>Verifier</h3>
-                  <pre>{run.prompts.verify}</pre>
-                </>
-              ) : (
-                <p>System prompts were not saved for this older run.</p>
-              )}
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
         </Collapsible.DefaultPanel>
       </Collapsible.Root>
     </>

@@ -208,13 +208,13 @@ export function PreflightDialog({
               })}
             </div>
             <LayerCard className="reservation">
-              <strong>Run reservation</strong>
+              <strong>Reserved usage</strong>
               <p>
                 {result.reservation.minutes} minutes ·{" "}
-                {result.reservation.actions} requests
+                {result.reservation.actions} actions
                 {result.reservation.remainingAfterRun === undefined
                   ? ""
-                  : ` · ${result.reservation.remainingAfterRun} monthly minutes remain after reservation`}
+                  : ` · ${result.reservation.remainingAfterRun} monthly minutes remaining`}
               </p>
             </LayerCard>
           </>

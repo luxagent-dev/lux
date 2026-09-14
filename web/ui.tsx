@@ -6,6 +6,7 @@ import { Empty } from "@cloudflare/kumo/components/empty";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { IconXmarkOutline18 as XIcon } from "nucleo-ui-essential-outline-18";
 
+// UI copy: name the object, state, or action. Add help for a constraint or consequence.
 const badgeVariant = (value: string) => {
   if (["completed", "confirmed", "passed", "active", "fixed"].includes(value))
     return "success" as const;
@@ -43,7 +44,7 @@ export function EmptyState({
   action,
 }: {
   title: string;
-  children: string;
+  children?: string;
   action?: ReactNode;
 }) {
   return (

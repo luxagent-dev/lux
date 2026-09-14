@@ -73,7 +73,7 @@ export class Executor {
       ensure(Date.now() < current.deadline, "Time limit reached.");
       ensure(
         current.actions < current.snapshot.agent.maxActions,
-        "Request limit reached.",
+        "Action limit reached.",
       );
     }
     const u = new URL(url, run.snapshot.project.origin);

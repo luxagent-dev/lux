@@ -226,13 +226,27 @@ try {
   await page.getByText(/Loading your Lux workspace/).waitFor();
   releaseSettings();
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
-  assert(
-    await page.getByRole("region", { name: "Cost and limits" }).isVisible(),
-  );
+  assert(await page.locator("#usage-content").isHidden());
+  await page
+    .getByRole("button", { name: "Usage and limits", exact: true })
+    .click();
   assert.match(
     await page.locator("#usage-ledger").innerText(),
     /Remaining monthly minutes/,
   );
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.waitForFunction(
+    () => document.activeElement?.textContent === "Sign out",
+  );
+  assert(
+    await page
+      .getByRole("menuitem", { name: "Sign out", exact: true })
+      .evaluate((el) => el === document.activeElement),
+  );
+  await page.keyboard.press("Escape");
   await openSetting("API tokens");
   await page
     .getByLabel("Token name", { exact: true })
@@ -296,8 +310,12 @@ try {
   const rule = page.locator(".scope-row").first();
   await choose(rule.getByLabel("Request method"), "POST");
   await rule.getByLabel("Request path").fill("/api/login");
+  await rule.getByRole("button", { name: "Options", exact: true }).click();
   await choose(rule.getByLabel("Write effect"), "Session");
   await page.getByRole("button", { name: /^Agent options/ }).click();
+  await page.getByLabel("User role").fill("");
+  await page.getByLabel("Time limit (minutes)").fill("");
+  await page.getByLabel("Action limit").fill("");
   await page
     .getByRole("checkbox", { name: "Run on a schedule", exact: true })
     .last()
@@ -350,9 +368,16 @@ try {
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
   await page.getByRole("button", { name: "Stop and clean up" }).click();
+  assert(
+    await page.getByText("Model sessions started", { exact: true }).isHidden(),
+  );
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
-  await page.getByText("Actions used", { exact: true }).waitFor();
+  assert.match(
+    await page.locator(".detail-head").innerText(),
+    /0 \/ 100 actions/,
+  );
   assert.match(await page.locator("#usage-ledger").innerText(), /0 \/ 30/);
   await page.getByText("Stopping", { exact: true }).waitFor();
   await openSetting("OpenAI key");
@@ -372,6 +397,7 @@ try {
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.run-row").first().click();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   const records = await pool.query(
     "SELECT data FROM lux_records WHERE owner=$1 AND kind='run'",
@@ -379,6 +405,26 @@ try {
   );
   assert.equal(records.rows.length, 1);
   assert.equal(records.rows[0]!.data.state, "stopping");
+  const cleanupCard = page.locator(".result-summary section").filter({
+    has: page.getByRole("heading", { name: "Cleanup", exact: true }),
+  });
+  await cleanupCard.getByText("Pending", { exact: true }).waitFor();
+  await pool.query(
+    "UPDATE lux_records SET data=jsonb_set(data,'{state}',to_jsonb('stopped'::text)) WHERE owner=$1 AND kind='run'",
+    [owner],
+  );
+  await cleanupCard
+    .getByText("Worker removal pending", { exact: true })
+    .waitFor();
+  await pool.query("UPDATE lux_jobs SET state='blocked' WHERE owner=$1", [
+    owner,
+  ]);
+  await cleanupCard.getByText("Needs attention", { exact: true }).waitFor();
+  await pool.query("UPDATE lux_jobs SET state='retired' WHERE owner=$1", [
+    owner,
+  ]);
+  await cleanupCard.getByText("Complete", { exact: true }).waitFor();
+
   await openSetting("Add project");
   await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel("Project name").fill("Staging");

@@ -132,7 +132,7 @@ function draftFor(editor: EditorState, state: State): Draft {
 
 const titleFor = (editor: EditorState) =>
   editor.type === "setup"
-    ? "Create your first test"
+    ? "Create agent"
     : editor.type === "project"
       ? "Add project"
       : editor.type === "credential"
@@ -145,7 +145,7 @@ const titleFor = (editor: EditorState) =>
 
 const actionFor = (editor: EditorState) =>
   editor.type === "setup"
-    ? "Create test"
+    ? "Create agent"
     : editor.type === "project"
       ? "Add project"
       : editor.type === "credential"
@@ -179,7 +179,8 @@ export function EditorDialog({
     action?: string,
   ) => Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState(() => draftFor(editor, state));
+  const [defaults] = useState(() => draftFor(editor, state));
+  const [draft, setDraft] = useState(defaults);
   const [error, setError] = useState("");
   const [scopeError, setScopeError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -236,6 +237,12 @@ export function EditorDialog({
         await refresh();
         return;
       }
+      const role = draft.role.trim() || defaults.role;
+      const maxMinutes = Number(draft.maxMinutes.trim() || defaults.maxMinutes);
+      const maxActions = Number(draft.maxActions.trim() || defaults.maxActions);
+      const maxFindings = Number(
+        draft.maxFindings.trim() || defaults.maxFindings,
+      );
       const intervalMinutes = draft.scheduled
         ? Number(draft.intervalMinutes)
         : 0;
@@ -243,7 +250,7 @@ export function EditorDialog({
         intervalMinutes > 0 &&
         !(await confirmChoice(
           "Confirm schedule",
-          `Schedule this agent every ${intervalMinutes} minutes? Each run can reserve ${Number(draft.maxMinutes) + 10} hosted minutes.`,
+          `Schedule this agent every ${intervalMinutes} minutes? Each run can reserve ${maxMinutes + 10} hosted minutes.`,
           "Schedule agent",
         ))
       )
@@ -257,7 +264,7 @@ export function EditorDialog({
       const agent = {
         name: draft.agentName,
         task: draft.task,
-        role: draft.role,
+        role,
         rules: draft.rules.map(({ method, path, purpose, effect }) => ({
           methods: [method],
           path,
@@ -269,9 +276,9 @@ export function EditorDialog({
           .map((value) => value.trim())
           .filter(Boolean),
         mode: draft.mode,
-        maxFindings: draft.mode === "first" ? 1 : Number(draft.maxFindings),
-        maxMinutes: Number(draft.maxMinutes),
-        maxActions: Number(draft.maxActions),
+        maxFindings: draft.mode === "first" ? 1 : maxFindings,
+        maxMinutes,
+        maxActions,
         intervalMinutes,
         scheduleWindow,
       };
@@ -349,7 +356,6 @@ export function EditorDialog({
       <DialogFrame
         id="editor"
         title={titleFor(editor)}
-        description="Required fields appear first. Open an options section only when you need it."
         onClose={close}
         wide={editor.type === "agent" || editor.type === "setup"}
         footer={
@@ -387,9 +393,9 @@ export function EditorDialog({
         >
           {editor.copy ? (
             <p className="hint">
-              Select the project for the target environment. Review the
-              assignment and scope for that target. Runs, history, credentials,
-              MCP connections, and schedules are not copied.
+              The copy uses credentials and connections from the selected
+              project. Review its scope before running. History is not copied;
+              scheduling starts off.
             </p>
           ) : null}
           {editor.type === "credential" ? (
@@ -422,8 +428,6 @@ export function EditorDialog({
             <>
               {editor.type === "setup" ? (
                 <section className="setup-section">
-                  <h3>Target</h3>
-                  <p>Enter the application URL.</p>
                   <Input
                     id="f-projectOrigin"
                     label={marker("Application URL", true)}
@@ -449,14 +453,6 @@ export function EditorDialog({
                 />
               )}
               <section className="setup-section">
-                {editor.type === "setup" ? (
-                  <>
-                    <h3>Assignment</h3>
-                    <p>
-                      Give the agent one clear job and an explicit boundary.
-                    </p>
-                  </>
-                ) : null}
                 <Input
                   id={editor.type === "setup" ? "f-agentName" : "f-name"}
                   label={marker("Agent name", true)}
@@ -503,6 +499,7 @@ export function EditorDialog({
                 />
               ) : null}
               <AgentOptions
+                defaults={defaults}
                 draft={draft}
                 update={update}
                 includeMcp={editor.type !== "setup"}
@@ -654,8 +651,6 @@ function ScopeEditor({
       <div className="scope-head" aria-hidden="true">
         <span>Method</span>
         <span>Path</span>
-        <span>Purpose</span>
-        <span>Effect</span>
         <span />
       </div>
       <div id="scope-rules">
@@ -676,22 +671,41 @@ function ScopeEditor({
               onValueChange={(value) => updateRule(rule.id, { path: value })}
               placeholder="/login"
             />
-            <Select
-              aria-label="Scope purpose"
-              value={rule.purpose}
-              onValueChange={(value) =>
-                updateRule(rule.id, { purpose: value as ScopeRow["purpose"] })
+            <Collapsible.Root
+              className="scope-options"
+              defaultOpen={
+                rule.purpose !== "test" || rule.effect !== "resource"
               }
-              items={purposeItems}
-            />
-            <Select
-              aria-label="Write effect"
-              value={rule.effect}
-              onValueChange={(value) =>
-                updateRule(rule.id, { effect: value as ScopeRow["effect"] })
-              }
-              items={effectItems}
-            />
+            >
+              <Collapsible.DefaultTrigger>Options</Collapsible.DefaultTrigger>
+              <Collapsible.DefaultPanel className="options-panel">
+                <Select
+                  label="Purpose"
+                  aria-label="Scope purpose"
+                  value={rule.purpose}
+                  onValueChange={(value) =>
+                    updateRule(rule.id, {
+                      purpose: value as ScopeRow["purpose"],
+                    })
+                  }
+                  items={purposeItems}
+                />
+                <Select
+                  label="Write effect"
+                  aria-label="Write effect"
+                  value={rule.effect}
+                  onValueChange={(value) =>
+                    updateRule(rule.id, { effect: value as ScopeRow["effect"] })
+                  }
+                  items={effectItems}
+                />
+
+                <p className="hint">
+                  Support allows setup. Session is for login or logout writes
+                  only. Resource writes require cleanup.
+                </p>
+              </Collapsible.DefaultPanel>
+            </Collapsible.Root>
             <Button
               type="button"
               variant="ghost"
@@ -715,22 +729,19 @@ function ScopeEditor({
       <p id="scope-error" className="form-error" role="alert" hidden={!error}>
         {error}
       </p>
-      <p className="hint">
-        Test marks the surface under review. Support permits setup. Use session
-        only for login or logout writes. Other writes require registered
-        cleanup.
-      </p>
     </fieldset>
   );
 }
 
 function AgentOptions({
+  defaults,
   draft,
   update,
   includeMcp,
   open,
   setOpen,
 }: {
+  defaults: Draft;
   draft: Draft;
   update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
   includeMcp: boolean;
@@ -745,6 +756,7 @@ function AgentOptions({
       <Collapsible.DefaultPanel className="options-panel">
         <Input
           label={marker("User role", false)}
+          placeholder={defaults.role}
           value={draft.role}
           onValueChange={(value) => update("role", value)}
         />
@@ -762,7 +774,7 @@ function AgentOptions({
               type="number"
               min={1}
               max={50}
-              required
+              placeholder={defaults.maxFindings}
               value={draft.maxFindings}
               onValueChange={(value) => update("maxFindings", value)}
             />
@@ -772,16 +784,16 @@ function AgentOptions({
             type="number"
             min={1}
             max={240}
-            required
+            placeholder={defaults.maxMinutes}
             value={draft.maxMinutes}
             onValueChange={(value) => update("maxMinutes", value)}
           />
           <Input
-            label={marker("Request limit", false)}
+            label={marker("Action limit", false)}
             type="number"
             min={5}
             max={1000}
-            required
+            placeholder={defaults.maxActions}
             value={draft.maxActions}
             onValueChange={(value) => update("maxActions", value)}
           />
@@ -791,7 +803,6 @@ function AgentOptions({
           checked={draft.scheduled}
           onCheckedChange={(value) => update("scheduled", value)}
         />
-        <p className="hint">You can run this agent now without a schedule.</p>
         {draft.scheduled ? (
           <fieldset id="schedule-fields" className="schedule-fields">
             <legend>Schedule</legend>

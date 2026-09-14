@@ -29,10 +29,8 @@ try {
     }),
     ["13px", "rgb(17, 17, 19)"],
   );
-  await page
-    .getByRole("heading", { name: "Create your first test agent" })
-    .waitFor();
-  await page.getByRole("button", { name: "Create test", exact: true }).click();
+  await page.getByRole("heading", { name: "No agents" }).waitFor();
+  await page.locator("#new-agent").click();
   assert.equal(
     await page
       .locator("#save-run-editor")
@@ -52,6 +50,9 @@ try {
   await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
   assert.equal(await findingLimit.inputValue(), "7");
   await findingLimit.fill("");
+  await page.getByLabel("User role").fill("   ");
+  await page.getByLabel("Time limit (minutes)").fill("");
+  await page.getByLabel("Action limit").fill("");
   await choose(page.getByLabel("Stop rule"), "First confirmed bug");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
@@ -83,6 +84,11 @@ try {
   );
   await page.getByLabel("Request path").fill("/login");
   assert(await page.locator("#scope-error").isHidden());
+  assert(await page.getByLabel("Scope purpose").isHidden());
+  await page
+    .locator(".scope-options")
+    .getByRole("button", { name: "Options", exact: true })
+    .click();
   await choose(page.getByLabel("Scope purpose"), "Support");
   await page.locator("#save-editor").click();
   await page.locator("#scope-error").waitFor({ state: "visible" });
@@ -95,6 +101,7 @@ try {
     const rule = page.locator(".scope-row").last();
     await choose(rule.getByLabel("Request method"), "POST");
     await rule.getByLabel("Request path").fill(path);
+    await rule.getByRole("button", { name: "Options", exact: true }).click();
     await choose(rule.getByLabel("Write effect"), "Session");
   }
   assert(
@@ -153,11 +160,11 @@ try {
     await page.locator(".schedule-days").getByRole("checkbox").count(),
     7,
   );
-  await page.getByLabel("Time limit (minutes)").fill("");
+  await page.getByLabel("Time limit (minutes)").fill("0");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.locator("#save-editor").click();
   assert(await page.getByLabel("Time limit (minutes)").isVisible());
-  await page.getByLabel("Time limit (minutes)").fill("10");
+  await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page
     .getByRole("checkbox", { name: "Sunday", exact: true })
@@ -184,6 +191,11 @@ try {
   assert.equal(app.store.list("project")[0]!.name, "https://example.test");
   const savedAgent = app.store.list("agent")[0]!;
   assert.equal(savedAgent.maxFindings, 1);
+  assert.equal(savedAgent.role, "Customer");
+  assert.equal(savedAgent.maxMinutes, 10);
+  assert.equal(savedAgent.maxActions, 40);
+  assert.equal(savedAgent.rules[0]!.effect, "resource");
+  assert.equal(savedAgent.rules[1]!.effect, "session");
   assert.equal(savedAgent.intervalMinutes, 120);
   assert.deepEqual(savedAgent.scheduleWindow, {
     days: [1, 2, 3, 4, 5, 6],
@@ -316,9 +328,54 @@ try {
   ]);
   await app.runner.step(run.id);
   await page
-    .locator(".detail-head .badge")
+    .locator(".detail-head h2")
     .filter({ hasText: "Stopped" })
     .waitFor();
+  const cleanupCard = page.locator(".result-summary section").filter({
+    has: page.getByRole("heading", { name: "Cleanup", exact: true }),
+  });
+  await cleanupCard.getByText("Complete", { exact: true }).waitFor();
+  const resource = app.store.insert("resource", {
+    runId: run.id,
+    label: "Test account",
+    method: "DELETE",
+    url: "https://example.test/accounts/1",
+    verifyUrl: "https://example.test/accounts/1",
+    absentStatus: 404,
+    identity: "customer",
+    contextId: "test",
+    phase: "explore",
+    state: "pending",
+  });
+  await cleanupCard.getByText("Pending", { exact: true }).waitFor();
+  await cleanupCard.getByText("1 resource pending", { exact: true }).waitFor();
+  await page.getByText("Cleanup details", { exact: true }).click();
+  app.store.update("resource", resource.id, { state: "failed" });
+  await cleanupCard.getByText("Needs attention", { exact: true }).waitFor();
+  app.store.update("resource", resource.id, { state: "complete" });
+  await cleanupCard.getByText("Complete", { exact: true }).waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Cleanup details", exact: true })
+      .getAttribute("aria-expanded"),
+    "true",
+  );
+  await page
+    .getByRole("button", { name: "Cleanup details", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.getByRole("link", { name: "Export", exact: true }).focus();
+  app.store.update("run", run.id, { cleanPasses: 3 });
+  await page
+    .locator("#run-details dd")
+    .getByText("3", { exact: true })
+    .waitFor();
+  assert(
+    await page
+      .getByRole("link", { name: "Export", exact: true })
+      .evaluate((el) => el === document.activeElement),
+  );
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   // Saved test records check presentation without model calls or cloud resources.
   assert.equal(run.model, "gpt-5.6-luna");
   assert(run.prompts);
@@ -415,11 +472,9 @@ try {
     verification: "Fixture for presentation testing only",
   });
   await page.reload();
-  await page
-    .getByRole("heading", { name: "What failed?", exact: true })
-    .waitFor();
+  await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
   const heading = await page
-    .getByRole("heading", { name: "What failed?", exact: true })
+    .getByRole("heading", { name: "Findings", exact: true })
     .elementHandle();
   assert(heading);
   const poll = await page.waitForResponse((r) =>
@@ -439,7 +494,17 @@ try {
       .innerText(),
     "1",
   );
+  assert(await page.getByText("gpt-5.6-luna", { exact: true }).isHidden());
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   await page.getByText("gpt-5.6-luna", { exact: true }).waitFor();
+  assert(
+    await page.getByRole("heading", { name: "Task", exact: true }).isVisible(),
+  );
+  const exportPath = await page
+    .getByRole("link", { name: "Export", exact: true })
+    .getAttribute("href");
+  assert.equal((await page.request.get(app.origin + exportPath)).status(), 200);
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   assert(
     !(await page
       .locator("#content")
@@ -634,6 +699,15 @@ try {
     page.getByRole("combobox", { name: "Project" }),
     `${destination.name} · ${destination.origin}`,
   );
+  await page.getByRole("button", { name: /^Agent options/ }).click();
+  for (const label of [
+    "User role",
+    "Maximum findings",
+    "Time limit (minutes)",
+    "Action limit",
+  ])
+    await page.getByLabel(label).fill("");
+
   await page
     .getByRole("button", { name: "Create and run now", exact: true })
     .click();
@@ -712,22 +786,18 @@ try {
     .fill("Login and session behavior");
   await page.getByText("1 run", { exact: true }).waitFor();
   await page.locator("#content a.run-row").click();
-  await page
-    .getByRole("heading", { name: "What failed?", exact: true })
-    .waitFor();
+  await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
   const stateResponse = await page.request.get(app.origin + "/api/state");
   assert(
     (await stateResponse.json()).runs.every((r: object) => !("prompts" in r)),
   );
   app.store.update("run", run.id, { prompts: undefined, model: undefined });
   await page.reload();
-  await page
-    .getByText("Not saved for this older run", { exact: true })
-    .waitFor();
-  await page.getByText("Run configuration", { exact: true }).click();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.getByText("Not recorded", { exact: true }).waitFor();
   await page.getByText("System prompts", { exact: true }).click();
   await page
-    .getByText("System prompts were not saved for this older run.", {
+    .getByText("Prompts not recorded.", {
       exact: true,
     })
     .waitFor();
