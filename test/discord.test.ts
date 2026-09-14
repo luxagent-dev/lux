@@ -326,7 +326,9 @@ test("long project lists fit Discord text limits and link to the full list", asy
     "https://lux.test",
     "projects-check",
   );
-  const parts = payload.components[0].components;
+  const card = payload.components[0];
+  assert(card);
+  const parts = card.components;
   const content = parts
     .filter((part) => part.type === 10)
     .map((part) => part.content)
