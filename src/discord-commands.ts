@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DiscordCard } from "./discord-components.ts";
 import { agentSchema, agentDraftSchema, ensure, redact } from "./domain.ts";
 import type {
   Agent,
@@ -189,7 +190,11 @@ export class LuxRequestError extends Error {
     this.status = status;
   }
 }
-export type CommandResult = { text: string; runId?: string };
+export type CommandResult = {
+  text: string;
+  runId?: string;
+  card?: DiscordCard;
+};
 export async function executeDiscordCommand(
   api: Pick<LuxDiscordAPI, "request" | "origin">,
   input: DiscordCommand,
@@ -199,12 +204,17 @@ export async function executeDiscordCommand(
   const key = (step: string) => `discord-${id}-${step}`;
   const noArgument = () =>
     ensure(!argument, "This command takes no arguments.");
-  if (name === "help") {
+  if (name === "help" || name === "commands") {
     noArgument();
-    return { text: discordHelp };
+    return {
+      text: discordHelp,
+      ...(name === "help" ? { card: { kind: "help" as const } } : {}),
+    };
   }
   if (name === "projects" || name === "agents" || name === "runs") {
-    noArgument();
+    const page = argument
+      ? z.coerce.number().int().min(0).max(100000).parse(argument)
+      : 0;
     const state = await api.request<{
       projects: Project[];
       agents: Agent[];
@@ -216,7 +226,31 @@ export async function executeDiscordCommand(
         : name === "agents"
           ? state.agents
           : state.runs;
+    const pageCount = Math.max(1, Math.ceil(records.length / 25));
+    const currentPage = Math.min(page, pageCount - 1);
     return {
+      card:
+        name === "projects"
+          ? { kind: "projects", projects: state.projects }
+          : name === "agents"
+            ? {
+                kind: "agents",
+                agents: state.agents.slice(
+                  currentPage * 25,
+                  (currentPage + 1) * 25,
+                ),
+                page: currentPage,
+                total: records.length,
+              }
+            : {
+                kind: "runs",
+                runs: state.runs.slice(
+                  currentPage * 25,
+                  (currentPage + 1) * 25,
+                ),
+                page: currentPage,
+                total: records.length,
+              },
       text: records.length
         ? records
             .slice(0, 20)
@@ -226,6 +260,14 @@ export async function executeDiscordCommand(
             ? `\nShowing 20 of ${records.length}. See ${api.origin}.`
             : "")
         : "No records yet.",
+    };
+  }
+  if (name === "agent") {
+    const agent = await api.request<Agent>(`/agents/${uuid.parse(argument)}`);
+    const project = await api.request<Project>(`/projects/${agent.projectId}`);
+    return {
+      text: agent.name,
+      card: { kind: "agent", agent, origin: project.origin },
     };
   }
   if (name === "create") {
@@ -246,6 +288,7 @@ export async function executeDiscordCommand(
       key("agent"),
     );
     return {
+      card: { kind: "agent", agent: created, origin },
       text: `Created agent ${safeText(created.name)}.\nAgent: ${created.id}\nScope: GET/HEAD ${origin}${created.rules[0]!.path}\nLimits: ${created.maxMinutes} minutes, ${created.maxActions} actions, ${created.maxFindings} findings. No schedule.\nStart with: @Lux start ${created.id}`,
     };
   }
@@ -285,7 +328,11 @@ export async function executeDiscordCommand(
       "PUT",
       agentSchema.parse({ ...current, ...changes }),
     );
+    const project = await api.request<Project>(
+      `/projects/${configured.projectId}`,
+    );
     return {
+      card: { kind: "agent", agent: configured, origin: project.origin },
       text: `Agent ${configured.id} configured.\nLimits: ${configured.maxMinutes} minutes, ${configured.maxActions} actions, ${configured.maxFindings} findings.\nSchedule interval: ${configured.intervalMinutes} minutes (0 means manual only).\nScope: ${JSON.stringify(configured.rules).slice(0, 900)}\nFull configuration: ${api.origin}/#agent/${configured.id}`,
     };
   }
@@ -302,14 +349,16 @@ export async function executeDiscordCommand(
     return {
       text: `Run accepted: ${run.id}\nState: ${run.state}. I will post the final results here.\n${api.origin}/#run/${run.id}`,
       runId: run.id,
+      card: { kind: "run", run },
     };
   }
   if (name === "status" || name === "results") {
+    const report = await api.request<RunReport>(
+      `/runs/${uuid.parse(argument)}`,
+    );
     return {
-      text: reportText(
-        await api.request<RunReport>(`/runs/${uuid.parse(argument)}`),
-        api.origin,
-      ),
+      text: reportText(report, api.origin),
+      card: { kind: "run", run: report.run, report },
     };
   }
   if (["pause", "resume", "stop", "message", "close"].includes(name)) {
@@ -331,7 +380,7 @@ export async function executeDiscordCommand(
       },
       key("control"),
     );
-    return { text: `Run ${run.id}: ${run.state}.` };
+    return { text: `Run ${run.id}: ${run.state}.`, card: { kind: "run", run } };
   }
   if (name === "preflight") {
     const data = await api.request<{
@@ -367,7 +416,18 @@ export async function executeDiscordCommand(
             ),
         )
       : await api.request("/account");
-    return { text: JSON.stringify(data, null, 2) };
+    const usage = data as {
+      concurrentRuns?: number;
+      monthlyMinutes?: number;
+      remainingMinutes?: number;
+      reservedMinutes?: number;
+      activeWorkers?: number;
+      concurrent_runs?: number;
+      monthly_minutes?: number;
+    };
+    return {
+      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly minutes: ${usage.monthlyMinutes ?? usage.monthly_minutes}${usage.remainingMinutes === undefined ? "" : `\nRemaining minutes: ${usage.remainingMinutes}\nReserved minutes: ${usage.reservedMinutes}\nActive workers: ${usage.activeWorkers}`}\nUse limits <concurrent runs> <monthly minutes> to lower limits. Manage account settings in Lux.`,
+    };
   }
   if (name === "delete-agent" || name === "delete-project") {
     const id = uuid.parse(argument);

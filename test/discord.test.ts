@@ -160,7 +160,7 @@ test("configuration and control cannot bypass existing validation", async () => 
     parseDiscordCommand(`configure ${agentId} {"maxMinutes":2}`),
     "command-id-123456789",
   );
-  assert.deepEqual(requests.at(-1)!.body, {
+  assert.deepEqual(requests.findLast((r) => r.method === "PUT")!.body, {
     ...createInput("https://target.test/login | Login | Check login").agent,
     projectId,
     maxMinutes: 2,
@@ -309,4 +309,251 @@ test("history recovery includes all pages and stops without skipping an oversize
     discordHistory(async () => messages.slice(0, 100), "999"),
     /recovery limit/,
   );
+});
+
+test("native cards preserve findings, scope, coverage and durable delivery receipts", async () => {
+  const { renderDiscord, hasDiscordReceipt, decodeDiscordResponse } =
+    await import("../src/discord-components.ts");
+  const agent = {
+    ...createInput("https://target.test/login | Login | Test the form").agent,
+    id: agentId,
+    projectId,
+    createdAt: new Date().toISOString(),
+  };
+  const run = {
+    id: runId,
+    agentId,
+    state: "completed",
+    actions: 2,
+    snapshot: { agent },
+    createdAt: new Date().toISOString(),
+  } as RunReport["run"];
+  const report = {
+    run,
+    findings: [
+      {
+        id: projectId,
+        severity: "high",
+        title: "Wrong total @everyone",
+        expected: "10",
+        actual: "9",
+        status: "confirmed",
+      },
+    ],
+    coverage: [{ status: "planned" }],
+    resources: [{ state: "pending" }],
+    worker: { state: "retired" },
+  } as RunReport;
+  const payload = renderDiscord(
+    { text: "", card: { kind: "run", run, report } },
+    "https://lux.test",
+    "end-123",
+  );
+  assert.equal(payload.flags, 32768);
+  assert(!("content" in payload));
+  const encoded = JSON.stringify(payload);
+  assert.match(encoded, /1 confirmed bug/);
+  assert.match(encoded, /1 untested/);
+  assert.match(encoded, /1 resources outstanding/);
+  assert.match(encoded, /Verify fix/);
+  assert(!encoded.includes("@everyone"));
+  assert(hasDiscordReceipt(payload, "end-123"));
+  assert(!hasDiscordReceipt(payload, "end-456"));
+  assert(
+    hasDiscordReceipt({ content: "Legacy\nReference: end-123" }, "end-123"),
+  );
+  assert.deepEqual(decodeDiscordResponse("Old response"), {
+    text: "Old response",
+  });
+  assert.deepEqual(
+    decodeDiscordResponse(
+      JSON.stringify({ text: "New", card: { kind: "help" } }),
+    ),
+    { text: "New", card: { kind: "help" } },
+  );
+  for (const state of [
+    "queued",
+    "running",
+    "pausing",
+    "paused",
+    "stopping",
+    "cleaning",
+    "blocked",
+    "failed",
+    "stopped",
+    "completed",
+  ] as const) {
+    const output = renderDiscord(
+      {
+        text: "",
+        card: {
+          kind: "run",
+          run: { ...run, state },
+          report: { ...report, worker: { state: "active" } },
+        },
+      },
+      "https://lux.test",
+      "ack-1",
+    );
+    const data = JSON.stringify(output);
+    assert.equal(
+      data.includes('"label":"Run again"'),
+      ["completed", "failed", "stopped"].includes(state),
+    );
+    assert.equal(
+      data.includes('"label":"Resume"'),
+      ["paused", "blocked"].includes(state),
+    );
+  }
+  const help = renderDiscord(
+    { text: "", card: { kind: "help" } },
+    "https://lux.test",
+    "help-1",
+  );
+  assert.match(JSON.stringify(help), /Create agent/);
+  const card = renderDiscord(
+    { text: "", card: { kind: "agent", agent, origin: "https://target.test" } },
+    "https://lux.test",
+    "agent-1",
+  );
+  assert.match(JSON.stringify(card), /GET\/HEAD/);
+  assert.match(JSON.stringify(card), /Manual runs only/);
+});
+
+test("forms and menus route through command validation and preserve explicit budgets", async () => {
+  const { componentCommand, modalCommand, discordModal, secretInput } =
+    await import("../src/discord-components.ts");
+  assert.equal(componentCommand(`lux:start:${agentId}`), `start ${agentId}`);
+  assert.equal(
+    componentCommand("lux:select-agents", [agentId]),
+    `agent ${agentId}`,
+  );
+  assert.equal(componentCommand("lux:agents:2"), "agents 2");
+  for (const id of [
+    "lux:start:bad",
+    "other:limits",
+    "lux:agents:-1",
+    "lux:stop:bad",
+    "lux:limits:extra",
+    `lux:start:${agentId}:extra`,
+  ])
+    assert.throws(() => componentCommand(id));
+  assert.throws(() => componentCommand("lux:select-runs", [runId, agentId]));
+  const fields: Record<string, string> = {
+    url: "https://target.test/login",
+    name: "Login",
+    task: "Check | the form",
+    minutes: "2",
+    actions: "5",
+    findings: "1",
+  };
+  const get = (id: string) => fields[id]!;
+  const command = modalCommand("lux:form-create", get);
+  assert.equal(
+    createInput(parseDiscordCommand(command).argument).agent.task,
+    fields.task,
+  );
+  const patch = modalCommand(`lux:form-edit:${agentId}`, get);
+  assert.match(patch, /"maxMinutes":2/);
+  assert(!patch.includes("rules"));
+  fields.minutes = "2400";
+  assert.throws(() => modalCommand(`lux:form-edit:${agentId}`, get));
+  fields.name = "Unsafe | name";
+  assert.throws(() => modalCommand("lux:form-create", get));
+  assert(secretInput("password=abcdef"));
+  assert(!secretInput("Check login errors"));
+  for (const action of ["create", "message", "edit"] as const) {
+    const agent = {
+      ...createInput("https://target.test | Login | Check login").agent,
+      id: agentId,
+      projectId,
+      createdAt: "today",
+    };
+    const modal = discordModal(
+      action,
+      action === "create" ? undefined : agentId,
+      agent,
+    ).toJSON();
+    assert(modal.components.length <= 5);
+    assert(modal.components.every((c) => c.type === 18));
+  }
+});
+
+test("agent menus paginate and repeated start controls remain consumed after restart and pruning", async () => {
+  const { renderDiscord } = await import("../src/discord-components.ts");
+  const base = {
+    ...createInput("https://target.test | Agent | Task").agent,
+    projectId,
+    createdAt: "today",
+  };
+  const agents = Array.from({ length: 26 }, (_, i) => ({
+    ...base,
+    id: String(i),
+    name: `Agent ${i}`,
+  }));
+  const api = {
+    origin: "https://lux.test",
+    async request<T>() {
+      return { projects: [], agents, runs: [] } as T;
+    },
+  };
+  const first = await executeDiscordCommand(
+    api,
+    parseDiscordCommand("agents"),
+    "first",
+  );
+  const second = await executeDiscordCommand(
+    api,
+    parseDiscordCommand("agents 1"),
+    "second",
+  );
+  assert(first.card?.kind === "agents" && first.card.agents.length === 25);
+  assert(second.card?.kind === "agents" && second.card.agents.length === 1);
+  const encoded = JSON.stringify(renderDiscord(second, api.origin, "ack-1"));
+  assert.match(encoded, /Page 2 of 2/);
+  const dir = mkdtempSync(join(tmpdir(), "lux-components-"));
+  try {
+    const path = join(dir, "state.sqlite");
+    let store = new DiscordStore(path, "owner");
+    assert(
+      store.add(
+        "interaction1",
+        `start ${agentId}`,
+        1,
+        "source",
+        "stable-button-key",
+      ),
+    );
+    store.reply("interaction1", "card");
+    store.finish("interaction1", JSON.stringify(first), runId);
+    store.delivered("interaction1");
+    store.progress("interaction1", "running");
+    store.close();
+    store = new DiscordStore(path, "owner");
+    assert.equal(store.watches()[0]?.progress_id, "card");
+    assert.equal(store.watches()[0]?.last_state, "running");
+    store.notified("interaction1", "final");
+    store.prune();
+    assert(
+      !store.add(
+        "interaction2",
+        `start ${agentId}`,
+        Date.now(),
+        "source",
+        "stable-button-key",
+      ),
+    );
+    assert(
+      store.add(
+        "interaction3",
+        `start ${agentId}`,
+        Date.now(),
+        "new-source",
+        "new-button-key",
+      ),
+    );
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
