@@ -313,9 +313,7 @@ export function EditorDialog({
               : ""),
         );
         setError("Complete the Scope section.");
-        requestAnimationFrame(() =>
-          document.getElementById("add-rule")?.focus(),
-        );
+        document.getElementById("add-rule")?.focus();
       } else setError(message);
     } finally {
       setSaving(false);

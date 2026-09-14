@@ -310,6 +310,9 @@ test("Verify fix button starts the saved check and shows its result", async () =
         body: ui.outputFiles[0]!.text,
       }),
     );
+    await page.route("**/kumo.css", (route) =>
+      route.fulfill({ contentType: "text/css", body: "" }),
+    );
     await page.goto(f.origin + "/#findings");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Verify fix", exact: true }).click();
