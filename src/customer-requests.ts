@@ -19,11 +19,15 @@ export async function customerRequest(
     "API token does not permit this operation.",
     403,
   );
+  const replayControl =
+    /^\/api\/v1\/runs\/[a-f0-9-]{36}\/control$/.test(path) &&
+    request.headers.has("idempotency-key");
   if (
     request.method !== "POST" ||
-    !/^\/api\/v1\/(projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/runs|findings\/[a-f0-9-]{36}\/verify-fix)$/.test(
-      path,
-    )
+    (!replayControl &&
+      !/^\/api\/v1\/(projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/runs|findings\/[a-f0-9-]{36}\/verify-fix)$/.test(
+        path,
+      ))
   )
     return execute(request);
   const key = request.headers.get("idempotency-key");

@@ -1,0 +1,165 @@
+import { DatabaseSync } from "node:sqlite";
+import { chmodSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { ensure } from "./domain.ts";
+
+export type Inbox = {
+  id: string;
+  content: string;
+  reply_id: string | null;
+  attempts: number;
+  created_at: number;
+  reply_attempt_at: number | null;
+};
+export type Watch = {
+  id: string;
+  run_id: string;
+  reply_id: string | null;
+  attempt_at: number | null;
+  attempts: number;
+  notified: number;
+};
+export class DiscordStore {
+  readonly db: DatabaseSync;
+  private lock: DatabaseSync | undefined;
+  constructor(path: string, identity: string) {
+    if (path !== ":memory:")
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (path !== ":memory:") {
+      this.lock = new DatabaseSync(path + ".lock");
+      this.lock.exec(
+        "CREATE TABLE IF NOT EXISTS singleton(id INTEGER); BEGIN EXCLUSIVE;",
+      );
+      chmodSync(path + ".lock", 0o600);
+    }
+    this.db = new DatabaseSync(path);
+    if (path !== ":memory:") chmodSync(path, 0o600);
+    this.db
+      .exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,content TEXT NOT NULL,created_at INTEGER NOT NULL,reply_id TEXT,reply_attempt_at INTEGER,attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,done INTEGER NOT NULL DEFAULT 0,response TEXT);
+  CREATE TABLE IF NOT EXISTS watches(id TEXT PRIMARY KEY,run_id TEXT NOT NULL UNIQUE,reply_id TEXT,attempt_at INTEGER,attempts INTEGER NOT NULL DEFAULT 0,notified INTEGER NOT NULL DEFAULT 0,last_state TEXT);
+  `);
+    const fingerprint = createHash("sha256").update(identity).digest("hex");
+    ensure(
+      !this.setting("identity") || this.setting("identity") === fingerprint,
+      "Discord state belongs to another account or channel. Use a separate state directory.",
+    );
+    this.set("identity", fingerprint);
+  }
+  setting(key: string) {
+    return (
+      this.db.prepare("SELECT value FROM settings WHERE key=?").get(key) as
+        { value: string } | undefined
+    )?.value;
+  }
+  set(key: string, value: string) {
+    this.db
+      .prepare(
+        "INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+      .run(key, value);
+  }
+  add(id: string, content: string, now = Date.now()) {
+    if (this.db.prepare("SELECT 1 FROM inbox WHERE id=?").get(id)) return false;
+    ensure(
+      (
+        this.db
+          .prepare("SELECT count(*) AS n FROM inbox WHERE done=0")
+          .get() as { n: number }
+      ).n < 100,
+      "Discord command queue is full.",
+    );
+    this.db
+      .prepare("INSERT INTO inbox(id,content,created_at) VALUES(?,?,?)")
+      .run(id, content, now);
+    return true;
+  }
+  next(now = Date.now()) {
+    return this.db
+      .prepare(
+        "SELECT * FROM inbox WHERE done=0 AND next_at<=? ORDER BY created_at,id LIMIT 1",
+      )
+      .get(now) as Inbox | undefined;
+  }
+  replyAttempt(id: string) {
+    this.db
+      .prepare(
+        "UPDATE inbox SET reply_attempt_at=COALESCE(reply_attempt_at,?) WHERE id=?",
+      )
+      .run(Date.now(), id);
+  }
+  reply(id: string, reply: string) {
+    this.db.prepare("UPDATE inbox SET reply_id=? WHERE id=?").run(reply, id);
+  }
+  begin(id: string) {
+    this.db.prepare("UPDATE inbox SET attempts=attempts+1 WHERE id=?").run(id);
+  }
+  retry(id: string) {
+    this.db
+      .prepare("UPDATE inbox SET next_at=? WHERE id=?")
+      .run(Date.now() + 30000, id);
+  }
+  finish(id: string, response: string, runId?: string) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare("UPDATE inbox SET response=?,done=1 WHERE id=?")
+        .run(response, id);
+      if (runId)
+        this.db
+          .prepare(
+            "INSERT INTO watches(id,run_id) VALUES(?,?) ON CONFLICT(run_id) DO NOTHING",
+          )
+          .run(id, runId);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  pendingResponses() {
+    return this.db
+      .prepare(
+        "SELECT id,reply_id,response,reply_attempt_at FROM inbox WHERE done=1 AND response IS NOT NULL AND reply_id IS NOT NULL LIMIT 20",
+      )
+      .all() as {
+      id: string;
+      reply_id: string;
+      response: string;
+      reply_attempt_at: number;
+    }[];
+  }
+  delivered(id: string) {
+    this.db.prepare("UPDATE inbox SET response=NULL WHERE id=?").run(id);
+  }
+  watches() {
+    return this.db
+      .prepare("SELECT * FROM watches WHERE notified=0 ORDER BY id LIMIT 20")
+      .all() as Watch[];
+  }
+  watchAttempt(id: string) {
+    this.db
+      .prepare(
+        "UPDATE watches SET attempt_at=COALESCE(attempt_at,?),attempts=attempts+1 WHERE id=?",
+      )
+      .run(Date.now(), id);
+  }
+  notified(id: string, replyId: string) {
+    this.db
+      .prepare("UPDATE watches SET notified=1,reply_id=? WHERE id=?")
+      .run(replyId, id);
+  }
+  prune() {
+    this.db
+      .prepare(
+        "DELETE FROM inbox WHERE done=1 AND response IS NULL AND created_at<? AND id NOT IN (SELECT id FROM watches WHERE notified=0)",
+      )
+      .run(Date.now() - 30 * 86400000);
+  }
+  close() {
+    this.db.close();
+    this.lock?.close();
+  }
+}

@@ -1,0 +1,10 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY src ./src
+RUN mkdir -p /data && chown node:node /data
+COPY scripts/discord-entry.ts ./scripts/discord-entry.ts
+ENV DISCORD_STATE_PATH=/data/discord.sqlite
+CMD ["node", "scripts/discord-entry.ts"]
