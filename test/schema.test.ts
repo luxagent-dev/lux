@@ -37,11 +37,11 @@ test("the runtime rejects and rechecks an old database schema", async () => {
   assert.equal(calls, 2);
 });
 
-test("a missing database table returns an actionable service error", async () => {
+test("a missing database table returns a safe service error", async () => {
   const response = failure({ code: "42P01" });
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), {
     code: "database_migration_required",
-    error: "Database setup is incomplete. Run npm run migrate.",
+    error: "Lux is temporarily unavailable. Please try again later.",
   });
 });

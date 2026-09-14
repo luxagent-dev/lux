@@ -23,6 +23,7 @@ import {
   enqueue,
   command,
   missingServices,
+  hostedServiceCheck,
   validateTestAgent,
   usageLedger,
 } from "./hosted-runs.ts";
@@ -95,18 +96,26 @@ export function failure(error: unknown) {
       : cause instanceof z.ZodError
         ? 400
         : 500;
+  const serverFailure = status >= 500 && !(cause instanceof OpenAIKeyError);
+  if (serverFailure)
+    console.error("Hosted request failed", {
+      status,
+      detail:
+        cause instanceof UserError
+          ? redact(cause.message)
+          : "Unexpected server error",
+    });
   return Response.json(
     {
       ...(cause instanceof OpenAIKeyError ||
       cause instanceof DatabaseMigrationError
         ? { code: cause.code }
         : {}),
-      error:
-        status === 500
-          ? "Request failed. Check the service configuration."
-          : cause instanceof z.ZodError
-            ? validationError(cause)
-            : redact((cause as Error).message),
+      error: serverFailure
+        ? "Lux is temporarily unavailable. Please try again later."
+        : cause instanceof z.ZodError
+          ? validationError(cause)
+          : redact((cause as Error).message),
     },
     { status, headers: { "Cache-Control": "no-store" } },
   );
@@ -346,14 +355,7 @@ export async function hostedAPI(
           ? "The account OpenAI key is ready."
           : "Add and validate the account OpenAI key before this run.",
     });
-    const missing = missingServices();
-    result.checks.unshift({
-      label: "Hosted services",
-      status: missing.length ? "fail" : "pass",
-      detail: missing.length
-        ? `Missing settings: ${missing.join(", ")}.`
-        : "All required hosted settings are present.",
-    });
+    result.checks.unshift(hostedServiceCheck());
     const limits = (
       await store.query(
         "SELECT concurrent_runs,monthly_minutes FROM lux_limits WHERE owner=$1",

@@ -111,17 +111,27 @@ export function missingServices() {
   ].filter((name) => !process.env[name]);
 }
 
+export function hostedServiceCheck() {
+  const missing = missingServices();
+  if (missing.length)
+    console.error("Hosted configuration is incomplete", { missing });
+  return {
+    label: "Agent availability",
+    status: missing.length ? ("fail" as const) : ("pass" as const),
+    detail: missing.length
+      ? "Lux cannot start agents right now. Please try again later."
+      : "Lux is ready to start agents.",
+  };
+}
+
 export async function enqueue(
   store: PostgresStore,
   agentId: string,
   scheduled = false,
   findingId?: string,
 ) {
-  ensure(
-    !missingServices().length,
-    "Hosted services are not configured. Ask the operator to complete deployment.",
-    503,
-  );
+  const service = hostedServiceCheck();
+  ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
     await accountProvider(store);
     await store.query(

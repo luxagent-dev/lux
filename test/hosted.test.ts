@@ -204,6 +204,64 @@ test(
     );
     let runner: Runner | undefined;
     try {
+      const runCheck = () =>
+        hostedAPI(
+          new Request(`${origin}/api/agents/${agent.id}/preflight`, {
+            method: "POST",
+            headers: { origin, "x-lux-csrf": csrf(owner) },
+          }),
+          owner,
+        );
+      const webhookSecret = process.env.CLERK_WEBHOOK_SIGNING_SECRET;
+      delete process.env.CLERK_WEBHOOK_SIGNING_SECRET;
+      try {
+        const response = await runCheck();
+        assert.equal(response.status, 200);
+        const check = await response.json();
+        assert.equal(check.ready, false);
+        assert.deepEqual(
+          check.checks.find(
+            (item: { label: string }) => item.label === "Agent availability",
+          ),
+          {
+            label: "Agent availability",
+            status: "fail",
+            detail:
+              "Lux cannot start agents right now. Please try again later.",
+          },
+        );
+        assert(!JSON.stringify(check).includes("CLERK_WEBHOOK_SIGNING_SECRET"));
+        for (const prefix of ["/api", "/api/v1"]) {
+          const start = await hostedAPI(
+            new Request(`${origin}${prefix}/agents/${agent.id}/runs`, {
+              method: "POST",
+              headers: {
+                origin,
+                "x-lux-csrf": csrf(owner),
+                "content-type": "application/json",
+              },
+              body: "{}",
+            }),
+            owner,
+          ).catch(failure);
+          assert.equal(start.status, 503);
+          assert.deepEqual(await start.json(), {
+            error: "Lux is temporarily unavailable. Please try again later.",
+          });
+        }
+        assert.equal((await alice.list("run")).length, 0);
+      } finally {
+        if (webhookSecret === undefined)
+          delete process.env.CLERK_WEBHOOK_SIGNING_SECRET;
+        else process.env.CLERK_WEBHOOK_SIGNING_SECRET = webhookSecret;
+      }
+      const available = await (await runCheck()).json();
+      assert.equal(
+        available.checks.find(
+          (item: { label: string }) => item.label === "Agent availability",
+        ).status,
+        "pass",
+      );
       await assert.rejects(() => bob.get("project", project.id), /not found/);
       await assert.rejects(
         () => bob.update("project", project.id, { name: "stolen" }),
