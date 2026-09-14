@@ -532,6 +532,8 @@ test("agent menus paginate and repeated start controls remain consumed after res
     store = new DiscordStore(path, "owner");
     assert.equal(store.watches()[0]?.progress_id, "card");
     assert.equal(store.watches()[0]?.last_state, "running");
+    store.refreshProgress("card");
+    assert.equal(store.watches()[0]?.last_state, null);
     store.notified("interaction1", "final");
     store.prune();
     assert(

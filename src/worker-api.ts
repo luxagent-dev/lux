@@ -14,6 +14,19 @@ import { APIError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
 import { accountProvider, providerError } from "./account-openai.ts";
 
+export function canSendRunInput(
+  run: Pick<Run, "state" | "deadline" | "remainingMs">,
+  now = Date.now(),
+) {
+  const remaining = ["paused", "blocked"].includes(run.state)
+    ? (run.remainingMs ?? run.deadline - now)
+    : run.deadline - now;
+  return (
+    ["running", "verifying", "paused", "blocked"].includes(run.state) &&
+    remaining > 0
+  );
+}
+
 const requestSchema = z
   .object({
     runId: z.string().uuid(),
@@ -450,12 +463,7 @@ async function providerOperation(
   if (method === "latestTurn") return api.latestTurn(sessionId);
   if (method === "cancel") return api.cancel(sessionId);
   if (method === "message") {
-    ensure(
-      ["running", "verifying", "paused", "blocked"].includes(run.state) &&
-        Date.now() < run.deadline,
-      "Run is not active.",
-      409,
-    );
+    ensure(canSendRunInput(run), "Run is not active.", 409);
     return api.message(sessionId, text.parse(args[1]));
   }
   if (method === "result") {

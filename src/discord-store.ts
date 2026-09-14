@@ -170,6 +170,13 @@ export class DiscordStore {
       )
       .all() as Watch[];
   }
+  refreshProgress(replyId: string) {
+    this.db
+      .prepare(
+        "UPDATE watches SET last_state=NULL WHERE id IN (SELECT id FROM inbox WHERE reply_id=?)",
+      )
+      .run(replyId);
+  }
   progress(id: string, state: string) {
     this.db
       .prepare("UPDATE watches SET last_state=? WHERE id=?")

@@ -476,6 +476,8 @@ export async function runDiscordBot() {
             );
             store.reply(response.id, reply);
           }
+          if (response.reply_id === response.source_message_id)
+            store.refreshProgress(response.reply_id);
           store.delivered(response.id);
         } catch {
           console.error("Discord response delivery pending", response.id);
