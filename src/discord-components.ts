@@ -226,7 +226,7 @@ export function renderDiscord(
             "Send instruction",
             `message:${run.id}`,
             ButtonStyle.Secondary,
-            !["running", "verifying"].includes(run.state),
+            !!run.fixCheck || !["running", "verifying"].includes(run.state),
           ),
         ),
       );

@@ -405,6 +405,34 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
       ["paused", "blocked"].includes(state),
     );
   }
+  const fixPayload = renderDiscord(
+    {
+      text: "",
+      card: {
+        kind: "run",
+        run: {
+          ...run,
+          state: "verifying",
+          fixCheck: { findingId: projectId } as NonNullable<
+            typeof run.fixCheck
+          >,
+        },
+      },
+    },
+    "https://lux.test",
+    "fix-1",
+  );
+  const instruction = fixPayload.components[0]!.components.filter(
+    (c) => c.type === 1,
+  )
+    .flatMap((c) => c.components)
+    .find(
+      (c) =>
+        c.type === 2 &&
+        "custom_id" in c &&
+        c.custom_id === `lux:message:${runId}`,
+    );
+  assert(instruction && "disabled" in instruction && instruction.disabled);
   const help = renderDiscord(
     { text: "", card: { kind: "help" } },
     "https://lux.test",
