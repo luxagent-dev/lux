@@ -264,7 +264,13 @@ export async function executeDiscordCommand(
     } catch {
       throw new Error("Configuration must be valid JSON.");
     }
-    const changes = z.object(agentSchema.shape).partial().strict().parse(patch);
+    const requested = z.record(z.string(), z.unknown()).parse(patch);
+    // Zod defaults also apply to optional fields. Keep only explicitly supplied settings.
+    const changes = Object.fromEntries(
+      Object.entries(
+        z.object(agentSchema.shape).partial().strict().parse(requested),
+      ).filter(([key]) => Object.hasOwn(requested, key)),
+    );
     ensure(
       !("projectId" in changes),
       "An agent cannot move to another project.",

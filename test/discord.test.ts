@@ -160,7 +160,11 @@ test("configuration and control cannot bypass existing validation", async () => 
     parseDiscordCommand(`configure ${agentId} {"maxMinutes":2}`),
     "command-id-123456789",
   );
-  assert.equal((requests.at(-1)!.body as { maxMinutes: number }).maxMinutes, 2);
+  assert.deepEqual(requests.at(-1)!.body, {
+    ...createInput("https://target.test/login | Login | Check login").agent,
+    projectId,
+    maxMinutes: 2,
+  });
   for (const cmd of [
     `configure ${agentId} {"projectId":"other"}`,
     `configure ${agentId} {"unexpected":true}`,
