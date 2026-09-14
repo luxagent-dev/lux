@@ -390,3 +390,32 @@ test("redaction preserves only safe credential references, never literal secrets
     "[redacted]",
   );
 });
+
+test("saved worker actions accept null optionals but reject missing required inputs", async () => {
+  const f = await fixture();
+  try {
+    const action = {
+      ...f.evidence.action,
+      headers: null,
+      body: null,
+      cleanup: null,
+    };
+    f.store.update("evidence", f.evidence.id, { action });
+    const prepared = await prepareFix(f.store, f.finding.id);
+    assert(!("headers" in prepared.check.steps[0]!.action));
+    assert(!("body" in prepared.check.steps[0]!.action));
+    f.setFixed();
+    const run = await complete(f.runner, await f.runner.startFix(f.finding.id));
+    assert.equal(run.fixResult?.status, "fixed");
+    f.store.update("evidence", f.evidence.id, {
+      action: { ...action, url: null },
+    });
+    await assert.rejects(() => prepareFix(f.store, f.finding.id));
+    f.store.update("evidence", f.evidence.id, {
+      action: { ...action, headers: "invalid" },
+    });
+    await assert.rejects(() => prepareFix(f.store, f.finding.id));
+  } finally {
+    await f.close();
+  }
+});
