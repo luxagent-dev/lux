@@ -218,7 +218,7 @@ export async function executeDiscordCommand(
     const state = await api.request<{
       projects: Project[];
       agents: Agent[];
-      runs: Run[];
+      runs: (Pick<Run, "id" | "state" | "createdAt"> & { agentName: string })[];
     }>("/state");
     const records =
       name === "projects"

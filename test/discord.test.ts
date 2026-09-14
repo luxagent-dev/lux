@@ -557,3 +557,32 @@ test("agent menus paginate and repeated start controls remain consumed after res
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("run menus use the public summary contract without a private snapshot", async () => {
+  const { renderDiscord } = await import("../src/discord-components.ts");
+  const api = {
+    origin: "https://lux.test",
+    async request<T>() {
+      return {
+        projects: [],
+        agents: [],
+        runs: [
+          {
+            id: runId,
+            state: "completed",
+            agentName: "Saved run",
+            createdAt: "2026-09-14T19:00:00Z",
+          },
+        ],
+      } as T;
+    },
+  };
+  const result = await executeDiscordCommand(
+    api,
+    parseDiscordCommand("runs"),
+    "menu",
+  );
+  const payload = renderDiscord(result, api.origin, "ack-menu");
+  assert.match(JSON.stringify(payload), /Saved run/);
+  assert.match(JSON.stringify(payload), /lux:select-runs/);
+});

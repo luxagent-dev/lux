@@ -150,13 +150,14 @@ export class DiscordStore {
   pendingResponses() {
     return this.db
       .prepare(
-        "SELECT id,reply_id,response,reply_attempt_at FROM inbox WHERE done=1 AND response IS NOT NULL AND reply_id IS NOT NULL LIMIT 20",
+        "SELECT id,reply_id,response,reply_attempt_at,source_message_id FROM inbox WHERE done=1 AND response IS NOT NULL AND reply_id IS NOT NULL LIMIT 20",
       )
       .all() as {
       id: string;
       reply_id: string;
       response: string;
       reply_attempt_at: number;
+      source_message_id: string | null;
     }[];
   }
   delivered(id: string) {

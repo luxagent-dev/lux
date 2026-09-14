@@ -21,7 +21,12 @@ export type DiscordCard =
   | { kind: "help" }
   | { kind: "agent"; agent: Agent; origin: string }
   | { kind: "agents"; agents: Agent[]; page: number; total: number }
-  | { kind: "runs"; runs: Run[]; page: number; total: number }
+  | {
+      kind: "runs";
+      runs: (Pick<Run, "id" | "state" | "createdAt"> & { agentName: string })[];
+      page: number;
+      total: number;
+    }
   | { kind: "projects"; projects: Project[] }
   | { kind: "run"; run: Run; report?: RunReport };
 const text = (value: string) => new TextDisplayBuilder().setContent(value);
@@ -113,10 +118,7 @@ export function renderDiscord(
         .setPlaceholder(agents ? "Choose an agent" : "Choose a run")
         .addOptions(
           records.map((r) => ({
-            label: safeText("name" in r ? r.name : r.snapshot.agent.name).slice(
-              0,
-              100,
-            ),
+            label: safeText("name" in r ? r.name : r.agentName).slice(0, 100),
             value: r.id,
             description:
               "name" in r

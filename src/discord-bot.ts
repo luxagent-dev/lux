@@ -388,9 +388,10 @@ export async function runDiscordBot() {
             !row.reply_id &&
             row.source_message_id &&
             /^(pause|resume|stop|message) /.test(row.content)
-          )
+          ) {
+            store.replyAttempt(row.id);
             store.reply(row.id, row.source_message_id);
-          else if (!row.reply_id) {
+          } else if (!row.reply_id) {
             store.replyAttempt(row.id);
             const reply = await send(
               {
@@ -445,11 +446,22 @@ export async function runDiscordBot() {
       for (const response of store.pendingResponses()) {
         try {
           try {
-            await edit(
-              response.reply_id,
-              decodeDiscordResponse(response.response),
-              `ack-${response.id}`,
-            );
+            if (
+              response.reply_id === response.source_message_id &&
+              !decodeDiscordResponse(response.response).card
+            ) {
+              const reply = await send(
+                decodeDiscordResponse(response.response),
+                `out-${response.id}`,
+                response.reply_attempt_at,
+              );
+              store.reply(response.id, reply);
+            } else
+              await edit(
+                response.reply_id,
+                decodeDiscordResponse(response.response),
+                `ack-${response.id}`,
+              );
           } catch (error) {
             if (!(
               error instanceof Error &&
