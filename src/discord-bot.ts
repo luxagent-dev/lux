@@ -275,7 +275,6 @@ export async function runDiscordBot() {
           return;
         }
       }
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const command = interaction.isChatInputCommand()
         ? interaction.options.getString("command", true)
         : interaction.isModalSubmit()
@@ -304,6 +303,7 @@ export async function runDiscordBot() {
         source,
         requestKey,
       );
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       await interaction.editReply(
         added
           ? "Command received. The result will appear in this channel."
@@ -476,7 +476,9 @@ export async function runDiscordBot() {
             text: reportText(report, config.origin),
             card: { kind: "run", run: report.run, report },
           };
-          const state = JSON.stringify(result);
+          const state = JSON.stringify(
+            renderDiscord(result, config.origin, `ack-${watch.id}`),
+          );
           if (watch.progress_id && watch.last_state !== state) {
             try {
               await edit(watch.progress_id, result, `ack-${watch.id}`);

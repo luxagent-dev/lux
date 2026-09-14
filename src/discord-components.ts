@@ -193,7 +193,9 @@ export function renderDiscord(
     } else
       card.addTextDisplayComponents(
         text(
-          "Run accepted. I will update this card and post the final results here.",
+          result.runId
+            ? "Run accepted. I will update this card and post the final results here."
+            : "Control request processed. The run card will show the new state.",
         ),
       );
     const available =
