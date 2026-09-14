@@ -301,6 +301,62 @@ test("optional scope allows the project domain and retains execution safeguards"
   }
 });
 
+test("default scope executes HTTP and browser actions and completes cleanup", async () => {
+  const s = await setup();
+  try {
+    const agent = {
+      ...s.agent,
+      ...agentSchema.parse({ ...s.agent, rules: [] }),
+    };
+    s.store.update("agent", agent.id, agent);
+    s.store.update("run", s.run.id, {
+      snapshot: { project: s.project, agent },
+    });
+    await assert.rejects(s.runner.startRun(agent.id), /overlap|unfinished/);
+    await s.runner.tool(s.run, "http_request", {
+      url: "/api/accounts",
+      method: "POST",
+      body: "{}",
+      identity: "default",
+      cleanup: {
+        label: "Test account",
+        method: "DELETE",
+        url: "/api/accounts/{{response.id}}",
+        verifyUrl: "/api/accounts/{{response.id}}",
+        absentStatus: 404,
+        identity: "default",
+      },
+    });
+    for (const method of HTTP_METHODS) {
+      const result = await s.runner.executor.http(s.run, {
+        url: "/login",
+        method,
+        identity: "default",
+      });
+      assert.equal(result.observation.status, 200);
+      assert(
+        s.target.requests.some(
+          (request) => request.path === "/login" && request.method === method,
+        ),
+      );
+    }
+    const page = await s.runner.executor.browserAction(s.run, {
+      url: s.target.origin + "/outside",
+      action: "navigate",
+      identity: "browser",
+    });
+    assert.equal(page.observation.url, s.target.origin + "/outside");
+    assert.equal(s.target.accounts.size, 1);
+    await s.runner.control(s.run.id, "stop");
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "stopped");
+    assert.equal(s.target.accounts.size, 0);
+    assert.equal(s.store.forRun("resource", s.run.id)[0]!.state, "complete");
+  } finally {
+    await s.close();
+  }
+});
+
 test("tool outputs are durable and duplicate required actions never repeat a write", async () => {
   const s = await setup();
   try {

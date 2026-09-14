@@ -9,7 +9,7 @@ import { createLux } from "./local-server.ts";
 import { chromium } from "playwright";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
-import { projectSchema, agentSchema, redact } from "../src/domain.ts";
+import { projectSchema, agentSchema, redact, inScope } from "../src/domain.ts";
 import type { Run } from "../src/domain.ts";
 import { findingResolutions, prepareFix } from "../src/fix-check.ts";
 
@@ -18,7 +18,7 @@ class NoModel extends AgentsAPI {
     throw new Error("A fix check must not call a model");
   }
 }
-async function fixture(browser = false) {
+async function fixture(browser = false, fullDomain = false) {
   const directory = await mkdtemp(join(tmpdir(), "lux-fix-check-"));
   let fixed = false;
   const requests: { path: string; cookie?: string }[] = [];
@@ -50,7 +50,7 @@ async function fixture(browser = false) {
       projectId: project.id,
       name: "Saved login",
       task: "Invalid credentials must return HTTP 401.",
-      rules: [{ path: "/login", methods: ["GET"] }],
+      rules: fullDomain ? [] : [{ path: "/login", methods: ["GET"] }],
       maxActions: 40,
       maxMinutes: 10,
     }),
@@ -187,6 +187,23 @@ test("browser fix replay uses the saved navigation and assertion", async () => {
     await f.close();
   }
 });
+test("fix checks narrow a default domain scope to the saved actions", async () => {
+  for (const browser of [false, true]) {
+    const f = await fixture(browser, true);
+    try {
+      f.setFixed();
+      const run = await f.runner.startFix(f.finding.id);
+      assert(inScope("/login", "GET", run.snapshot));
+      assert.equal(inScope("/other", "GET", run.snapshot), false);
+      assert.equal(inScope("/login", "POST", run.snapshot), false);
+      assert.equal((await complete(f.runner, run)).fixResult?.status, "fixed");
+      assert(f.requests.every((request) => request.path === "/login"));
+    } finally {
+      await f.close();
+    }
+  }
+});
+
 test("browser response verification replays its parent action once", async () => {
   const f = await fixture(true);
   try {
