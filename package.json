@@ -27,7 +27,10 @@
     "local:stop": "node scripts/local.ts stop",
     "local:status": "node scripts/local.ts status",
     "local:help": "node scripts/local.ts help",
-    "test:local": "node scripts/local.ts test"
+    "test:local": "node scripts/local.ts test",
+    "discord": "node --env-file-if-exists=.env src/discord-bot.ts",
+    "discord:configure": "node --env-file-if-exists=.env scripts/discord-configure.ts",
+    "discord:deploy": "node --env-file-if-exists=.env scripts/discord-deploy.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
@@ -35,6 +38,7 @@
     "@cloudflare/kumo": "^2.13.2",
     "@modelcontextprotocol/sdk": "^1.27.1",
     "@phosphor-icons/react": "^2.1.10",
+    "discord.js": "14.27.0",
     "next": "^16.3.5",
     "nucleo-ui-essential-outline-18": "1.1.8",
     "openai": "^7.15.0",

@@ -4,3 +4,6 @@
 !src/
 !src/**
 !Dockerfile.worker
+!Dockerfile.discord
+!scripts/
+!scripts/discord-entry.ts
