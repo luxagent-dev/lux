@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AgentToolParam } from "openai/resources/beta/agents/agents";
 import { assertionSchema } from "./domain.ts";
+import { HTTP_METHODS } from "./scope.ts";
 
 const line = z.string().min(1).max(4000);
 const identity = z
@@ -20,15 +21,7 @@ export const schemas = {
   inspect_run: z.object({}),
   http_request: z.object({
     url: line,
-    method: z.enum([
-      "GET",
-      "HEAD",
-      "POST",
-      "PUT",
-      "PATCH",
-      "DELETE",
-      "OPTIONS",
-    ]),
+    method: z.enum(HTTP_METHODS),
     identity,
     body: z.string().max(20000).optional(),
     headers: z.record(z.string(), z.string().max(2000)).optional(),

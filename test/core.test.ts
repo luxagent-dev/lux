@@ -8,6 +8,7 @@ import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import {
   agentSchema,
+  agentDraftSchema,
   projectSchema,
   inScope,
   overlap,
@@ -15,6 +16,8 @@ import {
   MODEL,
   evidenceSummary,
 } from "../src/domain.ts";
+import { defaultScope, HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
+import { schemas } from "../src/tools.ts";
 import type { Evidence, Run } from "../src/domain.ts";
 import type { PendingAction, ToolResult } from "../src/provider.ts";
 import { isPublicAddress, safeRequest } from "../src/network.ts";
@@ -210,6 +213,94 @@ test("scope rejects other hosts, prefixes, encoded paths, private addresses and 
     await s.close();
   }
 });
+test("optional scope allows the project domain and retains execution safeguards", async () => {
+  const s = await setup();
+  try {
+    const { rules: _rules, ...input } = s.agent;
+    for (const supplied of [undefined, []]) {
+      const agent = agentSchema.parse({ ...input, rules: supplied });
+      assert(isDefaultScope(agent.rules));
+      assert.deepEqual(
+        agentDraftSchema.parse({ ...input, rules: supplied }).rules,
+        defaultScope(),
+      );
+      const snapshot = { project: s.project, agent: { ...s.agent, ...agent } };
+      for (const method of schemas.http_request.shape.method.options) {
+        assert(HTTP_METHODS.includes(method));
+        for (const path of ["/", "/login", "/nested/path?x=1"])
+          assert(inScope(path, method, snapshot, true));
+      }
+      for (const url of [
+        "https://elsewhere.test/",
+        "//elsewhere.test/",
+        "https://user:pass@example.test/",
+        "/a/%2fsecret",
+      ])
+        assert.equal(inScope(url, "GET", snapshot), false);
+      assert(overlap(agent, s.agent));
+      assert(overlap(s.agent, agent));
+      assert.equal(overlap(agent, { ...agent, projectId: "other" }), false);
+      assert.equal(overlap(agent, { ...agent, role: "Other role" }), false);
+      s.store.update("run", s.run.id, { snapshot });
+      const response = await s.runner.executor.http(s.run, {
+        url: "/login",
+        method: "GET",
+        identity: "default-scope",
+      });
+      assert.equal(response.observation.status, 200);
+      await assert.rejects(
+        s.runner.executor.http(s.run, {
+          url: "/api/accounts",
+          method: "POST",
+          identity: "default-scope",
+        }),
+        /Register disposable resource cleanup/,
+      );
+      await assert.rejects(
+        s.runner.executor.http(s.run, {
+          url: "https://elsewhere.test/",
+          method: "GET",
+          identity: "default-scope",
+        }),
+        /Outside scope/,
+      );
+    }
+    const restricted = agentSchema.parse({
+      ...input,
+      rules: [{ path: "/login", methods: ["GET"] }],
+    });
+    assert.equal(
+      inScope("/other", "GET", {
+        project: s.project,
+        agent: { ...s.agent, ...restricted },
+      }),
+      false,
+    );
+    assert.equal(
+      inScope("/login", "POST", {
+        project: s.project,
+        agent: { ...s.agent, ...restricted },
+      }),
+      false,
+    );
+    assert.throws(() =>
+      agentSchema.parse({
+        ...input,
+        rules: [{ path: "bad", methods: ["GET"] }],
+      }),
+    );
+    assert.throws(() =>
+      agentSchema.parse({ ...input, rules: [{ path: "/", methods: [] }] }),
+    );
+    assert.throws(() => agentSchema.parse({ ...input, rules: null }));
+    const first = defaultScope();
+    first[0]!.methods.pop();
+    assert.equal(defaultScope()[0]!.methods.length, HTTP_METHODS.length);
+  } finally {
+    await s.close();
+  }
+});
+
 test("tool outputs are durable and duplicate required actions never repeat a write", async () => {
   const s = await setup();
   try {
@@ -646,7 +737,7 @@ test("guided setup is atomic and reports exact invalid fields", async () => {
     const state = (await fetch(app.origin + "/api/state").then((response) =>
       response.json(),
     )) as { csrf: string };
-    const request = (agentPath: string) =>
+    const request = (agentPath?: string) =>
       fetch(app.origin + "/api/setup", {
         method: "POST",
         headers: {
@@ -658,7 +749,9 @@ test("guided setup is atomic and reports exact invalid fields", async () => {
           agent: {
             name: "Guided agent",
             task: "Check the page.",
-            rules: [{ path: agentPath, methods: ["GET"] }],
+            ...(agentPath === undefined
+              ? {}
+              : { rules: [{ path: agentPath, methods: ["GET"] }] }),
           },
         }),
       });
@@ -666,10 +759,11 @@ test("guided setup is atomic and reports exact invalid fields", async () => {
     assert.equal(invalid.status, 400);
     assert.match((await invalid.json()).error, /agent\.rules\.0\.path/);
     assert.equal(app.store.list("project").length, 0);
-    const created = await request("/");
+    const created = await request();
     assert.equal(created.status, 201);
     const result = await created.json();
     assert.equal(result.agent.projectId, result.project.id);
+    assert(isDefaultScope(result.agent.rules));
     assert.equal(result.project.name, target.origin);
     const duplicate = await fetch(app.origin + "/api/projects", {
       method: "POST",

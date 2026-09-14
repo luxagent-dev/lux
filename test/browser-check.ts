@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createLux } from "./local-server.ts";
+import { isDefaultScope } from "../src/scope.ts";
 import { projectSchema } from "../src/domain.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-ui-"));
@@ -60,28 +61,25 @@ try {
   await page
     .getByLabel("Assignment")
     .fill("Test login. Invalid credentials must return HTTP 401.");
-  await page.getByRole("button", { name: "Remove scope rule" }).click();
-  await page.locator("#save-editor").click();
-  await page.locator("#scope-error").waitFor({ state: "visible" });
-  assert.equal(
-    await page.locator("#scope-fields").getAttribute("aria-invalid"),
-    "true",
-  );
-  assert.match(await page.locator("#scope-error").innerText(), /In Scope/);
-  assert.equal(
-    await page.evaluate(() => document.activeElement?.id),
-    "add-rule",
-  );
-  assert.equal(app.store.list("agent").length, 0);
+  const scopeToggle = page.getByRole("button", { name: /^Limit test scope/ });
+  assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.getByLabel("Request path").count(), 0);
+  await scopeToggle.click();
   await page.getByRole("button", { name: "Add scope rule" }).click();
   assert(await page.locator("#scope-error").isHidden());
   await page.getByLabel("Request path").fill("");
+  await scopeToggle.click();
   await page.locator("#save-editor").click();
   assert(await page.locator("#scope-error").isVisible());
   assert.equal(
     await page.locator("#scope-fields").getAttribute("aria-invalid"),
     "true",
   );
+  await page.getByLabel("Request path").fill("invalid");
+  await scopeToggle.click();
+  await page.locator("#save-editor").click();
+  await page.locator("#scope-error").waitFor({ state: "visible" });
+  assert(await page.getByLabel("Request path").isVisible());
   await page.getByLabel("Request path").fill("/login");
   assert(await page.locator("#scope-error").isHidden());
   assert(await page.getByLabel("Scope purpose").isHidden());
@@ -827,6 +825,55 @@ try {
   await page.getByRole("heading", { name: "No matching agents" }).waitFor();
   await choose(page.getByLabel("Filter by project"), "All projects");
   await page.getByText("Inventory agent 54", { exact: true }).waitFor();
+  await page.getByLabel("Search", { exact: true }).fill("");
+  await page.locator("#new-agent").click();
+  await page.getByLabel("Agent name").fill("Default domain scope");
+  await page.getByLabel("Assignment").fill("Check the project pages.");
+  await page.screenshot({ path: "test-results/optional-scope-desktop.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: "test-results/optional-scope-mobile.png" });
+  assert(
+    await page
+      .locator("#editor")
+      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+  );
+  await page.setViewportSize({ width: 1440, height: 960 });
+  assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  const defaultAgent = app.store
+    .list("agent")
+    .find((agent) => agent.name === "Default domain scope")!;
+  assert(isDefaultScope(defaultAgent.rules));
+  await page.getByLabel("Search", { exact: true }).fill(defaultAgent.name);
+  await page
+    .getByRole("button", { name: `Edit ${defaultAgent.name}`, exact: true })
+    .click();
+  assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
+  await scopeToggle.click();
+  assert.equal(await page.getByLabel("Request path").count(), 0);
+  await page.getByRole("button", { name: "Add scope rule" }).click();
+  await page.getByLabel("Request path").fill("/restricted");
+  await scopeToggle.click();
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  assert.equal(
+    app.store.get("agent", defaultAgent.id).rules[0]?.path,
+    "/restricted",
+  );
+  await page
+    .getByRole("button", { name: `Edit ${defaultAgent.name}`, exact: true })
+    .click();
+  assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
+  await scopeToggle.click();
+  assert.equal(
+    await page.getByLabel("Request path").inputValue(),
+    "/restricted",
+  );
+  await page.getByRole("button", { name: "Remove scope rule" }).click();
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  assert(isDefaultScope(app.store.get("agent", defaultAgent.id).rules));
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",

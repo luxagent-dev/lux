@@ -9,6 +9,7 @@ import {
   IconPlusOutline18 as PlusIcon,
   IconTrashOutline18 as TrashIcon,
 } from "nucleo-ui-essential-outline-18";
+import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
 import type { Agent, ProjectInput } from "../src/domain.ts";
 import { weekDays, type RequestFn, type State } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
@@ -54,7 +55,7 @@ type Draft = {
   credentialValue: string;
 };
 
-const methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const methods = HTTP_METHODS;
 const methodItems = Object.fromEntries(methods.map((value) => [value, value]));
 const purposeItems = { test: "Test", support: "Support" };
 const effectItems = { resource: "Resource", session: "Session" };
@@ -83,13 +84,15 @@ function draftFor(editor: EditorState, state: State): Draft {
     editor.type === "agent"
       ? state.agents.find((agent) => agent.id === editor.id)
       : undefined;
-  const rules = source?.rules.flatMap((rule) =>
+  const rules = (
+    source && !isDefaultScope(source.rules) ? source.rules : []
+  ).flatMap((rule) =>
     rule.methods.map((method) => ({
       ...rule,
       id: crypto.randomUUID(),
       method,
     })),
-  ) ?? [newRule()];
+  );
   return {
     projectId: editor.copy
       ? ""
@@ -183,6 +186,7 @@ export function EditorDialog({
   const [draft, setDraft] = useState(defaults);
   const [error, setError] = useState("");
   const [scopeError, setScopeError] = useState("");
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [projectOptionsOpen, setProjectOptionsOpen] = useState(false);
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
@@ -316,14 +320,23 @@ export function EditorDialog({
         cause instanceof Error ? cause.message : "Could not save.";
       if (message.includes("Add a test path or MCP tool.")) {
         setScopeError(
-          "In Scope, add a path with Purpose set to Test." +
+          "In Limit test scope, add a path with Purpose set to Test." +
             (editor.type === "agent"
               ? " You can also select an MCP tool in Agent options."
               : ""),
         );
-        setError("Complete the Scope section.");
-        document.getElementById("add-rule")?.focus();
-      } else setError(message);
+        setError("Check the custom scope rules.");
+        setScopeOpen(true);
+        requestAnimationFrame(() =>
+          document.getElementById("add-rule")?.focus(),
+        );
+      } else {
+        if (/(?:^|; )(?:agent\.)?rules[.:]/.test(message)) {
+          setScopeError(message);
+          setScopeOpen(true);
+        }
+        setError(message);
+      }
     } finally {
       setSaving(false);
     }
@@ -339,10 +352,12 @@ export function EditorDialog({
     const target = event.target as HTMLElement;
     if (target.closest("[data-agent-options]")) setAgentOptionsOpen(true);
     if (target.closest("[data-project-options]")) setProjectOptionsOpen(true);
-    if (target.closest("#scope-fields"))
+    if (target.closest("#scope-fields")) {
+      setScopeOpen(true);
       setScopeError(
-        "Enter a path in the Scope section, or remove the empty rule.",
+        "Enter a path in Limit test scope, or remove the empty rule.",
       );
+    }
   };
 
   return (
@@ -471,22 +486,37 @@ export function EditorDialog({
                   onValueChange={(value) => update("task", value)}
                   placeholder="Test invalid login behavior and session persistence."
                 />
-                <ScopeEditor
-                  rules={draft.rules}
-                  error={scopeError}
-                  updateRule={updateRule}
-                  add={() => {
-                    setScopeError("");
-                    update("rules", [...draft.rules, newRule()]);
-                  }}
-                  remove={(id) => {
-                    setScopeError("");
-                    update(
-                      "rules",
-                      draft.rules.filter((rule) => rule.id !== id),
-                    );
-                  }}
-                />
+                <p className="hint">
+                  {draft.rules.length
+                    ? "Custom scope rules apply."
+                    : "All paths and HTTP methods on the project’s domain are allowed by default."}
+                </p>
+                <Collapsible.Root open={scopeOpen} onOpenChange={setScopeOpen}>
+                  <Collapsible.DefaultTrigger>
+                    Limit test scope <small>Optional</small>
+                  </Collapsible.DefaultTrigger>
+                  <Collapsible.DefaultPanel
+                    className="options-panel"
+                    keepMounted
+                  >
+                    <ScopeEditor
+                      rules={draft.rules}
+                      error={scopeError}
+                      updateRule={updateRule}
+                      add={() => {
+                        setScopeError("");
+                        update("rules", [...draft.rules, newRule()]);
+                      }}
+                      remove={(id) => {
+                        setScopeError("");
+                        update(
+                          "rules",
+                          draft.rules.filter((rule) => rule.id !== id),
+                        );
+                      }}
+                    />
+                  </Collapsible.DefaultPanel>
+                </Collapsible.Root>
               </section>
               {editor.type === "setup" ? (
                 <ProjectOptions
@@ -647,7 +677,7 @@ function ScopeEditor({
       aria-invalid={Boolean(error)}
       aria-describedby="scope-error"
     >
-      <legend>{marker("Scope", true)}</legend>
+      <legend>{marker("Scope rules", false)}</legend>
       <div className="scope-head" aria-hidden="true">
         <span>Method</span>
         <span>Path</span>
@@ -728,6 +758,10 @@ function ScopeEditor({
       </Button>
       <p id="scope-error" className="form-error" role="alert" hidden={!error}>
         {error}
+      </p>
+      <p className="hint">
+        Remove all rules to allow all paths and HTTP methods on the project’s
+        domain.
       </p>
     </fieldset>
   );

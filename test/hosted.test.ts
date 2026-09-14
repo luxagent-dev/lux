@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 import { PostgresStore, database } from "../src/postgres.ts";
+import { isDefaultScope } from "../src/scope.ts";
 import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
 import { seal, unseal } from "../src/secrets.ts";
 import {
@@ -204,6 +205,58 @@ test(
     );
     let runner: Runner | undefined;
     try {
+      for (const prefix of ["/api", "/api/v1"]) {
+        const request = (path: string, method: string, body: unknown) =>
+          hostedAPI(
+            new Request(`${origin}${prefix}${path}`, {
+              method,
+              headers: {
+                origin,
+                "x-lux-csrf": csrf(owner),
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
+            }),
+            owner,
+            prefix === "/api/v1"
+              ? { id: "scope-test", owner, scopes: ["write"] }
+              : undefined,
+          );
+        const setupResponse = await request("/setup", "POST", {
+          project: {
+            origin: `https://${prefix === "/api" ? "browser" : "api"}.example.test`,
+          },
+          agent: { name: "Default scope", task: "Check pages." },
+        });
+        assert.equal(setupResponse.status, 201);
+        const setup = await setupResponse.json();
+        assert(isDefaultScope(setup.agent.rules));
+        const created = await request("/agents", "POST", {
+          projectId: setup.project.id,
+          name: "Empty scope",
+          task: "Check pages.",
+          rules: [],
+        });
+        assert.equal(created.status, 201);
+        const saved = await created.json();
+        assert(isDefaultScope(saved.rules));
+        const restricted = await request(`/agents/${saved.id}`, "PUT", {
+          ...saved,
+          rules: [{ path: "/login", methods: ["GET"] }],
+        });
+        assert.equal(restricted.status, 200);
+        assert.equal((await restricted.json()).rules[0].path, "/login");
+        const reset = await request(`/agents/${saved.id}`, "PUT", {
+          ...saved,
+          rules: [],
+        });
+        assert.equal(reset.status, 200);
+        assert(isDefaultScope((await alice.get("agent", saved.id)).rules));
+        await alice.query(
+          "DELETE FROM lux_records WHERE owner=$1 AND id=ANY($2)",
+          [owner, [saved.id, setup.agent.id, setup.project.id]],
+        );
+      }
       const runCheck = () =>
         hostedAPI(
           new Request(`${origin}/api/agents/${agent.id}/preflight`, {

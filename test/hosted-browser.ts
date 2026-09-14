@@ -307,6 +307,8 @@ try {
   await page
     .getByLabel("Assignment")
     .fill("Invalid credentials must return 401.");
+  await page.getByRole("button", { name: /^Limit test scope/ }).click();
+  await page.getByRole("button", { name: "Add scope rule" }).click();
   const rule = page.locator(".scope-row").first();
   await choose(rule.getByLabel("Request method"), "POST");
   await rule.getByLabel("Request path").fill("/api/login");

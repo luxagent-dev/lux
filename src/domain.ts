@@ -1,3 +1,4 @@
+import { HTTP_METHODS, defaultScope } from "./scope.ts";
 import type { AttachmentSelection } from "./finding-report.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
@@ -45,10 +46,7 @@ export const ruleSchema = z.object({
         !p.slice(0, -1).includes("*"),
       "Use /path or /path/* without a query string.",
     ),
-  methods: z
-    .array(z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]))
-    .min(1)
-    .max(7),
+  methods: z.array(z.enum(HTTP_METHODS)).min(1).max(7),
   purpose: z.enum(["test", "support"]).default("test"),
   effect: z.enum(["session", "resource"]).default("resource"),
 });
@@ -119,7 +117,14 @@ const agentFields = {
   name: short,
   task: z.string().trim().min(1).max(12000),
   role: short.default("Customer"),
-  rules: z.array(ruleSchema).max(100).default([]),
+  rules: z
+    .array(ruleSchema)
+    .max(100)
+    .default([])
+    .transform((rules) => (rules.length ? rules : defaultScope()))
+    .describe(
+      "Optional. Omit or send an empty array to allow all paths and HTTP methods on the project origin. Custom rules replace this default. Resource writes still require cleanup.",
+    ),
   mcpTools: z
     .array(z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/))
     .max(50)
