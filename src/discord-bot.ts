@@ -286,7 +286,9 @@ export async function runDiscordBot() {
               interaction.isStringSelectMenu() ? interaction.values : [],
             );
       const source =
-        interaction.isButton() || interaction.isStringSelectMenu()
+        interaction.isButton() ||
+        interaction.isStringSelectMenu() ||
+        (interaction.isModalSubmit() && interaction.isFromMessage())
           ? interaction.message.id
           : undefined;
       const requestKey =
