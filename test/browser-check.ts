@@ -42,6 +42,36 @@ try {
   await page
     .getByLabel("Assignment")
     .fill("Test login. Invalid credentials must return HTTP 401.");
+  await page.getByRole("button", { name: "Remove scope rule" }).click();
+  await page.locator("#save-editor").click();
+  await page.locator("#scope-error").waitFor({ state: "visible" });
+  assert.equal(
+    await page.locator("#scope-fields").getAttribute("aria-invalid"),
+    "true",
+  );
+  assert.match(await page.locator("#scope-error").innerText(), /In Scope/);
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "add-rule",
+  );
+  assert.equal(app.store.list("agent").length, 0);
+  await page.getByRole("button", { name: "Add scope rule" }).click();
+  assert(await page.locator("#scope-error").isHidden());
+  await page.getByLabel("Request path").fill("");
+  await page.locator("#save-editor").click();
+  assert(await page.locator("#scope-error").isVisible());
+  assert.equal(
+    await page
+      .getByLabel("Request path")
+      .evaluate((el) => getComputedStyle(el).outlineColor),
+    "rgb(239, 154, 154)",
+  );
+  await page.getByLabel("Request path").fill("/login");
+  assert(await page.locator("#scope-error").isHidden());
+  await page.getByLabel("Scope purpose").selectOption("support");
+  await page.locator("#save-editor").click();
+  await page.locator("#scope-error").waitFor({ state: "visible" });
+  await page.getByLabel("Scope purpose").selectOption("test");
   const firstRule = page.locator(".scope-row").first();
   await firstRule.getByLabel("Request method").selectOption("GET");
   await firstRule.getByLabel("Request path").fill("/login");

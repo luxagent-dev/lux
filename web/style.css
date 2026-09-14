@@ -919,3 +919,12 @@ label:not(:has(small)):has(
 .required-mark {
   color: #ef9a9a;
 }
+
+#editor-form.validation-attempted :is(input, select, textarea):invalid,
+#scope-fields[aria-invalid="true"] {
+  outline: 2px solid #ef9a9a;
+  outline-offset: 3px;
+}
+#scope-fields[aria-invalid="true"] #scope-error {
+  color: #ef9a9a;
+}

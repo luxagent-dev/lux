@@ -450,7 +450,16 @@ function scopeRows(rules?: Agent["rules"]) {
     .join("");
 }
 function scopeEditor(rules?: Agent["rules"]) {
-  return `<div id="scope-label" class="field-label">Scope <span class="required-mark" aria-hidden="true">*</span></div><div role="group" aria-labelledby="scope-label"><div class="scope-head" aria-hidden="true"><span>Method</span><span>Path</span><span>Purpose</span><span>Effect</span><span></span></div><div id="scope-rules">${scopeRows(rules)}</div><button type="button" id="add-rule">Add scope rule</button></div><p class="hint">Test marks the surface under review. Support permits setup. Use session only for login or logout writes. Other writes require registered cleanup.</p>`;
+  return `<div id="scope-label" class="field-label">Scope <span class="required-mark" aria-hidden="true">*</span></div><div id="scope-fields" role="group" aria-labelledby="scope-label" aria-describedby="scope-error"><div class="scope-head" aria-hidden="true"><span>Method</span><span>Path</span><span>Purpose</span><span>Effect</span><span></span></div><div id="scope-rules">${scopeRows(rules)}</div><button type="button" id="add-rule">Add scope rule</button><p id="scope-error" class="hint" role="alert" hidden></p></div><p class="hint">Test marks the surface under review. Support permits setup. Use session only for login or logout writes. Other writes require registered cleanup.</p>`;
+}
+function scopeError(message = "") {
+  const scope = document.getElementById("scope-fields");
+  if (!scope) return;
+  scope.setAttribute("aria-invalid", String(!!message));
+  $("scope-error").textContent = message;
+  $("scope-error").hidden = !message;
+  if (!message && $("form-error").textContent === "Complete the Scope section.")
+    $("form-error").textContent = "";
 }
 function readRules() {
   return [...document.querySelectorAll<HTMLElement>(".scope-row")].map(
@@ -515,6 +524,7 @@ function openEditor(
     (type === "agent" && (!id || copy))
   );
   $("save-editor").classList.toggle("primary", $("save-run-editor").hidden);
+  $("editor-form").classList.remove("validation-attempted");
   if (type === "credential") {
     if (!state.projects.length) {
       notice("Add a project first.");
@@ -890,8 +900,10 @@ $("editor-fields").addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
     "button",
   );
-  if (button?.id === "add-rule")
+  if (button?.id === "add-rule") {
     $("scope-rules").insertAdjacentHTML("beforeend", scopeRows());
+    scopeError();
+  }
   if (button?.dataset.removeRule !== undefined) {
     button.closest(".scope-row")?.remove();
   }
@@ -1085,9 +1097,18 @@ $("editor-fields").addEventListener("change", (event) => {
   const fields = $<HTMLFieldSetElement>("schedule-fields");
   fields.hidden = fields.disabled = !input.checked;
 });
+$("editor-fields").addEventListener("input", (event) => {
+  const input = event.target as HTMLElement;
+  if (input.closest("#scope-fields") || input.id === "f-mcpTools") scopeError();
+});
 $("editor-form").addEventListener(
   "invalid",
   (event) => {
+    $("editor-form").classList.add("validation-attempted");
+    if ((event.target as HTMLElement).closest("#scope-fields"))
+      scopeError(
+        "Enter a path in the Scope section, or remove the empty rule.",
+      );
     let section = (event.target as HTMLElement).closest("details");
     while (section) {
       section.open = true;
@@ -1197,8 +1218,19 @@ $("editor-form").addEventListener("submit", async (event) => {
     }
     await refresh();
   } catch (error) {
-    $("form-error").textContent =
-      error instanceof Error ? error.message : "Could not save.";
+    const message = error instanceof Error ? error.message : "Could not save.";
+    if (message.includes("Add a test path or MCP tool.")) {
+      scopeError(
+        "In Scope, add a path with Purpose set to Test." +
+          (editing.type === "agent"
+            ? " You can also select an MCP tool in Agent options."
+            : ""),
+      );
+      $("form-error").textContent = "Complete the Scope section.";
+      $("add-rule").focus();
+    } else {
+      $("form-error").textContent = message;
+    }
   } finally {
     $<HTMLButtonElement>("save-editor").disabled = false;
     $<HTMLButtonElement>("save-run-editor").disabled = false;
