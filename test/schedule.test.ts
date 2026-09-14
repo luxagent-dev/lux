@@ -9,7 +9,7 @@ import {
   scheduleWindowSchema,
 } from "../src/domain.ts";
 import { scheduleDue } from "../src/schedule.ts";
-import { Store } from "../src/store.ts";
+import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 
 const input = agentSchema.parse({

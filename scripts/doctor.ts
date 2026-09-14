@@ -2,7 +2,11 @@ import { missingServices } from "../src/hosted-runs.ts";
 
 const mode = process.argv[2];
 const major = Number(process.versions.node.split(".")[0]);
-const localMissing = process.env.OPENAI_API_KEY ? [] : ["OPENAI_API_KEY"];
+const localMissing = [
+  "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+  "CLERK_SECRET_KEY",
+  "CLERK_WEBHOOK_SIGNING_SECRET",
+].filter((name) => !process.env[name]);
 const hostedMissing = missingServices();
 let testDatabaseReady = false;
 try {
@@ -33,7 +37,7 @@ console.log(
 console.log(
   localMissing.length
     ? `Local run missing: ${localMissing.join(", ")}`
-    : "Local run settings: ready",
+    : "Local sign-in settings: present. Run npm run start:local to check local services.",
 );
 console.log(
   hostedMissing.length

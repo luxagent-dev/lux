@@ -1,5 +1,6 @@
 import { database, PostgresStore } from "./postgres.ts";
-import { Fly } from "./fly.ts";
+import { workerHost } from "./worker-host.ts";
+import type { WorkerHost } from "./worker-host.ts";
 import { unseal } from "./secrets.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
@@ -8,13 +9,20 @@ import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
 
-export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
+export async function dispatch(
+  host?: WorkerHost,
+  injectedAPI?: AgentsAPI,
+  startWork = true,
+) {
+  const workers = host || (await workerHost());
   const pool = database(),
     started = Date.now();
-  const scheduled = await pool.query(
-    "SELECT owner,id FROM lux_records WHERE kind='agent' AND (data->>'intervalMinutes')::int>0 AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
-    [Date.now()],
-  );
+  const scheduled = startWork
+    ? await pool.query(
+        "SELECT owner,id FROM lux_records WHERE kind='agent' AND (data->>'intervalMinutes')::int>0 AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
+        [Date.now()],
+      )
+    : { rows: [] };
   for (const row of scheduled.rows) {
     const store = new PostgresStore(row.owner);
     try {
@@ -45,6 +53,7 @@ export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
         continue;
       }
       if (job.state === "queued" && !expired) {
+        if (!startWork) continue;
         const claimed = await store.transaction(async () => {
           await accountProvider(store);
           await store.query(
@@ -81,7 +90,7 @@ export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
         });
         if (!claimed) continue;
         // Never retry creation after an uncertain response. Reconcile by metadata.
-        const machine = await fly.create(
+        const machine = await workers.create(
           run.id,
           job.attempt_id,
           unseal(job.token_box, run.id),
@@ -93,8 +102,8 @@ export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
         );
       } else {
         let machine = job.machine_id
-          ? await fly.get(job.machine_id)
-          : (await fly.list()).find(
+          ? await workers.get(job.machine_id)
+          : (await workers.list()).find(
               (m) =>
                 m.config.metadata?.lux_run === run.id &&
                 m.config.metadata.lux_attempt === job.attempt_id,
@@ -114,7 +123,7 @@ export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
             [run.id],
           );
           // Remove compute before any model request can delay this invocation.
-          if (machine) await fly.destroy(machine, run.id, job.attempt_id);
+          if (machine) await workers.destroy(machine, run.id, job.attempt_id);
           // Resolve the owner's key only after compute removal. Missing keys
           // must never prevent worker destruction or select a platform key.
           let api: AgentsAPI | undefined = injectedAPI;
@@ -215,7 +224,7 @@ export async function dispatch(fly = new Fly(), injectedAPI?: AgentsAPI) {
           await store.update("run", run.id, {
             state: "blocked",
             error:
-              "Worker creation could not be confirmed. An operator must reconcile the Fly app before another attempt.",
+              "Worker creation could not be confirmed. An operator must reconcile the worker backend before another attempt.",
           });
         }
       }

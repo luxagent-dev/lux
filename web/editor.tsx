@@ -409,7 +409,7 @@ export function EditorDialog({
               <ProjectOptions
                 draft={draft}
                 update={update}
-                hosted={Boolean(state.hosted)}
+                hosted={Boolean(state.hosted && !state.localTargets)}
                 setup={false}
                 open={projectOptionsOpen}
                 setOpen={setProjectOptionsOpen}
@@ -493,7 +493,7 @@ export function EditorDialog({
                 <ProjectOptions
                   draft={draft}
                   update={update}
-                  hosted={Boolean(state.hosted)}
+                  hosted={Boolean(state.hosted && !state.localTargets)}
                   setup
                   open={projectOptionsOpen}
                   setOpen={setProjectOptionsOpen}

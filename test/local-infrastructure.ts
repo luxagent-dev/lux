@@ -1,0 +1,544 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import {
+  S3Client,
+  HeadObjectCommand,
+  DeleteObjectCommand,
+  GetBucketLifecycleConfigurationCommand,
+} from "@aws-sdk/client-s3";
+import { PostgresStore, database } from "../src/postgres.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import type { PendingAction, ToolResult } from "../src/provider.ts";
+import { Podman, podman } from "../src/podman.ts";
+import { dispatch } from "../src/dispatch.ts";
+import { enqueue, command } from "../src/hosted-runs.ts";
+import { workerAPI } from "../src/worker-api.ts";
+import { failure, hostedAPI, csrf } from "../src/hosted-api.ts";
+import { seal, digest } from "../src/secrets.ts";
+import { MODEL, agentSchema, projectSchema } from "../src/domain.ts";
+import { createTarget } from "./target.ts";
+import { until } from "../scripts/local.ts";
+
+assert.equal(process.env.LUX_RUNTIME, "local");
+assert.match(
+  new URL(process.env.LUX_TEST_DATABASE_URL!).pathname,
+  /^\/lux_test_/,
+);
+const admin = new Pool({ connectionString: process.env.LUX_TEST_DATABASE_URL });
+const schema = `parity_${randomUUID().replaceAll("-", "")}`;
+await admin.query(`CREATE SCHEMA ${schema}`);
+const isolatedURL = new URL(process.env.LUX_TEST_DATABASE_URL!);
+isolatedURL.searchParams.set("options", `-c search_path=${schema}`);
+process.env.DATABASE_URL = isolatedURL.toString();
+// Authentication is tested by hosted-browser.ts. This harness injects only the model and owner.
+for (const key of [
+  "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+  "CLERK_SECRET_KEY",
+  "CLERK_WEBHOOK_SIGNING_SECRET",
+])
+  process.env[key] = "local-test";
+const pool = database();
+const { readdir, readFile } = await import("node:fs/promises");
+for (const file of (await readdir(new URL("../migrations", import.meta.url)))
+  .filter((f) => f.endsWith(".sql"))
+  .sort())
+  await pool.query(
+    await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8"),
+  );
+const owner = `local-test:${randomUUID()}`,
+  store = new PostgresStore(owner);
+const workers = new Podman();
+const target = await createTarget();
+const targetOrigin = target.origin;
+const sessions = new Map<
+  string,
+  { runId: string; step: number; verify: boolean; status: string }
+>();
+const errors: string[] = [];
+class ScriptedAPI extends AgentsAPI {
+  override async create(
+    _instructions: string,
+    _tools: Parameters<AgentsAPI["create"]>[1],
+    _input: string,
+    runId: string,
+  ) {
+    const id = `session-${randomUUID()}`;
+    sessions.set(id, {
+      runId,
+      step: 0,
+      verify: (await store.get("run", runId)).phase === "verify",
+      status: "running",
+    });
+    return this.retrieve(id);
+  }
+  override async retrieve(id: string) {
+    const session = sessions.get(id)!;
+    const run = await store.get("run", session.runId);
+    const evidence = await store.forRun("evidence", run.id);
+    const observed = evidence.find(
+      (e) =>
+        e.kind === "http" &&
+        new URL(String(e.observation.url)).pathname === "/api/login" &&
+        e.phase === (session.verify ? "verify" : "explore"),
+    );
+    const pageEvidence = evidence.find(
+      (e) => e.kind === "browser_network" && e.phase === "explore",
+    );
+    const correctEvidence = evidence.find(
+      (e) =>
+        e.kind === "http" &&
+        String(e.observation.url).endsWith("/api/correct/login"),
+    );
+    const resourceEvidence = evidence.find(
+      (e) =>
+        e.kind === "http" &&
+        String(e.observation.url).endsWith("/api/accounts"),
+    );
+    const sequence: [string, unknown][] = session.verify
+      ? [
+          [
+            "http_request",
+            {
+              url: "/api/login",
+              method: "POST",
+              body: "{}",
+              identity: "verifier",
+            },
+          ],
+          [
+            "verdict",
+            {
+              decision: "confirmed",
+              explanation: "A separate request returned 200 instead of 401.",
+              evidenceIds: [observed?.id],
+            },
+          ],
+        ]
+      : [
+          ["browser", { action: "navigate", url: "/login" }],
+          ["browser", { action: "screenshot" }],
+          [
+            "coverage",
+            {
+              key: "page",
+              description: "Login page",
+              status: "passed",
+              evidenceIds: [pageEvidence?.id],
+            },
+          ],
+          [
+            "http_request",
+            { url: "/api/correct/login", method: "POST", body: "{}" },
+          ],
+          [
+            "coverage",
+            {
+              key: "correct",
+              description: "Expected rejection",
+              status: "passed",
+              evidenceIds: [correctEvidence?.id],
+            },
+          ],
+          [
+            "http_request",
+            {
+              url: "/api/accounts",
+              method: "POST",
+              body: JSON.stringify({ id: "parity-account" }),
+              cleanup: {
+                label: "Test account",
+                method: "DELETE",
+                url: "/api/accounts/parity-account",
+                verifyUrl: "/api/accounts/parity-account",
+                absentStatus: 404,
+              },
+            },
+          ],
+          [
+            "coverage",
+            {
+              key: "resource",
+              description: "Disposable account",
+              status: "passed",
+              evidenceIds: [resourceEvidence?.id],
+            },
+          ],
+          ["http_request", { url: "/api/login", method: "POST", body: "{}" }],
+          [
+            "coverage",
+            {
+              key: "login",
+              description: "Invalid login",
+              status: "planned",
+              evidenceIds: [observed?.id],
+            },
+          ],
+          [
+            "candidate",
+            {
+              title: "Invalid login returns success",
+              severity: "high",
+              surface: "/api/login",
+              expected: "Invalid credentials must return HTTP 401.",
+              basis: "Invalid credentials must return HTTP 401.",
+              actual: "HTTP 200",
+              steps: "Send invalid credentials.",
+              evidenceIds: [observed?.id],
+              assertion: { field: "status", operator: "equals", value: 401 },
+            },
+          ],
+        ];
+    const step = sequence[session.step];
+    return {
+      id,
+      agent: { model: MODEL },
+      status: session.status,
+      required_actions:
+        session.status === "running" && step
+          ? [
+              {
+                type: "function_call",
+                call_id: `${id}-${session.step}`,
+                turn_id: `turn-${id}`,
+                name: step[0],
+                arguments: step[1],
+              },
+            ]
+          : [],
+      metadata: { lux_run: session.runId },
+    } as unknown as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
+  }
+  override async result(
+    id: string,
+    _action: PendingAction,
+    result: ToolResult,
+  ) {
+    if (!result.success) errors.push(result.error);
+    assert(result.success, JSON.stringify(result));
+    sessions.get(id)!.step++;
+    return;
+  }
+  override async latestTurn(_id: string) {
+    return null as Awaited<ReturnType<AgentsAPI["latestTurn"]>>;
+  }
+  override async cancel(id: string) {
+    sessions.get(id)!.status = "idle";
+  }
+  override async message(id: string, _message: string) {
+    sessions.get(id)!.status = "running";
+  }
+}
+const api = new ScriptedAPI("test-not-a-key");
+let heldRun = "";
+let releaseBootstrap: (() => void) | undefined;
+const server = createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk);
+  if (
+    req.url === "/api/worker/bootstrap" &&
+    JSON.parse(Buffer.concat(chunks).toString()).runId === heldRun
+  )
+    await new Promise<void>((done) => {
+      releaseBootstrap = done;
+    });
+  const request = new Request(`${process.env.APP_ORIGIN}${req.url}`, {
+    method: req.method,
+    headers: req.headers as Record<string, string>,
+    ...(req.method !== "GET" ? { body: Buffer.concat(chunks) } : {}),
+  });
+  let response: Response;
+  try {
+    response = req.url?.startsWith("/api/worker/")
+      ? await workerAPI(request, req.url.split("/").at(-1)!, api)
+      : await hostedAPI(
+          request,
+          req.headers["x-test-owner"] === "other" ? "other" : owner,
+        );
+  } catch (error) {
+    response = failure(error);
+  }
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  res.end(await response.text());
+});
+await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+const address = server.address();
+assert(address && typeof address !== "string");
+process.env.APP_ORIGIN = `http://localhost:${address.port}`;
+process.env.LUX_WORKER_ORIGIN = `http://host.containers.internal:${address.port}`;
+const s3 = new S3Client({
+  region: process.env.AWS_REGION,
+  forcePathStyle: true,
+});
+try {
+  await pool.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+    [owner, seal("sk-local-test-only", `${owner}:openai`)],
+  );
+  const project = await store.insert(
+    "project",
+    projectSchema.parse({
+      name: "Local container target",
+      origin: targetOrigin,
+      allowLocal: true,
+      notes: "Invalid credentials must return HTTP 401.",
+    }),
+  );
+  const agent = await store.insert(
+    "agent",
+    agentSchema.parse({
+      name: "Login",
+      projectId: project.id,
+      task: "Invalid credentials must return HTTP 401.",
+      maxMinutes: 3,
+      maxActions: 20,
+      rules: [
+        { path: "/api/login", methods: ["POST"], effect: "session" },
+        { path: "/login", methods: ["GET"] },
+        { path: "/api/correct/login", methods: ["POST"], effect: "session" },
+        { path: "/api/accounts", methods: ["POST"], effect: "resource" },
+        {
+          path: "/api/accounts/parity-account",
+          methods: ["DELETE", "GET"],
+          purpose: "support",
+          effect: "resource",
+        },
+      ],
+    }),
+  );
+  const run = await enqueue(store, agent.id);
+  await assert.rejects(
+    () => enqueue(store, agent.id),
+    /overlap|unfinished|active/i,
+  );
+  await dispatch(workers, api);
+  const machine = (await workers.list()).find(
+    (m) => m.config.metadata?.lux_run === run.id,
+  )!;
+  assert(machine, "Dispatcher must create a real Podman worker.");
+  const inspect = JSON.parse(await podman(["inspect", machine.id]))[0];
+  const env = inspect.Config.Env as string[];
+  assert(
+    !env.some((value) =>
+      /^(OPENAI_API_KEY|DATABASE_URL|AWS_SECRET_ACCESS_KEY|FLY_API_TOKEN)=/.test(
+        value,
+      ),
+    ),
+  );
+  assert.equal(inspect.Config.User, "node");
+  assert.equal(inspect.HostConfig.RestartPolicy.Name, "no");
+  assert.equal(inspect.Mounts.length, 0);
+  await assert.rejects(
+    () =>
+      workers.destroy(
+        machine,
+        randomUUID(),
+        machine.config.metadata!.lux_attempt!,
+      ),
+    /ownership/,
+  );
+  await command(store, run.id, "pause");
+  await until(
+    async () => (await store.get("run", run.id)).state === "paused",
+    30000,
+    "Worker did not pause.",
+  );
+  const pausedActions = (await store.get("run", run.id)).actions;
+  await new Promise((done) => setTimeout(done, 2500));
+  assert.equal((await store.get("run", run.id)).actions, pausedActions);
+  await command(store, run.id, "resume");
+  await until(
+    async () => {
+      assert.deepEqual(errors, []);
+      const current = await store.get("run", run.id);
+      if (current.state === "blocked") throw new Error(current.error);
+      return current.state === "completed";
+    },
+    90000,
+    "Worker did not complete the verified finding.",
+  );
+  const findings = await store.forRun("finding", run.id);
+  assert.equal(findings.filter((f) => f.status === "confirmed").length, 1);
+  assert.equal(
+    (await store.forRun("coverage", run.id)).find((row) => row.key === "login")!
+      .status,
+    "bug",
+  );
+  assert.equal(
+    (await store.forRun("coverage", run.id)).find(
+      (row) => row.key === "correct",
+    )!.status,
+    "passed",
+  );
+  assert(
+    (await store.forRun("resource", run.id)).every(
+      (resource) => resource.state === "complete",
+    ),
+  );
+  assert.equal(
+    (await fetch(`${target.origin}/api/accounts/parity-account`)).status,
+    404,
+  );
+  const evidence = await store.forRun("evidence", run.id);
+  assert(
+    evidence.some((e) => e.kind === "browser" && e.observation.screenshot),
+  );
+  const explore = evidence.find(
+    (e) => e.phase === "explore" && e.kind === "http",
+  )!;
+  const verify = evidence.find(
+    (e) => e.phase === "verify" && e.kind === "http",
+  )!;
+  assert.notEqual(explore.contextId, verify.contextId);
+  const key = `evidence/${digest(owner)}/${run.id}/${explore.id}.json`;
+  const head = await s3.send(
+    new HeadObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }),
+  );
+  assert.equal(head.ServerSideEncryption, "AES256");
+  const lifecycle = await s3.send(
+    new GetBucketLifecycleConfigurationCommand({
+      Bucket: process.env.S3_BUCKET,
+    }),
+  );
+  assert.equal(lifecycle.Rules?.[0]?.Expiration?.Days, 30);
+  assert.equal(
+    (
+      await fetch(
+        `${process.env.AWS_ENDPOINT_URL_S3}/${process.env.S3_BUCKET}/${key}`,
+      )
+    ).status,
+    403,
+  );
+  const download = await fetch(
+    `${process.env.APP_ORIGIN}/api/runs/${run.id}/export`,
+  );
+  assert.equal(download.status, 200);
+  assert.equal((await download.json()).findings[0].status, "confirmed");
+  assert.equal(
+    (
+      await fetch(`${process.env.APP_ORIGIN}/api/runs/${run.id}/export`, {
+        headers: { "x-test-owner": "other" },
+      })
+    ).status,
+    404,
+  );
+  await dispatch(workers, api, false);
+  assert.equal(await workers.get(machine.id), null);
+  assert.equal(
+    (await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [run.id]))
+      .rows[0].state,
+    "retired",
+  );
+  const stopped = await enqueue(store, agent.id);
+  await dispatch(workers, api);
+  await command(store, stopped.id, "stop");
+  await until(
+    async () => (await store.get("run", stopped.id)).state === "stopped",
+    30000,
+    "Worker did not stop.",
+  );
+  await dispatch(workers, api, false);
+  assert.equal((await workers.list()).length, 0);
+  // Schedules and uncertain creation use the same durable admission and reconciliation path.
+  await store.update("agent", agent.id, {
+    intervalMinutes: 15,
+    lastRunAt: 1,
+    nextRunAt: Date.now() - 1000,
+  });
+  const beforeSchedule = (await store.list("run")).length;
+  await dispatch(workers, api, false);
+  assert.equal(
+    (await store.list("run")).length,
+    beforeSchedule,
+    "Shutdown must not admit scheduled work.",
+  );
+  class LostCreate extends Podman {
+    override async create(
+      ...args: Parameters<Podman["create"]>
+    ): Promise<never> {
+      await super.create(...args);
+      throw new Error("Simulated lost creation response.");
+    }
+  }
+  await dispatch(new LostCreate(), api);
+  const scheduled = (await store.list("run"))[0]!;
+  assert.equal((await store.list("run")).length, beforeSchedule + 1);
+  assert.equal((await workers.list()).length, 1);
+  await dispatch(workers, api);
+  assert.equal(
+    (await workers.list()).length,
+    1,
+    "Uncertain creation must not launch another worker.",
+  );
+  assert(
+    (
+      await pool.query("SELECT machine_id FROM lux_jobs WHERE run_id=$1", [
+        scheduled.id,
+      ])
+    ).rows[0].machine_id,
+  );
+  await command(store, scheduled.id, "stop");
+  await until(
+    async () => (await store.get("run", scheduled.id)).state === "stopped",
+    30000,
+    "Scheduled run did not stop.",
+  );
+  await dispatch(workers, api, false);
+  assert.equal((await workers.list()).length, 0);
+  // A worker with a hung bootstrap must still expire; no model or app timer can extend its allocation.
+  heldRun = randomUUID();
+  const expired = await workers.create(
+    heldRun,
+    randomUUID(),
+    "invalid-test-token",
+    Date.now() + 2000,
+  );
+  await until(
+    async () => (await workers.get(expired.id))?.state === "stopped",
+    15000,
+    "Worker expiry did not stop compute.",
+  );
+  releaseBootstrap?.();
+  await workers.destroy(
+    expired,
+    expired.config.metadata!.lux_run!,
+    expired.config.metadata!.lux_attempt!,
+  );
+  assert.equal((await workers.list()).length, 0);
+  console.log(
+    "Local infrastructure passed: real browser worker, pause/resume/stop, independent verification, negative control, target cleanup, schedules, uncertain creation recovery, encrypted private evidence, export isolation, worker expiry, and confirmed container removal.",
+  );
+} finally {
+  releaseBootstrap?.();
+  for (const machine of await workers.list())
+    await workers.destroy(
+      machine,
+      machine.config.metadata!.lux_run!,
+      machine.config.metadata!.lux_attempt!,
+    );
+  for (const run of await store.list("run"))
+    for (const evidence of await store.forRun("evidence", run.id))
+      await s3.send(
+        new DeleteObjectCommand({
+          Bucket: process.env.S3_BUCKET,
+          Key: `evidence/${digest(owner)}/${run.id}/${evidence.id}.json`,
+        }),
+      );
+  await pool.query("DELETE FROM lux_jobs WHERE owner=$1", [owner]);
+  for (const table of [
+    "lux_sessions",
+    "lux_commands",
+    "lux_records",
+    "lux_openai_keys",
+    "lux_usage",
+    "lux_limits",
+  ])
+    await pool.query(`DELETE FROM ${table} WHERE owner=$1`, [owner]);
+  s3.destroy();
+  await new Promise<void>((done) => server.close(() => done()));
+  await target.close();
+  await pool.end();
+  await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+  await admin.end();
+}

@@ -28,6 +28,7 @@ export type RunSummary = Omit<Run, "snapshot" | "prompts" | "fixCheck"> & {
 export interface State {
   usage?: UsageLedger;
   hosted?: boolean;
+  localTargets?: boolean;
   ready?: boolean;
   csrf: string;
   model: string;

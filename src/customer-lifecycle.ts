@@ -1,3 +1,4 @@
+import { localRuntime, isControlOrigin } from "./runtime.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ensure, prepareProject, projectSchema } from "./domain.ts";
@@ -8,14 +9,12 @@ import { command, usageLedger } from "./hosted-runs.ts";
 export function hostedProject(input: unknown) {
   const project = projectSchema.parse(input);
   ensure(
-    !project.allowLocal,
+    !project.allowLocal || localRuntime(),
     "Hosted projects cannot access private networks.",
   );
   ensure(
-    project.origin !== process.env.APP_ORIGIN &&
-      project.mcps.every(
-        (c) => new URL(c.url).origin !== process.env.APP_ORIGIN,
-      ),
+    !isControlOrigin(project.origin) &&
+      project.mcps.every((c) => !isControlOrigin(new URL(c.url).origin)),
     "Lux cannot be a test target.",
   );
   return project;

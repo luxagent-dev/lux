@@ -29,7 +29,11 @@ if (watching) {
   await builder.watch();
   const next = spawn(
     process.execPath,
-    ["node_modules/next/dist/bin/next", "dev"],
+    [
+      "node_modules/next/dist/bin/next",
+      "dev",
+      ...process.argv.slice(2).filter((arg) => arg !== "--watch"),
+    ],
     { stdio: "inherit" },
   );
   let closed = false;

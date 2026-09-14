@@ -13,3 +13,5 @@ public/style.css
 next-env.d.ts
 *.tsbuildinfo
 .vercel/
+
+.lux-local/

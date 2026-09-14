@@ -18,7 +18,20 @@ const commands = [
   ["npm", ["run", "build:local"]],
   ["npm", ["run", "test:browser"]],
   ["npm", ["run", "test:hosted-browser"]],
-  [engine, ["build", "-f", "Dockerfile.worker", "-t", "lux-worker:test", "."]],
+  [
+    engine,
+    [
+      "build",
+      ...(process.env.LUX_WORKER_PLATFORM
+        ? ["--platform", process.env.LUX_WORKER_PLATFORM]
+        : []),
+      "-f",
+      "Dockerfile.worker",
+      "-t",
+      process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
+      ".",
+    ],
+  ],
 ];
 
 for (const [command, args, environment] of commands) {

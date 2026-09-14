@@ -1,3 +1,4 @@
+import { localRuntime, localControlOrigin } from "./runtime.ts";
 import { randomUUID } from "node:crypto";
 import { ensure, UserError } from "./domain.ts";
 import type { Storage } from "./storage.ts";
@@ -8,7 +9,8 @@ import type { PendingAction, ToolResult } from "./provider.ts";
 export function remoteConnection(origin: string, runId: string, token: string) {
   ensure(
     new URL(origin).protocol === "https:" ||
-      process.env.LUX_TEST_TRANSPORT === "1",
+      process.env.LUX_TEST_TRANSPORT === "1" ||
+      (localRuntime() && localControlOrigin(origin, true) === origin),
     "Worker control requests require HTTPS.",
   );
   return async function rpc<T>(
