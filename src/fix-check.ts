@@ -119,13 +119,22 @@ function prepareProcedure(
         409,
       );
       const kind = e.kind as "http" | "browser" | "mcp";
-      const action = (
+      const schema =
         kind === "http"
           ? schemas.http_request
           : kind === "browser"
             ? schemas.browser
-            : schemas.mcp
-      ).parse(e.action);
+            : schemas.mcp;
+      // The worker transport stores omitted optional fields as null. Normalize only
+      // those fields; required fields and nested MCP argument values keep their meaning.
+      const fields = schema.shape as Record<string, { isOptional(): boolean }>;
+      const action = schema.parse(
+        Object.fromEntries(
+          Object.entries(e.action).filter(
+            ([key, value]) => value !== null || !fields[key]?.isOptional(),
+          ),
+        ),
+      );
       ensure(
         !("cleanup" in action && action.cleanup),
         "A resource-creation procedure needs fresh cleanup identifiers; it cannot be replayed automatically.",

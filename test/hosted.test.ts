@@ -18,7 +18,7 @@ import {
 } from "../src/hosted-runs.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
 import { customerRequest } from "../src/customer-requests.ts";
-import { workerAPI } from "../src/worker-api.ts";
+import { workerAPI, canSendRunInput } from "../src/worker-api.ts";
 import {
   remoteConnection,
   remoteStore,
@@ -30,6 +30,16 @@ import { Fly } from "../src/fly.ts";
 import type { FlyMachine } from "../src/fly.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { createTarget } from "./target.ts";
+
+test("paused input uses saved time without extending active or exhausted runs", () => {
+  const run = { state: "paused" as const, deadline: 50, remainingMs: 100 };
+  assert(canSendRunInput(run, 100));
+  assert(!canSendRunInput({ ...run, remainingMs: 0 }, 100));
+  assert(!canSendRunInput({ ...run, remainingMs: undefined }, 100));
+  assert(!canSendRunInput({ ...run, state: "running" }, 100));
+  assert(!canSendRunInput({ ...run, state: "stopping" }, 100));
+  assert(canSendRunInput({ ...run, state: "running", deadline: 200 }, 100));
+});
 
 test("credential encryption binds ciphertext to its owner and project", () => {
   process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
@@ -581,6 +591,29 @@ test(
       await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");
+      // The saved pause budget remains usable after the old wall-clock deadline.
+      await alice.update("run", run.id, {
+        state: "paused",
+        deadline: Date.now() - 1000,
+        remainingMs: 60000,
+      });
+      await runner.control(run.id, "resume");
+      const resumed = await alice.get("run", run.id);
+      assert.equal(resumed.state, "running");
+      assert(resumed.deadline > Date.now());
+      await alice.update("run", run.id, {
+        state: "paused",
+        deadline: Date.now() - 1000,
+        remainingMs: 0,
+      });
+      await assert.rejects(
+        () => runner!.control(run.id, "resume"),
+        /not active/,
+      );
+      await alice.update("run", run.id, {
+        state: "running",
+        deadline: resumed.deadline,
+      });
       const current = await remote.get("run", run.id);
       const priorObjects = objects.size;
       const observed = await runner.executor.http(current, {
