@@ -15,7 +15,7 @@ import {
   redact,
   evidenceSummary,
   setupSchema,
-  uniqueProjectName,
+  prepareProject,
   validateAgentProject,
   validationError,
 } from "./domain.ts";
@@ -246,7 +246,7 @@ export async function hostedAPI(
       send(
         await store.insert(
           "project",
-          uniqueProjectName(input, await store.list("project")),
+          prepareProject(input, await store.list("project")),
         ),
         201,
       ),
@@ -258,7 +258,7 @@ export async function hostedAPI(
     return store.transaction(async () => {
       const project = await store.insert(
         "project",
-        uniqueProjectName(
+        prepareProject(
           hostedProject(input.project),
           await store.list("project"),
         ),

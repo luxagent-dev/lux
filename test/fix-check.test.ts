@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
-import ts from "typescript";
+import { mkdtemp, rm } from "node:fs/promises";
+import { build } from "esbuild";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -297,19 +297,17 @@ test("Verify fix button starts the saved check and shows its result", async () =
   try {
     f.setFixed();
     const page = await browser.newPage();
-    const uiSource = await readFile(
-      new URL("../web/app.ts", import.meta.url),
-      "utf8",
-    );
+    const ui = await build({
+      entryPoints: [new URL("../web/main.tsx", import.meta.url).pathname],
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      write: false,
+    });
     await page.route("**/app.js", (route) =>
       route.fulfill({
         contentType: "text/javascript",
-        body: ts.transpileModule(uiSource, {
-          compilerOptions: {
-            target: ts.ScriptTarget.ES2023,
-            module: ts.ModuleKind.ESNext,
-          },
-        }).outputText,
+        body: ui.outputFiles[0]!.text,
       }),
     );
     await page.goto(f.origin + "/#findings");

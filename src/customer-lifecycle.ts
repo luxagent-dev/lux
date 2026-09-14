@@ -1,7 +1,7 @@
 import { localRuntime, isControlOrigin } from "./runtime.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ensure, projectSchema, uniqueProjectName } from "./domain.ts";
+import { ensure, prepareProject, projectSchema } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { command, usageLedger } from "./hosted-runs.ts";
@@ -191,7 +191,7 @@ export async function customerLifecycle(
         );
         const project = await store.insert(
           "project",
-          uniqueProjectName(projectInput, await store.list("project")),
+          prepareProject(projectInput, await store.list("project")),
         );
         const id = randomUUID();
         await store.query(

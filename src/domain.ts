@@ -71,10 +71,15 @@ export const projectSchema = z.object({
     .max(10)
     .default([]),
 });
-export function uniqueProjectName(
+export function prepareProject(
   project: z.infer<typeof projectSchema>,
-  existing: readonly { name: string }[],
+  existing: readonly { name: string; origin: string }[],
 ) {
+  ensure(
+    !existing.some(({ origin }) => origin === project.origin),
+    "A project already exists for this application URL.",
+    409,
+  );
   const used = new Set(existing.map(({ name }) => name.toLowerCase()));
   const base = (project.name || project.origin).slice(0, 200);
   if (!used.has(base.toLowerCase())) return { ...project, name: base };
@@ -123,7 +128,7 @@ const agentFields = {
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(100),
   maxMinutes: z.number().int().min(1).max(240).default(20),
-  scheduleWindow: scheduleWindowSchema.default({}),
+  scheduleWindow: scheduleWindowSchema.prefault({}),
   intervalMinutes: z.number().int().min(0).max(10080).default(0),
 };
 const hasTestSurface = (agent: {

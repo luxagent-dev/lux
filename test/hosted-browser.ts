@@ -9,7 +9,7 @@ import {
 } from "node:crypto";
 import { readFile, mkdir } from "node:fs/promises";
 import { Pool } from "pg";
-import { chromium } from "playwright";
+import { chromium, type Locator } from "playwright";
 
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
@@ -200,6 +200,14 @@ try {
   ]);
   const page = await context.newPage(),
     errors: string[] = [];
+  const choose = async (control: Locator, option: string) => {
+    await control.click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+  };
+  const openSetting = async (name: string) => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
   page.on("pageerror", (e) => errors.push(e.message));
   let releaseSettings!: () => void, requestStarted!: () => void;
   const settings = new Promise<void>((resolve) => {
@@ -215,13 +223,9 @@ try {
   });
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await requested;
-  assert(await page.locator("#new-project").isDisabled());
-  assert(await page.locator("#new-agent").isDisabled());
+  await page.getByText(/Loading your Lux workspace/).waitFor();
   releaseSettings();
-  await page
-    .getByRole("button", { name: "Add project", exact: true })
-    .waitFor();
-  await page.getByRole("button", { name: "API tokens", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   assert(
     await page.getByRole("region", { name: "Cost and limits" }).isVisible(),
   );
@@ -229,6 +233,7 @@ try {
     await page.locator("#usage-ledger").innerText(),
     /Remaining monthly minutes/,
   );
+  await openSetting("API tokens");
   await page
     .getByLabel("Token name", { exact: true })
     .fill("Browser access test");
@@ -257,22 +262,23 @@ try {
   await page
     .getByRole("button", { name: "Close API tokens", exact: true })
     .click();
-  assert.equal(
-    await page.getByLabel("New token (shown once)").inputValue(),
-    "",
-  );
-  await page.getByRole("button", { name: "Add project", exact: true }).click();
-  await page.locator("summary").filter({ hasText: "Project options" }).click();
+  assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
+  await openSetting("Add project");
+  await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel("Project name").fill("Hosted project");
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("API credential variable").fill("LUX_TARGET_API_TOKEN");
   assert.equal(
-    await page.locator('input[name="allowLocal"]').isVisible(),
+    await page
+      .getByRole("checkbox", {
+        name: "Allow this target on a local or private network (optional)",
+      })
+      .isVisible(),
     process.env.LUX_BROWSER_LOCAL === "1",
   );
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "Credentials", exact: true }).click();
+  await openSetting("Credentials");
   await page
     .getByLabel("Configured credential variable")
     .fill("LUX_TARGET_API_TOKEN");
@@ -288,18 +294,23 @@ try {
     .getByLabel("Assignment")
     .fill("Invalid credentials must return 401.");
   const rule = page.locator(".scope-row").first();
-  await rule.getByLabel("Request method").selectOption("POST");
+  await choose(rule.getByLabel("Request method"), "POST");
   await rule.getByLabel("Request path").fill("/api/login");
-  await rule.getByLabel("Write effect").selectOption("session");
-  await page.locator("summary").filter({ hasText: "Agent options" }).click();
-  await page.getByLabel("Run on a schedule", { exact: true }).check();
+  await choose(rule.getByLabel("Write effect"), "Session");
+  await page.getByRole("button", { name: /^Agent options/ }).click();
+  await page
+    .getByRole("checkbox", { name: "Run on a schedule", exact: true })
+    .last()
+    .check();
   await page.getByLabel("Minimum interval (minutes)").fill("60");
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30)",
     [owner],
   );
-  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#save-editor").click();
+  await page
+    .getByRole("button", { name: "Schedule agent", exact: true })
+    .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page
@@ -344,7 +355,7 @@ try {
   await page.getByText("Actions used", { exact: true }).waitFor();
   assert.match(await page.locator("#usage-ledger").innerText(), /0 \/ 30/);
   await page.getByText("Stopping", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "OpenAI key", exact: true }).click();
+  await openSetting("OpenAI key");
   assert.equal(
     await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
     "",
@@ -355,9 +366,9 @@ try {
     .filter({ hasText: "Stop all runs" })
     .waitFor();
   await page
-    .getByRole("button", { name: "Close OpenAI settings", exact: true })
+    .getByRole("button", { name: "Close Your OpenAI key", exact: true })
     .click();
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.run-row").first().click();
@@ -368,18 +379,19 @@ try {
   );
   assert.equal(records.rows.length, 1);
   assert.equal(records.rows[0]!.data.state, "stopping");
-  await page.getByRole("button", { name: "Add project", exact: true }).click();
-  await page.locator("summary").filter({ hasText: "Project options" }).click();
+  await openSetting("Add project");
+  await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel("Project name").fill("Staging");
   await page.getByLabel("Application URL").fill("https://staging.example.test");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
-  await page
-    .locator("#f-projectId")
-    .selectOption({ label: "Staging · https://staging.example.test" });
+  await choose(
+    page.getByRole("combobox", { name: "Project" }),
+    "Staging · https://staging.example.test",
+  );
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
@@ -436,6 +448,7 @@ try {
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-sidebar="sidebar"][data-mobile="true"]').waitFor();
   assert(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

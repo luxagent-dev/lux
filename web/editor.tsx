@@ -1,0 +1,905 @@
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
+import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Input, InputArea } from "@cloudflare/kumo/components/input";
+import { Select } from "@cloudflare/kumo/components/select";
+import { PlusIcon } from "@phosphor-icons/react/Plus";
+import { TrashIcon } from "@phosphor-icons/react/Trash";
+import type { Agent, ProjectInput } from "../src/domain.ts";
+import { weekDays, type RequestFn, type State } from "./model.ts";
+import { DialogFrame } from "./ui.tsx";
+
+export type EditorKind = "setup" | "agent" | "project" | "credential";
+export interface EditorState {
+  type: EditorKind;
+  id?: string;
+  copy?: boolean;
+}
+
+type ScopeRow = {
+  id: string;
+  method: string;
+  path: string;
+  purpose: "test" | "support";
+  effect: "resource" | "session";
+};
+
+type Draft = {
+  projectId: string;
+  projectOrigin: string;
+  projectName: string;
+  projectNotes: string;
+  credentialEnv: string;
+  allowLocal: boolean;
+  mcps: string;
+  agentName: string;
+  task: string;
+  role: string;
+  rules: ScopeRow[];
+  mcpTools: string;
+  mode: "first" | "coverage";
+  maxFindings: string;
+  maxMinutes: string;
+  maxActions: string;
+  scheduled: boolean;
+  intervalMinutes: string;
+  scheduleDays: number[];
+  scheduleStart: string;
+  scheduleEnd: string;
+  maxRunsPerMonth: string;
+  credentialValue: string;
+};
+
+const methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const methodItems = Object.fromEntries(methods.map((value) => [value, value]));
+const purposeItems = { test: "Test", support: "Support" };
+const effectItems = { resource: "Resource", session: "Session" };
+const modeItems = {
+  first: "First confirmed bug",
+  coverage: "Complete scoped coverage",
+};
+
+const marker = (text: string, required: boolean): ReactNode => (
+  <span className="label-copy">
+    {text}
+    <small>{required ? "Required" : "Optional"}</small>
+  </span>
+);
+
+const newRule = (): ScopeRow => ({
+  id: crypto.randomUUID(),
+  method: "GET",
+  path: "/",
+  purpose: "test",
+  effect: "resource",
+});
+
+function draftFor(editor: EditorState, state: State): Draft {
+  const source =
+    editor.type === "agent"
+      ? state.agents.find((agent) => agent.id === editor.id)
+      : undefined;
+  const rules = source?.rules.flatMap((rule) =>
+    rule.methods.map((method) => ({
+      ...rule,
+      id: crypto.randomUUID(),
+      method,
+    })),
+  ) ?? [newRule()];
+  return {
+    projectId: editor.copy
+      ? ""
+      : (source?.projectId ?? state.projects[0]?.id ?? ""),
+    projectOrigin: "",
+    projectName: "",
+    projectNotes: "",
+    credentialEnv: "",
+    allowLocal: false,
+    mcps: "",
+    agentName: editor.copy
+      ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
+      : (source?.name ?? ""),
+    task: source?.task ?? "",
+    role: source?.role ?? "Customer",
+    rules,
+    mcpTools: source?.mcpTools.join("\n") ?? "",
+    mode: source?.mode ?? "first",
+    maxFindings: String(
+      source?.maxFindings ?? (editor.type === "setup" ? 3 : 5),
+    ),
+    maxMinutes: String(
+      source?.maxMinutes ?? (editor.type === "setup" ? 10 : 20),
+    ),
+    maxActions: String(
+      source?.maxActions ?? (editor.type === "setup" ? 40 : 100),
+    ),
+    scheduled: !editor.copy && Boolean(source?.intervalMinutes),
+    intervalMinutes: String(source?.intervalMinutes || 60),
+    scheduleDays: source?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6],
+    scheduleStart: source?.scheduleWindow?.start ?? "00:00",
+    scheduleEnd:
+      source?.scheduleWindow?.end === "24:00"
+        ? "00:00"
+        : (source?.scheduleWindow?.end ?? "00:00"),
+    maxRunsPerMonth: String(source?.scheduleWindow?.maxRunsPerMonth ?? 30),
+    credentialValue: "",
+  };
+}
+
+const titleFor = (editor: EditorState) =>
+  editor.type === "setup"
+    ? "Create your first test"
+    : editor.type === "project"
+      ? "Add project"
+      : editor.type === "credential"
+        ? "Save target credential"
+        : editor.copy
+          ? "Copy agent"
+          : editor.id
+            ? "Edit agent"
+            : "Create agent";
+
+const actionFor = (editor: EditorState) =>
+  editor.type === "setup"
+    ? "Create test"
+    : editor.type === "project"
+      ? "Add project"
+      : editor.type === "credential"
+        ? "Save credential"
+        : editor.copy
+          ? "Create copy"
+          : editor.id
+            ? "Save assignment"
+            : "Create agent";
+
+export function EditorDialog({
+  editor,
+  state,
+  request,
+  close,
+  refresh,
+  start,
+  notify,
+  confirmChoice,
+}: {
+  editor: EditorState;
+  state: State;
+  request: RequestFn;
+  close: () => void;
+  refresh: () => Promise<void>;
+  start: (agentId: string) => void;
+  notify: (message: string) => void;
+  confirmChoice: (
+    title: string,
+    description: string,
+    action?: string,
+  ) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState(() => draftFor(editor, state));
+  const [error, setError] = useState("");
+  const [scopeError, setScopeError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [projectOptionsOpen, setProjectOptionsOpen] = useState(false);
+  const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
+  const projectItems = useMemo(
+    () =>
+      Object.fromEntries(
+        state.projects.map((project) => [
+          project.id,
+          `${project.name} · ${project.origin}`,
+        ]),
+      ),
+    [state.projects],
+  );
+  const update = <K extends keyof Draft>(key: K, value: Draft[K]) =>
+    setDraft((current) => ({ ...current, [key]: value }));
+  const updateRule = (id: string, patch: Partial<ScopeRow>) => {
+    setScopeError("");
+    setDraft((current) => ({
+      ...current,
+      rules: current.rules.map((rule) =>
+        rule.id === id ? { ...rule, ...patch } : rule,
+      ),
+    }));
+  };
+
+  async function save(runNow: boolean) {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      if (editor.type === "credential") {
+        await request(`/api/projects/${draft.projectId}/credentials`, "PUT", {
+          name: draft.credentialEnv,
+          value: draft.credentialValue,
+        });
+        notify("Credential saved.");
+        close();
+        await refresh();
+        return;
+      }
+      if (editor.type === "project") {
+        const project: ProjectInput = {
+          name: draft.projectName,
+          origin: draft.projectOrigin,
+          notes: draft.projectNotes,
+          allowLocal: draft.allowLocal,
+          credentialEnv: draft.credentialEnv,
+          mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
+        };
+        await request("/api/projects", "POST", project);
+        close();
+        await refresh();
+        return;
+      }
+      const intervalMinutes = draft.scheduled
+        ? Number(draft.intervalMinutes)
+        : 0;
+      if (
+        intervalMinutes > 0 &&
+        !(await confirmChoice(
+          "Confirm schedule",
+          `Schedule this agent every ${intervalMinutes} minutes? Each run can reserve ${Number(draft.maxMinutes) + 10} hosted minutes.`,
+          "Schedule agent",
+        ))
+      )
+        return;
+      const scheduleWindow = {
+        days: draft.scheduleDays,
+        start: draft.scheduleStart,
+        end: draft.scheduleEnd === "00:00" ? "24:00" : draft.scheduleEnd,
+        maxRunsPerMonth: Number(draft.maxRunsPerMonth),
+      };
+      const agent = {
+        name: draft.agentName,
+        task: draft.task,
+        role: draft.role,
+        rules: draft.rules.map(({ method, path, purpose, effect }) => ({
+          methods: [method],
+          path,
+          purpose,
+          effect,
+        })),
+        mcpTools: draft.mcpTools
+          .split("\n")
+          .map((value) => value.trim())
+          .filter(Boolean),
+        mode: draft.mode,
+        maxFindings: draft.mode === "first" ? 1 : Number(draft.maxFindings),
+        maxMinutes: Number(draft.maxMinutes),
+        maxActions: Number(draft.maxActions),
+        intervalMinutes,
+        scheduleWindow,
+      };
+      let savedAgent: Agent;
+      if (editor.type === "setup") {
+        const saved = await request<{ agent: Agent }>("/api/setup", "POST", {
+          project: {
+            name: draft.projectName,
+            origin: draft.projectOrigin,
+            notes: draft.projectNotes,
+            allowLocal: draft.allowLocal,
+            credentialEnv: draft.credentialEnv,
+            mcps: [],
+          },
+          agent,
+        });
+        savedAgent = saved.agent;
+      } else {
+        const existingId = editor.copy ? undefined : editor.id;
+        savedAgent = await request<Agent>(
+          existingId ? `/api/agents/${existingId}` : "/api/agents",
+          existingId ? "PUT" : "POST",
+          {
+            ...agent,
+            projectId: draft.projectId,
+          },
+        );
+      }
+      close();
+      if (editor.copy) window.location.hash = `agent/${savedAgent.id}`;
+      await refresh();
+      if (runNow) start(savedAgent.id);
+    } catch (cause) {
+      const message =
+        cause instanceof Error ? cause.message : "Could not save.";
+      if (message.includes("Add a test path or MCP tool.")) {
+        setScopeError(
+          "In Scope, add a path with Purpose set to Test." +
+            (editor.type === "agent"
+              ? " You can also select an MCP tool in Agent options."
+              : ""),
+        );
+        setError("Complete the Scope section.");
+        requestAnimationFrame(() =>
+          document.getElementById("add-rule")?.focus(),
+        );
+      } else setError(message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void save(
+      (event.nativeEvent as SubmitEvent).submitter?.id === "save-run-editor",
+    );
+  };
+  const openInvalidSection = (event: FormEvent<HTMLFormElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-agent-options]")) setAgentOptionsOpen(true);
+    if (target.closest("[data-project-options]")) setProjectOptionsOpen(true);
+    if (target.closest("#scope-fields"))
+      setScopeError(
+        "Enter a path in the Scope section, or remove the empty rule.",
+      );
+  };
+
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      disablePointerDismissal={saving}
+    >
+      <DialogFrame
+        id="editor"
+        title={titleFor(editor)}
+        description="Required fields appear first. Open an options section only when you need it."
+        onClose={close}
+        wide={editor.type === "agent" || editor.type === "setup"}
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              id="save-editor"
+              form="editor-form"
+              type="submit"
+              disabled={saving}
+            >
+              {actionFor(editor)}
+            </Button>
+            {editor.type === "setup" ||
+            (editor.type === "agent" && (!editor.id || editor.copy)) ? (
+              <Button
+                id="save-run-editor"
+                form="editor-form"
+                type="submit"
+                disabled={saving}
+              >
+                Create and run now
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        <form
+          id="editor-form"
+          onSubmit={onSubmit}
+          onInvalid={openInvalidSection}
+        >
+          {editor.copy ? (
+            <p className="hint">
+              Select the project for the target environment. Review the
+              assignment and scope for that target. Runs, history, credentials,
+              MCP connections, and schedules are not copied.
+            </p>
+          ) : null}
+          {editor.type === "credential" ? (
+            <CredentialFields
+              draft={draft}
+              projectItems={projectItems}
+              update={update}
+            />
+          ) : editor.type === "project" ? (
+            <>
+              <Input
+                id="f-origin"
+                label={marker("Application URL", true)}
+                type="url"
+                required
+                value={draft.projectOrigin}
+                onValueChange={(value) => update("projectOrigin", value)}
+                placeholder="https://staging.example.com"
+              />
+              <ProjectOptions
+                draft={draft}
+                update={update}
+                hosted={Boolean(state.hosted && !state.localTargets)}
+                setup={false}
+                open={projectOptionsOpen}
+                setOpen={setProjectOptionsOpen}
+              />
+            </>
+          ) : (
+            <>
+              {editor.type === "setup" ? (
+                <section className="setup-section">
+                  <h3>Target</h3>
+                  <p>Enter the application URL.</p>
+                  <Input
+                    id="f-projectOrigin"
+                    label={marker("Application URL", true)}
+                    type="url"
+                    required
+                    value={draft.projectOrigin}
+                    onValueChange={(value) => update("projectOrigin", value)}
+                    placeholder="https://staging.example.com"
+                  />
+                </section>
+              ) : (
+                <Select
+                  id="f-projectId"
+                  label={marker("Project", true)}
+                  aria-label="Project"
+                  value={draft.projectId || null}
+                  onValueChange={(value) =>
+                    update("projectId", String(value ?? ""))
+                  }
+                  items={projectItems}
+                  placeholder="Select destination project"
+                  required
+                />
+              )}
+              <section className="setup-section">
+                {editor.type === "setup" ? (
+                  <>
+                    <h3>Assignment</h3>
+                    <p>
+                      Give the agent one clear job and an explicit boundary.
+                    </p>
+                  </>
+                ) : null}
+                <Input
+                  id={editor.type === "setup" ? "f-agentName" : "f-name"}
+                  label={marker("Agent name", true)}
+                  required
+                  maxLength={200}
+                  value={draft.agentName}
+                  onValueChange={(value) => update("agentName", value)}
+                  placeholder="Login validation"
+                />
+                <InputArea
+                  id="f-task"
+                  label={marker("Assignment", true)}
+                  required
+                  rows={3}
+                  value={draft.task}
+                  onValueChange={(value) => update("task", value)}
+                  placeholder="Test invalid login behavior and session persistence."
+                />
+                <ScopeEditor
+                  rules={draft.rules}
+                  error={scopeError}
+                  updateRule={updateRule}
+                  add={() => {
+                    setScopeError("");
+                    update("rules", [...draft.rules, newRule()]);
+                  }}
+                  remove={(id) => {
+                    setScopeError("");
+                    update(
+                      "rules",
+                      draft.rules.filter((rule) => rule.id !== id),
+                    );
+                  }}
+                />
+              </section>
+              {editor.type === "setup" ? (
+                <ProjectOptions
+                  draft={draft}
+                  update={update}
+                  hosted={Boolean(state.hosted && !state.localTargets)}
+                  setup
+                  open={projectOptionsOpen}
+                  setOpen={setProjectOptionsOpen}
+                />
+              ) : null}
+              <AgentOptions
+                draft={draft}
+                update={update}
+                includeMcp={editor.type !== "setup"}
+                open={agentOptionsOpen}
+                setOpen={setAgentOptionsOpen}
+              />
+            </>
+          )}
+          {error ? (
+            <p id="form-error" className="form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </form>
+      </DialogFrame>
+    </Dialog.Root>
+  );
+}
+
+function CredentialFields({
+  draft,
+  projectItems,
+  update,
+}: {
+  draft: Draft;
+  projectItems: Record<string, string>;
+  update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+}) {
+  return (
+    <>
+      <Select
+        id="f-projectId"
+        label={marker("Project", true)}
+        aria-label="Project"
+        value={draft.projectId}
+        onValueChange={(value) => update("projectId", String(value ?? ""))}
+        items={projectItems}
+        required
+      />
+      <Input
+        label={marker("Configured credential variable", true)}
+        required
+        value={draft.credentialEnv}
+        onValueChange={(value) => update("credentialEnv", value)}
+        placeholder="LUX_TARGET_API_TOKEN"
+      />
+      <Input
+        id="f-value"
+        label={marker("Credential value", true)}
+        type="password"
+        required
+        autoComplete="off"
+        maxLength={12000}
+        value={draft.credentialValue}
+        onValueChange={(value) => update("credentialValue", value)}
+        description="Use a credential variable configured on this project or its MCP connection. Values are encrypted and are never shown after saving."
+      />
+    </>
+  );
+}
+
+function ProjectOptions({
+  draft,
+  update,
+  hosted,
+  setup,
+  open,
+  setOpen,
+}: {
+  draft: Draft;
+  update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+  hosted: boolean;
+  setup: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  return (
+    <Collapsible.Root open={open} onOpenChange={setOpen} data-project-options>
+      <Collapsible.DefaultTrigger>
+        Project options <small>Optional</small>
+      </Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel className="options-panel">
+        <Input
+          id="f-projectName"
+          label={marker("Project name", false)}
+          required={false}
+          maxLength={200}
+          value={draft.projectName}
+          onValueChange={(value) => update("projectName", value)}
+          placeholder="Defaults to the application URL"
+        />
+        <InputArea
+          id="f-projectNotes"
+          label={marker("Expected behavior", false)}
+          required={false}
+          rows={3}
+          value={draft.projectNotes}
+          onValueChange={(value) => update("projectNotes", value)}
+          placeholder="Invalid login credentials must return 401."
+          description="Use this only when every agent in the project needs the same result."
+        />
+        <Input
+          label={marker("API credential variable", false)}
+          required={false}
+          value={draft.credentialEnv}
+          onValueChange={(value) => update("credentialEnv", value)}
+          placeholder="LUX_TARGET_API_TOKEN"
+        />
+        {!hosted ? (
+          <Checkbox
+            label="Allow this target on a local or private network (optional)"
+            checked={draft.allowLocal}
+            onCheckedChange={(value) => update("allowLocal", value)}
+          />
+        ) : null}
+        {!setup ? (
+          <InputArea
+            label={marker("MCP connections", false)}
+            required={false}
+            rows={4}
+            value={draft.mcps}
+            onValueChange={(value) => update("mcps", value)}
+            placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"]}]'
+            description="JSON array. Only explicitly permitted read tools can run."
+          />
+        ) : null}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
+  );
+}
+
+function ScopeEditor({
+  rules,
+  error,
+  updateRule,
+  add,
+  remove,
+}: {
+  rules: ScopeRow[];
+  error: string;
+  updateRule: (id: string, patch: Partial<ScopeRow>) => void;
+  add: () => void;
+  remove: (id: string) => void;
+}) {
+  return (
+    <fieldset
+      id="scope-fields"
+      className="scope-editor"
+      aria-invalid={Boolean(error)}
+      aria-describedby="scope-error"
+    >
+      <legend>{marker("Scope", true)}</legend>
+      <div className="scope-head" aria-hidden="true">
+        <span>Method</span>
+        <span>Path</span>
+        <span>Purpose</span>
+        <span>Effect</span>
+        <span />
+      </div>
+      <div id="scope-rules">
+        {rules.map((rule) => (
+          <div className="scope-row" key={rule.id}>
+            <Select
+              aria-label="Request method"
+              value={rule.method}
+              onValueChange={(value) =>
+                updateRule(rule.id, { method: String(value) })
+              }
+              items={methodItems}
+            />
+            <Input
+              aria-label="Request path"
+              required
+              value={rule.path}
+              onValueChange={(value) => updateRule(rule.id, { path: value })}
+              placeholder="/login"
+            />
+            <Select
+              aria-label="Scope purpose"
+              value={rule.purpose}
+              onValueChange={(value) =>
+                updateRule(rule.id, { purpose: value as ScopeRow["purpose"] })
+              }
+              items={purposeItems}
+            />
+            <Select
+              aria-label="Write effect"
+              value={rule.effect}
+              onValueChange={(value) =>
+                updateRule(rule.id, { effect: value as ScopeRow["effect"] })
+              }
+              items={effectItems}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              shape="square"
+              icon={<TrashIcon />}
+              aria-label="Remove scope rule"
+              onClick={() => remove(rule.id)}
+            />
+          </div>
+        ))}
+      </div>
+      <Button
+        id="add-rule"
+        type="button"
+        variant="secondary"
+        icon={<PlusIcon />}
+        onClick={add}
+      >
+        Add scope rule
+      </Button>
+      <p id="scope-error" className="form-error" role="alert" hidden={!error}>
+        {error}
+      </p>
+      <p className="hint">
+        Test marks the surface under review. Support permits setup. Use session
+        only for login or logout writes. Other writes require registered
+        cleanup.
+      </p>
+    </fieldset>
+  );
+}
+
+function AgentOptions({
+  draft,
+  update,
+  includeMcp,
+  open,
+  setOpen,
+}: {
+  draft: Draft;
+  update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+  includeMcp: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  return (
+    <Collapsible.Root open={open} onOpenChange={setOpen} data-agent-options>
+      <Collapsible.DefaultTrigger>
+        Agent options <small>Optional</small>
+      </Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel className="options-panel">
+        <Input
+          label={marker("User role", false)}
+          required={false}
+          value={draft.role}
+          onValueChange={(value) => update("role", value)}
+        />
+        <Select
+          label={marker("Stop rule", false)}
+          aria-label="Stop rule"
+          value={draft.mode}
+          onValueChange={(value) => update("mode", value as Draft["mode"])}
+          items={modeItems}
+        />
+        <div className="field-row">
+          {draft.mode === "coverage" ? (
+            <Input
+              label={marker("Maximum findings", false)}
+              type="number"
+              min={1}
+              max={50}
+              required
+              value={draft.maxFindings}
+              onValueChange={(value) => update("maxFindings", value)}
+            />
+          ) : null}
+          <Input
+            label={marker("Time limit (minutes)", false)}
+            type="number"
+            min={1}
+            max={240}
+            required
+            value={draft.maxMinutes}
+            onValueChange={(value) => update("maxMinutes", value)}
+          />
+          <Input
+            label={marker("Request limit", false)}
+            type="number"
+            min={5}
+            max={1000}
+            required
+            value={draft.maxActions}
+            onValueChange={(value) => update("maxActions", value)}
+          />
+        </div>
+        <Checkbox
+          label="Run on a schedule"
+          checked={draft.scheduled}
+          onCheckedChange={(value) => update("scheduled", value)}
+        />
+        <p className="hint">You can run this agent now without a schedule.</p>
+        {draft.scheduled ? (
+          <fieldset id="schedule-fields" className="schedule-fields">
+            <legend>Schedule</legend>
+            <Input
+              id="f-intervalMinutes"
+              label="Minimum interval (minutes)"
+              type="number"
+              min={1}
+              max={10080}
+              required
+              value={draft.intervalMinutes}
+              onValueChange={(value) => update("intervalMinutes", value)}
+            />
+            <div
+              className="schedule-days"
+              role="group"
+              aria-label="Schedule days (UTC)"
+            >
+              <span>Schedule days (UTC)</span>
+              <div>
+                {weekDays.map((day, index) => (
+                  <Checkbox
+                    key={day}
+                    label={day}
+                    checked={draft.scheduleDays.includes(index)}
+                    onCheckedChange={(checked) =>
+                      update(
+                        "scheduleDays",
+                        checked
+                          ? [...draft.scheduleDays, index].sort()
+                          : draft.scheduleDays.filter(
+                              (value) => value !== index,
+                            ),
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+            <Checkbox.Group
+              legend="Schedule days (UTC)"
+              value={draft.scheduleDays.map(String)}
+              onValueChange={(values) =>
+                update("scheduleDays", values.map(Number))
+              }
+            >
+              {(
+                [
+                  "Sunday",
+                  "Monday",
+                  "Tuesday",
+                  "Wednesday",
+                  "Thursday",
+                  "Friday",
+                  "Saturday",
+                ] as const
+              ).map((day, index) => (
+                <Checkbox.Item key={day} value={String(index)} label={day} />
+              ))}
+            </Checkbox.Group>
+            <div className="field-row">
+              <Input
+                label="Start time (UTC)"
+                type="time"
+                required
+                value={draft.scheduleStart}
+                onValueChange={(value) => update("scheduleStart", value)}
+              />
+              <Input
+                label="End time (UTC)"
+                type="time"
+                required
+                value={draft.scheduleEnd}
+                onValueChange={(value) => update("scheduleEnd", value)}
+              />
+            </div>
+            <Input
+              label="Maximum scheduled runs per month"
+              type="number"
+              min={1}
+              max={1000}
+              required
+              value={draft.maxRunsPerMonth}
+              onValueChange={(value) => update("maxRunsPerMonth", value)}
+            />
+            <p className="hint">
+              An end time of 00:00 means midnight at the end of the day. Failed
+              and stopped runs count toward the monthly limit. Manual starts do
+              not use this count.
+            </p>
+          </fieldset>
+        ) : null}
+        {includeMcp ? (
+          <InputArea
+            label={marker("MCP tool scope", false)}
+            required={false}
+            rows={2}
+            value={draft.mcpTools}
+            onValueChange={(value) => update("mcpTools", value)}
+            placeholder="logs/search"
+            description="One connection and tool per line. Select only tools configured for the project."
+          />
+        ) : null}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
+  );
+}

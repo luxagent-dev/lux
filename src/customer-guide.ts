@@ -1,5 +1,5 @@
 import { attachmentSelectionSchema } from "./finding-report.ts";
-import { zodToJsonSchema } from "zod-to-json-schema";
+import { z } from "zod";
 import { agentSchema, projectSchema, setupSchema, MODEL } from "./domain.ts";
 import { scopes } from "./customer-access.ts";
 
@@ -164,10 +164,12 @@ export const customerGuide = {
     ],
   ],
   schemas: {
-    attachmentSelection: zodToJsonSchema(attachmentSelectionSchema),
-    project: zodToJsonSchema(projectSchema),
-    agent: zodToJsonSchema(agentSchema),
-    setup: zodToJsonSchema(setupSchema),
+    attachmentSelection: z.toJSONSchema(attachmentSelectionSchema, {
+      io: "input",
+    }),
+    project: z.toJSONSchema(projectSchema, { io: "input" }),
+    agent: z.toJSONSchema(agentSchema, { io: "input" }),
+    setup: z.toJSONSchema(setupSchema, { io: "input" }),
   },
   customerTesting: {
     account:
