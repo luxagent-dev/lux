@@ -615,26 +615,45 @@ async function act(fn: () => Promise<void>) {
 }
 async function showPreflight(agentId: string) {
   if (state.hosted && !state.keyPresent) return act(openOpenAISettings);
+  if (pendingAgentId) return;
   pendingAgentId = agentId;
+  notice("Checking agent…");
   const dialog = $<HTMLDialogElement>("preflight-dialog");
   $("preflight-results").innerHTML = "<p>Checking the run boundary…</p>";
   $("preflight-error").textContent = "";
   $<HTMLButtonElement>("confirm-start").disabled = true;
-  dialog.showModal();
   try {
     const result = await request<Preflight>(
       `/api/agents/${agentId}/preflight`,
       "POST",
       {},
     );
-    if (pendingAgentId !== agentId || !dialog.open) return;
+    if (pendingAgentId !== agentId) return;
     $("preflight-results").innerHTML =
       `<div class="preflight-list">${result.checks.map((check) => `<div class="preflight-check ${check.status}"><span aria-hidden="true">${check.status === "pass" ? "✓" : check.status === "warning" ? "!" : "×"}</span><div><strong>${esc(check.label)}</strong><p>${esc(check.detail)}</p></div></div>`).join("")}</div><div class="reservation"><strong>Run reservation</strong><p>${result.reservation.minutes} minutes · ${result.reservation.actions} requests${result.reservation.remainingAfterRun === undefined ? "" : ` · ${result.reservation.remainingAfterRun} monthly minutes remain after reservation`}</p></div>`;
+    if (
+      result.ready &&
+      result.checks.every((check) => check.status === "pass")
+    ) {
+      await startAgent(agentId);
+      return;
+    }
     $<HTMLButtonElement>("confirm-start").disabled = !result.ready;
+    dialog.showModal();
   } catch (error) {
     $("preflight-error").textContent =
       error instanceof Error ? error.message : "The run check failed.";
+    dialog.showModal();
+  } finally {
+    notice("");
   }
+}
+async function startAgent(agentId: string) {
+  const run = await request<Run>(`/api/agents/${agentId}/runs`, "POST", {});
+  $<HTMLDialogElement>("preflight-dialog").close();
+  pendingAgentId = "";
+  location.hash = `run/${run.id}`;
+  await refresh();
 }
 async function loadWorkspace() {
   $("workspace-error").textContent = "";
@@ -1058,9 +1077,7 @@ $<HTMLButtonElement>("confirm-start").addEventListener("click", () => {
     const button = $<HTMLButtonElement>("confirm-start");
     button.disabled = true;
     try {
-      const run = await request<Run>(`/api/agents/${agentId}/runs`, "POST", {});
-      $<HTMLDialogElement>("preflight-dialog").close();
-      location.hash = `run/${run.id}`;
+      await startAgent(agentId);
     } finally {
       button.disabled = false;
     }

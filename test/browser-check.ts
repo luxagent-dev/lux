@@ -95,12 +95,31 @@ try {
   await page
     .getByRole("button", { name: "Start agent", exact: true })
     .waitFor();
+  assert(
+    await page
+      .getByRole("button", { name: "Start agent", exact: true })
+      .isEnabled(),
+  );
   assert.equal(app.store.list("agent")[0]!.intervalMinutes, 0);
   assert.equal(app.store.list("run").length, 0);
   await page
     .locator("#preflight-dialog")
     .getByRole("button", { name: "Cancel", exact: true })
     .click();
+  delete process.env.OPENAI_API_KEY;
+  await page.getByRole("button", { name: "Run now", exact: true }).click();
+  await page.locator("#preflight-dialog").waitFor({ state: "visible" });
+  assert(
+    await page
+      .getByRole("button", { name: "Start agent", exact: true })
+      .isDisabled(),
+  );
+  assert.equal(app.store.list("run").length, 0);
+  await page
+    .locator("#preflight-dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  process.env.OPENAI_API_KEY = "local-test-not-real";
   await page.goto(app.origin + "/#agents");
   await page
     .getByRole("button", {
@@ -196,8 +215,30 @@ try {
     app.store.get("agent", savedAgent.id).scheduleWindow,
     savedAgent.scheduleWindow,
   );
-  await page.getByRole("button", { name: "Run now", exact: true }).click();
-  await page.getByRole("button", { name: "Start agent", exact: true }).click();
+  await page.route("**/api/agents/*/preflight", async (route) => {
+    const response = await route.fetch();
+    const result = await response.json();
+    await route.fulfill({
+      json: {
+        ...result,
+        ready: true,
+        checks: result.checks.map((check: object) => ({
+          ...check,
+          status: "pass",
+        })),
+      },
+    });
+  });
+  await page
+    .getByRole("button", { name: "Run now", exact: true })
+    .evaluate((button) => {
+      (button as HTMLButtonElement).click();
+      (button as HTMLButtonElement).click();
+    });
+  await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  assert(await page.locator("#preflight-dialog").isHidden());
+  assert.equal(app.store.list("run").length, 1);
+  await page.unroute("**/api/agents/*/preflight");
   await page
     .getByRole("heading", { name: "Login and session behavior" })
     .waitFor();
