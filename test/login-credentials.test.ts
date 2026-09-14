@@ -441,6 +441,36 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
         }),
       /valid URL encoding/,
     );
+    for (const password of [
+      "review%abpassword",
+      "%ab",
+      "Ab%3eZ",
+      "literal%25ab",
+    ]) {
+      runner.executor.login.password = password;
+      const encoded = encodeURIComponent(password);
+      for (const path of [
+        encoded,
+        encoded.replace(/%[a-f0-9]{2}/gi, (escape) => escape.toLowerCase()),
+        encodeURIComponent(encoded),
+      ]) {
+        const before = requests.length;
+        const url = origin + "/" + path;
+        await assert.rejects(
+          () =>
+            runner.executor.http(run, { identity: "http", method: "GET", url }),
+          /must not be sent in a URL/,
+        );
+        await assert.rejects(
+          () => browser("navigate", { url }),
+          /must not be sent in a URL/,
+        );
+        assert.equal(requests.length, before);
+      }
+    }
+    runner.executor.login.password = login.password;
+    const originalUsername = login.username;
+    login.username = "a";
     runner.executor.login.username = "a";
     const shortLoginEvidence = await runner.executor.http(run, {
       identity: "http",
@@ -450,7 +480,32 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     assert.equal(shortLoginEvidence.runId, run.id);
     assert.equal(shortLoginEvidence.phase, "explore");
     assert.equal(shortLoginEvidence.observation.status, 200);
-    runner.executor.login.username = login.username;
+    assert.equal(shortLoginEvidence.observation.url, origin + "/api?page=1");
+    const formBody = new URLSearchParams({
+      username: "{{login:username}}",
+      password: "{{login:password}}",
+    }).toString();
+    const formLogin = await runner.executor.http(run, {
+      identity: "short-login",
+      method: "POST",
+      url: origin + "/login",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: formBody,
+    });
+    assert.equal(formLogin.observation.status, 200);
+    assert.equal(formLogin.action.body, formBody);
+    assert.equal(formLogin.action.url, origin + "/login");
+    const replay = await runner.executor.http(run, {
+      identity: "short-login-replay",
+      method: String(formLogin.action.method),
+      url: String(formLogin.action.url),
+      headers: formLogin.action.headers as Record<string, string>,
+      body: String(formLogin.action.body),
+    });
+    assert.equal(replay.observation.status, 200);
+    assert.notEqual(replay.contextId, formLogin.contextId);
+    login.username = originalUsername;
+    runner.executor.login.username = originalUsername;
     const requestsBefore = requests.length;
     store.update("run", run.id, { state: "cleaning" });
     await assert.rejects(
@@ -514,6 +569,57 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     store.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("form fields and URL structure survive credential redaction", () => {
+  const url = "https://example.test/api/login?page=1";
+  const body = new URLSearchParams([
+    ["username", "{{login:username}}"],
+    ["password", "{{login:password}}"],
+    ["tag", "one"],
+    ["tag", "two"],
+  ]).toString();
+  const record = {
+    action: {
+      url,
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    },
+    observation: { url, body: "a" },
+  };
+  const clean = redactEvidence(record, ["a"]);
+  assert.deepEqual(clean.action, record.action);
+  assert.equal(clean.observation.url, url);
+  assert.equal(new URL(clean.observation.url).hostname, "example.test");
+  assert.equal(clean.observation.body, "[redacted]");
+  assert.deepEqual(redactEvidence(clean, ["a"]), clean);
+  const cleanup = redactRecord({ url, verifyUrl: url, body }, ["a"]);
+  assert.equal(cleanup.url, url);
+  assert.equal(cleanup.verifyUrl, url);
+  assert.equal(cleanup.body, body);
+  const privateUrl =
+    "https://example.test/users/a?password=private-value&opaque=private-value#private-value";
+  const privateBody =
+    "password=private-value&opaque=private-value&tag=one&tag=two";
+  const hidden = redactEvidence(
+    {
+      action: { ...record.action, url: privateUrl, body: privateBody },
+      observation: { url: privateUrl, body: "private-value" },
+    },
+    ["a", "private-value"],
+  );
+  for (const safeUrl of [hidden.action.url, hidden.observation.url]) {
+    const parsed = new URL(safeUrl);
+    assert.equal(parsed.hostname, "example.test");
+    assert.equal(decodeURIComponent(parsed.pathname), "/users/[redacted]");
+    assert(!decodeURIComponent(safeUrl).includes("private-value"));
+  }
+  const fields = new URLSearchParams(hidden.action.body);
+  assert.equal(fields.get("password"), "[redacted]");
+  assert.equal(fields.get("opaque"), "[redacted]");
+  assert.deepEqual(fields.getAll("tag"), ["one", "two"]);
+  assert.deepEqual(redactEvidence(hidden, ["a", "private-value"]), hidden);
 });
 
 test("credential redaction preserves system fields and login references", () => {

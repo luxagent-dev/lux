@@ -129,18 +129,23 @@ export class Executor {
       );
     }
     const u = new URL(url, run.snapshot.project.origin);
-    let path = u.pathname + u.search + u.hash;
+    const rawPath = u.pathname + u.search + u.hash;
+    let path = rawPath;
     // Normalize percent escapes before checking; lower-case escapes are valid too.
     try {
       path = decodeURIComponent(path);
     } catch {
       ensure(!this.login, "Login credentials require valid URL encoding.");
     }
-    path = path.replace(/%[a-f0-9]{2}/gi, (escape) => escape.toUpperCase());
+    const paths = [
+      rawPath,
+      path,
+      path.replace(/%[a-f0-9]{2}/gi, (escape) => escape.toUpperCase()),
+    ];
     ensure(
       !this.login ||
         (!secretVariants([this.login.password]).some((secret) =>
-          path.includes(secret),
+          paths.some((candidate) => candidate.includes(secret)),
         ) &&
           ![...u.searchParams.values()].some((value) =>
             value.includes(this.login!.username),

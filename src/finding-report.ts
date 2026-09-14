@@ -136,11 +136,102 @@ export function evidenceScreenshot(evidence: Evidence): Buffer {
 
 // Call only for Lux records, not target response objects. These fields identify
 // records or control execution; they are not text returned by the target.
+function redactRequestBody(
+  body: string,
+  headers: unknown,
+  secrets: string[],
+): string {
+  try {
+    const parsed = JSON.parse(body);
+    const safe = JSON.stringify(redact(parsed, secrets));
+    return safe === JSON.stringify(parsed) ? body : safe;
+  } catch {
+    /* A request body can use form encoding instead of JSON. */
+  }
+  const contentType =
+    headers && typeof headers === "object"
+      ? Object.entries(headers).find(
+          ([key]) => key.toLowerCase() === "content-type",
+        )?.[1]
+      : undefined;
+  if (
+    (typeof contentType === "string" &&
+      contentType.startsWith("application/x-www-form-urlencoded")) ||
+    (!contentType && /^[^=&\s]+=[\s\S]*$/.test(body))
+  ) {
+    const fields = [...new URLSearchParams(body)];
+    const safe = fields.map(
+      ([key, value]) =>
+        [key, redact({ [key]: value }, secrets)[key]!] as [string, string],
+    );
+    return safe.every((entry, index) => entry[1] === fields[index]![1])
+      ? body
+      : new URLSearchParams(safe).toString();
+  }
+  return redact(body, secrets);
+}
+
+// Hosts and route syntax are metadata. A credential is private when used as a
+// complete path component or as query/fragment data, not when a letter happens
+// to occur in a host or route name. Keep redacted URLs valid and replayable.
+function redactRecordUrl(value: unknown, secrets: string[]): unknown {
+  if (typeof value !== "string") return redact(value, secrets);
+  try {
+    const url = new URL(value, "https://redaction.invalid");
+    if (!["https:", "http:"].includes(url.protocol))
+      return redact(value, secrets);
+    const before = url.href;
+    if (url.username) url.username = "[redacted]";
+    if (url.password) url.password = "[redacted]";
+    url.pathname = url.pathname
+      .split("/")
+      .map((segment) => {
+        const decoded = decodeURIComponent(segment);
+        const safe = redact(
+          decoded,
+          secrets.filter((secret) => secret === decoded),
+        );
+        return safe === decoded ? segment : encodeURIComponent(safe);
+      })
+      .join("/");
+    const entries = [...url.searchParams];
+    const safe = entries.map(
+      ([key, item]) =>
+        [key, redact({ [key]: item }, secrets)[key]!] as [string, string],
+    );
+    if (safe.some((entry, index) => entry[1] !== entries[index]![1]))
+      url.search = new URLSearchParams(safe).toString();
+    if (url.hash) {
+      const fragment = decodeURIComponent(url.hash.slice(1));
+      const clean = redact(fragment, secrets);
+      if (clean !== fragment) url.hash = encodeURIComponent(clean);
+    }
+    if (url.href === before) return value;
+    return /^[a-z][a-z0-9+.-]*:/i.test(value)
+      ? url.href
+      : url.pathname + url.search + url.hash;
+  } catch {
+    return redact(value, secrets);
+  }
+}
+
 export function redactRecord<T extends object>(
   record: T,
   secrets: string[] = [],
 ): T {
   const clean = redact(record, secrets);
+  for (const key of ["url", "verifyUrl", "surface"])
+    if (Object.hasOwn(record, key))
+      (clean as Record<string, unknown>)[key] = redactRecordUrl(
+        (record as Record<string, unknown>)[key],
+        secrets,
+      );
+  if ("body" in record && typeof record.body === "string")
+    (clean as Record<string, unknown>).body = redactRequestBody(
+      record.body,
+      undefined,
+      secrets,
+    );
   for (const key of [
     "id",
     "runId",
@@ -204,15 +295,14 @@ export function redactRecord<T extends object>(
       "tool",
     ])
       if (Object.hasOwn(action, key)) safe[key] = action[key];
+    if (action.headers && typeof action.headers === "object") {
+      const headers = safe.headers as Record<string, unknown>;
+      for (const [key, value] of Object.entries(action.headers))
+        if (key.toLowerCase() === "content-type") headers[key] = value;
+    }
+    if ("url" in action) safe.url = redactRecordUrl(action.url, secrets);
     if (typeof action.body === "string") {
-      try {
-        const parsed = JSON.parse(action.body);
-        const redacted = JSON.stringify(redact(parsed, secrets));
-        safe.body =
-          redacted === JSON.stringify(parsed) ? action.body : redacted;
-      } catch {
-        /* Non-JSON bodies retain the text redaction above. */
-      }
+      safe.body = redactRequestBody(action.body, action.headers, secrets);
     }
     (clean as Record<string, unknown>).action = safe;
   }
@@ -260,6 +350,8 @@ export function redactEvidence<T extends { observation: Observation }>(
 ): T {
   const { screenshot, ...observation } = evidence.observation;
   const clean = redactRecord({ ...evidence, observation }, secrets);
+  if (observation.url !== undefined)
+    clean.observation.url = redactRecordUrl(observation.url, secrets) as string;
   if (screenshot !== undefined)
     clean.observation.screenshot = screenshotSchema.parse(screenshot);
   return clean;
