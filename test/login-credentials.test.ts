@@ -11,6 +11,11 @@ import { hostedAPI } from "../src/hosted-api.ts";
 import { saveLogin, readLogin } from "../src/login-credentials.ts";
 import { digest, unseal } from "../src/secrets.ts";
 import { workerAPI } from "../src/worker-api.ts";
+import {
+  redactEvidence,
+  redactRecord,
+  redactToolResult,
+} from "../src/finding-report.ts";
 
 test(
   "login credentials stay encrypted, isolated, immutable during work, and worker-only",
@@ -31,7 +36,7 @@ test(
     const store = new PostgresStore(`login-${randomUUID()}`);
     const other = new PostgresStore(`other-${randomUUID()}`);
     const login = {
-      username: "dummy@example.test",
+      username: "a",
       password: 'quoted-"<&-password',
     };
     try {
@@ -154,6 +159,57 @@ test(
       ).json();
       assert.deepEqual(boot.value.login, login);
       assert.deepEqual(boot.value.credentials, {});
+      const coverage = (
+        await (
+          await rpc(
+            "store",
+            [
+              "coverage",
+              {
+                runId: run.id,
+                key: "a-coverage",
+                description: "a",
+                status: "planned",
+                evidenceIds: [],
+              },
+            ],
+            "insert",
+          )
+        ).json()
+      ).value;
+      assert.equal(coverage.runId, run.id);
+      assert.equal(coverage.status, "planned");
+      assert.equal(coverage.key, "a-coverage");
+      assert.equal(coverage.description, "[redacted]");
+      await rpc(
+        "store",
+        [
+          "coverage",
+          coverage.id,
+          { status: "blocked", description: login.password },
+        ],
+        "update",
+      );
+      assert.equal(
+        (await store.get("coverage", coverage.id)).status,
+        "blocked",
+      );
+      await rpc("store", [run.id, "explore", "short-login"], "beginCall");
+      await rpc(
+        "store",
+        [
+          run.id,
+          "explore",
+          "short-login",
+          { success: true, output: JSON.stringify(coverage) },
+        ],
+        "finishCall",
+      );
+      const result = JSON.parse(
+        (await store.call(run.id, "explore", "short-login"))!.result!,
+      );
+      assert.equal(JSON.parse(result.output).id, coverage.id);
+      assert.equal(JSON.parse(result.output).runId, run.id);
       await rpc("store", [run.id, `Echo ${login.password}`], "event");
       assert(
         !JSON.stringify(await store.forRun("event", run.id)).includes(
@@ -351,6 +407,50 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     assert(shot.observation.screenshot);
     assert(!JSON.stringify(store.list("evidence")).includes(login.password));
     assert(requests.every((request) => request.authorization === undefined));
+    for (const url of [
+      origin + "/" + encodeURIComponent(login.password),
+      origin + "/" + encodeURIComponent(login.password).toLowerCase(),
+      origin + "/?value=" + encodeURIComponent(login.password),
+      origin + "/#" + encodeURIComponent(login.password),
+      origin +
+        "/" +
+        encodeURIComponent(encodeURIComponent(login.password).toLowerCase()),
+    ]) {
+      const before = requests.length;
+      await assert.rejects(
+        () =>
+          runner.executor.http(run, { identity: "http", method: "GET", url }),
+        /must not be sent in a URL/,
+      );
+      await assert.rejects(
+        () => browser("navigate", { url }),
+        /must not be sent in a URL/,
+      );
+      assert.equal(requests.length, before);
+    }
+    await assert.rejects(
+      () =>
+        runner.executor.http(run, {
+          identity: "http",
+          method: "GET",
+          url:
+            origin +
+            "/" +
+            encodeURIComponent(login.password).toLowerCase() +
+            "%",
+        }),
+      /valid URL encoding/,
+    );
+    runner.executor.login.username = "a";
+    const shortLoginEvidence = await runner.executor.http(run, {
+      identity: "http",
+      method: "GET",
+      url: origin + "/api?page=1",
+    });
+    assert.equal(shortLoginEvidence.runId, run.id);
+    assert.equal(shortLoginEvidence.phase, "explore");
+    assert.equal(shortLoginEvidence.observation.status, 200);
+    runner.executor.login.username = login.username;
     const requestsBefore = requests.length;
     store.update("run", run.id, { state: "cleaning" });
     await assert.rejects(
@@ -414,4 +514,62 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     store.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("credential redaction preserves system fields and login references", () => {
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const evidence = {
+    id,
+    runId: id,
+    contextId: id,
+    phase: "explore",
+    kind: "browser",
+    action: {
+      action: "navigate",
+      identity: "a",
+      selector: "[name=password]",
+      body: '{ "username": "{{login:username}}", "password": "{{login:password}}" }',
+    },
+    observation: { body: "a", controls: [{ id: "a", text: "a" }] },
+  };
+  const clean = redactEvidence(evidence, ["a"]);
+  assert.equal(clean.id, id);
+  assert.equal(clean.runId, id);
+  assert.equal(clean.contextId, id);
+  assert.deepEqual(clean.action, evidence.action);
+  assert.equal(clean.observation.body, "[redacted]");
+  assert.equal(clean.observation.controls[0]!.id, "[redacted]");
+  assert.deepEqual(redactEvidence(clean, ["a"]), clean);
+  const record = {
+    state: "running",
+    phase: "verify",
+    candidateId: id,
+    evidenceIds: [id],
+    error: "a",
+    assertion: { field: "status", operator: "equals", value: "a" },
+  };
+  const saved = redactRecord(record, ["a", "running"]);
+  assert.equal(saved.state, "running");
+  assert.equal(saved.candidateId, id);
+  assert.deepEqual(saved.assertion, {
+    field: "status",
+    operator: "equals",
+    value: "[redacted]",
+  });
+  const result = redactToolResult(
+    {
+      success: true,
+      output: JSON.stringify({
+        candidate: { ...record, id },
+        evidence: [evidence],
+        coverage: [],
+      }),
+    },
+    ["a"],
+  );
+  assert(result && typeof result === "object" && "output" in result);
+  const output = JSON.parse(String(result.output));
+  assert.equal(output.candidate.id, id);
+  assert.equal(output.evidence[0].id, id);
+  assert.equal(output.evidence[0].observation.body, "[redacted]");
 });

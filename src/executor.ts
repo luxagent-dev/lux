@@ -129,8 +129,22 @@ export class Executor {
       );
     }
     const u = new URL(url, run.snapshot.project.origin);
+    let path = u.pathname + u.search + u.hash;
+    // Normalize percent escapes before checking; lower-case escapes are valid too.
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      ensure(!this.login, "Login credentials require valid URL encoding.");
+    }
+    path = path.replace(/%[a-f0-9]{2}/gi, (escape) => escape.toUpperCase());
     ensure(
-      !this.loginSecrets().some((secret) => u.search.includes(secret)),
+      !this.login ||
+        (!secretVariants([this.login.password]).some((secret) =>
+          path.includes(secret),
+        ) &&
+          ![...u.searchParams.values()].some((value) =>
+            value.includes(this.login!.username),
+          )),
       "Login credentials must not be sent in a URL.",
     );
     const dashboardPort = process.env.PORT || "3100";

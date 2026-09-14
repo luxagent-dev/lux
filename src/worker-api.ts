@@ -1,4 +1,8 @@
-import { redactEvidence } from "./finding-report.ts";
+import {
+  redactEvidence,
+  redactRecord,
+  redactToolResult,
+} from "./finding-report.ts";
 import { readLogin } from "./login-credentials.ts";
 import { z } from "zod";
 import { ensure, redact, evidenceText, checkAssertion } from "./domain.ts";
@@ -92,7 +96,12 @@ async function storeOperation(
       call = z.string().max(200).parse(args[2]);
     if (method === "call") return store.call(id, phase, call);
     if (method === "beginCall") return store.beginCall(id, phase, call);
-    return store.finishCall(id, phase, call, redact(args[3], secrets));
+    return store.finishCall(
+      id,
+      phase,
+      call,
+      redactToolResult(args[3], secrets),
+    );
   }
   if (method === "insert") {
     const kind = relatedSchema.parse(args[0]),
@@ -123,7 +132,7 @@ async function storeOperation(
       kind,
       (kind === "evidence"
         ? redactEvidence(data as unknown as Records["evidence"], secrets)
-        : redact(data, secrets)) as Omit<
+        : redactRecord(data, secrets)) as Omit<
         Records[typeof kind],
         keyof RecordBase
       >,
@@ -312,7 +321,7 @@ async function storeOperation(
         data.duplicateOf = duplicate.id;
       }
     }
-    return store.update(kind, recordId, redact(data, secrets));
+    return store.update(kind, recordId, redactRecord(data, secrets));
   }
   throw new Error("Unsupported worker storage operation.");
 }

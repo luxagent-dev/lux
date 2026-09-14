@@ -496,8 +496,13 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
     if (/password|passwd|secret|token|authorization|cookie|api.?key/i.test(key))
       return reference(v) ? v : "[redacted]";
     if (typeof v === "string") {
+      if (reference(v)) return v;
       let s = v;
-      for (const secret of secrets) s = s.split(secret).join("[redacted]");
+      for (const secret of secrets)
+        s = s
+          .split("[redacted]")
+          .map((part) => part.split(secret).join("[redacted]"))
+          .join("[redacted]");
       return s
         .replace(/Bearer\s+[^\s"<>]+/gi, (value) =>
           reference(value) ? value : "Bearer [redacted]",

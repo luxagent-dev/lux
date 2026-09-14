@@ -134,13 +134,132 @@ export function evidenceScreenshot(evidence: Evidence): Buffer {
   );
 }
 
+// Call only for Lux records, not target response objects. These fields identify
+// records or control execution; they are not text returned by the target.
+export function redactRecord<T extends object>(
+  record: T,
+  secrets: string[] = [],
+): T {
+  const clean = redact(record, secrets);
+  for (const key of [
+    "id",
+    "runId",
+    "projectId",
+    "agentId",
+    "contextId",
+    "candidateId",
+    "evidenceIds",
+    "duplicateOf",
+    "fingerprint",
+    "createdAt",
+    "updatedAt",
+    "kind",
+    "phase",
+    "state",
+    "status",
+    "severity",
+    "method",
+    "key",
+    "identity",
+    "sessionId",
+    "explorerSessionId",
+    "verifierSessionIds",
+    "ignoredTurnId",
+    "sessionAttempt",
+    "fixContext",
+    "fixEvidenceId",
+    "fixResult",
+  ]) {
+    if (Object.hasOwn(record, key))
+      (clean as Record<string, unknown>)[key] = (
+        record as Record<string, unknown>
+      )[key];
+  }
+  if (
+    "assertion" in record &&
+    record.assertion &&
+    typeof record.assertion === "object"
+  ) {
+    const assertion = record.assertion as Record<string, unknown>;
+    (clean as Record<string, unknown>).assertion = {
+      ...redact(assertion, secrets),
+      field: assertion.field,
+      operator: assertion.operator,
+    };
+  }
+  if (
+    "action" in record &&
+    record.action &&
+    typeof record.action === "object"
+  ) {
+    const action = record.action as Record<string, unknown>;
+    const safe = redact(action, secrets);
+    for (const key of [
+      "method",
+      "action",
+      "identity",
+      "selector",
+      "key",
+      "connection",
+      "tool",
+    ])
+      if (Object.hasOwn(action, key)) safe[key] = action[key];
+    if (typeof action.body === "string") {
+      try {
+        const parsed = JSON.parse(action.body);
+        const redacted = JSON.stringify(redact(parsed, secrets));
+        safe.body =
+          redacted === JSON.stringify(parsed) ? action.body : redacted;
+      } catch {
+        /* Non-JSON bodies retain the text redaction above. */
+      }
+    }
+    (clean as Record<string, unknown>).action = safe;
+  }
+  return clean;
+}
+
+export function redactToolResult(result: unknown, secrets: string[]) {
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("success" in result) ||
+    result.success !== true
+  )
+    return redact(result, secrets);
+  if (!("output" in result) || typeof result.output !== "string")
+    return redact(result, secrets);
+  let output: unknown;
+  try {
+    output = JSON.parse(result.output);
+  } catch {
+    return redact(result, secrets);
+  }
+  const records = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(records);
+    if (!value || typeof value !== "object") return redact(value, secrets);
+    const clean =
+      "observation" in value
+        ? redactEvidence(value as { observation: Observation }, secrets)
+        : redactRecord(value, secrets);
+    // inspect_run returns records in these three containers.
+    for (const key of ["candidate", "coverage", "evidence"])
+      if (Object.hasOwn(value, key))
+        (clean as Record<string, unknown>)[key] = records(
+          (value as Record<string, unknown>)[key],
+        );
+    return clean;
+  };
+  return { success: true, output: JSON.stringify(records(output)) };
+}
+
 // Redact text, but preserve validated image bytes. Text replacement corrupts JPEG data.
 export function redactEvidence<T extends { observation: Observation }>(
   evidence: T,
   secrets: string[] = [],
 ): T {
   const { screenshot, ...observation } = evidence.observation;
-  const clean = redact({ ...evidence, observation }, secrets);
+  const clean = redactRecord({ ...evidence, observation }, secrets);
   if (screenshot !== undefined)
     clean.observation.screenshot = screenshotSchema.parse(screenshot);
   return clean;
