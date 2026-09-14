@@ -8,6 +8,8 @@ export type Inbox = {
   id: string;
   content: string;
   reply_id: string | null;
+  source_message_id: string | null;
+  request_key: string | null;
   attempts: number;
   created_at: number;
   reply_attempt_at: number | null;
@@ -19,6 +21,8 @@ export type Watch = {
   attempt_at: number | null;
   attempts: number;
   notified: number;
+  progress_id: string | null;
+  last_state: string | null;
 };
 export class DiscordStore {
   readonly db: DatabaseSync;
@@ -41,6 +45,15 @@ export class DiscordStore {
   CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,content TEXT NOT NULL,created_at INTEGER NOT NULL,reply_id TEXT,reply_attempt_at INTEGER,attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,done INTEGER NOT NULL DEFAULT 0,response TEXT);
   CREATE TABLE IF NOT EXISTS watches(id TEXT PRIMARY KEY,run_id TEXT NOT NULL UNIQUE,reply_id TEXT,attempt_at INTEGER,attempts INTEGER NOT NULL DEFAULT 0,notified INTEGER NOT NULL DEFAULT 0,last_state TEXT);
   `);
+    const columns = this.db.prepare("PRAGMA table_info(inbox)").all() as {
+      name: string;
+    }[];
+    for (const column of ["source_message_id", "request_key"])
+      if (!columns.some((c) => c.name === column))
+        this.db.exec(`ALTER TABLE inbox ADD COLUMN ${column} TEXT`);
+    this.db.exec(
+      "CREATE UNIQUE INDEX IF NOT EXISTS inbox_request_key ON inbox(request_key) WHERE request_key IS NOT NULL",
+    );
     const fingerprint = createHash("sha256").update(identity).digest("hex");
     ensure(
       !this.setting("identity") || this.setting("identity") === fingerprint,
@@ -61,8 +74,21 @@ export class DiscordStore {
       )
       .run(key, value);
   }
-  add(id: string, content: string, now = Date.now()) {
-    if (this.db.prepare("SELECT 1 FROM inbox WHERE id=?").get(id)) return false;
+  add(
+    id: string,
+    content: string,
+    now = Date.now(),
+    source?: string,
+    requestKey?: string,
+  ) {
+    if (
+      this.db
+        .prepare(
+          "SELECT 1 FROM inbox WHERE id=? OR (request_key IS NOT NULL AND request_key=?)",
+        )
+        .get(id, requestKey ?? null)
+    )
+      return false;
     ensure(
       (
         this.db
@@ -72,8 +98,10 @@ export class DiscordStore {
       "Discord command queue is full.",
     );
     this.db
-      .prepare("INSERT INTO inbox(id,content,created_at) VALUES(?,?,?)")
-      .run(id, content, now);
+      .prepare(
+        "INSERT INTO inbox(id,content,created_at,source_message_id,request_key) VALUES(?,?,?,?,?)",
+      )
+      .run(id, content, now, source ?? null, requestKey ?? null);
     return true;
   }
   next(now = Date.now()) {
@@ -122,13 +150,14 @@ export class DiscordStore {
   pendingResponses() {
     return this.db
       .prepare(
-        "SELECT id,reply_id,response,reply_attempt_at FROM inbox WHERE done=1 AND response IS NOT NULL AND reply_id IS NOT NULL LIMIT 20",
+        "SELECT id,reply_id,response,reply_attempt_at,source_message_id FROM inbox WHERE done=1 AND response IS NOT NULL AND reply_id IS NOT NULL LIMIT 20",
       )
       .all() as {
       id: string;
       reply_id: string;
       response: string;
       reply_attempt_at: number;
+      source_message_id: string | null;
     }[];
   }
   delivered(id: string) {
@@ -136,8 +165,22 @@ export class DiscordStore {
   }
   watches() {
     return this.db
-      .prepare("SELECT * FROM watches WHERE notified=0 ORDER BY id LIMIT 20")
+      .prepare(
+        "SELECT watches.*, inbox.reply_id AS progress_id FROM watches LEFT JOIN inbox ON inbox.id=watches.id WHERE notified=0 ORDER BY watches.id LIMIT 20",
+      )
       .all() as Watch[];
+  }
+  refreshProgress(replyId: string) {
+    this.db
+      .prepare(
+        "UPDATE watches SET last_state=NULL WHERE id IN (SELECT id FROM inbox WHERE reply_id=?)",
+      )
+      .run(replyId);
+  }
+  progress(id: string, state: string) {
+    this.db
+      .prepare("UPDATE watches SET last_state=? WHERE id=?")
+      .run(state, id);
   }
   watchAttempt(id: string) {
     this.db
@@ -154,7 +197,7 @@ export class DiscordStore {
   prune() {
     this.db
       .prepare(
-        "DELETE FROM inbox WHERE done=1 AND response IS NULL AND created_at<? AND id NOT IN (SELECT id FROM watches WHERE notified=0)",
+        "DELETE FROM inbox WHERE done=1 AND response IS NULL AND request_key IS NULL AND created_at<? AND id NOT IN (SELECT id FROM watches WHERE notified=0)",
       )
       .run(Date.now() - 30 * 86400000);
   }
