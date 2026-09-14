@@ -226,6 +226,32 @@ try {
   await page.getByText(/Loading your Lux workspace/).waitFor();
   releaseSettings();
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
+  assert(await page.getByText("Your workspace", { exact: true }).isHidden());
+  assert(
+    await page.getByText("API key configured", { exact: true }).isHidden(),
+  );
+  assert(await page.getByText("Warning", { exact: true }).isHidden());
+  assert(await page.locator("#usage-warning").isHidden());
+  await page.unroute("**/api/state");
+  let limitCase = "minutes";
+  await page.route("**/api/state", async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    if (limitCase === "minutes") data.usage.remainingMinutes = 0;
+    else data.usage.activeWorkers = data.usage.concurrentRuns;
+    await route.fulfill({ response, json: data });
+  });
+  await page
+    .locator("#usage-warning")
+    .filter({ hasText: "monthly allowance is fully reserved" })
+    .waitFor();
+  limitCase = "slots";
+  await page
+    .locator("#usage-warning")
+    .filter({ hasText: "All run slots are in use" })
+    .waitFor();
+  await page.unroute("**/api/state");
+  await page.locator("#usage-warning").waitFor({ state: "hidden" });
   assert(await page.locator("#usage-content").isHidden());
   await page
     .getByRole("button", { name: "Usage and limits", exact: true })
@@ -369,11 +395,17 @@ try {
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
-  await page.getByRole("button", { name: "Stop and clean up" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Stop and clean up", exact: true })
+    .click();
   assert(
     await page.getByText("Model sessions started", { exact: true }).isHidden(),
   );
-  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   assert.match(
@@ -382,6 +414,14 @@ try {
   );
   assert.match(await page.locator("#usage-ledger").innerText(), /0 \/ 30/);
   await page.getByText("Stopping", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  assert(
+    await page
+      .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+      .isHidden(),
+  );
+  await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   await openSetting("OpenAI key");
   assert.equal(
     await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
@@ -399,8 +439,9 @@ try {
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.run-row").first().click();
-  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
   const records = await pool.query(
     "SELECT data FROM lux_records WHERE owner=$1 AND kind='run'",
     [owner],

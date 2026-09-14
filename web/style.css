@@ -253,6 +253,9 @@ pre {
   border-bottom: 1px solid var(--color-kumo-line);
   background: var(--color-kumo-canvas);
 }
+.app-header > :last-child {
+  margin-left: auto;
+}
 .breadcrumb {
   display: flex;
   min-width: 0;
@@ -863,9 +866,6 @@ pre {
   .mobile-nav-trigger {
     display: block;
   }
-  .app-header > :last-child {
-    margin-left: auto;
-  }
   .page-shell {
     padding: 24px 15px 48px;
   }
@@ -1042,8 +1042,13 @@ textarea,
 .run-layout {
   display: block;
 }
-#run-details {
-  margin-top: 24px;
+.run-details {
+  display: grid;
+  gap: 24px;
+}
+.run-details > section + section {
+  border-top: 1px solid var(--color-kumo-line);
+  padding-top: 20px;
 }
 .prompt-text {
   white-space: pre-wrap;

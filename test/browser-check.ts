@@ -31,6 +31,10 @@ try {
     ["13px", "rgb(17, 17, 19)"],
   );
   await page.getByRole("heading", { name: "No agents" }).waitFor();
+  assert(await page.getByText("Your workspace", { exact: true }).isHidden());
+  assert(
+    await page.getByText("API key configured", { exact: true }).isHidden(),
+  );
   await page.locator("#new-agent").click();
   assert.equal(
     await page
@@ -293,6 +297,22 @@ try {
       (button as HTMLButtonElement).click();
     });
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  for (const tab of ["Activity", "Evidence", "Details", "Overview"]) {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    assert(
+      await page
+        .getByRole("button", { name: "Pause", exact: true })
+        .isVisible(),
+    );
+    assert(
+      await page.getByRole("button", { name: "More", exact: true }).isVisible(),
+    );
+    assert(
+      await page
+        .getByRole("button", { name: "Stop and clean up", exact: true })
+        .isHidden(),
+    );
+  }
   assert(await page.locator("#preflight-dialog").isHidden());
   assert.equal(app.store.list("run").length, 1);
   await page.unroute("**/api/agents/*/preflight");
@@ -317,6 +337,16 @@ try {
     page.getByRole("button", { name: "Resume", exact: true }).click(),
   ]);
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(app.store.get("run", run.id).state, "queued");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+    .click();
   await Promise.all([
     page.waitForResponse(
       (response) =>
@@ -361,8 +391,8 @@ try {
   await page
     .getByRole("button", { name: "Cleanup details", exact: true })
     .click();
-  await page.getByRole("button", { name: "Run details", exact: true }).click();
-  await page.getByRole("link", { name: "Export", exact: true }).focus();
+  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page.getByRole("tab", { name: "Details", exact: true }).focus();
   app.store.update("run", run.id, { cleanPasses: 3 });
   await page
     .locator("#run-details dd")
@@ -370,10 +400,10 @@ try {
     .waitFor();
   assert(
     await page
-      .getByRole("link", { name: "Export", exact: true })
+      .getByRole("tab", { name: "Details", exact: true })
       .evaluate((el) => el === document.activeElement),
   );
-  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
   // Saved test records check presentation without model calls or cloud resources.
   assert.equal(run.model, "gpt-5.6-luna");
   assert(run.prompts);
@@ -493,16 +523,23 @@ try {
     "1",
   );
   assert(await page.getByText("gpt-5.6-luna", { exact: true }).isHidden());
-  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("gpt-5.6-luna", { exact: true }).waitFor();
   assert(
     await page.getByRole("heading", { name: "Task", exact: true }).isVisible(),
   );
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  assert(
+    await page
+      .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+      .isHidden(),
+  );
   const exportPath = await page
-    .getByRole("link", { name: "Export", exact: true })
+    .getByRole("menuitem", { name: "Export", exact: true })
     .getAttribute("href");
   assert.equal((await page.request.get(app.origin + exportPath)).status(), 200);
-  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
   assert(
     !(await page
       .locator("#content")
@@ -570,7 +607,38 @@ try {
     path: "test-results/traces-mobile.png",
     fullPage: true,
   });
+  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page
+    .getByRole("heading", { name: "Technical details", exact: true })
+    .waitFor();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.screenshot({
+    path: "test-results/run-details-mobile.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(
+    () => document.activeElement?.textContent === "Export",
+  );
+  await page.screenshot({
+    path: "test-results/run-menu-mobile.png",
+    fullPage: true,
+  });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () => document.activeElement?.textContent === "More",
+  );
   await page.setViewportSize({ width: 1440, height: 960 });
+  await page.screenshot({
+    path: "test-results/run-details-desktop.png",
+    fullPage: true,
+  });
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await mkdir("test-results", { recursive: true });
   await page.screenshot({
@@ -791,7 +859,7 @@ try {
   );
   app.store.update("run", run.id, { prompts: undefined, model: undefined });
   await page.reload();
-  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("Not recorded", { exact: true }).waitFor();
   await page.getByText("System prompts", { exact: true }).click();
   await page

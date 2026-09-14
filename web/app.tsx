@@ -214,9 +214,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           </div>
           {route.name === "run" ? (
             <BackLink href="#runs">All runs</BackLink>
-          ) : (
-            <span>Your workspace</span>
-          )}
+          ) : null}
           <DropdownMenu>
             <DropdownMenu.Trigger
               render={
@@ -1057,6 +1055,16 @@ function RunView(
     (!detail.worker || detail.worker.state === "active");
   const control = async (command: string) => {
     if (
+      command === "stop" &&
+      !(await confirmChoice(
+        "Stop this run?",
+        "Stop testing and clean up registered test resources. This run cannot resume after it stops.",
+        "Stop and clean up",
+        true,
+      ))
+    )
+      return;
+    if (
       command === "close" &&
       !(await confirmChoice(
         "Close this run?",
@@ -1090,24 +1098,32 @@ function RunView(
               Resume
             </Button>
           ) : null}
-          {!terminal ? (
-            <Button
-              variant="secondary-destructive"
-              icon={<StopIcon />}
-              onClick={() => void control("stop")}
-            >
-              Stop and clean up
-            </Button>
-          ) : null}
-          {detail.worker?.state === "retired" && run.state === "blocked" ? (
-            <Button variant="secondary" onClick={() => void control("close")}>
-              Close after manual review
-            </Button>
-          ) : null}
+          <DropdownMenu>
+            <DropdownMenu.Trigger
+              render={<Button variant="secondary">More</Button>}
+            />
+            <DropdownMenu.Content align="end">
+              <DropdownMenu.Item href={`/api/runs/${run.id}/export`}>
+                Export
+              </DropdownMenu.Item>
+              {!terminal && !["stopping", "cleaning"].includes(run.state) ? (
+                <DropdownMenu.Item
+                  icon={<StopIcon />}
+                  onClick={() => void control("stop")}
+                >
+                  Stop and clean up
+                </DropdownMenu.Item>
+              ) : null}
+              {detail.worker?.state === "retired" && run.state === "blocked" ? (
+                <DropdownMenu.Item onClick={() => void control("close")}>
+                  Close after manual review
+                </DropdownMenu.Item>
+              ) : null}
+            </DropdownMenu.Content>
+          </DropdownMenu>
         </div>
       </div>
       {run.error ? <Banner variant="error" title={run.error} /> : null}
-      {runTab !== "overview" && run.stopReason ? <p>{run.stopReason}</p> : null}
       <div className="run-layout">
         <div>
           <Tabs
@@ -1116,6 +1132,7 @@ function RunView(
               { value: "overview", label: "Overview" },
               { value: "activity", label: "Activity" },
               { value: "evidence", label: "Evidence" },
+              { value: "details", label: "Details" },
             ]}
             value={runTab}
             onValueChange={setRunTab}
@@ -1135,6 +1152,7 @@ function RunView(
             {runTab === "evidence" ? (
               <EvidenceList evidence={detail.evidence} request={request} />
             ) : null}
+            {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>
           {!run.fixCheck && ["running", "verifying"].includes(run.state) ? (
             <MessageForm
@@ -1145,85 +1163,119 @@ function RunView(
             />
           ) : null}
         </div>
-        <Collapsible.Root id="run-details" className="run-disclosure">
-          <Collapsible.DefaultTrigger>Run details</Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="options-panel">
-            <LinkButton href={`/api/runs/${run.id}/export`} variant="secondary">
-              Export
-            </LinkButton>
-            <Facts
-              items={[
-                ["Model", run.model || "Not recorded"],
-                ["Started", date(run.createdAt)],
-                ["Role", run.snapshot.agent.role],
-                ...(detail.sessionsStarted === undefined
-                  ? []
-                  : [
-                      [
-                        "Model sessions started",
-                        `${detail.sessionsStarted}${run.sessionCreating ? " (another session awaits confirmation)" : ""}`,
-                      ] as [string, string],
-                    ]),
-                ...(detail.worker
-                  ? [
-                      [
-                        "Reserved minutes",
-                        String(run.snapshot.agent.maxMinutes + 10),
-                      ] as [string, string],
-                      ["Worker", detail.worker.state] as [string, string],
-                      ["Worker expiry", date(detail.worker.expires_at)] as [
-                        string,
-                        string,
-                      ],
-                    ]
-                  : []),
-                [
-                  "Phase",
-                  run.phase === "verify" ? "Verification" : "Exploration",
-                ],
-                ["Clean passes", String(run.cleanPasses)],
-                ...(run.stopReason
-                  ? [["Stop reason", run.stopReason] as [string, string]]
-                  : []),
-              ]}
-            />
-            <h3>Test scope</h3>
-            {run.snapshot.agent.rules.map((rule, index) => (
-              <p key={`${rule.path}-${index}`}>
-                <span className="scope">
-                  {rule.methods.join(", ")} {rule.path}
-                </span>
-                <br />
-                {rule.purpose}
-              </p>
-            ))}
-            <h3>Task</h3>
-            <p>{run.snapshot.agent.task}</p>
-            <h3>Expected behavior</h3>
-            <p>
-              {run.snapshot.project.notes || "No expected behavior specified."}
-            </p>
-            <Collapsible.Root>
-              <Collapsible.DefaultTrigger>
-                System prompts
-              </Collapsible.DefaultTrigger>
-              <Collapsible.DefaultPanel className="options-panel">
-                {run.prompts ? (
-                  <>
-                    <h3>Explorer</h3>
-                    <p className="prompt-text">{run.prompts.explore}</p>
-                    <h3>Verifier</h3>
-                    <p className="prompt-text">{run.prompts.verify}</p>
-                  </>
-                ) : (
-                  <p>Prompts not recorded.</p>
-                )}
-              </Collapsible.DefaultPanel>
-            </Collapsible.Root>
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
       </div>
     </>
+  );
+}
+
+function RunDetails({ detail }: { detail: Detail }) {
+  const { run } = detail;
+  return (
+    <div id="run-details" className="run-details">
+      <section>
+        <h3>Assignment and scope</h3>
+        <Facts
+          items={[
+            ["Role", run.snapshot.agent.role],
+            ["Started", date(run.createdAt)],
+          ]}
+        />
+        <h3>Task</h3>
+        <p>{run.snapshot.agent.task}</p>
+        {run.snapshot.project.notes ? (
+          <>
+            <h3>Expected behavior</h3>
+            <p>{run.snapshot.project.notes}</p>
+          </>
+        ) : null}
+        <h3>Test scope</h3>
+        {run.snapshot.agent.rules.map((rule, index) => (
+          <p key={`${rule.path}-${index}`}>
+            <span className="scope">
+              {rule.methods.join(", ")} {rule.path}
+            </span>
+            <span className="sub">
+              {rule.purpose === "test" ? "Test" : "Support"} ·{" "}
+              {rule.effect === "session" ? "Session" : "Resource"}
+            </span>
+          </p>
+        ))}
+        {run.snapshot.agent.mcpTools.length ? (
+          <>
+            <h3>MCP tools</h3>
+            {run.snapshot.agent.mcpTools.map((tool) => (
+              <p className="scope" key={tool}>
+                {tool}
+              </p>
+            ))}
+          </>
+        ) : null}
+      </section>
+      <section>
+        <h3>Limits and usage</h3>
+        <Facts
+          items={[
+            [
+              "Actions used",
+              `${run.actions} / ${run.snapshot.agent.maxActions}`,
+            ],
+            ["Time limit", `${run.snapshot.agent.maxMinutes} minutes`],
+            ...(detail.worker
+              ? [
+                  [
+                    "Reserved minutes",
+                    String(run.snapshot.agent.maxMinutes + 10),
+                  ] as [string, string],
+                ]
+              : []),
+          ]}
+        />
+      </section>
+      <section>
+        <h3>Technical details</h3>
+        <Facts
+          items={[
+            ["Model", run.model || "Not recorded"],
+            ...(detail.sessionsStarted === undefined
+              ? []
+              : [
+                  [
+                    "Model sessions started",
+                    `${detail.sessionsStarted}${run.sessionCreating ? " (another session awaits confirmation)" : ""}`,
+                  ] as [string, string],
+                ]),
+            ...(detail.worker
+              ? [
+                  ["Worker", detail.worker.state] as [string, string],
+                  ["Worker expiry", date(detail.worker.expires_at)] as [
+                    string,
+                    string,
+                  ],
+                ]
+              : []),
+            ["Phase", run.phase === "verify" ? "Verification" : "Exploration"],
+            ["Clean passes", String(run.cleanPasses)],
+          ]}
+        />
+        <Collapsible.Root>
+          <Collapsible.DefaultTrigger>
+            System prompts
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel className="options-panel">
+            {run.prompts ? (
+              <>
+                <h3>Explorer</h3>
+                <p className="prompt-text">{run.prompts.explore}</p>
+                <h3>Verifier</h3>
+                <p className="prompt-text">{run.prompts.verify}</p>
+              </>
+            ) : (
+              <p>Prompts not recorded.</p>
+            )}
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      </section>
+    </div>
   );
 }
 
@@ -1247,6 +1299,9 @@ function RunOverview({
     return (
       <LayerCard className="panel">
         <h3>Fix verification</h3>
+        {run.stopReason ? (
+          <p className="run-conclusion">{run.stopReason}</p>
+        ) : null}
         <p>
           {run.state === "completed"
             ? (run.fixResult?.status || "open").replaceAll("_", " ")
