@@ -1,11 +1,7 @@
 import { ensure } from "./domain.ts";
-export interface FlyMachine {
-  id: string;
-  name: string;
-  state: string;
-  config: { metadata?: Record<string, string> };
-}
-export class Fly {
+import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
+export type FlyMachine = WorkerMachine;
+export class Fly implements WorkerHost {
   async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     ensure(
       process.env.FLY_APP &&

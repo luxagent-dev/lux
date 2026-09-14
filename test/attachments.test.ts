@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { createLux } from "../src/server.ts";
+import { createLux } from "./local-server.ts";
 import { createTarget } from "./target.ts";
 import {
   agentSchema,

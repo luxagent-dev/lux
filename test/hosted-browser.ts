@@ -268,7 +268,7 @@ try {
   await page.getByLabel("API credential variable").fill("LUX_TARGET_API_TOKEN");
   assert.equal(
     await page.locator('input[name="allowLocal"]').isVisible(),
-    false,
+    process.env.LUX_BROWSER_LOCAL === "1",
   );
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });

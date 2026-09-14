@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store } from "../src/store.ts";
+import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import {
@@ -19,7 +19,7 @@ import type { Evidence, Run } from "../src/domain.ts";
 import type { PendingAction, ToolResult } from "../src/provider.ts";
 import { isPublicAddress, safeRequest } from "../src/network.ts";
 import { createTarget } from "./target.ts";
-import { createLux } from "../src/server.ts";
+import { createLux } from "./local-server.ts";
 import { createServer } from "node:http";
 import { APIError } from "openai";
 

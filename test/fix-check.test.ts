@@ -5,7 +5,7 @@ import ts from "typescript";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
-import { createLux } from "../src/server.ts";
+import { createLux } from "./local-server.ts";
 import { chromium } from "playwright";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";

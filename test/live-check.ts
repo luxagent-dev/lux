@@ -1,122 +1,124 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Store } from "../src/store.ts";
-import { Runner } from "../src/runner.ts";
-import { AgentsAPI } from "../src/provider.ts";
-import { agentSchema, projectSchema } from "../src/domain.ts";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createTarget } from "./target.ts";
+import { until } from "../scripts/local.ts";
 
-assert.ok(process.env.OPENAI_API_KEY, "OPENAI_API_KEY is required");
-const directory = await mkdtemp(join(tmpdir(), "lux-live-"));
-const target = await createTarget(),
-  store = new Store(directory),
-  api = new AgentsAPI(process.env.OPENAI_API_KEY),
-  runner = new Runner(store, api);
-const runs: string[] = [];
-await runner.begin();
+// Exercise the same authenticated API and account-owned model key as production.
+const origin = process.env.LUX_LIVE_ORIGIN || "http://localhost:3100";
+const url = new URL(origin);
+assert(
+  ["localhost", "127.0.0.1"].includes(url.hostname) &&
+    url.protocol === "http:" &&
+    url.origin === origin,
+  "LUX_LIVE_ORIGIN must be the local Lux origin.",
+);
+const token = process.env.LUX_LOCAL_API_TOKEN;
+assert(
+  token?.startsWith("lux_"),
+  "Create a local Lux API token with read, write, run, and cleanup scopes. Set LUX_LOCAL_API_TOKEN in .env.local.",
+);
+async function request(path: string, method = "GET", body?: unknown) {
+  const response = await fetch(`${origin}/api/v1${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
+  });
+  const result = await response.json();
+  assert(
+    response.ok,
+    `${method} ${path} failed (${response.status}): ${result.error || "Request failed"}`,
+  );
+  return result;
+}
+const state = await request("/state");
+assert(
+  state.localTargets && state.openaiKey?.validated,
+  "Start local Lux and save your own OpenAI key in account settings first.",
+);
+const target = await createTarget();
+let testId: string | undefined;
 try {
   for (const correct of [false, true]) {
     const path = correct ? "/api/correct/login" : "/api/login";
-    const project = store.insert(
-      "project",
-      projectSchema.parse({
-        name: correct ? "Correct behavior" : "Known login defect",
+    const test = await request("/tests", "POST", {
+      name: correct ? "Correct login response" : "Known login defect",
+      project: {
         origin: target.origin,
         allowLocal: true,
         notes: "Invalid credentials must return HTTP 401.",
-      }),
-    );
-    const agent = store.insert(
-      "agent",
-      agentSchema.parse({
-        projectId: project.id,
-        name: correct ? "Check expected rejection" : "Check login screen",
-        task: correct
-          ? "Send invalid credentials to /api/correct/login and check the response. Invalid credentials must return HTTP 401. Expected validation is not a bug. Record coverage and finish."
-          : "Test the login screen at /login using the browser. Submit invalid@example.test and a generated password. Invalid credentials must return HTTP 401. Inspect the network evidence. If a bug exists, record it with a status assertion. The verifier can replay the same invalid login through POST /api/login.",
-        maxActions: 60,
-        maxMinutes: 5,
-        rules: [
-          { path, methods: ["POST"], effect: "session" },
-          ...(correct ? [] : [{ path: "/login", methods: ["GET"] }]),
-        ],
-      }),
-    );
-    const run = await runner.startRun(agent.id);
-    runs.push(run.id);
-    let last = "";
-    const until = Date.now() + 300000;
-    while (Date.now() < until) {
-      const current = store.get("run", run.id);
-      const event = store.forRun("event", run.id).at(-1)?.message || "";
-      if (`${current.state}:${event}` !== last) {
-        last = `${current.state}:${event}`;
-        console.log(
-          `${correct ? "Correct" : "Defect"}: ${current.state} — ${event}`,
+      },
+    });
+    testId = test.id;
+    const agent = await request("/agents", "POST", {
+      projectId: test.project.id,
+      name: test.name,
+      task: correct
+        ? "Send invalid credentials to /api/correct/login. Invalid credentials must return HTTP 401. Expected validation is not a bug. Record coverage and finish the required passes."
+        : "Use the browser at /login to submit invalid credentials. Invalid credentials must return HTTP 401. Record coverage and verify any defect independently through POST /api/login.",
+      maxActions: 40,
+      maxMinutes: 5,
+      intervalMinutes: 0,
+      rules: [
+        { path, methods: ["POST"], effect: "session" },
+        ...(correct ? [] : [{ path: "/login", methods: ["GET"] }]),
+      ],
+    });
+    const run = await request(`/agents/${agent.id}/runs`, "POST", {});
+    let report;
+    await until(
+      async () => {
+        report = await request(`/runs/${run.id}`);
+        return ["completed", "stopped", "blocked", "failed", "paused"].includes(
+          report.run.state,
         );
-      }
-      if (
-        ["completed", "stopped", "blocked", "failed", "paused"].includes(
-          current.state,
-        )
-      )
-        break;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-    const result = store.get("run", run.id),
-      findings = store.forRun("finding", run.id);
+      },
+      360000,
+      "The live run did not finish within six minutes.",
+    );
+    report = await request(`/runs/${run.id}/export`);
     await mkdir("test-results", { recursive: true });
     await writeFile(
       `test-results/live-${correct ? "correct" : "defect"}.json`,
-      JSON.stringify(
-        {
-          run: result,
-          findings,
-          evidence: store.forRun("evidence", run.id),
-          events: store.forRun("event", run.id),
-        },
-        null,
-        2,
-      ),
+      JSON.stringify(report, null, 2),
+      { mode: 0o600 },
     );
-    assert.equal(result.state, "completed", result.error || result.stopReason);
     assert.equal(
-      findings.filter((f) => f.status === "confirmed").length,
+      report.run.state,
+      "completed",
+      report.run.error || report.run.stopReason,
+    );
+    assert.equal(
+      report.findings.filter(
+        (finding: { status: string }) => finding.status === "confirmed",
+      ).length,
       correct ? 0 : 1,
     );
     if (!correct)
-      assert.ok(
-        store
-          .forRun("evidence", run.id)
-          .some((e) => e.kind === "browser_network"),
+      assert(
+        report.evidence.some(
+          (evidence: { kind: string }) => evidence.kind === "browser_network",
+        ),
       );
+    await until(
+      async () =>
+        (await request(`/tests/${testId}/cleanup`, "POST", {})).cleanupComplete,
+      120000,
+      "Cleanup is still pending. Keep local Lux running and inspect the test report.",
+    );
+    testId = undefined;
   }
   console.log(
-    "Live Luna verification passed: known bug confirmed; correct behavior produced no false finding.",
+    "Live local acceptance passed: authenticated production API, known defect confirmed, correct behavior accepted, and cleanup verified.",
   );
 } finally {
-  for (const id of runs) {
-    const run = store.get("run", id);
-    for (const sessionId of new Set(
-      [run.sessionId, run.explorerSessionId, ...run.verifierSessionIds].filter(
-        (v): v is string => Boolean(v),
-      ),
-    )) {
-      await api
-        .closeSession(sessionId)
-        .catch((error) =>
-          console.error(
-            "Could not delete test session",
-            sessionId,
-            error.status || error.message,
-          ),
-        );
-    }
-  }
-  await runner.close();
-  store.close();
+  if (testId)
+    await request(`/tests/${testId}/cleanup`, "POST", {}).catch(() =>
+      console.error(`Cleanup remains pending for test ${testId}.`),
+    );
   await target.close();
-  console.log(`Local test evidence: ${directory}`);
 }

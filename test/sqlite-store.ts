@@ -1,9 +1,10 @@
+// Isolated workflow tests use a disposable SQLite directory.
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVE, ensure } from "./domain.ts";
-import type { Records, RecordBase } from "./domain.ts";
+import { ACTIVE, ensure } from "../src/domain.ts";
+import type { Records, RecordBase } from "../src/domain.ts";
 
 export class Store {
   db: DatabaseSync;

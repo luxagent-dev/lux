@@ -1,3 +1,4 @@
+import { localRuntime } from "./runtime.ts";
 import {
   findingReport,
   saveAttachments,
@@ -225,6 +226,7 @@ export async function hostedAPI(
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
       hosted: true,
+      localTargets: localRuntime(),
       ready: missingServices().length === 0,
       projects,
       agents,

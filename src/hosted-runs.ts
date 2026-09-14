@@ -1,3 +1,4 @@
+import { localRuntime } from "./runtime.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PostgresStore } from "./postgres.ts";
 import { Runner } from "./runner.ts";
@@ -103,9 +104,14 @@ export function missingServices() {
     "CLERK_WEBHOOK_SIGNING_SECRET",
     "LUX_ENCRYPTION_KEY",
     "CRON_SECRET",
-    "FLY_APP",
-    "FLY_API_TOKEN",
-    "FLY_IMAGE",
+    ...(localRuntime()
+      ? [
+          "LUX_LOCAL_INSTANCE",
+          "LUX_WORKER_IMAGE",
+          "LUX_WORKER_ORIGIN",
+          "LUX_WORKER_SECCOMP",
+        ]
+      : ["FLY_APP", "FLY_API_TOKEN", "FLY_IMAGE"]),
     "S3_BUCKET",
     "AWS_REGION",
   ].filter((name) => !process.env[name]);

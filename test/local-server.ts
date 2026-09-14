@@ -1,8 +1,9 @@
+// Test fixture only. All interactive use goes through the Next.js app.
 import {
   findingReport,
   saveAttachments,
   evidenceScreenshot,
-} from "./finding-report.ts";
+} from "../src/finding-report.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -10,10 +11,10 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { Store } from "./store.ts";
-import { Runner } from "./runner.ts";
-import { AgentsAPI } from "./provider.ts";
-import { findingResolutions } from "./fix-check.ts";
+import { Store } from "./sqlite-store.ts";
+import { Runner } from "../src/runner.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import { findingResolutions } from "../src/fix-check.ts";
 import {
   agentSchema,
   projectSchema,
@@ -26,8 +27,8 @@ import {
   uniqueProjectName,
   validateAgentProject,
   validationError,
-} from "./domain.ts";
-import { preflight } from "./preflight.ts";
+} from "../src/domain.ts";
+import { preflight } from "../src/preflight.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export async function createLux(
@@ -426,20 +427,4 @@ export async function createLux(
       await store.close();
     },
   };
-}
-
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  const app = await createLux();
-  console.log(`Lux is ready at ${app.origin}`);
-  let closing = false;
-  for (const signal of ["SIGINT", "SIGTERM"] as const)
-    process.on(signal, () => {
-      if (!closing) {
-        closing = true;
-        void app.close().then(() => process.exit(0));
-      }
-    });
 }

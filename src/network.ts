@@ -1,6 +1,8 @@
+import { localTargetHostname } from "./runtime.ts";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { Agent, fetch as undiciFetch } from "undici";
+import { Agent, buildConnector, fetch as undiciFetch } from "undici";
+import { checkServerIdentity } from "node:tls";
 import { ensure } from "./domain.ts";
 
 export function isPublicAddress(address: string): boolean {
@@ -48,7 +50,8 @@ export async function safeRequest(
     ["http:", "https:"].includes(u.protocol) && !u.username && !u.password,
     "Unsupported request URL.",
   );
-  const hostname = u.hostname.replace(/^\[|\]$/g, "");
+  const originalHostname = u.hostname.replace(/^\[|\]$/g, "");
+  const hostname = localTargetHostname(originalHostname, options.allowLocal);
   const addresses = isIP(hostname)
     ? [{ address: hostname, family: isIP(hostname) }]
     : await lookup(hostname, { all: true });
@@ -59,17 +62,15 @@ export async function safeRequest(
     "Private network addresses require explicit project access.",
   );
   const selected = addresses[0]!;
-  // Pin the checked address for this connection. A second DNS lookup cannot change the destination.
+  // Pin the checked address even for an IP-literal URL. TLS still verifies the original host.
+  const connect = buildConnector({
+    servername: isIP(originalHostname) ? undefined : originalHostname,
+    checkServerIdentity: (_hostname, certificate) =>
+      checkServerIdentity(originalHostname, certificate),
+  });
   const dispatcher = new Agent({
-    connect: {
-      lookup: (_host, _options, callback) => {
-        if (_options.all)
-          callback(null, [
-            { address: selected.address, family: selected.family },
-          ]);
-        else callback(null, selected.address, selected.family);
-      },
-    },
+    connect: (options, callback) =>
+      connect({ ...options, hostname: selected.address }, callback),
   });
   try {
     const response = await undiciFetch(url, {

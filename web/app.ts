@@ -27,6 +27,7 @@ type RunSummary = Omit<Run, "snapshot" | "prompts" | "fixCheck"> & {
   agentName: string;
 };
 interface State {
+  localTargets?: boolean;
   usage?: UsageLedger;
   hosted?: boolean;
   ready?: boolean;
@@ -594,7 +595,11 @@ function openEditor(
     updateFindingLimit();
   }
   $<HTMLDialogElement>("editor").showModal();
-  if (["project", "setup"].includes(type) && state.hosted) {
+  if (
+    ["project", "setup"].includes(type) &&
+    state.hosted &&
+    !state.localTargets
+  ) {
     const local = document.querySelector<HTMLInputElement>(
       'input[name="allowLocal"]',
     );

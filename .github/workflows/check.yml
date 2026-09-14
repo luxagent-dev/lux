@@ -8,21 +8,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: lux
-          POSTGRES_PASSWORD: local-test-only
-          POSTGRES_DB: lux_test_hosted
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U lux -d lux_test_hosted"
-          --health-interval 5s --health-timeout 5s --health-retries 10
+    timeout-minutes: 20
     env:
-      LUX_TEST_DATABASE_URL: postgresql://lux:local-test-only@127.0.0.1:5432/lux_test_hosted
       # Public, synthetic key for offline build and authentication checks.
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
     steps:
@@ -35,6 +22,7 @@ jobs:
       - run: npx playwright install --with-deps --only-shell chromium
       # The disposable runner must permit Chromium's user-namespace sandbox.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: npm run verify
-        env:
-          LUX_CONTAINER_ENGINE: docker
+      - run: sudo apt-get update && sudo apt-get install -y podman passt
+      - run: npm run test:local
+      - if: always()
+        run: npm run local:stop
