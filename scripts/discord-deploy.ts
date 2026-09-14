@@ -35,7 +35,7 @@ async function fly<T>(
       "content-type": "application/json",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(55000),
   });
   if (!r.ok)
     throw new Error(
@@ -45,6 +45,7 @@ async function fly<T>(
 }
 type Machine = {
   id: string;
+  instance_id: string;
   state: string;
   config: {
     metadata?: Record<string, string>;
@@ -142,16 +143,18 @@ if (existing[0]) {
       signal: "SIGTERM",
       timeout: "30s",
     });
-    for (let i = 0; i < 30; i++) {
-      const current = await fly<Machine>(`/machines/${existing[0].id}`);
-      if (current.state === "stopped") break;
-      if (i === 29) throw new Error("Discord machine did not stop.");
-      await new Promise((r) => setTimeout(r, 1000));
-    }
+    await fly(
+      `/machines/${existing[0].id}/wait?state=stopped&instance_id=${existing[0].instance_id}&timeout=45`,
+    );
   }
   machine = await fly<Machine>(`/machines/${existing[0].id}`, "POST", {
     config: machineConfig,
+    skip_launch: true,
   });
+  await fly(
+    `/machines/${machine.id}/wait?state=stopped&instance_id=${machine.instance_id}&timeout=45`,
+  );
+  await fly(`/machines/${machine.id}/start`, "POST");
 } else {
   machine = await fly<Machine>("/machines", "POST", {
     name: "lux-discord",
@@ -159,14 +162,9 @@ if (existing[0]) {
     config: machineConfig,
   });
 }
-if (machine.state !== "started")
-  await fly(`/machines/${machine.id}/start`, "POST");
-for (let attempt = 0; attempt < 60; attempt++) {
-  const current = await fly<Machine>(`/machines/${machine.id}`);
-  if (current.state === "started") break;
-  if (attempt === 59) throw new Error("Discord machine did not start.");
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-}
+await fly(
+  `/machines/${machine.id}/wait?state=started&instance_id=${machine.instance_id}&timeout=45`,
+);
 console.log(
   `Discord machine: ${machine.id}. Volume: ${volume.id}. Image: ${image}.`,
 );
