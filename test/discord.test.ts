@@ -311,6 +311,34 @@ test("history recovery includes all pages and stops without skipping an oversize
   );
 });
 
+test("long project lists fit Discord text limits and link to the full list", async () => {
+  const { renderDiscord } = await import("../src/discord-components.ts");
+  const { projectSchema } = await import("../src/domain.ts");
+  const projects = Array.from({ length: 20 }, (_, i) => ({
+    ...projectSchema.parse({
+      origin: `https://${Array(4).fill("a".repeat(60)).join(".")}.com`,
+    }),
+    id: String(i),
+    createdAt: new Date().toISOString(),
+  }));
+  const payload = renderDiscord(
+    { text: "Projects", card: { kind: "projects", projects } },
+    "https://lux.test",
+    "projects-check",
+  );
+  const card = payload.components[0];
+  assert(card);
+  const parts = card.components;
+  const content = parts
+    .filter((part) => part.type === 10)
+    .map((part) => part.content)
+    .join("");
+  assert(content.length <= 4000);
+  assert.equal(content.split("https://").length - 1, 10);
+  assert.match(content, /Showing 10 of 20 projects/);
+  assert.match(JSON.stringify(parts), /Manage projects/);
+});
+
 test("native cards preserve findings, scope, coverage and durable delivery receipts", async () => {
   const { renderDiscord, hasDiscordReceipt, decodeDiscordResponse } =
     await import("../src/discord-components.ts");
