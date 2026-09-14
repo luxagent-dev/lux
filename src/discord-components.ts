@@ -152,11 +152,11 @@ export function renderDiscord(
         `### Your projects\n${
           view.projects.length
             ? view.projects
-                .slice(0, 20)
+                .slice(0, 10)
                 .map((p) => clean(p.origin))
                 .join("\n")
             : "No projects yet."
-        }`,
+        }${view.projects.length > 10 ? `\nShowing 10 of ${view.projects.length} projects. Open Manage projects for the full list.` : ""}`,
       ),
     );
     card.addActionRowComponents(row(link("Manage projects", origin)));
