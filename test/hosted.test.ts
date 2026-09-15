@@ -189,6 +189,12 @@ test(
         "utf8",
       ),
     );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/005_account_allowances.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);
@@ -1090,8 +1096,8 @@ test(
             owner,
           ])
         ).rows[0]!.minutes,
-        30,
-        "Rejected duplicate admission must roll back budget.",
+        (await usageLedger(alice)).usedMinutes,
+        "Retirement settles actual time; rejected duplicate admission adds no usage.",
       );
       // A creation response can disappear after Fly has created the machine.
       // Reconcile the existing machine; never submit a second create request.
@@ -1237,9 +1243,12 @@ test(
       await dispatch(lostFly, fakeAPI);
 
       // An allowance rejection rolls back both ledgers and disables the schedule.
+      const settledUsage = await usageLedger(alice);
+      const committedUsage =
+        settledUsage.usedMinutes + settledUsage.reservedMinutes;
       await pool.query(
-        "UPDATE lux_limits SET monthly_minutes=74 WHERE owner=$1",
-        [owner],
+        "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
+        [owner, committedUsage + 14],
       );
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
@@ -1257,7 +1266,10 @@ test(
         (await alice.get("agent", agent.id)).scheduleDisabledReason!,
         /insufficient minutes/,
       );
-      assert.equal((await usageLedger(alice)).reservedMinutes, 60);
+      assert.equal(
+        (await usageLedger(alice)).reservedMinutes,
+        settledUsage.reservedMinutes,
+      );
       assert.equal(
         (
           await pool.query(
@@ -1271,8 +1283,8 @@ test(
 
       // A full final reservation also disables the schedule immediately.
       await pool.query(
-        "UPDATE lux_limits SET monthly_minutes=75 WHERE owner=$1",
-        [owner],
+        "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
+        [owner, committedUsage + 15],
       );
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
@@ -1306,7 +1318,10 @@ test(
         "UPDATE lux_usage SET month=(date_trunc('month',now())-interval '1 month')::date WHERE owner=$1",
         [owner],
       );
-      assert.equal((await usageLedger(alice)).remainingMinutes, 75);
+      assert.equal(
+        (await usageLedger(alice)).remainingMinutes,
+        committedUsage + 15,
+      );
       assert.equal(
         (await alice.get("agent", agent.id)).intervalMinutes,
         0,
@@ -1340,7 +1355,7 @@ test(
           (await alice.get("agent", agent.id)).scheduleDisabledReason!,
           /platform/,
         );
-        assert.equal((await usageLedger(alice)).reservedMinutes, 15);
+        assert.equal((await usageLedger(alice)).reservedMinutes, 0);
       } finally {
         if (oldGlobalLimit === undefined)
           delete process.env.LUX_MONTHLY_MINUTES;

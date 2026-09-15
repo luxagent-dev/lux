@@ -329,7 +329,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             state.usage.activeWorkers >= state.usage.concurrentRuns) ? (
             <p id="usage-warning" role="status">
               {state.usage.remainingMinutes <= 0
-                ? "Your monthly allowance is fully reserved. New runs cannot start."
+                ? "Your monthly limit is used or reserved. New runs cannot start."
                 : "All run slots are in use. New runs must wait for a slot."}
             </p>
           ) : null}
@@ -551,6 +551,7 @@ function UsageCard({ state }: { state: State }) {
       <Collapsible.DefaultPanel id="usage-content" className="options-panel">
         <p>{usage.month}</p>
         <Grid variant="4up" className="usage-grid">
+          <Metric label="Used minutes" value={String(usage.usedMinutes)} />
           <Metric
             label="Reserved minutes"
             value={String(usage.reservedMinutes)}
@@ -563,20 +564,20 @@ function UsageCard({ state }: { state: State }) {
             label="Active workers"
             value={`${usage.activeWorkers} / ${usage.concurrentRuns}`}
           />
-          <div>
-            <Meter
-              label="Monthly use"
-              value={used}
-              max={usage.monthlyMinutes}
-              customValue={`${used} / ${usage.monthlyMinutes}`}
-            />
-          </div>
         </Grid>
+        <Meter
+          label="Monthly use and reservations"
+          value={used}
+          max={usage.monthlyMinutes}
+          customValue={`${used} / ${usage.monthlyMinutes}`}
+        />
         <p className="hint">
-          Each run reserves its time limit plus 10 minutes. Reservations remain
-          after the run ends. Minutes are not a bill or a dollar estimate.
-          Workers being started or removed count as active. Queued runs also use
-          a run slot.
+          Each run reserves its time limit plus 10 minutes. After confirmed
+          worker removal, Lux counts elapsed worker time rounded up to a minute
+          and releases unused minutes. Older runs without end-time records
+          retain their original reservations as used minutes. Minutes are not a
+          bill or a dollar estimate. Workers being started or removed count as
+          active. Queued runs also use a run slot.
         </p>
       </Collapsible.DefaultPanel>
     </Collapsible.Root>

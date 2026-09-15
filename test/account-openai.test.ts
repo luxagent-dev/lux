@@ -77,6 +77,7 @@ test(
       "002_customer_access.sql",
       "003_openai_keys.sql",
       "004_agent_connections.sql",
+      "005_account_allowances.sql",
     ])
       await pool.query(
         await readFile(

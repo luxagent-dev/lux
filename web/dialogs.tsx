@@ -561,12 +561,20 @@ export function WorkspaceDialog({
   }, [load]);
   const saveLimits = async (event: FormEvent) => {
     event.preventDefault();
-    await request("/api/account", "PUT", {
-      concurrentRuns: Number(concurrent),
-      monthlyMinutes: Number(minutes),
-    });
-    await load();
-    notify("Usage limits saved.");
+    setError("");
+    try {
+      await request("/api/account", "PUT", {
+        concurrentRuns: Number(concurrent),
+        monthlyMinutes: Number(minutes),
+      });
+      await load();
+      await refresh();
+      notify("Usage limits saved.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not save usage limits.",
+      );
+    }
   };
   const deleteProject = async (id: string, name: string) => {
     if (
@@ -623,7 +631,7 @@ export function WorkspaceDialog({
             <h3>Usage limits</h3>
             <p>
               {account
-                ? `${account.reservedMinutes} of ${account.limits.monthly_minutes} monthly minutes are reserved.`
+                ? `${account.usedMinutes} minutes used and ${account.reservedMinutes} reserved of your ${account.limits.monthly_minutes}-minute monthly limit.`
                 : "Loading usage limits…"}
             </p>
             <div className="field-row">
@@ -632,7 +640,7 @@ export function WorkspaceDialog({
                 label="Concurrent runs"
                 type="number"
                 min={1}
-                max={2}
+                max={account?.allowance.concurrent_runs || 2}
                 required
                 value={concurrent}
                 onValueChange={setConcurrent}
@@ -642,14 +650,17 @@ export function WorkspaceDialog({
                 label="Monthly minutes"
                 type="number"
                 min={1}
-                max={300}
+                max={account?.allowance.monthly_minutes || 300}
                 required
                 value={minutes}
                 onValueChange={setMinutes}
               />
             </div>
             <p className="hint">
-              You can lower these limits. Ask the operator to raise them.
+              Set limits within your account allowance:{" "}
+              {account?.allowance.monthly_minutes || 300} minutes per month and{" "}
+              {account?.allowance.concurrent_runs || 2} concurrent runs. Ask the
+              operator for a higher allowance.
             </p>
             <Button type="submit">Save limits</Button>
           </form>

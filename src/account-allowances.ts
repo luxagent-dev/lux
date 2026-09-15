@@ -1,0 +1,171 @@
+import { z } from "zod";
+import { ensure } from "./domain.ts";
+import { PostgresStore } from "./postgres.ts";
+
+export const allowanceSchema = z
+  .object({
+    concurrentRuns: z.number().int().min(1).max(20),
+    monthlyMinutes: z.number().int().min(1).max(1000000),
+  })
+  .strict();
+
+export const allowanceChangeSchema = allowanceSchema.extend({
+  reason: z.string().trim().min(1).max(1000),
+  applyToUserLimits: z.boolean().default(false),
+});
+
+export function isOperator(owner: string) {
+  return (
+    /^clerk:user_[A-Za-z0-9_-]+$/.test(owner) &&
+    (process.env.LUX_OPERATOR_USER_IDS || "")
+      .split(",")
+      .map((v) => v.trim())
+      .includes(owner.slice(6))
+  );
+}
+
+export async function accountLimits(store: PostgresStore) {
+  const {
+    rows: [row],
+  } = await store.query(
+    `SELECT
+    COALESCE(a.concurrent_runs,2) AS allowed_concurrent_runs,
+    COALESCE(a.monthly_minutes,300) AS allowed_monthly_minutes,
+    LEAST(COALESCE(l.concurrent_runs,2),COALESCE(a.concurrent_runs,2)) AS concurrent_runs,
+    LEAST(COALESCE(l.monthly_minutes,300),COALESCE(a.monthly_minutes,300)) AS monthly_minutes
+    FROM (VALUES ($1::text)) AS account(owner)
+    LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)`,
+    [store.owner],
+  );
+  return row! as {
+    concurrent_runs: number;
+    monthly_minutes: number;
+    allowed_concurrent_runs: number;
+    allowed_monthly_minutes: number;
+  };
+}
+
+export async function changeAllowance(
+  store: PostgresStore,
+  actor: string,
+  input: unknown,
+) {
+  const value = allowanceChangeSchema.parse(input);
+  ensure(
+    /^clerk:user_[A-Za-z0-9_-]+$/.test(store.owner),
+    "Use a stable Clerk user ID.",
+  );
+  ensure(
+    actor.length > 0 && actor.length < 200,
+    "Operator identity is required.",
+  );
+  return store.transaction(async () => {
+    const previous = await accountLimits(store);
+    await store.query(
+      `INSERT INTO lux_allowances(owner,concurrent_runs,monthly_minutes)
+      VALUES($1,$2,$3) ON CONFLICT(owner) DO UPDATE SET
+      concurrent_runs=EXCLUDED.concurrent_runs,monthly_minutes=EXCLUDED.monthly_minutes`,
+      [store.owner, value.concurrentRuns, value.monthlyMinutes],
+    );
+    await store.query(
+      `INSERT INTO lux_limits(owner,concurrent_runs,monthly_minutes)
+      VALUES($1,$2,$3) ON CONFLICT(owner) DO UPDATE SET
+      concurrent_runs=CASE WHEN $4 THEN $2 ELSE LEAST(lux_limits.concurrent_runs,$2) END,
+      monthly_minutes=CASE WHEN $4 THEN $3 ELSE LEAST(lux_limits.monthly_minutes,$3) END`,
+      [
+        store.owner,
+        value.applyToUserLimits
+          ? value.concurrentRuns
+          : Math.min(previous.concurrent_runs, value.concurrentRuns),
+        value.applyToUserLimits
+          ? value.monthlyMinutes
+          : Math.min(previous.monthly_minutes, value.monthlyMinutes),
+        value.applyToUserLimits,
+      ],
+    );
+    const next = await accountLimits(store);
+    await store.query(
+      `INSERT INTO lux_allowance_audit(owner,actor,reason,previous_value,new_value)
+      VALUES($1,$2,$3,$4,$5)`,
+      [store.owner, actor, value.reason, previous, next],
+    );
+    return next;
+  });
+}
+
+export async function recordReservation(
+  store: PostgresStore,
+  runId: string,
+  attemptId: string,
+  minutes: number,
+) {
+  await store.query(
+    `INSERT INTO lux_reservations(attempt_id,run_id,owner,month,reserved_minutes)
+    VALUES($1,$2,$3,date_trunc('month',now())::date,$4)`,
+    [attemptId, runId, store.owner, minutes],
+  );
+}
+
+// Caller must confirm worker removal before retirement. Retries cannot refund twice.
+export async function settleReservation(
+  store: PostgresStore,
+  runId: string,
+  attemptId: string,
+) {
+  return store.transaction(async () => {
+    const {
+      rows: [job],
+    } = await store.query(
+      `SELECT * FROM lux_jobs
+      WHERE owner=$1 AND run_id=$2 AND attempt_id=$3 AND state='retired' FOR UPDATE`,
+      [store.owner, runId, attemptId],
+    );
+    ensure(
+      job,
+      "Worker retirement must be confirmed before settling usage.",
+      409,
+    );
+    const {
+      rows: [reservation],
+    } = await store.query(
+      `SELECT * FROM lux_reservations
+      WHERE owner=$1 AND attempt_id=$2 AND settled_at IS NULL FOR UPDATE`,
+      [store.owner, attemptId],
+    );
+    if (!reservation) return;
+    ensure(
+      !job.started_at || job.compute_stopped_at,
+      "Worker end time is not confirmed.",
+      409,
+    );
+    const charged = job.started_at
+      ? Math.max(
+          0,
+          Math.ceil(
+            (new Date(job.compute_stopped_at).getTime() -
+              new Date(job.started_at).getTime()) /
+              60000,
+          ),
+        )
+      : 0;
+    const adjustment = charged - reservation.reserved_minutes;
+    // Same lock order as admission: account lock, then platform ledger, then account ledger.
+    for (const owner of ["__platform__", store.owner]) {
+      const changed = await store.query(
+        `UPDATE lux_usage SET minutes=minutes+$3
+        WHERE owner=$1 AND month=$2 AND minutes+$3>=0 RETURNING minutes`,
+        [owner, reservation.month, adjustment],
+      );
+      ensure(
+        changed.rowCount === 1,
+        "Usage ledger needs operator review.",
+        409,
+      );
+    }
+    await store.query(
+      `UPDATE lux_reservations SET charged_minutes=$3,settled_at=now()
+      WHERE owner=$1 AND attempt_id=$2`,
+      [store.owner, attemptId, charged],
+    );
+  });
+}

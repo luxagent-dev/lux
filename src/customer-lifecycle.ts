@@ -4,6 +4,7 @@ import {
   credentialNameSchema,
 } from "./customer-inputs.ts";
 import { localRuntime } from "./runtime.ts";
+import { accountLimits } from "./account-allowances.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ensure, prepareProject, projectSchema } from "./domain.ts";
@@ -126,11 +127,16 @@ export async function customerLifecycle(
     Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
   if (path === "/api/account" && method === "GET") {
     const usage = await usageLedger(store);
+    const limits = await accountLimits(store);
     return send({
       owner: store.owner,
       limits: {
         concurrent_runs: usage.concurrentRuns,
         monthly_minutes: usage.monthlyMinutes,
+      },
+      allowance: {
+        concurrent_runs: limits.allowed_concurrent_runs,
+        monthly_minutes: limits.allowed_monthly_minutes,
       },
       ...usage,
     });
@@ -138,19 +144,22 @@ export async function customerLifecycle(
   if (path === "/api/account" && method === "PUT") {
     const limits = accountLimitsSchema.parse(await jsonBody(request));
     return store.transaction(async () => {
+      const allowed = await accountLimits(store);
+      ensure(
+        limits.concurrentRuns <= allowed.allowed_concurrent_runs &&
+          limits.monthlyMinutes <= allowed.allowed_monthly_minutes,
+        "Requested limits exceed your account allowance. Ask the operator to raise it.",
+        409,
+      );
       await store.query(
         "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
         [store.owner],
       );
       const changed = await store.query(
-        "UPDATE lux_limits SET concurrent_runs=$2,monthly_minutes=$3 WHERE owner=$1 AND concurrent_runs >= $2 AND monthly_minutes >= $3 RETURNING concurrent_runs,monthly_minutes",
+        "UPDATE lux_limits SET concurrent_runs=$2,monthly_minutes=$3 WHERE owner=$1 RETURNING concurrent_runs,monthly_minutes",
         [store.owner, limits.concurrentRuns, limits.monthlyMinutes],
       );
-      ensure(
-        changed.rowCount,
-        "Customers can only lower limits. Ask the operator to raise them.",
-        409,
-      );
+      ensure(changed.rowCount, "Account limits could not be updated.", 409);
       return send(changed.rows[0]);
     });
   }

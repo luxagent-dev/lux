@@ -1,4 +1,5 @@
 import { runLimits } from "./run-limits.ts";
+import { settleReservation } from "./account-allowances.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost } from "./worker-host.ts";
@@ -65,7 +66,7 @@ async function dispatchCurrent(
     }
   }
   const jobs = await pool.query(
-    "SELECT * FROM lux_jobs WHERE state NOT IN ('retired','blocked') ORDER BY created_at LIMIT 50",
+    "SELECT * FROM lux_jobs j WHERE state NOT IN ('retired','blocked') OR (state='retired' AND EXISTS(SELECT 1 FROM lux_reservations r WHERE r.attempt_id=j.attempt_id AND r.settled_at IS NULL)) ORDER BY created_at LIMIT 50",
   );
   let processed = 0;
   for (const job of jobs.rows) {
@@ -73,16 +74,24 @@ async function dispatchCurrent(
     const store = new PostgresStore(job.owner),
       run = await store.get("run", job.run_id);
     try {
+      if (job.state === "retired") {
+        await settleReservation(store, run.id, job.attempt_id);
+        continue;
+      }
       const expired = new Date(job.expires_at).getTime() <= Date.now();
       if (
         job.state === "queued" &&
         ["stopping", "completed", "stopped"].includes(run.state)
       ) {
-        await store.update("run", run.id, { state: "stopped" });
-        await store.query(
-          "UPDATE lux_jobs SET state='retired',token_hash='' WHERE run_id=$1 AND state='queued'",
-          [run.id],
-        );
+        await store.transaction(async () => {
+          const changed = await store.query(
+            "UPDATE lux_jobs SET state='retired',token_hash='' WHERE run_id=$1 AND attempt_id=$2 AND state='queued' RETURNING run_id",
+            [run.id, job.attempt_id],
+          );
+          if (!changed.rowCount) return;
+          await store.update("run", run.id, { state: "stopped" });
+          await settleReservation(store, run.id, job.attempt_id);
+        });
         continue;
       }
       if (job.state === "queued" && !expired) {
@@ -156,6 +165,11 @@ async function dispatchCurrent(
           );
           // Remove compute before any model request can delay this invocation.
           if (machine) await workers.destroy(machine, run.id, job.attempt_id);
+          if (machine || job.machine_id || !job.started_at)
+            await store.query(
+              "UPDATE lux_jobs SET compute_stopped_at=COALESCE(compute_stopped_at,now()) WHERE run_id=$1 AND attempt_id=$2",
+              [run.id, job.attempt_id],
+            );
           // Resolve the owner's key only after compute removal. Missing keys
           // must never prevent worker destruction or select a platform key.
           let api: AgentsAPI | undefined = injectedAPI;
@@ -233,17 +247,21 @@ async function dispatchCurrent(
             "Provider cancellation remains unconfirmed.",
             502,
           );
-          await store.query(
-            "UPDATE lux_jobs SET state='retired',error=NULL,token_box='' WHERE run_id=$1",
-            [run.id],
-          );
-          if (!ended)
-            await store.update("run", run.id, {
-              state: "blocked",
-              error:
-                "Worker ended before completion. Review saved evidence and outstanding cleanup. No failed operation was repeated.",
-            });
-          await store.event(run.id, "Worker absence confirmed.");
+          await store.transaction(async () => {
+            const changed = await store.query(
+              "UPDATE lux_jobs SET state='retired',error=NULL,token_box='' WHERE run_id=$1 AND attempt_id=$2 RETURNING run_id",
+              [run.id, job.attempt_id],
+            );
+            if (!changed.rowCount) return;
+            await settleReservation(store, run.id, job.attempt_id);
+            if (!ended)
+              await store.update("run", run.id, {
+                state: "blocked",
+                error:
+                  "Worker ended before completion. Review saved evidence and outstanding cleanup. No failed operation was repeated.",
+              });
+            await store.event(run.id, "Worker absence confirmed.");
+          });
         } else if (
           !machine &&
           job.started_at &&
@@ -263,8 +281,8 @@ async function dispatchCurrent(
       processed++;
     } catch {
       await store.query(
-        "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1",
-        [run.id],
+        "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1 AND attempt_id=$2",
+        [run.id, job.attempt_id],
       );
     }
   }

@@ -72,7 +72,9 @@ export interface Preflight {
 
 export interface Account {
   limits: { concurrent_runs: number; monthly_minutes: number };
+  allowance: { concurrent_runs: number; monthly_minutes: number };
   reservedMinutes: number;
+  usedMinutes: number;
 }
 
 export interface CustomerTest {

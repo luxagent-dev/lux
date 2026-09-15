@@ -83,7 +83,7 @@ export const customerGuide = {
       "PUT",
       "/account",
       "write",
-      "Lower limits: {concurrentRuns,monthlyMinutes}. Ask the operator to raise limits.",
+      "Set user limits: {concurrentRuns,monthlyMinutes}, up to the account allowance returned by GET /account. Ask the operator to raise the allowance.",
     ],
     [
       "GET",
