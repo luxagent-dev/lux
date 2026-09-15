@@ -480,6 +480,17 @@ function WorkspaceSidebar({
   };
   return (
     <Sidebar className="lux-sidebar">
+      <Sidebar.Header>
+        <Button
+          variant="ghost"
+          className="app-brand"
+          aria-label="Lux home"
+          onClick={() => go("agents")}
+        >
+          <img src="/logo.png" alt="" width={36} height={36} />
+          <span className="app-brand-label">Lux</span>
+        </Button>
+      </Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
           <Sidebar.Menu>

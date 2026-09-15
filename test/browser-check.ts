@@ -31,6 +31,38 @@ try {
     ["13px", "rgb(17, 17, 19)"],
   );
   await page.getByRole("heading", { name: "No agents" }).waitFor();
+  const brand = page.getByRole("button", { name: "Lux home", exact: true });
+  await brand.waitFor();
+  assert(
+    await brand
+      .locator("img")
+      .evaluate(
+        (image: HTMLImageElement) =>
+          image.complete && image.naturalWidth === 500,
+      ),
+  );
+  assert.equal(
+    await page.locator('link[rel="icon"]').getAttribute("href"),
+    "/logo.png",
+  );
+  await page
+    .getByRole("button", { name: "Collapse sidebar", exact: true })
+    .click();
+  assert(await brand.isVisible());
+  assert(await brand.locator(".app-brand-label").isHidden());
+  assert(await brand.locator("img").isVisible());
+  await page.screenshot({
+    path: "/tmp/lux-logo-collapsed.png",
+    animations: "disabled",
+  });
+  await page
+    .getByRole("button", { name: "Expand sidebar", exact: true })
+    .click();
+  await brand.locator(".app-brand-label").waitFor({ state: "visible" });
+  await page.screenshot({
+    path: "/tmp/lux-logo-expanded.png",
+    animations: "disabled",
+  });
   assert(await page.getByText("Your workspace", { exact: true }).isHidden());
   assert(
     await page.getByText("API key configured", { exact: true }).isHidden(),
@@ -742,6 +774,11 @@ try {
     assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
   }
   await page.locator(".mobile-nav-trigger button").click();
+  await brand.locator("img").waitFor({ state: "visible" });
+  await page.screenshot({
+    path: "/tmp/lux-logo-mobile.png",
+    animations: "disabled",
+  });
   await page
     .locator('[data-sidebar="sidebar"][data-mobile="true"]')
     .getByRole("button", { name: "Runs", exact: true })

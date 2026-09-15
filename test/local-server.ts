@@ -375,6 +375,7 @@ export async function createLux(
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
         "/app.js": ["dist/web/app.js", "text/javascript"],
+        "/logo.png": ["public/logo.png", "image/png"],
       };
       const file = files[path];
       ensure(file, "Not found.", 404);
