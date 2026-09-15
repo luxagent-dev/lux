@@ -9,6 +9,8 @@ import {
 } from "discord.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { agentForm, agentFormCommand, formSections } from "./discord-forms.ts";
+import { ensure } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import {
   renderDiscord,
@@ -244,31 +246,52 @@ export async function runDiscordBot() {
         });
         return;
       }
-      if (interaction.isButton()) {
-        const [, action, target] = interaction.customId.split(":");
-        if (action === "create" || action === "edit" || action === "message") {
+      if (interaction.isButton() || interaction.isStringSelectMenu()) {
+        const [prefix, action, target, rawIndex, ...extra] =
+          interaction.customId.split(":");
+        const section =
+          action === "select-rule"
+            ? "rule"
+            : formSections.find((s) => s === action);
+        if (action === "create" || action === "message" || section) {
+          ensure(prefix === "lux" && !extra.length, "Invalid form control.");
           if (action !== "create") z.uuid().parse(target);
-          // Modal responses cannot be deferred. Read a bounded request before the three-second deadline.
+          const index =
+            action === "select-rule" && interaction.isStringSelectMenu()
+              ? z.coerce
+                  .number()
+                  .int()
+                  .min(0)
+                  .max(99)
+                  .parse(
+                    z.array(z.string()).length(1).parse(interaction.values)[0],
+                  )
+              : rawIndex === undefined
+                ? 0
+                : z.coerce.number().int().min(0).max(99).parse(rawIndex);
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            const agent =
-              action === "edit"
-                ? await Promise.race([
-                    api.request<Agent>(`/agents/${target}`),
-                    new Promise<never>((_, reject) => {
-                      timer = setTimeout(
-                        () =>
-                          reject(
-                            new Error(
-                              "The agent could not load in time. Try Edit again.",
-                            ),
+            const agent = section
+              ? await Promise.race([
+                  api.request<Agent>(`/agents/${target}`),
+                  new Promise<never>((_, reject) => {
+                    timer = setTimeout(
+                      () =>
+                        reject(
+                          new Error(
+                            "The agent could not load in time. Open Edit again.",
                           ),
-                        1800,
-                      );
-                    }),
-                  ])
-                : undefined;
-            await interaction.showModal(discordModal(action, target, agent));
+                        ),
+                      1800,
+                    );
+                  }),
+                ])
+              : undefined;
+            await interaction.showModal(
+              section && agent
+                ? agentForm(section, agent, index)
+                : discordModal(action as "create" | "message", target),
+            );
           } finally {
             clearTimeout(timer);
           }
@@ -278,9 +301,18 @@ export async function runDiscordBot() {
       const command = interaction.isChatInputCommand()
         ? interaction.options.getString("command", true)
         : interaction.isModalSubmit()
-          ? modalCommand(interaction.customId, (id) =>
-              interaction.fields.getTextInputValue(id),
+          ? interaction.customId === "lux:form-create-v2" ||
+            formSections.some((s) =>
+              interaction.customId.startsWith(`lux:form-${s}:`),
             )
+            ? agentFormCommand(
+                interaction.customId,
+                (id) => interaction.fields.getTextInputValue(id),
+                (id) => interaction.fields.getStringSelectValues(id),
+              )
+            : modalCommand(interaction.customId, (id) =>
+                interaction.fields.getTextInputValue(id),
+              )
           : componentCommand(
               interaction.customId,
               interaction.isStringSelectMenu() ? interaction.values : [],

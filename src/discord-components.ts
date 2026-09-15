@@ -3,15 +3,13 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
-  LabelBuilder,
   MessageFlags,
   ModalBuilder,
   StringSelectMenuBuilder,
   TextDisplayBuilder,
-  TextInputBuilder,
-  TextInputStyle,
 } from "discord.js";
 import { z } from "zod";
+import { createAgentModal, agentForm, discordField } from "./discord-forms.ts";
 import { ensure } from "./domain.ts";
 import type { Agent, Project, Run } from "./domain.ts";
 import { safeText } from "./discord-commands.ts";
@@ -19,6 +17,13 @@ import type { CommandResult, RunReport } from "./discord-commands.ts";
 
 export type DiscordCard =
   | { kind: "help" }
+  | {
+      kind: "settings";
+      agent: Agent;
+      project: Project;
+      section: "menu" | "rules" | "tools";
+      page: number;
+    }
   | { kind: "agent"; agent: Agent; origin: string }
   | { kind: "agents"; agents: Agent[]; page: number; total: number }
   | {
@@ -64,7 +69,7 @@ export function renderDiscord(
   else if (view.kind === "help") {
     card.addTextDisplayComponents(
       text(
-        "### Lux testing agents\nCreate an agent, check its scope, then start one run. I will post the results here.\nNew agents use GET/HEAD only, with a 5-minute limit and no schedule. Keep keys and passwords in Lux settings.",
+        "### Lux testing agents\nCreate an agent, check its scope, then start one run. I will post the results here.\nChoose allowed paths and HTTP methods in Create. New agents have a 5-minute limit and no schedule. Use Edit for all agent settings. Keep keys and passwords in Lux settings.",
       ),
     );
     card.addActionRowComponents(
@@ -81,6 +86,115 @@ export function renderDiscord(
         link("Lux settings", origin),
       ),
     );
+  } else if (view.kind === "settings") {
+    const { agent: a, project, section, page } = view;
+    card.addTextDisplayComponents(
+      text(
+        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs. Stop an active run before editing. Saving a schedule with an interval above 0 enables repeated runs.`,
+      ),
+    );
+    if (section === "menu") {
+      card.addTextDisplayComponents(
+        text(
+          `Choose a section. All agent settings are available below. The project target stays fixed; create another agent to use another target. Store credentials and project connections in Lux settings.`,
+        ),
+      );
+      card.addActionRowComponents(
+        row(
+          button("Name, role, task", `basics:${a.id}`),
+          button("Scope", `rules:${a.id}:0`),
+          button("Limits and mode", `budget:${a.id}`),
+        ),
+        row(
+          button("Schedule", `schedule:${a.id}`),
+          button("MCP tools", `tool-list:${a.id}:0`),
+          link("Project settings", origin),
+        ),
+      );
+    } else if (section === "rules") {
+      const records = a.rules.slice(page * 25, (page + 1) * 25);
+      card.addTextDisplayComponents(
+        text(
+          `### Scope rules\nSelect a rule to edit its path, HTTP methods, purpose, and write effect. Use /* for all paths on this target. Page ${page + 1} of ${Math.max(1, Math.ceil(a.rules.length / 25))}.`,
+        ),
+      );
+      if (records.length)
+        card.addActionRowComponents(
+          new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+            new StringSelectMenuBuilder()
+              .setCustomId(`lux:select-rule:${a.id}`)
+              .setPlaceholder("Choose a scope rule")
+              .addOptions(
+                records.map((r, i) => ({
+                  label: `${page * 25 + i + 1}. ${r.path}`.slice(0, 100),
+                  description: `${r.methods.join(", ")} · ${r.purpose} · ${r.effect}`,
+                  value: String(page * 25 + i),
+                })),
+              ),
+          ),
+        );
+      card.addActionRowComponents(
+        row(
+          button(
+            "Add rule",
+            `rule:${a.id}:${a.rules.length}`,
+            ButtonStyle.Primary,
+            a.rules.length >= 100,
+          ),
+          button(
+            "Previous",
+            `rules:${a.id}:${page - 1}`,
+            ButtonStyle.Secondary,
+            page === 0,
+          ),
+          button(
+            "Next",
+            `rules:${a.id}:${page + 1}`,
+            ButtonStyle.Secondary,
+            (page + 1) * 25 >= a.rules.length,
+          ),
+        ),
+      );
+    } else {
+      const tools = project.mcps.flatMap((c) =>
+        c.tools.map((t) => `${c.name}/${t}`),
+      );
+      card.addTextDisplayComponents(
+        text(
+          `### Available MCP tools\n${
+            tools.length
+              ? tools
+                  .slice(page * 5, (page + 1) * 5)
+                  .map((t) => clean(t, 610))
+                  .join("\n")
+              : "This project has no MCP tools. Add a connection in Lux project settings first."
+          }\n${a.mcpTools.length} tools allowed. Page ${page + 1} of ${Math.max(1, Math.ceil(tools.length / 5))}.`,
+        ),
+      );
+      card.addActionRowComponents(
+        row(
+          button("Edit permissions", `tools:${a.id}`),
+          button(
+            "Previous",
+            `tool-list:${a.id}:${page - 1}`,
+            ButtonStyle.Secondary,
+            page === 0,
+          ),
+          button(
+            "Next",
+            `tool-list:${a.id}:${page + 1}`,
+            ButtonStyle.Secondary,
+            (page + 1) * 5 >= tools.length,
+          ),
+        ),
+      );
+    }
+    card.addActionRowComponents(
+      row(
+        button("All settings", `settings:${a.id}`),
+        button("View agent", `agent:${a.id}`),
+      ),
+    );
   } else if (view.kind === "agent") {
     const a = view.agent;
     card.addTextDisplayComponents(
@@ -93,14 +207,14 @@ export function renderDiscord(
           )
           .join(
             "; ",
-          )}${a.rules.length > 5 ? "; more rules in Lux" : ""}\n**Limits:** ${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings\n${a.intervalMinutes ? "This agent has a schedule. Manage it in Lux." : "Manual runs only. Creating or editing an agent does not start a run."}`,
+          )}${a.rules.length > 5 ? "; more rules in Lux" : ""}\n**Limits:** ${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings\n${a.intervalMinutes ? `Scheduled every ${a.intervalMinutes} minutes. Edit Schedule to change or disable it.` : "Manual runs only. Create and Edit do not start a run unless you enable a schedule."}`,
       ),
     );
     card.addActionRowComponents(
       row(
         button("Start run", `start:${a.id}`, ButtonStyle.Primary),
         button("Check readiness", `preflight:${a.id}`),
-        button("Edit", `edit:${a.id}`),
+        button("Edit", `settings:${a.id}`),
         link("Open in Lux", `${origin}/#agent/${a.id}`),
       ),
     );
@@ -315,8 +429,13 @@ export function secretInput(value: string) {
 }
 export function componentCommand(customId: string, values: string[] = []) {
   const [prefix, action, target, ...rest] = customId.split(":");
+  if (prefix === "lux" && ["rules", "tool-list"].includes(action || "")) {
+    ensure(rest.length === 1, "Invalid page control.");
+    return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;
+  }
   ensure(prefix === "lux" && !rest.length, "Invalid Lux control.");
   if (action === "receipt") return "help";
+  if (action === "edit") return `settings ${z.uuid().parse(target)}`;
   if (["help", "commands", "limits"].includes(action || "")) {
     ensure(!target, "Invalid control.");
     return action!;
@@ -328,73 +447,37 @@ export function componentCommand(customId: string, values: string[] = []) {
     return `${action === "select-agents" ? "agent" : "status"} ${z.uuid().parse(values[0])}`;
   }
   ensure(
-    ["start", "preflight", "pause", "resume", "stop", "verify-fix"].includes(
-      action || "",
-    ),
+    [
+      "start",
+      "preflight",
+      "pause",
+      "resume",
+      "stop",
+      "verify-fix",
+      "settings",
+      "agent",
+    ].includes(action || ""),
     "Unknown Lux control.",
   );
   return `${action} ${z.uuid().parse(target)}`;
-}
-function field(
-  id: string,
-  label: string,
-  value = "",
-  max = 200,
-  paragraph = false,
-) {
-  const input = new TextInputBuilder()
-    .setCustomId(id)
-    .setStyle(paragraph ? TextInputStyle.Paragraph : TextInputStyle.Short)
-    .setRequired(true)
-    .setMaxLength(max);
-  if (value) input.setValue(value);
-  return new LabelBuilder().setLabel(label).setTextInputComponent(input);
 }
 export function discordModal(
   action: "create" | "edit" | "message",
   target?: string,
   agent?: Agent,
 ) {
-  if (action !== "create") z.uuid().parse(target);
-  const modal = new ModalBuilder()
-    .setCustomId(`lux:form-${action}${target ? `:${target}` : ""}`)
-    .setTitle(
-      action === "create"
-        ? "Create agent"
-        : action === "edit"
-          ? "Edit agent"
-          : "Send instruction",
-    );
-  if (action === "create")
-    modal.addLabelComponents(
-      field("url", "Target URL", "", 500),
-      field("name", "Agent name"),
-      field("task", "What should this agent test?", "", 4000, true),
-    );
-  else if (action === "message")
-    modal.addLabelComponents(
-      field("instruction", "Instruction for this run", "", 4000, true),
-    );
-  else {
-    ensure(!!agent, "Agent is unavailable.");
-    ensure(
-      agent.task.length <= 4000,
-      "This task is too long for a Discord form. Edit it in Lux.",
-    );
-    modal.addLabelComponents(
-      field("name", "Agent name", agent.name),
-      field("task", "Task", agent.task, 4000, true),
-      field("minutes", "Maximum minutes (1–240)", String(agent.maxMinutes), 3),
-      field("actions", "Maximum actions (5–1000)", String(agent.maxActions), 4),
-      field(
-        "findings",
-        "Maximum findings (1–50)",
-        String(agent.maxFindings),
-        2,
-      ),
-    );
+  if (action === "create") return createAgentModal();
+  z.uuid().parse(target);
+  if (action === "edit") {
+    ensure(agent, "Agent is unavailable.");
+    return agentForm("basics", agent);
   }
-  return modal;
+  return new ModalBuilder()
+    .setCustomId(`lux:form-message:${target}`)
+    .setTitle("Send instruction")
+    .addLabelComponents(
+      discordField("instruction", "Instruction for this run", "", 4000),
+    );
 }
 export function modalCommand(customId: string, get: (id: string) => string) {
   const [prefix, action, target, ...rest] = customId.split(":");

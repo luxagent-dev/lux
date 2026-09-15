@@ -1,0 +1,343 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { agentSchema, inScope, projectSchema } from "../src/domain.ts";
+import type { Agent, Snapshot } from "../src/domain.ts";
+import {
+  agentForm,
+  agentFormCommand,
+  createAgentModal,
+  formSections,
+  formVersion,
+} from "../src/discord-forms.ts";
+import {
+  createInput,
+  executeDiscordCommand,
+  parseDiscordCommand,
+} from "../src/discord-commands.ts";
+import { componentCommand, renderDiscord } from "../src/discord-components.ts";
+const agentId = "11111111-1111-4111-8111-111111111111",
+  projectId = "22222222-2222-4222-8222-222222222222";
+function setup() {
+  let agent: Agent = {
+    ...createInput("https://target.test/login | Check | Test the page").agent,
+    id: agentId,
+    projectId,
+    createdAt: "2026-09-15",
+  };
+  const project = {
+    ...projectSchema.parse({
+      origin: "https://target.test",
+      mcps: [
+        {
+          name: "service",
+          url: "https://tools.test",
+          tools: ["read", "write"],
+        },
+      ],
+    }),
+    id: projectId,
+    createdAt: "2026-09-15",
+  };
+  const writes: { path: string; method: string }[] = [];
+  const api = {
+    origin: "https://lux.test",
+    async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+      if (method !== "GET") writes.push({ path, method });
+      if (path === "/projects") return [project] as T;
+      if (path.startsWith("/projects/")) return project as T;
+      if (method === "PUT" || method === "POST")
+        agent = { ...agent, ...agentSchema.parse(body) };
+      return agent as T;
+    },
+  };
+  const execute = (command: string) =>
+    executeDiscordCommand(
+      api,
+      parseDiscordCommand(command),
+      "test-command-123456789",
+    );
+  const save = (
+    section: (typeof formSections)[number],
+    fields: Record<string, string>,
+    selected: Record<string, string[]> = {},
+    index = 0,
+  ) => {
+    const modal = agentForm(section, agent, index).toJSON();
+    return execute(
+      agentFormCommand(
+        modal.custom_id,
+        (id) => fields[id] ?? "",
+        (id) => selected[id] ?? [],
+      ),
+    );
+  };
+  return {
+    get agent() {
+      return agent;
+    },
+    project,
+    writes,
+    execute,
+    save,
+  };
+}
+test("Create chooses exact, prefix, or all paths and explicit methods without starting a run", async () => {
+  for (const [path, allowed, denied] of [
+    ["", "/login", "/payments"],
+    ["/*", "/payments", "https://other.test/"],
+    ["/payments/*", "/payments/card", "/payments"],
+  ]) {
+    const s = setup();
+    const fields: Record<string, string> = {
+      url: "https://target.test/login",
+      name: "Check | page",
+      task: "Check | the page",
+      path: path!,
+    };
+    const modal = createAgentModal().toJSON();
+    assert.equal(modal.components.length, 5);
+    await s.execute(
+      agentFormCommand(
+        modal.custom_id,
+        (id) => fields[id]!,
+        () => ["GET", "HEAD"],
+      ),
+    );
+    const snapshot = { project: s.project, agent: s.agent } as Snapshot;
+    assert(inScope(new URL(allowed!, s.project.origin).href, "GET", snapshot));
+    assert(!inScope(new URL(denied!, s.project.origin).href, "GET", snapshot));
+    assert(!inScope(s.project.origin + "/login", "POST", snapshot));
+    assert.equal(s.agent.intervalMinutes, 0);
+    assert.equal(s.agent.name, "Check | page");
+    assert.deepEqual(s.writes, [{ path: "/agents", method: "POST" }]);
+  }
+  const s = setup();
+  await s.execute(
+    agentFormCommand(
+      "lux:form-create-v2",
+      (id) =>
+        ({
+          url: "https://target.test",
+          name: "Writes",
+          task: "Check writes",
+          path: "/*",
+        })[id]!,
+      () => ["GET", "POST", "DELETE"],
+    ),
+  );
+  assert.deepEqual(s.agent.rules[0]!.methods, ["GET", "POST", "DELETE"]);
+  assert.equal(s.agent.rules[0]!.effect, "resource");
+});
+test("Every editable agent field has a native form and preserves other fields", async () => {
+  const s = setup();
+  await s.save("basics", {
+    name: "New",
+    role: "Administrator",
+    task0: "a".repeat(4000),
+    task1: '"'.repeat(4000),
+    task2: "c".repeat(4000),
+  });
+  assert.equal(s.agent.task.length, 12000);
+  assert.equal(s.agent.role, "Administrator");
+  await s.save(
+    "budget",
+    { minutes: "7", actions: "90", findings: "8" },
+    { mode: ["coverage"] },
+  );
+  assert.equal(s.agent.mode, "coverage");
+  assert.equal(s.agent.maxMinutes, 7);
+  assert.equal(s.agent.maxActions, 90);
+  assert.equal(s.agent.maxFindings, 8);
+  await s.save(
+    "rule",
+    { path: "/*" },
+    {
+      methods: ["GET", "HEAD"],
+      purpose: ["test"],
+      effect: ["resource"],
+      operation: ["save"],
+    },
+  );
+  assert.equal(s.agent.rules[0]!.path, "/*");
+  await s.save(
+    "rule",
+    { path: "/session" },
+    {
+      methods: ["POST"],
+      purpose: ["support"],
+      effect: ["session"],
+      operation: ["save"],
+    },
+    1,
+  );
+  assert.equal(s.agent.rules[1]!.purpose, "support");
+  assert.equal(s.agent.rules[1]!.effect, "session");
+  await s.save("tools", { tools0: "service/read\nservice/write" });
+  assert.deepEqual(s.agent.mcpTools, ["service/read", "service/write"]);
+  await s.save(
+    "schedule",
+    { interval: "60", start: "22:00", end: "06:00", monthly: "2" },
+    { days: ["1", "3"] },
+  );
+  assert.deepEqual(s.agent.scheduleWindow, {
+    days: [1, 3],
+    start: "22:00",
+    end: "06:00",
+    maxRunsPerMonth: 2,
+  });
+  assert.equal(s.agent.intervalMinutes, 60);
+  await s.save(
+    "budget",
+    { minutes: "8", actions: "90", findings: "8" },
+    { mode: ["coverage"] },
+  );
+  assert.equal(
+    s.agent.intervalMinutes,
+    60,
+    "editing a scheduled agent must preserve its schedule",
+  );
+  await s.save(
+    "schedule",
+    { interval: "0", start: "22:00", end: "06:00", monthly: "2" },
+    { days: ["1", "3"] },
+  );
+  assert.equal(s.agent.intervalMinutes, 0);
+  assert.equal(s.agent.task.length, 12000);
+  assert.equal(s.agent.rules.length, 2);
+  assert(
+    s.writes.every(
+      (w) => w.method === "PUT" && w.path === `/agents/${agentId}`,
+    ),
+  );
+  const settings = await s.execute(`settings ${agentId}`);
+  const rendered = JSON.stringify(
+    renderDiscord(settings, "https://lux.test", "test"),
+  );
+  for (const label of [
+    "Name, role, task",
+    "Scope",
+    "Limits and mode",
+    "Schedule",
+    "MCP tools",
+  ])
+    assert(rendered.includes(label));
+  const editable = Object.keys(agentSchema.shape).filter(
+    (k) => k !== "projectId",
+  );
+  assert.deepEqual(
+    editable.sort(),
+    [
+      "name",
+      "task",
+      "role",
+      "rules",
+      "mcpTools",
+      "mode",
+      "maxFindings",
+      "maxActions",
+      "maxMinutes",
+      "scheduleWindow",
+      "intervalMinutes",
+    ].sort(),
+  );
+});
+test("Rule removal never grants broad access; stale and invalid forms do not write", async () => {
+  const s = setup();
+  const fields = { path: "/login" };
+  const selections = {
+    methods: ["GET"],
+    purpose: ["test"],
+    effect: ["resource"],
+    operation: ["remove"],
+  };
+  await assert.rejects(s.save("rule", fields, selections), /Keep at least one/);
+  assert.equal(s.writes.length, 0);
+  const old = agentForm("rule", s.agent).toJSON();
+  await s.save(
+    "rule",
+    { path: "/health" },
+    { ...selections, operation: ["save"] },
+  );
+  const count = s.writes.length;
+  await assert.rejects(
+    s.execute(
+      agentFormCommand(
+        old.custom_id,
+        (id) => fields[id as keyof typeof fields],
+        (id) => selections[id as keyof typeof selections],
+      ),
+    ),
+    /settings changed/,
+  );
+  assert.equal(s.writes.length, count);
+  for (const path of ["https://other.test/", "/../x", "/a?b=c", "/a*b"])
+    await assert.rejects(async () =>
+      s.save("rule", { path }, { ...selections, operation: ["save"] }),
+    );
+  await assert.rejects(async () =>
+    s.save(
+      "schedule",
+      { interval: "1", start: "09:00", end: "09:00", monthly: "1" },
+      { days: ["1"] },
+    ),
+  );
+  await s.save(
+    "rule",
+    { path: "/other" },
+    { ...selections, operation: ["save"] },
+    1,
+  );
+  await s.save("rule", { path: "/other" }, selections, 1);
+  assert.equal(s.agent.rules.length, 1);
+  assert.equal(s.agent.rules[0]!.path, "/health");
+});
+test("Maximum tasks, scope lists, and MCP permissions fit native component limits", async () => {
+  const s = setup();
+  const agent = {
+    ...s.agent,
+    task: "x".repeat(12000),
+    rules: Array.from({ length: 100 }, (_, i) => ({
+      ...s.agent.rules[0]!,
+      path: `/${i}`,
+    })),
+    mcpTools: Array.from(
+      { length: 50 },
+      (_, i) => `${"a".repeat(100)}/${String(i).padEnd(200, "b")}`,
+    ),
+  };
+  for (const section of formSections) {
+    const modal = agentForm(section, agent).toJSON();
+    assert(modal.components.length <= 5);
+    for (const label of modal.components) {
+      assert(label.type === 18);
+      assert((label.description?.length ?? 0) <= 100);
+    }
+  }
+  const modal = agentForm("tools", agent).toJSON();
+  const vals = Object.fromEntries(
+    modal.components.map((c) => {
+      assert(c.type === 18 && c.component.type === 4);
+      return [c.component.custom_id, c.component.value ?? ""];
+    }),
+  );
+  const cmd = agentFormCommand(
+    modal.custom_id,
+    (id) => vals[id]!,
+    () => [],
+  );
+  const data = JSON.parse(
+    parseDiscordCommand(cmd).argument.slice(agentId.length + 1),
+  );
+  assert.deepEqual(data.values.mcpTools, agent.mcpTools);
+  assert.throws(() => agentForm("rule", agent, 100));
+  assert.equal(componentCommand(`lux:edit:${agentId}`), `settings ${agentId}`);
+  assert.equal(
+    componentCommand(`lux:rules:${agentId}:3`),
+    `rules ${agentId} 3`,
+  );
+  assert.throws(() => componentCommand(`lux:rules:${agentId}:-1`));
+  assert.equal(
+    formVersion(agent, "budget"),
+    formVersion({ ...agent, task: "changed" }, "budget"),
+  );
+});

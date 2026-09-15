@@ -1,0 +1,391 @@
+import { createHash } from "node:crypto";
+import {
+  LabelBuilder,
+  ModalBuilder,
+  StringSelectMenuBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+} from "discord.js";
+import { z } from "zod";
+import {
+  agentSchema,
+  ensure,
+  ruleSchema,
+  scheduleWindowSchema,
+} from "./domain.ts";
+import type { Agent } from "./domain.ts";
+import { HTTP_METHODS } from "./scope.ts";
+
+export const formSections = [
+  "basics",
+  "budget",
+  "rule",
+  "schedule",
+  "tools",
+] as const;
+export type FormSection = (typeof formSections)[number];
+export function formVersion(agent: Agent, section: FormSection) {
+  const keys = {
+    basics: ["name", "role", "task"],
+    budget: ["maxMinutes", "maxActions", "maxFindings", "mode"],
+    rule: ["rules"],
+    schedule: ["intervalMinutes", "scheduleWindow"],
+    tools: ["mcpTools"],
+  }[section];
+  return createHash("sha256")
+    .update(JSON.stringify(keys.map((key) => agent[key as keyof Agent])))
+    .digest("hex")
+    .slice(0, 12);
+}
+export function discordField(
+  id: string,
+  label: string,
+  value = "",
+  max = 200,
+  required = true,
+  description?: string,
+) {
+  const input = new TextInputBuilder()
+    .setCustomId(id)
+    .setStyle(max > 1000 ? TextInputStyle.Paragraph : TextInputStyle.Short)
+    .setRequired(required)
+    .setMaxLength(max);
+  if (value) input.setValue(value);
+  const result = new LabelBuilder()
+    .setLabel(label)
+    .setTextInputComponent(input);
+  if (description) result.setDescription(description);
+  return result;
+}
+function select(
+  id: string,
+  label: string,
+  choices: readonly (readonly [string, string])[],
+  selected: readonly string[],
+  multiple = false,
+  description?: string,
+) {
+  const input = new StringSelectMenuBuilder()
+    .setCustomId(id)
+    .setMinValues(1)
+    .setMaxValues(multiple ? choices.length : 1)
+    .setRequired(true)
+    .addOptions(
+      choices.map(([value, label]) => ({
+        value,
+        label,
+        default: selected.includes(value),
+      })),
+    );
+  const result = new LabelBuilder()
+    .setLabel(label)
+    .setStringSelectMenuComponent(input);
+  if (description) result.setDescription(description);
+  return result;
+}
+const methods = (selected: readonly string[]) =>
+  select(
+    "methods",
+    "Allowed HTTP methods",
+    HTTP_METHODS.map((m) => [m, m]),
+    selected,
+    true,
+    "GET/HEAD read data. Other methods can change data. Resource writes require cleanup.",
+  );
+export function createAgentModal() {
+  return new ModalBuilder()
+    .setCustomId("lux:form-create-v2")
+    .setTitle("Create agent")
+    .addLabelComponents(
+      discordField("url", "Target URL", "", 500),
+      discordField("name", "Agent name"),
+      discordField("task", "What should this agent test?", "", 4000),
+      discordField(
+        "path",
+        "Allowed path (optional)",
+        "",
+        1000,
+        false,
+        "Blank uses the URL path. /* permits all paths. /payments/* permits a prefix. Add more rules in Edit.",
+      ),
+      methods(["GET", "HEAD"]),
+    );
+}
+export function agentForm(section: FormSection, agent: Agent, index = 0) {
+  const modal = new ModalBuilder().setCustomId(
+    `lux:form-${section}:${agent.id}:${formVersion(agent, section)}:${index}`,
+  );
+  if (section === "basics") {
+    modal
+      .setTitle("Edit name, role, and task")
+      .addLabelComponents(
+        discordField("name", "Agent name", agent.name),
+        discordField("role", "Role", agent.role),
+        ...[0, 1, 2].map((i) =>
+          discordField(
+            `task${i}`,
+            `Task — part ${i + 1} of 3${i ? " (optional)" : ""}`,
+            agent.task.slice(i * 4000, (i + 1) * 4000),
+            4000,
+            i === 0,
+            "Parts join without added spaces or line breaks. Each part holds 4000 characters.",
+          ),
+        ),
+      );
+  } else if (section === "budget") {
+    modal.setTitle("Edit run limits and test mode").addLabelComponents(
+      discordField(
+        "minutes",
+        "Maximum minutes (1–240)",
+        String(agent.maxMinutes),
+        3,
+      ),
+      discordField(
+        "actions",
+        "Maximum actions (5–1000)",
+        String(agent.maxActions),
+        4,
+      ),
+      discordField(
+        "findings",
+        "Maximum findings (1–50)",
+        String(agent.maxFindings),
+        2,
+      ),
+      select(
+        "mode",
+        "When should the run stop?",
+        [
+          ["first", "Stop at the first confirmed bug"],
+          ["coverage", "Complete scoped coverage, within limits"],
+        ],
+        [agent.mode],
+      ),
+    );
+  } else if (section === "rule") {
+    ensure(
+      Number.isInteger(index) &&
+        index >= 0 &&
+        index <= agent.rules.length &&
+        index < 100,
+      "This scope rule is unavailable. Open Scope again.",
+    );
+    const rule = agent.rules[index];
+    modal
+      .setTitle(rule ? "Edit scope rule" : "Add scope rule")
+      .addLabelComponents(
+        discordField(
+          "path",
+          "Allowed path",
+          rule?.path ?? "/",
+          1000,
+          true,
+          "Use / for the homepage only, /* for all paths, or /payments/* for a path prefix.",
+        ),
+        methods(rule?.methods ?? ["GET", "HEAD"]),
+        select(
+          "purpose",
+          "Rule purpose",
+          [
+            ["test", "Test this path"],
+            ["support", "Support only, such as login or cleanup"],
+          ],
+          [rule?.purpose ?? "test"],
+        ),
+        select(
+          "effect",
+          "Write effect",
+          [
+            ["resource", "Creates or changes resources; cleanup required"],
+            ["session", "Session only, such as login or logout"],
+          ],
+          [rule?.effect ?? "resource"],
+        ),
+        select(
+          "operation",
+          "Save or remove this rule",
+          rule
+            ? [
+                ["save", "Save this rule"],
+                ["remove", "Remove this rule"],
+              ]
+            : [["save", "Add this rule"]],
+          ["save"],
+        ),
+      );
+  } else if (section === "schedule") {
+    modal.setTitle("Schedule — saving can enable runs").addLabelComponents(
+      discordField(
+        "interval",
+        "Run interval in minutes (0 = off)",
+        String(agent.intervalMinutes),
+        5,
+        true,
+        "Above 0 enables repeated runs within account limits. Maximum interval: 10080.",
+      ),
+      select(
+        "days",
+        "Allowed days (UTC)",
+        [
+          "Sunday",
+          "Monday",
+          "Tuesday",
+          "Wednesday",
+          "Thursday",
+          "Friday",
+          "Saturday",
+        ].map((d, i) => [String(i), d]),
+        agent.scheduleWindow.days.map(String),
+        true,
+      ),
+      discordField(
+        "start",
+        "Start time, UTC (HH:MM)",
+        agent.scheduleWindow.start,
+        5,
+      ),
+      discordField(
+        "end",
+        "End time, UTC (HH:MM, up to 24:00)",
+        agent.scheduleWindow.end,
+        5,
+      ),
+      discordField(
+        "monthly",
+        "Maximum scheduled runs per month (1–1000)",
+        String(agent.scheduleWindow.maxRunsPerMonth),
+        4,
+      ),
+    );
+  } else {
+    // Each entry fits a 100-character connection and a 200-character tool name. Splitting by entries preserves every permitted tool.
+    modal
+      .setTitle("Edit allowed MCP tools")
+      .addLabelComponents(
+        ...[0, 1, 2, 3].map((i) =>
+          discordField(
+            `tools${i}`,
+            `Allowed MCP tools — part ${i + 1} (optional)`,
+            agent.mcpTools.slice(i * 13, (i + 1) * 13).join("\n"),
+            4000,
+            false,
+            "One configured connection/tool per line. Leave all parts blank to allow none.",
+          ),
+        ),
+      );
+  }
+  return modal;
+}
+export function parseFormSave(argument: string, agent: Agent) {
+  const data = z
+    .object({
+      section: z.enum(formSections),
+      version: z.string(),
+      index: z.number().int().min(0).max(99),
+      values: z.record(z.string(), z.unknown()),
+      remove: z.boolean().optional(),
+    })
+    .strict()
+    .parse(JSON.parse(argument));
+  ensure(
+    data.version === formVersion(agent, data.section),
+    "These settings changed after this form opened. Open Edit again to use the current settings.",
+    409,
+  );
+  const values = data.values;
+  if (data.section === "rule") {
+    const rules = agent.rules.slice();
+    ensure(
+      data.index <= rules.length && (!data.remove || data.index < rules.length),
+      "This scope rule is unavailable.",
+    );
+    if (data.remove) rules.splice(data.index, 1);
+    else
+      rules.splice(
+        data.index,
+        data.index === rules.length ? 0 : 1,
+        ruleSchema.parse(values),
+      );
+    // An empty array has a broad default in the API. Never turn deletion into wider permission.
+    ensure(
+      rules.length > 0,
+      "Keep at least one scope rule. Edit the last rule instead of removing it.",
+    );
+    return { rules };
+  }
+  const keys = {
+    basics: ["name", "role", "task"],
+    budget: ["maxMinutes", "maxActions", "maxFindings", "mode"],
+    schedule: ["intervalMinutes", "scheduleWindow"],
+    tools: ["mcpTools"],
+  }[data.section];
+  ensure(
+    Object.keys(values).every((key) => keys.includes(key)),
+    "This form cannot change other settings.",
+  );
+  const parsed = z.object(agentSchema.shape).partial().strict().parse(values);
+  return Object.fromEntries(
+    Object.entries(parsed).filter(([key]) => Object.hasOwn(values, key)),
+  );
+}
+export function agentFormCommand(
+  customId: string,
+  get: (id: string) => string,
+  selections: (id: string) => readonly string[],
+) {
+  if (customId === "lux:form-create-v2")
+    return `create-form ${JSON.stringify({ url: get("url"), name: get("name"), task: get("task"), path: get("path"), methods: selections("methods") })}`;
+  const [prefix, action, target, version, rawIndex, ...extra] =
+    customId.split(":");
+  ensure(prefix === "lux" && !extra.length, "Invalid Lux form.");
+  const section = z.enum(formSections).parse(action?.replace(/^form-/, ""));
+  z.uuid().parse(target);
+  z.string()
+    .regex(/^[a-f0-9]{12}$/)
+    .parse(version);
+  const index = z.coerce.number().int().min(0).max(99).parse(rawIndex);
+  const number = (id: string, min: number, max: number) =>
+    z.coerce.number().int().min(min).max(max).parse(get(id));
+  const one = (id: string) =>
+    z.array(z.string()).length(1).parse(selections(id))[0];
+  const values =
+    section === "basics"
+      ? {
+          name: get("name"),
+          role: get("role"),
+          task: [0, 1, 2].map((i) => get(`task${i}`)).join(""),
+        }
+      : section === "budget"
+        ? {
+            maxMinutes: number("minutes", 1, 240),
+            maxActions: number("actions", 5, 1000),
+            maxFindings: number("findings", 1, 50),
+            mode: one("mode"),
+          }
+        : section === "rule"
+          ? ruleSchema.parse({
+              path: get("path"),
+              methods: selections("methods"),
+              purpose: one("purpose"),
+              effect: one("effect"),
+            })
+          : section === "schedule"
+            ? {
+                intervalMinutes: number("interval", 0, 10080),
+                scheduleWindow: scheduleWindowSchema.parse({
+                  days: selections("days").map(Number),
+                  start: get("start"),
+                  end: get("end"),
+                  maxRunsPerMonth: number("monthly", 1, 1000),
+                }),
+              }
+            : {
+                mcpTools: [0, 1, 2, 3].flatMap((i) =>
+                  get(`tools${i}`)
+                    .split(/\r?\n/)
+                    .map((v) => v.trim())
+                    .filter(Boolean),
+                ),
+              };
+  return `save-form ${target} ${JSON.stringify({ section, version, index, values, ...(section === "rule" ? { remove: z.enum(["save", "remove"]).parse(one("operation")) === "remove" } : {}) })}`;
+}
