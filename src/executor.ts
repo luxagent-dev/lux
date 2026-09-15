@@ -22,6 +22,8 @@ interface Identity {
   page?: Page;
   secrets: Map<string, string>;
   blocked: string[];
+  requests: number;
+  bytes: number;
 }
 export class Executor {
   store: Storage;
@@ -80,6 +82,8 @@ export class Executor {
         jar: new CookieJar(),
         secrets: new Map(),
         blocked: [],
+        requests: 0,
+        bytes: 0,
       };
       this.identities.set(key, identity);
     }
@@ -120,8 +124,15 @@ export class Executor {
       },
     );
   }
-  async guard(run: Run, url: string, method: string, cleanup = false) {
-    await this.store.reserveAction(run.id, cleanup);
+  async guard(
+    run: Run,
+    url: string,
+    method: string,
+    cleanup = false,
+    background = false,
+    countAction = true,
+  ) {
+    if (countAction) await this.store.reserveAction(run.id, cleanup);
     const current = await this.store.get("run", run.id);
     ensure(
       cleanup
@@ -132,7 +143,7 @@ export class Executor {
     if (!cleanup) {
       ensure(Date.now() < current.deadline, "Time limit reached.");
       ensure(
-        current.actions < runLimits(current).actionLimit,
+        current.actions <= runLimits(current).actionLimit,
         "Action limit reached.",
       );
     }
@@ -161,10 +172,19 @@ export class Executor {
       "Login credentials must not be sent in a URL.",
     );
     ensure(
-      inScope(u.href, method, run.snapshot),
-      `Outside scope: ${method} ${u.pathname}`,
+      inScope(u.href, method, run.snapshot) ||
+        (background &&
+          !run.snapshot.agent.strictBrowserScope &&
+          ["http:", "https:"].includes(u.protocol) &&
+          !u.username &&
+          !u.password),
+      `Outside scope: ${method} ${u.origin}${u.pathname}`,
     );
-    if (!cleanup && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+    if (
+      !cleanup &&
+      run.snapshot.agent.requireCleanup !== false &&
+      !["GET", "HEAD", "OPTIONS"].includes(method)
+    ) {
       const sessionWrite = run.snapshot.agent.rules.some(
         (r) =>
           r.effect === "session" &&
@@ -359,6 +379,9 @@ export class Executor {
         viewport: { width: 1280, height: 720 },
       });
       identity.context = context;
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: run.snapshot.project.origin,
+      });
       await context.routeWebSocket("**/*", (route) => route.close());
       await context.route("**/*", async (route) => {
         const request = route.request();
@@ -370,8 +393,36 @@ export class Executor {
             "script",
             "media",
           ].includes(request.resourceType());
-          const url = await this.guard(run, request.url(), request.method());
+          ensure(
+            ++identity.requests <= 10000,
+            "Browser request limit reached.",
+          );
+          // Page dependencies use a separate bounded network budget, not test actions.
+          const background =
+            !request.isNavigationRequest() ||
+            request.frame() !== identity.page?.mainFrame();
+          const url = await this.guard(
+            run,
+            request.url(),
+            request.method(),
+            false,
+            background,
+            false,
+          );
           const headers = await request.allHeaders();
+          const external = new URL(url).origin !== run.snapshot.project.origin;
+          if (external) {
+            const outgoing = request.url() + (request.postData() || "");
+            ensure(
+              ![...this.loginSecrets(), ...identity.secrets.values()].some(
+                (secret) => outgoing.includes(secret),
+              ),
+              "Private credentials cannot be sent to a page dependency.",
+            );
+            delete headers.authorization;
+            delete headers.cookie;
+            delete headers.referer;
+          }
           this.loginRequest(
             run,
             url,
@@ -384,12 +435,19 @@ export class Executor {
             method: request.method(),
             headers,
             body: request.postDataBuffer() || undefined,
-            allowLocal: run.snapshot.project.allowLocal,
+            allowLocal: run.snapshot.project.allowLocal && !external,
+            maxBytes: asset ? 20_000_000 : 2_000_000,
           }).catch(async (error) => {
-            await this.uncertain(run, request.method());
+            if (!external) await this.uncertain(run, request.method());
             throw error;
           });
-          if (response.cookies.length)
+          identity.bytes += response.bytes.length;
+          ensure(
+            identity.bytes <= 200_000_000,
+            "Browser transfer limit reached.",
+          );
+          if (external) delete response.headers["set-cookie"];
+          if (!external && response.cookies.length)
             response.headers["set-cookie"] = response.cookies.join("\n");
           if (!asset) {
             const body = response.bytes.toString("utf8");
@@ -454,6 +512,8 @@ export class Executor {
       selector?: string;
       value?: string;
       key?: string;
+      width?: number;
+      height?: number;
     },
   ): Promise<Evidence> {
     const { page, identity } = await this.page(run, args.identity);
@@ -483,24 +543,42 @@ export class Executor {
         await page.locator(args.selector).click();
       } else if (args.action === "press") {
         ensure(
-          args.key &&
-            [
-              "Tab",
-              "Enter",
-              "Escape",
-              "Space",
-              "ArrowDown",
-              "ArrowUp",
-              "Shift+Tab",
-            ].includes(args.key),
-          "Unsupported key.",
+          args.key && args.key.length <= 100,
+          "A browser key or shortcut is required.",
         );
         await page.keyboard.press(args.key);
+      } else if (args.action === "hover") {
+        ensure(args.selector, "Hover needs a selector.");
+        await page.locator(args.selector).hover();
+      } else if (args.action === "select") {
+        ensure(
+          args.selector && args.value !== undefined,
+          "Select needs a selector and value.",
+        );
+        await page.locator(args.selector).selectOption(args.value);
+      } else if (args.action === "resize") {
+        ensure(
+          Number.isInteger(args.width) &&
+            Number.isInteger(args.height) &&
+            args.width! >= 320 &&
+            args.width! <= 2560 &&
+            args.height! >= 240 &&
+            args.height! <= 1600,
+          "Viewport must be 320–2560 pixels wide and 240–1600 pixels high.",
+        );
+        await page.setViewportSize({
+          width: args.width!,
+          height: args.height!,
+        });
+      } else if (args.action === "scroll") {
+        if (args.selector)
+          await page.locator(args.selector).scrollIntoViewIfNeeded();
+        else await page.mouse.wheel(0, args.value === "up" ? -600 : 600);
       } else if (args.action === "reload")
         await page.reload({ waitUntil: "domcontentloaded" });
       else
         ensure(
-          ["inspect", "screenshot"].includes(args.action),
+          ["inspect", "screenshot", "clipboard"].includes(args.action),
           "Unsupported browser action.",
         );
     }
@@ -536,13 +614,22 @@ export class Executor {
         : undefined;
     // Accessible structure includes input labels but never input values.
     const controls = await page
-      .locator("input,button,a,select,textarea")
+      .locator(
+        args.action === "inspect" && args.selector
+          ? `${args.selector} :is(input,button,a,select,textarea,[role=button],[role=tab])`
+          : "input,button,a,select,textarea,[role=button],[role=tab]",
+      )
       .evaluateAll((elements) =>
         elements.slice(0, 100).map((el) => ({
           tag: el.tagName.toLowerCase(),
           id: el.id,
           name: el.getAttribute("name"),
           type: el.getAttribute("type"),
+          role: el.getAttribute("role"),
+          label: el.getAttribute("aria-label"),
+          href: el.getAttribute("href"),
+          selected: el.getAttribute("aria-selected"),
+          disabled: el.hasAttribute("disabled"),
           text:
             el.tagName === "TEXTAREA" || el.tagName === "INPUT"
               ? el.getAttribute("aria-label") ||
@@ -552,7 +639,9 @@ export class Executor {
         })),
       );
     const body = await page
-      .locator("body")
+      .locator(
+        args.action === "inspect" && args.selector ? args.selector : "body",
+      )
       .innerText()
       .catch(() => "Page has no readable body.");
     return await this.evidence(
@@ -564,6 +653,14 @@ export class Executor {
         body: body.slice(0, 20000),
         bodyTruncated: body.length > 20000,
         controls,
+        viewport: page.viewportSize(),
+        ...(args.action === "clipboard"
+          ? {
+              clipboard: await page.evaluate(() =>
+                navigator.clipboard.readText(),
+              ),
+            }
+          : {}),
         ...(screenshot ? { screenshot } : {}),
         blocked: identity.blocked,
       },
@@ -591,7 +688,8 @@ export class Executor {
         "MCP tool is outside this agent’s scope.",
       );
       ensure(
-        connection.readOnlyTools.includes(args.tool) ||
+        run.snapshot.agent.requireCleanup === false ||
+          connection.readOnlyTools.includes(args.tool) ||
           (await this.store.forRun("resource", run.id)).some(
             (r) =>
               r.state === "pending" &&
@@ -612,7 +710,7 @@ export class Executor {
     ensure(
       ["running", "verifying"].includes(current.state) &&
         Date.now() < current.deadline &&
-        current.actions < runLimits(current).actionLimit,
+        current.actions <= runLimits(current).actionLimit,
       "Run limit reached or run is paused.",
     );
     await this.store.reserveAction(run.id, false);

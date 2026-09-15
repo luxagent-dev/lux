@@ -19,6 +19,7 @@ import { HTTP_METHODS } from "./scope.ts";
 export const formSections = [
   "basics",
   "budget",
+  "guardrails",
   "rule",
   "schedule",
   "tools",
@@ -28,6 +29,7 @@ export function formVersion(agent: Agent, section: FormSection) {
   const keys = {
     basics: ["name", "role", "task"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "mode"],
+    guardrails: ["strictBrowserScope", "requireCleanup"],
     rule: ["rules"],
     schedule: ["intervalMinutes", "scheduleWindow"],
     tools: ["mcpTools"],
@@ -90,7 +92,7 @@ const methods = (selected: readonly string[]) =>
     HTTP_METHODS.map((m) => [m, m]),
     selected,
     true,
-    "GET/HEAD read data. Other methods can change data. Resource writes require cleanup.",
+    "GET/HEAD read data. Other methods can change data. Cleanup registration is optional unless enabled.",
   );
 export function createAgentModal() {
   return new ModalBuilder()
@@ -106,9 +108,9 @@ export function createAgentModal() {
         "",
         1000,
         false,
-        "Blank uses the URL path. /* permits all paths. /payments/* permits a prefix. Add more rules in Edit.",
+        "Blank permits all paths. /payments/* permits a prefix. Add more rules in Edit.",
       ),
-      methods(["GET", "HEAD"]),
+      methods(HTTP_METHODS),
     );
 }
 export function agentForm(section: FormSection, agent: Agent, index = 0) {
@@ -132,6 +134,27 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
           ),
         ),
       );
+  } else if (section === "guardrails") {
+    modal.setTitle("Optional guardrails").addLabelComponents(
+      select(
+        "strictBrowserScope",
+        "Restrict page dependencies to test scope",
+        [
+          ["false", "Allow public dependencies"],
+          ["true", "Use test scope"],
+        ],
+        [String(agent.strictBrowserScope ?? false)],
+      ),
+      select(
+        "requireCleanup",
+        "Require cleanup registration before writes",
+        [
+          ["false", "Optional"],
+          ["true", "Required"],
+        ],
+        [String(agent.requireCleanup !== false)],
+      ),
+    );
   } else if (section === "budget") {
     modal.setTitle("Edit run limits and test mode").addLabelComponents(
       discordField(
@@ -330,6 +353,7 @@ export function parseFormSave(argument: string, agent: Agent) {
   const keys = {
     basics: ["name", "role", "task"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "mode"],
+    guardrails: ["strictBrowserScope", "requireCleanup"],
     schedule: ["intervalMinutes", "scheduleWindow"],
     tools: ["mcpTools"],
   }[data.section];
@@ -369,37 +393,45 @@ export function agentFormCommand(
           role: get("role"),
           taskParts: [0, 1, 2].map((i) => get(`task${i}`)),
         }
-      : section === "budget"
+      : section === "guardrails"
         ? {
-            maxMinutes: number("minutes", 1, 240),
-            maxActions: number("actions", 5, 1000),
-            maxFindings: number("findings", 1, 50),
-            mode: one("mode"),
+            strictBrowserScope:
+              z.enum(["true", "false"]).parse(one("strictBrowserScope")) ===
+              "true",
+            requireCleanup:
+              z.enum(["true", "false"]).parse(one("requireCleanup")) === "true",
           }
-        : section === "rule"
-          ? ruleSchema.parse({
-              path: get("path"),
-              methods: selections("methods"),
-              purpose: one("purpose"),
-              effect: one("effect"),
-            })
-          : section === "schedule"
-            ? {
-                intervalMinutes: number("interval", 0, 10080),
-                scheduleWindow: scheduleWindowSchema.parse({
-                  days: selections("days").map(Number),
-                  start: get("start"),
-                  end: get("end"),
-                  maxRunsPerMonth: number("monthly", 1, 1000),
-                }),
-              }
-            : {
-                mcpTools: [0, 1, 2, 3].flatMap((i) =>
-                  get(`tools${i}`)
-                    .split(/\r?\n/)
-                    .map((v) => v.trim())
-                    .filter(Boolean),
-                ),
-              };
+        : section === "budget"
+          ? {
+              maxMinutes: number("minutes", 1, 240),
+              maxActions: number("actions", 5, 1000),
+              maxFindings: number("findings", 1, 50),
+              mode: one("mode"),
+            }
+          : section === "rule"
+            ? ruleSchema.parse({
+                path: get("path"),
+                methods: selections("methods"),
+                purpose: one("purpose"),
+                effect: one("effect"),
+              })
+            : section === "schedule"
+              ? {
+                  intervalMinutes: number("interval", 0, 10080),
+                  scheduleWindow: scheduleWindowSchema.parse({
+                    days: selections("days").map(Number),
+                    start: get("start"),
+                    end: get("end"),
+                    maxRunsPerMonth: number("monthly", 1, 1000),
+                  }),
+                }
+              : {
+                  mcpTools: [0, 1, 2, 3].flatMap((i) =>
+                    get(`tools${i}`)
+                      .split(/\r?\n/)
+                      .map((v) => v.trim())
+                      .filter(Boolean),
+                  ),
+                };
   return `save-form ${target} ${JSON.stringify({ section, version, index, values, ...(section === "rule" ? { remove: z.enum(["save", "remove"]).parse(one("operation")) === "remove" } : {}) })}`;
 }

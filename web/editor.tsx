@@ -41,6 +41,8 @@ type Draft = {
   task: string;
   role: string;
   rules: ScopeRow[];
+  strictBrowserScope: boolean;
+  requireCleanup: boolean;
   mcpTools: string;
   mode: "first" | "coverage";
   maxFindings: string;
@@ -111,6 +113,8 @@ function draftFor(editor: EditorState, state: State): Draft {
     task: source?.task ?? "",
     role: source?.role ?? "Customer",
     rules,
+    strictBrowserScope: source?.strictBrowserScope ?? false,
+    requireCleanup: source ? source.requireCleanup !== false : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
     mode: source?.mode ?? "first",
     maxFindings: String(
@@ -279,6 +283,8 @@ export function EditorDialog({
         name: draft.agentName,
         task: draft.task,
         role,
+        strictBrowserScope: draft.strictBrowserScope,
+        requireCleanup: draft.requireCleanup,
         rules: draft.rules.map(({ method, path, purpose, effect }) => ({
           methods: [method],
           path,
@@ -538,6 +544,24 @@ export function EditorDialog({
                     className="options-panel"
                     keepMounted
                   >
+                    <Checkbox
+                      label="Apply scope rules to page dependencies"
+                      checked={draft.strictBrowserScope}
+                      onCheckedChange={(value) =>
+                        update("strictBrowserScope", value === true)
+                      }
+                    />
+                    <Checkbox
+                      label="Require cleanup registration before writes"
+                      checked={draft.requireCleanup}
+                      onCheckedChange={(value) =>
+                        update("requireCleanup", value === true)
+                      }
+                    />
+                    <p className="hint">
+                      Public page dependencies can load by default. Run limits
+                      and private-network protections remain active.
+                    </p>
                     <ScopeEditor
                       rules={draft.rules}
                       error={scopeError}
@@ -833,7 +857,8 @@ function ScopeEditor({
 
                 <p className="hint">
                   Support allows setup. Session is for login or logout writes
-                  only. Resource writes require cleanup.
+                  only. Enable cleanup registration above to require it for
+                  resource writes.
                 </p>
               </Collapsible.DefaultPanel>
             </Collapsible.Root>

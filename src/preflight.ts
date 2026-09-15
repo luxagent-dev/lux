@@ -69,7 +69,7 @@ export async function preflight(
     checks.push({
       label: "Target access",
       status: "pass",
-      detail: `The target answered with HTTP ${response.status}.`,
+      detail: `The target answered with HTTP ${response.status}. Browser controls have not been tested.`,
     });
   } catch {
     checks.push({

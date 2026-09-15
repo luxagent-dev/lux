@@ -43,6 +43,7 @@ export async function safeRequest(
     headers?: Record<string, string>;
     allowLocal: boolean;
     signal?: AbortSignal;
+    maxBytes?: number;
   },
 ): Promise<HttpResult> {
   const u = new URL(url);
@@ -89,7 +90,10 @@ export async function safeRequest(
     if (response.body)
       for await (const chunk of response.body) {
         size += chunk.length;
-        ensure(size <= 2_000_000, "Response exceeds the 2 MB limit.");
+        ensure(
+          size <= (options.maxBytes ?? 2_000_000),
+          "Response exceeds the transfer limit.",
+        );
         chunks.push(chunk);
       }
     const headers = Object.fromEntries(response.headers.entries());

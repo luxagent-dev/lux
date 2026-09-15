@@ -108,6 +108,7 @@ export function renderDiscord(
         row(
           button("Schedule", `schedule:${a.id}`),
           button("MCP tools", `tool-list:${a.id}:0`),
+          button("Guardrails", `guardrails:${a.id}`),
           link("Project settings", origin),
         ),
       );

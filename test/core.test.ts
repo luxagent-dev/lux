@@ -131,6 +131,7 @@ async function setup() {
     agentSchema.parse({
       projectId: project.id,
       name: "Login",
+      requireCleanup: true,
       task: "Invalid credentials must return HTTP 401.",
       rules: [
         { path: "/login", methods: ["GET"] },
@@ -865,6 +866,12 @@ test("coverage completion requires fresh evidence in a second pass", async () =>
 });
 test("browser login records actual responses and blocks out-of-scope navigation", async () => {
   const s = await setup();
+  s.store.update("run", s.run.id, {
+    snapshot: {
+      ...s.run.snapshot,
+      agent: { ...s.agent, strictBrowserScope: true },
+    },
+  });
   try {
     const browser = s.runner.executor;
     await browser.browserAction(s.run, {
@@ -1432,5 +1439,152 @@ test("transport recovery cannot repeat accepted calls or an uncertain message", 
     } finally {
       await s.close();
     }
+  }
+});
+
+test("browser dependencies load outside path rules without consuming actions; restrictions remain optional", async () => {
+  const s = await setup();
+  const server = createServer((req, res) => {
+    if (req.url === "/page") {
+      res.setHeader("Content-Type", "text/html");
+      res.end(
+        `<html><body><button id="tab">Change</button><p id="result">Loading</p><select id="choice"><option value="a">First</option><option value="b">Second</option></select><button id="copy" onclick="navigator.clipboard.writeText('copied text')">Copy</button><script src="/assets/app.js"></script></body></html>`,
+      );
+    } else if (req.url === "/assets/app.js") {
+      res.setHeader("Content-Type", "application/javascript");
+      res.end(
+        'document.querySelector("#result").textContent="Ready";document.querySelector("#tab").onclick=()=>document.querySelector("#result").textContent="Changed";',
+      );
+    } else {
+      res.statusCode = 404;
+      res.end();
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  try {
+    s.store.update("run", s.run.id, {
+      snapshot: {
+        project: { ...s.project, origin: `http://127.0.0.1:${address.port}` },
+        agent: {
+          ...s.agent,
+          rules: [
+            {
+              path: "/page",
+              methods: ["GET"],
+              effect: "resource",
+              purpose: "test",
+            },
+          ],
+        },
+      },
+    });
+    const executor = s.runner.executor;
+    await executor.browserAction(s.run, {
+      identity: "open",
+      action: "navigate",
+      url: "/page",
+    });
+    const { page } = await executor.page(s.run, "open");
+    await page.locator("#result").filter({ hasText: "Ready" }).waitFor();
+    assert.equal(s.run.actions, 1, "Only the navigation action counts");
+    const e = await executor.browserAction(s.run, {
+      identity: "open",
+      action: "click",
+      selector: "#tab",
+    });
+    assert.match(String(e.observation.body), /Changed/);
+    await executor.browserAction(s.run, {
+      identity: "open",
+      action: "hover",
+      selector: "#tab",
+    });
+    await executor.browserAction(s.run, {
+      identity: "open",
+      action: "select",
+      selector: "#choice",
+      value: "b",
+    });
+    assert.equal(await page.locator("#choice").inputValue(), "b");
+    await executor.browserAction(s.run, {
+      identity: "open",
+      action: "click",
+      selector: "#copy",
+    });
+    const clip = await executor.browserAction(s.run, {
+      identity: "open",
+      action: "clipboard",
+    });
+    assert.equal(clip.observation.clipboard, "copied text");
+    const resized = await executor.browserAction(s.run, {
+      identity: "open",
+      action: "resize",
+      width: 390,
+      height: 844,
+    });
+    assert.deepEqual(resized.observation.viewport, { width: 390, height: 844 });
+    await assert.rejects(
+      executor.browserAction(s.run, {
+        identity: "open",
+        action: "resize",
+        width: 0,
+        height: 844,
+      }),
+      /Viewport/,
+    );
+    await assert.rejects(
+      executor
+        .guard(s.run, "http://127.0.0.2/asset.js", "GET", false, true)
+        .then((url) => safeRequest(url, { allowLocal: false })),
+      /Private network/,
+    );
+    s.store.update("run", s.run.id, {
+      snapshot: {
+        ...s.run.snapshot,
+        agent: { ...s.run.snapshot.agent, strictBrowserScope: true },
+      },
+    });
+    await executor.browserAction(s.run, {
+      identity: "strict",
+      action: "navigate",
+      url: "/page",
+    });
+    const strict = await executor.page(s.run, "strict");
+    assert.equal(await strict.page.locator("#result").innerText(), "Loading");
+    assert(
+      s.store
+        .forRun("event", s.run.id)
+        .some(
+          (e) =>
+            e.message.includes("Outside scope:") &&
+            e.message.includes("/assets/app.js"),
+        ),
+    );
+    const defaults = agentSchema.parse({
+      projectId: s.project.id,
+      name: "Default",
+      task: "Test",
+    });
+    assert.equal(defaults.requireCleanup, false);
+    assert.equal(defaults.strictBrowserScope, false);
+    s.store.update("run", s.run.id, {
+      snapshot: { project: s.project, agent: { ...s.agent, ...defaults } },
+    });
+    const write = await executor.http(s.run, {
+      url: "/api/accounts",
+      method: "POST",
+      body: JSON.stringify({ id: "optional-cleanup" }),
+      identity: "write",
+    });
+    assert.equal(write.observation.status, 201);
+    await executor.http(s.run, {
+      url: "/api/accounts/optional-cleanup",
+      method: "DELETE",
+      identity: "write",
+    });
+  } finally {
+    await s.close();
+    await new Promise<void>((r) => server.close(() => r()));
   }
 });

@@ -130,7 +130,19 @@ const agentFields = {
     .default([])
     .transform((rules) => (rules.length ? rules : defaultScope()))
     .describe(
-      "Optional. Omit or send an empty array to allow all paths and HTTP methods on the project origin. Custom rules replace this default. Resource writes still require cleanup.",
+      "Optional. Omit or send an empty array to allow all paths and HTTP methods on the project origin. Custom rules replace this default. Cleanup registration and strict browser request scope are optional.",
+    ),
+  strictBrowserScope: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Apply test path rules to page dependencies too. By default, public page dependencies can load.",
+    ),
+  requireCleanup: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Require cleanup registration before resource writes. Optional; the agent must still avoid unrelated or destructive changes.",
     ),
   mcpTools: z
     .array(z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/))

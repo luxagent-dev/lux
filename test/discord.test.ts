@@ -58,11 +58,19 @@ test("Discord mentions and identity boundaries reject other users, bots, channel
   assert(discordHelp.length < 1900);
 });
 
-test("create requires an explicit task and applies a narrow read-only budget", () => {
+test("create requires an explicit task and defaults to all target paths within a bounded run", () => {
   const input = createInput("https://target.test/login | Login | Check login");
   assert.equal(input.origin, "https://target.test");
-  assert.equal(input.agent.rules[0]!.path, "/login");
-  assert.deepEqual(input.agent.rules[0]!.methods, ["GET", "HEAD"]);
+  assert.equal(input.agent.rules[0]!.path, "/*");
+  assert.deepEqual(input.agent.rules[0]!.methods, [
+    "GET",
+    "HEAD",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+  ]);
   assert.equal(input.agent.maxMinutes, 5);
   assert.equal(input.agent.maxActions, 40);
   assert.equal(input.agent.intervalMinutes, 0);

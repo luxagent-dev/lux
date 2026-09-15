@@ -82,14 +82,7 @@ export function createAgentInput(
   const agent = agentDraftSchema.parse({
     name,
     task,
-    rules: [
-      rule ?? {
-        path: url.pathname,
-        methods: ["GET", "HEAD"],
-        purpose: "test",
-        effect: "resource",
-      },
-    ],
+    rules: rule ? [rule] : [],
     maxMinutes: 5,
     maxActions: 40,
     maxFindings: 3,
@@ -334,7 +327,7 @@ export async function executeDiscordCommand(
           form.name,
           form.task,
           ruleSchema.parse({
-            path: form.path.trim() || new URL(form.url.trim()).pathname,
+            path: form.path.trim() || "/*",
             methods: form.methods,
             purpose: "test",
             effect: "resource",

@@ -83,7 +83,8 @@ function setup() {
 }
 test("Create chooses exact, prefix, or all paths and explicit methods without starting a run", async () => {
   for (const [path, allowed, denied] of [
-    ["", "/login", "/payments"],
+    ["", "/payments", "https://other.test/"],
+    ["/login", "/login", "/payments"],
     ["/*", "/payments", "https://other.test/"],
     ["/payments/*", "/payments/card", "/payments"],
   ]) {
@@ -148,6 +149,13 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.maxMinutes, 7);
   assert.equal(s.agent.maxActions, 90);
   assert.equal(s.agent.maxFindings, 8);
+  await s.save(
+    "guardrails",
+    {},
+    { strictBrowserScope: ["true"], requireCleanup: ["true"] },
+  );
+  assert.equal(s.agent.strictBrowserScope, true);
+  assert.equal(s.agent.requireCleanup, true);
   await s.save(
     "rule",
     { path: "/*" },
@@ -238,6 +246,8 @@ test("Every editable agent field has a native form and preserves other fields", 
       "maxMinutes",
       "scheduleWindow",
       "intervalMinutes",
+      "strictBrowserScope",
+      "requireCleanup",
     ].sort(),
   );
 });
