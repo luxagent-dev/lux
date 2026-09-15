@@ -498,6 +498,11 @@ try {
       .getByRole("button", { name: "Run again", exact: true })
       .isHidden(),
   );
+  assert(
+    await page
+      .getByRole("button", { name: "Edit and rerun", exact: true })
+      .isHidden(),
+  );
   // Saved test records check presentation without model calls or cloud resources.
   assert.equal(run.model, "gpt-5.6-luna");
   assert(run.prompts);
@@ -507,6 +512,48 @@ try {
   app.store.update("run", run.id, { state: "completed" });
   await page.reload();
   delete process.env.OPENAI_API_KEY;
+  await page.route("**/api/agents/*/preflight", async (route) => {
+    const response = await route.fetch();
+    const result = await response.json();
+    await route.fulfill({
+      json: {
+        ...result,
+        ready: true,
+        checks: result.checks.map((check: object) => ({
+          ...check,
+          status: "pass",
+        })),
+      },
+    });
+  });
+  await page
+    .getByRole("button", { name: "Edit and rerun", exact: true })
+    .click();
+  await page.getByRole("heading", { name: "Edit and rerun" }).waitFor();
+  assert.equal(
+    await page.locator("#f-task").inputValue(),
+    run.snapshot.agent.task,
+  );
+  await page.locator("#f-task").fill("Test the edited saved assignment.");
+  await page
+    .getByRole("button", { name: "Save and run now", exact: true })
+    .click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  assert.equal(
+    app.store.get("agent", run.agentId).task,
+    "Test the edited saved assignment.",
+  );
+  const editedRun = app.store.list("run").find((item) => item.id !== run.id)!;
+  assert.equal(app.store.list("run").length, 2);
+  assert.equal(
+    editedRun.snapshot.agent.task,
+    "Test the edited saved assignment.",
+  );
+  app.store.remove("run", editedRun.id);
+  await page.unroute("**/api/agents/*/preflight");
+  await page.goto(`${app.origin}/#run/${run.id}`);
+  app.store.update("agent", run.agentId, { task: "A later assignment" });
   await page.getByRole("button", { name: "Run again", exact: true }).click();
   await page.locator("#preflight-dialog").waitFor({ state: "visible" });
   assert.equal(app.store.list("run").length, 1);
@@ -985,6 +1032,11 @@ try {
   assert(
     await page
       .getByRole("button", { name: "Run again", exact: true })
+      .isHidden(),
+  );
+  assert(
+    await page
+      .getByRole("button", { name: "Edit and rerun", exact: true })
       .isHidden(),
   );
   const stateResponse = await page.request.get(app.origin + "/api/state");

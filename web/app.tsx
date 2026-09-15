@@ -182,8 +182,13 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       return setNotice("Add a project first.");
     if (next.type === "agent" && !state.projects.length)
       return setEditor({ type: "setup" });
-    if (next.copy && !state.agents.some((agent) => agent.id === next.id))
+    if (next.id && !state.agents.some((agent) => agent.id === next.id))
       return setNotice("This agent is no longer available. Reload the page.");
+    if (
+      next.rerun &&
+      !state.projects.some((project) => project.id === next.rerun?.projectId)
+    )
+      return setNotice("This run’s project is no longer available.");
     setEditor(next);
   };
   const start = (agentId: string) => {
@@ -409,7 +414,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       </main>
       {editor ? (
         <EditorDialog
-          key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : "edit"}`}
+          key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
           editor={editor}
           state={state}
           request={request}
@@ -1160,6 +1165,7 @@ function RunView(
     act,
     notify,
     refresh,
+    openEditor,
     start,
     confirmChoice,
   } = props;
@@ -1208,9 +1214,24 @@ function RunView(
           {run.state === "completed" &&
           !run.fixCheck &&
           state.agents.some((agent) => agent.id === run.agentId) ? (
-            <Button icon={<PlayIcon />} onClick={() => start(run.agentId)}>
-              Run again
-            </Button>
+            <>
+              <Button icon={<PlayIcon />} onClick={() => start(run.agentId)}>
+                Run again
+              </Button>
+              <Button
+                variant="secondary"
+                icon={<EditIcon />}
+                onClick={() =>
+                  openEditor({
+                    type: "agent",
+                    id: run.agentId,
+                    rerun: run.snapshot.agent,
+                  })
+                }
+              >
+                Edit and rerun
+              </Button>
+            </>
           ) : null}
           {run.state === "stopped" && !run.fixCheck && detail.worker ? (
             <Button

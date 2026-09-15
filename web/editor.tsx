@@ -19,6 +19,7 @@ export interface EditorState {
   type: EditorKind;
   id?: string;
   copy?: boolean;
+  rerun?: Agent;
 }
 
 type ScopeRow = {
@@ -86,7 +87,7 @@ const newRule = (): ScopeRow => ({
 function draftFor(editor: EditorState, state: State): Draft {
   const source =
     editor.type === "agent"
-      ? state.agents.find((agent) => agent.id === editor.id)
+      ? (editor.rerun ?? state.agents.find((agent) => agent.id === editor.id))
       : undefined;
   const rules = (
     source && !isDefaultScope(source.rules) ? source.rules : []
@@ -146,11 +147,13 @@ const titleFor = (editor: EditorState) =>
       ? "Add project"
       : editor.type === "credential"
         ? "Save target credential"
-        : editor.copy
-          ? "Copy agent"
-          : editor.id
-            ? "Edit agent"
-            : "Create agent";
+        : editor.rerun
+          ? "Edit and rerun"
+          : editor.copy
+            ? "Copy agent"
+            : editor.id
+              ? "Edit agent"
+              : "Create agent";
 
 const actionFor = (editor: EditorState) =>
   editor.type === "setup"
@@ -392,15 +395,18 @@ export function EditorDialog({
             <Button type="button" variant="secondary" onClick={close}>
               Cancel
             </Button>
-            <Button
-              id="save-editor"
-              form="editor-form"
-              type="submit"
-              disabled={saving}
-            >
-              {actionFor(editor)}
-            </Button>
-            {editor.type === "setup" ||
+            {!editor.rerun ? (
+              <Button
+                id="save-editor"
+                form="editor-form"
+                type="submit"
+                disabled={saving}
+              >
+                {actionFor(editor)}
+              </Button>
+            ) : null}
+            {editor.rerun ||
+            editor.type === "setup" ||
             (editor.type === "agent" && (!editor.id || editor.copy)) ? (
               <Button
                 id="save-run-editor"
@@ -409,7 +415,7 @@ export function EditorDialog({
                 type="submit"
                 disabled={saving}
               >
-                Create and run now
+                {editor.rerun ? "Save and run now" : "Create and run now"}
               </Button>
             ) : null}
           </>
@@ -425,6 +431,12 @@ export function EditorDialog({
               The copy uses credentials and connections from the selected
               project. Review its scope before running. History is not copied;
               scheduling starts off.
+            </p>
+          ) : null}
+          {editor.rerun ? (
+            <p className="hint">
+              This uses the configuration saved with this run. Saving updates
+              {` ${editor.rerun.name}`} and checks it before a new run starts.
             </p>
           ) : null}
           {editor.type === "credential" ? (
