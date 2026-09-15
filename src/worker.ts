@@ -90,6 +90,8 @@ try {
       try {
         await runner.step(runId);
       } catch {
+        const current = await store.get("run", runId);
+        if (run.state !== "stopping" && current.state === "stopping") continue;
         await store.update("run", runId, {
           state: "blocked",
           error:

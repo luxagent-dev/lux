@@ -1029,6 +1029,14 @@ test(
           1,
           "Concurrent dispatch must not read stale worker state",
         );
+        const held = await pool.query(
+          "SELECT a.xact_start FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE l.locktype='advisory' AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND l.classid=((hashtextextended('lux-dispatch',0)>>32)&4294967295)::oid AND l.objid=(hashtextextended('lux-dispatch',0)&4294967295)::oid",
+        );
+        assert.equal(held.rowCount, 1);
+        assert(
+          held.rows[0].xact_start,
+          "Dispatch must pin the pooled database backend with a transaction",
+        );
       } finally {
         release();
         await retiring;
