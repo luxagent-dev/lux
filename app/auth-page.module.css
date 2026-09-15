@@ -1,0 +1,44 @@
+.page {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  padding: 32px;
+  color: #292129;
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #fff4ee url("/homepage_gradient.png") center / cover no-repeat;
+}
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  align-self: flex-start;
+  color: inherit;
+  font-size: 24px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.page input:not([type="checkbox"]) {
+  background: #ffffff;
+  color: #292129;
+  border-radius: 10px;
+}
+.logo img {
+  object-fit: contain;
+}
+.logo:focus-visible {
+  outline: 2px solid #292129;
+  outline-offset: 6px;
+  border-radius: 4px;
+}
+.content {
+  width: 100%;
+  max-width: 400px;
+  margin: auto;
+  padding: 32px 0;
+}
+@media (max-width: 600px) {
+  .page {
+    padding: 20px 16px;
+  }
+}

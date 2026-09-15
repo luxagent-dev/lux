@@ -145,6 +145,36 @@ try {
   await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
   await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
   await anonymous.getByRole("link", { name: "Create an account" }).waitFor();
+  for (const width of [1440, 390]) {
+    await anonymous.setViewportSize({ width, height: 900 });
+    for (const path of ["/sign-in", "/sign-up", "/sign-in/factor-one"]) {
+      await anonymous.goto(`${origin}${path}`, {
+        waitUntil: "domcontentloaded",
+      });
+      const logo = anonymous.getByRole("link", {
+        name: "Lux home",
+        exact: true,
+      });
+      await logo.waitFor();
+      assert.equal(await logo.getAttribute("href"), "/");
+      assert(
+        await anonymous
+          .locator("main")
+          .evaluate((element) =>
+            getComputedStyle(element).backgroundImage.includes(
+              "homepage_gradient.png",
+            ),
+          ),
+      );
+      assert(
+        await anonymous.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    }
+  }
+  await anonymous.getByRole("link", { name: "Lux home", exact: true }).click();
+  await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
   assert.equal((await fetch(`${origin}/api/cron`)).status, 401);
   assert.equal(
     (
