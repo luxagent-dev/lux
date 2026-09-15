@@ -1087,6 +1087,7 @@ function RunView(
     act,
     notify,
     refresh,
+    start,
     confirmChoice,
   } = props;
   const { run } = detail;
@@ -1131,6 +1132,13 @@ function RunView(
           </p>
         </div>
         <div className="actions">
+          {run.state === "completed" &&
+          !run.fixCheck &&
+          state.agents.some((agent) => agent.id === run.agentId) ? (
+            <Button icon={<PlayIcon />} onClick={() => start(run.agentId)}>
+              Run again
+            </Button>
+          ) : null}
           {run.state === "stopped" && !run.fixCheck && detail.worker ? (
             <Button
               variant="secondary"

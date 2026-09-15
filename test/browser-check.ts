@@ -493,12 +493,28 @@ try {
       .evaluate((el) => el === document.activeElement),
   );
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  assert(
+    await page
+      .getByRole("button", { name: "Run again", exact: true })
+      .isHidden(),
+  );
   // Saved test records check presentation without model calls or cloud resources.
   assert.equal(run.model, "gpt-5.6-luna");
   assert(run.prompts);
   assert(run.prompts?.explore.includes(run.snapshot.agent.task));
   assert(run.prompts?.verify.includes("You are the verifier"));
   app.store.update("agent", run.agentId, { task: "A later assignment" });
+  app.store.update("run", run.id, { state: "completed" });
+  await page.reload();
+  delete process.env.OPENAI_API_KEY;
+  await page.getByRole("button", { name: "Run again", exact: true }).click();
+  await page.locator("#preflight-dialog").waitFor({ state: "visible" });
+  assert.equal(app.store.list("run").length, 1);
+  await page
+    .locator("#preflight-dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  process.env.OPENAI_API_KEY = "local-test-not-real";
   assert.equal(
     app.runner.instructions({ ...run, phase: "explore" }),
     run.prompts.explore,
@@ -947,6 +963,11 @@ try {
   await page.getByText("1 run", { exact: true }).waitFor();
   await page.locator("#content a.run-row").click();
   await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
+  assert(
+    await page
+      .getByRole("button", { name: "Run again", exact: true })
+      .isHidden(),
+  );
   const stateResponse = await page.request.get(app.origin + "/api/state");
   assert(
     (await stateResponse.json()).runs.every((r: object) => !("prompts" in r)),
