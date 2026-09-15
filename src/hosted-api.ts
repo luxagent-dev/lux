@@ -1,4 +1,9 @@
 import { credentialSchema, runControlSchema } from "./customer-inputs.ts";
+import {
+  accountLimits,
+  changeAllowance,
+  isOperator,
+} from "./account-allowances.ts";
 import { localRuntime } from "./runtime.ts";
 import { saveLogin, LOGIN_CREDENTIAL } from "./login-credentials.ts";
 import {
@@ -163,6 +168,19 @@ export async function hostedAPI(
       "Reload before making changes.",
       403,
     );
+  }
+  const operatorAccount = path.match(
+    /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
+  );
+  if (operatorAccount) {
+    ensure(!access && isOperator(owner), "Operator access is required.", 403);
+    const target = new PostgresStore(`clerk:${operatorAccount[1]}`, store.pool);
+    if (method === "GET") return send(await accountLimits(target));
+    if (method === "PUT")
+      return send(
+        await changeAllowance(target, owner, await jsonBody(request)),
+      );
+    ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/connections" && method === "GET") {
     return send(
@@ -394,12 +412,8 @@ export async function hostedAPI(
           : "Add and validate the account OpenAI key before this run.",
     });
     result.checks.unshift(hostedServiceCheck());
-    const limits = (
-      await store.query(
-        "SELECT concurrent_runs,monthly_minutes FROM lux_limits WHERE owner=$1",
-        [owner],
-      )
-    ).rows[0] || { concurrent_runs: 2, monthly_minutes: 300 };
+    const limits = await accountLimits(store);
+    const ledger = await usageLedger(store);
     const reservedMinutes =
       (
         await store.query(
@@ -434,7 +448,7 @@ export async function hostedAPI(
         reservedMinutes + reservation <= limits.monthly_minutes
           ? "pass"
           : "fail",
-      detail: `${reservedMinutes} of ${limits.monthly_minutes} minutes are reserved. This run reserves ${reservation} more minutes.`,
+      detail: `${ledger.usedMinutes} minutes used and ${ledger.reservedMinutes} reserved of your ${limits.monthly_minutes}-minute monthly limit. This run reserves ${reservation} more minutes. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are occupied.`,
     });
     result.checks.push({
       label: "Platform allowance",

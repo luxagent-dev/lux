@@ -7,13 +7,9 @@ import {
   continuationSchema,
 } from "./domain.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
+import { allowanceSchema } from "./account-allowances.ts";
 
-export const accountLimitsSchema = z
-  .object({
-    concurrentRuns: z.number().int().min(1).max(2),
-    monthlyMinutes: z.number().int().min(1).max(300),
-  })
-  .strict();
+export const accountLimitsSchema = allowanceSchema;
 export const customerTestSchema = z
   .object({ name: z.string().trim().min(1).max(100), project: projectSchema })
   .strict();

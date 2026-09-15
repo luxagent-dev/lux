@@ -1,4 +1,9 @@
 import { runLimits } from "./run-limits.ts";
+import {
+  accountLimits,
+  recordReservation,
+  settleReservation,
+} from "./account-allowances.ts";
 import { localRuntime } from "./runtime.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PostgresStore } from "./postgres.ts";
@@ -22,25 +27,27 @@ class AllowanceError extends UserError {
 }
 
 export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
+  const limits = await accountLimits(store);
   const {
     rows: [row],
   } = await store.query(
     `SELECT to_char(date_trunc('month',now()),'YYYY-MM') AS month,
-      COALESCE(u.minutes,0) AS reserved, COALESCE(l.monthly_minutes,300) AS allowance,
-      COALESCE(l.concurrent_runs,2) AS concurrent,
+      COALESCE(u.minutes,0) AS committed,
+      COALESCE((SELECT sum(reserved_minutes)::int FROM lux_reservations WHERE owner=$1
+        AND month=date_trunc('month',now())::date AND settled_at IS NULL),0) AS reserved,
       (SELECT count(*)::int FROM lux_jobs WHERE owner=$1 AND state IN ('launching','active','retiring')) AS workers
     FROM (VALUES ($1::text)) AS account(owner)
-    LEFT JOIN lux_limits l USING(owner)
     LEFT JOIN lux_usage u ON u.owner=account.owner AND u.month=date_trunc('month',now())::date`,
     [store.owner],
   );
   return {
     month: row!.month,
     reservedMinutes: row!.reserved,
-    monthlyMinutes: row!.allowance,
-    remainingMinutes: Math.max(0, row!.allowance - row!.reserved),
+    usedMinutes: row!.committed - row!.reserved,
+    monthlyMinutes: limits.monthly_minutes,
+    remainingMinutes: Math.max(0, limits.monthly_minutes - row!.committed),
     activeWorkers: row!.workers,
-    concurrentRuns: row!.concurrent,
+    concurrentRuns: limits.concurrent_runs,
   };
 }
 
@@ -143,9 +150,7 @@ async function reserveAllowance(store: PostgresStore, reservedMinutes: number) {
     "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
     [store.owner],
   );
-  const limits = (
-    await store.query("SELECT * FROM lux_limits WHERE owner=$1", [store.owner])
-  ).rows[0]!;
+  const limits = await accountLimits(store);
   const active = (
     await store.query(
       "SELECT count(*)::int AS count FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked')",
@@ -210,6 +215,7 @@ export async function enqueue(
     );
     const run = await new Runner(store).startRun(agent.id, scheduled, fix);
     const token = randomBytes(32).toString("base64url");
+    const attemptId = randomUUID();
     await store.query(
       `INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,
       [
@@ -217,10 +223,11 @@ export async function enqueue(
         store.owner,
         digest(token),
         seal(token, run.id),
-        randomUUID(),
+        attemptId,
         new Date(Date.now() + (agent.maxMinutes + 15) * 60000),
       ],
     );
+    await recordReservation(store, run.id, attemptId, reservedMinutes);
     if (
       agent.intervalMinutes &&
       (limits.monthly_minutes - usage.rows[0]!.minutes < reservedMinutes ||
@@ -371,6 +378,7 @@ export async function continueRun(
       "Wait for confirmed worker removal before continuing.",
       409,
     );
+    await settleReservation(store, runId, job.attempt_id);
     ensure(
       !(
         await store.query(
@@ -463,17 +471,19 @@ export async function continueRun(
       stopReason: undefined,
     });
     const token = randomBytes(32).toString("base64url");
+    const attemptId = randomUUID();
     await store.query(
-      `UPDATE lux_jobs SET state='queued',token_hash=$3,token_box=$4,attempt_id=$5,machine_id=NULL,created_at=now(),started_at=NULL,heartbeat_at=NULL,expires_at=$6,error=NULL,rpc_count=0,rpc_window=now(),rpc_window_count=0 WHERE owner=$1 AND run_id=$2 AND state='retired'`,
+      `UPDATE lux_jobs SET state='queued',token_hash=$3,token_box=$4,attempt_id=$5,machine_id=NULL,created_at=now(),started_at=NULL,compute_stopped_at=NULL,heartbeat_at=NULL,expires_at=$6,error=NULL,rpc_count=0,rpc_window=now(),rpc_window_count=0 WHERE owner=$1 AND run_id=$2 AND state='retired'`,
       [
         store.owner,
         runId,
         digest(token),
         seal(token, runId),
-        randomUUID(),
+        attemptId,
         new Date(Date.now() + (data.additionalMinutes + 15) * 60000),
       ],
     );
+    await recordReservation(store, runId, attemptId, reservedMinutes);
     await store.query(
       "UPDATE lux_commands SET state='done' WHERE owner=$1 AND run_id=$2 AND state='pending'",
       [store.owner, runId],

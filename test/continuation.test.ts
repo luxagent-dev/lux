@@ -14,6 +14,7 @@ import {
   continuationSchema,
 } from "../src/domain.ts";
 import { runLimits } from "../src/run-limits.ts";
+import { settleReservation } from "../src/account-allowances.ts";
 import { Runner } from "../src/runner.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 
@@ -112,9 +113,10 @@ test(
         explorerSessionId: "old-session",
       });
       await store.query(
-        "UPDATE lux_jobs SET state='retired',machine_id='old-worker' WHERE run_id=$1",
+        "UPDATE lux_jobs SET state='retired',machine_id='old-worker',started_at=now()-interval '2 minutes',compute_stopped_at=now() WHERE run_id=$1",
         [run.id],
       );
+      await settleReservation(store, run.id, oldJob.attempt_id);
       await store.query(
         "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES('old-session',$1,$2,true)",
         [run.id, store.owner],
@@ -206,7 +208,7 @@ test(
       await store.update("resource", resource.id, { state: "complete" });
       await store.query(
         "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
-        [store.owner, initialUsage.reservedMinutes + 14],
+        [store.owner, initialUsage.usedMinutes + 14],
       );
       await assert.rejects(
         continueRun(store, run.id, body),
@@ -217,9 +219,7 @@ test(
         "UPDATE lux_limits SET monthly_minutes=300 WHERE owner=$1",
         [store.owner],
       );
-      process.env.LUX_MONTHLY_MINUTES = String(
-        initialUsage.reservedMinutes + 14,
-      );
+      process.env.LUX_MONTHLY_MINUTES = String(initialUsage.usedMinutes + 14);
       await assert.rejects(
         continueRun(store, run.id, body),
         /platform has insufficient/,

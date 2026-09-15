@@ -32,9 +32,9 @@ export default function Homepage() {
             </h1>
             <div className={styles.heroBottom}>
               <p>
-                Give Lux your app’s URL and a task. It tests the areas you specify
-                and reports bugs with evidence you can inspect. Add a test account
-                for pages that require sign-in.
+                Give Lux your app’s URL and a task. It tests the areas you
+                specify and reports bugs with evidence you can inspect. Add a
+                test account for pages that require sign-in.
               </p>
               <a className={styles.cta} href="/sign-up">
                 Create a test agent <span aria-hidden="true">↗</span>
@@ -61,15 +61,15 @@ export default function Homepage() {
               <li>
                 <h3>Tell the agent what to test</h3>
                 <p>
-                  For example: “Test login, password reset, and account settings.”
-                  Set time and action limits, then start the run.
+                  For example: “Test login, password reset, and account
+                  settings.” Set time and action limits, then start the run.
                 </p>
               </li>
               <li>
                 <h3>Review what happened</h3>
                 <p>
-                  See what the agent tested, what it found, and what it could not
-                  test. Inspect the evidence for each reported bug.
+                  See what the agent tested, what it found, and what it could
+                  not test. Inspect the evidence for each reported bug.
                 </p>
               </li>
             </ol>
@@ -80,9 +80,7 @@ export default function Homepage() {
             id="control"
             aria-labelledby="control-title"
           >
-            <h2 id="control-title">
-              Choose what the agent can access.
-            </h2>
+            <h2 id="control-title">Choose what the agent can access.</h2>
             <p className={styles.intro}>
               Allow testing across your app or restrict specific paths and
               methods. Connect approved MCP tools when needed.

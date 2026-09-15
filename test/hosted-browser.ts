@@ -41,6 +41,12 @@ await pool.query(
     "utf8",
   ),
 );
+await pool.query(
+  await readFile(
+    new URL("../migrations/005_account_allowances.sql", import.meta.url),
+    "utf8",
+  ),
+);
 const secret = randomBytes(32).toString("hex"),
   origin = "http://localhost:3197",
   userId = `user_${randomUUID()}`,
@@ -284,7 +290,7 @@ try {
   });
   await page
     .locator("#usage-warning")
-    .filter({ hasText: "monthly allowance is fully reserved" })
+    .filter({ hasText: "monthly limit is used or reserved" })
     .waitFor();
   limitCase = "slots";
   await page
@@ -314,6 +320,71 @@ try {
       .evaluate((el) => el === document.activeElement),
   );
   await page.keyboard.press("Escape");
+  await pool.query(
+    "INSERT INTO lux_allowances(owner,monthly_minutes) VALUES($1,3000)",
+    [owner],
+  );
+  await openSetting("Workspace");
+  await page.waitForFunction(
+    () =>
+      document.querySelector<HTMLInputElement>("#account-minutes")?.max ===
+      "3000",
+  );
+  assert.equal(
+    await page
+      .getByLabel("Monthly minutes", { exact: true })
+      .getAttribute("max"),
+    "3000",
+  );
+  for (const minutes of [2500, 2900]) {
+    await page
+      .getByLabel("Monthly minutes", { exact: true })
+      .fill(String(minutes));
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith("/api/account") && r.request().method() === "PUT",
+    );
+    const reloaded = page.waitForResponse(
+      (r) => r.url().endsWith("/api/account") && r.request().method() === "GET",
+    );
+    await page
+      .getByRole("button", { name: "Save limits", exact: true })
+      .click();
+    assert.equal((await saved).status(), 200);
+    assert.equal((await reloaded).status(), 200);
+    await page.waitForFunction((expected) => {
+      const input =
+        document.querySelector<HTMLInputElement>("#account-minutes");
+      return input?.value === String(expected);
+    }, minutes);
+  }
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT monthly_minutes FROM lux_limits WHERE owner=$1",
+        [owner],
+      )
+    ).rows[0].monthly_minutes,
+    2900,
+  );
+  await mkdir("test-results", { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert(
+      await page
+        .getByRole("button", { name: "Save limits", exact: true })
+        .isVisible(),
+    );
+    await page.screenshot({
+      path: `test-results/account-allowance-${width}.png`,
+    });
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page
+    .getByRole("button", { name: "Close Workspace", exact: true })
+    .click();
+  await page.waitForFunction(() =>
+    document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2900"),
+  );
   await openSetting("API tokens");
   await page
     .getByLabel("Token name", { exact: true })
@@ -427,7 +498,7 @@ try {
     .check();
   await page.getByLabel("Minimum interval (minutes)").fill("60");
   await pool.query(
-    "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30)",
+    "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30) ON CONFLICT(owner) DO UPDATE SET monthly_minutes=30",
     [owner],
   );
   await page.locator("#save-editor").click();

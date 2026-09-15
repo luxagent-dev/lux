@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accountLimitsSchema } from "./customer-inputs.ts";
 import { parseFormSave } from "./discord-forms.ts";
 import type { DiscordCard } from "./discord-components.ts";
 import {
@@ -466,24 +467,19 @@ export async function executeDiscordCommand(
       ? await api.request(
           "/account",
           "PUT",
-          z
-            .object({
-              concurrentRuns: z.number().int().min(1).max(2),
-              monthlyMinutes: z.number().int().min(1).max(300),
-            })
-            .parse(
-              (() => {
-                const values = argument.split(/\s+/);
-                ensure(
-                  values.length === 2,
-                  "Use limits <concurrent runs> <monthly minutes>.",
-                );
-                return {
-                  concurrentRuns: Number(values[0]),
-                  monthlyMinutes: Number(values[1]),
-                };
-              })(),
-            ),
+          accountLimitsSchema.parse(
+            (() => {
+              const values = argument.split(/\s+/);
+              ensure(
+                values.length === 2,
+                "Use limits <concurrent runs> <monthly minutes>.",
+              );
+              return {
+                concurrentRuns: Number(values[0]),
+                monthlyMinutes: Number(values[1]),
+              };
+            })(),
+          ),
         )
       : await api.request("/account");
     const usage = data as {
@@ -496,7 +492,7 @@ export async function executeDiscordCommand(
       monthly_minutes?: number;
     };
     return {
-      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly minutes: ${usage.monthlyMinutes ?? usage.monthly_minutes}${usage.remainingMinutes === undefined ? "" : `\nRemaining minutes: ${usage.remainingMinutes}\nReserved minutes: ${usage.reservedMinutes}\nActive workers: ${usage.activeWorkers}`}\nUse limits <concurrent runs> <monthly minutes> to lower limits. Manage account settings in Lux.`,
+      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly minutes: ${usage.monthlyMinutes ?? usage.monthly_minutes}${usage.remainingMinutes === undefined ? "" : `\nRemaining minutes: ${usage.remainingMinutes}\nReserved minutes: ${usage.reservedMinutes}\nActive workers: ${usage.activeWorkers}`}\nUse limits <concurrent runs> <monthly minutes> to set limits within your account allowance. Manage account settings in Lux.`,
     };
   }
   if (name === "delete-agent" || name === "delete-project") {

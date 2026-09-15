@@ -202,6 +202,7 @@ export type Agent = AgentInput &
 export interface UsageLedger {
   month: string;
   reservedMinutes: number;
+  usedMinutes: number;
   monthlyMinutes: number;
   remainingMinutes: number;
   activeWorkers: number;

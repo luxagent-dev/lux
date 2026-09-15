@@ -64,6 +64,7 @@ test(
       "002_customer_access.sql",
       "003_openai_keys.sql",
       "004_agent_connections.sql",
+      "005_account_allowances.sql",
     ])
       await pool.query(
         await readFile(
@@ -374,9 +375,10 @@ test(
       await api(`/agents/${scheduled.id}`, "DELETE", undefined, randomUUID(), [
         "cleanup",
       ]);
+      await api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 300 });
       await assert.rejects(
-        api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 300 }),
-        /only lower/,
+        api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 301 }),
+        /exceed your account allowance/,
       );
       await session(`/tokens/${created.id}`, "DELETE");
       await session(`/tokens/${created.id}`, "DELETE");
