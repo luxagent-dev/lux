@@ -135,7 +135,7 @@ test("Every editable agent field has a native form and preserves other fields", 
     role: "Administrator",
     task0: "a".repeat(4000),
     task1: '"'.repeat(4000),
-    task2: "c".repeat(4000),
+    task2: "c".repeat(3998),
   });
   assert.equal(s.agent.task.length, 12000);
   assert.equal(s.agent.role, "Administrator");
@@ -340,4 +340,28 @@ test("Maximum tasks, scope lists, and MCP permissions fit native component limit
     formVersion(agent, "budget"),
     formVersion({ ...agent, task: "changed" }, "budget"),
   );
+});
+
+test("Discord trimming cannot alter an unchanged task when saving the name or role", async () => {
+  const s = setup();
+  const task = "a".repeat(3999) + " " + " b".repeat(2000) + "c".repeat(4000);
+  s.agent.task = task;
+  await s.save("basics", {
+    name: "Renamed",
+    role: "Reader",
+    ...Object.fromEntries(
+      [0, 1, 2].map((i) => [
+        `task${i}`,
+        task.slice(i * 4000, (i + 1) * 4000).trim(),
+      ]),
+    ),
+  });
+  assert.equal(s.agent.task, task);
+  await s.save("basics", {
+    name: "Renamed",
+    role: "Reader",
+    task0: "First paragraph.",
+    task1: "Second paragraph.",
+  });
+  assert.equal(s.agent.task, "First paragraph.\nSecond paragraph.");
 });

@@ -128,7 +128,7 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
             agent.task.slice(i * 4000, (i + 1) * 4000),
             4000,
             i === 0,
-            "Parts join without added spaces or line breaks. Each part holds 4000 characters.",
+            "Edited parts join with line breaks. Total: 12000 characters. Unchanged tasks keep their exact text.",
           ),
         ),
       );
@@ -292,7 +292,21 @@ export function parseFormSave(argument: string, agent: Agent) {
     "These settings changed after this form opened. Open Edit again to use the current settings.",
     409,
   );
-  const values = data.values;
+  const values = { ...data.values };
+  if (data.section === "basics" && Object.hasOwn(values, "taskParts")) {
+    const parts = z
+      .array(z.string().max(4000))
+      .length(3)
+      .parse(values.taskParts);
+    const unchanged = parts.every(
+      (part, i) =>
+        part.trim() === agent.task.slice(i * 4000, (i + 1) * 4000).trim(),
+    );
+    values.task = unchanged
+      ? agent.task
+      : parts.filter((part) => part.trim()).join("\n");
+    delete values.taskParts;
+  }
   if (data.section === "rule") {
     const rules = agent.rules.slice();
     ensure(
@@ -353,7 +367,7 @@ export function agentFormCommand(
       ? {
           name: get("name"),
           role: get("role"),
-          task: [0, 1, 2].map((i) => get(`task${i}`)).join(""),
+          taskParts: [0, 1, 2].map((i) => get(`task${i}`)),
         }
       : section === "budget"
         ? {
