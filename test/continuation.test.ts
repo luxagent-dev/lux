@@ -362,6 +362,36 @@ test(
         1,
         "A denied action has a known result and must not prevent continuation",
       );
+      const stoppedAttempt = randomUUID();
+      await store.update("run", run.id, {
+        state: "stopping",
+        sessionAttempt: stoppedAttempt,
+        sessionCreating: true,
+      });
+      await assert.rejects(
+        rpc(token, "provider", [run.id, stoppedAttempt], "create"),
+        /Run is not active/,
+      );
+      assert.equal((await store.get("run", run.id)).sessionCreating, false);
+      assert.equal((await store.get("run", run.id)).state, "stopping");
+      assert.equal(
+        (
+          await store.query(
+            "SELECT 1 FROM lux_session_attempts WHERE run_id=$1 AND attempt_id=$2",
+            [run.id, stoppedAttempt],
+          )
+        ).rowCount,
+        0,
+      );
+      assert.equal(
+        (
+          await store.query(
+            "SELECT 1 FROM lux_rpc WHERE run_id=$1 AND state='started'",
+            [run.id],
+          )
+        ).rowCount,
+        0,
+      );
       await store.update("run", run.id, { state: "stopped" });
       await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
         run.id,

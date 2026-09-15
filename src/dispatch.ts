@@ -16,11 +16,12 @@ export async function dispatch(
   startWork = true,
 ) {
   const client = await database().connect();
-  let locked = false;
   try {
-    locked = (
+    // A transaction pins the backend when the database URL uses transaction pooling.
+    await client.query("BEGIN");
+    const locked = (
       await client.query(
-        "SELECT pg_try_advisory_lock(hashtextextended('lux-dispatch',0)) AS locked",
+        "SELECT pg_try_advisory_xact_lock(hashtextextended('lux-dispatch',0)) AS locked",
       )
     ).rows[0].locked;
     if (!locked) return { processed: 0 };
@@ -29,10 +30,7 @@ export async function dispatch(
     return await dispatchCurrent(host, injectedAPI, startWork);
   } finally {
     try {
-      if (locked)
-        await client.query(
-          "SELECT pg_advisory_unlock(hashtextextended('lux-dispatch',0))",
-        );
+      await client.query("ROLLBACK");
     } catch (error) {
       client.release(true);
       throw error;

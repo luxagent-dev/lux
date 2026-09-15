@@ -368,6 +368,33 @@ async function storeOperation(
   }
   throw new Error("Unsupported worker storage operation.");
 }
+class SessionNotStartedError extends UserError {}
+
+async function recordRejectedRequest(
+  store: PostgresStore,
+  runId: string,
+  requestId: string,
+  error: UserError | z.ZodError,
+) {
+  await store.query(
+    "UPDATE lux_rpc SET state='rejected',response=$3 WHERE run_id=$1 AND request_id=$2",
+    [
+      runId,
+      requestId,
+      seal(
+        JSON.stringify({
+          message:
+            error instanceof UserError
+              ? error.message
+              : "Invalid worker request.",
+          status: error instanceof UserError ? error.status : 400,
+        }),
+        runId,
+      ),
+    ],
+  );
+}
+
 async function providerOperation(
   store: PostgresStore,
   run: Run,
@@ -389,12 +416,31 @@ async function providerOperation(
       "Session creation is not authorized.",
       409,
     );
-    ensure(
-      ["queued", "running", "verifying"].includes(run.state) &&
-        Date.now() < run.deadline,
-      "Run is not active.",
-      409,
-    );
+    if (
+      !["queued", "running", "verifying"].includes(run.state) ||
+      Date.now() >= run.deadline
+    ) {
+      await store.transaction(async () => {
+        const current = await store.get("run", run.id);
+        ensure(
+          current.sessionAttempt === run.sessionAttempt && !current.sessionId,
+          "Session creation state changed.",
+          409,
+        );
+        ensure(
+          !(
+            await store.query(
+              "SELECT 1 FROM lux_session_attempts WHERE run_id=$1 AND attempt_id=$2",
+              [run.id, run.sessionAttempt],
+            )
+          ).rowCount,
+          "Session creation was already attempted. Reconcile its result.",
+          409,
+        );
+        await store.update("run", run.id, { sessionCreating: false });
+      });
+      throw new SessionNotStartedError("Run is not active.", 409);
+    }
     await store.transaction(async () => {
       const count = (
         await store.query(
@@ -676,22 +722,11 @@ export async function workerAPI(
             .catch(async (error) => {
               // Validation failures rolled back the store transaction; their outcome is known.
               if (error instanceof UserError || error instanceof z.ZodError)
-                await store.query(
-                  "UPDATE lux_rpc SET state='rejected',response=$3 WHERE run_id=$1 AND request_id=$2",
-                  [
-                    run.id,
-                    input.requestId,
-                    seal(
-                      JSON.stringify({
-                        message:
-                          error instanceof UserError
-                            ? error.message
-                            : "Invalid worker request.",
-                        status: error instanceof UserError ? error.status : 400,
-                      }),
-                      run.id,
-                    ),
-                  ],
+                await recordRejectedRequest(
+                  store,
+                  run.id,
+                  input.requestId,
+                  error,
                 );
               throw error;
             })
@@ -702,6 +737,13 @@ export async function workerAPI(
             input.args,
             api || (await accountProvider(store)),
           ).catch(async (error) => {
+            if (error instanceof SessionNotStartedError)
+              await recordRejectedRequest(
+                store,
+                run.id,
+                input.requestId,
+                error,
+              );
             if (error instanceof APIError) {
               const safe = providerError(error);
               if (
