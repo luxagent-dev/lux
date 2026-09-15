@@ -712,23 +712,40 @@ export class Executor {
           : "input,button,a,select,textarea,[role=button],[role=tab]",
       )
       .evaluateAll((elements) =>
-        elements.slice(0, 100).map((el) => ({
-          tag: el.tagName.toLowerCase(),
-          id: el.id,
-          name: el.getAttribute("name"),
-          type: el.getAttribute("type"),
-          role: el.getAttribute("role"),
-          label: el.getAttribute("aria-label"),
-          href: el.getAttribute("href"),
-          selected: el.getAttribute("aria-selected"),
-          disabled: el.hasAttribute("disabled"),
-          text:
-            el.tagName === "TEXTAREA" || el.tagName === "INPUT"
-              ? el.getAttribute("aria-label") ||
-                el.getAttribute("placeholder") ||
-                ""
-              : (el.textContent || "").trim().slice(0, 100),
-        })),
+        elements
+          .filter((el) => el.getClientRects().length > 0)
+          .slice(0, 100)
+          .map((el) => ({
+            selector:
+              el.id &&
+              document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
+                ? `#${CSS.escape(el.id)}`
+                : `:nth-match(${el.tagName.toLowerCase()}, ${Array.from(document.querySelectorAll(el.tagName)).indexOf(el) + 1})`,
+            focused: el === document.activeElement,
+            ...(el instanceof HTMLSelectElement
+              ? {
+                  options: Array.from(el.options).map((option) => ({
+                    label: option.text,
+                    value: option.value,
+                  })),
+                }
+              : {}),
+            tag: el.tagName.toLowerCase(),
+            id: el.id,
+            name: el.getAttribute("name"),
+            type: el.getAttribute("type"),
+            role: el.getAttribute("role"),
+            label: el.getAttribute("aria-label"),
+            href: el.getAttribute("href"),
+            selected: el.getAttribute("aria-selected"),
+            disabled: el.hasAttribute("disabled"),
+            text:
+              el.tagName === "TEXTAREA" || el.tagName === "INPUT"
+                ? el.getAttribute("aria-label") ||
+                  el.getAttribute("placeholder") ||
+                  ""
+                : (el.textContent || "").trim().slice(0, 100),
+          })),
       );
     const body = await page
       .locator(

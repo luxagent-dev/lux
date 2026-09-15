@@ -17,6 +17,8 @@ import {
   redact,
   MODEL,
   evidenceSummary,
+  canAssert,
+  checkAssertion,
 } from "../src/domain.ts";
 import { defaultScope, HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
 import { schemas } from "../src/tools.ts";
@@ -1550,6 +1552,33 @@ test("browser dependencies load outside path rules without consuming actions; re
       action: "clipboard",
     });
     assert.equal(clip.observation.clipboard, "copied text");
+    const assertion = schemas.candidate.shape.assertion.parse({
+      field: "clipboard",
+      operator: "equals",
+      value: "copied text",
+    });
+    assert(canAssert(clip, assertion));
+    assert(checkAssertion(clip, assertion));
+    assert(
+      !canAssert(
+        {
+          ...clip,
+          observation: { ...clip.observation, clipboard: "[redacted]" },
+        },
+        assertion,
+      ),
+    );
+    const controls = clip.observation.controls as {
+      selector: string;
+      tag: string;
+      options?: { value: string }[];
+    }[];
+    for (const control of controls)
+      assert.equal(await page.locator(control.selector).count(), 1);
+    assert.deepEqual(
+      controls.find((c) => c.tag === "select")?.options?.map((o) => o.value),
+      ["a", "b"],
+    );
     const popup = await executor.browserAction(s.run, {
       identity: "open",
       action: "click",

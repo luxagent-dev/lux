@@ -338,7 +338,7 @@ export function evidenceSummary(e: Evidence): Evidence {
   };
 }
 export const assertionSchema = z.object({
-  field: z.enum(["status", "body", "url"]),
+  field: z.enum(["status", "body", "url", "clipboard"]),
   operator: z.enum(["equals", "contains", "not_contains"]),
   value: z.union([z.string().min(1).max(2000), z.number()]),
 });
@@ -489,9 +489,9 @@ export function canAssert(evidence: Evidence, assertion: Assertion): boolean {
   return (
     evidence.observation[assertion.field] !== undefined &&
     !evidence.observation.blocked?.length &&
-    (assertion.field !== "body" ||
-      (!evidence.observation.bodyTruncated &&
-        !evidence.observation.body?.includes("[redacted]")))
+    (assertion.field !== "body" || !evidence.observation.bodyTruncated) &&
+    (!["body", "clipboard"].includes(assertion.field) ||
+      !String(evidence.observation[assertion.field]).includes("[redacted]"))
   );
 }
 export function secretVariants(values: string[]) {
