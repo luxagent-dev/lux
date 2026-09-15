@@ -3,7 +3,6 @@ import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { IconXmarkOutline18 as XIcon } from "nucleo-ui-essential-outline-18";
 
 // UI copy: name the object, state, or action. Add help for a constraint or consequence.
@@ -48,9 +47,12 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <LayerCard className="empty-card">
-      <Empty title={title} description={children} contents={action} />
-    </LayerCard>
+    <Empty
+      className="empty-card"
+      title={title}
+      description={children}
+      contents={action}
+    />
   );
 }
 
