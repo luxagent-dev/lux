@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
@@ -29,6 +29,11 @@ import { AgentsAPI } from "../src/provider.ts";
 import { Fly } from "../src/fly.ts";
 import type { FlyMachine } from "../src/fly.ts";
 import { dispatch } from "../src/dispatch.ts";
+import {
+  deliverPendingWebhooks,
+  queueConfirmedFinding,
+} from "../src/outgoing-webhook.ts";
+import type { safeRequest } from "../src/network.ts";
 import { createTarget } from "./target.ts";
 
 test("paused input uses saved time without extending active or exhausted runs", () => {
@@ -183,6 +188,25 @@ test(
     assert(serverAddress && typeof serverAddress === "object");
     const origin = `http://127.0.0.1:${serverAddress.port}`;
     process.env.APP_ORIGIN = origin;
+    const webhookRequests: {
+      body: string;
+      headers: Record<string, string | string[] | undefined>;
+    }[] = [];
+    const webhookServer = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      webhookRequests.push({
+        body: Buffer.concat(chunks).toString(),
+        headers: req.headers,
+      });
+      res.writeHead(200).end("ignored response".repeat(1000));
+    });
+    await new Promise<void>((resolve) =>
+      webhookServer.listen(0, "127.0.0.1", resolve),
+    );
+    const webhookAddress = webhookServer.address();
+    assert(webhookAddress && typeof webhookAddress === "object");
+    const webhookUrl = `http://127.0.0.1:${webhookAddress.port}/findings?private=value`;
     await pool.query(
       await readFile(
         new URL("../migrations/004_agent_connections.sql", import.meta.url),
@@ -192,6 +216,12 @@ test(
     await pool.query(
       await readFile(
         new URL("../migrations/005_account_allowances.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/006_outgoing_webhooks.sql", import.meta.url),
         "utf8",
       ),
     );
@@ -805,6 +835,63 @@ test(
         evidenceIds: [observed.id],
         assertion: { field: "status", operator: "equals", value: 401 },
       })) as RecordsFinding;
+      const deliverySecret = "test-delivery-signing-secret";
+      const webhookRequest = (method: string, body?: unknown) =>
+        new Request(`${origin}/api/account/webhook`, {
+          method,
+          headers: {
+            origin,
+            "x-lux-csrf": csrf(owner),
+            ...(body === undefined
+              ? {}
+              : { "content-type": "application/json" }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+      process.env.LUX_RUNTIME = "hosted";
+      await assert.rejects(
+        hostedAPI(
+          webhookRequest("PUT", {
+            kind: "automation",
+            url: webhookUrl,
+            secret: deliverySecret,
+          }),
+          owner,
+        ),
+        /HTTPS/,
+      );
+      await assert.rejects(
+        hostedAPI(
+          webhookRequest("PUT", {
+            kind: "slack",
+            url: "https://example.com/services/team/channel/secret",
+          }),
+          owner,
+        ),
+        /Slack/,
+      );
+      process.env.LUX_RUNTIME = "local";
+      const webhookSaved = await hostedAPI(
+        webhookRequest("PUT", {
+          kind: "automation",
+          url: webhookUrl,
+          secret: deliverySecret,
+        }),
+        owner,
+      );
+      const webhookState = await webhookSaved.json();
+      assert.equal(webhookState.configured, true);
+      assert.equal(webhookState.kind, "automation");
+      assert.equal(webhookState.target, new URL(webhookUrl).host);
+      assert.match(webhookState.updatedAt, /^\d{4}-/);
+      const encryptedWebhook = (
+        await pool.query(
+          "SELECT target_box,secret_box FROM lux_webhooks WHERE owner=$1",
+          [owner],
+        )
+      ).rows[0]!;
+      assert(!JSON.stringify(encryptedWebhook).includes(deliverySecret));
+      assert(!JSON.stringify(encryptedWebhook).includes(webhookUrl));
       // Synthetic JPEG marker bytes test private transport and report selection.
       const shot = await remote.insert("evidence", {
         runId: run.id,
@@ -939,10 +1026,276 @@ test(
         explanation: "Fresh execution returns 200 instead of 401.",
         evidenceIds: [replay.id],
       });
+      const confirmedFinding = await alice.get("finding", finding.id);
+      assert.equal(confirmedFinding.status, "confirmed");
       assert.equal(
-        (await alice.get("finding", finding.id)).status,
-        "confirmed",
+        (
+          await pool.query(
+            "SELECT count(*)::int AS count FROM lux_webhook_deliveries WHERE owner=$1 AND finding_id=$2",
+            [owner, finding.id],
+          )
+        ).rows[0]!.count,
+        1,
       );
+      await remote.update("finding", finding.id, { status: "confirmed" });
+      assert.equal(await deliverPendingWebhooks(), 1);
+      assert.equal(webhookRequests.length, 1);
+      const deliveredWebhook = webhookRequests[0]!;
+      const deliveredBody = JSON.parse(deliveredWebhook.body);
+      assert.equal(deliveredBody.type, "finding.confirmed");
+      assert.equal(deliveredBody.finding.id, finding.id);
+      assert.equal(
+        deliveredBody.finding.url,
+        `${origin}/#finding/${finding.id}`,
+      );
+      assert.equal(deliveredBody.finding.reproduction, finding.steps);
+      assert.equal(
+        deliveredWebhook.headers["x-lux-delivery"],
+        deliveredBody.id,
+      );
+      const timestamp = String(deliveredWebhook.headers["x-lux-timestamp"]);
+      assert.equal(
+        deliveredWebhook.headers["x-lux-signature"],
+        `sha256=${createHmac("sha256", deliverySecret)
+          .update(`${timestamp}.${deliveredWebhook.body}`)
+          .digest("hex")}`,
+      );
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int AS count FROM lux_webhook_deliveries WHERE owner=$1 AND finding_id=$2",
+            [owner, finding.id],
+          )
+        ).rows[0]!.count,
+        1,
+      );
+      const providerCases = [
+        {
+          input: {
+            kind: "slack",
+            url: "https://hooks.slack.com/services/team/channel/secret",
+          },
+          target: "https://hooks.slack.com/services/team/channel/secret",
+        },
+        {
+          input: {
+            kind: "discord",
+            url: "https://discord.com/api/webhooks/123456/secret",
+          },
+          target: "https://discord.com/api/webhooks/123456/secret",
+        },
+        {
+          input: {
+            kind: "github",
+            repository: "example/lux-events",
+            token: "github_pat_test_value_1234567890",
+          },
+          target: "https://api.github.com/repos/example/lux-events/dispatches",
+        },
+      ] as const;
+      for (const provider of providerCases) {
+        await hostedAPI(webhookRequest("PUT", provider.input), owner);
+        await queueConfirmedFinding(alice, confirmedFinding);
+        assert.equal(
+          (
+            await pool.query(
+              `SELECT count(*)::int AS count FROM lux_webhook_deliveries d
+               JOIN lux_webhooks w ON w.id=d.webhook_id
+               WHERE d.owner=$1 AND d.finding_id=$2 AND d.status='pending'`,
+              [owner, finding.id],
+            )
+          ).rows[0]!.count,
+          1,
+        );
+        let sent:
+          | {
+              url: string;
+              options: Parameters<typeof safeRequest>[1];
+            }
+          | undefined;
+        const providerDelivery = await deliverPendingWebhooks(
+          1,
+          Date.now() + 10000,
+          async (url, options) => {
+            sent = { url, options };
+            return {
+              status: 204,
+              headers: {},
+              bytes: Buffer.alloc(0),
+              cookies: [],
+            };
+          },
+        );
+        const providerDeliveryState = (
+          await pool.query(
+            "SELECT status,last_error FROM lux_webhook_deliveries WHERE owner=$1 ORDER BY created_at DESC LIMIT 1",
+            [owner],
+          )
+        ).rows[0];
+        assert.equal(
+          providerDelivery,
+          1,
+          JSON.stringify(providerDeliveryState),
+        );
+        assert(sent);
+        assert.equal(sent.url, provider.target);
+        const providerBody = JSON.parse(String(sent.options.body));
+        if (provider.input.kind === "slack")
+          assert.match(providerBody.text, new RegExp(finding.id));
+        if (provider.input.kind === "discord") {
+          assert.match(providerBody.content, new RegExp(finding.id));
+          assert.deepEqual(providerBody.allowed_mentions, { parse: [] });
+        }
+        if (provider.input.kind === "github") {
+          assert.equal(providerBody.event_type, "lux_finding_confirmed");
+          assert.equal(providerBody.client_payload.finding.id, finding.id);
+          assert.equal(
+            sent.options.headers?.authorization,
+            `Bearer ${provider.input.token}`,
+          );
+        }
+      }
+      await hostedAPI(
+        webhookRequest("PUT", {
+          kind: "automation",
+          url: webhookUrl,
+          secret: deliverySecret,
+        }),
+        owner,
+      );
+      await queueConfirmedFinding(alice, confirmedFinding);
+      let firstDeliveryId = "";
+      assert.equal(
+        await deliverPendingWebhooks(
+          1,
+          Date.now() + 10000,
+          async (_url, options) => {
+            firstDeliveryId = String(options.headers?.["x-lux-delivery"]);
+            return {
+              status: 503,
+              headers: {},
+              bytes: Buffer.alloc(0),
+              cookies: [],
+            };
+          },
+        ),
+        0,
+      );
+      const retrying = (
+        await pool.query(
+          "SELECT status,attempts FROM lux_webhook_deliveries WHERE owner=$1 AND status='pending' ORDER BY created_at DESC LIMIT 1",
+          [owner],
+        )
+      ).rows[0]!;
+      assert.deepEqual(retrying, { status: "pending", attempts: 1 });
+      await pool.query(
+        "UPDATE lux_webhook_deliveries SET next_attempt_at=now() WHERE owner=$1 AND status='pending'",
+        [owner],
+      );
+      let retriedDeliveryId = "";
+      assert.equal(
+        await deliverPendingWebhooks(
+          1,
+          Date.now() + 10000,
+          async (_url, options) => {
+            retriedDeliveryId = String(options.headers?.["x-lux-delivery"]);
+            return {
+              status: 204,
+              headers: {},
+              bytes: Buffer.alloc(0),
+              cookies: [],
+            };
+          },
+        ),
+        1,
+      );
+      assert.equal(retriedDeliveryId, firstDeliveryId);
+      await hostedAPI(
+        webhookRequest("PUT", {
+          kind: "automation",
+          url: webhookUrl,
+          secret: deliverySecret,
+        }),
+        owner,
+      );
+      await queueConfirmedFinding(alice, confirmedFinding);
+      await deliverPendingWebhooks(1, Date.now() + 10000, async () => ({
+        status: 400,
+        headers: {},
+        bytes: Buffer.alloc(0),
+        cookies: [],
+      }));
+      assert.deepEqual(
+        (
+          await pool.query(
+            "SELECT status,attempts FROM lux_webhook_deliveries WHERE owner=$1 ORDER BY created_at DESC LIMIT 1",
+            [owner],
+          )
+        ).rows[0],
+        { status: "failed", attempts: 1 },
+      );
+      await hostedAPI(
+        webhookRequest("PUT", {
+          kind: "automation",
+          url: webhookUrl,
+          secret: deliverySecret,
+        }),
+        owner,
+      );
+      await queueConfirmedFinding(alice, confirmedFinding);
+      let boundedAttempts = 0;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await pool.query(
+          "UPDATE lux_webhook_deliveries SET next_attempt_at=now() WHERE owner=$1 AND status='pending'",
+          [owner],
+        );
+        await deliverPendingWebhooks(1, Date.now() + 10000, async () => {
+          boundedAttempts++;
+          return {
+            status: 503,
+            headers: {},
+            bytes: Buffer.alloc(0),
+            cookies: [],
+          };
+        });
+      }
+      assert.deepEqual(
+        (
+          await pool.query(
+            "SELECT status,attempts FROM lux_webhook_deliveries WHERE owner=$1 ORDER BY created_at DESC LIMIT 1",
+            [owner],
+          )
+        ).rows[0],
+        { status: "failed", attempts: 5 },
+      );
+      await deliverPendingWebhooks(1, Date.now() + 10000, async () => {
+        boundedAttempts++;
+        return {
+          status: 204,
+          headers: {},
+          bytes: Buffer.alloc(0),
+          cookies: [],
+        };
+      });
+      assert.equal(boundedAttempts, 5);
+      await hostedAPI(webhookRequest("DELETE"), owner);
+      const deliveryCount = (
+        await pool.query(
+          "SELECT count(*)::int AS count FROM lux_webhook_deliveries WHERE owner=$1",
+          [owner],
+        )
+      ).rows[0]!.count;
+      await queueConfirmedFinding(alice, confirmedFinding);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int AS count FROM lux_webhook_deliveries WHERE owner=$1",
+            [owner],
+          )
+        ).rows[0]!.count,
+        deliveryCount,
+      );
+      process.env.LUX_RUNTIME = "hosted";
       const coverage = await alice.forRun("coverage", run.id);
       assert.equal(coverage.find((c) => c.key === "login")!.status, "bug");
       assert.deepEqual(coverage.find((c) => c.key === "login")!.evidenceIds, [
@@ -1365,6 +1718,7 @@ test(
       await runner?.executor.close();
       await target.close();
       await new Promise<void>((r) => server.close(() => r()));
+      await new Promise<void>((r) => webhookServer.close(() => r()));
       await new Promise<void>((r) => s3.close(() => r()));
       await pool.end();
     }

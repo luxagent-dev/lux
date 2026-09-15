@@ -25,6 +25,7 @@ import { toolDefinitions } from "./tools.ts";
 import { APIError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
 import { accountProvider, providerError } from "./account-openai.ts";
+import { queueConfirmedFinding } from "./outgoing-webhook.ts";
 
 export function canSendRunInput(
   run: Pick<Run, "state" | "deadline" | "remainingMs">,
@@ -364,7 +365,14 @@ async function storeOperation(
         data.duplicateOf = duplicate.id;
       }
     }
-    return store.update(kind, recordId, redactRecord(data, secrets));
+    const updated = await store.update(
+      kind,
+      recordId,
+      redactRecord(data, secrets),
+    );
+    if (kind === "finding")
+      await queueConfirmedFinding(store, updated as Records["finding"]);
+    return updated;
   }
   throw new Error("Unsupported worker storage operation.");
 }

@@ -91,7 +91,8 @@ export async function safeRequest(
     });
     const chunks: Uint8Array[] = [];
     let size = 0;
-    if (response.body)
+    if (response.body && options.maxBytes === 0) await response.body.cancel();
+    else if (response.body)
       for await (const chunk of response.body) {
         size += chunk.length;
         ensure(

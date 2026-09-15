@@ -93,6 +93,16 @@ export interface TokenRecord {
   revoked_at: string | null;
 }
 
+export interface WebhookStatus {
+  configured: boolean;
+  kind?: "automation" | "github" | "slack" | "discord";
+  target?: string;
+  updatedAt?: string;
+  lastDeliveryAt?: string;
+  lastDeliveryStatus?: "retrying" | "delivered" | "failed";
+  lastError?: string;
+}
+
 export function confirmedFindingCounts(
   findings: Pick<Finding, "runId" | "status">[],
 ) {

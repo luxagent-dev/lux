@@ -13,6 +13,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Loader } from "@cloudflare/kumo/components/loader";
+import { Select } from "@cloudflare/kumo/components/select";
 import {
   IconCheckOutline18 as CheckCircleIcon,
   IconTriangleWarningOutline18 as WarningCircleIcon,
@@ -26,6 +27,7 @@ import type {
   RequestFn,
   State,
   TokenRecord,
+  WebhookStatus,
 } from "./model.ts";
 import { date, navigate } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
@@ -511,6 +513,190 @@ export function TokenDialog({
             <p>No tokens.</p>
           )}
         </div>
+      </DialogFrame>
+    </Dialog.Root>
+  );
+}
+
+export function OutgoingWebhookDialog({
+  request,
+  close,
+  notify,
+}: {
+  request: RequestFn;
+  close: () => void;
+  notify: (message: string) => void;
+}) {
+  const [status, setStatus] = useState<WebhookStatus>();
+  const [kind, setKind] =
+    useState<NonNullable<WebhookStatus["kind"]>>("automation");
+  const [target, setTarget] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    setStatus(await request<WebhookStatus>("/api/account/webhook"));
+  }, [request]);
+  useEffect(() => {
+    void load().catch((cause) =>
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not load webhook settings.",
+      ),
+    );
+  }, [load]);
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const body =
+        kind === "github"
+          ? { kind, repository: target, token: secret }
+          : kind === "automation"
+            ? { kind, url: target, secret }
+            : { kind, url: target };
+      await request("/api/account/webhook", "PUT", body);
+      setTarget("");
+      setSecret("");
+      await load();
+      notify("Outgoing webhook saved.");
+    } catch (cause) {
+      setSecret("");
+      setError(
+        cause instanceof Error ? cause.message : "Could not save webhook.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await request("/api/account/webhook", "DELETE");
+      await load();
+      notify("Outgoing webhook removed.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not remove webhook.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const label =
+    kind === "github"
+      ? "Repository"
+      : `${kind === "automation" ? "Webhook" : kind[0]!.toUpperCase() + kind.slice(1)} URL`;
+  const placeholder =
+    kind === "github"
+      ? "owner/repository"
+      : kind === "slack"
+        ? "https://hooks.slack.com/services/..."
+        : kind === "discord"
+          ? "https://discord.com/api/webhooks/..."
+          : "https://automation.example.com/lux";
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+      disablePointerDismissal={busy}
+    >
+      <DialogFrame
+        id="outgoing-webhook-dialog"
+        title="Outgoing webhook"
+        description="Send each new confirmed finding to one external destination."
+        onClose={close}
+        footer={
+          <>
+            <Button
+              variant="secondary-destructive"
+              disabled={!status?.configured || busy}
+              onClick={() => void remove()}
+            >
+              Remove webhook
+            </Button>
+            <Button form="outgoing-webhook-form" type="submit" disabled={busy}>
+              Save webhook
+            </Button>
+          </>
+        }
+      >
+        {status?.configured ? (
+          <LayerCard className="record-row">
+            <div>
+              <strong>{status.target}</strong>
+              <p>
+                {status.lastDeliveryStatus
+                  ? `Last delivery: ${status.lastDeliveryStatus}${status.lastDeliveryAt ? ` · ${date(status.lastDeliveryAt)}` : ""}`
+                  : "No delivery attempt yet."}
+              </p>
+              {status.lastError ? <p>{status.lastError}</p> : null}
+            </div>
+          </LayerCard>
+        ) : (
+          <p>No outgoing webhook is configured.</p>
+        )}
+        <form id="outgoing-webhook-form" onSubmit={(event) => void save(event)}>
+          <Select
+            id="webhook-kind"
+            label="Destination"
+            value={kind}
+            onValueChange={(value) => {
+              setKind(value as typeof kind);
+              setTarget("");
+              setSecret("");
+            }}
+            items={{
+              automation: "User automation",
+              github: "GitHub Actions",
+              slack: "Slack",
+              discord: "Discord",
+            }}
+          />
+          <Input
+            id="webhook-target"
+            label={label}
+            type={kind === "github" ? "text" : "url"}
+            required
+            maxLength={2048}
+            value={target}
+            onValueChange={setTarget}
+            placeholder={placeholder}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          {kind === "automation" || kind === "github" ? (
+            <Input
+              id="webhook-secret"
+              label={
+                kind === "github" ? "GitHub access token" : "Signing secret"
+              }
+              type="password"
+              required
+              minLength={kind === "github" ? 20 : 16}
+              maxLength={512}
+              value={secret}
+              onValueChange={setSecret}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          ) : null}
+          <p className="hint">
+            Replacing this webhook cancels pending deliveries for the old
+            destination. Lux retries temporary failures up to five times. User
+            automation can use the stable delivery ID to remove duplicates.
+          </p>
+          {error ? (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </form>
       </DialogFrame>
     </Dialog.Root>
   );

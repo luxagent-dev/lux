@@ -37,6 +37,7 @@ test(
       "003_openai_keys",
       "004_agent_connections",
       "005_account_allowances",
+      "006_outgoing_webhooks",
     ])
       await pool.query(
         await readFile(

@@ -167,6 +167,10 @@ export async function requestAccountDeletion(store: PostgresStore) {
       "UPDATE lux_customer_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1",
       [store.owner],
     );
+    await store.query("DELETE FROM lux_webhook_deliveries WHERE owner=$1", [
+      store.owner,
+    ]);
+    await store.query("DELETE FROM lux_webhooks WHERE owner=$1", [store.owner]);
     await eraseDeletedAccountKey(store);
   });
 }

@@ -10,6 +10,7 @@ import { ensure } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
+import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 
 export async function dispatch(
   host?: WorkerHost,
@@ -311,5 +312,11 @@ async function dispatchCurrent(
   );
   for (const row of deleted.rows)
     await eraseDeletedAccountKey(new PostgresStore(row.owner));
+  if (startWork && Date.now() - started < 45000)
+    try {
+      await deliverPendingWebhooks(3, started + 55000);
+    } catch {
+      console.error("Webhook delivery needs another attempt.");
+    }
   return { processed };
 }

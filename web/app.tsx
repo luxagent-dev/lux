@@ -50,6 +50,7 @@ import {
   ContinueRunDialog,
   type Confirmation,
   OpenAISettingsDialog,
+  OutgoingWebhookDialog,
   PreflightDialog,
   TokenDialog,
   WorkspaceDialog,
@@ -72,7 +73,7 @@ import { EmptyState, StatusBadge } from "./ui.tsx";
 
 import { AgentConnectionDialog } from "./agent-connection.tsx";
 
-type DialogName = "workspace" | "tokens" | "openai" | "connections";
+type DialogName = "workspace" | "tokens" | "openai" | "webhook" | "connections";
 
 export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
@@ -279,6 +280,14 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
                 Credentials
               </DropdownMenu.Item>
             ) : null}
+            {state.hosted ? (
+              <DropdownMenu.Item
+                icon={<WrenchIcon />}
+                onClick={() => setDialog("webhook")}
+              >
+                Outgoing webhook
+              </DropdownMenu.Item>
+            ) : null}
             <DropdownMenu.Separator />
             <DropdownMenu.Item
               icon={<PlusIcon />}
@@ -435,6 +444,13 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           request={request}
           close={() => setDialog(undefined)}
           refresh={refresh}
+        />
+      ) : null}
+      {dialog === "webhook" ? (
+        <OutgoingWebhookDialog
+          request={request}
+          close={() => setDialog(undefined)}
+          notify={setNotice}
         />
       ) : null}
       {preflightAgent ? (

@@ -47,6 +47,12 @@ await pool.query(
     "utf8",
   ),
 );
+await pool.query(
+  await readFile(
+    new URL("../migrations/006_outgoing_webhooks.sql", import.meta.url),
+    "utf8",
+  ),
+);
 const secret = randomBytes(32).toString("hex"),
   origin = "http://localhost:3197",
   userId = `user_${randomUUID()}`,
@@ -385,6 +391,33 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2900"),
   );
+  await openSetting("Outgoing webhook");
+  await choose(page.getByLabel("Destination", { exact: true }), "Slack");
+  await page
+    .getByLabel("Slack URL", { exact: true })
+    .fill("https://hooks.slack.com/services/team/channel/private");
+  const webhookSaved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/account/webhook") &&
+      response.request().method() === "PUT",
+  );
+  await page.getByRole("button", { name: "Save webhook", exact: true }).click();
+  assert.equal((await webhookSaved).status(), 200);
+  await page.getByText("hooks.slack.com", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByText(/team|channel|private/).count(),
+    0,
+    "The saved webhook path must stay hidden.",
+  );
+  await page
+    .getByRole("button", { name: "Remove webhook", exact: true })
+    .click();
+  await page
+    .getByText("No outgoing webhook is configured.", { exact: true })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Close Outgoing webhook", exact: true })
+    .click();
   await openSetting("API tokens");
   await page
     .getByLabel("Token name", { exact: true })

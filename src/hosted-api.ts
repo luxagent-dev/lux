@@ -53,6 +53,11 @@ import {
 import { findingResolutions } from "./fix-check.ts";
 import { preflight } from "./preflight.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
+import {
+  deleteWebhook,
+  saveWebhook,
+  webhookStatus,
+} from "./outgoing-webhook.ts";
 
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
@@ -228,6 +233,13 @@ export async function hostedAPI(
     if (method === "PUT")
       return send(await saveOpenAIKey(store, await jsonBody(request, 2048)));
     if (method === "DELETE") return send(await deleteOpenAIKey(store));
+  }
+  if (path === "/api/account/webhook") {
+    if (method === "GET") return send(await webhookStatus(store));
+    if (method === "PUT")
+      return send(await saveWebhook(store, await jsonBody(request, 4096)));
+    if (method === "DELETE") return send(await deleteWebhook(store));
+    ensure(false, "Method not allowed.", 405);
   }
   const lifecycle = await customerLifecycle(request, store, path);
   if (lifecycle) return lifecycle;

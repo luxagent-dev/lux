@@ -8,6 +8,7 @@ import {
 } from "./domain.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
 import { allowanceSchema } from "./account-allowances.ts";
+import { webhookInputSchema } from "./outgoing-webhook.ts";
 
 export const accountLimitsSchema = allowanceSchema;
 export const customerTestSchema = z
@@ -32,6 +33,7 @@ const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /account": accountLimitsSchema,
   "PUT /account/openai-key": openAIKeySchema,
+  "PUT /account/webhook": webhookInputSchema,
   "POST /projects": projectSchema,
   "POST /setup": setupSchema,
   "PUT /projects/{id}/credentials": credentialSchema,

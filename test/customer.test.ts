@@ -65,6 +65,7 @@ test(
       "003_openai_keys.sql",
       "004_agent_connections.sql",
       "005_account_allowances.sql",
+      "006_outgoing_webhooks.sql",
     ])
       await pool.query(
         await readFile(
