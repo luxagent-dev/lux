@@ -153,8 +153,23 @@ pre {
 }
 .lux-sidebar [data-sidebar="footer"] > [data-sidebar="trigger"] {
   justify-self: start;
-  width: 36px;
+  width: 100%;
   height: 36px;
+  justify-content: flex-start;
+  gap: 12px;
+  padding-inline: 10px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+}
+.lux-sidebar [data-sidebar="footer"] > [data-sidebar="trigger"]::after {
+  content: "Collapse";
+  transition: opacity var(--sidebar-animation-duration) var(--sidebar-easing);
+}
+.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
+  [data-sidebar="footer"]
+  > [data-sidebar="trigger"]::after {
+  opacity: 0;
 }
 .lux-sidebar [data-sidebar="menu-button"] {
   min-height: 36px;
@@ -164,6 +179,7 @@ pre {
   width: 16px;
   height: 16px;
   stroke-width: 1px;
+  flex-shrink: 0;
 }
 .lux-sidebar [data-state="collapsed"] .account-action {
   display: none;
@@ -438,9 +454,6 @@ pre {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-.empty-card {
-  padding: 0;
 }
 .run-list,
 .record-list,
@@ -990,7 +1003,8 @@ textarea,
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  .lux-sidebar [data-sidebar="menu-button"] > div > span {
+  .lux-sidebar [data-sidebar="menu-button"] > div > span,
+  .lux-sidebar [data-sidebar="footer"] > [data-sidebar="trigger"]::after {
     transition: none;
   }
 }
