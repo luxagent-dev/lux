@@ -1660,6 +1660,21 @@ test("browser dependencies load outside path rules without consuming actions; re
     s.store.update("run", s.run.id, {
       snapshot: { project: s.project, agent: { ...s.agent, ...defaults } },
     });
+    const accessibility = await executor.browserAction(s.run, {
+      identity: "open",
+      action: "accessibility",
+      selector: "#choice",
+    });
+    assert.match(String(accessibility.observation.body), /combobox/);
+    assert.match(String(accessibility.observation.body), /option "First"/);
+    assert.equal(
+      canAssert(accessibility, {
+        field: "body",
+        operator: "contains",
+        value: "combobox",
+      }),
+      true,
+    );
     const write = await executor.http(s.run, {
       url: "/api/accounts",
       method: "POST",

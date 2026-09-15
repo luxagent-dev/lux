@@ -670,7 +670,9 @@ export class Executor {
         await page.reload({ waitUntil: "domcontentloaded" });
       else
         ensure(
-          ["inspect", "screenshot", "clipboard"].includes(args.action),
+          ["inspect", "accessibility", "screenshot", "clipboard"].includes(
+            args.action,
+          ),
           "Unsupported browser action.",
         );
     }
@@ -751,12 +753,15 @@ export class Executor {
                 : (el.textContent || "").trim().slice(0, 100),
           })),
       );
-    const body = await page
-      .locator(
-        args.action === "inspect" && args.selector ? args.selector : "body",
-      )
-      .innerText()
-      .catch(() => "Page has no readable body.");
+    const section = page.locator(
+      ["inspect", "accessibility"].includes(args.action) && args.selector
+        ? args.selector
+        : "body",
+    );
+    const body =
+      args.action === "accessibility"
+        ? await section.ariaSnapshot()
+        : await section.innerText().catch(() => "Page has no readable body.");
     return await this.evidence(
       run,
       "browser",
