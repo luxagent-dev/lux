@@ -335,8 +335,10 @@ test("optional scope allows the project domain and retains execution safeguards"
   }
 });
 
-test("default scope executes HTTP and browser actions and completes cleanup", async () => {
+test("control-origin targets use normal HTTP, browser, and cleanup rules", async () => {
   const s = await setup();
+  const savedPort = process.env.PORT;
+  process.env.PORT = new URL(s.target.origin).port;
   try {
     const agent = {
       ...s.agent,
@@ -347,6 +349,36 @@ test("default scope executes HTTP and browser actions and completes cleanup", as
       snapshot: { project: s.project, agent },
     });
     await assert.rejects(s.runner.startRun(agent.id), /overlap|unfinished/);
+    await assert.rejects(
+      s.runner.executor.http(s.run, {
+        url: "/api/accounts",
+        method: "POST",
+        body: "{}",
+        identity: "default",
+      }),
+      /Register disposable resource cleanup/,
+    );
+    await assert.rejects(
+      s.runner.executor.http(s.run, {
+        url: "https://elsewhere.test/",
+        method: "GET",
+        identity: "default",
+      }),
+      /Outside scope/,
+    );
+    await assert.rejects(
+      s.runner.executor.http(
+        {
+          ...s.run,
+          snapshot: {
+            ...s.run.snapshot,
+            project: { ...s.project, allowLocal: false },
+          },
+        },
+        { url: "/login", method: "GET", identity: "private" },
+      ),
+      /Private network/,
+    );
     await s.runner.tool(s.run, "http_request", {
       url: "/api/accounts",
       method: "POST",
@@ -387,6 +419,8 @@ test("default scope executes HTTP and browser actions and completes cleanup", as
     assert.equal(s.target.accounts.size, 0);
     assert.equal(s.store.forRun("resource", s.run.id)[0]!.state, "complete");
   } finally {
+    if (savedPort === undefined) delete process.env.PORT;
+    else process.env.PORT = savedPort;
     await s.close();
   }
 });

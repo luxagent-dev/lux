@@ -240,12 +240,13 @@ test(
           );
         const setupResponse = await request("/setup", "POST", {
           project: {
-            origin: `https://${prefix === "/api" ? "browser" : "api"}.example.test`,
+            origin,
           },
           agent: { name: "Default scope", task: "Check pages." },
         });
         assert.equal(setupResponse.status, 201);
         const setup = await setupResponse.json();
+        assert.equal(setup.project.origin, process.env.APP_ORIGIN);
         assert(isDefaultScope(setup.agent.rules));
         const created = await request("/agents", "POST", {
           projectId: setup.project.id,

@@ -65,41 +65,43 @@ test("local infrastructure cannot weaken hosted transport or select production r
     delete process.env.LUX_RUN_ID;
     process.env.APP_ORIGIN = "http://localhost:3100";
     process.env.LUX_WORKER_ORIGIN = "http://host.containers.internal:3100";
-    assert.throws(
-      () =>
-        hostedProject({ origin: "http://127.0.0.1:3100", allowLocal: true }),
-      /target/,
-    );
-    assert.throws(
-      () =>
-        hostedProject({
-          origin: process.env.LUX_WORKER_ORIGIN,
-          allowLocal: true,
-        }),
-      /target/,
-    );
-    assert.throws(
-      () =>
-        hostedProject({
-          origin: "http://host.containers.internal:4100",
-          allowLocal: true,
-          mcps: [
-            {
-              name: "self",
-              url: process.env.LUX_WORKER_ORIGIN + "/mcp",
-              tools: [],
-            },
-          ],
-        }),
-      /target/,
-    );
-    assert.equal(
-      hostedProject({
-        origin: "http://host.containers.internal:4100",
+    for (const origin of [
+      process.env.APP_ORIGIN,
+      process.env.LUX_WORKER_ORIGIN,
+      "http://127.0.0.1:3100",
+      "http://[::1]:3100",
+      "http://host.containers.internal:4100",
+    ]) {
+      const project = hostedProject({
+        origin,
         allowLocal: true,
-      }).allowLocal,
-      true,
-    );
+        mcps: [{ name: "self", url: origin + "/mcp", tools: [] }],
+      });
+      assert.equal(project.origin, origin);
+      assert.equal(project.allowLocal, true);
+      assert.equal(project.mcps[0]!.url, origin + "/mcp");
+    }
+    process.env.LUX_RUNTIME = "hosted";
+    process.env.APP_ORIGIN = "https://lux.example.test";
+    process.env.LUX_WORKER_ORIGIN = "https://worker.example.test";
+    for (const origin of [
+      process.env.APP_ORIGIN,
+      process.env.LUX_WORKER_ORIGIN,
+    ]) {
+      assert.equal(hostedProject({ origin }).origin, origin);
+      assert.equal(
+        hostedProject({
+          origin,
+          mcps: [{ name: "self", url: origin + "/mcp", tools: [] }],
+        }).mcps.length,
+        1,
+      );
+      assert.throws(
+        () => hostedProject({ origin, allowLocal: true }),
+        /private networks/,
+      );
+    }
+    process.env.LUX_RUNTIME = "local";
     Object.assign(process.env, {
       DATABASE_URL: "postgresql://production/db",
       FLY_API_TOKEN: "production",

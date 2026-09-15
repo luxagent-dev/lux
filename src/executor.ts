@@ -160,14 +160,6 @@ export class Executor {
           )),
       "Login credentials must not be sent in a URL.",
     );
-    const dashboardPort = process.env.PORT || "3100";
-    ensure(
-      !(
-        u.port === dashboardPort &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)
-      ),
-      "The Lux control server cannot be a test target.",
-    );
     ensure(
       inScope(u.href, method, run.snapshot),
       `Outside scope: ${method} ${u.pathname}`,

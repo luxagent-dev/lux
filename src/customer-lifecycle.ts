@@ -3,7 +3,7 @@ import {
   customerTestSchema,
   credentialNameSchema,
 } from "./customer-inputs.ts";
-import { localRuntime, isControlOrigin } from "./runtime.ts";
+import { localRuntime } from "./runtime.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ensure, prepareProject, projectSchema } from "./domain.ts";
@@ -16,11 +16,6 @@ export function hostedProject(input: unknown) {
   ensure(
     !project.allowLocal || localRuntime(),
     "Hosted projects cannot access private networks.",
-  );
-  ensure(
-    !isControlOrigin(project.origin) &&
-      project.mcps.every((c) => !isControlOrigin(new URL(c.url).origin)),
-    "Lux cannot be a test target.",
   );
   return project;
 }
