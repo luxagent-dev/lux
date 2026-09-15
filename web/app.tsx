@@ -113,9 +113,15 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     try {
       const next = await request<State>("/api/state");
       setState(next);
-      if (route.name === "run")
-        setDetail(await request<Detail>(`/api/runs/${route.id}`));
-      else setDetail(undefined);
+      const runId =
+        route.name === "run"
+          ? route.id
+          : route.name === "finding"
+            ? next.findings.find((finding) => finding.id === route.id)?.runId
+            : undefined;
+      setDetail(
+        runId ? await request<Detail>(`/api/runs/${runId}`) : undefined,
+      );
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : "Cannot reach Lux.");
     } finally {
@@ -199,11 +205,13 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const section =
     route.name === "run"
       ? "runs"
-      : route.name === "agent"
-        ? "agents"
-        : route.name;
+      : route.name === "finding"
+        ? "findings"
+        : route.name === "agent"
+          ? "agents"
+          : route.name;
   const page = pageCopy(route, state, detail);
-  const canCreate = !["run", "agent"].includes(route.name);
+  const canCreate = !["run", "agent", "finding"].includes(route.name);
   return (
     <Sidebar.Provider
       defaultOpen
@@ -296,6 +304,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           </div>
           {route.name === "run" ? (
             <BackLink href="#runs">All runs</BackLink>
+          ) : route.name === "finding" ? (
+            <BackLink href="#findings">All findings</BackLink>
           ) : route.name === "agent" ? (
             <BackLink href="#agents">All agents</BackLink>
           ) : null}
@@ -324,7 +334,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             ) : null}
           </section>
           {state.usage &&
-          route.name !== "run" &&
+          !["run", "finding"].includes(route.name) &&
           (state.usage.remainingMinutes <= 0 ||
             state.usage.activeWorkers >= state.usage.concurrentRuns) ? (
             <p id="usage-warning" role="status">
@@ -333,7 +343,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
                 : "All run slots are in use. New runs must wait for a slot."}
             </p>
           ) : null}
-          {!["run", "agent"].includes(route.name) ? (
+          {!["run", "agent", "finding"].includes(route.name) ? (
             <div className="toolbar">
               <div className="search-field">
                 <MagnifyingGlassIcon />
@@ -446,6 +456,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
 }
 
 function pageCopy(route: Route, state: State, detail?: Detail) {
+  if (route.name === "finding")
+    return {
+      title:
+        state.findings.find((finding) => finding.id === route.id)?.title ??
+        "Finding",
+    };
   if (route.name === "findings")
     return {
       title: "Findings",
@@ -633,6 +649,14 @@ function WorkspaceView(props: {
     );
   if (props.route.name === "agent")
     return <AgentView {...props} id={props.route.id} />;
+  if (props.route.name === "finding")
+    return props.detail ? (
+      <FindingView {...props} detail={props.detail} id={props.route.id} />
+    ) : (
+      <EmptyState title="Finding not found">
+        This finding is not available in this workspace.
+      </EmptyState>
+    );
   if (props.route.name === "findings") return <FindingsView {...props} />;
   if (props.route.name === "runs") return <RunsView {...props} />;
   return <AgentsView {...props} />;
@@ -1018,7 +1042,7 @@ function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
       </div>
       {findings.map((finding) => (
         <div className="finding-list-row" key={finding.id}>
-          <Link href={`#run/${finding.runId}`}>
+          <Link href={`#finding/${finding.id}`}>
             <span className="name">{finding.title}</span>
             <span className="sub scope">{finding.surface}</span>
           </Link>
@@ -1031,6 +1055,39 @@ function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
         </div>
       ))}
     </LayerCard>
+  );
+}
+
+function FindingView({
+  id,
+  detail,
+  state,
+  request,
+  act,
+  notify,
+  refresh,
+}: Parameters<typeof WorkspaceView>[0] & { id: string; detail: Detail }) {
+  const finding =
+    state.findings.find((item) => item.id === id) ??
+    detail.findings.find((item) => item.id === id);
+  if (!finding)
+    return (
+      <EmptyState title="Finding not found">
+        This finding is not available in this workspace.
+      </EmptyState>
+    );
+  return (
+    <FindingCard
+      finding={finding}
+      evidence={detail.evidence}
+      state={state}
+      request={request}
+      act={act}
+      notify={notify}
+      refresh={refresh}
+      defaultOpen
+      evidenceDefaultOpen
+    />
   );
 }
 
@@ -1087,6 +1144,7 @@ function RunView(
     act,
     notify,
     refresh,
+    start,
     confirmChoice,
   } = props;
   const { run } = detail;
@@ -1131,6 +1189,13 @@ function RunView(
           </p>
         </div>
         <div className="actions">
+          {run.state === "completed" &&
+          !run.fixCheck &&
+          state.agents.some((agent) => agent.id === run.agentId) ? (
+            <Button icon={<PlayIcon />} onClick={() => start(run.agentId)}>
+              Run again
+            </Button>
+          ) : null}
           {run.state === "stopped" && !run.fixCheck && detail.worker ? (
             <Button
               variant="secondary"
@@ -1525,6 +1590,8 @@ function FindingCard({
   act,
   notify,
   refresh,
+  defaultOpen = false,
+  evidenceDefaultOpen = false,
 }: {
   finding: Finding;
   evidence: Evidence[];
@@ -1533,6 +1600,8 @@ function FindingCard({
   act: (action: () => Promise<void>) => Promise<void>;
   notify: (message: string) => void;
   refresh: () => Promise<void>;
+  defaultOpen?: boolean;
+  evidenceDefaultOpen?: boolean;
 }) {
   const [attachments, setAttachments] = useState(
     () => finding.reportAttachments ?? [],
@@ -1587,7 +1656,7 @@ function FindingCard({
       .then(() => notify("Bug report copied."))
       .catch(() => notify("The browser did not permit clipboard access."));
   return (
-    <Collapsible.Root>
+    <Collapsible.Root defaultOpen={defaultOpen}>
       <Collapsible.DefaultTrigger>
         <span className="finding-title">
           <StatusBadge value={finding.status} />
@@ -1597,6 +1666,11 @@ function FindingCard({
       </Collapsible.DefaultTrigger>
       <Collapsible.DefaultPanel className="finding options-panel">
         <div className="finding-actions">
+          {!defaultOpen ? (
+            <LinkButton variant="secondary" href={`#finding/${finding.id}`}>
+              Open finding
+            </LinkButton>
+          ) : null}
           <Button
             variant="secondary"
             icon={<ClipboardTextIcon />}
@@ -1675,6 +1749,7 @@ function FindingCard({
             finding.evidenceIds.includes(item.id),
           )}
           request={request}
+          defaultOpen={evidenceDefaultOpen}
         />
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
@@ -1757,15 +1832,22 @@ function ActivityView({
 function EvidenceList({
   evidence,
   request,
+  defaultOpen = false,
 }: {
   evidence: Evidence[];
   request: RequestFn;
+  defaultOpen?: boolean;
 }) {
   if (!evidence.length) return <p>No evidence yet.</p>;
   return (
     <div className="evidence-list">
       {evidence.map((item) => (
-        <EvidenceCard key={item.id} evidence={item} request={request} />
+        <EvidenceCard
+          key={item.id}
+          evidence={item}
+          request={request}
+          defaultOpen={defaultOpen}
+        />
       ))}
     </div>
   );
@@ -1774,11 +1856,13 @@ function EvidenceList({
 function EvidenceCard({
   evidence,
   request,
+  defaultOpen = false,
 }: {
   evidence: Evidence;
   request: RequestFn;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [loaded, setLoaded] = useState<Evidence>();
   const [error, setError] = useState("");
   useEffect(() => {
