@@ -826,7 +826,7 @@ try {
     .locator('[data-sidebar="sidebar"][data-mobile="true"][aria-hidden="true"]')
     .waitFor({ state: "attached" });
   await page.goto(app.origin + "/#agents");
-  // A copy uses the destination configuration and never starts a schedule by default.
+  // A copy defaults to its source project and never starts a schedule.
   const connection = {
     name: "logs",
     url: "https://logs.example.test/mcp",
@@ -834,6 +834,9 @@ try {
     tools: ["search"],
     readOnlyTools: ["search"],
   };
+  const sourceProject = app.store.update("project", run.snapshot.project.id, {
+    mcps: [connection],
+  });
   const destination = app.store.insert(
     "project",
     projectSchema.parse({
@@ -858,6 +861,8 @@ try {
     maxFindings: 3,
     mode: "coverage",
     role: "Tester",
+    strictBrowserScope: true,
+    requireCleanup: true,
   });
   await page.goto(`${app.origin}/#agent/${source.id}`);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
@@ -871,9 +876,9 @@ try {
     false,
   );
   assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
-  assert.match(
-    (await page.getByRole("combobox", { name: "Project" }).textContent()) ?? "",
-    /Select destination project/,
+  assert.equal(
+    await page.getByRole("combobox", { name: "Project" }).textContent(),
+    `${sourceProject.name} · ${sourceProject.origin}`,
   );
   assert.equal(await page.locator("#f-task").inputValue(), source.task);
   await page.screenshot({
@@ -895,8 +900,9 @@ try {
   assert.equal(app.store.list("agent").length, 1);
   await choose(
     page.getByRole("combobox", { name: "Project" }),
-    `${destination.name} · ${destination.origin}`,
+    `${sourceProject.name} · ${sourceProject.origin}`,
   );
+  await page.locator("#f-task").fill("Only the copy changes.");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   for (const label of [
     "User role",
@@ -916,10 +922,9 @@ try {
     .click();
   const copied = app.store.list("agent").find((a) => a.id !== source.id)!;
   assert(copied);
-  assert.equal(copied.projectId, destination.id);
+  assert.equal(copied.projectId, source.projectId);
   assert.equal(copied.name, `${source.name} (copy)`);
   for (const key of [
-    "task",
     "role",
     "rules",
     "mcpTools",
@@ -927,27 +932,19 @@ try {
     "maxActions",
     "maxMinutes",
     "maxFindings",
+    "strictBrowserScope",
+    "requireCleanup",
+    "scheduleWindow",
   ] as const)
     assert.deepEqual(copied[key], source[key]);
+  assert.equal(copied.task, "Only the copy changes.");
   assert.equal(copied.intervalMinutes, 0);
   assert.equal(copied.nextRunAt, undefined);
   assert.deepEqual(app.store.get("agent", source.id), source);
   assert.equal(app.store.list("run").length, 1);
   await page.getByRole("heading", { name: copied.name, exact: true }).waitFor();
   await page.getByText("No runs yet.", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Edit assignment", exact: true })
-    .click();
-  await page.locator("#f-task").fill("Only the copy changes.");
-  await page
-    .getByRole("button", { name: "Save assignment", exact: true })
-    .click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", source.id).task, source.task);
-  assert.equal(
-    app.store.get("agent", copied.id).task,
-    "Only the copy changes.",
-  );
   await page.goto(`${app.origin}/#agent/${run.agentId}`);
   await page.getByRole("button", { name: "Delete agent" }).click();
   await page
@@ -1026,7 +1023,7 @@ try {
   await page.getByLabel("Search", { exact: true }).fill("Inventory agent 54");
   await page.getByText("1 agent", { exact: true }).waitFor();
   assert.equal(await page.locator("tbody tr").count(), 1);
-  await choose(page.getByLabel("Filter by project"), "Staging");
+  await choose(page.getByLabel("Filter by project"), destination.name);
   await page.getByRole("heading", { name: "No matching agents" }).waitFor();
   await choose(page.getByLabel("Filter by project"), "All projects");
   await page.getByText("Inventory agent 54", { exact: true }).waitFor();

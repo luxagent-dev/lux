@@ -98,9 +98,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     })),
   );
   return {
-    projectId: editor.copy
-      ? ""
-      : (source?.projectId ?? state.projects[0]?.id ?? ""),
+    projectId: source?.projectId ?? state.projects[0]?.id ?? "",
     projectOrigin: "",
     projectName: "",
     projectNotes: "",
