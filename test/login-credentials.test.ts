@@ -5,7 +5,12 @@ import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
-import { agentSchema, projectSchema, redact } from "../src/domain.ts";
+import {
+  agentSchema,
+  projectSchema,
+  redact,
+  activityDetailsSchema,
+} from "../src/domain.ts";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import { saveLogin, readLogin } from "../src/login-credentials.ts";
@@ -574,6 +579,45 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     store.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("activity details redact text but preserve status and evidence identifiers", () => {
+  const event = {
+    runId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    message: "Test passed: private-value",
+    details: {
+      tool: "coverage",
+      phase: "explore",
+      outcome: "recorded",
+      description: "private-value",
+      coverageStatus: "passed",
+      evidenceIds: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+    },
+  };
+  const safe = redactRecord(event, ["a", "private-value"]);
+  assert.equal(safe.details.description, "[redacted]");
+  assert.equal(safe.details.coverageStatus, "passed");
+  assert.deepEqual(safe.details.evidenceIds, event.details.evidenceIds);
+  assert(!JSON.stringify(safe).includes("private-value"));
+  const minimal = redactRecord(
+    {
+      details: {
+        tool: "inspect_run",
+        phase: "explore",
+        outcome: "recorded",
+        evidenceIds: [],
+      },
+    },
+    ["a"],
+  );
+  // The worker transport encodes undefined values as null.
+  activityDetailsSchema.parse(
+    JSON.parse(
+      JSON.stringify(minimal.details, (_key, value) =>
+        value === undefined ? null : value,
+      ),
+    ),
+  );
 });
 
 test("form fields and URL structure survive credential redaction", () => {

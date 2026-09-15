@@ -127,6 +127,21 @@ async function storeOperation(
     for (const key of Object.keys(data))
       if (data[key] === null) delete data[key];
     workerRecords[kind].parse(data);
+    if (kind === "event") {
+      const event = workerRecords.event.parse(data);
+      const evidenceIds = [...new Set(event.details?.evidenceIds || [])];
+      if (evidenceIds.length) {
+        const linked = await store.query(
+          "SELECT count(*)::int AS count FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2 AND id=ANY($3::uuid[])",
+          [store.owner, id, evidenceIds],
+        );
+        ensure(
+          linked.rows[0].count === evidenceIds.length,
+          "Evidence is outside this run.",
+          403,
+        );
+      }
+    }
     if (
       kind === "evidence" &&
       (data.observation as Records["evidence"]["observation"]).screenshot

@@ -1176,7 +1176,9 @@ function RunView(
                 refresh={refresh}
               />
             ) : null}
-            {runTab === "activity" ? <ActivityView detail={detail} /> : null}
+            {runTab === "activity" ? (
+              <ActivityView detail={detail} request={request} />
+            ) : null}
             {runTab === "evidence" ? (
               <EvidenceList evidence={detail.evidence} request={request} />
             ) : null}
@@ -1648,7 +1650,13 @@ function FindingCard({
   );
 }
 
-function ActivityView({ detail }: { detail: Detail }) {
+function ActivityView({
+  detail,
+  request,
+}: {
+  detail: Detail;
+  request: RequestFn;
+}) {
   if (!detail.events.length) return <Empty title="No activity yet" />;
   return (
     <LayerCard className="feed">
@@ -1660,7 +1668,55 @@ function ActivityView({ detail }: { detail: Detail }) {
               minute: "2-digit",
             })}
           </time>
-          <span>{event.message}</span>
+          <div className="event-content">
+            <span>
+              {event.message === "coverage completed."
+                ? "Test plan updated (legacy event)."
+                : event.message}
+            </span>
+            {event.details ? (
+              <Collapsible.Root>
+                <Collapsible.DefaultTrigger>Details</Collapsible.DefaultTrigger>
+                <Collapsible.DefaultPanel className="event-details">
+                  {event.details.description ? (
+                    <p>{event.details.description}</p>
+                  ) : null}
+                  {event.details.coverageStatus ? (
+                    <p>
+                      Status at this time:{" "}
+                      <StatusBadge value={event.details.coverageStatus} />
+                    </p>
+                  ) : null}
+                  {event.details.coverageStatus === "planned" ? (
+                    <p>This is a planned check, not a completed test.</p>
+                  ) : null}
+                  {event.details.evidenceIds.length ? (
+                    <EvidenceList
+                      evidence={detail.evidence.filter((item) =>
+                        event.details!.evidenceIds.includes(item.id),
+                      )}
+                      request={request}
+                    />
+                  ) : (
+                    <p>No evidence attached to this event.</p>
+                  )}
+                  <Collapsible.Root>
+                    <Collapsible.DefaultTrigger>
+                      Technical details
+                    </Collapsible.DefaultTrigger>
+                    <Collapsible.DefaultPanel>
+                      <pre>{JSON.stringify(event.details, null, 2)}</pre>
+                    </Collapsible.DefaultPanel>
+                  </Collapsible.Root>
+                </Collapsible.DefaultPanel>
+              </Collapsible.Root>
+            ) : event.message === "coverage completed." ? (
+              <p className="hint">
+                This entry records a successful tool call, not a passed test.
+                Details were not saved.
+              </p>
+            ) : null}
+          </div>
         </div>
       ))}
     </LayerCard>

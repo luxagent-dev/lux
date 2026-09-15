@@ -365,9 +365,32 @@ export interface Resource extends RecordBase {
   state: "pending" | "complete" | "failed";
   error?: string;
 }
+export const activityDetailsSchema = z
+  .object({
+    tool: z.enum([
+      "inspect_run",
+      "coverage",
+      "http_request",
+      "browser",
+      "mcp",
+      "register_cleanup",
+      "candidate",
+      "verdict",
+      "finish",
+      "report_blocker",
+      "unknown",
+    ]),
+    phase: z.enum(["explore", "verify", "cleanup"]),
+    outcome: z.enum(["recorded", "failed"]),
+    description: z.string().max(12000).optional(),
+    coverageStatus: z.enum(["planned", "passed", "bug", "blocked"]).optional(),
+    evidenceIds: z.array(z.string().uuid()).max(40),
+  })
+  .strict();
 export interface Activity extends RecordBase {
   runId: string;
   message: string;
+  details?: z.infer<typeof activityDetailsSchema>;
 }
 export interface Records {
   project: Project;

@@ -680,6 +680,32 @@ test(
       objects.set(savedObject[0], Buffer.from("{}"));
       await assert.rejects(async () => remote.get("evidence", observed.id));
       objects.set(savedObject[0], savedObject[1]);
+      const detailedEvent = await remote.insert("event", {
+        runId: run.id,
+        message: "HTTP request recorded.",
+        details: {
+          tool: "http_request",
+          phase: "explore",
+          outcome: "recorded",
+          evidenceIds: [observed.id],
+        },
+      });
+      assert.deepEqual(
+        (await remote.get("event", detailedEvent.id)).details,
+        detailedEvent.details,
+      );
+      await assert.rejects(async () =>
+        remote.insert("event", {
+          runId: run.id,
+          message: "Invalid evidence link",
+          details: {
+            tool: "browser",
+            phase: "explore",
+            outcome: "recorded",
+            evidenceIds: [randomUUID()],
+          },
+        }),
+      );
       const receiptId = randomUUID(),
         receiptBody = JSON.stringify({
           runId: run.id,

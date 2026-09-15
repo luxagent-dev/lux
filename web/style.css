@@ -623,6 +623,18 @@ pre {
   color: var(--color-kumo-subtle);
   font-size: 12px;
 }
+.event-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.event-details {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+}
+.event-details p {
+  margin: 0;
+}
 .message-form {
   display: grid;
   grid-template-columns: 1fr auto;

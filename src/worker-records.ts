@@ -1,13 +1,19 @@
 import { screenshotSchema } from "./finding-report.ts";
 import { z } from "zod";
-import { assertionSchema } from "./domain.ts";
+import { assertionSchema, activityDetailsSchema } from "./domain.ts";
 import { cleanupSchema } from "./tools.ts";
 
 const id = z.string().uuid(),
   line = z.string().max(12000),
   ids = z.array(id).max(40);
 export const workerRecords = {
-  event: z.object({ runId: id, message: line }).strict(),
+  event: z
+    .object({
+      runId: id,
+      message: line,
+      details: activityDetailsSchema.optional(),
+    })
+    .strict(),
   evidence: z
     .object({
       runId: id,

@@ -1,4 +1,5 @@
 import { scheduleDue } from "./schedule.ts";
+import { toolActivity } from "./activity.ts";
 import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import type { Storage } from "./storage.ts";
@@ -482,12 +483,13 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         };
       }
       await this.store.finishCall(run.id, callPhase, action.call_id, result);
-      await this.store.event(
-        run.id,
-        result.success
-          ? `${action.name} completed.`
-          : `${action.name}: ${result.error}`,
+      const event = this.executor.redactRecord(
+        toolActivity(run, action.name, result),
       );
+      // Redact before shortening so a partial credential cannot escape redaction.
+      if (event.message.length > 300)
+        event.message = event.message.slice(0, 299) + "…";
+      await this.store.insert("event", event);
     }
     await this.api.result(run.sessionId!, action, result);
     // Candidate/verdict tools persist state first; transitions happen after the result is durable.

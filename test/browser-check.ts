@@ -314,6 +314,63 @@ try {
     );
   }
   assert(await page.locator("#preflight-dialog").isHidden());
+  const activityRunId = app.store.list("run")[0]!.id;
+  app.store.insert("event", {
+    runId: activityRunId,
+    message: "Added to test plan: Login and session persistence",
+    details: {
+      tool: "coverage",
+      phase: "explore",
+      outcome: "recorded",
+      description:
+        "Check login, reload, and logout. <script>throw new Error()</script>",
+      coverageStatus: "planned",
+      evidenceIds: [],
+    },
+  });
+  app.store.event(activityRunId, "coverage completed.");
+  await page.getByRole("tab", { name: "Activity", exact: true }).click();
+  const activity = page
+    .locator(".event")
+    .filter({ hasText: "Added to test plan: Login and session persistence" });
+  await activity.waitFor();
+  const disclosure = activity.getByRole("button", {
+    name: "Details",
+    exact: true,
+  });
+  assert.equal(await disclosure.getAttribute("aria-expanded"), "false");
+  await disclosure.focus();
+  await page.keyboard.press("Enter");
+  await activity
+    .getByText("This is a planned check, not a completed test.")
+    .waitFor();
+  assert(
+    await activity.getByText("No evidence attached to this event.").isVisible(),
+  );
+  assert(await page.getByText("Test plan updated (legacy event).").isVisible());
+  await activity
+    .getByRole("button", { name: "Technical details", exact: true })
+    .click();
+  assert((await activity.locator("pre").textContent())!.includes("coverage"));
+  app.store.event(activityRunId, "New event during polling.");
+  await page.getByText("New event during polling.").waitFor();
+  assert.equal(await disclosure.getAttribute("aria-expanded"), "true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.screenshot({
+    path: "/tmp/lux-event-details-mobile.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.screenshot({
+    path: "/tmp/lux-event-details-desktop.png",
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
   assert.equal(app.store.list("run").length, 1);
   await page.unroute("**/api/agents/*/preflight");
   await page

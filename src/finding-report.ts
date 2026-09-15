@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ensure, redact } from "./domain.ts";
+import { ensure, redact, activityDetailsSchema } from "./domain.ts";
 import type { Evidence, Finding, Observation } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 
@@ -220,6 +220,17 @@ export function redactRecord<T extends object>(
   secrets: string[] = [],
 ): T {
   const clean = redact(record, secrets);
+  if ("details" in record) {
+    const parsed = activityDetailsSchema.safeParse(record.details);
+    if (parsed.success) {
+      (clean as Record<string, unknown>).details = {
+        ...parsed.data,
+        ...(parsed.data.description !== undefined
+          ? { description: redact(parsed.data.description, secrets) }
+          : {}),
+      };
+    }
+  }
   for (const key of ["url", "verifyUrl", "surface"])
     if (Object.hasOwn(record, key))
       (clean as Record<string, unknown>)[key] = redactRecordUrl(

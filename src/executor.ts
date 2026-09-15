@@ -1,4 +1,8 @@
-import { screenshotSchema, redactEvidence } from "./finding-report.ts";
+import {
+  screenshotSchema,
+  redactEvidence,
+  redactRecord,
+} from "./finding-report.ts";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -35,6 +39,9 @@ export class Executor {
   }
   redact<T>(value: T) {
     return redact(value, this.loginSecrets());
+  }
+  redactRecord<T extends object>(value: T) {
+    return redactRecord(value, this.loginSecrets());
   }
   private loginRequest(run: Run, url: string, method: string, body: string) {
     if (

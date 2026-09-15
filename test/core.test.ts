@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
+import { toolActivity } from "../src/activity.ts";
+import { activityDetailsSchema } from "../src/domain.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import {
   agentSchema,
@@ -25,6 +27,38 @@ import { createTarget } from "./target.ts";
 import { createLux } from "./local-server.ts";
 import { createServer } from "node:http";
 import { APIError } from "openai";
+
+test("activity summaries distinguish results and exclude raw tool data", () => {
+  for (const [status, prefix] of [
+    ["planned", "Added to test plan"],
+    ["passed", "Test passed"],
+    ["blocked", "Test blocked"],
+    ["bug", "Confirmed bug recorded"],
+  ]) {
+    const event = toolActivity({ id: "run", phase: "explore" }, "coverage", {
+      success: true,
+      output: JSON.stringify({
+        description: "Login",
+        status,
+        evidenceIds: [],
+        body: "private response",
+        password: "private password",
+      }),
+    });
+    assert.equal(event.message, `${prefix}: Login`);
+    activityDetailsSchema.parse(event.details);
+    assert(!JSON.stringify(event).includes("private"));
+  }
+  assert.throws(() =>
+    activityDetailsSchema.parse({
+      tool: "coverage",
+      phase: "explore",
+      outcome: "recorded",
+      evidenceIds: [],
+      body: "not permitted",
+    }),
+  );
+});
 
 test("trace summaries retain operation metadata but omit input and response bodies", () => {
   const evidence: Evidence = {
@@ -376,12 +410,78 @@ test("tool outputs are durable and duplicate required actions never repeat a wri
     await s.runner.execute(s.run, action);
     assert.equal(s.target.requests.length, 1);
     assert.equal(s.api.results.length, 2);
+    const events = s.store.forRun("event", s.run.id).filter((e) => e.details);
+    assert.equal(events.length, 1);
+    assert.equal(
+      events[0]!.message,
+      "HTTP request (POST) /api/login recorded: HTTP 200",
+    );
+    assert.equal(events[0]!.details!.evidenceIds.length, 1);
     s.store.beginCall(s.run.id, "explore:explorer", "unknown");
     await assert.rejects(
       s.runner.execute(s.run, { ...action, call_id: "unknown" }),
       /unknown result/,
     );
     assert.equal(s.target.requests.length, 1);
+  } finally {
+    await s.close();
+  }
+});
+test("coverage activity keeps the result at event time and reports failed updates", async () => {
+  const s = await setup();
+  try {
+    const action: PendingAction = {
+      type: "function_call",
+      turn_id: "plan",
+      call_id: "plan",
+      name: "coverage",
+      arguments: {
+        key: "login",
+        description: "Login and session persistence",
+        status: "planned",
+        evidenceIds: [],
+      },
+    };
+    await s.runner.execute(s.run, action);
+    const planned = s.store.forRun("event", s.run.id).at(-1)!;
+    assert.equal(
+      planned.message,
+      "Added to test plan: Login and session persistence",
+    );
+    assert.equal(planned.details!.coverageStatus, "planned");
+    await s.runner.execute(s.run, {
+      ...action,
+      call_id: "invalid-pass",
+      arguments: {
+        ...schemas.coverage.parse(action.arguments),
+        status: "passed",
+      },
+    });
+    const failed = s.store.forRun("event", s.run.id).at(-1)!;
+    assert.match(failed.message, /^Test plan update failed:.*needs evidence/);
+    assert.match(failed.details!.description!, /needs evidence/);
+    assert.equal(planned.details!.coverageStatus, "planned");
+    const evidence = await s.runner.executor.http(s.run, {
+      method: "GET",
+      url: "/login",
+      identity: "customer",
+    });
+    await s.runner.execute(s.run, {
+      ...action,
+      call_id: "passed",
+      arguments: {
+        ...schemas.coverage.parse(action.arguments),
+        status: "passed",
+        evidenceIds: [evidence.id],
+      },
+    });
+    const passed = s.store.forRun("event", s.run.id).at(-1)!;
+    assert.equal(passed.message, "Test passed: Login and session persistence");
+    assert.deepEqual(passed.details!.evidenceIds, [evidence.id]);
+    assert.equal(
+      s.store.get("event", planned.id).details!.coverageStatus,
+      "planned",
+    );
   } finally {
     await s.close();
   }
