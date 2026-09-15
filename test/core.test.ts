@@ -575,9 +575,9 @@ test("confirmation rejects fabricated evidence, valid behavior, and reused conte
     await assert.rejects(
       s.runner.tool(s.run, "candidate", {
         ...candidate(e),
-        basis: "Invented rule",
+        basis: "",
       }),
-      /must quote/,
+      /Too small/,
     );
     await assert.rejects(
       s.runner.tool(s.run, "candidate", {
@@ -587,7 +587,11 @@ test("confirmation rejects fabricated evidence, valid behavior, and reused conte
       /does not violate/,
     );
     await recordCoverage(s, [e]);
-    const f = (await s.runner.tool(s.run, "candidate", candidate(e))) as {
+    const f = (await s.runner.tool(s.run, "candidate", {
+      ...candidate(e),
+      basis:
+        "The assignment requires HTTP 401 when login credentials are invalid.",
+    })) as {
       id: string;
     };
     s.store.update("run", s.run.id, {

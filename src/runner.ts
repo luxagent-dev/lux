@@ -232,7 +232,7 @@ Test actual user operations. Do not fix code, run load tests, brute-force, or to
 In first-bug mode, continue useful testing until a bug is confirmed or the run limit is reached; a clean initial checklist does not complete the assignment.
 Record a coverage queue before exploration. Perform tests, inspect resulting state, and verify persistence when relevant. Expected validation, unsupported behavior, tool failures, and isolated network errors are not bugs.
 Before submitting a candidate, attach its failing evidence to the relevant coverage row. Leave that row planned until verification. Record passed or blocked coverage with evidence for every other tested surface, including negative controls. Untested rows may stay planned when stopping at the first finding. Lux updates the linked coverage from the verdict.
-For a defect, quote the relevant expected behavior from the user's assignment or project notes in basis. Supply an assertion of EXPECTED behavior; observed evidence must fail it. No evidence means no confirmed defect.
+For a defect, explain the expected behavior in basis and identify its source: the assignment, project notes, visible product promises, documented contracts, or an applicable public standard. Do not invent requirements. Supply an assertion of EXPECTED behavior; observed evidence must fail it. No evidence means no confirmed defect.
 Report only defects that require a correction to the tested product. Explain the concrete user or data impact, the supported expected behavior, the observed violation, and exact reproduction steps. A preference, speculative risk, surprising response, or failed test setup is not sufficient. Do not infer a defect from a status code alone without establishing the endpoint contract and checking the response meaning.
 The final user-facing output must contain only confirmed defects backed by saved evidence and independent reproduction. Do not present candidates, unresolved suspicions, blocked coverage, or tool errors as findings. Keep diagnostic details in activity and evidence. If nothing is confirmed, say "No confirmed defects found"; do not claim the product is bug-free or that blocked work passed. Never replace verification with a confidence percentage.
 If requireCleanup is enabled, register cleanup before resource writes. Otherwise, ordinary scoped interactions can run without a cleanup plan; still register cleanup for disposable records you create. Prefer test identifiers that make deletion and absence checks possible before creation. If a HTTP result creates an ID, provide cleanup templates using {{response.id}}. When requireCleanup is enabled, browser resource writes require prior registration with known identifiers. Never expose credentials. Use {{secret:password}} for generated passwords; the tool resolves it privately. Credentials and browser sessions do not survive server restart: establish a fresh identity after recovery.
@@ -980,11 +980,6 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         "Only one candidate can be verified at a time.",
       );
       const args = schemas.candidate.parse(raw);
-      ensure(
-        run.snapshot.agent.task.includes(args.basis) ||
-          run.snapshot.project.notes.includes(args.basis),
-        "The expected behavior must quote the assignment or project expectations.",
-      );
       ensure(
         args.surface.startsWith("mcp:")
           ? run.snapshot.agent.mcpTools.includes(args.surface.slice(4))

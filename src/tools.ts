@@ -98,7 +98,7 @@ const descriptions: Record<ToolName, string> = {
   coverage:
     "Record one distinct journey or boundary. Attach evidence for every tested surface, including negative controls. Passed rows need evidence. Keep suspected defects planned with their failing evidence; Lux sets bug only after verification. Record blockers honestly.",
   candidate:
-    "Submit a possible defect. First link the failing evidence to a coverage row and record results for other tested surfaces. basis must quote the user assignment or project expectations exactly. assertion describes EXPECTED behavior and must evaluate false on observed evidence. surface must be in the TEST scope. Verification is a separate session.",
+    "Submit a possible defect. First link the failing evidence to a coverage row and record results for other tested surfaces. Explain the expected behavior and its source in basis: assignment, project notes, visible product promises, documented contracts, or an applicable public standard. The verifier must check this basis independently. assertion describes EXPECTED behavior and must evaluate false on observed evidence. surface must be in the TEST scope. Verification is a separate session.",
   verdict:
     "Verifier only: confirm, reject, or leave unresolved. Confirmation needs a new failing execution from a separate identity context. Do not repeat harmful actions; leave unresolved when a safe replay is unavailable.",
   finish:
