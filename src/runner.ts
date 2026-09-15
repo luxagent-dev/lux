@@ -489,6 +489,36 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         );
         return;
       }
+      const attempts =
+        current.idleContinuation?.actions === current.actions
+          ? current.idleContinuation.attempts
+          : 0;
+      if (
+        turn.status === "completed" &&
+        !turn.inactiveToolTurn &&
+        current.snapshot.agent.mode === "first" &&
+        attempts < 3 &&
+        !current.uncertainWrite &&
+        Date.now() < current.deadline
+      ) {
+        // Persist before sending so an uncertain send is never repeated.
+        await this.store.update("run", runId, {
+          idleContinuation: {
+            actions: current.actions,
+            attempts: attempts + 1,
+          },
+        });
+        await this.store.event(
+          runId,
+          "Continuing the assigned test after the agent ended a turn. Run limits are unchanged.",
+        );
+        await this.message(
+          runId,
+          session.id,
+          "The assignment is still active. Continue useful testing with the supplied tools within the remaining run limits. A passing checklist is not completion in first-bug mode. Inspect saved coverage and choose new reader or user journeys. Do not repeat uncertain writes or invent findings. If no useful authorized testing can continue, use report_blocker with the exact missing requirement.",
+        );
+        return;
+      }
       await this.store.update("run", runId, {
         state: "blocked",
         error: turn.inactiveToolTurn

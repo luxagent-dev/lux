@@ -16,6 +16,12 @@ import type { HttpResult } from "./network.ts";
 import type { Storage } from "./storage.ts";
 import type { LoginCredentials } from "./domain.ts";
 
+export function stripDependencyCredentials(headers: Record<string, string>) {
+  delete headers.authorization;
+  delete headers.cookie;
+  if (headers.referer) headers.referer = new URL(headers.referer).origin + "/";
+}
+
 interface Identity {
   id: string;
   jar: CookieJar;
@@ -430,9 +436,7 @@ export class Executor {
               ),
               "Private credentials cannot be sent to a page dependency.",
             );
-            delete headers.authorization;
-            delete headers.cookie;
-            delete headers.referer;
+            stripDependencyCredentials(headers);
           }
           this.loginRequest(
             run,

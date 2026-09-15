@@ -272,6 +272,7 @@ export interface Run extends RecordBase {
   sessionId?: string;
   ignoredTurnId?: string;
   sessionRecoveryAttempted?: boolean;
+  idleContinuation?: { actions: number; attempts: number };
   continuation?: {
     number: number;
     createdAt: string;

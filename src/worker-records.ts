@@ -107,6 +107,12 @@ export const runPatch = z
     sessionId: z.string().max(200).nullish(),
     ignoredTurnId: z.string().max(200).nullish(),
     sessionRecoveryAttempted: z.boolean().optional(),
+    idleContinuation: z
+      .object({
+        actions: z.number().int().min(0),
+        attempts: z.number().int().min(0).max(3),
+      })
+      .optional(),
     explorerSessionId: z.string().max(200).nullish(),
     verifierSessionIds: z.array(z.string().max(200)).max(100).optional(),
     candidateId: id.nullish(),

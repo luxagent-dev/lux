@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "./sqlite-store.ts";
+import { stripDependencyCredentials } from "../src/executor.ts";
 import { Runner } from "../src/runner.ts";
 import { toolActivity } from "../src/activity.ts";
 import { activityDetailsSchema } from "../src/domain.ts";
@@ -1286,7 +1287,11 @@ test("Resume ignores the old terminal turn but detects a new incomplete finish",
       Awaited<ReturnType<AgentsAPI["latestTurn"]>>
     >;
     s.api.latestTurn = async () => turn;
-    s.store.update("run", s.run.id, { state: "paused", remainingMs: 60000 });
+    s.store.update("run", s.run.id, {
+      state: "paused",
+      remainingMs: 60000,
+      snapshot: { ...s.run.snapshot, agent: { ...s.agent, mode: "coverage" } },
+    });
     await s.runner.control(s.run.id, "resume");
     await s.runner.step(s.run.id);
     assert.equal(s.run.state, "running");
@@ -1686,4 +1691,53 @@ test("first-bug mode keeps testing when a clean checklist has no confirmed findi
   } finally {
     await s.close();
   }
+});
+
+test("first-bug idle turns continue with bounded retries and unchanged limits", async () => {
+  const s = await setup();
+  try {
+    let turn = 0,
+      messages = 0;
+    s.api.latestTurn = async () =>
+      ({ id: `turn-${turn}`, status: "completed" }) as NonNullable<
+        Awaited<ReturnType<AgentsAPI["latestTurn"]>>
+      >;
+    s.api.message = async () => {
+      messages++;
+    };
+    const deadline = s.run.deadline;
+    for (turn = 0; turn < 3; turn++) {
+      await s.runner.step(s.run.id);
+      await s.runner.step(s.run.id);
+      assert.equal(
+        messages,
+        turn + 1,
+        "An old idle turn cannot trigger another send",
+      );
+      assert.equal(s.run.state, "running");
+    }
+    s.store.update("run", s.run.id, { actions: 1 });
+    await s.runner.step(s.run.id);
+    assert.equal(messages, 4, "Real test progress resets the retry allowance");
+    for (turn = 4; turn < 7; turn++) await s.runner.step(s.run.id);
+    assert.equal(messages, 6);
+    assert.equal(s.run.state, "blocked", "No-progress turns are bounded");
+    assert.equal(s.run.deadline, deadline);
+  } finally {
+    await s.close();
+  }
+});
+
+test("public dependency headers omit credentials and private referrer paths", () => {
+  const headers = {
+    authorization: "Bearer private",
+    cookie: "private=session",
+    referer: "https://docs.example/private?token=secret",
+    accept: "text/html",
+  };
+  stripDependencyCredentials(headers);
+  assert.deepEqual(headers, {
+    referer: "https://docs.example/",
+    accept: "text/html",
+  });
 });
