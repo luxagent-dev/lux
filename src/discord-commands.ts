@@ -1,6 +1,13 @@
 import { z } from "zod";
+import { parseFormSave } from "./discord-forms.ts";
 import type { DiscordCard } from "./discord-components.ts";
-import { agentSchema, agentDraftSchema, ensure, redact } from "./domain.ts";
+import {
+  agentSchema,
+  agentDraftSchema,
+  ruleSchema,
+  ensure,
+  redact,
+} from "./domain.ts";
 import type {
   Agent,
   Project,
@@ -26,12 +33,16 @@ limits — show account allowance
 limits <concurrent runs> <monthly minutes> — lower account limits
 delete-agent <ID> / delete-project <ID> — remove idle records after cleanup
 config — show this bot's scope and connection status
-Create defaults: GET/HEAD on the URL path, 5 minutes, 40 actions, 3 findings, no schedule. Use configure for explicit write scope. Keep keys and passwords in Lux account/project settings, never in Discord.`;
+Create defaults: GET/HEAD on the URL path, 5 minutes, 40 actions, 3 findings, no schedule. Use Create for paths and methods, then Edit for role, full task, rules, limits, test mode, schedules, and MCP permissions. Enabling a schedule permits repeated runs within account limits. Keep keys and passwords in Lux account/project settings, never in Discord.`;
 
 const uuid = z.uuid();
 export type DiscordCommand = { name: string; argument: string };
 export function parseDiscordCommand(text: string): DiscordCommand {
-  ensure(text.length <= 12000, "Command is too long.");
+  ensure(
+    text.length <=
+      (/^(save-form|create-form) /i.test(text.trim()) ? 100000 : 12000),
+    "Command is too long.",
+  );
   const value = text.trim();
   if (!value) return { name: "help", argument: "" };
   const [name = "help"] = value.split(/\s+/, 1);
@@ -49,7 +60,15 @@ export function mentionCommand(content: string, applicationId: string) {
 export function createInput(argument: string) {
   const parts = argument.split("|");
   ensure(parts.length >= 3, "Use create <URL> | <agent name> | <task>.");
-  const url = new URL(parts[0]!.trim().replace(/^<|>$/g, ""));
+  return createAgentInput(parts[0]!, parts[1]!, parts.slice(2).join("|"));
+}
+export function createAgentInput(
+  rawUrl: string,
+  rawName: string,
+  rawTask: string,
+  rule?: z.infer<typeof ruleSchema>,
+) {
+  const url = new URL(rawUrl.trim().replace(/^<|>$/g, ""));
   ensure(
     ["https:", "http:"].includes(url.protocol) &&
       !url.username &&
@@ -58,13 +77,13 @@ export function createInput(argument: string) {
       !url.hash,
     "Use an HTTP(S) URL without credentials, query, or fragment.",
   );
-  const name = parts[1]!.trim(),
-    task = parts.slice(2).join("|").trim();
+  const name = rawName.trim(),
+    task = rawTask.trim();
   const agent = agentDraftSchema.parse({
     name,
     task,
     rules: [
-      {
+      rule ?? {
         path: url.pathname,
         methods: ["GET", "HEAD"],
         purpose: "test",
@@ -262,6 +281,31 @@ export async function executeDiscordCommand(
         : "No records yet.",
     };
   }
+  if (["settings", "rules", "tool-list"].includes(name)) {
+    const [id, rawPage = "0", ...extra] = argument.split(/\s+/);
+    ensure(!extra.length, "Invalid settings request.");
+    const agent = await api.request<Agent>(`/agents/${uuid.parse(id)}`);
+    const project = await api.request<Project>(`/projects/${agent.projectId}`);
+    const size =
+      name === "rules"
+        ? Math.ceil(agent.rules.length / 25)
+        : Math.ceil(project.mcps.flatMap((c) => c.tools).length / 5);
+    const page = Math.min(
+      z.coerce.number().int().min(0).max(100000).parse(rawPage),
+      Math.max(0, size - 1),
+    );
+    return {
+      text: "Agent settings",
+      card: {
+        kind: "settings",
+        agent,
+        project,
+        section:
+          name === "rules" ? "rules" : name === "tool-list" ? "tools" : "menu",
+        page,
+      },
+    };
+  }
   if (name === "agent") {
     const agent = await api.request<Agent>(`/agents/${uuid.parse(argument)}`);
     const project = await api.request<Project>(`/projects/${agent.projectId}`);
@@ -270,8 +314,33 @@ export async function executeDiscordCommand(
       card: { kind: "agent", agent, origin: project.origin },
     };
   }
-  if (name === "create") {
-    const { origin, agent } = createInput(argument);
+  if (name === "create" || name === "create-form") {
+    const form =
+      name === "create-form"
+        ? z
+            .object({
+              url: z.string(),
+              name: z.string(),
+              task: z.string(),
+              path: z.string(),
+              methods: ruleSchema.shape.methods,
+            })
+            .strict()
+            .parse(JSON.parse(argument))
+        : undefined;
+    const { origin, agent } = form
+      ? createAgentInput(
+          form.url,
+          form.name,
+          form.task,
+          ruleSchema.parse({
+            path: form.path.trim() || new URL(form.url.trim()).pathname,
+            methods: form.methods,
+            purpose: "test",
+            effect: "resource",
+          }),
+        )
+      : createInput(argument);
     const projects = await api.request<Project[]>("/projects");
     const project =
       projects.find((p) => p.origin === origin) ||
@@ -289,22 +358,27 @@ export async function executeDiscordCommand(
     );
     return {
       card: { kind: "agent", agent: created, origin },
-      text: `Created agent ${safeText(created.name)}.\nAgent: ${created.id}\nScope: GET/HEAD ${origin}${created.rules[0]!.path}\nLimits: ${created.maxMinutes} minutes, ${created.maxActions} actions, ${created.maxFindings} findings. No schedule.\nStart with: @Lux start ${created.id}`,
+      text: `Created agent ${safeText(created.name)}.\nAgent: ${created.id}\nScope: ${created.rules[0]!.methods.join("/")} ${origin}${created.rules[0]!.path}\nLimits: ${created.maxMinutes} minutes, ${created.maxActions} actions, ${created.maxFindings} findings. No schedule.\nStart with: @Lux start ${created.id}`,
     };
   }
-  if (name === "configure") {
+  if (name === "configure" || name === "save-form") {
     const boundary = argument.indexOf(" ");
     ensure(boundary > 0, "Use configure <agent ID> <JSON>.");
     const id = uuid.parse(argument.slice(0, boundary));
+    const current = await api.request<Agent>(`/agents/${id}`);
     let patch: unknown;
     try {
-      patch = JSON.parse(
-        argument
-          .slice(boundary)
-          .trim()
-          .replace(/^```(?:json)?\s*|\s*```$/g, ""),
-      );
-    } catch {
+      patch =
+        name === "save-form"
+          ? parseFormSave(argument.slice(boundary).trim(), current)
+          : JSON.parse(
+              argument
+                .slice(boundary)
+                .trim()
+                .replace(/^```(?:json)?\s*|\s*```$/g, ""),
+            );
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
       throw new Error("Configuration must be valid JSON.");
     }
     const requested = z.record(z.string(), z.unknown()).parse(patch);
@@ -318,11 +392,7 @@ export async function executeDiscordCommand(
       !("projectId" in changes),
       "An agent cannot move to another project.",
     );
-    const current = await api.request<Agent>(`/agents/${id}`);
-    ensure(
-      (changes.intervalMinutes ?? current.intervalMinutes) === 0,
-      "Discord agents must use manual runs. Set intervalMinutes to 0; manage schedules in Lux.",
-    );
+
     const configured = await api.request<Agent>(
       `/agents/${id}`,
       "PUT",
