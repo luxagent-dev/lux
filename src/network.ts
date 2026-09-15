@@ -91,7 +91,7 @@ export async function safeRequest(
       for await (const chunk of response.body) {
         size += chunk.length;
         ensure(
-          size <= (options.maxBytes ?? 2_000_000),
+          size <= (options.maxBytes ?? 20_000_000),
           "Response exceeds the transfer limit.",
         );
         chunks.push(chunk);

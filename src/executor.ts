@@ -4,7 +4,7 @@ import {
   redactEvidence,
   redactRecord,
 } from "./finding-report.ts";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page, Route } from "playwright";
 import { CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ensure, inScope, matches, redact, secretVariants } from "./domain.ts";
 import type { Run, Evidence, Observation } from "./domain.ts";
 import { safeRequest } from "./network.ts";
+import type { HttpResult } from "./network.ts";
 import type { Storage } from "./storage.ts";
 import type { LoginCredentials } from "./domain.ts";
 
@@ -22,13 +23,15 @@ interface Identity {
   page?: Page;
   secrets: Map<string, string>;
   blocked: string[];
-  requests: number;
-  bytes: number;
+  assets: Map<string, { response: HttpResult; expires: number }>;
+  assetBytes: number;
+  pending: Set<Promise<void>>;
 }
 export class Executor {
   store: Storage;
   browser?: Browser;
   identities = new Map<string, Identity>();
+  network = new Map<string, { requests: number; bytes: number }>();
   login?: LoginCredentials & { projectId: string };
   private loginSecrets() {
     return this.login
@@ -82,8 +85,9 @@ export class Executor {
         jar: new CookieJar(),
         secrets: new Map(),
         blocked: [],
-        requests: 0,
-        bytes: 0,
+        assets: new Map(),
+        assetBytes: 0,
+        pending: new Set(),
       };
       this.identities.set(key, identity);
     }
@@ -365,6 +369,8 @@ export class Executor {
     name: string,
   ): Promise<{ page: Page; identity: Identity }> {
     const identity = this.identity(run, name);
+    const network = this.network.get(run.id) ?? { requests: 0, bytes: 0 };
+    this.network.set(run.id, network);
     if (!identity.page) {
       if (!this.browser) {
         const { chromium } = await import("playwright");
@@ -383,7 +389,7 @@ export class Executor {
         origin: run.snapshot.project.origin,
       });
       await context.routeWebSocket("**/*", (route) => route.close());
-      await context.route("**/*", async (route) => {
+      const handleRequest = async (route: Route) => {
         const request = route.request();
         try {
           const asset = [
@@ -394,13 +400,18 @@ export class Executor {
             "media",
           ].includes(request.resourceType());
           ensure(
-            ++identity.requests <= 10000,
+            ++network.requests <= 100000,
             "Browser request limit reached.",
           );
           // Page dependencies use a separate bounded network budget, not test actions.
-          const background =
-            !request.isNavigationRequest() ||
-            request.frame() !== identity.page?.mainFrame();
+          let background = !request.isNavigationRequest();
+          if (!background) {
+            try {
+              background = request.frame() !== identity.page?.mainFrame();
+            } catch {
+              /* A new window has no frame yet; apply navigation scope. */
+            }
+          }
           const url = await this.guard(
             run,
             request.url(),
@@ -431,21 +442,56 @@ export class Executor {
           );
           for (const key of ["host", "connection", "content-length"])
             delete headers[key];
-          const response = await safeRequest(url, {
-            method: request.method(),
-            headers,
-            body: request.postDataBuffer() || undefined,
-            allowLocal: run.snapshot.project.allowLocal && !external,
-            maxBytes: asset ? 20_000_000 : 2_000_000,
-          }).catch(async (error) => {
-            if (!external) await this.uncertain(run, request.method());
-            throw error;
-          });
-          identity.bytes += response.bytes.length;
+          const cached =
+            asset && request.method() === "GET"
+              ? identity.assets.get(url)
+              : undefined;
           ensure(
-            identity.bytes <= 200_000_000,
+            network.bytes < 1_000_000_000 ||
+              (cached && cached.expires > Date.now()),
             "Browser transfer limit reached.",
           );
+          const response =
+            cached && cached.expires > Date.now()
+              ? cached.response
+              : await safeRequest(url, {
+                  method: request.method(),
+                  headers,
+                  body: request.postDataBuffer() || undefined,
+                  allowLocal: run.snapshot.project.allowLocal && !external,
+                  maxBytes: 20_000_000,
+                }).catch(async (error) => {
+                  if (!external) await this.uncertain(run, request.method());
+                  throw error;
+                });
+          if (response !== cached?.response)
+            network.bytes += response.bytes.length;
+          ensure(
+            network.bytes <= 1_000_000_000,
+            "Browser transfer limit reached.",
+          );
+          const cacheControl = response.headers["cache-control"] || "";
+          const maxAge = Number(
+            /(?:^|,)\s*max-age=(\d+)/i.exec(cacheControl)?.[1] || 0,
+          );
+          if (
+            asset &&
+            request.method() === "GET" &&
+            response.status === 200 &&
+            maxAge > 0 &&
+            !/no-store|no-cache|private/i.test(cacheControl) &&
+            !response.cookies.length &&
+            !headers.cookie &&
+            !headers.authorization &&
+            !identity.assets.has(url) &&
+            identity.assetBytes + response.bytes.length <= 64_000_000
+          ) {
+            identity.assets.set(url, {
+              response,
+              expires: Date.now() + Math.min(maxAge, 3600) * 1000,
+            });
+            identity.assetBytes += response.bytes.length;
+          }
           if (external) delete response.headers["set-cookie"];
           if (!external && response.cookies.length)
             response.headers["set-cookie"] = response.cookies.join("\n");
@@ -471,13 +517,18 @@ export class Executor {
           });
         } catch (error) {
           const message = redact(
-            error instanceof Error ? error.message : "Request failed",
+            `${request.method()} ${new URL(request.url()).origin}${new URL(request.url()).pathname}: ${error instanceof Error ? error.message : "Request failed"}`,
             this.loginSecrets(),
           );
           identity.blocked.push(message);
           await this.store.event(run.id, `Browser request blocked: ${message}`);
           await route.abort().catch(() => {});
         }
+      };
+      await context.route("**/*", (route) => {
+        const pending = handleRequest(route);
+        identity.pending.add(pending);
+        return pending.finally(() => identity.pending.delete(pending));
       });
       const page = await context.newPage();
       identity.page = page;
@@ -795,14 +846,22 @@ export class Executor {
     }
   }
   async closeRun(runId: string) {
+    this.network.delete(runId);
     for (const [key, identity] of this.identities)
       if (key.startsWith(runId + ":")) {
         await identity.context?.close();
+        await Promise.all(identity.pending);
         this.identities.delete(key);
       }
   }
   async close() {
     await this.browser?.close();
+    await Promise.all(
+      [...this.identities.values()].flatMap((identity) => [
+        ...identity.pending,
+      ]),
+    );
     this.identities.clear();
+    this.network.clear();
   }
 }

@@ -1444,13 +1444,17 @@ test("transport recovery cannot repeat accepted calls or an uncertain message", 
 
 test("browser dependencies load outside path rules without consuming actions; restrictions remain optional", async () => {
   const s = await setup();
+  let scriptRequests = 0;
   const server = createServer((req, res) => {
     if (req.url === "/page") {
       res.setHeader("Content-Type", "text/html");
       res.end(
-        `<html><body><button id="tab">Change</button><p id="result">Loading</p><select id="choice"><option value="a">First</option><option value="b">Second</option></select><button id="copy" onclick="navigator.clipboard.writeText('copied text')">Copy</button><script src="/assets/app.js"></script></body></html>`,
+        `<html><body><button id="tab">Change</button><p id="result">Loading</p><select id="choice"><option value="a">First</option><option value="b">Second</option></select><button id="copy" onclick="navigator.clipboard.writeText('copied text')">Copy</button><script src="/assets/app.js"></script></body></html>` +
+          " ".repeat(2_100_000),
       );
     } else if (req.url === "/assets/app.js") {
+      scriptRequests++;
+      res.setHeader("Cache-Control", "public, max-age=3600");
       res.setHeader("Content-Type", "application/javascript");
       res.end(
         'document.querySelector("#result").textContent="Ready";document.querySelector("#tab").onclick=()=>document.querySelector("#result").textContent="Changed";',
@@ -1495,6 +1499,20 @@ test("browser dependencies load outside path rules without consuming actions; re
       selector: "#tab",
     });
     assert.match(String(e.observation.body), /Changed/);
+    s.store.insert("coverage", {
+      runId: s.run.id,
+      key: "page",
+      description: "Interactive page",
+      status: "passed",
+      evidenceIds: [e.id],
+    });
+    await s.runner.requireRecordedCoverage(s.run);
+    await executor.browserAction(s.run, { identity: "open", action: "reload" });
+    assert.equal(
+      scriptRequests,
+      1,
+      "Reusable scripts are fetched once per identity",
+    );
     await executor.browserAction(s.run, {
       identity: "open",
       action: "hover",

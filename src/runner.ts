@@ -672,7 +672,11 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     );
     const byId = new Map(evidence.map((e) => [e.id, e]));
     const surface = (e: Evidence) => {
-      if (e.phase !== "explore" || !e.observation.url || e.kind === "browser")
+      if (
+        e.phase !== "explore" ||
+        !e.observation.url ||
+        ["browser", "browser_network"].includes(e.kind)
+      )
         return;
       if (e.kind === "mcp")
         return run.snapshot.agent.mcpTools.includes(e.observation.url.slice(4))
