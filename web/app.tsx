@@ -208,78 +208,87 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       mobileBreakpoint={760}
       style={{ "--sidebar-width": "204px" } as React.CSSProperties}
     >
-      <WorkspaceSidebar section={section} />
+      <WorkspaceSidebar section={section}>
+        <DropdownMenu>
+          <DropdownMenu.Trigger
+            render={
+              <Sidebar.MenuButton
+                icon={GearIcon}
+                tooltip="Settings"
+                aria-label="Settings"
+              >
+                Settings
+              </Sidebar.MenuButton>
+            }
+          />
+          <DropdownMenu.Content side="top" align="start">
+            <p className="hint">{connectionText(state)}</p>
+            <DropdownMenu.Item
+              icon={<GearIcon />}
+              onClick={() => setDialog("workspace")}
+            >
+              Workspace
+            </DropdownMenu.Item>
+            {state.hosted ? (
+              <DropdownMenu.Item
+                icon={<RobotIcon />}
+                onClick={() => setDialog("connections")}
+              >
+                Connect your agent
+              </DropdownMenu.Item>
+            ) : null}
+            {state.hosted ? (
+              <DropdownMenu.Item
+                icon={<ShieldCheckIcon />}
+                onClick={() => setDialog("tokens")}
+              >
+                API tokens
+              </DropdownMenu.Item>
+            ) : null}
+            {state.hosted ? (
+              <DropdownMenu.Item
+                icon={<KeyIcon />}
+                onClick={() => setDialog("openai")}
+              >
+                OpenAI key
+              </DropdownMenu.Item>
+            ) : null}
+            {state.hosted ? (
+              <DropdownMenu.Item
+                icon={<KeyIcon />}
+                onClick={() => openEditor({ type: "credential" })}
+              >
+                Credentials
+              </DropdownMenu.Item>
+            ) : null}
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item
+              icon={<PlusIcon />}
+              onClick={() => openEditor({ type: "project" })}
+            >
+              Add project
+            </DropdownMenu.Item>
+            {accountAction ? (
+              <>
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item render={accountAction} />
+              </>
+            ) : null}
+          </DropdownMenu.Content>
+        </DropdownMenu>
+      </WorkspaceSidebar>
       <main className="app-main">
-        <header className="app-header">
+        <header
+          className={`app-header${canCreate ? " app-header-mobile-only" : ""}`}
+        >
           <div className="mobile-nav-trigger">
             <Sidebar.Trigger />
           </div>
           {route.name === "run" ? (
             <BackLink href="#runs">All runs</BackLink>
+          ) : route.name === "agent" ? (
+            <BackLink href="#agents">All agents</BackLink>
           ) : null}
-          <DropdownMenu>
-            <DropdownMenu.Trigger
-              render={
-                <Button variant="secondary" icon={<GearIcon />}>
-                  Settings
-                </Button>
-              }
-            />
-            <DropdownMenu.Content align="end">
-              <p className="hint">{connectionText(state)}</p>
-              <DropdownMenu.Item
-                icon={<GearIcon />}
-                onClick={() => setDialog("workspace")}
-              >
-                Workspace
-              </DropdownMenu.Item>
-              {state.hosted ? (
-                <DropdownMenu.Item
-                  icon={<RobotIcon />}
-                  onClick={() => setDialog("connections")}
-                >
-                  Connect your agent
-                </DropdownMenu.Item>
-              ) : null}
-              {state.hosted ? (
-                <DropdownMenu.Item
-                  icon={<ShieldCheckIcon />}
-                  onClick={() => setDialog("tokens")}
-                >
-                  API tokens
-                </DropdownMenu.Item>
-              ) : null}
-              {state.hosted ? (
-                <DropdownMenu.Item
-                  icon={<KeyIcon />}
-                  onClick={() => setDialog("openai")}
-                >
-                  OpenAI key
-                </DropdownMenu.Item>
-              ) : null}
-              {state.hosted ? (
-                <DropdownMenu.Item
-                  icon={<KeyIcon />}
-                  onClick={() => openEditor({ type: "credential" })}
-                >
-                  Credentials
-                </DropdownMenu.Item>
-              ) : null}
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item
-                icon={<PlusIcon />}
-                onClick={() => openEditor({ type: "project" })}
-              >
-                Add project
-              </DropdownMenu.Item>
-              {accountAction ? (
-                <>
-                  <DropdownMenu.Separator />
-                  <DropdownMenu.Item render={accountAction} />
-                </>
-              ) : null}
-            </DropdownMenu.Content>
-          </DropdownMenu>
         </header>
         <div className="page-shell">
           {notice ? (
@@ -429,32 +438,33 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
 function pageCopy(route: Route, state: State, detail?: Detail) {
   if (route.name === "findings")
     return {
-      breadcrumb: "Findings",
       title: "Findings",
     };
   if (route.name === "runs")
     return {
-      breadcrumb: "Runs",
       title: "Runs",
     };
   if (route.name === "run")
     return {
-      breadcrumb: "Run",
       title: detail?.run.snapshot.agent.name ?? "Run",
     };
   if (route.name === "agent")
     return {
-      breadcrumb: "Agents",
       title:
         state.agents.find((agent) => agent.id === route.id)?.name ?? "Agent",
     };
   return {
-    breadcrumb: "Agents",
     title: "Agents",
   };
 }
 
-function WorkspaceSidebar({ section }: { section: string }) {
+function WorkspaceSidebar({
+  section,
+  children,
+}: {
+  section: string;
+  children: ReactNode;
+}) {
   const { isMobile, setOpenMobile } = useSidebar();
   const go = (path: string) => {
     navigate(path);
@@ -462,14 +472,6 @@ function WorkspaceSidebar({ section }: { section: string }) {
   };
   return (
     <Sidebar className="lux-sidebar">
-      <Sidebar.Header>
-        <button className="brand" onClick={() => go("agents")} type="button">
-          <span>
-            <strong>Lux</strong>
-            <small>Software testing</small>
-          </span>
-        </button>
-      </Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
           <Sidebar.Menu>
@@ -504,6 +506,9 @@ function WorkspaceSidebar({ section }: { section: string }) {
         </Sidebar.Group>
       </Sidebar.Content>
       <Sidebar.Footer>
+        <Sidebar.Menu>
+          <Sidebar.MenuItem>{children}</Sidebar.MenuItem>
+        </Sidebar.Menu>
         <Sidebar.Trigger />
       </Sidebar.Footer>
     </Sidebar>
@@ -814,7 +819,6 @@ function AgentView({
   };
   return (
     <>
-      <BackLink href="#agents">All agents</BackLink>
       <div className="detail-head">
         <p>{agent.task}</p>
         <div className="actions">
