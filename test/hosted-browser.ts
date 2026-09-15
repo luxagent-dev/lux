@@ -212,7 +212,12 @@ try {
   };
   const openSetting = async (name: string) => {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
+    await page
+      .getByRole("menuitem", {
+        name: name === "OpenAI key" ? /^OpenAI key(?:\s|$)/ : name,
+        exact: true,
+      })
+      .click();
   };
   page.on("pageerror", (e) => errors.push(e.message));
   let releaseSettings!: () => void, requestStarted!: () => void;

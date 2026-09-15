@@ -489,6 +489,12 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       // Redact before shortening so a partial credential cannot escape redaction.
       if (event.message.length > 300)
         event.message = event.message.slice(0, 299) + "…";
+      if (
+        event.details?.description &&
+        event.details.description.length > 12000
+      )
+        event.details.description =
+          event.details.description.slice(0, 11988) + " [truncated]";
       await this.store.insert("event", event);
     }
     await this.api.result(run.sessionId!, action, result);

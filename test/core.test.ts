@@ -427,6 +427,39 @@ test("tool outputs are durable and duplicate required actions never repeat a wri
     await s.close();
   }
 });
+test("long tool errors remain redacted, fit event limits, and reach the model", async () => {
+  const s = await setup();
+  try {
+    const password = "private-test-credential";
+    s.runner.executor.login = {
+      projectId: s.run.snapshot.project.id,
+      username: "a",
+      password,
+    };
+    s.runner.tool = async () => {
+      throw new Error(password + "x".repeat(13000));
+    };
+    await s.runner.execute(s.run, {
+      type: "function_call",
+      turn_id: "long",
+      call_id: "long",
+      name: "mcp",
+      arguments: {},
+    });
+    const event = s.store.forRun("event", s.run.id).at(-1)!;
+    assert.equal(event.message.length, 300);
+    assert.equal(event.details!.description!.length, 12000);
+    assert(event.details!.description!.endsWith(" [truncated]"));
+    activityDetailsSchema.parse(event.details);
+    assert(!JSON.stringify(event).includes(password));
+    assert.equal(event.details!.phase, "explore");
+    assert.equal(event.details!.outcome, "failed");
+    assert.equal(s.api.results.length, 1);
+  } finally {
+    await s.close();
+  }
+});
+
 test("coverage activity keeps the result at event time and reports failed updates", async () => {
   const s = await setup();
   try {

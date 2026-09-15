@@ -221,7 +221,10 @@ export function redactRecord<T extends object>(
 ): T {
   const clean = redact(record, secrets);
   if ("details" in record) {
-    const parsed = activityDetailsSchema.safeParse(record.details);
+    // Text is redacted before the runner applies storage length limits.
+    const parsed = activityDetailsSchema
+      .extend({ description: z.string().optional() })
+      .safeParse(record.details);
     if (parsed.success) {
       (clean as Record<string, unknown>).details = {
         ...parsed.data,
