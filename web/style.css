@@ -1087,3 +1087,26 @@ textarea,
   padding: 16px 0;
   overflow-wrap: anywhere;
 }
+
+.settings-menu [role="menuitem"] {
+  min-height: 36px;
+  gap: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.settings-menu [role="menuitem"]:not(:has(svg)) {
+  padding-left: 38px;
+}
+.settings-menu [role="menuitem"] svg {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.settings-key-status {
+  display: block;
+  color: var(--color-kumo-subtle);
+  font-size: 12px;
+  font-weight: 400;
+}

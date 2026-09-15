@@ -221,8 +221,11 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               </Sidebar.MenuButton>
             }
           />
-          <DropdownMenu.Content side="top" align="start">
-            <p className="hint">{connectionText(state)}</p>
+          <DropdownMenu.Content
+            side="top"
+            align="start"
+            className="settings-menu"
+          >
             <DropdownMenu.Item
               icon={<GearIcon />}
               onClick={() => setDialog("workspace")}
@@ -250,7 +253,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
                 icon={<KeyIcon />}
                 onClick={() => setDialog("openai")}
               >
-                OpenAI key
+                <span>
+                  <span>OpenAI key</span>
+                  <small className="settings-key-status">
+                    {connectionText(state)}
+                  </small>
+                </span>
               </DropdownMenu.Item>
             ) : null}
             {state.hosted ? (
