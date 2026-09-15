@@ -654,6 +654,10 @@ try {
   await page
     .getByText("Invalid login returns success", { exact: true })
     .click();
+  assert.equal(
+    await page.getByRole("link", { name: "Open finding" }).getAttribute("href"),
+    `#finding/${reportFinding.id}`,
+  );
   await page.getByText("Report attachments", { exact: true }).click();
   await page
     .getByRole("checkbox", { name: /^Network record.*\/api\/login/ })
@@ -684,6 +688,24 @@ try {
     fullPage: true,
   });
   assert.equal(report.attachments[0].body, undefined);
+  await page.goto(app.origin + "/#findings");
+  const findingLink = page.getByRole("link", {
+    name: /Invalid login returns success/,
+  });
+  assert.equal(
+    await findingLink.getAttribute("href"),
+    `#finding/${reportFinding.id}`,
+  );
+  await findingLink.click();
+  await page.getByText("Submit invalid credentials", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
+  assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
+  assert.equal(await page.locator(".evidence-list > *").count(), 1);
+  await page.reload();
+  await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
+  assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
+  await page.goto(`${app.origin}/#run/${run.id}`);
+  await page.getByRole("tab", { name: "Evidence", exact: true }).waitFor();
   await page.getByRole("tab", { name: "Evidence", exact: true }).click();
   await page
     .getByRole("button", { name: /POST https:\/\/example\.test\/api\/login/ })

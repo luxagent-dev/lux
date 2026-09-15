@@ -111,11 +111,12 @@ export type RequestFn = <T>(
 
 export type Route =
   | { name: "agents" | "runs" | "findings" }
-  | { name: "agent" | "run"; id: string };
+  | { name: "agent" | "run" | "finding"; id: string };
 
 export const routeFromHash = (hash: string): Route => {
   const [name, id] = hash.replace(/^#/, "").split("/");
-  if ((name === "agent" || name === "run") && id) return { name, id };
+  if ((name === "agent" || name === "run" || name === "finding") && id)
+    return { name, id };
   if (name === "runs" || name === "findings") return { name };
   return { name: "agents" };
 };
