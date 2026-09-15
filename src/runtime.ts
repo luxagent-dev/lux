@@ -40,16 +40,3 @@ export function localTargetHostname(hostname: string, allowLocal: boolean) {
     return loopback ? "host.containers.internal" : hostname;
   return hostname === "host.containers.internal" ? "127.0.0.1" : hostname;
 }
-
-export function isControlOrigin(origin: string) {
-  if ([process.env.APP_ORIGIN, process.env.LUX_WORKER_ORIGIN].includes(origin))
-    return true;
-  if (!localRuntime() || !process.env.APP_ORIGIN) return false;
-  const url = new URL(origin),
-    control = new URL(process.env.APP_ORIGIN);
-  const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  return ["localhost", "::1", "host.containers.internal"].includes(hostname) ||
-    /^127\./.test(hostname)
-    ? url.protocol === control.protocol && url.port === control.port
-    : false;
-}
