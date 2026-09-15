@@ -547,10 +547,19 @@ export class Executor {
         })),
       );
       context.on("page", (popup) => {
-        if (popup !== page) void popup.close();
+        if (context.pages().length > 8) {
+          identity.blocked.push("Browser tab limit reached (8 tabs).");
+          void popup.close();
+          return;
+        }
+        popup.setDefaultTimeout(8000);
+        popup.setDefaultNavigationTimeout(30000);
+        popup.on("dialog", (dialog) => void dialog.dismiss());
+        identity.page = popup;
       });
       page.on("dialog", (dialog) => void dialog.dismiss());
       page.setDefaultTimeout(8000);
+      page.setDefaultNavigationTimeout(30000);
     }
     return { page: identity.page, identity };
   }
@@ -567,15 +576,34 @@ export class Executor {
       height?: number;
     },
   ): Promise<Evidence> {
-    const { page, identity } = await this.page(run, args.identity);
+    let { page, identity } = await this.page(run, args.identity);
     identity.blocked = [];
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
       const url = await this.guard(run, args.url, "GET");
       await page.goto(url, { waitUntil: "domcontentloaded" });
     } else {
-      await this.guard(run, page.url(), "GET");
-      if (args.action === "fill") {
+      // UI inspection and tab recovery do not send a request. Routes enforce network scope.
+      await this.store.reserveAction(run.id, false);
+      if (args.action === "tab") {
+        const pages = identity.context!.pages();
+        const index = Number(args.value);
+        ensure(
+          args.value !== undefined &&
+            Number.isInteger(index) &&
+            index >= 0 &&
+            index < pages.length,
+          "Choose an open tab index.",
+        );
+        identity.page = pages[index]!;
+      } else if (args.action === "close_tab") {
+        ensure(
+          identity.context!.pages().length > 1,
+          "Keep one browser tab open.",
+        );
+        await page.close();
+        identity.page = identity.context!.pages()[0]!;
+      } else if (args.action === "fill") {
         ensure(
           args.selector && args.value !== undefined,
           "Fill needs a selector and value.",
@@ -591,7 +619,16 @@ export class Executor {
           .fill(this.resolve(args.value, identity, run, true));
       } else if (args.action === "click") {
         ensure(args.selector, "Click needs a selector.");
-        await page.locator(args.selector).click();
+        const linkOpensTab = await page
+          .locator(args.selector)
+          .evaluate((el) => el.closest("a")?.target === "_blank");
+        if (linkOpensTab) {
+          const [popup] = await Promise.all([
+            page.waitForEvent("popup"),
+            page.locator(args.selector).click(),
+          ]);
+          identity.page = popup;
+        } else await page.locator(args.selector).click();
       } else if (args.action === "press") {
         ensure(
           args.key && args.key.length <= 100,
@@ -632,6 +669,10 @@ export class Executor {
           ["inspect", "screenshot", "clipboard"].includes(args.action),
           "Unsupported browser action.",
         );
+    }
+    if (identity.page !== page) {
+      page = identity.page!;
+      await page.waitForLoadState("domcontentloaded");
     }
     if (args.action === "screenshot")
       ensure(
@@ -705,6 +746,11 @@ export class Executor {
         bodyTruncated: body.length > 20000,
         controls,
         viewport: page.viewportSize(),
+        tabs: identity.context!.pages().map((tab, index) => ({
+          index,
+          url: tab.url(),
+          active: tab === page,
+        })),
         ...(args.action === "clipboard"
           ? {
               clipboard: await page.evaluate(() =>

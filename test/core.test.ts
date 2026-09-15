@@ -229,8 +229,14 @@ test("scope rejects other hosts, prefixes, encoded paths, private addresses and 
       "::1",
       "::ffff:127.0.0.1",
       "fc00::1",
+      "2001::1234",
+      "2001:0db8::1",
+      "2002:7f00:1::1",
+      "3fff:0fff::1",
     ])
       assert.equal(isPublicAddress(ip), false);
+    assert.equal(isPublicAddress("2001:4860:4860::8888"), true);
+    assert.equal(isPublicAddress("2606:4700:4700::1111"), true);
     await assert.rejects(
       safeRequest(s.target.origin, { allowLocal: false }),
       /Private network/,
@@ -1446,10 +1452,10 @@ test("browser dependencies load outside path rules without consuming actions; re
   const s = await setup();
   let scriptRequests = 0;
   const server = createServer((req, res) => {
-    if (req.url === "/page") {
+    if (req.url === "/page" || req.url === "/page2") {
       res.setHeader("Content-Type", "text/html");
       res.end(
-        `<html><body><button id="tab">Change</button><p id="result">Loading</p><select id="choice"><option value="a">First</option><option value="b">Second</option></select><button id="copy" onclick="navigator.clipboard.writeText('copied text')">Copy</button><script src="/assets/app.js"></script></body></html>` +
+        `<html><body><a id="new-tab" target="_blank" href="/page2">New page</a><button id="tab">Change</button><p id="result">Loading</p><select id="choice"><option value="a">First</option><option value="b">Second</option></select><button id="copy" onclick="navigator.clipboard.writeText('copied text')">Copy</button><script src="/assets/app.js"></script></body></html>` +
           " ".repeat(2_100_000),
       );
     } else if (req.url === "/assets/app.js") {
@@ -1475,7 +1481,7 @@ test("browser dependencies load outside path rules without consuming actions; re
           ...s.agent,
           rules: [
             {
-              path: "/page",
+              path: "/page*",
               methods: ["GET"],
               effect: "resource",
               purpose: "test",
@@ -1485,6 +1491,11 @@ test("browser dependencies load outside path rules without consuming actions; re
       },
     });
     const executor = s.runner.executor;
+    const empty = await executor.browserAction(s.run, {
+      identity: "empty",
+      action: "inspect",
+    });
+    assert.equal(empty.observation.url, "about:blank");
     await executor.browserAction(s.run, {
       identity: "open",
       action: "navigate",
@@ -1492,7 +1503,11 @@ test("browser dependencies load outside path rules without consuming actions; re
     });
     const { page } = await executor.page(s.run, "open");
     await page.locator("#result").filter({ hasText: "Ready" }).waitFor();
-    assert.equal(s.run.actions, 1, "Only the navigation action counts");
+    assert.equal(
+      s.run.actions,
+      2,
+      "Only explicit inspection and navigation actions count",
+    );
     const e = await executor.browserAction(s.run, {
       identity: "open",
       action: "click",
@@ -1535,6 +1550,28 @@ test("browser dependencies load outside path rules without consuming actions; re
       action: "clipboard",
     });
     assert.equal(clip.observation.clipboard, "copied text");
+    const popup = await executor.browserAction(s.run, {
+      identity: "open",
+      action: "click",
+      selector: "#new-tab",
+    });
+    assert(String(popup.observation.url).endsWith("/page2"));
+    assert.equal((popup.observation.tabs as unknown[]).length, 2);
+    const original = await executor.browserAction(s.run, {
+      identity: "open",
+      action: "tab",
+      value: "0",
+    });
+    assert(String(original.observation.url).endsWith("/page"));
+    await executor.browserAction(s.run, {
+      identity: "open",
+      action: "tab",
+      value: "1",
+    });
+    await executor.browserAction(s.run, {
+      identity: "open",
+      action: "close_tab",
+    });
     const resized = await executor.browserAction(s.run, {
       identity: "open",
       action: "resize",
@@ -1604,5 +1641,20 @@ test("browser dependencies load outside path rules without consuming actions; re
   } finally {
     await s.close();
     await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("first-bug mode keeps testing when a clean checklist has no confirmed finding", async () => {
+  const s = await setup();
+  try {
+    const result = await s.runner.tool(s.run, "finish", {
+      summary: "No confirmed defects found",
+      discoveryComplete: true,
+    });
+    assert.match(JSON.stringify(result), /first confirmed bug/);
+    assert.equal(s.run.completionRequested, undefined);
+    assert.equal(s.run.state, "running");
+  } finally {
+    await s.close();
   }
 });

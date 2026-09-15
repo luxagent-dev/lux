@@ -1,9 +1,18 @@
 import { localTargetHostname } from "./runtime.ts";
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { Agent, buildConnector, fetch as undiciFetch } from "undici";
 import { checkServerIdentity } from "node:tls";
 import { ensure } from "./domain.ts";
+
+const specialIPv6 = new BlockList();
+for (const [address, prefix] of [
+  ["2001::", 23],
+  ["2001:db8::", 32],
+  ["2002::", 16],
+  ["3fff::", 20],
+] as const)
+  specialIPv6.addSubnet(address, prefix, "ipv6");
 
 export function isPublicAddress(address: string): boolean {
   const ip = address.toLowerCase().replace(/^::ffff:/, "");
@@ -21,13 +30,8 @@ export function isPublicAddress(address: string): boolean {
       (a === 198 && [18, 19].includes(b))
     );
   }
-  // Public IPv6 unicast only; also exclude transition ranges embedding IPv4.
-  return (
-    isIP(ip) === 6 &&
-    /^[23]/.test(ip) &&
-    !ip.startsWith("2001:") &&
-    !ip.startsWith("2002:")
-  );
+  // Public unicast, excluding special-use and transition prefixes (IANA IPv6 registry).
+  return isIP(ip) === 6 && /^[23]/.test(ip) && !specialIPv6.check(ip, "ipv6");
 }
 export interface HttpResult {
   status: number;
