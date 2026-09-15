@@ -207,7 +207,7 @@ export function renderDiscord(
           )
           .join(
             "; ",
-          )}${a.rules.length > 5 ? "; more rules in Lux" : ""}\n**Limits:** ${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings\n${a.intervalMinutes ? `Scheduled every ${a.intervalMinutes} minutes. Edit Schedule to change or disable it.` : "Manual runs only. Create and Edit do not start a run unless you enable a schedule."}`,
+          )}${a.rules.length > 5 ? "; more rules in Edit > Scope" : ""}\n**Role:** ${clean(a.role, 200)} · **Mode:** ${a.mode === "first" ? "First confirmed bug" : "Scoped coverage"}\n**MCP tools:** ${a.mcpTools.length} allowed\n**Limits:** ${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings\n${a.intervalMinutes ? `Scheduled every ${a.intervalMinutes} minutes. Edit Schedule to change or disable it.` : "Manual runs only. Create and Edit do not start a run unless you enable a schedule."}`,
       ),
     );
     card.addActionRowComponents(
