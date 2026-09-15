@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createTarget } from "./target.ts";
 import { until } from "../scripts/local.ts";
@@ -18,11 +19,13 @@ assert(
   "Create a local Lux API token with read, write, run, and cleanup scopes. Set LUX_LOCAL_API_TOKEN in .env.local.",
 );
 async function request(path: string, method = "GET", body?: unknown) {
+  const idempotencyKey = method === "POST" ? randomUUID() : undefined;
   const response = await fetch(`${origin}/api/v1${path}`, {
     method,
     headers: {
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
+      ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: "error",

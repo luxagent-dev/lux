@@ -203,7 +203,7 @@ export class PostgresStore implements Storage {
       return;
     }
     const result = await this.query(
-      `UPDATE lux_records SET data=jsonb_set(data,'{actions}',to_jsonb((data->>'actions')::int+1)) WHERE owner=$1 AND kind='run' AND id=$2 AND data->>'state' IN ('running','verifying') AND (data->>'deadline')::bigint>$3 AND (data->>'actions')::int<(data#>>'{snapshot,agent,maxActions}')::int RETURNING id`,
+      `UPDATE lux_records SET data=jsonb_set(data,'{actions}',to_jsonb((data->>'actions')::int+1)) WHERE owner=$1 AND kind='run' AND id=$2 AND data->>'state' IN ('running','verifying') AND (data->>'deadline')::bigint>$3 AND (data->>'actions')::int<COALESCE((data#>>'{continuation,actionLimit}')::bigint,(data#>>'{snapshot,agent,maxActions}')::bigint) RETURNING id`,
       [this.owner, runId, Date.now()],
     );
     ensure(result.rowCount === 1, "Run limit reached or run is paused.");

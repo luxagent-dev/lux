@@ -1,3 +1,4 @@
+import { runLimits } from "./run-limits.ts";
 import { scheduleDue } from "./schedule.ts";
 import { toolActivity } from "./activity.ts";
 import { randomUUID } from "node:crypto";
@@ -238,6 +239,38 @@ ${run.phase === "verify" ? "You are the verifier. Review the candidate skeptical
 Project: ${JSON.stringify(this.executor.redact(run.snapshot.project))}
 Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
   }
+  async sessionInput(run: Run) {
+    const candidate = run.candidateId
+      ? await this.store.get("finding", run.candidateId)
+      : null;
+    if (candidate)
+      return JSON.stringify({
+        candidate,
+        ...(run.continuation
+          ? {
+              allowance: runLimits(run),
+              actionsUsed: run.actions,
+              instruction:
+                "Continue verification with this new allowance within the original scope. Use a fresh identity. Inspect current state before writes; prior cleanup is complete and old evidence is historical.",
+            }
+          : {}),
+        evidence: (
+          await Promise.all(
+            candidate.evidenceIds.map((id) => this.store.get("evidence", id)),
+          )
+        ).map(evidenceText),
+      });
+    if (!run.continuation)
+      return "Begin the assigned test. Build scoped coverage, then use real product operations.";
+    return JSON.stringify({
+      instruction:
+        "Continue the saved test within its original scope. First use inspect_run to read saved coverage, findings, evidence and completed cleanup. Browser identities and temporary passwords from earlier workers no longer exist. Establish a fresh identity and inspect current state before any write. Do not repeat completed or uncertain writes. Work on unfinished coverage; keep prior findings and evidence. If sign-in is needed, report the exact missing access. Old evidence records prior observations, not current state.",
+      allowance: runLimits(run),
+      actionsUsed: run.actions,
+      coverage: await this.store.forRun("coverage", run.id),
+      findings: await this.store.forRun("finding", run.id),
+    });
+  }
   async message(runId: string, sessionId: string, message: string) {
     const turn = await this.api.latestTurn(sessionId);
     // Input acceptance does not mean the new turn is visible yet.
@@ -338,8 +371,8 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
     if (
       Date.now() >= run.deadline ||
-      run.actions >= run.snapshot.agent.maxActions ||
-      (run.toolCalls || 0) >= run.snapshot.agent.maxActions * 4
+      run.actions >= runLimits(run).actionLimit ||
+      (run.toolCalls || 0) >= runLimits(run).toolCallLimit
     ) {
       await this.store.update("run", runId, {
         state: "stopping",
@@ -358,18 +391,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         "Session creation outcome is unknown. Reconcile before retrying.",
       );
       await this.store.update("run", runId, { sessionCreating: true });
-      const candidate = run.candidateId
-        ? await this.store.get("finding", run.candidateId)
-        : undefined;
-      const input =
-        run.phase === "verify" && run.candidateId
-          ? JSON.stringify({
-              candidate: await this.store.get("finding", run.candidateId),
-              evidence: (await this.store.forRun("evidence", runId))
-                .filter((e) => candidate!.evidenceIds.includes(e.id))
-                .map(evidenceText),
-            })
-          : "Begin the assigned test. Build scoped coverage, then use real product operations.";
+      const input = await this.sessionInput(run);
       const attempt = randomUUID();
       await this.store.update("run", runId, { sessionAttempt: attempt });
       const session = await this.api
@@ -442,9 +464,33 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         current.completionRequested
       )
         return;
+      if (
+        turn.inactiveToolTurn &&
+        !current.sessionRecoveryAttempted &&
+        !current.toolCalls &&
+        current.actions === 0 &&
+        Date.now() < current.deadline
+      ) {
+        // Save the attempt before sending input. An uncertain send is not repeated.
+        await this.store.update("run", runId, {
+          sessionRecoveryAttempted: true,
+        });
+        await this.store.event(
+          runId,
+          "OpenAI rejected tool delivery before testing started. Starting one new turn in the same session; run limits are unchanged.",
+        );
+        await this.message(
+          runId,
+          session.id,
+          "The previous turn failed because the tool transport had no active turn. Lux received no tool calls and performed no product operations. Continue the original assignment with the supplied tools. Do not expand scope. If the transport fails again, stop and report the blocker.",
+        );
+        return;
+      }
       await this.store.update("run", runId, {
         state: "blocked",
-        error: "Agent ended its turn without a verified completion record.",
+        error: turn.inactiveToolTurn
+          ? "OpenAI rejected tool delivery: the managed agent session has no active turn. The run is blocked."
+          : "Agent ended its turn without a verified completion record.",
         remainingMs: Math.max(0, run.deadline - Date.now()),
       });
       await this.store.event(
@@ -795,6 +841,8 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           ? await this.store.get("finding", run.candidateId)
           : null,
         coverage: await this.store.forRun("coverage", run.id),
+        findings: await this.store.forRun("finding", run.id),
+        cleanup: await this.store.forRun("resource", run.id),
         evidence: (await this.store.forRun("evidence", run.id))
           .slice(-60)
           .map(evidenceText)

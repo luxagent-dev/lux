@@ -179,7 +179,7 @@ async function webhookRelay() {
       `${process.env.APP_ORIGIN}/api/clerk-webhook`,
       "--json",
     ],
-    { stdio: ["ignore", "pipe", "ignore"] },
+    { stdio: ["ignore", "pipe", "ignore"], detached: true },
   );
   try {
     await new Promise<void>((done, fail) => {
@@ -225,8 +225,18 @@ async function webhookRelay() {
     console.log("Clerk development webhook relay is ready.");
     return child;
   } catch (error) {
-    child.kill("SIGTERM");
+    stopRelay(child);
     throw error;
+  }
+}
+export function stopRelay(child?: ReturnType<typeof spawn>) {
+  if (!child?.pid) return;
+  try {
+    // The Clerk launcher spawns a native child. Stop both in their own process group.
+    process.kill(-child.pid, "SIGTERM");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+      console.error("Clerk relay could not be stopped.");
   }
 }
 async function command(args: string[], env = process.env) {
@@ -699,11 +709,18 @@ The local scheduler runs only while start:local runs. Workers have independent h
         "scripts/build-web.mjs",
         "--watch",
         "--hostname",
-        "127.0.0.1",
+        "localhost",
         "--port",
         String(saved.appPort),
       ],
-      { cwd: root, env: process.env, stdio: "inherit" },
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --dns-result-order=ipv4first`,
+        },
+        stdio: "inherit",
+      },
     );
     child.once("error", () => {
       process.exitCode = 1;
@@ -780,10 +797,12 @@ The local scheduler runs only while start:local runs. Workers have independent h
         );
       } finally {
         await pool.end();
+        const { database } = await import("../src/postgres.ts");
+        await database().end();
       }
     }
     child?.kill("SIGTERM");
-    relay?.kill("SIGTERM");
+    stopRelay(relay);
     // Leave interrupted jobs durable for the next start. Never claim target or provider cleanup.
     await stop().catch(() => {
       console.error(

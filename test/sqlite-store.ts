@@ -1,3 +1,4 @@
+import { runLimits } from "../src/run-limits.ts";
 // Isolated workflow tests use a disposable SQLite directory.
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -153,8 +154,7 @@ export class Store {
     );
     if (!cleanup) {
       ensure(
-        Date.now() < run.deadline &&
-          run.actions < run.snapshot.agent.maxActions,
+        Date.now() < run.deadline && run.actions < runLimits(run).actionLimit,
         "Run limit reached.",
       );
       this.update("run", runId, { actions: run.actions + 1 });

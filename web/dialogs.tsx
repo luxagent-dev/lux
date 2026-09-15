@@ -757,3 +757,126 @@ export function WorkspaceDialog({
     </Dialog.Root>
   );
 }
+
+export function ContinueRunDialog({
+  run,
+  remainingMinutes,
+  request,
+  close,
+  done,
+}: {
+  run: Run;
+  remainingMinutes?: number;
+  request: RequestFn;
+  close: () => void;
+  done: () => Promise<void>;
+}) {
+  const [actions, setActions] = useState("500");
+  const [minutes, setMinutes] = useState("20");
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const reserved = Number(minutes) + 10;
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request(`/api/runs/${run.id}/continue`, "POST", {
+        requestId,
+        expectedContinuation: run.continuation?.number || 0,
+        additionalActions: Number(actions),
+        additionalMinutes: Number(minutes),
+      });
+      await done();
+      close();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Cannot continue this run.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogFrame
+        id="continue-run-dialog"
+        title="Continue with more allowance"
+        onClose={() => {
+          if (!busy) close();
+        }}
+        description="Keep this run's assignment, findings, coverage, and evidence. A new worker will continue unfinished testing. Browser sign-in and temporary credentials must be established again."
+        footer={
+          <>
+            <Button variant="secondary" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="continue-run-form"
+              disabled={
+                busy ||
+                (remainingMinutes !== undefined && reserved > remainingMinutes)
+              }
+            >
+              {busy ? "Starting…" : "Continue run"}
+            </Button>
+          </>
+        }
+      >
+        <form id="continue-run-form" onSubmit={(event) => void submit(event)}>
+          <Input
+            id="continue-actions"
+            label="Additional actions"
+            type="number"
+            min={1}
+            max={1000}
+            step={1}
+            required
+            disabled={busy}
+            value={actions}
+            onValueChange={(value) => {
+              setActions(value);
+              setRequestId(crypto.randomUUID());
+            }}
+          />
+          <Input
+            id="continue-minutes"
+            label="Additional minutes"
+            type="number"
+            min={1}
+            max={240}
+            step={1}
+            required
+            disabled={busy}
+            value={minutes}
+            onValueChange={(value) => {
+              setMinutes(value);
+              setRequestId(crypto.randomUUID());
+            }}
+          />
+          <p>
+            This reserves {Number.isFinite(reserved) ? reserved : "—"} minutes,
+            including 10 minutes for cleanup.{" "}
+            {remainingMinutes !== undefined
+              ? `${remainingMinutes} account minutes remain.`
+              : "Account and platform limits are checked before starting."}
+          </p>
+          <p>
+            Browser background requests also use actions. Model charges use your
+            OpenAI key. This action starts one continuation and does not enable
+            a schedule.
+          </p>
+          {error ? <Banner variant="error" title={error} /> : null}
+        </form>
+      </DialogFrame>
+    </Dialog.Root>
+  );
+}

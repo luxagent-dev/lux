@@ -139,7 +139,7 @@ export function reportText(report: RunReport, origin: string) {
       ? [`${unresolved.length} finding(s) still need verification.`]
       : []),
     `Coverage: ${coverage.filter((c) => c.status === "passed").length} passed, ${coverage.filter((c) => c.status === "bug").length} bug, ${coverage.filter((c) => c.status === "blocked").length} blocked, ${coverage.filter((c) => c.status === "planned").length} untested.`,
-    `${run.actions}/${run.snapshot.agent.maxActions} actions. Cleanup: ${resources.filter((r) => r.state !== "complete").length} resource(s) outstanding. Worker: ${worker?.state || "unknown"}.`,
+    `${run.actions}/${run.continuation?.actionLimit ?? run.snapshot.agent.maxActions} actions. Cleanup: ${resources.filter((r) => r.state !== "complete").length} resource(s) outstanding. Worker: ${worker?.state || "unknown"}.`,
     ...(["stopped", "failed", "blocked"].includes(run.state)
       ? ["This run did not complete all planned tests."]
       : []),

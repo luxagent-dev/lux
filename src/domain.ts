@@ -258,6 +258,14 @@ export interface Run extends RecordBase {
   phase: "explore" | "verify";
   sessionId?: string;
   ignoredTurnId?: string;
+  sessionRecoveryAttempted?: boolean;
+  continuation?: {
+    number: number;
+    createdAt: string;
+    actionLimit: number;
+    toolCallLimit: number;
+    minutes: number;
+  };
   explorerSessionId?: string;
   verifierSessionIds: string[];
   candidateId?: string;
@@ -565,3 +573,12 @@ export function checkAssertion(
     return String(actual).includes(String(assertion.value));
   return !String(actual).includes(String(assertion.value));
 }
+
+export const continuationSchema = z
+  .object({
+    requestId: z.string().uuid(),
+    expectedContinuation: z.number().int().min(0).max(1000000),
+    additionalActions: z.number().int().min(1).max(1000),
+    additionalMinutes: z.number().int().min(1).max(240),
+  })
+  .strict();

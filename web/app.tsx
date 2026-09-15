@@ -43,9 +43,11 @@ import {
   IconSlidersOutline18 as WrenchIcon,
   IconPen3Outline18 as EditIcon,
 } from "nucleo-ui-essential-outline-18";
+import { runLimits } from "../src/run-limits.ts";
 import type { Agent, Evidence, Finding, Run } from "../src/domain.ts";
 import {
   ConfirmDialog,
+  ContinueRunDialog,
   type Confirmation,
   OpenAISettingsDialog,
   PreflightDialog,
@@ -1087,6 +1089,7 @@ function RunView(
     confirmChoice,
   } = props;
   const { run } = detail;
+  const [showContinue, setShowContinue] = useState(false);
   const terminal = terminalRun(run.state);
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
@@ -1122,11 +1125,20 @@ function RunView(
         <div>
           <h2>{run.state.charAt(0).toUpperCase() + run.state.slice(1)}</h2>
           <p>
-            {run.snapshot.agent.maxMinutes}-minute limit · {run.actions} /{" "}
-            {run.snapshot.agent.maxActions} actions
+            {runLimits(run).minutes}-minute limit · {run.actions} /{" "}
+            {runLimits(run).actionLimit} actions
           </p>
         </div>
         <div className="actions">
+          {run.state === "stopped" && !run.fixCheck && detail.worker ? (
+            <Button
+              variant="secondary"
+              disabled={detail.worker.state !== "retired"}
+              onClick={() => setShowContinue(true)}
+            >
+              Continue with more allowance
+            </Button>
+          ) : null}
           {canPause ? (
             <Button variant="secondary" onClick={() => void control("pause")}>
               Pause
@@ -1162,6 +1174,16 @@ function RunView(
           </DropdownMenu>
         </div>
       </div>
+      {showContinue ? (
+        <ContinueRunDialog
+          key={run.id}
+          run={run}
+          remainingMinutes={state.usage?.remainingMinutes}
+          request={request}
+          close={() => setShowContinue(false)}
+          done={refresh}
+        />
+      ) : null}
       {run.error ? <Banner variant="error" title={run.error} /> : null}
       <div className="run-layout">
         <div>
@@ -1256,17 +1278,14 @@ function RunDetails({ detail }: { detail: Detail }) {
         <h3>Limits and usage</h3>
         <Facts
           items={[
-            [
-              "Actions used",
-              `${run.actions} / ${run.snapshot.agent.maxActions}`,
-            ],
-            ["Time limit", `${run.snapshot.agent.maxMinutes} minutes`],
+            ["Actions used", `${run.actions} / ${runLimits(run).actionLimit}`],
+            ["Time limit", `${runLimits(run).minutes} minutes`],
             ...(detail.worker
               ? [
-                  [
-                    "Reserved minutes",
-                    String(run.snapshot.agent.maxMinutes + 10),
-                  ] as [string, string],
+                  ["Reserved minutes", String(runLimits(run).minutes + 10)] as [
+                    string,
+                    string,
+                  ],
                 ]
               : []),
           ]}

@@ -525,6 +525,50 @@ try {
     owner,
   ]);
   await cleanupCard.getByText("Complete", { exact: true }).waitFor();
+  const continuedId = records.rows[0]!.data.id;
+  await pool.query(
+    "UPDATE lux_records SET data=data || '{\"state\":\"stopped\"}'::jsonb WHERE owner=$1 AND kind='run' AND id=$2",
+    [owner, continuedId],
+  );
+  await pool.query(
+    "UPDATE lux_jobs SET state='retired' WHERE owner=$1 AND run_id=$2",
+    [owner, continuedId],
+  );
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page
+    .getByRole("button", { name: "Continue with more allowance", exact: true })
+    .click();
+  await page.getByLabel("Additional actions", { exact: true }).fill("20");
+  await page.getByLabel("Additional minutes", { exact: true }).fill("2");
+  assert(
+    await page
+      .getByRole("button", { name: "Continue run", exact: true })
+      .isDisabled(),
+  );
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await pool.query("UPDATE lux_limits SET monthly_minutes=100 WHERE owner=$1", [
+    owner,
+  ]);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page
+    .getByRole("button", { name: "Continue with more allowance", exact: true })
+    .click();
+  await page.getByLabel("Additional actions", { exact: true }).fill("20");
+  await page.getByLabel("Additional minutes", { exact: true }).fill("2");
+  await page.getByText(/This reserves 12 minutes/).waitFor();
+  const continuationResponse = page.waitForResponse(
+    (r) =>
+      r.url().endsWith(`/runs/${continuedId}/continue`) &&
+      r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Continue run", exact: true }).click();
+  const continuedResponse = await continuationResponse;
+  assert.equal(continuedResponse.status(), 201);
+  const continuedBody = await continuedResponse.json();
+  assert.equal(continuedBody.id, continuedId);
+  assert.equal(continuedBody.continuation.actionLimit, 20);
+  assert.deepEqual(continuedBody.snapshot, records.rows[0]!.data.snapshot);
+  await page.locator("#continue-run-dialog").waitFor({ state: "hidden" });
 
   await openSetting("Add project");
   await page.getByRole("button", { name: /^Project options/ }).click();

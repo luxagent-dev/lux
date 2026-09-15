@@ -13,7 +13,7 @@ import { AgentsAPI } from "../src/provider.ts";
 import type { PendingAction, ToolResult } from "../src/provider.ts";
 import { Podman, podman } from "../src/podman.ts";
 import { dispatch } from "../src/dispatch.ts";
-import { enqueue, command } from "../src/hosted-runs.ts";
+import { enqueue, command, continueRun } from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import { failure, hostedAPI, csrf } from "../src/hosted-api.ts";
 import { seal, digest } from "../src/secrets.ts";
@@ -83,9 +83,12 @@ class ScriptedAPI extends AgentsAPI {
     assertPrivate(_instructions);
     assertPrivate(_input);
     const id = `session-${randomUUID()}`;
+    const savedRun = await store.get("run", runId);
+    if (savedRun.continuation && savedRun.phase === "explore")
+      assert.match(_input, /Continue the saved test/);
     sessions.set(id, {
       runId,
-      step: 0,
+      step: savedRun.continuation && savedRun.phase === "explore" ? 2 : 0,
       verify: (await store.get("run", runId)).phase === "verify",
       status: "running",
     });
@@ -515,6 +518,102 @@ try {
       .rows[0].state,
     "retired",
   );
+  const continuationErrors = errors.length;
+  const continuationProject = await store.insert(
+    "project",
+    projectSchema.parse({ ...project, name: "Continuation target" }),
+  );
+  await saveLogin(store, continuationProject.id, testLogin);
+  const continuationAgent = await store.insert(
+    "agent",
+    agentSchema.parse({
+      ...agent,
+      name: "Continue after cleanup",
+      projectId: continuationProject.id,
+      maxActions: 5,
+    }),
+  );
+  const continuedRun = await enqueue(store, continuationAgent.id);
+  await dispatch(workers, api);
+  const oldWorker = (await workers.list()).find(
+    (m) => m.config.metadata?.lux_run === continuedRun.id,
+  )!;
+  await until(
+    async () =>
+      (await store.forRun("evidence", continuedRun.id)).some(
+        (e) => e.observation.screenshot,
+      ),
+    30000,
+    "Initial worker did not save browser evidence.",
+  );
+  await command(store, continuedRun.id, "stop");
+  await until(
+    async () => (await store.get("run", continuedRun.id)).state === "stopped",
+    30000,
+    "Initial continuation worker did not stop.",
+  );
+  await dispatch(workers, api, false);
+  assert.equal(await workers.get(oldWorker.id), null);
+  const priorEvidence = await store.forRun("evidence", continuedRun.id);
+  const priorActions = (await store.get("run", continuedRun.id)).actions;
+  await continueRun(store, continuedRun.id, {
+    requestId: randomUUID(),
+    expectedContinuation: 0,
+    additionalActions: 20,
+    additionalMinutes: 3,
+  });
+  await dispatch(workers, api);
+  const newWorker = (await workers.list()).find(
+    (m) => m.config.metadata?.lux_run === continuedRun.id,
+  )!;
+  assert.notEqual(newWorker.id, oldWorker.id);
+  await until(
+    async () => {
+      assert.deepEqual(
+        errors
+          .slice(continuationErrors)
+          .filter(
+            (error) =>
+              error !==
+              "/api/worker/heartbeat: Worker authorization expired or invalid.",
+          ),
+        [],
+      );
+      const r = await store.get("run", continuedRun.id);
+      if (r.state === "blocked") throw new Error(r.error);
+      return r.state === "completed";
+    },
+    90000,
+    "Continuation did not complete.",
+  );
+  const afterContinuation = await store.get("run", continuedRun.id);
+  assert(afterContinuation.actions > 5);
+  assert(afterContinuation.actions <= priorActions + 20);
+  for (const e of priorEvidence)
+    assert.deepEqual(await store.get("evidence", e.id), e);
+  assert(
+    (await store.forRun("finding", continuedRun.id)).some(
+      (f) => f.status === "confirmed",
+    ),
+  );
+  const continuedEvidence = await store.forRun("evidence", continuedRun.id);
+  assert.equal(
+    continuedEvidence.filter(
+      (e) => e.kind === "browser" && e.action.action === "navigate",
+    ).length,
+    1,
+    "Continuation must not repeat completed browser navigation.",
+  );
+  assert(
+    continuedEvidence.some(
+      (e) =>
+        !priorEvidence.some((p) => p.id === e.id) &&
+        !priorEvidence.some((p) => p.contextId === e.contextId),
+    ),
+    "New worker must create fresh identities.",
+  );
+  await dispatch(workers, api, false);
+  assert.equal(await workers.get(newWorker.id), null);
   const stopped = await enqueue(store, agent.id);
   await dispatch(workers, api);
   await command(store, stopped.id, "stop");

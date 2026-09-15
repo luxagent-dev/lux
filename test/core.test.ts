@@ -1335,3 +1335,68 @@ test("lost identity cannot turn an unauthenticated absence response into cleanup
     await s.close();
   }
 });
+
+test("recover undelivered tool calls once without resetting run limits", async () => {
+  const s = await setup();
+  try {
+    let turn = {
+      id: "rejected",
+      status: "completed",
+      inactiveToolTurn: true,
+    } as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+    s.api.latestTurn = async () => turn;
+    const deadline = s.run.deadline;
+    let messages = 0;
+    s.api.message = async () => {
+      messages++;
+    };
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "running");
+    assert.equal(s.run.sessionRecoveryAttempted, true);
+    assert.equal(s.run.ignoredTurnId, "rejected");
+    assert.equal(s.run.deadline, deadline);
+    assert.equal(s.run.actions, 0);
+    assert.equal(messages, 1);
+    await s.runner.step(s.run.id);
+    assert.equal(messages, 1);
+    turn = { ...turn, id: "rejected-again" };
+    await s.runner.step(s.run.id);
+    assert.equal(s.run.state, "blocked");
+    assert.match(s.run.error!, /OpenAI rejected tool delivery/);
+    assert.equal(messages, 1);
+  } finally {
+    await s.close();
+  }
+});
+
+test("transport recovery cannot repeat accepted calls or an uncertain message", async () => {
+  for (const delivered of [true, false]) {
+    const s = await setup();
+    try {
+      s.api.latestTurn = async () =>
+        ({
+          id: "rejected",
+          status: "completed",
+          inactiveToolTurn: true,
+        }) as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+      let messages = 0;
+      s.api.message = async () => {
+        messages++;
+        throw new Error("Response lost");
+      };
+      if (delivered) {
+        s.store.update("run", s.run.id, { toolCalls: 1 });
+        await s.runner.step(s.run.id);
+        assert.equal(s.run.state, "blocked");
+        assert.equal(messages, 0);
+      } else {
+        await assert.rejects(s.runner.step(s.run.id), /Response lost/);
+        assert.equal(s.run.sessionRecoveryAttempted, true);
+        await s.runner.step(s.run.id);
+        assert.equal(messages, 1);
+      }
+    } finally {
+      await s.close();
+    }
+  }
+});

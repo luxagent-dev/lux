@@ -1,3 +1,4 @@
+import { runLimits } from "./run-limits.ts";
 import {
   redactEvidence,
   redactRecord,
@@ -5,7 +6,13 @@ import {
 } from "./finding-report.ts";
 import { readLogin } from "./login-credentials.ts";
 import { z } from "zod";
-import { ensure, redact, evidenceText, checkAssertion } from "./domain.ts";
+import {
+  ensure,
+  redact,
+  evidenceText,
+  checkAssertion,
+  UserError,
+} from "./domain.ts";
 import { matchingFixEvidence } from "./fix-check.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
@@ -201,6 +208,7 @@ async function storeOperation(
         "model",
         "agentId",
         "actions",
+        "continuation",
         "blob",
       ].some((k) => k in data),
       "Immutable field.",
@@ -208,6 +216,13 @@ async function storeOperation(
     );
     if (kind === "run") {
       runPatch.parse(data);
+      if (typeof data.toolCalls === "number")
+        ensure(
+          data.toolCalls >= (run.toolCalls || 0) &&
+            data.toolCalls <= runLimits(run).toolCallLimit,
+          "Invalid tool call count.",
+          409,
+        );
       if (
         [
           "fixIndex",
@@ -388,7 +403,10 @@ async function providerOperation(
         )
       ).rows[0]!.count;
       ensure(
-        count < run.snapshot.agent.maxFindings + 1,
+        count <
+          run.snapshot.agent.maxFindings +
+            1 +
+            2 * (run.continuation?.number || 0),
         "The verification session limit is reached.",
         429,
       );
@@ -402,19 +420,7 @@ async function providerOperation(
         409,
       );
     });
-    const candidate = run.candidateId
-      ? await store.get("finding", run.candidateId)
-      : null;
-    const input = candidate
-      ? JSON.stringify({
-          candidate,
-          evidence: (
-            await Promise.all(
-              candidate.evidenceIds.map((id) => store.get("evidence", id)),
-            )
-          ).map(evidenceText),
-        })
-      : "Begin the assigned test. Build scoped coverage, then use real product operations.";
+    const input = await new Runner(store).sessionInput(run);
     const session = await api
       .create(
         new Runner(store).instructions(run),
@@ -544,6 +550,17 @@ export async function workerAPI(
   ).rows[0];
   ensure(job, "Worker authorization expired or invalid.", 401);
   const store = new PostgresStore(job.owner as string);
+  const authorizeAttempt = async () => {
+    const current = await store.query(
+      "SELECT 1 FROM lux_jobs WHERE run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active') AND expires_at>now()",
+      [input.runId, job.attempt_id, digest(token)],
+    );
+    ensure(
+      current.rowCount === 1,
+      "Worker authorization expired or invalid.",
+      401,
+    );
+  };
   const run = await store.get("run", input.runId);
   let value: unknown;
   if (operation === "bootstrap") {
@@ -556,6 +573,11 @@ export async function workerAPI(
     ensure(
       !run.fixCheck || input.args[0] === "verify-fix-v1",
       "This worker image does not support saved procedure replay.",
+      409,
+    );
+    ensure(
+      !run.continuation || input.args.includes("continue-run-v1"),
+      "This worker image does not support run continuation.",
       409,
     );
     const credentials: Record<string, string> = {};
@@ -580,11 +602,12 @@ export async function workerAPI(
       expiresAt: new Date(job.expires_at).getTime(),
     };
   } else if (operation === "heartbeat") {
-    await store.query(
-      "UPDATE lux_jobs SET heartbeat_at=now() WHERE run_id=$1",
-      [run.id],
-    );
     value = await store.transaction(async () => {
+      await authorizeAttempt();
+      await store.query(
+        "UPDATE lux_jobs SET heartbeat_at=now() WHERE run_id=$1",
+        [run.id],
+      );
       const result = await store.query(
         "UPDATE lux_commands SET state='started' WHERE id=(SELECT id FROM lux_commands WHERE run_id=$1 AND state='pending' ORDER BY created_at LIMIT 1) RETURNING id,command,message",
         [run.id],
@@ -592,10 +615,13 @@ export async function workerAPI(
       return result.rows[0] || null;
     });
   } else if (operation === "ack") {
-    await store.query(
-      "UPDATE lux_commands SET state='done' WHERE run_id=$1 AND id=$2 AND state='started'",
-      [run.id, idSchema.parse(input.args[0])],
-    );
+    await store.transaction(async () => {
+      await authorizeAttempt();
+      await store.query(
+        "UPDATE lux_commands SET state='done' WHERE run_id=$1 AND id=$2 AND state='started'",
+        [run.id, idSchema.parse(input.args[0])],
+      );
+    });
   } else {
     ensure(
       ["store", "provider"].includes(operation),
@@ -608,6 +634,10 @@ export async function workerAPI(
       [run.id, input.requestId],
     );
     if (prior.rows[0]) {
+      if (prior.rows[0].state === "rejected") {
+        const error = JSON.parse(unseal(prior.rows[0].response, input.runId));
+        throw new UserError(error.message, error.status);
+      }
       ensure(
         prior.rows[0].state === "done",
         "Previous operation has an unknown result.",
@@ -618,25 +648,53 @@ export async function workerAPI(
         { headers: { "Cache-Control": "no-store" } },
       );
     }
-    await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
-      run.id,
-      input.requestId,
-    ]);
+    await store.transaction(async () => {
+      await authorizeAttempt();
+      await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
+        run.id,
+        input.requestId,
+      ]);
+    });
     value =
       operation === "store"
-        ? await store.transaction(async () =>
-            storeOperation(
-              store,
-              await store.get("run", run.id),
-              input.method,
-              input.args,
-              ["event", "insert", "update", "finishCall"].includes(input.method)
-                ? Object.values(
-                    (await readLogin(store, run.snapshot.project.id)) || {},
-                  )
-                : [],
-            ),
-          )
+        ? await store
+            .transaction(async () =>
+              storeOperation(
+                store,
+                await store.get("run", run.id),
+                input.method,
+                input.args,
+                ["event", "insert", "update", "finishCall"].includes(
+                  input.method,
+                )
+                  ? Object.values(
+                      (await readLogin(store, run.snapshot.project.id)) || {},
+                    )
+                  : [],
+              ),
+            )
+            .catch(async (error) => {
+              // Validation failures rolled back the store transaction; their outcome is known.
+              if (error instanceof UserError || error instanceof z.ZodError)
+                await store.query(
+                  "UPDATE lux_rpc SET state='rejected',response=$3 WHERE run_id=$1 AND request_id=$2",
+                  [
+                    run.id,
+                    input.requestId,
+                    seal(
+                      JSON.stringify({
+                        message:
+                          error instanceof UserError
+                            ? error.message
+                            : "Invalid worker request.",
+                        status: error instanceof UserError ? error.status : 400,
+                      }),
+                      run.id,
+                    ),
+                  ],
+                );
+              throw error;
+            })
         : await providerOperation(
             store,
             run,

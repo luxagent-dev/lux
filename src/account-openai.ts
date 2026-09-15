@@ -77,7 +77,10 @@ export async function accountProvider(store: PostgresStore, cleanup = false) {
       "Save your own OpenAI key in account settings before starting a run.",
       409,
     );
-  return new AgentsAPI(unseal(row.value, `${store.owner}:openai`), 10000);
+  return new AgentsAPI(
+    unseal(row.value, `${store.owner}:openai`),
+    cleanup ? 10000 : 30000,
+  );
 }
 async function requireIdle(store: PostgresStore) {
   const jobs = await store.query(

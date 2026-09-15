@@ -46,11 +46,39 @@ export class AgentsAPI {
     return this.client.beta.agents.sessions.retrieve(id);
   }
   async latestTurn(id: string) {
+    const started = Date.now();
     const page = await this.client.beta.agents.sessions.turns.list(id, {
       limit: 1,
       order: "desc",
     });
-    return page.data[0] ?? null;
+    const turn = page.data[0];
+    if (!turn) return null;
+    let inactiveToolTurn = false;
+    if (turn.status === "completed") {
+      const items = await this.client.beta.agents.sessions.items.list(
+        id,
+        { limit: 100, order: "desc" },
+        { timeout: Math.max(1, this.client.timeout - (Date.now() - started)) },
+      );
+      const outputs = items.data.filter(
+        (item) =>
+          item.turn_id === turn.id && item.type === "function_call_output",
+      );
+      // This failure occurs before the provider delivers calls to Lux.
+      inactiveToolTurn =
+        !items.has_more &&
+        outputs.length > 0 &&
+        outputs.every(
+          (item) =>
+            "status" in item &&
+            item.status === "failed" &&
+            "error" in item &&
+            typeof item.error === "string" &&
+            item.error.includes("HTTP 424:") &&
+            item.error.includes("The managed agent session has no active turn"),
+        );
+    }
+    return { ...turn, inactiveToolTurn };
   }
   async result(id: string, action: PendingAction, result: ToolResult) {
     return this.client.beta.agents.sessions.events.create(id, {

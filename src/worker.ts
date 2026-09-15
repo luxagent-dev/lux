@@ -33,7 +33,11 @@ try {
     run: Run;
     credentials: Record<string, string>;
     login?: LoginCredentials;
-  }>("bootstrap", "get", ["verify-fix-v1", "login-credentials-v1"]);
+  }>("bootstrap", "get", [
+    "verify-fix-v1",
+    "login-credentials-v1",
+    "continue-run-v1",
+  ]);
   if (boot.login)
     runner.executor.login = {
       projectId: boot.run.snapshot.project.id,

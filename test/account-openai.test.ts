@@ -178,6 +178,11 @@ test(
           (await accountProvider(store)).client.apiKey,
           keys.get(store.owner),
         );
+        assert.equal((await accountProvider(store)).client.timeout, 30000);
+        assert.equal(
+          (await accountProvider(store, true)).client.timeout,
+          10000,
+        );
         const row = (
           await store.query(
             "SELECT value FROM lux_openai_keys WHERE owner=$1",

@@ -57,7 +57,8 @@ export function requiredScope(
   if (/\/account\/openai-key$/.test(path)) return "credentials";
   if (/\/(?:login-)?credentials$/.test(path)) return "credentials";
   if (method === "DELETE" || /\/cleanup$/.test(path)) return "cleanup";
-  if (/\/runs$|\/control$|\/verify-fix$|\/preflight$/.test(path)) return "run";
+  if (/\/runs$|\/control$|\/verify-fix$|\/preflight$|\/continue$/.test(path))
+    return "run";
   return "write";
 }
 

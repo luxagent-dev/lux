@@ -280,7 +280,7 @@ export function renderDiscord(
     const bugs = report?.findings.filter((f) => f.status === "confirmed") || [];
     card.addTextDisplayComponents(
       text(
-        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}** · ${run.actions || 0}/${run.snapshot?.agent.maxActions ?? "—"} actions`,
+        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}** · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`,
       ),
     );
     if (report) {

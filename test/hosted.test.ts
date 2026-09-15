@@ -594,6 +594,32 @@ test(
         () => runner!.api.latestTurn("another-session"),
         /outside/,
       );
+      const retrieve = fakeAPI.retrieve;
+      const latestTurn = fakeAPI.latestTurn;
+      fakeAPI.retrieve = async (id: string) =>
+        ({
+          id,
+          status: "idle",
+          agent: { model: MODEL },
+          required_actions: [],
+        }) as unknown as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
+      fakeAPI.latestTurn = async () =>
+        ({
+          id: "rejected-turn",
+          status: "completed",
+          inactiveToolTurn: true,
+        }) as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+      await runner.step(run.id);
+      assert.equal(
+        (await alice.get("run", run.id)).sessionRecoveryAttempted,
+        true,
+      );
+      assert.equal(
+        (await alice.get("run", run.id)).ignoredTurnId,
+        "rejected-turn",
+      );
+      fakeAPI.retrieve = retrieve;
+      fakeAPI.latestTurn = latestTurn;
       await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");
@@ -977,7 +1003,36 @@ test(
         verifierSessionIds: [],
       });
       const fly = new FakeFly();
-      await dispatch(fly, fakeAPI);
+      let entered!: () => void;
+      let release!: () => void;
+      const reading = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const proceed = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reads = 0;
+      fly.get = async () => {
+        reads++;
+        if (reads === 1) {
+          entered();
+          await proceed;
+        }
+        return fly.machine;
+      };
+      const retiring = dispatch(fly, fakeAPI);
+      await reading;
+      try {
+        assert.deepEqual(await dispatch(fly, fakeAPI), { processed: 0 });
+        assert.equal(
+          reads,
+          1,
+          "Concurrent dispatch must not read stale worker state",
+        );
+      } finally {
+        release();
+        await retiring;
+      }
       assert.equal(fly.machine, null);
       // Due records outside their window, or over their cap, must not queue work.
       const runCount = (await alice.list("run")).length;

@@ -1,9 +1,16 @@
+import { runLimits } from "./run-limits.ts";
 import { localRuntime } from "./runtime.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PostgresStore } from "./postgres.ts";
 import { Runner } from "./runner.ts";
 import { seal, digest } from "./secrets.ts";
-import { ensure, redact, UserError } from "./domain.ts";
+import {
+  ensure,
+  redact,
+  UserError,
+  continuationSchema,
+  overlap,
+} from "./domain.ts";
 import type { AgentInput, UsageLedger } from "./domain.ts";
 import { accountProvider } from "./account-openai.ts";
 import { prepareFix } from "./fix-check.ts";
@@ -130,6 +137,51 @@ export function hostedServiceCheck() {
   };
 }
 
+async function reserveAllowance(store: PostgresStore, reservedMinutes: number) {
+  await accountProvider(store);
+  await store.query(
+    "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
+    [store.owner],
+  );
+  const limits = (
+    await store.query("SELECT * FROM lux_limits WHERE owner=$1", [store.owner])
+  ).rows[0]!;
+  const active = (
+    await store.query(
+      "SELECT count(*)::int AS count FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked')",
+      [store.owner],
+    )
+  ).rows[0]!.count as number;
+  ensure(
+    active < limits.concurrent_runs,
+    "Your concurrent run limit is reached.",
+    429,
+  );
+  const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
+  ensure(
+    Number.isInteger(globalLimit) && globalLimit > 0,
+    "Invalid global run-time limit.",
+    503,
+  );
+  const globalUsage = await store.query(
+    `INSERT INTO lux_usage(owner,month,minutes) VALUES('__platform__',date_trunc('month',now())::date,$1) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$2 RETURNING minutes`,
+    [reservedMinutes, globalLimit],
+  );
+  if (reservedMinutes > globalLimit || globalUsage.rowCount !== 1)
+    throw new AllowanceError(
+      "The platform has insufficient minutes for this run.",
+    );
+  const usage = await store.query(
+    `INSERT INTO lux_usage(owner,month,minutes) VALUES($1,date_trunc('month',now())::date,$2) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$3 RETURNING minutes`,
+    [store.owner, reservedMinutes, limits.monthly_minutes],
+  );
+  if (reservedMinutes > limits.monthly_minutes || usage.rowCount !== 1)
+    throw new AllowanceError(
+      "Your monthly allowance has insufficient minutes for this run.",
+    );
+  return { limits, usage, globalUsage, globalLimit };
+}
+
 export async function enqueue(
   store: PostgresStore,
   agentId: string,
@@ -139,27 +191,6 @@ export async function enqueue(
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
-    await accountProvider(store);
-    await store.query(
-      "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
-      [store.owner],
-    );
-    const limits = (
-      await store.query("SELECT * FROM lux_limits WHERE owner=$1", [
-        store.owner,
-      ])
-    ).rows[0]!;
-    const active = (
-      await store.query(
-        "SELECT count(*)::int AS count FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked')",
-        [store.owner],
-      )
-    ).rows[0]!.count as number;
-    ensure(
-      active < limits.concurrent_runs,
-      "Your concurrent run limit is reached.",
-      429,
-    );
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     const test = await validateTestAgent(store, agent);
@@ -173,28 +204,10 @@ export async function enqueue(
       );
     }
     const reservedMinutes = agent.maxMinutes + 10;
-    const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
-    ensure(
-      Number.isInteger(globalLimit) && globalLimit > 0,
-      "Invalid global run-time limit.",
-      503,
+    const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
+      store,
+      reservedMinutes,
     );
-    const globalUsage = await store.query(
-      `INSERT INTO lux_usage(owner,month,minutes) VALUES('__platform__',date_trunc('month',now())::date,$1) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$2 RETURNING minutes`,
-      [reservedMinutes, globalLimit],
-    );
-    if (reservedMinutes > globalLimit || globalUsage.rowCount !== 1)
-      throw new AllowanceError(
-        "The platform has insufficient minutes for this run.",
-      );
-    const usage = await store.query(
-      `INSERT INTO lux_usage(owner,month,minutes) VALUES($1,date_trunc('month',now())::date,$2) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$3 RETURNING minutes`,
-      [store.owner, reservedMinutes, limits.monthly_minutes],
-    );
-    if (reservedMinutes > limits.monthly_minutes || usage.rowCount !== 1)
-      throw new AllowanceError(
-        "Your monthly allowance has insufficient minutes for this run.",
-      );
     const run = await new Runner(store).startRun(agent.id, scheduled, fix);
     const token = randomBytes(32).toString("base64url");
     await store.query(
@@ -305,5 +318,174 @@ export async function command(
       `${name.charAt(0).toUpperCase() + name.slice(1)} requested.`,
     );
     return store.get("run", runId);
+  });
+}
+
+export async function continueRun(
+  store: PostgresStore,
+  runId: string,
+  input: unknown,
+) {
+  const data = continuationSchema.parse(input);
+  const key = `continue:${data.requestId}`;
+  const fingerprint = digest(JSON.stringify([runId, data]));
+  return store.transaction(async () => {
+    const receipt = (
+      await store.query(
+        "SELECT fingerprint,response FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",
+        [store.owner, key],
+      )
+    ).rows[0];
+    if (receipt) {
+      ensure(
+        receipt.fingerprint === fingerprint,
+        "This continuation request ID was already used with different inputs.",
+        409,
+      );
+      return receipt.response;
+    }
+    const run = await store.get("run", runId);
+    ensure(
+      run.state === "stopped" && !run.fixCheck,
+      "Only a stopped test run can continue. Complete Stop and cleanup first.",
+      409,
+    );
+    ensure(
+      (run.continuation?.number || 0) === data.expectedContinuation,
+      "This run has already continued. Reload before adding allowance.",
+      409,
+    );
+    ensure(
+      !run.uncertainWrite && !run.sessionCreating,
+      "An operation has an unknown result. This run cannot safely continue.",
+      409,
+    );
+    const job = (
+      await store.query("SELECT * FROM lux_jobs WHERE owner=$1 AND run_id=$2", [
+        store.owner,
+        runId,
+      ])
+    ).rows[0];
+    ensure(
+      job?.state === "retired",
+      "Wait for confirmed worker removal before continuing.",
+      409,
+    );
+    ensure(
+      !(
+        await store.query(
+          "SELECT 1 FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND NOT closed LIMIT 1",
+          [store.owner, runId],
+        )
+      ).rowCount,
+      "Wait for model session cleanup before continuing.",
+      409,
+    );
+    ensure(
+      !(
+        await store.query(
+          "SELECT 1 FROM lux_rpc WHERE run_id=$1 AND state='started' LIMIT 1",
+          [runId],
+        )
+      ).rowCount,
+      "A worker request has an unknown result. This run cannot safely continue.",
+      409,
+    );
+    ensure(
+      !(
+        await store.query(
+          "SELECT 1 FROM lux_calls WHERE owner=$1 AND run_id=$2 AND state='started' LIMIT 1",
+          [store.owner, runId],
+        )
+      ).rowCount,
+      "A tool call has an unknown result. This run cannot safely continue.",
+      409,
+    );
+    ensure(
+      (await store.forRun("resource", runId)).every(
+        (resource) => resource.state === "complete",
+      ),
+      "Resource cleanup must be verified before continuing.",
+      409,
+    );
+    await store.get("agent", run.agentId);
+    await store.get("project", run.snapshot.project.id);
+    const service = hostedServiceCheck();
+    ensure(service.status === "pass", service.detail, 503);
+    const test = await validateTestAgent(store, run.snapshot.agent);
+    if (test)
+      ensure(
+        run.actions + data.additionalActions <= 40 &&
+          data.additionalMinutes <= 10,
+        "Disposable tests allow at most 40 total actions and 10 minutes per allocation.",
+        409,
+      );
+    ensure(
+      !(await store.active()).some(
+        (other) =>
+          other.agentId === run.agentId ||
+          (other.snapshot.project.origin === run.snapshot.project.origin &&
+            overlap(run.snapshot.agent, {
+              ...other.snapshot.agent,
+              projectId: run.snapshot.agent.projectId,
+            })),
+      ),
+      "An unfinished run overlaps this assignment. Stop it before continuing.",
+      409,
+    );
+    const reservedMinutes = data.additionalMinutes + 10;
+    await reserveAllowance(store, reservedMinutes);
+    const candidate = run.candidateId
+      ? await store.get("finding", run.candidateId)
+      : null;
+    const continuation = {
+      number: data.expectedContinuation + 1,
+      createdAt: new Date().toISOString(),
+      actionLimit: run.actions + data.additionalActions,
+      toolCallLimit: (run.toolCalls || 0) + data.additionalActions * 4,
+      minutes: data.additionalMinutes,
+    };
+    const updated = await store.update("run", runId, {
+      continuation,
+      state: "queued",
+      deadline: Date.now() + data.additionalMinutes * 60000,
+      phase: candidate?.status === "candidate" ? "verify" : "explore",
+      candidateId: candidate?.status === "candidate" ? candidate.id : undefined,
+      sessionId: undefined,
+      explorerSessionId: undefined,
+      verifierSessionIds: [],
+      sessionAttempt: undefined,
+      sessionCreating: false,
+      ignoredTurnId: undefined,
+      remoteClosed: false,
+      remainingMs: undefined,
+      error: undefined,
+      stopReason: undefined,
+    });
+    const token = randomBytes(32).toString("base64url");
+    await store.query(
+      `UPDATE lux_jobs SET state='queued',token_hash=$3,token_box=$4,attempt_id=$5,machine_id=NULL,created_at=now(),started_at=NULL,heartbeat_at=NULL,expires_at=$6,error=NULL,rpc_count=0,rpc_window=now(),rpc_window_count=0 WHERE owner=$1 AND run_id=$2 AND state='retired'`,
+      [
+        store.owner,
+        runId,
+        digest(token),
+        seal(token, runId),
+        randomUUID(),
+        new Date(Date.now() + (data.additionalMinutes + 15) * 60000),
+      ],
+    );
+    await store.query(
+      "UPDATE lux_commands SET state='done' WHERE owner=$1 AND run_id=$2 AND state='pending'",
+      [store.owner, runId],
+    );
+    await store.event(
+      runId,
+      `Continuation ${continuation.number} requested by the account owner: ${data.additionalActions} additional actions, ${data.additionalMinutes} minutes, ${reservedMinutes} minutes reserved including cleanup. Prior worker: ${job.machine_id || "none"}; prior allocation: ${JSON.stringify(runLimits(run))}; prior stop: ${run.stopReason || "stopped"}. Browser sign-in and temporary credentials must be established again.`,
+    );
+    await store.query(
+      "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,201,$4)",
+      [store.owner, key, fingerprint, JSON.stringify(updated)],
+    );
+    return updated;
   });
 }

@@ -1,3 +1,4 @@
+import { runLimits } from "./run-limits.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost } from "./worker-host.ts";
@@ -10,6 +11,37 @@ import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
 
 export async function dispatch(
+  host?: WorkerHost,
+  injectedAPI?: AgentsAPI,
+  startWork = true,
+) {
+  const client = await database().connect();
+  let locked = false;
+  try {
+    locked = (
+      await client.query(
+        "SELECT pg_try_advisory_lock(hashtextextended('lux-dispatch',0)) AS locked",
+      )
+    ).rows[0].locked;
+    if (!locked) return { processed: 0 };
+    // ponytail: one dispatcher at a time; use per-run leases if reconciliation throughput requires it.
+    // Read jobs only after acquiring the lock, so old cleanup cannot retire a continuation.
+    return await dispatchCurrent(host, injectedAPI, startWork);
+  } finally {
+    try {
+      if (locked)
+        await client.query(
+          "SELECT pg_advisory_unlock(hashtextextended('lux-dispatch',0))",
+        );
+    } catch (error) {
+      client.release(true);
+      throw error;
+    }
+    client.release();
+  }
+}
+
+async function dispatchCurrent(
   host?: WorkerHost,
   injectedAPI?: AgentsAPI,
   startWork = true,
@@ -79,15 +111,14 @@ export async function dispatch(
             [run.id],
           );
           if (!changed.rowCount) return false;
-          const expiresAt =
-            Date.now() + (run.snapshot.agent.maxMinutes + 10) * 60000;
+          const expiresAt = Date.now() + (runLimits(run).minutes + 10) * 60000;
           await store.query(
             "UPDATE lux_jobs SET expires_at=$2 WHERE run_id=$1",
             [run.id, new Date(expiresAt)],
           );
           job.expires_at = new Date(expiresAt);
           await store.update("run", run.id, {
-            deadline: Date.now() + run.snapshot.agent.maxMinutes * 60000,
+            deadline: Date.now() + runLimits(run).minutes * 60000,
           });
           return true;
         });

@@ -1,3 +1,4 @@
+import { runLimits } from "./run-limits.ts";
 import {
   screenshotSchema,
   redactEvidence,
@@ -131,7 +132,7 @@ export class Executor {
     if (!cleanup) {
       ensure(Date.now() < current.deadline, "Time limit reached.");
       ensure(
-        current.actions < current.snapshot.agent.maxActions,
+        current.actions < runLimits(current).actionLimit,
         "Action limit reached.",
       );
     }
@@ -619,7 +620,7 @@ export class Executor {
     ensure(
       ["running", "verifying"].includes(current.state) &&
         Date.now() < current.deadline &&
-        current.actions < current.snapshot.agent.maxActions,
+        current.actions < runLimits(current).actionLimit,
       "Run limit reached or run is paused.",
     );
     await this.store.reserveAction(run.id, false);

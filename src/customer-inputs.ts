@@ -4,6 +4,7 @@ import {
   projectSchema,
   setupSchema,
   loginCredentialsSchema,
+  continuationSchema,
 } from "./domain.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
 
@@ -45,6 +46,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /agents/{id}/runs": empty,
   "POST /agents/{id}/preflight": empty,
   "POST /runs/{id}/control": runControlSchema,
+  "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": empty,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
   "POST /tests": customerTestSchema,
