@@ -40,6 +40,7 @@ const resource = "https://lux.example.test/mcp";
 const verifier = randomBytes(32).toString("base64url");
 const client = registerClient({
   client_name: "Test agent",
+  grant_types: ["authorization_code", "refresh_token"],
   redirect_uris: ["http://127.0.0.1:9999/callback"],
 });
 function parameters(changes: Record<string, string> = {}) {
@@ -64,6 +65,15 @@ test("OAuth discovery, public registration, callback binding, PKCE, resource and
   assert.deepEqual(resourceMetadata().scopes_supported, oauthScopes);
   assert.equal(registeredClient(client.client_id).client_name, "Test agent");
   assert.throws(() => registeredClient(client.client_id + "a"));
+  assert.throws(
+    () =>
+      registerClient({
+        redirect_uris: Array(3).fill(
+          "https://example.com/" + "界".repeat(1200),
+        ),
+      }),
+    /shorter callback URLs/,
+  );
   for (const redirect of [
     "http://evil.test/callback",
     "javascript:alert(1)",
@@ -227,12 +237,15 @@ test(
         },
         verifyAccount,
       );
-    const refresh = (token: string, changes: Record<string, string> = {}) =>
+    const refresh = (
+      token: string | undefined,
+      changes: Record<string, string> = {},
+    ) =>
       exchangeToken(
         {
           client_id: client.client_id,
           grant_type: "refresh_token",
-          refresh_token: token,
+          refresh_token: token!,
           resource,
           ...changes,
         },
@@ -252,6 +265,42 @@ test(
         owner,
       );
     try {
+      const codeOnlyOwner = new PostgresStore("clerk:codeonly");
+      const codeOnly = registerClient({ redirect_uris: client.redirect_uris });
+      assert.deepEqual(codeOnly.grant_types, ["authorization_code"]);
+      const codeOnlyTokens = await exchange(
+        await code(codeOnlyOwner, { client_id: codeOnly.client_id }),
+        { client_id: codeOnly.client_id },
+      );
+      assert.equal(codeOnlyTokens.refresh_token, undefined);
+      const codeOnlyAccess = await authenticateOAuth(
+        request(codeOnlyTokens.access_token),
+      );
+      const codeOnlyList = await (
+        await browser(codeOnlyOwner.owner, "/connections")
+      ).json();
+      assert(
+        codeOnlyList.some(
+          (item: { id: string }) => item.id === codeOnlyAccess.id,
+        ),
+      );
+      await assert.rejects(
+        refresh("invalid", { client_id: codeOnly.client_id }),
+        /not registered for this grant type/,
+      );
+      assert.equal(
+        (
+          await browser(
+            codeOnlyOwner.owner,
+            `/connections/${codeOnlyAccess.id}`,
+            "DELETE",
+          )
+        ).status,
+        200,
+      );
+      await assert.rejects(
+        authenticateOAuth(request(codeOnlyTokens.access_token)),
+      );
       const firstCode = await code();
       await assert.rejects(
         exchange(firstCode, { code_verifier: "a".repeat(43) }),
@@ -315,6 +364,7 @@ test(
       );
       await assert.rejects(authenticateOAuth(request(rest.access_token)));
       const foreignClient = registerClient({
+        grant_types: ["authorization_code", "refresh_token"],
         redirect_uris: ["https://another.example.test/callback"],
       });
       const boundCode = await code();
@@ -323,6 +373,7 @@ test(
         /invalid/,
       );
       const boundTokens = await exchange(boundCode);
+      assert(boundTokens.refresh_token);
       await assert.rejects(
         refresh(boundTokens.refresh_token, {
           client_id: foreignClient.client_id,
@@ -376,6 +427,7 @@ test(
       const rows = (await pool.query("SELECT * FROM lux_agent_connections"))
         .rows;
       assert(!JSON.stringify(rows).includes(third.access_token));
+      assert(third.refresh_token);
       assert(!JSON.stringify(rows).includes(third.refresh_token));
       assert.equal(
         await browser(bob.owner, `/connections/${active.id}`, "DELETE").catch(

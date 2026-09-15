@@ -167,7 +167,7 @@ export async function hostedAPI(
     return send(
       (
         await store.query(
-          "SELECT id,name,redirect_uri,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_agent_connections WHERE owner=$1 AND refresh_hash IS NOT NULL AND expires_at>now() ORDER BY created_at DESC",
+          "SELECT id,name,redirect_uri,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_agent_connections WHERE owner=$1 AND code_used AND expires_at>now() ORDER BY created_at DESC",
           [owner],
         )
       ).rows,

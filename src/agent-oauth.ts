@@ -88,7 +88,7 @@ const clientSchema = z.object({
     .array(z.enum(["authorization_code", "refresh_token"]))
     .min(1)
     .refine((values) => values.includes("authorization_code"))
-    .default(["authorization_code", "refresh_token"]),
+    .default(["authorization_code"]),
   response_types: z.array(z.literal("code")).length(1).default(["code"]),
   scope: z.string().max(200).optional(),
 });
@@ -129,10 +129,16 @@ export function registerClient(input: unknown) {
       .map((scope) => `lux:${scope}`)
       .join(" "),
   };
+  const encoded = pack(client, "oauth-client");
+  requireOAuth(
+    encoded.length <= 12000,
+    "invalid_client_metadata",
+    "Use shorter callback URLs or fewer callback URLs.",
+  );
   // Authenticated, self-contained registrations allocate no anonymous database rows.
   return {
     ...client,
-    client_id: `lux_client_${pack(client, "oauth-client")}`,
+    client_id: `lux_client_${encoded}`,
     client_id_issued_at: Math.floor(Date.now() / 1000),
   };
 }
@@ -257,7 +263,7 @@ export async function approveConnection(store: PostgresStore, ticket: string) {
       "The daily connection limit was reached. Try again tomorrow.",
     );
     const count = await store.query(
-      "SELECT count(*)::int AS n FROM lux_agent_connections WHERE owner=$1 AND revoked_at IS NULL AND (refresh_hash IS NOT NULL OR code_expires_at>now())",
+      "SELECT count(*)::int AS n FROM lux_agent_connections WHERE owner=$1 AND revoked_at IS NULL AND (code_used OR code_expires_at>now())",
       [store.owner],
     );
     requireOAuth(
@@ -307,7 +313,7 @@ export async function exchangeToken(
   input: Record<string, string>,
   verifyAccount: (owner: string) => Promise<void>,
 ) {
-  registeredClient(input.client_id || "");
+  const client = registeredClient(input.client_id || "");
   requireOAuth(
     !input.client_secret,
     "invalid_client",
@@ -318,6 +324,13 @@ export async function exchangeToken(
     refresh || input.grant_type === "authorization_code",
     "unsupported_grant_type",
     "Use an authorization code or refresh token.",
+  );
+  requireOAuth(
+    client.grant_types.includes(
+      refresh ? "refresh_token" : "authorization_code",
+    ),
+    "unauthorized_client",
+    "The client is not registered for this grant type.",
   );
   const secret = refresh ? input.refresh_token : input.code;
   requireOAuth(
@@ -412,11 +425,18 @@ export async function exchangeToken(
     const access = `lux_oauth_${randomBytes(32).toString("base64url")}`;
     // The authenticated connection ID identifies stale refresh tokens without
     // adding a database row for each refresh. Only the current hash is accepted.
-    const nextRefresh = `lux_refresh_${pack({ id: found.id, nonce: randomBytes(16).toString("base64url") }, "oauth-refresh")}`;
+    const nextRefresh = client.grant_types.includes("refresh_token")
+      ? `lux_refresh_${pack({ id: found.id, nonce: randomBytes(16).toString("base64url") }, "oauth-refresh")}`
+      : undefined;
     await store.query(
       `UPDATE lux_agent_connections SET code_used=true,access_hash=$2,
       access_expires_at=LEAST(now()+interval '15 minutes',expires_at),refresh_hash=$3,scopes=$4 WHERE id=$1`,
-      [found.id, digest(access), digest(nextRefresh), selected],
+      [
+        found.id,
+        digest(access),
+        nextRefresh ? digest(nextRefresh) : null,
+        selected,
+      ],
     );
     return {
       access_token: access,
@@ -430,7 +450,7 @@ export async function exchangeToken(
           ),
         ),
       ),
-      refresh_token: nextRefresh,
+      ...(nextRefresh ? { refresh_token: nextRefresh } : {}),
       scope: selected.map((scope) => `lux:${scope}`).join(" "),
     };
   });
