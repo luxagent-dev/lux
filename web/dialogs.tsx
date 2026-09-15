@@ -1,3 +1,4 @@
+import { permissionLabels } from "../src/customer-permissions.ts";
 import {
   useCallback,
   useEffect,
@@ -362,13 +363,7 @@ export function OpenAISettingsDialog({
   );
 }
 
-const tokenScopes = [
-  ["read", "Read records and evidence"],
-  ["write", "Create and edit projects and agents"],
-  ["run", "Start and control runs"],
-  ["credentials", "Manage target and OpenAI credentials"],
-  ["cleanup", "Clean up tests and delete projects and agents"],
-] as const;
+const tokenScopes = Object.entries(permissionLabels);
 
 export function TokenDialog({
   request,

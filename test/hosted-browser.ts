@@ -35,6 +35,12 @@ await pool.query(
     "utf8",
   ),
 );
+await pool.query(
+  await readFile(
+    new URL("../migrations/004_agent_connections.sql", import.meta.url),
+    "utf8",
+  ),
+);
 const secret = randomBytes(32).toString("hex"),
   origin = "http://localhost:3197",
   userId = `user_${randomUUID()}`,

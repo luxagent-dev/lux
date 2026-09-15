@@ -63,6 +63,7 @@ test(
       "001_hosted.sql",
       "002_customer_access.sql",
       "003_openai_keys.sql",
+      "004_agent_connections.sql",
     ])
       await pool.query(
         await readFile(

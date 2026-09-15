@@ -1,0 +1,24 @@
+import { clerkClient } from "@clerk/nextjs/server";
+import { ensure } from "./domain.ts";
+import { authenticateCustomer } from "./customer-access.ts";
+
+export async function requireActiveAccount(owner: string) {
+  ensure(
+    /^clerk:user_[A-Za-z0-9_-]+$/.test(owner),
+    "Account access is invalid.",
+    401,
+  );
+  try {
+    const user = await (await clerkClient()).users.getUser(owner.slice(6));
+    ensure(!user.banned && !user.locked, "Account access is disabled.", 403);
+  } catch (error) {
+    if ((error as { status?: number }).status === 404)
+      ensure(false, "Account access is disabled.", 403);
+    throw error;
+  }
+}
+export async function customerAccount(request: Request) {
+  const access = await authenticateCustomer(request);
+  await requireActiveAccount(access.owner);
+  return access;
+}

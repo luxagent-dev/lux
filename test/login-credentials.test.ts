@@ -26,7 +26,12 @@ test(
     process.env.DATABASE_URL = url;
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
     const pool = database();
-    for (const name of ["001_hosted", "002_customer_access", "003_openai_keys"])
+    for (const name of [
+      "001_hosted",
+      "002_customer_access",
+      "003_openai_keys",
+      "004_agent_connections",
+    ])
       await pool.query(
         await readFile(
           new URL(`../migrations/${name}.sql`, import.meta.url),

@@ -17,6 +17,9 @@ export async function dispatch(
   const workers = host || (await workerHost());
   const pool = database(),
     started = Date.now();
+  await pool.query(
+    "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
+  );
   const scheduled = startWork
     ? await pool.query(
         "SELECT owner,id FROM lux_records WHERE kind='agent' AND (data->>'intervalMinutes')::int>0 AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",

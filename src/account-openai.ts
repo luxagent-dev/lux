@@ -1,5 +1,5 @@
 import { APIError } from "openai";
-import { z } from "zod";
+import { openAIKeySchema } from "./customer-inputs.ts";
 import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
 import { seal, unseal } from "./secrets.ts";
@@ -95,12 +95,7 @@ async function requireIdle(store: PostgresStore) {
   );
 }
 export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
-  const { apiKey } = z
-    .object({
-      apiKey: z.string().trim().max(512),
-    })
-    .strict()
-    .parse(input);
+  const { apiKey } = openAIKeySchema.parse(input);
   if (!/^sk-(?!admin-)[A-Za-z0-9_-]{7,}$/.test(apiKey))
     throw new OpenAIKeyError(
       "openai_key_invalid",
@@ -159,6 +154,10 @@ export async function requestAccountDeletion(store: PostgresStore) {
     );
     await store.query(
       "UPDATE lux_jobs SET expires_at=now(),state=CASE WHEN state='blocked' THEN 'retiring' ELSE state END WHERE owner=$1 AND state<>'retired'",
+      [store.owner],
+    );
+    await store.query(
+      "UPDATE lux_agent_connections SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1",
       [store.owner],
     );
     await store.query(

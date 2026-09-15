@@ -68,7 +68,9 @@ import {
 } from "./model.ts";
 import { EmptyState, StatusBadge } from "./ui.tsx";
 
-type DialogName = "workspace" | "tokens" | "openai";
+import { AgentConnectionDialog } from "./agent-connection.tsx";
+
+type DialogName = "workspace" | "tokens" | "openai" | "connections";
 
 export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
@@ -233,6 +235,14 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               </DropdownMenu.Item>
               {state.hosted ? (
                 <DropdownMenu.Item
+                  icon={<RobotIcon />}
+                  onClick={() => setDialog("connections")}
+                >
+                  Connect your agent
+                </DropdownMenu.Item>
+              ) : null}
+              {state.hosted ? (
+                <DropdownMenu.Item
                   icon={<ShieldCheckIcon />}
                   onClick={() => setDialog("tokens")}
                 >
@@ -380,6 +390,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           refresh={refresh}
           notify={setNotice}
           confirmChoice={confirmChoice}
+        />
+      ) : null}
+      {dialog === "connections" ? (
+        <AgentConnectionDialog
+          request={request}
+          close={() => setDialog(undefined)}
         />
       ) : null}
       {dialog === "tokens" ? (

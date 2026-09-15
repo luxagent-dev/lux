@@ -1,3 +1,4 @@
+import { customerInputSchemas } from "./customer-inputs.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
 import { z } from "zod";
 import {
@@ -14,7 +15,7 @@ export const customerGuide = {
   basePath: "/api/v1",
   model: MODEL,
   authentication:
-    "Authorization: Bearer <token>. Create and revoke tokens in the signed-in API tokens dialog. Tokens cannot create tokens or bypass account ownership.",
+    "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
   openaiKey:
     "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
@@ -187,6 +188,12 @@ export const customerGuide = {
       "Repeat until cleanupComplete=true. HTTP 202 means cleanup is not verified; inspect pending or failed resources.",
     ],
   ],
+  inputSchemas: Object.fromEntries(
+    Object.entries(customerInputSchemas).map(([operation, schema]) => [
+      operation,
+      z.toJSONSchema(schema, { io: "input" }),
+    ]),
+  ),
   schemas: {
     loginCredentials: z.toJSONSchema(loginCredentialsSchema, { io: "input" }),
     attachmentSelection: z.toJSONSchema(attachmentSelectionSchema, {

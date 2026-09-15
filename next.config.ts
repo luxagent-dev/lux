@@ -17,6 +17,12 @@ const config: NextConfig = {
           },
         ],
       },
+      {
+        source: "/oauth/authorize",
+        // Native form posts need their same-origin Origin header. The consent
+        // response still uses no-referrer when redirecting to the client.
+        headers: [{ key: "Referrer-Policy", value: "same-origin" }],
+      },
     ];
   },
 };

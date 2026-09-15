@@ -183,6 +183,12 @@ test(
     assert(serverAddress && typeof serverAddress === "object");
     const origin = `http://127.0.0.1:${serverAddress.port}`;
     process.env.APP_ORIGIN = origin;
+    await pool.query(
+      await readFile(
+        new URL("../migrations/004_agent_connections.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);

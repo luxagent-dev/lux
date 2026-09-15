@@ -11,6 +11,8 @@ export default clerkMiddleware({
 export const config = {
   matcher: [
     "/",
+    "/oauth/authorize",
+    "/oauth/consent",
     "/sign-in(.*)",
     "/sign-up(.*)",
     "/__clerk(.*)",

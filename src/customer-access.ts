@@ -4,13 +4,9 @@ import { database, PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 import { ensure } from "./domain.ts";
 
-export const scopes = [
-  "read",
-  "write",
-  "run",
-  "credentials",
-  "cleanup",
-] as const;
+import { scopes } from "./customer-permissions.ts";
+import { authenticateOAuth } from "./agent-oauth.ts";
+export { scopes } from "./customer-permissions.ts";
 export type CustomerAccess = { id: string; owner: string; scopes: string[] };
 export function requireSchedulePermission(
   access: CustomerAccess | undefined,
@@ -33,10 +29,14 @@ export const tokenSchema = z
 export async function authenticateCustomer(
   request: Request,
 ): Promise<CustomerAccess> {
-  const header = request.headers.get("authorization") || "";
+  const header = (request.headers.get("authorization") || "").replace(
+    /^Bearer +/i,
+    "Bearer ",
+  );
+  if (/^Bearer lux_oauth_/.test(header)) return authenticateOAuth(request);
   ensure(
     /^Bearer lux_[A-Za-z0-9_-]{43}$/.test(header),
-    "A customer API token is required.",
+    "Connect your agent to Lux, or supply a customer API token.",
     401,
   );
   const result = await database().query(

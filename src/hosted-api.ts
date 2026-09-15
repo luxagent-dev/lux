@@ -1,3 +1,4 @@
+import { credentialSchema, runControlSchema } from "./customer-inputs.ts";
 import { localRuntime } from "./runtime.ts";
 import { saveLogin, LOGIN_CREDENTIAL } from "./login-credentials.ts";
 import {
@@ -142,7 +143,7 @@ export async function hostedAPI(
       403,
     );
     ensure(
-      !path.startsWith("/api/tokens"),
+      !path.startsWith("/api/tokens") && !path.startsWith("/api/connections"),
       "Manage API tokens through a signed-in browser session.",
       403,
     );
@@ -161,6 +162,25 @@ export async function hostedAPI(
       "Reload before making changes.",
       403,
     );
+  }
+  if (path === "/api/connections" && method === "GET") {
+    return send(
+      (
+        await store.query(
+          "SELECT id,name,redirect_uri,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_agent_connections WHERE owner=$1 AND refresh_hash IS NOT NULL AND expires_at>now() ORDER BY created_at DESC",
+          [owner],
+        )
+      ).rows,
+    );
+  }
+  const connectionId = path.match(/^\/api\/connections\/([a-f0-9-]{36})$/)?.[1];
+  if (connectionId && method === "DELETE") {
+    const result = await store.query(
+      "UPDATE lux_agent_connections SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1 AND id=$2 RETURNING id",
+      [owner, z.string().uuid().parse(connectionId)],
+    );
+    ensure(result.rowCount, "Connection not found.", 404);
+    return send({ revoked: true });
   }
   if (path === "/api/tokens") {
     if (method === "POST")
@@ -292,10 +312,7 @@ export async function hostedAPI(
   }
   if (secretMatch && method === "PUT") {
     const project = await store.get("project", secretMatch[1]!);
-    const input = z
-      .object({ name: z.string(), value: z.string().min(1).max(12000) })
-      .strict()
-      .parse(await jsonBody(request));
+    const input = credentialSchema.parse(await jsonBody(request));
     ensure(
       [
         project.credentialEnv,
@@ -485,13 +502,7 @@ export async function hostedAPI(
     const id = runMatch[1]!,
       run = await store.get("run", id);
     if (runMatch[2] === "control" && method === "POST") {
-      const data = z
-        .object({
-          command: z.enum(["pause", "resume", "stop", "message", "close"]),
-          message: z.string().max(10000).optional(),
-        })
-        .strict()
-        .parse(await jsonBody(request));
+      const data = runControlSchema.parse(await jsonBody(request));
       return send(await command(store, id, data.command, data.message));
     }
     if (method === "GET") {

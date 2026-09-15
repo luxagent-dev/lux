@@ -1,3 +1,8 @@
+import {
+  accountLimitsSchema,
+  customerTestSchema,
+  credentialNameSchema,
+} from "./customer-inputs.ts";
 import { localRuntime, isControlOrigin } from "./runtime.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -136,13 +141,7 @@ export async function customerLifecycle(
     });
   }
   if (path === "/api/account" && method === "PUT") {
-    const limits = z
-      .object({
-        concurrentRuns: z.number().int().min(1).max(2),
-        monthlyMinutes: z.number().int().min(1).max(300),
-      })
-      .strict()
-      .parse(await jsonBody(request));
+    const limits = accountLimitsSchema.parse(await jsonBody(request));
     return store.transaction(async () => {
       await store.query(
         "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
@@ -171,13 +170,7 @@ export async function customerLifecycle(
         ).rows,
       );
     if (method === "POST") {
-      const input = z
-        .object({
-          name: z.string().trim().min(1).max(100),
-          project: projectSchema,
-        })
-        .strict()
-        .parse(await jsonBody(request));
+      const input = customerTestSchema.parse(await jsonBody(request));
       const projectInput = hostedProject(input.project);
       return store.transaction(async () => {
         const active = await store.query(
@@ -270,10 +263,7 @@ export async function customerLifecycle(
     /^\/api\/projects\/([a-f0-9-]{36})\/credentials$/,
   );
   if (credential && method === "DELETE") {
-    const input = z
-      .object({ name: z.string().min(1).max(100) })
-      .strict()
-      .parse(await jsonBody(request));
+    const input = credentialNameSchema.parse(await jsonBody(request));
     ensure(
       input.name !== "login",
       "Use the login-credentials endpoint for a test login.",
