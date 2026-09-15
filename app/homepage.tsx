@@ -6,13 +6,7 @@ export default function Homepage() {
       <div className={styles.frame}>
         <aside className={styles.sidebar}>
           <a className={styles.logo} href="#home" aria-label="Lux home">
-            <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
-              <path
-                d="M20 3v34M5.3 11.5l29.4 17M5.3 28.5l29.4-17"
-                stroke="currentColor"
-                strokeWidth="1.7"
-              />
-            </svg>
+            <img src="/logo.png" alt="" width={40} height={40} />
             Lux
           </a>
           <nav className={styles.nav} aria-label="Main navigation">
@@ -31,18 +25,13 @@ export default function Homepage() {
             id="home"
             aria-labelledby="hero-title"
           >
-            <svg
-              className={styles.star}
-              viewBox="0 0 60 60"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M30 2v56M5.75 16l48.5 28M5.75 44l48.5-28"
-                stroke="currentColor"
-                strokeWidth="1.7"
-              />
-            </svg>
+            <img
+              className={styles.heroLogo}
+              src="/logo.png"
+              alt=""
+              width={60}
+              height={60}
+            />
             <h1 id="hero-title">
               Find the bugs.
               <br />
