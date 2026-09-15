@@ -26,17 +26,18 @@ export default function Homepage() {
             aria-labelledby="hero-title"
           >
             <h1 id="hero-title">
-              Find the bugs.
+              AI agents that test
               <br />
-              Keep your focus.
+              your web app.
             </h1>
             <div className={styles.heroBottom}>
               <p>
-                Give Lux a part of your product to test. Let an AI agent explore
-                it, check what breaks, and bring back findings with evidence.
+                Give Lux your app’s URL and a task. It tests the areas you specify
+                and reports bugs with evidence you can inspect. Add a test account
+                for pages that require sign-in.
               </p>
               <a className={styles.cta} href="/sign-up">
-                Start testing <span aria-hidden="true">↗</span>
+                Create a test agent <span aria-hidden="true">↗</span>
               </a>
             </div>
           </section>
@@ -46,33 +47,29 @@ export default function Homepage() {
             id="how-it-works"
             aria-labelledby="workflow-title"
           >
-            <h2 id="workflow-title">
-              A clear scope.
-              <br />A useful answer.
-            </h2>
+            <h2 id="workflow-title">How it works</h2>
             <p className={styles.intro}>
-              From a question about your product to evidence you can inspect.
+              Set up a test, start the agent, and review the results.
             </p>
             <ol className={styles.steps}>
               <li>
-                <h3>Choose what to test</h3>
+                <h3>Add your app</h3>
                 <p>
-                  Set the target, describe the task, and define what the agent
-                  can do.
+                  Enter its URL. Provide a test account if login is required.
                 </p>
               </li>
               <li>
-                <h3>Start when you’re ready</h3>
+                <h3>Tell the agent what to test</h3>
                 <p>
-                  You start each run. Lux explores within the scope and limits
-                  you set.
+                  For example: “Test login, password reset, and account settings.”
+                  Set time and action limits, then start the run.
                 </p>
               </li>
               <li>
-                <h3>Review the evidence</h3>
+                <h3>Review what happened</h3>
                 <p>
-                  Inspect verified findings and the steps behind them. Decide
-                  what to fix next.
+                  See what the agent tested, what it found, and what it could not
+                  test. Inspect the evidence for each reported bug.
                 </p>
               </li>
             </ol>
@@ -84,23 +81,22 @@ export default function Homepage() {
             aria-labelledby="control-title"
           >
             <h2 id="control-title">
-              Your product.
-              <br />
-              Your boundaries.
+              Choose what the agent can access.
             </h2>
             <p className={styles.intro}>
-              Use your own API key. Set a budget and run limits. Stop a run when
-              you need to.
+              Allow testing across your app or restrict specific paths and
+              methods. Connect approved MCP tools when needed.
             </p>
             <p className={styles.controlNote}>
-              Small, focused tests. Clear evidence. You decide the next step.
+              Use your own OpenAI API key, set run limits, and stop a run at any
+              time.
             </p>
             <a className={styles.cta} href="/sign-up">
               Create an account <span aria-hidden="true">↗</span>
             </a>
           </section>
           <footer className={styles.mobileFooter}>
-            Lux · Software testing, with focus.
+            Lux · AI agents that test your web app.
           </footer>
         </div>
 
@@ -109,7 +105,6 @@ export default function Homepage() {
             Open your workspace <span aria-hidden="true">↗</span>
           </a>
           <div className={styles.railFooter}>
-            <span>Built for a closer look.</span>
             <span>© Lux</span>
           </div>
         </aside>
