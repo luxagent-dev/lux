@@ -25,13 +25,6 @@ export default function Homepage() {
             id="home"
             aria-labelledby="hero-title"
           >
-            <img
-              className={styles.heroLogo}
-              src="/logo.png"
-              alt=""
-              width={60}
-              height={60}
-            />
             <h1 id="hero-title">
               Find the bugs.
               <br />
