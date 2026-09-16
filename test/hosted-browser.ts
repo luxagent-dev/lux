@@ -156,7 +156,7 @@ try {
   await holdClerk(anonymous.context());
   await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
   await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
-  await anonymous.getByRole("link", { name: "Create an account" }).waitFor();
+  await anonymous.getByRole("link", { name: "Create an agent" }).waitFor();
   for (const width of [1440, 390]) {
     await anonymous.setViewportSize({ width, height: 900 });
     for (const path of ["/sign-in", "/sign-up", "/sign-in/factor-one"]) {
@@ -640,25 +640,22 @@ try {
   );
   assert.equal(records.rows.length, 1);
   assert.equal(records.rows[0]!.data.state, "stopping");
-  const cleanupCard = page.locator(".result-summary section").filter({
-    has: page.getByRole("heading", { name: "Cleanup", exact: true }),
-  });
-  await cleanupCard.getByText("Pending", { exact: true }).waitFor();
+  const cleanupCard = page.locator(".result-summary");
+  await cleanupCard.getByText(/Cleanup pending/).waitFor();
   await pool.query(
     "UPDATE lux_records SET data=jsonb_set(data,'{state}',to_jsonb('stopped'::text)) WHERE owner=$1 AND kind='run'",
     [owner],
   );
-  await cleanupCard
-    .getByText("Worker removal pending", { exact: true })
-    .waitFor();
+  await page.getByRole("heading", { name: "Stopped", exact: true }).waitFor();
+  await cleanupCard.getByText(/Cleanup pending/).waitFor();
   await pool.query("UPDATE lux_jobs SET state='blocked' WHERE owner=$1", [
     owner,
   ]);
-  await cleanupCard.getByText("Needs attention", { exact: true }).waitFor();
+  await cleanupCard.getByText(/Cleanup needs attention/).waitFor();
   await pool.query("UPDATE lux_jobs SET state='retired' WHERE owner=$1", [
     owner,
   ]);
-  await cleanupCard.getByText("Complete", { exact: true }).waitFor();
+  await cleanupCard.getByText(/Cleanup complete/).waitFor();
   const continuedId = records.rows[0]!.data.id;
   await pool.query(
     "UPDATE lux_records SET data=data || '{\"state\":\"stopped\"}'::jsonb WHERE owner=$1 AND kind='run' AND id=$2",
