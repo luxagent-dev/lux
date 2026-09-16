@@ -1,4 +1,5 @@
 import styles from "./homepage.module.css";
+import { HomepageStory } from "./homepage-run";
 
 export default function Homepage() {
   return (
@@ -42,38 +43,7 @@ export default function Homepage() {
             </div>
           </section>
 
-          <section
-            className={styles.card}
-            id="how-it-works"
-            aria-labelledby="workflow-title"
-          >
-            <h2 id="workflow-title">How it works</h2>
-            <p className={styles.intro}>
-              Set up a test, start the agent, and review the results.
-            </p>
-            <ol className={styles.steps}>
-              <li>
-                <h3>Add your app</h3>
-                <p>
-                  Enter its URL. Provide a test account if login is required.
-                </p>
-              </li>
-              <li>
-                <h3>Tell the agent what to test</h3>
-                <p>
-                  For example: “Test login, password reset, and account
-                  settings.” Set time and action limits, then start the run.
-                </p>
-              </li>
-              <li>
-                <h3>Review what happened</h3>
-                <p>
-                  See what the agent tested, what it found, and what it could
-                  not test. Inspect the evidence for each reported bug.
-                </p>
-              </li>
-            </ol>
-          </section>
+          <HomepageStory />
 
           <section
             className={styles.card}
@@ -82,8 +52,9 @@ export default function Homepage() {
           >
             <h2 id="control-title">Choose what the agent can access.</h2>
             <p className={styles.intro}>
-              Allow testing across your app or restrict specific paths and
-              methods. Connect approved MCP tools when needed.
+              This run allowed /login and /account/* only. Allow the whole app,
+              restrict specific paths and methods, or connect approved MCP
+              tools.
             </p>
             <p className={styles.controlNote}>
               Use your own OpenAI API key, set run limits, and stop a run at any
