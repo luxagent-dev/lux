@@ -7,9 +7,10 @@ import {
   sign,
   createHmac,
 } from "node:crypto";
-import { readFile, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
+import { migrate } from "../scripts/migrate.ts";
 
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
@@ -17,48 +18,7 @@ assert(
   "Set LUX_TEST_DATABASE_URL to a disposable test database.",
 );
 const pool = new Pool({ connectionString: url });
-await pool.query(
-  await readFile(
-    new URL("../migrations/001_hosted.sql", import.meta.url),
-    "utf8",
-  ),
-);
-await pool.query(
-  await readFile(
-    new URL("../migrations/002_customer_access.sql", import.meta.url),
-    "utf8",
-  ),
-);
-await pool.query(
-  await readFile(
-    new URL("../migrations/003_openai_keys.sql", import.meta.url),
-    "utf8",
-  ),
-);
-await pool.query(
-  await readFile(
-    new URL("../migrations/004_agent_connections.sql", import.meta.url),
-    "utf8",
-  ),
-);
-await pool.query(
-  await readFile(
-    new URL("../migrations/005_account_allowances.sql", import.meta.url),
-    "utf8",
-  ),
-);
-await pool.query(
-  await readFile(
-    new URL("../migrations/006_outgoing_webhooks.sql", import.meta.url),
-    "utf8",
-  ),
-);
-await pool.query(
-  await readFile(
-    new URL("../migrations/007_finding_history.sql", import.meta.url),
-    "utf8",
-  ),
-);
+await migrate(pool);
 const secret = randomBytes(32).toString("hex"),
   origin = "http://localhost:3197",
   userId = `user_${randomUUID()}`,

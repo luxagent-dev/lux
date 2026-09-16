@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { Pool } from "pg";
 import {
   authenticateCustomer,
@@ -18,6 +17,7 @@ import { cleanupTest, testReport } from "../src/customer-lifecycle.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { seal } from "../src/secrets.ts";
+import { migrate } from "../scripts/migrate.ts";
 
 test("customer token validation and every published operation's permission", () => {
   for (const [method, path, scope] of customerGuide.operations)
@@ -59,21 +59,7 @@ test(
       process.env[name] = "local-test";
     process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString("base64");
     const pool = database();
-    for (const file of [
-      "001_hosted.sql",
-      "002_customer_access.sql",
-      "003_openai_keys.sql",
-      "004_agent_connections.sql",
-      "005_account_allowances.sql",
-      "006_outgoing_webhooks.sql",
-      "007_finding_history.sql",
-    ])
-      await pool.query(
-        await readFile(
-          new URL(`../migrations/${file}`, import.meta.url),
-          "utf8",
-        ),
-      );
+    await migrate(pool);
     const owner = `clerk:customer_${randomUUID()}`,
       other = `clerk:other_${randomUUID()}`;
     const store = new PostgresStore(owner);
