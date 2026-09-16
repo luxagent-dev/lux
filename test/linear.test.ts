@@ -5,6 +5,7 @@ import {
   linearAuthorization,
   linearOAuthState,
   createLinearIssue,
+  disconnectLinear,
 } from "../src/linear.ts";
 import { seal } from "../src/secrets.ts";
 import type { PostgresStore } from "../src/postgres.ts";
@@ -25,6 +26,46 @@ test("Linear OAuth binds the callback to the signed-in account and state", () =>
   assert.throws(() =>
     linearOAuthState("bad", "clerk:user_test", params.get("state")!),
   );
+});
+
+test("Disconnect revokes both tokens before removing the local connection", async () => {
+  process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  const owner = "clerk:user_test";
+  const revoked: string[] = [];
+  let removed = false;
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, options) => {
+    revoked.push(new URLSearchParams(String(options?.body)).get("token")!);
+    assert.equal(removed, false);
+    return new Response(null, { status: 200 });
+  };
+  const store = {
+    owner,
+    transaction: async (run: () => Promise<unknown>) => run(),
+    query: async (sql: string) => {
+      if (sql.startsWith("SELECT access_box"))
+        return {
+          rows: [
+            {
+              access_box: seal("access-test", `${owner}:linear:access`),
+              refresh_box: seal("refresh-test", `${owner}:linear:refresh`),
+            },
+          ],
+        };
+      if (sql.startsWith("DELETE FROM lux_linear_connections")) {
+        removed = true;
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  } as unknown as PostgresStore;
+  try {
+    assert.deepEqual(await disconnectLinear(store), { connected: false });
+    assert.deepEqual(revoked.sort(), ["access-test", "refresh-test"]);
+    assert.equal(removed, true);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test("Linear issue creation recovers an existing remote issue and saves one link", async () => {

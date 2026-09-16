@@ -206,35 +206,37 @@ export async function linearStatus(store: PostgresStore) {
   };
 }
 export async function disconnectLinear(store: PostgresStore) {
-  const row = (
-    await store.query(
-      "SELECT access_box,refresh_box FROM lux_linear_connections WHERE owner=$1",
-      [store.owner],
-    )
-  ).rows[0];
-  ensure(row, "Linear is not connected.", 404);
-  const results = await Promise.all(
-    (["access", "refresh"] as const).map((kind) =>
-      fetch("https://api.linear.app/oauth/revoke", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          token: unseal(row[`${kind}_box`], `${store.owner}:linear:${kind}`),
-          token_type_hint: `${kind}_token`,
+  return store.transaction(async () => {
+    const row = (
+      await store.query(
+        "SELECT access_box,refresh_box FROM lux_linear_connections WHERE owner=$1",
+        [store.owner],
+      )
+    ).rows[0];
+    ensure(row, "Linear is not connected.", 404);
+    const results = await Promise.all(
+      (["access", "refresh"] as const).map((kind) =>
+        fetch("https://api.linear.app/oauth/revoke", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            token: unseal(row[`${kind}_box`], `${store.owner}:linear:${kind}`),
+            token_type_hint: `${kind}_token`,
+          }),
+          signal: AbortSignal.timeout(6000),
         }),
-        signal: AbortSignal.timeout(6000),
-      }),
-    ),
-  );
-  ensure(
-    results.every((result) => result.ok || result.status === 400),
-    "Linear could not revoke access. Try again.",
-    502,
-  );
-  await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
-    store.owner,
-  ]);
-  return { connected: false };
+      ),
+    );
+    ensure(
+      results.every((result) => result.ok || result.status === 400),
+      "Linear could not revoke access. Try again.",
+      502,
+    );
+    await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
+      store.owner,
+    ]);
+    return { connected: false };
+  });
 }
 export async function linearTeams(store: PostgresStore) {
   const data = await graphQL<{ teams: { nodes: unknown[] } }>(
