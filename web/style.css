@@ -363,8 +363,11 @@ pre {
   border-radius: 6px;
 }
 .usage-card {
-  margin-bottom: 20px;
-  padding: 18px;
+  margin-top: 16px;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-kumo-line);
+  border-radius: 0;
 }
 .card-heading,
 .list-heading {
