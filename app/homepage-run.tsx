@@ -5,12 +5,6 @@ const origin = "https://staging.example.com";
 export function HomepageStory() {
   return (
     <div className={styles.story}>
-      <input
-        id="lux-run-play"
-        className={styles.playToggle}
-        type="checkbox"
-        aria-label="Watch this recorded run"
-      />
       <section
         className={styles.card}
         id="how-it-works"
@@ -112,6 +106,12 @@ export function HomepageStory() {
                 </span>
               </span>
             </div>
+            <input
+              id="lux-run-play"
+              className={styles.playToggle}
+              type="checkbox"
+              aria-label="Watch this recorded run"
+            />
             <label htmlFor="lux-run-play" className={styles.secondary}>
               <span className={styles.watchLabel}>Watch this run</span>
               <span className={styles.stopLabel}>Stop</span>
