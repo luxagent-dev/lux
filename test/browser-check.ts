@@ -15,6 +15,9 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 960 },
   });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: app.origin,
+  });
   const errors: string[] = [];
   const choose = async (control: Locator, option: string) => {
     await control.click();
@@ -361,7 +364,34 @@ try {
     },
   });
   app.store.event(activityRunId, "coverage completed.");
+  for (const action of ["navigate", "inspect"]) {
+    app.store.insert("event", {
+      runId: activityRunId,
+      message: `Browser action (${action}) /login recorded.`,
+      details: {
+        tool: "browser",
+        phase: "explore",
+        outcome: "recorded",
+        evidenceIds: [],
+      },
+    });
+  }
   await page.getByRole("tab", { name: "Activity", exact: true }).click();
+  const actionGroup = page.getByRole("button", {
+    name: /2 browser and network actions/,
+  });
+  await actionGroup.waitFor();
+  assert(
+    await page
+      .getByText("Browser action (navigate) /login recorded.")
+      .isHidden(),
+  );
+  await actionGroup.click();
+  assert(
+    await page
+      .getByText("Browser action (navigate) /login recorded.")
+      .isVisible(),
+  );
   const activity = page
     .locator(".event")
     .filter({ hasText: "Added to test plan: Login and session persistence" });
@@ -448,10 +478,8 @@ try {
     .locator(".detail-head h2")
     .filter({ hasText: "Stopped" })
     .waitFor();
-  const cleanupCard = page.locator(".result-summary section").filter({
-    has: page.getByRole("heading", { name: "Cleanup", exact: true }),
-  });
-  await cleanupCard.getByText("Complete", { exact: true }).waitFor();
+  const cleanupCard = page.locator(".result-summary");
+  await cleanupCard.getByText(/Cleanup complete/).waitFor();
   const resource = app.store.insert("resource", {
     runId: run.id,
     label: "Test account",
@@ -464,13 +492,12 @@ try {
     phase: "explore",
     state: "pending",
   });
-  await cleanupCard.getByText("Pending", { exact: true }).waitFor();
-  await cleanupCard.getByText("1 resource pending", { exact: true }).waitFor();
+  await cleanupCard.getByText(/Cleanup pending · 1 resource pending/).waitFor();
   await page.getByText("Cleanup details", { exact: true }).click();
   app.store.update("resource", resource.id, { state: "failed" });
-  await cleanupCard.getByText("Needs attention", { exact: true }).waitFor();
+  await cleanupCard.getByText(/Cleanup needs attention/).waitFor();
   app.store.update("resource", resource.id, { state: "complete" });
-  await cleanupCard.getByText("Complete", { exact: true }).waitFor();
+  await cleanupCard.getByText(/Cleanup complete/).waitFor();
   assert.equal(
     await page
       .getByRole("button", { name: "Cleanup details", exact: true })
@@ -652,9 +679,9 @@ try {
     verification: "Fixture for presentation testing only",
   });
   await page.reload();
-  await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Checks", exact: true }).waitFor();
   const heading = await page
-    .getByRole("heading", { name: "Findings", exact: true })
+    .getByRole("heading", { name: "Checks", exact: true })
     .elementHandle();
   assert(heading);
   const poll = await page.waitForResponse((r) =>
@@ -667,12 +694,12 @@ try {
     "Unchanged polling must preserve the controls",
   );
   assert.equal(
-    await page
-      .locator(".result-summary section")
-      .first()
-      .locator("strong")
-      .innerText(),
-    "1",
+    await page.locator(".result-summary strong").innerText(),
+    "1 confirmed finding",
+  );
+  assert(await page.getByText("Login page", { exact: true }).isVisible());
+  assert(
+    await page.getByText("Planned checks have not been completed.").isVisible(),
   );
   assert(await page.getByText("gpt-5.6-luna", { exact: true }).isHidden());
   await page.getByRole("tab", { name: "Details", exact: true }).click();
@@ -698,13 +725,18 @@ try {
       .innerText()
       .then((text) => text.includes("A later assignment"))),
   );
-  await page
-    .getByText("Invalid login returns success", { exact: true })
-    .click();
   assert.equal(
     await page.getByRole("link", { name: "Open finding" }).getAttribute("href"),
     `#finding/${reportFinding.id}`,
   );
+  await page.getByRole("button", { name: "Copy bug report" }).click();
+  assert(
+    (await page.evaluate(() => navigator.clipboard.readText())).includes(
+      "Invalid login returns success",
+    ),
+  );
+  await page.getByRole("link", { name: "Open finding" }).click();
+  assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   await page.getByText("Report attachments", { exact: true }).click();
   await page
     .getByRole("checkbox", { name: /^Network record.*\/api\/login/ })
@@ -754,10 +786,29 @@ try {
   await page.goto(`${app.origin}/#run/${run.id}`);
   await page.getByRole("tab", { name: "Evidence", exact: true }).waitFor();
   await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  assert(await page.getByText("1 record", { exact: true }).isVisible());
+  await page.getByRole("button", { name: "All records", exact: true }).click();
+  assert(await page.getByText("3 records", { exact: true }).isVisible());
+  await page
+    .getByRole("button", { name: "Browser actions", exact: true })
+    .click();
+  assert(await page.getByText("1 record", { exact: true }).isVisible());
+  await page.getByRole("button", { name: "Network", exact: true }).click();
+  assert(await page.getByText("2 records", { exact: true }).isVisible());
+  await page
+    .getByRole("button", { name: "Linked to findings", exact: true })
+    .click();
+  await page
+    .getByRole("searchbox", { name: "Search evidence" })
+    .fill("missing-page");
+  assert(await page.getByText("No records match this filter.").isVisible());
+  await page.getByRole("searchbox", { name: "Search evidence" }).fill("");
   await page
     .getByRole("button", { name: /POST https:\/\/example\.test\/api\/login/ })
     .click();
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Copy inputs", exact: true }).click();
+  await page.getByText("Copied", { exact: true }).waitFor();
   assert(
     (await page.locator(".trace-detail").innerText()).includes(
       "invalid@example.test",
@@ -1028,7 +1079,7 @@ try {
     .fill("Login and session behavior");
   await page.getByText("1 run", { exact: true }).waitFor();
   await page.locator("#content a.run-row").click();
-  await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Checks", exact: true }).waitFor();
   assert(
     await page
       .getByRole("button", { name: "Run again", exact: true })
@@ -1128,6 +1179,103 @@ try {
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert(isDefaultScope(app.store.get("agent", defaultAgent.id).rules));
+
+  const mobile = await browser.newPage({
+    viewport: { width: 320, height: 568 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  await mobile.goto(`${app.origin}/#agents`);
+  await mobile.getByRole("heading", { name: "Agents" }).waitFor();
+  const menuTrigger = mobile.locator(".mobile-nav-trigger button");
+  assert.equal(await menuTrigger.getAttribute("aria-label"), "Open navigation");
+  assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
+  assert(
+    (await menuTrigger.boundingBox())!.height >= 44,
+    "The mobile menu must have room for touch.",
+  );
+  const agentControls = await mobile
+    .locator(".table-card td:last-child button")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => button.getBoundingClientRect()),
+    );
+  assert(agentControls.every((box) => box.height >= 44 && box.width >= 44));
+  assert.equal(agentControls[0]?.top, agentControls[1]?.top);
+  await menuTrigger.click();
+  assert.equal(await menuTrigger.getAttribute("aria-expanded"), "true");
+  await mobile.getByRole("button", { name: "Settings" }).click();
+  await mobile.getByRole("menuitem", { name: "Workspace" }).click();
+  await mobile.getByRole("button", { name: "Close Workspace" }).click();
+  await mobile.waitForFunction(
+    () =>
+      document.querySelector(".lux-sidebar")!.getBoundingClientRect().right <=
+      0,
+  );
+  assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
+
+  await mobile.goto(`${app.origin}/#run/${run.id}`);
+  await mobile.getByRole("heading", { name: "Checks" }).waitFor();
+  assert(
+    await mobile.locator('[role="tablist"]').evaluate(
+      (list) =>
+        list.scrollWidth <= list.clientWidth &&
+        [...list.querySelectorAll('[role="tab"]')].every((tab) => {
+          const box = tab.getBoundingClientRect();
+          return box.height >= 44 && box.left >= 0 && box.right <= innerWidth;
+        }),
+    ),
+    "All run tabs must fit and remain usable on a narrow phone.",
+  );
+  await mobile.getByRole("tab", { name: "Evidence" }).click();
+  assert(
+    await mobile
+      .locator(".evidence-filters button")
+      .evaluateAll((buttons) =>
+        buttons.every((button) => button.getBoundingClientRect().height >= 44),
+      ),
+  );
+  await mobile.goto(`${app.origin}/#finding/${reportFinding.id}`);
+  await mobile
+    .getByRole("heading", { name: "Invalid login returns success" })
+    .waitFor();
+  assert.equal(await mobile.locator(".finding-title strong").count(), 0);
+
+  await mobile.setViewportSize({ width: 768, height: 900 });
+  await mobile.goto(`${app.origin}/#agents`);
+  await mobile.getByRole("heading", { name: "Agents" }).waitFor();
+  assert.equal(
+    await mobile
+      .locator(".table-card th:nth-child(2)")
+      .evaluate((cell) => getComputedStyle(cell).display),
+    "none",
+  );
+  assert(
+    await mobile
+      .locator(".lux-sidebar")
+      .evaluate((sidebar) => sidebar.getBoundingClientRect().right <= 0),
+  );
+
+  await mobile.route("**/api/state", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...(await response.json()), hosted: true } });
+  });
+  await mobile.setViewportSize({ width: 320, height: 568 });
+  await mobile.goto(`${app.origin}/?mobile-settings#agents`);
+  await mobile.getByRole("heading", { name: "Agents" }).waitFor();
+  await menuTrigger.click();
+  await mobile.getByRole("button", { name: "Settings" }).click();
+  await mobile.getByRole("menuitem", { name: "Outgoing webhook" }).click();
+  const webhookGap = await mobile
+    .locator("#outgoing-webhook-form")
+    .evaluate((form) => {
+      const [first, second] = [...form.children];
+      return (
+        second!.getBoundingClientRect().top -
+        first!.getBoundingClientRect().bottom
+      );
+    });
+  assert(webhookGap >= 14, "Webhook fields need clear space between them.");
+  await mobile.close();
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",

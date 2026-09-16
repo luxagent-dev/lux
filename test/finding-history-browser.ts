@@ -156,11 +156,10 @@ try {
   await page.getByRole("link", { name: repeated.title, exact: true }).waitFor();
   assert.equal(
     await page
-      .locator(".result-summary section")
-      .first()
+      .getByRole("region", { name: "Run result", exact: true })
       .locator("strong")
       .innerText(),
-    "0",
+    "0 confirmed findings",
   );
   assert.deepEqual(errors, []);
   console.log(

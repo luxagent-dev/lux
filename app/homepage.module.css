@@ -1,8 +1,6 @@
 .home {
   --home-text: #292129;
   --home-bg: #fff4ee;
-  --home-primary: #211b21;
-  --home-accent: #292129;
   color-scheme: light;
   width: 100%;
   min-height: 100svh;
@@ -12,17 +10,17 @@
   background: var(--home-bg);
 }
 .home h1,
-.home h2,
-.home h3 {
+.home h2 {
   color: var(--home-text);
 }
 .home a {
   color: inherit;
   text-decoration: none;
 }
-.home a:focus-visible {
-  outline: 2px solid var(--home-accent);
-  outline-offset: 6px;
+.home a:focus-visible,
+.demo button:focus-visible {
+  outline: 2px solid var(--home-text);
+  outline-offset: 4px;
 }
 .frame {
   display: grid;
@@ -31,18 +29,12 @@
       0.85fr
     );
   width: 100%;
-  height: 100dvh;
   min-height: 100svh;
-  overflow: hidden;
   background: url("/homepage_gradient.png") center / cover no-repeat;
 }
 .sidebar,
 .rightRail {
-  width: auto;
-  height: auto;
   min-width: 0;
-  position: static;
-  border: 0;
   display: flex;
   flex-direction: column;
   padding: 38px 30px;
@@ -67,134 +59,283 @@
   gap: 24px;
   margin-top: 68px;
 }
-.nav a {
-  padding: 0;
-  color: var(--home-text);
-  transition: color 0.15s;
-}
-.nav a:first-child,
-.nav a:hover {
-  color: var(--home-primary);
+.nav a:hover,
+.rightRail > a:hover {
+  text-decoration: underline;
 }
 .content {
-  overflow-y: auto;
   min-width: 0;
-  padding: 100px 0 70px;
-  scrollbar-width: none;
-  scroll-behavior: smooth;
-}
-.content::-webkit-scrollbar {
-  display: none;
-}
-.card {
-  scroll-margin-top: 30px;
-  margin-bottom: 38px;
-  border: 1px solid #29212926;
-  border-radius: 18px;
-  padding: 38px;
-  background: #fff4eed9;
+  padding: 108px 0 70px;
 }
 .hero {
-  display: flex;
-  flex-direction: column;
+  min-width: 0;
+  scroll-margin-top: 30px;
 }
-.home h1,
-.home h2 {
+.home h1 {
+  margin: 0;
+  font-size: clamp(36px, 3.3vw, 58px);
   font-weight: 400;
   letter-spacing: -1.4px;
   line-height: 1.12;
-  margin: 0;
 }
-.home h1 {
-  font-size: clamp(36px, 3.3vw, 58px);
-}
-.home h2 {
-  font-size: clamp(30px, 2.8vw, 44px);
-}
-.heroBottom {
-  margin-top: 24px;
-}
-.heroBottom p,
-.intro {
-  max-width: 440px;
+.heroIntro {
+  max-width: 530px;
+  margin: 20px 0 32px;
   font-size: 17px;
   line-height: 1.6;
-  color: var(--home-text);
-  margin: 0 0 27px;
 }
-.heroBottom p {
-  margin-bottom: 20px;
+.demo {
+  width: 100%;
 }
-.home .cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 30px;
-  padding: 13px 18px;
-  border: 1px solid var(--home-primary);
-  border-radius: 10px;
-  background: var(--home-primary);
-  color: var(--home-bg);
-  font-size: 15px;
-  transition:
-    background 0.15s,
-    transform 0.15s;
+.demo button {
+  font: inherit;
+  cursor: pointer;
 }
-.home .cta:hover {
-  background: var(--home-text);
-  transform: translateY(-2px);
+.stage {
+  display: flex;
+  flex-direction: column;
+  max-width: 620px;
 }
-.intro {
-  margin-top: 25px;
+.composer,
+.reply {
+  padding: 22px;
+  border: 1px solid #29212926;
+  border-radius: 18px;
+  background: #fffdfbef;
+  box-shadow: 0 3px 10px #29212906;
 }
-.steps {
+.chain {
   list-style: none;
+  margin: 0;
   padding: 0;
-  margin: 35px 0 0;
 }
-.steps li {
-  border-top: 1px solid #29212926;
-  padding: 22px 0;
+/* Height reveal adapted from Transitions.dev Accordion:
+   https://transitions.dev/detail.html?t=accordion */
+.chainStep,
+.finding {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: traceReveal 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.steps li:last-child {
+.revealClip {
+  min-height: 0;
+  overflow: hidden;
+}
+@keyframes traceReveal {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.chainRow {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding-bottom: 24px;
+}
+.chainStep:last-child .chainRow {
   padding-bottom: 0;
 }
-.steps h3 {
-  margin: 0 0 8px;
-  font-weight: 500;
-  font-size: 17px;
+.chainStep:not(:last-child) .chainRow::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 22px;
+  bottom: 4px;
+  width: 1px;
+  background: #29212920;
 }
-.steps p,
-.controlNote {
+.chainRow > span {
+  margin-top: 5px;
+}
+.completedDot {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  border: 4px solid #eee8eb;
+  background: #76636f;
+  border-radius: 50%;
+}
+.chainContent {
+  min-width: 0;
+}
+.reply {
+  overflow-anchor: none;
+}
+.findingContent {
+  margin-bottom: 24px;
+  border-bottom: 1px solid #2921291a;
+  padding-bottom: 24px;
+}
+.promptText {
   margin: 0;
-  color: var(--home-text);
-  font-size: 15px;
+  font-size: 19px;
   line-height: 1.6;
+  letter-spacing: -0.25px;
 }
-.controlNote {
-  margin: 60px 0 25px;
+.promptText span {
+  color: #705765;
+}
+.agentIdentity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 22px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.agentIdentity img {
+  object-fit: contain;
+}
+.stageTitle {
+  max-width: 520px;
+  margin: 0;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.5px;
+  line-height: 1.35;
+}
+.stageBody {
+  max-width: 510px;
+  margin: 12px 0 0;
+  color: #51434c;
+  font-size: 16px;
+  line-height: 1.65;
+}
+/* Beautiful UI ThinkingState Steps variant, scoped to the homepage.
+   https://www.beautifului.dev/r/thinking-state.json */
+.thinkingTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.thinkingText {
+  background-image: linear-gradient(
+    90deg,
+    #6f6069 35%,
+    #292129 50%,
+    #6f6069 65%
+  );
+  background-size: 200% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: thinkingShimmer 1.4s linear infinite;
+}
+.spinner {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  border: 1.5px solid #29212926;
+  border-top-color: #51434c;
+  border-radius: 50%;
+  animation: spin 700ms linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes thinkingShimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.trace {
+  margin-top: 0;
+  font-size: 13px;
+  color: #5f5059;
+}
+.trace summary {
+  cursor: pointer;
+  width: fit-content;
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+.trace summary::-webkit-details-marker {
+  display: none;
+}
+.trace summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.trace summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
+.toolLine {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  border-left: 1px solid #29212930;
+  padding-left: 14px;
+  font-size: 12px;
+}
+.toolLine code {
+  overflow-wrap: anywhere;
+  color: #4b3b45;
+  font-size: 12px;
+}
+.stageActions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding-top: 24px;
+}
+.composer .stageActions {
+  justify-content: flex-end;
+  padding-top: 18px;
+}
+.primaryButton {
+  border: 1px solid #292129;
+  border-radius: 9px;
+  padding: 9px 14px;
+  background: #292129;
+  color: #fffaf7;
+  font-size: 13px;
+}
+.primaryButton:hover {
+  background: #4c3f49;
+}
+.playButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.quietButton {
+  border: 0;
+  padding: 6px 0;
+  background: transparent;
+  color: #5a4550;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .rightRail {
   align-items: flex-end;
   text-align: right;
   font-size: 12px;
-  color: var(--home-text);
 }
 .rightRail > a {
   line-height: 1.6;
 }
-.rightRail > a:hover {
-  text-decoration: underline;
-}
 .railFooter {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
   margin-top: auto;
 }
 .mobileFooter {
-  border: 0;
-  margin: 0;
   display: none;
 }
 @media (min-width: 1600px) {
@@ -211,21 +352,20 @@
     display: none;
   }
   .content {
-    padding: 60px 25px 40px 0;
+    padding: 78px 25px 40px 0;
   }
   .sidebar {
     padding: 30px 24px;
   }
   .mobileFooter {
     display: block;
-    color: var(--home-text);
+    margin-top: 28px;
     font-size: 12px;
   }
 }
 @media (max-width: 600px) {
   .frame {
     display: block;
-    height: auto;
   }
   .sidebar {
     padding: 25px 23px 30px;
@@ -241,33 +381,35 @@
     font-size: 12px;
   }
   .content {
-    overflow: visible;
-    padding: 0 14px 26px;
-  }
-  .card {
-    padding: 28px 24px;
-    margin-bottom: 22px;
-    border-radius: 15px;
+    padding: 20px 20px 36px;
   }
   .home h1 {
     font-size: 42px;
   }
-  .home h2 {
-    font-size: 33px;
-  }
-  .heroBottom p,
-  .intro {
+  .heroIntro {
     font-size: 16px;
   }
+  .composer,
+  .reply {
+    padding: 18px;
+  }
+  .promptText {
+    font-size: 18px;
+  }
   .mobileFooter {
-    padding: 12px 10px 0;
+    padding: 0 4px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .content {
-    scroll-behavior: auto;
+  .chainStep,
+  .finding,
+  .thinkingText,
+  .spinner {
+    animation: none;
   }
-  .home .cta {
-    transition: none;
-  }
+}
+
+.stageBody code {
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
 }
