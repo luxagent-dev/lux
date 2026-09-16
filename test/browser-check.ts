@@ -518,8 +518,8 @@ try {
     .locator(".detail-head h2")
     .filter({ hasText: "Stopped" })
     .waitFor();
-  const cleanupCard = page.locator(".result-summary");
-  await cleanupCard.getByText(/Cleanup complete/).waitFor();
+  const cleanupCard = page.locator(".cleanup-disclosure");
+  assert.equal(await cleanupCard.count(), 0);
   const resource = app.store.insert("resource", {
     runId: run.id,
     label: "Test account",
@@ -532,21 +532,19 @@ try {
     phase: "explore",
     state: "pending",
   });
-  await cleanupCard.getByText(/Cleanup pending · 1 resource pending/).waitFor();
-  await page.getByText("Cleanup details", { exact: true }).click();
+  await cleanupCard.getByText(/Cleanup pending · 1 pending/).waitFor();
+  await page.getByRole("button", { name: /^Cleanup pending/ }).click();
   app.store.update("resource", resource.id, { state: "failed" });
   await cleanupCard.getByText(/Cleanup needs attention/).waitFor();
   app.store.update("resource", resource.id, { state: "complete" });
   await cleanupCard.getByText(/Cleanup complete/).waitFor();
   assert.equal(
     await page
-      .getByRole("button", { name: "Cleanup details", exact: true })
+      .getByRole("button", { name: /^Cleanup complete/ })
       .getAttribute("aria-expanded"),
     "true",
   );
-  await page
-    .getByRole("button", { name: "Cleanup details", exact: true })
-    .click();
+  await page.getByRole("button", { name: /^Cleanup complete/ }).click();
   await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByRole("tab", { name: "Details", exact: true }).focus();
   app.store.update("run", run.id, { cleanPasses: 3 });
@@ -719,9 +717,9 @@ try {
     verification: "Fixture for presentation testing only",
   });
   await page.reload();
-  await page.getByRole("heading", { name: "Checks", exact: true }).waitFor();
+  await page.getByRole("button", { name: /^Checks \(/ }).waitFor();
   const heading = await page
-    .getByRole("heading", { name: "Checks", exact: true })
+    .getByRole("button", { name: /^Checks \(/ })
     .elementHandle();
   assert(heading);
   const poll = await page.waitForResponse((r) =>
@@ -733,10 +731,15 @@ try {
     await heading.evaluate((element) => element.isConnected),
     "Unchanged polling must preserve the controls",
   );
+  assert.equal(await page.locator(".finding-summary").count(), 1);
+  assert.equal(await page.locator(".result-summary").count(), 0);
   assert.equal(
-    await page.locator(".result-summary strong").innerText(),
-    "1 confirmed finding",
+    await page
+      .getByRole("button", { name: /^Checks \(/ })
+      .getAttribute("aria-expanded"),
+    "false",
   );
+  await page.getByRole("button", { name: /^Checks \(/ }).click();
   const check = page
     .locator(".check-disclosure")
     .filter({ hasText: "Correct login rejection" });
@@ -749,11 +752,9 @@ try {
       .getByRole("heading", { name: "Inputs", exact: true })
       .isHidden(),
   );
-  assert(await page.locator(".run-progress").isVisible());
+  assert.equal(await page.locator(".run-progress").count(), 0);
   assert(await page.getByText("Login page", { exact: true }).isVisible());
-  assert(
-    await page.getByText("Planned checks have not been completed.").isVisible(),
-  );
+
   assert(await page.getByText("gpt-5.6-luna", { exact: true }).isHidden());
   await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("gpt-5.6-luna", { exact: true }).waitFor();
@@ -779,16 +780,21 @@ try {
       .then((text) => text.includes("A later assignment"))),
   );
   assert.equal(
-    await page.getByRole("link", { name: "Open finding" }).getAttribute("href"),
+    await page
+      .getByRole("link", { name: "Invalid login returns success", exact: true })
+      .getAttribute("href"),
     `#finding/${reportFinding.id}`,
   );
+  await page
+    .getByRole("link", { name: "Invalid login returns success", exact: true })
+    .click();
   await page.getByRole("button", { name: "Copy bug report" }).click();
   assert(
     (await page.evaluate(() => navigator.clipboard.readText())).includes(
       "Invalid login returns success",
     ),
   );
-  await page.getByRole("link", { name: "Open finding" }).click();
+
   assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   await page.getByText("Report attachments", { exact: true }).click();
   await page
@@ -872,6 +878,28 @@ try {
   await page
     .getByRole("button", { name: /POST https:\/\/example\.test\/api\/login/ })
     .click();
+  const columns = await page.evaluate(() => {
+    const heads = [...document.querySelectorAll(".evidence-table-head > span")];
+    const cells = [
+      ...document.querySelectorAll(".evidence-summary-row > span"),
+    ];
+    return heads.map((head, index) =>
+      Math.abs(
+        head.getBoundingClientRect().x -
+          cells[index]!.getBoundingClientRect().x,
+      ),
+    );
+  });
+  assert.equal(columns.length, 4);
+  assert(
+    columns.every((distance) => distance < 2),
+    "Evidence headers and values must align",
+  );
+  await page.screenshot({
+    path: "test-results/evidence-desktop.png",
+    fullPage: true,
+    animations: "disabled",
+  });
   await page
     .getByRole("button", { name: "Technical details", exact: true })
     .click();
@@ -1162,7 +1190,7 @@ try {
     .fill("Login and session behavior");
   await page.getByText("1 run", { exact: true }).waitFor();
   await page.locator("#content a.run-row").click();
-  await page.getByRole("heading", { name: "Checks", exact: true }).waitFor();
+  await page.getByRole("button", { name: /^Checks \(/ }).waitFor();
   assert(
     await page
       .getByRole("button", { name: "Run again", exact: true })

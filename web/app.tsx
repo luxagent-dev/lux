@@ -1340,7 +1340,7 @@ function RunView(
           />
           <div className="tab-panel">
             {runTab === "overview" ? (
-              <RunOverview detail={detail} request={request} notify={notify} />
+              <RunOverview detail={detail} request={request} />
             ) : null}
             {runTab === "activity" ? (
               <ActivityView detail={detail} request={request} />
@@ -1475,11 +1475,9 @@ function RunDetails({ detail }: { detail: Detail }) {
 function RunOverview({
   detail,
   request,
-  notify,
 }: {
   detail: Detail;
   request: RequestFn;
-  notify: (message: string) => void;
 }) {
   const { run, findings, coverage, resources, evidence } = detail;
   if (run.fixCheck) {
@@ -1521,10 +1519,6 @@ function RunOverview({
   const pending = findings.filter((finding) =>
     ["candidate", "unresolved"].includes(finding.status),
   );
-  const tested = coverage.filter((item) =>
-    ["passed", "bug"].includes(item.status),
-  ).length;
-  const blocked = coverage.filter((item) => item.status === "blocked").length;
   const resourceCleanup = resources.filter(
     (resource) => resource.state !== "complete",
   );
@@ -1539,107 +1533,106 @@ function RunOverview({
         ? "Pending"
         : "Complete";
   return (
-    <>
-      {findings.length || coverage.length || terminalRun(run.state) ? (
-        <section className="result-summary" aria-label="Run result">
-          <strong>
-            {confirmed.length} confirmed{" "}
-            {confirmed.length === 1 ? "finding" : "findings"}
-          </strong>
-          <span>
-            {tested} of {coverage.length} checks completed
-            {blocked ? ` · ${blocked} blocked` : ""}
-            {pending.length ? ` · ${pending.length} need review` : ""}
-            {` · Cleanup ${cleanupStatus.toLowerCase()}`}
-            {resourceCleanup.length
-              ? ` · ${resourceCleanup.length} resource${resourceCleanup.length === 1 ? "" : "s"} pending`
-              : ""}
-          </span>
-        </section>
-      ) : null}
-      {run.stopReason ? (
+    <div className="run-overview">
+      {run.stopReason &&
+      (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
+      ) : null}
+      {terminalRun(run.state) && !confirmed.length && !run.stopReason ? (
+        <p>No confirmed findings.</p>
+      ) : null}
+      {pending.length ? (
+        <p>
+          {pending.length}{" "}
+          {pending.length === 1 ? "finding needs" : "findings need"} review.
+        </p>
       ) : null}
       {confirmed.length
         ? confirmed.map((finding) => (
-            <FindingSummaryCard
-              key={finding.id}
-              finding={finding}
-              notify={notify}
-            />
+            <FindingSummaryCard key={finding.id} finding={finding} />
           ))
         : null}
-      <RunProgress detail={detail} request={request} />
-      {coverage.length || terminalRun(run.state) ? (
-        <section className="coverage-checks" aria-labelledby="coverage-heading">
-          <h3 id="coverage-heading">Checks</h3>
-          {coverage.length ? (
-            coverage.map((item) => (
-              <Collapsible.Root className="check-disclosure" key={item.id}>
-                <Collapsible.DefaultTrigger>
-                  <span className="coverage-check">
-                    <strong>{item.description}</strong>
-                    <StatusBadge value={item.status} />
-                  </span>
-                </Collapsible.DefaultTrigger>
-                <Collapsible.DefaultPanel className="options-panel">
-                  {item.evidenceIds.length ? (
-                    <EvidenceList
-                      evidence={evidence.filter((entry) =>
-                        item.evidenceIds.includes(entry.id),
-                      )}
-                      request={request}
-                    />
-                  ) : (
-                    <p>
-                      {item.status === "planned"
-                        ? "This check has not run yet."
-                        : "No evidence saved for this check."}
-                    </p>
-                  )}
-                </Collapsible.DefaultPanel>
-              </Collapsible.Root>
-            ))
-          ) : (
-            <p>No checks recorded.</p>
-          )}
-          {coverage.some((item) => item.status === "planned") ? (
-            <p className="hint">Planned checks have not been completed.</p>
-          ) : null}
-        </section>
+      {!terminalRun(run.state) ? (
+        <RunProgress detail={detail} request={request} />
       ) : null}
-      <Collapsible.Root className="run-disclosure">
-        <Collapsible.DefaultTrigger>Cleanup details</Collapsible.DefaultTrigger>
-        <Collapsible.DefaultPanel className="options-panel">
-          {detail.worker ? (
-            <p>
-              Worker allocation: {detail.worker.state}.{" "}
-              {detail.worker.error || ""}
-            </p>
-          ) : null}
-          {resources.length ? (
-            resources.map((resource) => (
-              <LayerCard key={resource.id} className="finding">
-                <h3>
-                  {resource.label} <StatusBadge value={resource.state} />
-                </h3>
-                <p className="scope">
-                  {resource.method} {resource.url}
-                </p>
-                <p>
-                  {resource.error ||
-                    (resource.state === "complete"
-                      ? "Removal confirmed."
-                      : "Removal must be confirmed.")}
-                </p>
-              </LayerCard>
-            ))
-          ) : (
-            <p>No resources to clean up.</p>
-          )}
-        </Collapsible.DefaultPanel>
-      </Collapsible.Root>
-    </>
+      {coverage.length || terminalRun(run.state) ? (
+        <Collapsible.Root className="coverage-checks run-disclosure">
+          <Collapsible.DefaultTrigger>
+            Checks ({coverage.length})
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel className="plain-panel">
+            {coverage.length ? (
+              coverage.map((item) => (
+                <Collapsible.Root className="check-disclosure" key={item.id}>
+                  <Collapsible.DefaultTrigger>
+                    <span className="coverage-check">
+                      <strong>{item.description}</strong>
+                      <StatusBadge value={item.status} />
+                    </span>
+                  </Collapsible.DefaultTrigger>
+                  <Collapsible.DefaultPanel className="options-panel">
+                    {item.evidenceIds.length ? (
+                      <EvidenceList
+                        evidence={evidence.filter((entry) =>
+                          item.evidenceIds.includes(entry.id),
+                        )}
+                        request={request}
+                      />
+                    ) : (
+                      <p>
+                        {item.status === "planned"
+                          ? "This check has not run yet."
+                          : "No evidence saved for this check."}
+                      </p>
+                    )}
+                  </Collapsible.DefaultPanel>
+                </Collapsible.Root>
+              ))
+            ) : (
+              <p>No checks recorded.</p>
+            )}
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      ) : null}
+      {resources.length || detail.worker || !terminalRun(run.state) ? (
+        <Collapsible.Root className="run-disclosure cleanup-disclosure">
+          <Collapsible.DefaultTrigger>
+            Cleanup {cleanupStatus.toLowerCase()}
+            {resourceCleanup.length
+              ? ` · ${resourceCleanup.length} pending`
+              : ""}
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel className="options-panel">
+            {detail.worker ? (
+              <p>
+                Worker allocation: {detail.worker.state}.{" "}
+                {detail.worker.error || ""}
+              </p>
+            ) : null}
+            {resources.length ? (
+              resources.map((resource) => (
+                <LayerCard key={resource.id} className="finding">
+                  <h3>
+                    {resource.label} <StatusBadge value={resource.state} />
+                  </h3>
+                  <p className="scope">
+                    {resource.method} {resource.url}
+                  </p>
+                  <p>
+                    {resource.error ||
+                      (resource.state === "complete"
+                        ? "Removal confirmed."
+                        : "Removal must be confirmed.")}
+                  </p>
+                </LayerCard>
+              ))
+            ) : (
+              <p>No resources to clean up.</p>
+            )}
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      ) : null}
+    </div>
   );
 }
 
@@ -1655,32 +1648,17 @@ function copyFindingReport(
     .catch(() => notify("The browser did not permit clipboard access."));
 }
 
-function FindingSummaryCard({
-  finding,
-  notify,
-}: {
-  finding: Finding;
-  notify: (message: string) => void;
-}) {
+function FindingSummaryCard({ finding }: { finding: Finding }) {
   return (
-    <LayerCard className="finding-summary">
-      <div>
-        <StatusBadge value={finding.status} />
+    <section className="finding-summary">
+      <div className="finding-summary-heading">
+        <h3>
+          <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
+        </h3>
         <StatusBadge value={finding.severity} />
       </div>
-      <h3>{finding.title}</h3>
-      <p>{finding.surface}</p>
-      <div className="finding-actions">
-        <LinkButton href={`#finding/${finding.id}`}>Open finding</LinkButton>
-        <Button
-          variant="secondary"
-          icon={<ClipboardTextIcon />}
-          onClick={() => void copyFindingReport(finding, notify)}
-        >
-          Copy bug report
-        </Button>
-      </div>
-    </LayerCard>
+      <p>{finding.actual}</p>
+    </section>
   );
 }
 
@@ -1752,15 +1730,23 @@ function FindingCard({
   };
   return (
     <Collapsible.Root defaultOpen={defaultOpen}>
-      <Collapsible.DefaultTrigger>
-        <span className="finding-title">
-          <StatusBadge value={finding.status} />
-          <strong>{finding.title}</strong>
-          <StatusBadge value={finding.severity} />
-        </span>
-      </Collapsible.DefaultTrigger>
+      {!defaultOpen ? (
+        <Collapsible.DefaultTrigger>
+          <span className="finding-title">
+            <StatusBadge value={finding.status} />
+            <strong>{finding.title}</strong>
+            <StatusBadge value={finding.severity} />
+          </span>
+        </Collapsible.DefaultTrigger>
+      ) : null}
       <Collapsible.DefaultPanel className="finding options-panel">
         <div className="finding-actions">
+          {defaultOpen ? (
+            <>
+              <StatusBadge value={finding.status} />
+              <StatusBadge value={finding.severity} />
+            </>
+          ) : null}
           {!defaultOpen ? (
             <LinkButton variant="secondary" href={`#finding/${finding.id}`}>
               Open finding
@@ -2218,9 +2204,11 @@ function EvidenceCard({
               {facts.target}
             </span>
           ) : null}
-          <span className={tableRow ? "evidence-result" : "sub"}>
-            {facts.result}
-          </span>
+          {tableRow || !open ? (
+            <span className={tableRow ? "evidence-result" : "sub"}>
+              {facts.result}
+            </span>
+          ) : null}
           {tableRow ? (
             <span className="evidence-date">
               {evidence.phase} · {date(evidence.createdAt)}
@@ -2233,13 +2221,7 @@ function EvidenceCard({
           <p className="form-error">{error}</p>
         ) : loaded ? (
           <>
-            <Facts
-              items={[
-                ["Action", facts.action],
-                ["Target", facts.target],
-                ["Result", facts.result],
-              ]}
-            />
+            <Facts items={[["Result", facts.result]]} />
             {loaded.observation.url &&
             loaded.observation.url !== facts.target ? (
               <Facts items={[["Page", loaded.observation.url]]} />
