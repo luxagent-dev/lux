@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
@@ -12,6 +12,7 @@ import {
   activityDetailsSchema,
 } from "../src/domain.ts";
 import { PostgresStore, database } from "../src/postgres.ts";
+import { migrate } from "../scripts/migrate.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import { saveLogin, readLogin } from "../src/login-credentials.ts";
 import { digest, unseal } from "../src/secrets.ts";
@@ -31,21 +32,7 @@ test(
     process.env.DATABASE_URL = url;
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
     const pool = database();
-    for (const name of [
-      "001_hosted",
-      "002_customer_access",
-      "003_openai_keys",
-      "004_agent_connections",
-      "005_account_allowances",
-      "006_outgoing_webhooks",
-      "007_finding_history",
-    ])
-      await pool.query(
-        await readFile(
-          new URL(`../migrations/${name}.sql`, import.meta.url),
-          "utf8",
-        ),
-      );
+    await migrate(pool);
     const store = new PostgresStore(`login-${randomUUID()}`);
     const other = new PostgresStore(`other-${randomUUID()}`);
     const login = {

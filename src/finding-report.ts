@@ -109,28 +109,31 @@ export async function findingReport(store: Storage, findingId: string) {
   const finding = await store.get("finding", findingId);
   return {
     version: 1,
-    finding: redact({
-      id: finding.id,
-      originalFindingId: finding.duplicateOf || finding.id,
-      duplicateReason: finding.duplicateReason,
-      observedAt: finding.observedAt,
-      regressionOf: finding.regressionOf,
-      title: finding.title,
-      severity: finding.severity,
-      status: finding.status,
-      surface: reportUrl(finding.surface) || redact(finding.surface),
-      expected: finding.expected,
-      basis: finding.basis,
-      actual: finding.actual,
-      steps: finding.steps,
-      verification: finding.verification,
-    }),
+    finding: findingReportFields(finding),
     attachments: await reportAttachments(
       store,
       finding,
       finding.reportAttachments ?? [],
     ),
   };
+}
+export function findingReportFields(finding: Finding) {
+  return redact({
+    id: finding.id,
+    originalFindingId: finding.duplicateOf || finding.id,
+    duplicateReason: finding.duplicateReason,
+    observedAt: finding.observedAt,
+    regressionOf: finding.regressionOf,
+    title: finding.title,
+    severity: finding.severity,
+    status: finding.status,
+    surface: reportUrl(finding.surface) || redact(finding.surface),
+    expected: finding.expected,
+    basis: finding.basis,
+    actual: finding.actual,
+    steps: finding.steps,
+    verification: finding.verification,
+  });
 }
 export function evidenceScreenshot(evidence: Evidence): Buffer {
   return Buffer.from(

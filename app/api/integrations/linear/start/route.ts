@@ -1,0 +1,27 @@
+import { auth } from "@clerk/nextjs/server";
+import { NextResponse } from "next/server";
+import { linearAuthorization } from "../../../../../src/linear";
+import { failure } from "../../../../../src/hosted-api";
+import { appOrigin } from "../../../../../src/agent-oauth";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    const { userId } = await auth();
+    if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
+    const { url, cookie } = linearAuthorization(`clerk:${userId}`);
+    const response = NextResponse.redirect(url);
+    response.cookies.set("lux_linear_oauth", cookie, {
+      httpOnly: true,
+      secure: new URL(appOrigin()).protocol === "https:",
+      sameSite: "lax",
+      path: "/api/integrations/linear",
+      maxAge: 600,
+    });
+    return response;
+  } catch (error) {
+    return failure(error);
+  }
+}

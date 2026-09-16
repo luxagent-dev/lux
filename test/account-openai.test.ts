@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { APIError } from "openai";
 import { database, PostgresStore } from "../src/postgres.ts";
@@ -21,6 +20,7 @@ import { Fly } from "../src/fly.ts";
 import { unseal } from "../src/secrets.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
 import { AgentsAPI } from "../src/provider.ts";
+import { migrate } from "../scripts/migrate.ts";
 
 test("OpenAI errors never return provider messages or key values", async () => {
   for (const [status, code, expected] of [
@@ -72,21 +72,7 @@ test(
     ])
       process.env[name] = "test";
     const pool = database();
-    for (const file of [
-      "001_hosted.sql",
-      "002_customer_access.sql",
-      "003_openai_keys.sql",
-      "004_agent_connections.sql",
-      "005_account_allowances.sql",
-      "006_outgoing_webhooks.sql",
-      "007_finding_history.sql",
-    ])
-      await pool.query(
-        await readFile(
-          new URL(`../migrations/${file}`, import.meta.url),
-          "utf8",
-        ),
-      );
+    await migrate(pool);
     const alice = new PostgresStore("clerk:alice"),
       bob = new PostgresStore("clerk:bob");
     const keys = new Map([

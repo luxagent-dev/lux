@@ -1,0 +1,42 @@
+import { auth } from "@clerk/nextjs/server";
+import { NextRequest, NextResponse } from "next/server";
+import { appOrigin } from "../../../../../src/agent-oauth";
+import { ensure } from "../../../../../src/domain";
+import { connectLinear, linearOAuthState } from "../../../../../src/linear";
+import { PostgresStore } from "../../../../../src/postgres";
+import { requireCurrentSchema } from "../../../../../src/schema";
+import { failure } from "../../../../../src/hosted-api";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest) {
+  try {
+    const { userId } = await auth();
+    ensure(userId, "Sign in to connect Linear.", 401);
+    const params = request.nextUrl.searchParams;
+    ensure(!params.has("error"), "Linear connection was not approved.");
+    const code = params.get("code");
+    const state = params.get("state");
+    const cookie = request.cookies.get("lux_linear_oauth")?.value;
+    ensure(code && state && cookie, "Linear connection expired. Try again.");
+    const owner = `clerk:${userId}`;
+    const verifier = linearOAuthState(cookie, owner, state);
+    const store = new PostgresStore(owner);
+    await requireCurrentSchema(store);
+    await connectLinear(store, code, verifier);
+    const response = NextResponse.redirect(
+      `${appOrigin()}/?linear=connected#agents`,
+    );
+    response.cookies.set("lux_linear_oauth", "", {
+      httpOnly: true,
+      secure: new URL(appOrigin()).protocol === "https:",
+      sameSite: "lax",
+      path: "/api/integrations/linear",
+      maxAge: 0,
+    });
+    return response;
+  } catch (error) {
+    return failure(error);
+  }
+}

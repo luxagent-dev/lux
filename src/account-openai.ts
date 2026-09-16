@@ -171,6 +171,12 @@ export async function requestAccountDeletion(store: PostgresStore) {
       store.owner,
     ]);
     await store.query("DELETE FROM lux_webhooks WHERE owner=$1", [store.owner]);
+    await store.query("DELETE FROM lux_linear_links WHERE owner=$1", [
+      store.owner,
+    ]);
+    await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
+      store.owner,
+    ]);
     await eraseDeletedAccountKey(store);
   });
 }

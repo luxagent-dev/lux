@@ -72,8 +72,10 @@ import {
 import { EmptyState, StatusBadge } from "./ui.tsx";
 
 import { AgentConnectionDialog } from "./agent-connection.tsx";
+import { LinearFindingDialog, LinearSettingsDialog } from "./linear.tsx";
 
-type DialogName = "workspace" | "tokens" | "openai" | "webhook" | "connections";
+type DialogName =
+  "workspace" | "tokens" | "openai" | "webhook" | "connections" | "linear";
 
 export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
@@ -134,6 +136,16 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   }, [request, route]);
 
   useEffect(() => {
+    if (
+      new URLSearchParams(window.location.search).get("linear") === "connected"
+    ) {
+      setNotice("Linear connected.");
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.hash,
+      );
+    }
     const syncRoute = () => {
       setRoute(routeFromHash(window.location.hash));
       setRunPage(1);
@@ -386,6 +398,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           notify={setNotice}
         />
       ) : null}
+      {dialog === "linear" ? (
+        <LinearSettingsDialog
+          request={request}
+          close={() => setDialog(undefined)}
+        />
+      ) : null}
       {preflightAgent ? (
         <PreflightDialog
           agentId={preflightAgent}
@@ -593,6 +611,9 @@ function WorkspaceSettings({
             Outgoing webhook
           </DropdownMenu.Item>
         ) : null}
+        <DropdownMenu.Item onClick={() => show("linear")}>
+          Linear
+        </DropdownMenu.Item>
         <DropdownMenu.Separator />
         <DropdownMenu.Item icon={<PlusIcon />} onClick={() => edit("project")}>
           Add project
@@ -1826,6 +1847,7 @@ function FindingCard({
   defaultOpen?: boolean;
   evidenceDefaultOpen?: boolean;
 }) {
+  const [linearOpen, setLinearOpen] = useState(false);
   const [attachments, setAttachments] = useState(
     () => finding.reportAttachments ?? [],
   );
@@ -1898,7 +1920,19 @@ function FindingCard({
           >
             Copy bug report
           </Button>
+          {finding.status === "confirmed" ? (
+            <Button variant="secondary" onClick={() => setLinearOpen(true)}>
+              Linear issue
+            </Button>
+          ) : null}
         </div>
+        {linearOpen ? (
+          <LinearFindingDialog
+            finding={finding}
+            request={request}
+            close={() => setLinearOpen(false)}
+          />
+        ) : null}
         <Facts
           items={[
             ["Surface", finding.surface],

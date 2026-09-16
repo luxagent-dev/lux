@@ -27,6 +27,7 @@ import {
 import { createTarget } from "./target.ts";
 import { saveLogin } from "../src/login-credentials.ts";
 import { until } from "../scripts/local.ts";
+import { migrate } from "../scripts/migrate.ts";
 
 assert.equal(process.env.LUX_RUNTIME, "local");
 assert.match(
@@ -47,13 +48,7 @@ for (const key of [
 ])
   process.env[key] = "local-test";
 const pool = database();
-const { readdir, readFile } = await import("node:fs/promises");
-for (const file of (await readdir(new URL("../migrations", import.meta.url)))
-  .filter((f) => f.endsWith(".sql"))
-  .sort())
-  await pool.query(
-    await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8"),
-  );
+await migrate(pool);
 const owner = `local-test:${randomUUID()}`,
   store = new PostgresStore(owner);
 const workers = new Podman();
