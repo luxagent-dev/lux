@@ -18,5 +18,5 @@ CREATE TABLE IF NOT EXISTS lux_linear_links (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(owner,finding_id)
 );
-INSERT INTO lux_migrations VALUES(7) ON CONFLICT DO NOTHING;
+INSERT INTO lux_migrations VALUES(8) ON CONFLICT DO NOTHING;
 COMMIT;
