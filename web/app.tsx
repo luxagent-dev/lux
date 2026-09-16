@@ -35,7 +35,6 @@ import {
   IconLockOutline18 as KeyIcon,
   IconTasks2Outline18 as ListChecksIcon,
   IconMagnifierOutline18 as MagnifyingGlassIcon,
-  IconHalfDottedCirclePlayOutline18 as PlayIcon,
   IconPlusOutline18 as PlusIcon,
   IconTargetOutline18 as RobotIcon,
   IconShieldCheckOutline18 as ShieldCheckIcon,
@@ -58,6 +57,7 @@ import {
 import { EditorDialog, type EditorState } from "./editor.tsx";
 import {
   confirmedFindingCounts,
+  describeEvidence,
   date,
   navigate,
   routeFromHash,
@@ -69,7 +69,13 @@ import {
   type RunSummary,
   type State,
 } from "./model.ts";
-import { EmptyState, StatusBadge } from "./ui.tsx";
+import {
+  EmptyState,
+  StatusBadge,
+  RunButton,
+  type RunStartPhase,
+  type RunStartProgress,
+} from "./ui.tsx";
 
 import { AgentConnectionDialog } from "./agent-connection.tsx";
 
@@ -79,7 +85,16 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
   const [detail, setDetail] = useState<Detail>();
   const [route, setRoute] = useState<Route>({ name: "agents" });
-  const [notice, setNotice] = useState("");
+  const [notice, setNoticeState] = useState({
+    message: "",
+    variant: "error" as "error" | "default",
+  });
+  const setNotice = useCallback(
+    (message: string) => setNoticeState({ message, variant: "error" }),
+    [],
+  );
+  const notify = (message: string) =>
+    setNoticeState({ message, variant: "default" });
   const [search, setSearch] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
@@ -88,6 +103,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [dialog, setDialog] = useState<DialogName>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const preflightRef = useRef("");
+  const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const loading = useRef(false);
 
@@ -195,7 +211,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     if (state?.hosted && !state.keyPresent) setDialog("openai");
     else if (!preflightRef.current) {
       preflightRef.current = agentId;
-      setNotice("Checking agent…");
+      setNotice("");
+      setStartPhase("checking");
       setPreflightAgent(agentId);
     }
   };
@@ -325,8 +342,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           ) : null}
         </header>
         <div className="page-shell">
-          {notice ? (
-            <Banner id="notice" variant="error" title={notice} />
+          {notice.message ? (
+            <Banner
+              id="notice"
+              variant={notice.variant}
+              title={notice.message}
+            />
           ) : null}
           <section className="page-top">
             <div>
@@ -405,7 +426,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               refresh={refresh}
               openEditor={openEditor}
               start={start}
-              notify={setNotice}
+              startProgress={
+                preflightAgent
+                  ? { agentId: preflightAgent, phase: startPhase }
+                  : undefined
+              }
+              notify={notify}
               confirmChoice={confirmChoice}
             />
           </div>
@@ -421,7 +447,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           close={() => setEditor(undefined)}
           refresh={refresh}
           start={start}
-          notify={setNotice}
+          notify={notify}
           confirmChoice={confirmChoice}
         />
       ) : null}
@@ -431,7 +457,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           request={request}
           close={() => setDialog(undefined)}
           refresh={refresh}
-          notify={setNotice}
+          notify={notify}
           confirmChoice={confirmChoice}
         />
       ) : null}
@@ -455,12 +481,13 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
         <OutgoingWebhookDialog
           request={request}
           close={() => setDialog(undefined)}
-          notify={setNotice}
+          notify={notify}
         />
       ) : null}
       {preflightAgent ? (
         <PreflightDialog
           agentId={preflightAgent}
+          onProgress={setStartPhase}
           request={request}
           close={() => {
             preflightRef.current = "";
@@ -654,6 +681,7 @@ function WorkspaceView(props: {
   refresh: () => Promise<void>;
   openEditor: (editor: EditorState) => void;
   start: (id: string) => void;
+  startProgress?: RunStartProgress;
   notify: (message: string) => void;
   confirmChoice: (
     title: string,
@@ -701,6 +729,7 @@ function AgentsView({
   setRunPage,
   openEditor,
   start,
+  startProgress,
 }: Parameters<typeof WorkspaceView>[0]) {
   const agents = state.agents.filter(
     (agent) =>
@@ -737,8 +766,7 @@ function AgentsView({
         <Table.Header variant="compact">
           <Table.Row>
             <Table.Head>Agent</Table.Head>
-            <Table.Head>Scope</Table.Head>
-            <Table.Head>Latest run</Table.Head>
+            <Table.Head>Latest result</Table.Head>
             <Table.Head>Controls</Table.Head>
           </Table.Row>
         </Table.Header>
@@ -750,6 +778,7 @@ function AgentsView({
               state={state}
               openEditor={openEditor}
               start={start}
+              startProgress={startProgress}
             />
           ))}
         </Table.Body>
@@ -772,14 +801,19 @@ function AgentRow({
   state,
   openEditor,
   start,
+  startProgress,
 }: {
   agent: Agent;
   state: State;
   openEditor: (editor: EditorState) => void;
   start: (id: string) => void;
+  startProgress?: RunStartProgress;
 }) {
   const run = state.runs.find((item) => item.agentId === agent.id);
   const active = run && !terminalRun(run.state);
+  const confirmed = state.findings.filter(
+    (finding) => finding.runId === run?.id && finding.status === "confirmed",
+  ).length;
   return (
     <Table.Row>
       <Table.Cell>
@@ -798,20 +832,17 @@ function AgentRow({
             Schedule disabled: {agent.scheduleDisabledReason}
           </span>
         ) : null}
-      </Table.Cell>
-      <Table.Cell>
-        <span className="scope">
-          {agent.rules
-            .filter((rule) => rule.purpose === "test")
-            .map((rule) => `${rule.methods.join(", ")} ${rule.path}`)
-            .join("\n")}
-        </span>
+        <span className="agent-task">{agent.task}</span>
       </Table.Cell>
       <Table.Cell>
         {run ? (
           <>
             <StatusBadge value={run.state} />
-            <span className="sub">{date(run.createdAt)}</span>
+            <span className="sub">
+              {confirmed
+                ? `${confirmed} confirmed ${confirmed === 1 ? "finding" : "findings"}`
+                : run.stopReason || date(run.createdAt)}
+            </span>
           </>
         ) : (
           <span className="muted">Not started</span>
@@ -829,12 +860,10 @@ function AgentRow({
               onClick={() => navigate(`run/${run.id}`)}
             />
           ) : (
-            <Button
-              variant="secondary"
-              shape="square"
-              icon={<PlayIcon />}
-              aria-label="Run now"
-              title="Run now"
+            <RunButton
+              compact
+              agentId={agent.id}
+              progress={startProgress}
               onClick={() => start(agent.id)}
             />
           )}
@@ -860,6 +889,7 @@ function AgentView({
   request,
   act,
   confirmChoice,
+  startProgress,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
   const agent = state.agents.find((item) => item.id === id);
   if (!agent)
@@ -904,9 +934,11 @@ function AgentView({
           <Button variant="secondary-destructive" onClick={() => void remove()}>
             Delete agent
           </Button>
-          <Button icon={<PlayIcon />} onClick={() => start(id)}>
-            Run now
-          </Button>
+          <RunButton
+            agentId={id}
+            progress={startProgress}
+            onClick={() => start(id)}
+          />
         </div>
       </div>
       {agent.scheduleDisabledReason ? (
@@ -1168,6 +1200,7 @@ function RunView(
     openEditor,
     start,
     confirmChoice,
+    startProgress,
   } = props;
   const { run } = detail;
   const [showContinue, setShowContinue] = useState(false);
@@ -1215,9 +1248,13 @@ function RunView(
           !run.fixCheck &&
           state.agents.some((agent) => agent.id === run.agentId) ? (
             <>
-              <Button icon={<PlayIcon />} onClick={() => start(run.agentId)}>
+              <RunButton
+                agentId={run.agentId}
+                progress={startProgress}
+                onClick={() => start(run.agentId)}
+              >
                 Run again
-              </Button>
+              </RunButton>
               <Button
                 variant="secondary"
                 icon={<EditIcon />}
@@ -1488,13 +1525,6 @@ function RunOverview({
     ["passed", "bug"].includes(item.status),
   ).length;
   const blocked = coverage.filter((item) => item.status === "blocked").length;
-  if (
-    run.state === "queued" &&
-    !findings.length &&
-    !coverage.length &&
-    !resources.length
-  )
-    return null;
   const resourceCleanup = resources.filter(
     (resource) => resource.state !== "complete",
   );
@@ -1510,21 +1540,23 @@ function RunOverview({
         : "Complete";
   return (
     <>
-      <section className="result-summary" aria-label="Run result">
-        <strong>
-          {confirmed.length} confirmed{" "}
-          {confirmed.length === 1 ? "finding" : "findings"}
-        </strong>
-        <span>
-          {tested} of {coverage.length} checks completed
-          {blocked ? ` · ${blocked} blocked` : ""}
-          {pending.length ? ` · ${pending.length} need review` : ""}
-          {` · Cleanup ${cleanupStatus.toLowerCase()}`}
-          {resourceCleanup.length
-            ? ` · ${resourceCleanup.length} resource${resourceCleanup.length === 1 ? "" : "s"} pending`
-            : ""}
-        </span>
-      </section>
+      {findings.length || coverage.length || terminalRun(run.state) ? (
+        <section className="result-summary" aria-label="Run result">
+          <strong>
+            {confirmed.length} confirmed{" "}
+            {confirmed.length === 1 ? "finding" : "findings"}
+          </strong>
+          <span>
+            {tested} of {coverage.length} checks completed
+            {blocked ? ` · ${blocked} blocked` : ""}
+            {pending.length ? ` · ${pending.length} need review` : ""}
+            {` · Cleanup ${cleanupStatus.toLowerCase()}`}
+            {resourceCleanup.length
+              ? ` · ${resourceCleanup.length} resource${resourceCleanup.length === 1 ? "" : "s"} pending`
+              : ""}
+          </span>
+        </section>
+      ) : null}
       {run.stopReason ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
@@ -1537,28 +1569,45 @@ function RunOverview({
             />
           ))
         : null}
-      <section className="coverage-checks" aria-labelledby="coverage-heading">
-        <h3 id="coverage-heading">Checks</h3>
-        {coverage.length ? (
-          coverage.map((item) => (
-            <div className="coverage-check" key={item.id}>
-              <div>
-                <strong>{item.description}</strong>
-                <span className="sub">
-                  <code>{item.key}</code> · {item.evidenceIds.length} evidence
-                  records
-                </span>
-              </div>
-              <StatusBadge value={item.status} />
-            </div>
-          ))
-        ) : (
-          <p>No checks recorded.</p>
-        )}
-        {coverage.some((item) => item.status === "planned") ? (
-          <p className="hint">Planned checks have not been completed.</p>
-        ) : null}
-      </section>
+      <RunProgress detail={detail} request={request} />
+      {coverage.length || terminalRun(run.state) ? (
+        <section className="coverage-checks" aria-labelledby="coverage-heading">
+          <h3 id="coverage-heading">Checks</h3>
+          {coverage.length ? (
+            coverage.map((item) => (
+              <Collapsible.Root className="check-disclosure" key={item.id}>
+                <Collapsible.DefaultTrigger>
+                  <span className="coverage-check">
+                    <strong>{item.description}</strong>
+                    <StatusBadge value={item.status} />
+                  </span>
+                </Collapsible.DefaultTrigger>
+                <Collapsible.DefaultPanel className="options-panel">
+                  {item.evidenceIds.length ? (
+                    <EvidenceList
+                      evidence={evidence.filter((entry) =>
+                        item.evidenceIds.includes(entry.id),
+                      )}
+                      request={request}
+                    />
+                  ) : (
+                    <p>
+                      {item.status === "planned"
+                        ? "This check has not run yet."
+                        : "No evidence saved for this check."}
+                    </p>
+                  )}
+                </Collapsible.DefaultPanel>
+              </Collapsible.Root>
+            ))
+          ) : (
+            <p>No checks recorded.</p>
+          )}
+          {coverage.some((item) => item.status === "planned") ? (
+            <p className="hint">Planned checks have not been completed.</p>
+          ) : null}
+        </section>
+      ) : null}
       <Collapsible.Root className="run-disclosure">
         <Collapsible.DefaultTrigger>Cleanup details</Collapsible.DefaultTrigger>
         <Collapsible.DefaultPanel className="options-panel">
@@ -1799,6 +1848,59 @@ function FindingCard({
         />
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
+  );
+}
+
+// Compact trace adapted from https://www.beautifului.dev/r/thinking-state.json.
+// Show saved events only; no simulated progress.
+function RunProgress({
+  detail,
+  request,
+}: {
+  detail: Detail;
+  request: RequestFn;
+}) {
+  const events = [...detail.events].reverse();
+  const latest = events[0];
+  const active =
+    !terminalRun(detail.run.state) && detail.run.state !== "paused";
+  return (
+    <LayerCard className="run-progress" aria-label="Latest activity">
+      <h3>{active ? <Loader /> : null} Latest activity</h3>
+      <div aria-live="polite" aria-atomic="true">
+        {latest ? (
+          <ActivityEntry
+            key={latest.id}
+            event={latest}
+            detail={detail}
+            request={request}
+          />
+        ) : (
+          <p>
+            {detail.run.state === "queued"
+              ? "Waiting for the agent to start."
+              : "No activity recorded yet."}
+          </p>
+        )}
+      </div>
+      {events.length > 1 ? (
+        <Collapsible.Root>
+          <Collapsible.DefaultTrigger>
+            Earlier activity ({events.length - 1})
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel className="activity-history">
+            {events.slice(1).map((event) => (
+              <ActivityEntry
+                key={event.id}
+                event={event}
+                detail={detail}
+                request={request}
+              />
+            ))}
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      ) : null}
+    </LayerCard>
   );
 }
 
@@ -2101,6 +2203,7 @@ function EvidenceCard({
   const observation = loaded
     ? (({ screenshot: _screenshot, ...value }) => value)(loaded.observation)
     : undefined;
+  const facts = describeEvidence(loaded || evidence);
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen}>
       <Collapsible.DefaultTrigger>
@@ -2108,24 +2211,15 @@ function EvidenceCard({
           className={`evidence-summary${tableRow ? " evidence-summary-row" : ""}`}
         >
           <span className="scope">
-            {String(
-              evidence.action.method ||
-                `${evidence.kind === "browser" ? "Browser" : evidence.kind}${evidence.action.action ? ` ${String(evidence.action.action)}` : ""}`,
-            )}{" "}
-            {tableRow ? null : evidence.observation.url || "Recorded action"}
+            {facts.action} {tableRow ? null : facts.target}
           </span>
           {tableRow ? (
             <span className="evidence-url" title={evidence.observation.url}>
-              {evidence.observation.url || "Recorded action"}
+              {facts.target}
             </span>
           ) : null}
           <span className={tableRow ? "evidence-result" : "sub"}>
-            {evidence.observation.status === undefined
-              ? "Response recorded"
-              : `HTTP ${evidence.observation.status}`}{" "}
-            {tableRow
-              ? null
-              : `· ${evidence.phase} · ${date(evidence.createdAt)}`}
+            {facts.result}
           </span>
           {tableRow ? (
             <span className="evidence-date">
@@ -2139,8 +2233,26 @@ function EvidenceCard({
           <p className="form-error">{error}</p>
         ) : loaded ? (
           <>
-            <JsonCodeBlock label="Inputs" value={loaded.action} />
-            <JsonCodeBlock label="Result" value={observation} />
+            <Facts
+              items={[
+                ["Action", facts.action],
+                ["Target", facts.target],
+                ["Result", facts.result],
+              ]}
+            />
+            {loaded.observation.url &&
+            loaded.observation.url !== facts.target ? (
+              <Facts items={[["Page", loaded.observation.url]]} />
+            ) : null}
+            <Collapsible.Root>
+              <Collapsible.DefaultTrigger>
+                Technical details
+              </Collapsible.DefaultTrigger>
+              <Collapsible.DefaultPanel>
+                <JsonCodeBlock label="Inputs" value={loaded.action} />
+                <JsonCodeBlock label="Result" value={observation} />
+              </Collapsible.DefaultPanel>
+            </Collapsible.Root>
             {loaded.observation.screenshot ? (
               <Link
                 href={`/api/evidence/${loaded.id}/screenshot`}
@@ -2153,7 +2265,7 @@ function EvidenceCard({
           </>
         ) : (
           <div className="loading-line">
-            <Loader /> Loading saved inputs and result…
+            <Loader /> Loading evidence…
           </div>
         )}
       </Collapsible.DefaultPanel>

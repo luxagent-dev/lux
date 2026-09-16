@@ -270,6 +270,7 @@ try {
   await page.screenshot({
     path: "test-results/schedule-editor.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.locator("#save-editor").click();
   await page
@@ -311,7 +312,20 @@ try {
     app.store.get("agent", savedAgent.id).scheduleWindow,
     savedAgent.scheduleWindow,
   );
+  let releaseCheck!: () => void;
+  const checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve;
+  });
+  let releaseStart!: () => void;
+  const startGate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  await page.route("**/api/agents/*/runs", async (route) => {
+    await startGate;
+    await route.continue();
+  });
   await page.route("**/api/agents/*/preflight", async (route) => {
+    await checkGate;
     const response = await route.fetch();
     const result = await response.json();
     await route.fulfill({
@@ -331,6 +345,15 @@ try {
       (button as HTMLButtonElement).click();
       (button as HTMLButtonElement).click();
     });
+  await page.getByRole("button", { name: "Checking…", exact: true }).waitFor();
+  assert(
+    await page
+      .getByRole("button", { name: "Checking…", exact: true })
+      .isDisabled(),
+  );
+  releaseCheck();
+  await page.getByRole("button", { name: "Starting…", exact: true }).waitFor();
+  releaseStart();
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
   for (const tab of ["Activity", "Evidence", "Details", "Overview"]) {
     await page.getByRole("tab", { name: tab, exact: true }).click();
@@ -349,6 +372,9 @@ try {
     );
   }
   assert(await page.locator("#preflight-dialog").isHidden());
+  assert(await page.locator(".run-progress").isVisible());
+  assert.equal(await page.locator(".result-summary").count(), 0);
+
   const activityRunId = app.store.list("run")[0]!.id;
   app.store.insert("event", {
     runId: activityRunId,
@@ -376,6 +402,18 @@ try {
       },
     });
   }
+  await page
+    .locator(".run-progress")
+    .getByText("Browser action (inspect) /login recorded.", { exact: true })
+    .waitFor();
+  await page
+    .locator(".run-progress")
+    .getByRole("button", { name: /Earlier activity/ })
+    .click();
+  await page
+    .locator(".run-progress")
+    .getByText("Browser action (navigate) /login recorded.", { exact: true })
+    .waitFor();
   await page.getByRole("tab", { name: "Activity", exact: true }).click();
   const actionGroup = page.getByRole("button", {
     name: /2 browser and network actions/,
@@ -426,11 +464,13 @@ try {
   await page.screenshot({
     path: "/tmp/lux-event-details-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.screenshot({
     path: "/tmp/lux-event-details-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
   assert.equal(app.store.list("run").length, 1);
@@ -697,6 +737,19 @@ try {
     await page.locator(".result-summary strong").innerText(),
     "1 confirmed finding",
   );
+  const check = page
+    .locator(".check-disclosure")
+    .filter({ hasText: "Correct login rejection" });
+  await check.getByRole("button", { name: /Correct login rejection/ }).click();
+  await check.getByRole("button", { name: /POST/ }).click();
+  await check.locator(".facts").waitFor();
+  assert((await check.innerText()).includes("HTTP 401"));
+  assert(
+    await check
+      .getByRole("heading", { name: "Inputs", exact: true })
+      .isHidden(),
+  );
+  assert(await page.locator(".run-progress").isVisible());
   assert(await page.getByText("Login page", { exact: true }).isVisible());
   assert(
     await page.getByText("Planned checks have not been completed.").isVisible(),
@@ -765,6 +818,7 @@ try {
   await page.screenshot({
     path: "test-results/finding-attachments.png",
     fullPage: true,
+    animations: "disabled",
   });
   assert.equal(report.attachments[0].body, undefined);
   await page.goto(app.origin + "/#findings");
@@ -777,10 +831,22 @@ try {
   );
   await findingLink.click();
   await page.getByText("Submit invalid credentials", { exact: true }).waitFor();
+  await page.locator(".trace-detail .facts").waitFor();
+  await page.screenshot({
+    path: "test-results/readable-evidence.png",
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page
+    .getByRole("button", { name: "Technical details", exact: true })
+    .click();
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
   assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   assert.equal(await page.locator(".evidence-list > *").count(), 1);
   await page.reload();
+  await page
+    .getByRole("button", { name: "Technical details", exact: true })
+    .click();
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
   assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   await page.goto(`${app.origin}/#run/${run.id}`);
@@ -805,6 +871,9 @@ try {
   await page.getByRole("searchbox", { name: "Search evidence" }).fill("");
   await page
     .getByRole("button", { name: /POST https:\/\/example\.test\/api\/login/ })
+    .click();
+  await page
+    .getByRole("button", { name: "Technical details", exact: true })
     .click();
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
   await page.getByRole("button", { name: "Copy inputs", exact: true }).click();
@@ -831,6 +900,7 @@ try {
   await page.screenshot({
     path: "test-results/traces-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page
@@ -844,6 +914,7 @@ try {
   await page.screenshot({
     path: "test-results/run-details-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
@@ -854,6 +925,7 @@ try {
   await page.screenshot({
     path: "test-results/run-menu-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.keyboard.press("Escape");
   await page.waitForFunction(
@@ -863,12 +935,20 @@ try {
   await page.screenshot({
     path: "test-results/run-details-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await mkdir("test-results", { recursive: true });
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Run again", exact: true })
+      .evaluate((element) => getComputedStyle(element).color),
+    "rgb(23, 23, 25)",
+  );
   await page.screenshot({
     path: "test-results/run-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.goto(app.origin + "/#agents");
   await page.getByRole("table").waitFor();
@@ -887,6 +967,7 @@ try {
   await page.screenshot({
     path: "test-results/agents-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('[data-sidebar="sidebar"][data-mobile="true"]').waitFor();
@@ -899,6 +980,7 @@ try {
   await page.screenshot({
     path: "test-results/agents-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   assert(
     await page
@@ -982,6 +1064,7 @@ try {
   await page.screenshot({
     path: "test-results/copy-agent-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(app.store.list("agent").length, 1);
@@ -1132,7 +1215,7 @@ try {
   await page.getByText("Inventory agent 54", { exact: true }).waitFor();
   await page.getByLabel("Search", { exact: true }).fill("");
   await page.locator("#new-agent").click();
-  await page.getByLabel("Agent name").fill("Default domain scope");
+  assert.equal(await page.getByLabel("Agent name").inputValue(), "");
   await page.getByLabel("Assignment").fill("Check the project pages.");
   await page.screenshot({ path: "test-results/optional-scope-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1148,7 +1231,7 @@ try {
   await page.locator("#editor").waitFor({ state: "hidden" });
   const defaultAgent = app.store
     .list("agent")
-    .find((agent) => agent.name === "Default domain scope")!;
+    .find((agent) => agent.name === "Check the project pages.")!;
   assert(isDefaultScope(defaultAgent.rules));
   await page.getByLabel("Search", { exact: true }).fill(defaultAgent.name);
   await page

@@ -145,3 +145,66 @@ export const date = (value: string) =>
 
 export const terminalRun = (state: string) =>
   ["completed", "stopped", "failed"].includes(state);
+
+export const suggestedAgentName = (task: string) =>
+  task.trim().replace(/\s+/g, " ").slice(0, 80).trim() || "New agent";
+
+// Describe only saved facts. An action or HTTP response does not prove a test passed.
+export function describeEvidence(
+  evidence: Pick<Evidence, "kind" | "action" | "observation">,
+) {
+  const { action, observation, kind } = evidence;
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const verbs: Record<string, string> = {
+    navigate: "Navigate",
+    inspect: "Inspect page",
+    accessibility: "Read page controls",
+    click: "Click",
+    fill: "Fill field",
+    press: "Press key",
+    reload: "Reload page",
+    screenshot: "Capture screenshot",
+    resize: "Resize window",
+    scroll: "Scroll",
+    hover: "Hover",
+    select: "Select option",
+    clipboard: "Read clipboard",
+    tab: "Switch tab",
+    close_tab: "Close tab",
+  };
+  const statusNames: Record<number, string> = {
+    200: "OK",
+    201: "Created",
+    204: "No content",
+    400: "Bad request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not found",
+    429: "Too many requests",
+    500: "Internal server error",
+    502: "Bad gateway",
+    503: "Service unavailable",
+  };
+  const error = text(observation.error);
+  const status = observation.status;
+  return {
+    action:
+      text(action.method) ||
+      verbs[text(action.action)] ||
+      text(action.action) ||
+      (kind === "mcp" ? "Call tool" : "Recorded action"),
+    target:
+      text(action.selector) ||
+      text(action.url) ||
+      text(observation.url) ||
+      text(action.tool) ||
+      "Target not saved",
+    result: error
+      ? `Failed: ${error}`
+      : typeof status === "number"
+        ? `HTTP ${status}${statusNames[status] ? ` · ${statusNames[status]}` : ""}`
+        : observation.blocked?.length
+          ? `${observation.blocked.length} ${observation.blocked.length === 1 ? "request" : "requests"} blocked`
+          : "Action recorded",
+  };
+}
