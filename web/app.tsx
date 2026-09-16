@@ -606,7 +606,9 @@ function WorkspaceSettings({
             Outgoing webhook
           </DropdownMenu.Item>
         ) : null}
-        <DropdownMenu.Item onClick={() => show("linear")}>Linear</DropdownMenu.Item>
+        <DropdownMenu.Item onClick={() => show("linear")}>
+          Linear
+        </DropdownMenu.Item>
         <DropdownMenu.Separator />
         <DropdownMenu.Item icon={<PlusIcon />} onClick={() => edit("project")}>
           Add project
