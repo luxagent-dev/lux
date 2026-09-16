@@ -1,8 +1,9 @@
 import { readFile, readdir } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import type { Pool } from "pg";
 import { database } from "../src/postgres.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
-const pool = database();
-try {
+export async function migrate(pool: Pool) {
   const directory = new URL("../migrations/", import.meta.url);
   const files = (await readdir(directory))
     .filter((f) => /^\d+_.*\.sql$/.test(f))
@@ -26,6 +27,16 @@ try {
   );
   if (!Number.isInteger(version) || version < SCHEMA_VERSION)
     throw new Error("Database migration failed.");
-} finally {
-  await pool.end();
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  const pool = database();
+  try {
+    await migrate(pool);
+  } finally {
+    await pool.end();
+  }
 }
