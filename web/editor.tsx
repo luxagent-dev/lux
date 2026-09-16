@@ -238,8 +238,8 @@ export function EditorDialog({
             : { name: draft.credentialEnv, value: draft.credentialValue },
         );
         notify("Credential saved.");
-        close();
         await refresh();
+        close();
         return;
       }
       if (editor.type === "project") {
@@ -252,8 +252,8 @@ export function EditorDialog({
           mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
         };
         await request("/api/projects", "POST", project);
-        close();
         await refresh();
+        close();
         return;
       }
       const role = draft.role.trim() || defaults.role;
@@ -328,9 +328,9 @@ export function EditorDialog({
           },
         );
       }
+      await refresh();
       close();
       if (editor.copy) window.location.hash = `agent/${savedAgent.id}`;
-      await refresh();
       if (runNow) start(savedAgent.id);
     } catch (cause) {
       const message =
