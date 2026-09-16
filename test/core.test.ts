@@ -615,6 +615,8 @@ test("confirmation rejects fabricated evidence, valid behavior, and reused conte
     });
     await s.runner.tool(s.run, "verdict", {
       decision: "confirmed",
+      knownFindingsRevision: (await s.store.knownFindings(s.run.id, {}))
+        .revision,
       explanation: "Separate identity reproduces HTTP 200 for invalid login.",
       evidenceIds: [fresh.id],
     });
@@ -714,6 +716,8 @@ test("first-finding completion records verified coverage and preserves the negat
       name: "verdict",
       arguments: {
         decision: "confirmed",
+        knownFindingsRevision: (await s.store.knownFindings(s.run.id, {}))
+          .revision,
         explanation: "Fresh identity reproduced the failure.",
         evidenceIds: [fresh.id, control.id],
       },
@@ -1095,6 +1099,8 @@ test("mixed browser and HTTP evidence verifies the same failure without treating
     });
     await s.runner.tool(s.run, "verdict", {
       decision: "confirmed",
+      knownFindingsRevision: (await s.store.knownFindings(s.run.id, {}))
+        .revision,
       explanation:
         "Fresh request verifies the same invalid-login status failure.",
       evidenceIds: [browserEvidence.id, network.id],
@@ -1338,6 +1344,35 @@ test("Pause waits for provider cancellation and idle cannot overwrite Stop", asy
     };
     await s.runner.step(s.run.id);
     assert.equal(s.run.state, "stopping");
+  } finally {
+    await s.close();
+  }
+});
+
+test("pause during refused session creation stays paused; unknown creation still fails", async () => {
+  const s = await setup();
+  try {
+    for (const known of [true, false]) {
+      s.store.update("run", s.run.id, {
+        sessionId: undefined,
+        explorerSessionId: undefined,
+        sessionCreating: false,
+        state: "queued",
+      });
+      s.api.create = async () => {
+        await s.runner.control(s.run.id, "pause");
+        if (known) s.store.update("run", s.run.id, { sessionCreating: false });
+        throw new Error("Session was not started or its outcome is unknown");
+      };
+      if (known) {
+        await s.runner.step(s.run.id);
+        await s.runner.step(s.run.id);
+        assert.equal(s.run.state, "paused");
+      } else {
+        await assert.rejects(s.runner.step(s.run.id), /outcome is unknown/);
+        assert.equal(s.run.sessionCreating, true);
+      }
+    }
   } finally {
     await s.close();
   }

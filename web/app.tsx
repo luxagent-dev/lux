@@ -1066,6 +1066,11 @@ function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
           <Link href={`#finding/${finding.id}`}>
             <span className="name">{finding.title}</span>
             <span className="sub scope">{finding.surface}</span>
+            <span className="sub">
+              {finding.occurrenceCount || 1} observation
+              {finding.occurrenceCount === 1 ? "" : "s"} · Last observed{" "}
+              {date(finding.lastObservedAt || finding.createdAt)}
+            </span>
           </Link>
           <FindingResolution
             finding={finding}
@@ -1109,6 +1114,117 @@ function FindingView({
       defaultOpen
       evidenceDefaultOpen
     />
+  );
+}
+
+function FindingHistoryPanel({
+  finding,
+  state,
+  request,
+  act,
+  refresh,
+}: {
+  finding: Finding;
+  state: State;
+  request: RequestFn;
+  act: (action: () => Promise<void>) => Promise<void>;
+  refresh: () => Promise<void>;
+}) {
+  const [target, setTarget] = useState("");
+  const [reason, setReason] = useState("");
+  const rootId = finding.duplicateOf || finding.id;
+  const observations = state.findings
+    .filter((f) => f.id === rootId || f.duplicateOf === rootId)
+    .sort((a, b) =>
+      (b.observedAt || b.createdAt).localeCompare(a.observedAt || a.createdAt),
+    );
+  const choices = state.findings.filter(
+    (f) =>
+      f.projectId === finding.projectId &&
+      f.status === "confirmed" &&
+      f.id !== finding.id &&
+      f.id !== finding.duplicateOf,
+  );
+  if (!["confirmed", "duplicate"].includes(finding.status)) return null;
+  return (
+    <Collapsible.Root className="run-disclosure">
+      <Collapsible.DefaultTrigger>
+        Bug history and grouping
+      </Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel className="options-panel">
+        {finding.duplicateOf ? (
+          <p>
+            This observation belongs to{" "}
+            <Link href={`#finding/${finding.duplicateOf}`}>
+              the original bug
+            </Link>
+            . {finding.duplicateReason}
+          </p>
+        ) : null}
+        {finding.regressionOf ? (
+          <p>Bug returned after a verified fix.</p>
+        ) : null}
+        <ul>
+          {observations.map((item) => (
+            <li key={item.id}>
+              <Link href={`#finding/${item.id}`}>{item.title}</Link>
+              {" · "}
+              {date(item.observedAt || item.createdAt)}
+              {" · "}
+              <Link href={`#run/${item.runId}`}>Open run</Link>
+              {item.regressionOf ? " · Bug returned" : ""}
+            </li>
+          ))}
+        </ul>
+        {choices.length || finding.duplicateOf ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void act(async () => {
+                await request(`/api/findings/${finding.id}/group`, "PUT", {
+                  duplicateOf: target === "separate" ? null : target,
+                  reason,
+                });
+                setTarget("");
+                setReason("");
+                await refresh();
+              });
+            }}
+            className="options-panel"
+          >
+            <p>
+              Correct a grouping decision. Each observation keeps its evidence.
+              The reason is saved in run activity.
+            </p>
+            <Select
+              aria-label="Original bug"
+              value={target || null}
+              onValueChange={(value) => setTarget(String(value || ""))}
+              placeholder="Select a bug"
+              items={{
+                ...(finding.duplicateOf
+                  ? { separate: "Keep as a separate bug" }
+                  : {}),
+                ...Object.fromEntries(
+                  choices.map((f) => [f.id, `${f.title} · ${f.surface}`]),
+                ),
+              }}
+            />
+            <Input
+              aria-label="Grouping reason"
+              placeholder="Reason for this change"
+              required
+              maxLength={2000}
+              value={reason}
+              onValueChange={setReason}
+            />
+            <Button type="submit" disabled={!target || !reason.trim()}>
+              Save grouping
+            </Button>
+          </form>
+        ) : null}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 
@@ -1558,6 +1674,25 @@ function RunOverview({
             />
           ))
         : null}
+      {findings.some((f) => f.status === "duplicate") ? (
+        <Collapsible.Root className="run-disclosure">
+          <Collapsible.DefaultTrigger>
+            Known bugs observed again
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel className="options-panel">
+            {findings
+              .filter((f) => f.status === "duplicate")
+              .map((f) => (
+                <p key={f.id}>
+                  <Link href={`#finding/${f.id}`}>{f.title}</Link>
+                  {f.regressionOf
+                    ? " · Bug returned after a fix"
+                    : " · Linked to an existing bug"}
+                </p>
+              ))}
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      ) : null}
       <Collapsible.Root className="run-disclosure">
         <Collapsible.DefaultTrigger>
           Coverage details
@@ -1725,6 +1860,14 @@ function FindingCard({
             ["Reproduce", finding.steps],
             ["Verification", finding.verification || "Pending"],
           ]}
+        />
+        <FindingHistoryPanel
+          key={`${finding.id}:${finding.duplicateOf || ""}`}
+          finding={finding}
+          state={state}
+          request={request}
+          act={act}
+          refresh={refresh}
         />
         <FindingResolution
           finding={finding}

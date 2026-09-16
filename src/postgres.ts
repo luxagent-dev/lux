@@ -1,3 +1,10 @@
+import {
+  readKnownFindings,
+  finalizeFinding,
+  bumpFindingRevision,
+} from "./finding-history.ts";
+import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
+import { queueConfirmedFinding } from "./outgoing-webhook.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -50,6 +57,59 @@ export class PostgresStore implements Storage {
     } finally {
       client.release();
     }
+  }
+  knownFindings(runId: string, query: KnownFindingsQuery) {
+    return this.transaction(() => readKnownFindings(this, runId, query));
+  }
+  finalizeFinding(runId: string, verdict: FindingVerdict) {
+    return this.transaction(async () => {
+      const result = await finalizeFinding(this, runId, verdict);
+      if (!("reviewRequired" in result))
+        await queueConfirmedFinding(this, result);
+      return result;
+    });
+  }
+  async searchFindingRoots(
+    projectId: string,
+    input: KnownFindingsQuery & { fingerprint?: string },
+  ) {
+    const rows = await this.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+       AND data->>'projectId'=$2 AND data->>'status'='confirmed'
+       AND NOT (data ? 'duplicateOf') AND ($6::text IS NULL OR id::text=$6)
+       ORDER BY CASE WHEN data->>'fingerprint'=$7 THEN 1 ELSE 0 END DESC,
+       CASE WHEN data->>'surface'=$3 THEN 1 ELSE 0 END DESC,
+       ts_rank_cd(to_tsvector('simple', coalesce(data->>'title','') || ' ' || coalesce(data->>'expected','') || ' ' || coalesce(data->>'actual','')),
+         plainto_tsquery('simple', $4)) DESC, sequence DESC LIMIT 11 OFFSET $5`,
+      [
+        this.owner,
+        projectId,
+        input.surface || "",
+        input.query || "",
+        input.cursor || 0,
+        input.findingId || null,
+        input.fingerprint || null,
+      ],
+    );
+    return rows.rows.map((row) => row.data as Records["finding"]);
+  }
+  async findingHistory(projectId: string, rootIds: string[]) {
+    if (!rootIds.length) return { findings: [], runs: [] };
+    const findings = (
+      await this.query(
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'projectId'=$2
+       AND (id::text=ANY($3::text[]) OR data->>'duplicateOf'=ANY($3::text[])) ORDER BY sequence DESC`,
+        [this.owner, projectId, rootIds],
+      )
+    ).rows.map((row) => row.data as Records["finding"]);
+    const runs = (
+      await this.query(
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+       AND (id::text=ANY($2::text[]) OR data->'fixCheck'->>'findingId'=ANY($3::text[])) ORDER BY sequence DESC`,
+        [this.owner, findings.map((f) => f.runId), findings.map((f) => f.id)],
+      )
+    ).rows.map((row) => row.data as Records["run"]);
+    return { findings, runs };
   }
   async list<K extends keyof Records>(kind: K): Promise<Records[K][]> {
     const result = await this.query(
@@ -104,6 +164,12 @@ export class PostgresStore implements Storage {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Promise<Records[K]> {
+    if (
+      kind === "run" &&
+      ("state" in changes || "fixResult" in changes) &&
+      !this.context.getStore()
+    )
+      return this.transaction(() => this.update(kind, id, changes));
     ensure(
       !["evidence", "event"].includes(kind),
       "Evidence and activity are immutable.",
@@ -126,7 +192,19 @@ export class PostgresStore implements Storage {
       [this.owner, kind, id, JSON.stringify(clean), new Date().toISOString()],
     );
     ensure(result.rows[0], `${kind} not found.`, 404);
-    return result.rows[0].data as Records[K];
+    const updated = result.rows[0].data as Records[K];
+    if (kind === "run" && ("state" in changes || "fixResult" in changes)) {
+      const run = updated as Records["run"];
+      if (
+        run.fixCheck &&
+        run.fixResult &&
+        "state" in changes &&
+        changes.state === "completed" &&
+        !run.uncertainWrite
+      )
+        await bumpFindingRevision(this, run.snapshot.project.id);
+    }
+    return updated;
   }
   async forRun<
     K extends "event" | "evidence" | "finding" | "coverage" | "resource",

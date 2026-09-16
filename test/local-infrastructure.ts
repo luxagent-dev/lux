@@ -141,6 +141,7 @@ class ScriptedAPI extends AgentsAPI {
             "verdict",
             {
               decision: "confirmed",
+              knownFindingsRevision: run.findingReview?.revision,
               explanation: "A separate request returned 200 instead of 401.",
               evidenceIds: [observed?.id],
             },
@@ -386,6 +387,7 @@ try {
     () => enqueue(store, agent.id),
     /overlap|unfinished|active/i,
   );
+  heldRun = run.id;
   await dispatch(workers, api);
   const machine = (await workers.list()).find(
     (m) => m.config.metadata?.lux_run === run.id,
@@ -412,7 +414,14 @@ try {
       ),
     /ownership/,
   );
+  await until(
+    async () => Boolean(releaseBootstrap),
+    30000,
+    "Worker did not bootstrap.",
+  );
   await command(store, run.id, "pause");
+  releaseBootstrap!();
+  heldRun = "";
   await until(
     async () => (await store.get("run", run.id)).state === "paused",
     30000,

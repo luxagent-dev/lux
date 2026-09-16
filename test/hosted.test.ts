@@ -225,6 +225,12 @@ test(
         "utf8",
       ),
     );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/007_finding_history.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);
@@ -1023,6 +1029,8 @@ test(
       });
       await runner.tool(verification, "verdict", {
         decision: "confirmed",
+        knownFindingsRevision: (await remote.knownFindings(run.id, {}))
+          .revision,
         explanation: "Fresh execution returns 200 instead of 401.",
         evidenceIds: [replay.id],
       });
@@ -1037,7 +1045,31 @@ test(
         ).rows[0]!.count,
         1,
       );
-      await remote.update("finding", finding.id, { status: "confirmed" });
+      await assert.rejects(
+        async () =>
+          remote.update("finding", finding.id, { status: "confirmed" }),
+        /finalizeFinding/,
+      );
+      await assert.rejects(
+        async () => remote.update("finding", finding.id, { evidenceIds: [] }),
+        /immutable/,
+      );
+      const known = await remote.knownFindings(run.id, {
+        findingId: finding.id,
+      });
+      assert.equal(known.findings[0]!.id, finding.id);
+      assert(!JSON.stringify(known).includes("private-test-value"));
+      await assert.rejects(remote.knownFindings(randomUUID(), {}), /Wrong run/);
+      await assert.rejects(
+        async () => remote.searchFindingRoots(project.id, {}),
+        /Unsupported/,
+      );
+      await remote.finalizeFinding(run.id, {
+        decision: "confirmed",
+        explanation: "Replay of saved verdict",
+        evidenceIds: [replay.id],
+        knownFindingsRevision: known.revision,
+      });
       assert.equal(await deliverPendingWebhooks(), 1);
       assert.equal(webhookRequests.length, 1);
       const deliveredWebhook = webhookRequests[0]!;
@@ -1068,6 +1100,78 @@ test(
           )
         ).rows[0]!.count,
         1,
+      );
+      const returnedBug = await alice.insert("finding", {
+        ...confirmedFinding,
+        status: "duplicate",
+        duplicateOf: finding.id,
+        duplicateReason: "Same independently reproduced failure after a fix",
+        regressionOf: finding.id,
+      });
+      await queueConfirmedFinding(alice, returnedBug);
+      await queueConfirmedFinding(alice, returnedBug);
+      assert.equal(await deliverPendingWebhooks(), 1);
+      const reopenedPayload = JSON.parse(webhookRequests.at(-1)!.body);
+      assert.equal(reopenedPayload.type, "finding.reopened");
+      assert.equal(reopenedPayload.finding.id, finding.id);
+      assert.equal(reopenedPayload.finding.occurrenceId, returnedBug.id);
+      const groupingRequest = (duplicateOf: string | null) =>
+        new Request(`${origin}/api/v1/findings/${returnedBug.id}/group`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            duplicateOf,
+            reason: "Owner reviewed the original reports",
+          }),
+        });
+      await assert.rejects(
+        hostedAPI(groupingRequest(null), owner, {
+          id: "read-only",
+          owner,
+          scopes: ["read"],
+        }),
+        /permit/,
+      );
+      await assert.rejects(
+        hostedAPI(groupingRequest(null), bob.owner, {
+          id: "other-owner",
+          owner: bob.owner,
+          scopes: ["write"],
+        }),
+        /not found/,
+      );
+      assert.equal(
+        (
+          await hostedAPI(groupingRequest(null), owner, {
+            id: "writer",
+            owner,
+            scopes: ["write"],
+          })
+        ).status,
+        200,
+      );
+      assert.equal(
+        (await alice.get("finding", returnedBug.id)).status,
+        "confirmed",
+      );
+      assert.equal(
+        (
+          await hostedAPI(groupingRequest(finding.id), owner, {
+            id: "writer",
+            owner,
+            scopes: ["write"],
+          })
+        ).status,
+        200,
+      );
+      assert.equal(
+        (await alice.get("finding", returnedBug.id)).duplicateOf,
+        finding.id,
+      );
+      assert.equal(
+        await deliverPendingWebhooks(),
+        0,
+        "A grouping correction must not send a new bug notification",
       );
       const providerCases = [
         {

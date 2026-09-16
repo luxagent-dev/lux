@@ -1,3 +1,8 @@
+import { readKnownFindings, finalizeFinding } from "../src/finding-history.ts";
+import type {
+  KnownFindingsQuery,
+  FindingVerdict,
+} from "../src/finding-history.ts";
 import { runLimits } from "../src/run-limits.ts";
 // Isolated workflow tests use a disposable SQLite directory.
 import { DatabaseSync } from "node:sqlite";
@@ -20,6 +25,54 @@ export class Store {
       CREATE INDEX IF NOT EXISTS record_run ON records(kind,json_extract(data,'$.runId'));
       CREATE TABLE IF NOT EXISTS calls (run_id TEXT, phase TEXT, call_id TEXT, state TEXT NOT NULL, result TEXT, PRIMARY KEY(run_id,phase,call_id));
       CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT NOT NULL, expires INTEGER NOT NULL);`);
+  }
+  knownFindings(runId: string, query: KnownFindingsQuery) {
+    return this.transaction(() => readKnownFindings(this, runId, query));
+  }
+  finalizeFinding(runId: string, verdict: FindingVerdict) {
+    return this.transaction(() => finalizeFinding(this, runId, verdict));
+  }
+  searchFindingRoots(
+    projectId: string,
+    input: KnownFindingsQuery & { fingerprint?: string },
+  ) {
+    const words = (input.query || "")
+      .toLowerCase()
+      .split(/\W+/)
+      .filter(Boolean);
+    const rank = (f: Records["finding"]) =>
+      (f.fingerprint === input.fingerprint ? 20000 : 0) +
+      (f.surface === input.surface ? 10000 : 0) +
+      words.filter((w) =>
+        `${f.title} ${f.expected} ${f.actual}`.toLowerCase().includes(w),
+      ).length;
+    return this.list("finding")
+      .filter(
+        (f) =>
+          f.projectId === projectId &&
+          f.status === "confirmed" &&
+          !f.duplicateOf &&
+          (!input.findingId || f.id === input.findingId),
+      )
+      .sort((a, b) => rank(b) - rank(a))
+      .slice(input.cursor || 0, (input.cursor || 0) + 11);
+  }
+  findingHistory(projectId: string, rootIds: string[]) {
+    const findings = this.list("finding").filter(
+      (f) =>
+        f.projectId === projectId &&
+        (rootIds.includes(f.id) ||
+          (!!f.duplicateOf && rootIds.includes(f.duplicateOf))),
+    );
+    const runIds = new Set(findings.map((f) => f.runId));
+    const ids = new Set(findings.map((f) => f.id));
+    return {
+      findings,
+      runs: this.list("run").filter(
+        (r) =>
+          runIds.has(r.id) || (!!r.fixCheck && ids.has(r.fixCheck.findingId)),
+      ),
+    };
   }
   list<K extends keyof Records>(kind: K): Records[K][] {
     return this.db
@@ -62,6 +115,21 @@ export class Store {
     this.db
       .prepare("UPDATE records SET data=? WHERE id=? AND kind=?")
       .run(JSON.stringify(row), id, kind);
+    if (kind === "run" && ("state" in changes || "fixResult" in changes)) {
+      const run = row as Records["run"];
+      if (
+        run.fixCheck &&
+        run.fixResult &&
+        "state" in changes &&
+        changes.state === "completed" &&
+        !run.uncertainWrite
+      ) {
+        const project = this.get("project", run.snapshot.project.id);
+        this.update("project", project.id, {
+          findingRevision: (project.findingRevision || 0) + 1,
+        });
+      }
+    }
     return row;
   }
   remove<K extends keyof Records>(kind: K, id: string) {

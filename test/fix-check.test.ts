@@ -170,7 +170,7 @@ test("fix check replays only saved HTTP actions, preserves evidence, and uses fr
     await f.runner.step(stopped.id);
     assert.equal(
       findingResolutions([f.finding], f.store.list("run"))[0]!.resolution,
-      "open",
+      "fixed",
     );
   } finally {
     await f.close();

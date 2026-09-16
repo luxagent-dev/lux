@@ -53,6 +53,12 @@ await pool.query(
     "utf8",
   ),
 );
+await pool.query(
+  await readFile(
+    new URL("../migrations/007_finding_history.sql", import.meta.url),
+    "utf8",
+  ),
+);
 const secret = randomBytes(32).toString("hex"),
   origin = "http://localhost:3197",
   userId = `user_${randomUUID()}`,

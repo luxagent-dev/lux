@@ -1,3 +1,4 @@
+import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
 import { runLimits } from "./run-limits.ts";
 import {
   redactEvidence,
@@ -25,7 +26,6 @@ import { toolDefinitions } from "./tools.ts";
 import { APIError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
 import { accountProvider, providerError } from "./account-openai.ts";
-import { queueConfirmedFinding } from "./outgoing-webhook.ts";
 
 export function canSendRunInput(
   run: Pick<Run, "state" | "deadline" | "remainingMs">,
@@ -87,6 +87,17 @@ async function storeOperation(
   secrets: string[] = [],
 ) {
   const id = run.id;
+  if (method === "knownFindings" || method === "finalizeFinding") {
+    ensure(args[0] === id, "Wrong run.", 403);
+    return method === "knownFindings"
+      ? store.knownFindings(id, knownFindingsSchema.parse(args[1]))
+      : store.finalizeFinding(
+          id,
+          verdictSchema.parse(
+            redactRecord(args[1] as Record<string, unknown>, secrets),
+          ),
+        );
+  }
   if (method === "get")
     return ownedRecord(
       store,
@@ -161,7 +172,19 @@ async function storeOperation(
         "This run already has 10 screenshots.",
       );
     if (kind === "finding")
-      ensure(data.status === "candidate", "New findings need verification.");
+      ensure(
+        data.status === "candidate" &&
+          ![
+            "duplicateOf",
+            "duplicateReason",
+            "verifiedAt",
+            "observedAt",
+            "regressionOf",
+            "comparisonRetries",
+            "verification",
+          ].some((key) => key in data),
+        "New findings need verification.",
+      );
     if (kind === "finding")
       ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
     return store.insert(
@@ -181,14 +204,11 @@ async function storeOperation(
       recordId = idSchema.parse(args[1]);
     await ownedRecord(store, id, kind, recordId);
     const data = z.record(z.string(), z.unknown()).parse(args[2]);
-    if (kind === "finding")
-      ensure(
-        Object.keys(data).every((k) =>
-          ["status", "verification", "evidenceIds", "duplicateOf"].includes(k),
-        ),
-        "Finding expectations are immutable.",
-        403,
-      );
+    ensure(
+      kind !== "finding",
+      "Finding expectations are immutable. Use finalizeFinding to save a verdict.",
+      403,
+    );
     if (kind === "resource")
       ensure(
         Object.keys(data).every((k) =>
@@ -290,6 +310,7 @@ async function storeOperation(
           "Fix result does not match the saved assertion and fresh evidence.",
           409,
         );
+        result.observedAt = evidence.createdAt;
       }
       const sessions = [
         data.sessionId,
@@ -352,29 +373,14 @@ async function storeOperation(
       if ("reportAttachments" in merged) delete merged.reportAttachments;
       workerRecords[kind].parse(merged);
     }
-    if (kind === "finding" && data.status === "confirmed") {
-      const current = await store.get("finding", recordId);
-      const duplicate = (await store.list("finding")).find(
-        (f) =>
-          f.id !== recordId &&
-          f.status === "confirmed" &&
-          f.fingerprint === current.fingerprint,
-      );
-      if (duplicate) {
-        data.status = "duplicate";
-        data.duplicateOf = duplicate.id;
-      }
-    }
     const updated = await store.update(
       kind,
       recordId,
       redactRecord(data, secrets),
     );
-    if (kind === "finding")
-      await queueConfirmedFinding(store, updated as Records["finding"]);
     return updated;
   }
-  throw new Error("Unsupported worker storage operation.");
+  throw new UserError("Unsupported worker storage operation.", 403);
 }
 class SessionNotStartedError extends UserError {}
 
@@ -718,9 +724,13 @@ export async function workerAPI(
                 await store.get("run", run.id),
                 input.method,
                 input.args,
-                ["event", "insert", "update", "finishCall"].includes(
-                  input.method,
-                )
+                [
+                  "event",
+                  "insert",
+                  "update",
+                  "finishCall",
+                  "finalizeFinding",
+                ].includes(input.method)
                   ? Object.values(
                       (await readLogin(store, run.snapshot.project.id)) || {},
                     )

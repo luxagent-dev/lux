@@ -38,6 +38,7 @@ test(
       "004_agent_connections",
       "005_account_allowances",
       "006_outgoing_webhooks",
+      "007_finding_history",
     ])
       await pool.query(
         await readFile(

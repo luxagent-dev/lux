@@ -1,3 +1,4 @@
+import { groupingSchema } from "./finding-inputs.ts";
 import { z } from "zod";
 import {
   agentSchema,
@@ -46,6 +47,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /runs/{id}/control": runControlSchema,
   "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": empty,
+  "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
   "POST /tests": customerTestSchema,
   "POST /tests/{id}/cleanup": empty,

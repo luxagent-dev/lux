@@ -188,9 +188,10 @@ export async function deleteWebhook(store: PostgresStore) {
 
 export async function queueConfirmedFinding(
   store: PostgresStore,
-  finding: Pick<Finding, "id" | "status">,
+  finding: Pick<Finding, "id" | "status"> &
+    Pick<Partial<Finding>, "regressionOf">,
 ) {
-  if (finding.status !== "confirmed") return;
+  if (finding.status !== "confirmed" && !finding.regressionOf) return;
   await store.query(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT $2,$1,id,$3 FROM lux_webhooks WHERE owner=$1
@@ -204,11 +205,12 @@ function eventPayload(delivery: DeliveryRow, finding: Finding, run: Run) {
   ensure(origin, "APP_ORIGIN is required.", 503);
   return {
     id: delivery.id,
-    type: "finding.confirmed",
+    type: finding.regressionOf ? "finding.reopened" : "finding.confirmed",
     createdAt: new Date(delivery.created_at).toISOString(),
     finding: {
-      id: finding.id,
-      url: `${origin.replace(/\/$/, "")}/#finding/${finding.id}`,
+      id: finding.duplicateOf || finding.id,
+      occurrenceId: finding.id,
+      url: `${origin.replace(/\/$/, "")}/#finding/${finding.duplicateOf || finding.id}`,
       title: finding.title,
       severity: finding.severity,
       surface: finding.surface,
@@ -242,7 +244,7 @@ function webhookRequest(
     ? unseal(row.secret_box, context(row, "secret"))
     : undefined;
   const event = eventPayload(delivery, finding, run);
-  const summary = `${finding.title}\n${event.finding.url}`;
+  const summary = `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`;
   let body: string;
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -251,7 +253,9 @@ function webhookRequest(
   if (row.kind === "github") {
     ensure(secret, "GitHub token is unavailable.");
     body = JSON.stringify({
-      event_type: "lux_finding_confirmed",
+      event_type: finding.regressionOf
+        ? "lux_finding_reopened"
+        : "lux_finding_confirmed",
       client_payload: event,
     });
     headers.accept = "application/vnd.github+json";
@@ -325,7 +329,11 @@ export async function deliverPendingWebhooks(
       ).rows[0] as WebhookRow | undefined;
       if (!row) continue;
       const finding = await store.get("finding", delivery.finding_id);
-      ensure(finding.status === "confirmed", "Finding is not confirmed.");
+      ensure(
+        finding.status === "confirmed" ||
+          (finding.status === "duplicate" && finding.regressionOf),
+        "Finding is not confirmed.",
+      );
       const run = await store.get("run", finding.runId);
       const request = webhookRequest(row, delivery, finding, run);
       const response = await send(request.target, {

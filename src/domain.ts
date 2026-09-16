@@ -202,7 +202,7 @@ export interface RecordBase {
   createdAt: string;
   updatedAt?: string;
 }
-export type Project = ProjectInput & RecordBase;
+export type Project = ProjectInput & RecordBase & { findingRevision?: number };
 export type Agent = AgentInput &
   RecordBase & {
     nextRunAt?: number;
@@ -263,7 +263,11 @@ export interface Run extends RecordBase {
   fixInFlight?: boolean;
   fixContext?: string;
   fixEvidenceId?: string;
-  fixResult?: { status: "fixed" | "still_failing"; evidenceId: string };
+  fixResult?: {
+    status: "fixed" | "still_failing";
+    evidenceId: string;
+    observedAt?: string;
+  };
   model?: string;
   prompts?: { explore: string; verify: string };
   snapshot: Snapshot;
@@ -283,6 +287,12 @@ export interface Run extends RecordBase {
   explorerSessionId?: string;
   verifierSessionIds: string[];
   candidateId?: string;
+  findingReview?: {
+    revision: number;
+    ids: string[];
+    completeIds: string[];
+    candidateId?: string;
+  };
   actions: number;
   deadline: number;
   remainingMs?: number;
@@ -362,6 +372,15 @@ export interface Finding extends RecordBase {
   method?: string;
   verification?: string;
   duplicateOf?: string;
+  duplicateReason?: string;
+  verifiedAt?: string;
+  observedAt?: string;
+  regressionOf?: string;
+  comparisonRetries?: number;
+  occurrenceCount?: number;
+  lastObservedAt?: string;
+  fixedAt?: string;
+  latestOccurrenceId?: string;
   resolution?: "open" | "fixed" | "still_failing";
   fixRunId?: string;
 }
@@ -391,6 +410,7 @@ export const activityDetailsSchema = z
   .object({
     tool: z.enum([
       "inspect_run",
+      "known_findings",
       "coverage",
       "http_request",
       "browser",

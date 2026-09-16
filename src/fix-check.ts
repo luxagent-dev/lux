@@ -18,31 +18,79 @@ export function findingResolutions(
   findings: Finding[],
   runs: Run[],
 ): Finding[] {
-  return findings.map((finding) => {
-    if (finding.status !== "confirmed") return finding;
-    // Storage returns newest runs first. Keep each attempt and its evidence.
-    const run = runs.find((r) => r.fixCheck?.findingId === finding.id);
-    return {
-      ...finding,
-      resolution:
-        run?.state === "completed" && !run.uncertainWrite
-          ? run.fixResult?.status || "open"
-          : "open",
-      fixRunId: run?.id,
-    };
-  });
+  const groups = new Map<string, Finding[]>();
+  for (const f of findings) {
+    if (!["confirmed", "duplicate"].includes(f.status)) continue;
+    const id = f.duplicateOf || f.id;
+    const group = groups.get(id) || [];
+    group.push(f);
+    groups.set(id, group);
+  }
+  const originals = new Map(findings.map((f) => [f.id, f.duplicateOf || f.id]));
+  const checks = new Map<string, Run[]>();
+  for (const run of runs) {
+    if (!run.fixCheck) continue;
+    const id = originals.get(run.fixCheck.findingId) || run.fixCheck.findingId;
+    const list = checks.get(id) || [];
+    list.push(run);
+    checks.set(id, list);
+  }
+  const time = (f: Finding) => f.observedAt || f.verifiedAt || f.createdAt;
+  const states = new Map<string, Partial<Finding>>();
+  for (const [id, group] of groups) {
+    const latest = group.reduce((a, b) => (time(a) > time(b) ? a : b));
+    const attempts = (checks.get(id) || []).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+    const valid = attempts
+      .filter(
+        (r) => r.state === "completed" && !r.uncertainWrite && r.fixResult,
+      )
+      .sort((a, b) =>
+        (b.fixResult!.observedAt || b.updatedAt || b.createdAt).localeCompare(
+          a.fixResult!.observedAt || a.updatedAt || a.createdAt,
+        ),
+      );
+    const check = valid[0];
+    const checkedAt =
+      check &&
+      (check.fixResult!.observedAt || check.updatedAt || check.createdAt);
+    const fixed = valid.find((r) => r.fixResult!.status === "fixed");
+    states.set(id, {
+      resolution: check
+        ? time(latest) > checkedAt!
+          ? "still_failing"
+          : check.fixResult!.status
+        : "open",
+      fixRunId: attempts[0]?.id,
+      fixedAt:
+        fixed &&
+        (fixed.fixResult!.observedAt || fixed.updatedAt || fixed.createdAt),
+      occurrenceCount: group.length,
+      lastObservedAt: time(latest),
+      latestOccurrenceId: latest.id,
+    });
+  }
+  return findings.map((f) => ({ ...f, ...states.get(f.duplicateOf || f.id) }));
 }
 
 export async function prepareFix(
   store: Storage,
   findingId: string,
 ): Promise<FixPreparation> {
-  const finding = await store.get("finding", findingId);
+  const original = await store.get("finding", findingId);
   ensure(
-    finding.status === "confirmed",
+    original.status === "confirmed",
     "Only confirmed findings can be checked.",
     409,
   );
+  const history = await store.findingHistory(original.projectId, [original.id]);
+  const resolved = findingResolutions(history.findings, history.runs).find(
+    (f) => f.id === original.id,
+  )!;
+  const finding =
+    history.findings.find((f) => f.id === resolved.latestOccurrenceId) ||
+    original;
   const source = await store.get("run", finding.runId);
   ensure(
     ["completed", "stopped"].includes(source.state),
@@ -78,7 +126,9 @@ export async function prepareFix(
   let reason = "The saved procedure cannot be replayed safely.";
   for (const target of targets) {
     try {
-      return prepareProcedure(source, finding, evidence, target);
+      const prepared = prepareProcedure(source, finding, evidence, target);
+      prepared.check.findingId = original.id;
+      return prepared;
     } catch (error) {
       reason = error instanceof Error ? error.message : reason;
     }

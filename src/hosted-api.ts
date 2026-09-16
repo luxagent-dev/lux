@@ -1,3 +1,4 @@
+import { groupFinding, groupingSchema } from "./finding-history.ts";
 import { credentialSchema, runControlSchema } from "./customer-inputs.ts";
 import {
   accountLimits,
@@ -491,6 +492,17 @@ export async function hostedAPI(
       },
     });
   }
+  const groupingId = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/group$/,
+  )?.[1];
+  if (groupingId && method === "PUT")
+    return send(
+      await groupFinding(
+        store,
+        groupingId,
+        groupingSchema.parse(await jsonBody(request)),
+      ),
+    );
   const findingMatch = path.match(
     /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,
   );
@@ -558,9 +570,9 @@ export async function hostedAPI(
       ).rows[0]!.count as number;
       if (runMatch[2] === "export") {
         const resolvedFindings = findingResolutions(
-          findings,
+          await store.list("finding"),
           await store.list("run"),
-        );
+        ).filter((f) => f.runId === id);
         async function* parts() {
           yield JSON.stringify({
             run,
@@ -612,7 +624,10 @@ export async function hostedAPI(
         run,
         events,
         evidence: evidence.map(evidenceSummary),
-        findings: findingResolutions(findings, await store.list("run")),
+        findings: findingResolutions(
+          await store.list("finding"),
+          await store.list("run"),
+        ).filter((f) => f.runId === id),
         coverage,
         resources,
       });

@@ -1,7 +1,27 @@
+import type {
+  KnownFindingsQuery,
+  KnownFindings,
+  FindingVerdict,
+  FinalizedFinding,
+  FindingHistory,
+} from "./finding-history.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 
 type Result<T> = T | Promise<T>;
 export interface Storage {
+  knownFindings(
+    runId: string,
+    query: KnownFindingsQuery,
+  ): Promise<KnownFindings>;
+  finalizeFinding(
+    runId: string,
+    verdict: FindingVerdict,
+  ): Promise<FinalizedFinding>;
+  searchFindingRoots(
+    projectId: string,
+    query: KnownFindingsQuery & { fingerprint?: string },
+  ): Result<Records["finding"][]>;
+  findingHistory(projectId: string, rootIds: string[]): Result<FindingHistory>;
   list<K extends keyof Records>(kind: K): Result<Records[K][]>;
   get<K extends keyof Records>(kind: K, id: string): Result<Records[K]>;
   insert<K extends keyof Records>(

@@ -608,6 +608,10 @@ pre {
   align-items: center;
   gap: 8px;
 }
+.finding-title {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
 .evidence-summary {
   flex: 1;
   align-items: flex-start;

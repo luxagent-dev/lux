@@ -21,7 +21,7 @@ export const customerGuide = {
   openaiKey:
     "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
   outgoingWebhook:
-    "Configure one outgoing webhook with PUT /account/webhook. Lux queues each new confirmed finding in the same database transaction as the finding update. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a webhook cancels its pending deliveries. GET returns status and a safe target label, never a secret or URL query. DELETE stops future delivery.",
+    "Configure one outgoing webhook with PUT /account/webhook. Lux queues each new confirmed finding and each verified recurrence after a fix (finding.reopened) in the same database transaction as the finding update. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a webhook cancels its pending deliveries. GET returns status and a safe target label, never a secret or URL query. DELETE stops future delivery.",
   copyAgent:
     "Read GET /agents/{id}, then POST /agents with its assignment fields, a new name, the destination projectId, and intervalMinutes:0. Use a new Idempotency-Key. Send only fields in the agent schema. The destination must belong to your account and provide the selected MCP tools. Its URL, credentials, and project notes apply to the copy. Runs and history are not copied. Review the target scope before enabling a schedule.",
   scheduledAgents:
@@ -202,6 +202,12 @@ export const customerGuide = {
       "/tests",
       "write",
       "Create isolated project and durable record: {name,project:projectSchema}",
+    ],
+    [
+      "PUT",
+      "/findings/{id}/group",
+      "write",
+      "Link a verified observation to an original bug in the same project, or separate it: {duplicateOf:uuid|null,reason}. Evidence is retained; the change is recorded in run activity.",
     ],
     ["GET", "/tests", "read", "List test records"],
     [

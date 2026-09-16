@@ -1,3 +1,4 @@
+import { groupFinding, groupingSchema } from "../src/finding-history.ts";
 // Test fixture only. All interactive use goes through the Next.js app.
 import {
   findingReport,
@@ -125,6 +126,19 @@ export async function createLux(
               await store.list("run"),
             ),
           });
+        const groupingId = path.match(
+          /^\/api\/findings\/([a-f0-9-]{36})\/group$/,
+        )?.[1];
+        if (groupingId && request.method === "PUT")
+          return send(
+            response,
+            200,
+            await groupFinding(
+              store,
+              groupingId,
+              groupingSchema.parse(await body(request)),
+            ),
+          );
         const fixFinding = path.match(
           /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
         )?.[1];
@@ -315,9 +329,9 @@ export async function createLux(
                   ? evidence
                   : evidence.map(evidenceSummary),
               findings: findingResolutions(
-                await store.forRun("finding", id),
+                await store.list("finding"),
                 await store.list("run"),
-              ),
+              ).filter((f) => f.runId === id),
               coverage: await store.forRun("coverage", id),
               resources: await store.forRun("resource", id),
             });

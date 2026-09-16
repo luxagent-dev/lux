@@ -7,6 +7,7 @@ const labels: Record<string, string> = {
   browser: "Browser action",
   mcp: "MCP tool call",
   inspect_run: "Run review",
+  known_findings: "Known bug review",
   register_cleanup: "Cleanup registration",
   candidate: "Finding submitted for verification",
   verdict: "Finding verification",
@@ -47,6 +48,10 @@ export function toolActivity(
         bug: "Confirmed bug recorded",
       };
       message = `${status[output.status] || "Test plan updated"}: ${output.description}`;
+    } else if (tool === "verdict" && output?.reviewRequired) {
+      message =
+        "Bug history changed. Compare the latest reports before publishing.";
+      details.description = output.instruction;
     } else if (["candidate", "verdict"].includes(tool) && output) {
       message = `${tool === "candidate" ? "Finding awaiting verification" : `Finding ${output.status}`}: ${output.title}`;
       details.description =

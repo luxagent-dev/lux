@@ -56,6 +56,11 @@ export const workerRecords = {
       method: z.string().max(10).optional(),
       verification: line.optional(),
       duplicateOf: id.optional(),
+      duplicateReason: line.optional(),
+      verifiedAt: z.string().datetime().optional(),
+      observedAt: z.string().datetime().optional(),
+      regressionOf: id.optional(),
+      comparisonRetries: z.number().int().min(0).max(3).optional(),
     })
     .strict(),
   resource: cleanupSchema
@@ -85,7 +90,11 @@ export const runPatch = z
     fixContext: id.optional(),
     fixEvidenceId: id.optional(),
     fixResult: z
-      .object({ status: z.enum(["fixed", "still_failing"]), evidenceId: id })
+      .object({
+        status: z.enum(["fixed", "still_failing"]),
+        evidenceId: id,
+        observedAt: z.string().datetime().optional(),
+      })
       .strict()
       .optional(),
     state: z

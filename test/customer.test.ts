@@ -66,6 +66,7 @@ test(
       "004_agent_connections.sql",
       "005_account_allowances.sql",
       "006_outgoing_webhooks.sql",
+      "007_finding_history.sql",
     ])
       await pool.query(
         await readFile(
