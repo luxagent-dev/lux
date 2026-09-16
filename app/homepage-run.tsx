@@ -1,195 +1,20 @@
-"use client";
-
-import { useEffect, useRef, useState } from "react";
 import styles from "./homepage.module.css";
 
 const origin = "https://staging.example.com";
-const steps = [
-  {
-    phase: "ready",
-    status: "Ready",
-    path: "/login",
-    screen: "login",
-    email: "",
-    passwordFilled: false,
-    activity: "",
-    actions: 0,
-    finding: "hidden",
-  },
-  {
-    phase: "exploring",
-    status: "Exploring",
-    path: "/login",
-    screen: "login",
-    email: "",
-    passwordFilled: false,
-    activity: "Opened the login page.",
-    actions: 3,
-    finding: "hidden",
-  },
-  {
-    phase: "exploring",
-    status: "Exploring",
-    path: "/login",
-    screen: "login",
-    email: "customer@example.com",
-    passwordFilled: true,
-    activity: "Signed in with the test account.",
-    actions: 8,
-    finding: "hidden",
-  },
-  {
-    phase: "exploring",
-    status: "Exploring",
-    path: "/account/password",
-    screen: "password",
-    email: "customer@example.com",
-    passwordFilled: true,
-    activity: "Submitted a password change.",
-    actions: 14,
-    finding: "hidden",
-  },
-  {
-    phase: "exploring",
-    status: "Exploring",
-    path: "/login",
-    screen: "login",
-    email: "customer@example.com",
-    passwordFilled: true,
-    activity: "Signed in again with the previous password.",
-    actions: 19,
-    finding: "hidden",
-  },
-  {
-    phase: "exploring",
-    status: "Exploring",
-    path: "/account",
-    screen: "welcome",
-    email: "customer@example.com",
-    passwordFilled: true,
-    activity:
-      "Finding awaiting verification: Password reset still accepts the previous password.",
-    actions: 21,
-    finding: "candidate",
-  },
-  {
-    phase: "verifying",
-    status: "Verifying",
-    path: "/login",
-    screen: "login",
-    email: "",
-    passwordFilled: false,
-    activity: "Started an independent verifier with a new session.",
-    actions: 22,
-    finding: "candidate",
-  },
-  {
-    phase: "verifying",
-    status: "Verifying",
-    path: "/account",
-    screen: "welcome",
-    email: "customer@example.com",
-    passwordFilled: true,
-    activity: "The verifier reproduced the same failure.",
-    actions: 28,
-    finding: "candidate",
-  },
-  {
-    phase: "confirmed",
-    status: "Confirmed",
-    path: "/account",
-    screen: "welcome",
-    email: "customer@example.com",
-    passwordFilled: true,
-    activity:
-      "Finding confirmed: Password reset still accepts the previous password.",
-    actions: 28,
-    finding: "confirmed",
-  },
-] as const;
-
-type Scene = (typeof steps)[number];
-const lastIndex = steps.length - 1;
-
-function sceneAt(index: number): Scene {
-  const clamped = Math.min(Math.max(index, 0), lastIndex);
-  const scene = steps[clamped];
-  if (scene) return scene;
-  return steps[0] as Scene;
-}
 
 export function HomepageStory() {
-  const runRef = useRef<HTMLElement>(null);
-  const played = useRef(false);
-  const [step, setStep] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [evidence, setEvidence] = useState<"screenshot" | "network">(
-    "screenshot",
-  );
-  const scene = sceneAt(step);
-  const activity = steps
-    .slice(1, step + 1)
-    .map((item) => item.activity)
-    .filter(Boolean);
-  const complete = step >= lastIndex;
-  const paused = !playing && step > 0 && !complete;
-
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setStep(lastIndex);
-      played.current = true;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const node = runRef.current;
-    if (!node) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry?.isIntersecting || played.current) return;
-        played.current = true;
-        setPlaying(true);
-      },
-      { threshold: 0.35 },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!playing || complete) {
-      if (complete) setPlaying(false);
-      return;
-    }
-    const timer = window.setTimeout(
-      () => setStep((current) => current + 1),
-      1300,
-    );
-    return () => window.clearTimeout(timer);
-  }, [playing, step, complete]);
-
-  const watch = () => {
-    played.current = true;
-    setEvidence("screenshot");
-    setStep(1);
-    setPlaying(true);
-  };
-
-  const replay = () => {
-    played.current = true;
-    setEvidence("screenshot");
-    setStep(0);
-    setPlaying(true);
-  };
-
   return (
-    <>
+    <div className={styles.story}>
+      <input
+        id="lux-run-play"
+        className={styles.playToggle}
+        type="checkbox"
+        aria-label="Watch this recorded run"
+      />
       <section
         className={styles.card}
         id="how-it-works"
         aria-labelledby="workflow-title"
-        ref={runRef}
       >
         <h2 id="workflow-title">How it works</h2>
         <p className={styles.intro}>
@@ -222,250 +47,330 @@ export function HomepageStory() {
 
         <div className={styles.run}>
           <div className={styles.runBar}>
-            <p className={styles.runStatus} aria-live="polite">
-              <span className={styles.statusDot} data-phase={scene.phase} />
-              {scene.status}
-              <span className={styles.runMeta}>
-                {scene.actions} of 100 actions · 20-minute limit
+            <div className={styles.runStatus} aria-live="polite">
+              <span className={`${styles.layer} ${styles.statusReady}`}>
+                <span className={styles.statusDot} data-phase="ready" />
+                Ready
+                <span className={styles.runMeta}>
+                  0 of 100 actions · 20-minute limit
+                </span>
               </span>
-            </p>
-            <div className={styles.runActions}>
-              {playing ? (
-                <button
-                  type="button"
-                  className={styles.secondary}
-                  onClick={() => setPlaying(false)}
-                >
-                  Stop
-                </button>
-              ) : null}
-              {paused ? (
-                <button
-                  type="button"
-                  className={styles.secondary}
-                  onClick={() => setPlaying(true)}
-                >
-                  Continue
-                </button>
-              ) : null}
-              {complete || (!playing && step === 0) ? (
-                <button
-                  type="button"
-                  className={styles.secondary}
-                  onClick={complete ? replay : watch}
-                >
-                  {complete ? "Replay" : "Watch this run"}
-                </button>
-              ) : null}
-              {paused ? (
-                <button
-                  type="button"
-                  className={styles.secondary}
-                  onClick={replay}
-                >
-                  Replay
-                </button>
-              ) : null}
+              <span className={`${styles.layer} ${styles.status1}`}>
+                <span className={styles.statusDot} data-phase="exploring" />
+                Exploring
+                <span className={styles.runMeta}>
+                  3 of 100 actions · 20-minute limit
+                </span>
+              </span>
+              <span className={`${styles.layer} ${styles.status2}`}>
+                <span className={styles.statusDot} data-phase="exploring" />
+                Exploring
+                <span className={styles.runMeta}>
+                  8 of 100 actions · 20-minute limit
+                </span>
+              </span>
+              <span className={`${styles.layer} ${styles.status3}`}>
+                <span className={styles.statusDot} data-phase="exploring" />
+                Exploring
+                <span className={styles.runMeta}>
+                  14 of 100 actions · 20-minute limit
+                </span>
+              </span>
+              <span className={`${styles.layer} ${styles.status4}`}>
+                <span className={styles.statusDot} data-phase="exploring" />
+                Exploring
+                <span className={styles.runMeta}>
+                  19 of 100 actions · 20-minute limit
+                </span>
+              </span>
+              <span className={`${styles.layer} ${styles.status5}`}>
+                <span className={styles.statusDot} data-phase="exploring" />
+                Exploring
+                <span className={styles.runMeta}>
+                  21 of 100 actions · 20-minute limit
+                </span>
+              </span>
+              <span className={`${styles.layer} ${styles.status6}`}>
+                <span className={styles.statusDot} data-phase="verifying" />
+                Verifying
+                <span className={styles.runMeta}>
+                  22 of 100 actions · 20-minute limit
+                </span>
+              </span>
+              <span className={`${styles.layer} ${styles.status7}`}>
+                <span className={styles.statusDot} data-phase="verifying" />
+                Verifying
+                <span className={styles.runMeta}>
+                  28 of 100 actions · 20-minute limit
+                </span>
+              </span>
+              <span className={`${styles.layer} ${styles.status8}`}>
+                <span className={styles.statusDot} data-phase="confirmed" />
+                Confirmed
+                <span className={styles.runMeta}>
+                  28 of 100 actions · 20-minute limit
+                </span>
+              </span>
             </div>
+            <label htmlFor="lux-run-play" className={styles.secondary}>
+              <span className={styles.watchLabel}>Watch this run</span>
+              <span className={styles.stopLabel}>Stop</span>
+            </label>
           </div>
 
           <div className={styles.browser} aria-hidden="true">
             <div className={styles.urlBar}>
-              <span className={styles.url}>{origin + scene.path}</span>
+              <span className={`${styles.layer} ${styles.urlReady}`}>
+                <span className={styles.url}>{origin}/login</span>
+              </span>
+              <span className={`${styles.layer} ${styles.url1}`}>
+                <span className={styles.url}>{origin}/login</span>
+              </span>
+              <span className={`${styles.layer} ${styles.url2}`}>
+                <span className={styles.url}>{origin}/login</span>
+              </span>
+              <span className={`${styles.layer} ${styles.url3}`}>
+                <span className={styles.url}>{origin}/account/password</span>
+              </span>
+              <span className={`${styles.layer} ${styles.url4}`}>
+                <span className={styles.url}>{origin}/login</span>
+              </span>
+              <span className={`${styles.layer} ${styles.url5}`}>
+                <span className={styles.url}>{origin}/account</span>
+              </span>
+              <span className={`${styles.layer} ${styles.url6}`}>
+                <span className={styles.url}>{origin}/login</span>
+              </span>
+              <span className={`${styles.layer} ${styles.url7}`}>
+                <span className={styles.url}>{origin}/account</span>
+              </span>
+              <span className={`${styles.layer} ${styles.url8}`}>
+                <span className={styles.url}>{origin}/account</span>
+              </span>
             </div>
-            <DemoApp scene={scene} />
+            <div className={styles.screens}>
+              <div className={`${styles.layer} ${styles.screenReady}`}>
+                <LoginScreen email="" filled={false} />
+              </div>
+              <div className={`${styles.layer} ${styles.screen1}`}>
+                <LoginScreen email="" filled={false} />
+              </div>
+              <div className={`${styles.layer} ${styles.screen2}`}>
+                <LoginScreen email="customer@example.com" filled />
+              </div>
+              <div className={`${styles.layer} ${styles.screen3}`}>
+                <PasswordScreen />
+              </div>
+              <div className={`${styles.layer} ${styles.screen4}`}>
+                <LoginScreen email="customer@example.com" filled />
+              </div>
+              <div className={`${styles.layer} ${styles.screen5}`}>
+                <AccountScreen />
+              </div>
+              <div className={`${styles.layer} ${styles.screen6}`}>
+                <LoginScreen email="" filled={false} />
+              </div>
+              <div className={`${styles.layer} ${styles.screen7}`}>
+                <AccountScreen />
+              </div>
+              <div className={`${styles.layer} ${styles.screen8}`}>
+                <AccountScreen />
+              </div>
+            </div>
           </div>
 
-          {activity.length ? (
-            <ol className={styles.activity} aria-live="polite">
-              {activity.slice(-4).map((line, index, list) => (
-                <li
-                  key={`${line}-${index}`}
-                  data-current={index === list.length - 1 ? "true" : "false"}
-                >
-                  {line}
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className={styles.activityEmpty}>
-              Start the run to see what the agent does.
-            </p>
-          )}
+          <p className={styles.activityEmpty}>
+            Start the run to see what the agent does.
+          </p>
+          <ol className={styles.activity}>
+            <li className={styles.line1}>Opened the login page.</li>
+            <li className={styles.line2}>Signed in with the test account.</li>
+            <li className={styles.line3}>Submitted a password change.</li>
+            <li className={styles.line4}>
+              Signed in again with the previous password.
+            </li>
+            <li className={styles.line5}>
+              Finding awaiting verification: Password reset still accepts the
+              previous password.
+            </li>
+            <li className={styles.line6}>
+              Started an independent verifier with a new session.
+            </li>
+            <li className={styles.line7}>
+              The verifier reproduced the same failure.
+            </li>
+            <li className={styles.line8}>
+              Finding confirmed: Password reset still accepts the previous
+              password.
+            </li>
+          </ol>
         </div>
       </section>
 
       <section
-        className={styles.card}
+        className={`${styles.card} ${styles.finding}`}
         aria-labelledby="finding-title"
         id="finding"
       >
-        <p className={styles.findingStatus}>
-          <span
-            className={styles.statusDot}
-            data-phase={
-              scene.finding === "confirmed"
-                ? "confirmed"
-                : scene.finding === "candidate"
-                  ? "verifying"
-                  : "ready"
-            }
-          />
-          {scene.finding === "confirmed"
-            ? "Confirmed"
-            : scene.finding === "candidate"
-              ? "Awaiting verification"
-              : "No finding yet"}
-        </p>
-        <h2 id="finding-title">
-          {scene.finding === "hidden"
-            ? "Waiting for a confirmed finding"
-            : "Password reset still accepts the previous password"}
-        </h2>
-        {scene.finding === "hidden" ? (
+        <div className={styles.findingReady}>
+          <p className={styles.findingStatus}>
+            <span className={styles.statusDot} data-phase="ready" />
+            No finding yet
+          </p>
+          <h2 id="finding-title">Waiting for a confirmed finding</h2>
           <p className={styles.intro}>
             Findings appear after the recorded evidence passes verification. The
             explorer can propose a bug. A separate verifier has to reproduce it
             with a fresh identity before Lux confirms it.
           </p>
-        ) : (
-          <>
-            <dl className={styles.facts}>
-              <div>
-                <dt>Surface</dt>
-                <dd>POST /account/password</dd>
-              </div>
-              <div>
-                <dt>Expected</dt>
-                <dd>
-                  After a successful password change, the previous password must
-                  not sign the customer in.
-                </dd>
-              </div>
-              <div>
-                <dt>Actual</dt>
-                <dd>
-                  A new session authenticated with the previous password and
-                  reached /account.
-                </dd>
-              </div>
-              <div>
-                <dt>Verification</dt>
-                <dd>
-                  {scene.finding === "confirmed"
-                    ? "An independent verifier reproduced the same failure with a fresh identity."
-                    : "A verifier is replaying the saved steps with a new session."}
-                </dd>
-              </div>
-            </dl>
-            {scene.finding === "confirmed" ? (
-              <div className={styles.evidence}>
-                <div className={styles.evidenceNav}>
-                  <button
-                    type="button"
-                    aria-pressed={evidence === "screenshot"}
-                    className={styles.evidenceTab}
-                    onClick={() => setEvidence("screenshot")}
-                  >
-                    Screenshot
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={evidence === "network"}
-                    className={styles.evidenceTab}
-                    onClick={() => setEvidence("network")}
-                  >
-                    Network
-                  </button>
+        </div>
+        <div className={styles.findingCandidate}>
+          <p className={styles.findingStatus}>
+            <span className={styles.statusDot} data-phase="verifying" />
+            Awaiting verification
+          </p>
+          <h2>Password reset still accepts the previous password</h2>
+          <FindingFacts verification="A verifier is replaying the saved steps with a new session." />
+        </div>
+        <div className={styles.findingConfirmed}>
+          <p className={styles.findingStatus}>
+            <span className={styles.statusDot} data-phase="confirmed" />
+            Confirmed
+          </p>
+          <h2>Password reset still accepts the previous password</h2>
+          <FindingFacts verification="An independent verifier reproduced the same failure with a fresh identity." />
+          <div className={styles.evidence}>
+            <input
+              id="lux-evidence-screenshot"
+              className={styles.evidenceToggle}
+              type="radio"
+              name="lux-evidence"
+              defaultChecked
+            />
+            <input
+              id="lux-evidence-network"
+              className={styles.evidenceToggle}
+              type="radio"
+              name="lux-evidence"
+            />
+            <div className={styles.evidenceNav}>
+              <label
+                htmlFor="lux-evidence-screenshot"
+                className={`${styles.evidenceTab} ${styles.shotTab}`}
+              >
+                Screenshot
+              </label>
+              <label
+                htmlFor="lux-evidence-network"
+                className={`${styles.evidenceTab} ${styles.netTab}`}
+              >
+                Network
+              </label>
+            </div>
+            <div className={styles.screenshotEvidence}>
+              <div className={styles.browser}>
+                <div className={styles.urlBar}>
+                  <span className={styles.url}>{origin}/account</span>
                 </div>
-                {evidence === "screenshot" ? (
-                  <div className={styles.browser}>
-                    <div className={styles.urlBar}>
-                      <span className={styles.url}>{origin}/account</span>
-                    </div>
-                    <DemoApp
-                      scene={{
-                        screen: "welcome",
-                        email: "customer@example.com",
-                        passwordFilled: true,
-                      }}
-                    />
-                  </div>
-                ) : (
-                  <ul className={styles.network}>
-                    <li>
-                      <span>POST /account/password</span>
-                      <span>200</span>
-                    </li>
-                    <li>
-                      <span>POST /login</span>
-                      <span>200</span>
-                    </li>
-                    <li>
-                      <span>GET /account</span>
-                      <span>200</span>
-                    </li>
-                  </ul>
-                )}
+                <AccountScreen />
               </div>
-            ) : null}
-          </>
-        )}
+            </div>
+            <ul className={styles.network}>
+              <li>
+                <span>POST /account/password</span>
+                <span>200</span>
+              </li>
+              <li>
+                <span>POST /login</span>
+                <span>200</span>
+              </li>
+              <li>
+                <span>GET /account</span>
+                <span>200</span>
+              </li>
+            </ul>
+          </div>
+        </div>
       </section>
-    </>
+    </div>
   );
 }
 
-function DemoApp({
-  scene,
-}: {
-  scene: Pick<Scene, "screen" | "email"> & { passwordFilled?: boolean };
-}) {
-  if (scene.screen === "password") {
-    return (
-      <div className={styles.app}>
-        <p className={styles.appHeading}>Change password</p>
-        <div className={styles.appField}>
-          <span>Current password</span>
-          <span className={styles.appValue}>••••••••</span>
-        </div>
-        <div className={styles.appField}>
-          <span>New password</span>
-          <span className={styles.appValue}>••••••••</span>
-        </div>
-        <span className={styles.appButton}>Save password</span>
+function FindingFacts({ verification }: { verification: string }) {
+  return (
+    <dl className={styles.facts}>
+      <div>
+        <dt>Surface</dt>
+        <dd>POST /account/password</dd>
       </div>
-    );
-  }
-  if (scene.screen === "welcome") {
-    return (
-      <div className={styles.app}>
-        <p className={styles.appHeading}>Account</p>
-        <p className={styles.appBody}>
-          You are signed in as {scene.email || "customer@example.com"}.
-        </p>
-        <p className={styles.appBody}>Password last changed just now.</p>
+      <div>
+        <dt>Expected</dt>
+        <dd>
+          After a successful password change, the previous password must not
+          sign the customer in.
+        </dd>
       </div>
-    );
-  }
+      <div>
+        <dt>Actual</dt>
+        <dd>
+          A new session authenticated with the previous password and reached
+          /account.
+        </dd>
+      </div>
+      <div>
+        <dt>Verification</dt>
+        <dd>{verification}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function LoginScreen({ email, filled }: { email: string; filled: boolean }) {
   return (
     <div className={styles.app}>
       <p className={styles.appHeading}>Sign in</p>
       <div className={styles.appField}>
         <span>Email</span>
-        <span className={scene.email ? styles.appValue : styles.appEmpty}>
-          {scene.email || "Email"}
+        <span className={email ? styles.appValue : styles.appEmpty}>
+          {email || "Email"}
         </span>
       </div>
       <div className={styles.appField}>
         <span>Password</span>
-        <span
-          className={scene.passwordFilled ? styles.appValue : styles.appEmpty}
-        >
-          {scene.passwordFilled ? "••••••••" : "Password"}
+        <span className={filled ? styles.appValue : styles.appEmpty}>
+          {filled ? "••••••••" : "Password"}
         </span>
       </div>
       <span className={styles.appButton}>Continue</span>
+    </div>
+  );
+}
+
+function PasswordScreen() {
+  return (
+    <div className={styles.app}>
+      <p className={styles.appHeading}>Change password</p>
+      <div className={styles.appField}>
+        <span>Current password</span>
+        <span className={styles.appValue}>••••••••</span>
+      </div>
+      <div className={styles.appField}>
+        <span>New password</span>
+        <span className={styles.appValue}>••••••••</span>
+      </div>
+      <span className={styles.appButton}>Save password</span>
+    </div>
+  );
+}
+
+function AccountScreen() {
+  return (
+    <div className={styles.app}>
+      <p className={styles.appHeading}>Account</p>
+      <p className={styles.appBody}>
+        You are signed in as customer@example.com.
+      </p>
+      <p className={styles.appBody}>Password last changed just now.</p>
     </div>
   );
 }

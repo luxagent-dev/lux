@@ -153,6 +153,19 @@
 .intro {
   margin-top: 25px;
 }
+.story {
+  position: relative;
+}
+.playToggle,
+.evidenceToggle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .assignment,
 .facts {
   display: grid;
@@ -201,13 +214,33 @@
 }
 .runStatus,
 .findingStatus {
+  display: grid;
+  align-items: center;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.runStatus .layer,
+.urlBar .layer,
+.screens .layer {
+  grid-area: 1 / 1;
+}
+.layer {
+  opacity: 0;
+  visibility: hidden;
+}
+.statusReady,
+.urlReady,
+.screenReady,
+.findingReady {
+  opacity: 1;
+  visibility: visible;
+}
+.runStatus .layer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.4;
 }
 .runMeta {
   flex-basis: 100%;
@@ -236,6 +269,19 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.stopLabel {
+  display: none;
+}
+.story:has(.playToggle:checked) .watchLabel {
+  display: none;
+}
+.story:has(.playToggle:checked) .stopLabel {
+  display: inline;
+}
+.story:has(.playToggle:focus-visible) .secondary {
+  outline: 2px solid var(--home-accent);
+  outline-offset: 6px;
+}
 .home .secondary {
   display: inline-flex;
   align-items: center;
@@ -260,8 +306,12 @@
   background: #fffdfb;
 }
 .urlBar {
+  display: grid;
   padding: 10px 14px;
   border-bottom: 1px solid #2921291a;
+}
+.screens {
+  display: grid;
 }
 .url {
   display: block;
@@ -332,15 +382,36 @@
   line-height: 1.55;
 }
 .activity {
+  display: none;
   list-style: none;
 }
 .activity li {
+  opacity: 0;
   border-top: 1px solid #29212926;
   padding: 12px 0;
 }
 .activity li:last-child {
   padding-bottom: 0;
   font-weight: 500;
+}
+.story:has(.playToggle:checked) .activityEmpty {
+  display: none;
+}
+.story:has(.playToggle:checked) .activity {
+  display: block;
+}
+.finding {
+  display: block;
+}
+.findingReady,
+.findingCandidate,
+.findingConfirmed {
+  overflow: hidden;
+}
+.findingCandidate,
+.findingConfirmed {
+  max-height: 0;
+  opacity: 0;
 }
 .findingStatus {
   margin: 0 0 12px;
@@ -359,15 +430,24 @@
   border-radius: 10px;
   background: transparent;
   font-size: 14px;
+  cursor: pointer;
 }
-.home .evidenceTab[aria-pressed="true"] {
+.story:has(:global(#lux-evidence-screenshot):checked) .shotTab,
+.story:has(:global(#lux-evidence-network):checked) .netTab {
   border-color: #29212926;
   background: #fffdfb;
 }
 .network {
+  display: none;
   margin: 0;
   padding: 4px 0 0;
   list-style: none;
+}
+.story:has(:global(#lux-evidence-network):checked) .screenshotEvidence {
+  display: none;
+}
+.story:has(:global(#lux-evidence-network):checked) .network {
+  display: block;
 }
 .network li {
   display: flex;
@@ -379,6 +459,263 @@
 }
 .network li:last-child {
   padding-bottom: 0;
+}
+.story:has(.playToggle:checked) .statusReady,
+.story:has(.playToggle:checked) .urlReady,
+.story:has(.playToggle:checked) .screenReady {
+  opacity: 0;
+  visibility: hidden;
+}
+.story:has(.playToggle:checked) .status1,
+.story:has(.playToggle:checked) .url1,
+.story:has(.playToggle:checked) .screen1 {
+  animation: beat1 12s linear forwards;
+}
+.story:has(.playToggle:checked) .status2,
+.story:has(.playToggle:checked) .url2,
+.story:has(.playToggle:checked) .screen2 {
+  animation: beat2 12s linear forwards;
+}
+.story:has(.playToggle:checked) .status3,
+.story:has(.playToggle:checked) .url3,
+.story:has(.playToggle:checked) .screen3 {
+  animation: beat3 12s linear forwards;
+}
+.story:has(.playToggle:checked) .status4,
+.story:has(.playToggle:checked) .url4,
+.story:has(.playToggle:checked) .screen4 {
+  animation: beat4 12s linear forwards;
+}
+.story:has(.playToggle:checked) .status5,
+.story:has(.playToggle:checked) .url5,
+.story:has(.playToggle:checked) .screen5 {
+  animation: beat5 12s linear forwards;
+}
+.story:has(.playToggle:checked) .status6,
+.story:has(.playToggle:checked) .url6,
+.story:has(.playToggle:checked) .screen6 {
+  animation: beat6 12s linear forwards;
+}
+.story:has(.playToggle:checked) .status7,
+.story:has(.playToggle:checked) .url7,
+.story:has(.playToggle:checked) .screen7 {
+  animation: beat7 12s linear forwards;
+}
+.story:has(.playToggle:checked) .status8,
+.story:has(.playToggle:checked) .url8,
+.story:has(.playToggle:checked) .screen8 {
+  animation: beat8 12s linear forwards;
+}
+.story:has(.playToggle:checked) .findingReady {
+  animation: hideReady 12s linear forwards;
+}
+.story:has(.playToggle:checked) .findingCandidate {
+  animation: showCandidate 12s linear forwards;
+}
+.story:has(.playToggle:checked) .findingConfirmed {
+  animation: showConfirmed 12s linear forwards;
+}
+.story:has(.playToggle:checked) .line1 {
+  animation: fadeIn 0.2s 0s forwards;
+}
+.story:has(.playToggle:checked) .line2 {
+  animation: fadeIn 0.2s 1.5s forwards;
+}
+.story:has(.playToggle:checked) .line3 {
+  animation: fadeIn 0.2s 3s forwards;
+}
+.story:has(.playToggle:checked) .line4 {
+  animation: fadeIn 0.2s 4.5s forwards;
+}
+.story:has(.playToggle:checked) .line5 {
+  animation: fadeIn 0.2s 6s forwards;
+}
+.story:has(.playToggle:checked) .line6 {
+  animation: fadeIn 0.2s 7.5s forwards;
+}
+.story:has(.playToggle:checked) .line7 {
+  animation: fadeIn 0.2s 9s forwards;
+}
+.story:has(.playToggle:checked) .line8 {
+  animation: fadeIn 0.2s 10.5s forwards;
+}
+@keyframes beat1 {
+  0%,
+  12.49% {
+    opacity: 1;
+    visibility: visible;
+  }
+  12.5%,
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes beat2 {
+  0%,
+  12.49% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  12.5%,
+  24.99% {
+    opacity: 1;
+    visibility: visible;
+  }
+  25%,
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes beat3 {
+  0%,
+  24.99% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  25%,
+  37.49% {
+    opacity: 1;
+    visibility: visible;
+  }
+  37.5%,
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes beat4 {
+  0%,
+  37.49% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  37.5%,
+  49.99% {
+    opacity: 1;
+    visibility: visible;
+  }
+  50%,
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes beat5 {
+  0%,
+  49.99% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  50%,
+  62.49% {
+    opacity: 1;
+    visibility: visible;
+  }
+  62.5%,
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes beat6 {
+  0%,
+  62.49% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  62.5%,
+  74.99% {
+    opacity: 1;
+    visibility: visible;
+  }
+  75%,
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes beat7 {
+  0%,
+  74.99% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  75%,
+  87.49% {
+    opacity: 1;
+    visibility: visible;
+  }
+  87.5%,
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes beat8 {
+  0%,
+  87.49% {
+    opacity: 0;
+    visibility: hidden;
+  }
+  87.5%,
+  100% {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+@keyframes hideReady {
+  0%,
+  49.99% {
+    max-height: 24em;
+    opacity: 1;
+  }
+  50%,
+  100% {
+    max-height: 0;
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes showCandidate {
+  0%,
+  49.99% {
+    max-height: 0;
+    opacity: 0;
+    visibility: hidden;
+  }
+  50%,
+  87.49% {
+    max-height: 48em;
+    opacity: 1;
+    visibility: visible;
+  }
+  87.5%,
+  100% {
+    max-height: 0;
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes showConfirmed {
+  0%,
+  87.49% {
+    max-height: 0;
+    opacity: 0;
+    visibility: hidden;
+  }
+  87.5%,
+  100% {
+    max-height: 80em;
+    opacity: 1;
+    visibility: visible;
+  }
+}
+@keyframes fadeIn {
+  to {
+    opacity: 1;
+  }
 }
 .controlNote {
   margin: 28px 0 25px;
@@ -490,10 +827,60 @@
   .content {
     scroll-behavior: auto;
   }
-  .home .cta {
-    transition: none;
-  }
+  .home .cta,
   .home .secondary {
     transition: none;
+  }
+  .statusReady,
+  .urlReady,
+  .screenReady,
+  .findingReady,
+  .activityEmpty,
+  .status1,
+  .url1,
+  .screen1,
+  .status2,
+  .url2,
+  .screen2,
+  .status3,
+  .url3,
+  .screen3,
+  .status4,
+  .url4,
+  .screen4,
+  .status5,
+  .url5,
+  .screen5,
+  .status6,
+  .url6,
+  .screen6,
+  .status7,
+  .url7,
+  .screen7,
+  .findingCandidate {
+    animation: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    max-height: 0 !important;
+  }
+  .status8,
+  .url8,
+  .screen8,
+  .findingConfirmed,
+  .activity,
+  .activity li {
+    animation: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    max-height: none !important;
+  }
+  .activity {
+    display: block !important;
+  }
+  .activityEmpty {
+    display: none !important;
+  }
+  .home .secondary {
+    display: none;
   }
 }
