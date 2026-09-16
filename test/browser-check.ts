@@ -36,6 +36,7 @@ try {
   await page.getByRole("heading", { name: "No agents" }).waitFor();
   const brand = page.getByRole("button", { name: "Lux home", exact: true });
   await brand.waitFor();
+  await brand.locator("img").evaluate((image: HTMLImageElement) => image.decode());
   assert(
     await brand
       .locator("img")
