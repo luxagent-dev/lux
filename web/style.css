@@ -900,6 +900,7 @@ pre {
 #editor-form,
 #openai-form,
 #token-form,
+#outgoing-webhook-form,
 #workspace-form {
   display: grid;
   gap: 15px;
@@ -1046,7 +1047,7 @@ pre {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .usage-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px 12px;
@@ -1067,6 +1068,19 @@ pre {
   }
   .page-shell {
     padding: 24px 15px 48px;
+  }
+  .run-layout [role="tablist"] {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    height: auto;
+    overflow: visible;
+  }
+  .run-layout [role="tab"] {
+    min-width: 0;
+    min-height: 44px;
+    justify-content: center;
+    padding-inline: 2px;
   }
   .page-top,
   .detail-head {
@@ -1095,7 +1109,7 @@ pre {
   }
   .table-card th:last-child,
   .table-card td:last-child {
-    width: 96px;
+    width: 116px;
   }
   .table-card td,
   .table-card th {
@@ -1147,6 +1161,22 @@ pre {
   .record-row {
     align-items: stretch;
     flex-direction: column;
+  }
+}
+
+@media (pointer: coarse) {
+  .mobile-nav-trigger button,
+  .lux-sidebar [data-sidebar="menu-button"],
+  .lux-sidebar [data-sidebar="trigger"],
+  .table-card td button,
+  .evidence-filters button,
+  .dialog-heading button {
+    min-height: 44px;
+  }
+  .mobile-nav-trigger button,
+  .table-card td button,
+  .dialog-heading button {
+    min-width: 44px;
   }
 }
 

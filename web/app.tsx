@@ -221,100 +221,23 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   return (
     <Sidebar.Provider
       defaultOpen
-      mobileBreakpoint={760}
+      mobileBreakpoint={900}
       style={{ "--sidebar-width": "204px" } as React.CSSProperties}
     >
       <WorkspaceSidebar section={section}>
-        <DropdownMenu>
-          <DropdownMenu.Trigger
-            render={
-              <Sidebar.MenuButton
-                icon={GearIcon}
-                tooltip="Settings"
-                aria-label="Settings"
-              >
-                Settings
-              </Sidebar.MenuButton>
-            }
-          />
-          <DropdownMenu.Content
-            side="top"
-            align="start"
-            className="settings-menu"
-          >
-            <DropdownMenu.Item
-              icon={<GearIcon />}
-              onClick={() => setDialog("workspace")}
-            >
-              Workspace
-            </DropdownMenu.Item>
-            {state.hosted ? (
-              <DropdownMenu.Item
-                icon={<RobotIcon />}
-                onClick={() => setDialog("connections")}
-              >
-                Connect your agent
-              </DropdownMenu.Item>
-            ) : null}
-            {state.hosted ? (
-              <DropdownMenu.Item
-                icon={<ShieldCheckIcon />}
-                onClick={() => setDialog("tokens")}
-              >
-                API tokens
-              </DropdownMenu.Item>
-            ) : null}
-            {state.hosted ? (
-              <DropdownMenu.Item
-                icon={<KeyIcon />}
-                onClick={() => setDialog("openai")}
-              >
-                <span>
-                  <span>OpenAI key</span>
-                  <small className="settings-key-status">
-                    {connectionText(state)}
-                  </small>
-                </span>
-              </DropdownMenu.Item>
-            ) : null}
-            {state.hosted ? (
-              <DropdownMenu.Item
-                icon={<KeyIcon />}
-                onClick={() => openEditor({ type: "credential" })}
-              >
-                Credentials
-              </DropdownMenu.Item>
-            ) : null}
-            {state.hosted ? (
-              <DropdownMenu.Item
-                icon={<WrenchIcon />}
-                onClick={() => setDialog("webhook")}
-              >
-                Outgoing webhook
-              </DropdownMenu.Item>
-            ) : null}
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item
-              icon={<PlusIcon />}
-              onClick={() => openEditor({ type: "project" })}
-            >
-              Add project
-            </DropdownMenu.Item>
-            {accountAction ? (
-              <>
-                <DropdownMenu.Separator />
-                <DropdownMenu.Item render={accountAction} />
-              </>
-            ) : null}
-          </DropdownMenu.Content>
-        </DropdownMenu>
+        <WorkspaceSettings
+          state={state}
+          setDialog={setDialog}
+          openEditor={openEditor}
+          accountAction={accountAction}
+        />
       </WorkspaceSidebar>
       <main className="app-main">
         <header
           className={`app-header${canCreate ? " app-header-mobile-only" : ""}`}
         >
           <div className="mobile-nav-trigger">
-            <Sidebar.Trigger />
+            <MobileNavTrigger />
           </div>
           {route.name === "run" ? (
             <BackLink href="#runs">All runs</BackLink>
@@ -570,6 +493,113 @@ function WorkspaceSidebar({
         <Sidebar.Trigger />
       </Sidebar.Footer>
     </Sidebar>
+  );
+}
+
+function MobileNavTrigger() {
+  const { openMobile } = useSidebar();
+  return (
+    <Sidebar.Trigger
+      aria-label={openMobile ? "Close navigation" : "Open navigation"}
+      aria-expanded={openMobile}
+    />
+  );
+}
+
+function WorkspaceSettings({
+  state,
+  setDialog,
+  openEditor,
+  accountAction,
+}: {
+  state: State;
+  setDialog: (name: DialogName) => void;
+  openEditor: (editor: EditorState) => void;
+  accountAction?: ReactElement;
+}) {
+  const { isMobile, setOpenMobile } = useSidebar();
+  const show = (name: DialogName) => {
+    if (isMobile) setOpenMobile(false);
+    setDialog(name);
+  };
+  const edit = (type: "credential" | "project") => {
+    if (isMobile) setOpenMobile(false);
+    openEditor({ type });
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger
+        render={
+          <Sidebar.MenuButton
+            icon={GearIcon}
+            tooltip="Settings"
+            aria-label="Settings"
+          >
+            Settings
+          </Sidebar.MenuButton>
+        }
+      />
+      <DropdownMenu.Content side="top" align="start" className="settings-menu">
+        <DropdownMenu.Item
+          icon={<GearIcon />}
+          onClick={() => show("workspace")}
+        >
+          Workspace
+        </DropdownMenu.Item>
+        {state.hosted ? (
+          <DropdownMenu.Item
+            icon={<RobotIcon />}
+            onClick={() => show("connections")}
+          >
+            Connect your agent
+          </DropdownMenu.Item>
+        ) : null}
+        {state.hosted ? (
+          <DropdownMenu.Item
+            icon={<ShieldCheckIcon />}
+            onClick={() => show("tokens")}
+          >
+            API tokens
+          </DropdownMenu.Item>
+        ) : null}
+        {state.hosted ? (
+          <DropdownMenu.Item icon={<KeyIcon />} onClick={() => show("openai")}>
+            <span>
+              <span>OpenAI key</span>
+              <small className="settings-key-status">
+                {connectionText(state)}
+              </small>
+            </span>
+          </DropdownMenu.Item>
+        ) : null}
+        {state.hosted ? (
+          <DropdownMenu.Item
+            icon={<KeyIcon />}
+            onClick={() => edit("credential")}
+          >
+            Credentials
+          </DropdownMenu.Item>
+        ) : null}
+        {state.hosted ? (
+          <DropdownMenu.Item
+            icon={<WrenchIcon />}
+            onClick={() => show("webhook")}
+          >
+            Outgoing webhook
+          </DropdownMenu.Item>
+        ) : null}
+        <DropdownMenu.Separator />
+        <DropdownMenu.Item icon={<PlusIcon />} onClick={() => edit("project")}>
+          Add project
+        </DropdownMenu.Item>
+        {accountAction ? (
+          <>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item render={accountAction} />
+          </>
+        ) : null}
+      </DropdownMenu.Content>
+    </DropdownMenu>
   );
 }
 
@@ -1703,10 +1733,14 @@ function FindingCard({
   };
   return (
     <Collapsible.Root defaultOpen={defaultOpen}>
-      <Collapsible.DefaultTrigger>
+      <Collapsible.DefaultTrigger
+        aria-label={
+          defaultOpen ? `Finding details: ${finding.title}` : undefined
+        }
+      >
         <span className="finding-title">
           <StatusBadge value={finding.status} />
-          <strong>{finding.title}</strong>
+          {!defaultOpen ? <strong>{finding.title}</strong> : null}
           <StatusBadge value={finding.severity} />
         </span>
       </Collapsible.DefaultTrigger>
