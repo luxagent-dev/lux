@@ -1,5 +1,5 @@
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
-import { runLimits } from "./run-limits.ts";
+import { MAX_RUN_SESSIONS, runLimits } from "./run-limits.ts";
 import {
   redactEvidence,
   redactRecord,
@@ -237,6 +237,8 @@ async function storeOperation(
     );
     if (kind === "run") {
       runPatch.parse(data);
+      if (typeof data.candidateId === "string")
+        await ownedRecord(store, id, "finding", data.candidateId);
       if (typeof data.toolCalls === "number")
         ensure(
           data.toolCalls >= (run.toolCalls || 0) &&
@@ -464,9 +466,12 @@ async function providerOperation(
       ).rows[0]!.count;
       ensure(
         count <
-          run.snapshot.agent.maxFindings +
-            1 +
-            2 * (run.continuation?.number || 0),
+          Math.min(
+            MAX_RUN_SESSIONS,
+            runLimits(run).actionLimit +
+              1 +
+              2 * (run.continuation?.number || 0),
+          ),
         "The verification session limit is reached.",
         429,
       );

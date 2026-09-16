@@ -571,6 +571,17 @@ test(
         [run.id],
       );
       await assert.rejects(async () => remote.get("project", project.id));
+      const foreignCandidate = (await alice.list("finding")).find(
+        (f) => f.runId !== run.id,
+      );
+      assert(foreignCandidate);
+      await assert.rejects(
+        async () =>
+          remote.update("run", run.id, { candidateId: foreignCandidate.id }),
+        /outside this run/,
+      );
+      assert.equal((await alice.get("run", run.id)).candidateId, undefined);
+
       await assert.rejects(
         async () => remote.get("run", randomUUID()),
         /not found|outside/,
@@ -1173,6 +1184,70 @@ test(
         0,
         "A grouping correction must not send a new bug notification",
       );
+      // Duplicates must leave room for another verifier, but sessions stay bounded.
+      const beforeSessions = await alice.get("run", run.id);
+      const extraAttempts = Array.from({ length: 100 }, () => randomUUID());
+      const nextAttempt = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_session_attempts SELECT $1, unnest($2::uuid[])",
+        [run.id, extraAttempts.slice(0, 2)],
+      );
+      await alice.update("run", run.id, {
+        snapshot: {
+          ...beforeSessions.snapshot,
+          agent: {
+            ...beforeSessions.snapshot.agent,
+            maxFindings: 1,
+            maxActions: 5,
+          },
+        },
+        sessionId: undefined,
+        sessionCreating: true,
+        sessionAttempt: nextAttempt,
+      });
+      assert(
+        (await rpc<{ id: string }>("provider", "create", [run.id, nextAttempt]))
+          .id,
+      );
+      await pool.query(
+        "INSERT INTO lux_session_attempts SELECT $1, unnest($2::uuid[])",
+        [run.id, extraAttempts.slice(2, 8)],
+      );
+      const deniedAttempt = randomUUID();
+      await alice.update("run", run.id, {
+        sessionId: undefined,
+        sessionCreating: true,
+        sessionAttempt: deniedAttempt,
+      });
+      await assert.rejects(
+        rpc("provider", "create", [run.id, deniedAttempt]),
+        /verification session limit/,
+      );
+      await pool.query(
+        "INSERT INTO lux_session_attempts SELECT $1, unnest($2::uuid[])",
+        [run.id, extraAttempts.slice(8)],
+      );
+      await alice.update("run", run.id, {
+        snapshot: {
+          ...beforeSessions.snapshot,
+          agent: { ...beforeSessions.snapshot.agent, maxActions: 1000 },
+        },
+      });
+      await assert.rejects(
+        rpc("provider", "create", [run.id, deniedAttempt]),
+        /verification session limit/,
+      );
+      await pool.query(
+        "DELETE FROM lux_session_attempts WHERE run_id=$1 AND attempt_id=ANY($2::uuid[])",
+        [run.id, [...extraAttempts, nextAttempt]],
+      );
+      await alice.update("run", run.id, {
+        snapshot: beforeSessions.snapshot,
+        sessionId: beforeSessions.sessionId,
+        sessionCreating: beforeSessions.sessionCreating,
+        sessionAttempt: beforeSessions.sessionAttempt,
+        verifierSessionIds: beforeSessions.verifierSessionIds,
+      });
       const providerCases = [
         {
           input: {

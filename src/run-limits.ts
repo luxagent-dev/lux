@@ -1,5 +1,7 @@
 import type { Run } from "./domain.ts";
 
+export const MAX_RUN_SESSIONS = 100;
+
 export function runLimits(run: Run) {
   return (
     run.continuation || {

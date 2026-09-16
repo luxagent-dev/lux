@@ -393,9 +393,16 @@ for (const backend of ["sqlite", "postgres"] as const) {
               evidenceIds: [id],
               knownFindingsRevision: revision,
             });
+            const competitor =
+              store instanceof PostgresStore
+                ? new PostgresStore(owner, pool)
+                : store;
             const [ar, br] = await Promise.all([
               store.finalizeFinding(a.run.id, verdict(a.fresh.id, ah.revision)),
-              store.finalizeFinding(b.run.id, verdict(b.fresh.id, bh.revision)),
+              competitor.finalizeFinding(
+                b.run.id,
+                verdict(b.fresh.id, bh.revision),
+              ),
             ]);
             const winner = "reviewRequired" in ar ? br : ar;
             const loser = "reviewRequired" in ar ? a : b;
@@ -572,11 +579,16 @@ for (const backend of ["sqlite", "postgres"] as const) {
             const a = await confirm(await candidate("Group A")),
               b = await confirm(await candidate("Group B"));
             const c = await confirm(await candidate("Observation of A"), a.id);
+            await store.update("finding", c.id, { regressionOf: a.id });
             await groupFinding(store, a.id, {
               duplicateOf: b.id,
               reason: "Same operation and failure",
             });
             assert.equal((await store.get("finding", c.id)).duplicateOf, b.id);
+            assert.equal(
+              (await store.get("finding", c.id)).regressionOf,
+              undefined,
+            );
             assert.equal((await store.get("finding", a.id)).duplicateOf, b.id);
             await assert.rejects(
               groupFinding(store, b.id, {

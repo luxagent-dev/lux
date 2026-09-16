@@ -1,3 +1,4 @@
+import { MAX_RUN_SESSIONS } from "./run-limits.ts";
 import { screenshotSchema } from "./finding-report.ts";
 import { z } from "zod";
 import { assertionSchema, activityDetailsSchema } from "./domain.ts";
@@ -123,7 +124,10 @@ export const runPatch = z
       })
       .optional(),
     explorerSessionId: z.string().max(200).nullish(),
-    verifierSessionIds: z.array(z.string().max(200)).max(100).optional(),
+    verifierSessionIds: z
+      .array(z.string().max(200))
+      .max(MAX_RUN_SESSIONS)
+      .optional(),
     candidateId: id.nullish(),
     deadline: z.number().int().positive().optional(),
     remainingMs: z.number().int().min(0).max(14400000).optional(),

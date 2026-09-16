@@ -376,7 +376,10 @@ export async function groupFinding(
       );
       const history = await store.findingHistory(finding.projectId, [id]);
       for (const child of history.findings.filter((f) => f.duplicateOf === id))
-        await store.update("finding", child.id, { duplicateOf: root.id });
+        await store.update("finding", child.id, {
+          duplicateOf: root.id,
+          regressionOf: undefined,
+        });
     } else
       ensure(
         finding.duplicateOf,
