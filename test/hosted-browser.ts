@@ -427,7 +427,32 @@ try {
       .isVisible(),
     process.env.LUX_BROWSER_LOCAL === "1",
   );
+  let releaseOldState!: () => void, oldStateReady!: () => void;
+  const oldStateHeld = new Promise<void>((resolve) => {
+    releaseOldState = resolve;
+  });
+  const oldStateFetched = new Promise<void>((resolve) => {
+    oldStateReady = resolve;
+  });
+  await page.route(
+    "**/api/state",
+    async (route) => {
+      const response = await route.fetch();
+      oldStateReady();
+      await oldStateHeld;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await oldStateFetched;
+  const projectSaved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/projects") &&
+      response.request().method() === "POST",
+  );
   await page.locator("#save-editor").click();
+  assert.equal((await projectSaved).status(), 201);
+  releaseOldState();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await openSetting("Credentials");
   await page.getByLabel("Test username").fill("browser-login@example.test");

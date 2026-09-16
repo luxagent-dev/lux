@@ -107,7 +107,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const preflightRef = useRef("");
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
-  const loading = useRef(false);
+  const loading = useRef<Promise<void> | undefined>(undefined);
 
   const request = useCallback<RequestFn>(
     async <T,>(path: string, method = "GET", data?: unknown) => {
@@ -126,26 +126,29 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     [state?.csrf],
   );
 
-  const refresh = useCallback(async () => {
-    if (loading.current) return;
-    loading.current = true;
-    try {
-      const next = await request<State>("/api/state");
-      setState(next);
-      const runId =
-        route.name === "run"
-          ? route.id
-          : route.name === "finding"
-            ? next.findings.find((finding) => finding.id === route.id)?.runId
-            : undefined;
-      setDetail(
-        runId ? await request<Detail>(`/api/runs/${runId}`) : undefined,
-      );
-    } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : "Cannot reach Lux.");
-    } finally {
-      loading.current = false;
-    }
+  const refresh = useCallback(() => {
+    // Writes need a fresh read after an older poll has completed.
+    const next = (loading.current || Promise.resolve()).then(async () => {
+      try {
+        const next = await request<State>("/api/state");
+        setState(next);
+        const runId =
+          route.name === "run"
+            ? route.id
+            : route.name === "finding"
+              ? next.findings.find((finding) => finding.id === route.id)?.runId
+              : undefined;
+        setDetail(
+          runId ? await request<Detail>(`/api/runs/${runId}`) : undefined,
+        );
+      } catch (cause) {
+        setNotice(cause instanceof Error ? cause.message : "Cannot reach Lux.");
+      }
+    });
+    loading.current = next;
+    return next.finally(() => {
+      if (loading.current === next) loading.current = undefined;
+    });
   }, [request, route]);
 
   useEffect(() => {
@@ -172,7 +175,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
 
   useEffect(() => {
     void refresh();
-    const interval = window.setInterval(() => void refresh(), 2500);
+    const interval = window.setInterval(() => {
+      if (!loading.current) void refresh();
+    }, 2500);
     return () => window.clearInterval(interval);
   }, [refresh]);
 
