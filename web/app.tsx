@@ -44,7 +44,7 @@ import {
   IconPen3Outline18 as EditIcon,
 } from "nucleo-ui-essential-outline-18";
 import { runLimits } from "../src/run-limits.ts";
-import type { Agent, Evidence, Finding, Run } from "../src/domain.ts";
+import type { Activity, Agent, Evidence, Finding, Run } from "../src/domain.ts";
 import {
   ConfirmDialog,
   ContinueRunDialog,
@@ -1303,20 +1303,13 @@ function RunView(
           />
           <div className="tab-panel">
             {runTab === "overview" ? (
-              <RunOverview
-                detail={detail}
-                state={state}
-                request={request}
-                act={act}
-                notify={notify}
-                refresh={refresh}
-              />
+              <RunOverview detail={detail} request={request} notify={notify} />
             ) : null}
             {runTab === "activity" ? (
               <ActivityView detail={detail} request={request} />
             ) : null}
             {runTab === "evidence" ? (
-              <EvidenceList evidence={detail.evidence} request={request} />
+              <RunEvidenceView detail={detail} request={request} />
             ) : null}
             {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>
@@ -1444,18 +1437,12 @@ function RunDetails({ detail }: { detail: Detail }) {
 
 function RunOverview({
   detail,
-  state,
   request,
-  act,
   notify,
-  refresh,
 }: {
   detail: Detail;
-  state: State;
   request: RequestFn;
-  act: (action: () => Promise<void>) => Promise<void>;
   notify: (message: string) => void;
-  refresh: () => Promise<void>;
 }) {
   const { run, findings, coverage, resources, evidence } = detail;
   if (run.fixCheck) {
@@ -1523,67 +1510,55 @@ function RunOverview({
         : "Complete";
   return (
     <>
-      <Grid variant="3up" gap="sm" className="result-summary">
-        <Metric label="Findings" value={String(confirmed.length)}>
-          Confirmed{pending.length ? ` · ${pending.length} need review` : ""}
-        </Metric>
-        <Metric label="Coverage" value={`${tested} / ${coverage.length}`}>
-          {blocked ? `${blocked} blocked · ` : ""}
-          {coverage.length - tested - blocked} planned
-        </Metric>
-        <Metric label="Cleanup" value={cleanupStatus}>
+      <section className="result-summary" aria-label="Run result">
+        <strong>
+          {confirmed.length} confirmed{" "}
+          {confirmed.length === 1 ? "finding" : "findings"}
+        </strong>
+        <span>
+          {tested} of {coverage.length} checks completed
+          {blocked ? ` · ${blocked} blocked` : ""}
+          {pending.length ? ` · ${pending.length} need review` : ""}
+          {` · Cleanup ${cleanupStatus.toLowerCase()}`}
           {resourceCleanup.length
-            ? `${resourceCleanup.length} resource${resourceCleanup.length === 1 ? "" : "s"} pending`
-            : lifecycleCleanup
-              ? terminalRun(run.state)
-                ? "Worker removal pending"
-                : "After the run ends"
-              : "No resources remaining"}
-        </Metric>
-      </Grid>
+            ? ` · ${resourceCleanup.length} resource${resourceCleanup.length === 1 ? "" : "s"} pending`
+            : ""}
+        </span>
+      </section>
       {run.stopReason ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
       {confirmed.length
         ? confirmed.map((finding) => (
-            <FindingCard
+            <FindingSummaryCard
               key={finding.id}
               finding={finding}
-              evidence={evidence}
-              state={state}
-              request={request}
-              act={act}
               notify={notify}
-              refresh={refresh}
             />
           ))
         : null}
-      <Collapsible.Root className="run-disclosure">
-        <Collapsible.DefaultTrigger>
-          Coverage details
-        </Collapsible.DefaultTrigger>
-        <Collapsible.DefaultPanel className="options-panel">
-          {coverage.length ? (
-            coverage.map((item) => (
-              <div className="run-row" key={item.id}>
-                <div>
-                  {item.description}
-                  <span className="sub">
-                    {item.key} · {item.evidenceIds.length} evidence records
-                  </span>
-                </div>
-                <StatusBadge value={item.status} />
+      <section className="coverage-checks" aria-labelledby="coverage-heading">
+        <h3 id="coverage-heading">Checks</h3>
+        {coverage.length ? (
+          coverage.map((item) => (
+            <div className="coverage-check" key={item.id}>
+              <div>
+                <strong>{item.description}</strong>
+                <span className="sub">
+                  <code>{item.key}</code> · {item.evidenceIds.length} evidence
+                  records
+                </span>
               </div>
-            ))
-          ) : (
-            <p>No coverage recorded.</p>
-          )}
-          <p className="hint">
-            Planned means not completed. An action or an HTTP success status
-            alone is not a passed test.
-          </p>
-        </Collapsible.DefaultPanel>
-      </Collapsible.Root>
+              <StatusBadge value={item.status} />
+            </div>
+          ))
+        ) : (
+          <p>No checks recorded.</p>
+        )}
+        {coverage.some((item) => item.status === "planned") ? (
+          <p className="hint">Planned checks have not been completed.</p>
+        ) : null}
+      </section>
       <Collapsible.Root className="run-disclosure">
         <Collapsible.DefaultTrigger>Cleanup details</Collapsible.DefaultTrigger>
         <Collapsible.DefaultPanel className="options-panel">
@@ -1616,6 +1591,47 @@ function RunOverview({
         </Collapsible.DefaultPanel>
       </Collapsible.Root>
     </>
+  );
+}
+
+function copyFindingReport(
+  finding: Finding,
+  notify: (message: string) => void,
+) {
+  return navigator.clipboard
+    .writeText(
+      `${finding.title}\n\nExpected: ${finding.expected}\nActual: ${finding.actual}\nSurface: ${finding.surface}\nSteps: ${finding.steps}\nVerification: ${finding.verification || "Pending"}`,
+    )
+    .then(() => notify("Bug report copied."))
+    .catch(() => notify("The browser did not permit clipboard access."));
+}
+
+function FindingSummaryCard({
+  finding,
+  notify,
+}: {
+  finding: Finding;
+  notify: (message: string) => void;
+}) {
+  return (
+    <LayerCard className="finding-summary">
+      <div>
+        <StatusBadge value={finding.status} />
+        <StatusBadge value={finding.severity} />
+      </div>
+      <h3>{finding.title}</h3>
+      <p>{finding.surface}</p>
+      <div className="finding-actions">
+        <LinkButton href={`#finding/${finding.id}`}>Open finding</LinkButton>
+        <Button
+          variant="secondary"
+          icon={<ClipboardTextIcon />}
+          onClick={() => void copyFindingReport(finding, notify)}
+        >
+          Copy bug report
+        </Button>
+      </div>
+    </LayerCard>
   );
 }
 
@@ -1685,13 +1701,6 @@ function FindingCard({
       );
     }
   };
-  const copy = () =>
-    navigator.clipboard
-      .writeText(
-        `${finding.title}\n\nExpected: ${finding.expected}\nActual: ${finding.actual}\nSurface: ${finding.surface}\nSteps: ${finding.steps}\nVerification: ${finding.verification || "Pending"}`,
-      )
-      .then(() => notify("Bug report copied."))
-      .catch(() => notify("The browser did not permit clipboard access."));
   return (
     <Collapsible.Root defaultOpen={defaultOpen}>
       <Collapsible.DefaultTrigger>
@@ -1711,7 +1720,7 @@ function FindingCard({
           <Button
             variant="secondary"
             icon={<ClipboardTextIcon />}
-            onClick={() => void copy()}
+            onClick={() => void copyFindingReport(finding, notify)}
           >
             Copy bug report
           </Button>
@@ -1801,68 +1810,238 @@ function ActivityView({
   request: RequestFn;
 }) {
   if (!detail.events.length) return <Empty title="No activity yet" />;
+  const groups: Activity[][] = [];
+  const routine = (event: Activity) =>
+    event.details?.outcome !== "failed" &&
+    (event.details?.tool === "browser" ||
+      event.details?.tool === "http_request" ||
+      /^Browser action \(/.test(event.message));
+  for (const event of [...detail.events].reverse()) {
+    const previous = groups.at(-1);
+    if (routine(event) && previous?.length && routine(previous[0]!)) {
+      previous.push(event);
+    } else {
+      groups.push([event]);
+    }
+  }
   return (
     <LayerCard className="feed">
-      {[...detail.events].reverse().map((event) => (
-        <div className="event" key={event.id}>
-          <time>
-            {new Date(event.createdAt).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </time>
-          <div className="event-content">
-            <span>
-              {event.message === "coverage completed."
-                ? "Test plan updated (legacy event)."
-                : event.message}
-            </span>
-            {event.details ? (
-              <Collapsible.Root>
-                <Collapsible.DefaultTrigger>Details</Collapsible.DefaultTrigger>
-                <Collapsible.DefaultPanel className="event-details">
-                  {event.details.description ? (
-                    <p>{event.details.description}</p>
-                  ) : null}
-                  {event.details.coverageStatus ? (
-                    <p>
-                      Status at this time:{" "}
-                      <StatusBadge value={event.details.coverageStatus} />
-                    </p>
-                  ) : null}
-                  {event.details.coverageStatus === "planned" ? (
-                    <p>This is a planned check, not a completed test.</p>
-                  ) : null}
-                  {event.details.evidenceIds.length ? (
-                    <EvidenceList
-                      evidence={detail.evidence.filter((item) =>
-                        event.details!.evidenceIds.includes(item.id),
-                      )}
-                      request={request}
-                    />
-                  ) : (
-                    <p>No evidence attached to this event.</p>
+      {groups.map((group) =>
+        group.length > 1 && routine(group[0]!) ? (
+          <Collapsible.Root
+            key={group[0]!.id}
+            className="activity-action-group"
+          >
+            <Collapsible.DefaultTrigger>
+              {group.length} browser and network actions ·{" "}
+              {new Date(group[0]!.createdAt).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </Collapsible.DefaultTrigger>
+            <Collapsible.DefaultPanel>
+              {group.map((event) => (
+                <ActivityEntry
+                  key={event.id}
+                  event={event}
+                  detail={detail}
+                  request={request}
+                />
+              ))}
+            </Collapsible.DefaultPanel>
+          </Collapsible.Root>
+        ) : (
+          <ActivityEntry
+            key={group[0]!.id}
+            event={group[0]!}
+            detail={detail}
+            request={request}
+          />
+        ),
+      )}
+    </LayerCard>
+  );
+}
+
+function ActivityEntry({
+  event,
+  detail,
+  request,
+}: {
+  event: Activity;
+  detail: Detail;
+  request: RequestFn;
+}) {
+  return (
+    <div className="event">
+      <time>
+        {new Date(event.createdAt).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        })}
+      </time>
+      <div className="event-content">
+        <span>
+          {event.message === "coverage completed."
+            ? "Test plan updated (legacy event)."
+            : event.message}
+        </span>
+        {event.details ? (
+          <Collapsible.Root>
+            <Collapsible.DefaultTrigger>Details</Collapsible.DefaultTrigger>
+            <Collapsible.DefaultPanel className="event-details">
+              {event.details.description ? (
+                <p>{event.details.description}</p>
+              ) : null}
+              {event.details.coverageStatus ? (
+                <p>
+                  Status at this time:{" "}
+                  <StatusBadge value={event.details.coverageStatus} />
+                </p>
+              ) : null}
+              {event.details.coverageStatus === "planned" ? (
+                <p>This is a planned check, not a completed test.</p>
+              ) : null}
+              {event.details.evidenceIds.length ? (
+                <EvidenceList
+                  evidence={detail.evidence.filter((item) =>
+                    event.details!.evidenceIds.includes(item.id),
                   )}
-                  <Collapsible.Root>
-                    <Collapsible.DefaultTrigger>
-                      Technical details
-                    </Collapsible.DefaultTrigger>
-                    <Collapsible.DefaultPanel>
-                      <pre>{JSON.stringify(event.details, null, 2)}</pre>
-                    </Collapsible.DefaultPanel>
-                  </Collapsible.Root>
+                  request={request}
+                />
+              ) : (
+                <p>No evidence attached to this event.</p>
+              )}
+              <Collapsible.Root>
+                <Collapsible.DefaultTrigger>
+                  Technical details
+                </Collapsible.DefaultTrigger>
+                <Collapsible.DefaultPanel>
+                  <pre>{JSON.stringify(event.details, null, 2)}</pre>
                 </Collapsible.DefaultPanel>
               </Collapsible.Root>
-            ) : event.message === "coverage completed." ? (
-              <p className="hint">
-                This entry records a successful tool call, not a passed test.
-                Details were not saved.
-              </p>
-            ) : null}
-          </div>
+            </Collapsible.DefaultPanel>
+          </Collapsible.Root>
+        ) : event.message === "coverage completed." ? (
+          <p className="hint">
+            This entry records a successful tool call, not a passed test.
+            Details were not saved.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+type EvidenceFilter = "linked" | "browser" | "network" | "all";
+
+function RunEvidenceView({
+  detail,
+  request,
+}: {
+  detail: Detail;
+  request: RequestFn;
+}) {
+  const linkedIds = new Set(
+    detail.findings.flatMap((finding) => finding.evidenceIds),
+  );
+  const [filter, setFilter] = useState<EvidenceFilter>(
+    linkedIds.size ? "linked" : "all",
+  );
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const records = detail.evidence.filter((item) => {
+    if (filter === "linked" && !linkedIds.has(item.id)) return false;
+    if (filter === "browser" && item.kind !== "browser") return false;
+    if (
+      filter === "network" &&
+      !["http", "browser_network"].includes(item.kind)
+    )
+      return false;
+    const query = search.trim().toLowerCase();
+    return (
+      !query ||
+      `${item.action.method || ""} ${item.action.action || ""} ${item.observation.url || ""} ${item.observation.status || ""}`
+        .toLowerCase()
+        .includes(query)
+    );
+  });
+  const perPage = 30;
+  const current = Math.min(
+    page,
+    Math.max(1, Math.ceil(records.length / perPage)),
+  );
+  const setCurrentFilter = (next: EvidenceFilter) => {
+    setFilter(next);
+    setPage(1);
+  };
+  return (
+    <section className="run-evidence" aria-label="Run evidence">
+      <div className="evidence-toolbar">
+        <div
+          className="evidence-filters"
+          role="group"
+          aria-label="Evidence type"
+        >
+          {(
+            [
+              ["linked", "Linked to findings"],
+              ["browser", "Browser actions"],
+              ["network", "Network"],
+              ["all", "All records"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={filter === value}
+              onClick={() => setCurrentFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-      ))}
-    </LayerCard>
+        <Input
+          aria-label="Search evidence"
+          type="search"
+          value={search}
+          onValueChange={(value) => {
+            setSearch(value);
+            setPage(1);
+          }}
+          placeholder="Search evidence"
+        />
+      </div>
+      <p className="evidence-count">
+        {records.length} {records.length === 1 ? "record" : "records"}
+      </p>
+      {records.length ? (
+        <div className="evidence-table">
+          <div className="evidence-table-head" aria-hidden="true">
+            <span>Action</span>
+            <span>Page or endpoint</span>
+            <span>Result</span>
+            <span>Phase and time</span>
+          </div>
+          <EvidenceList
+            evidence={records.slice((current - 1) * perPage, current * perPage)}
+            request={request}
+            tableRows
+          />
+          {records.length > perPage ? (
+            <Pagination
+              page={current}
+              perPage={perPage}
+              totalCount={records.length}
+              setPage={setPage}
+              controls="simple"
+            />
+          ) : null}
+        </div>
+      ) : (
+        <p>No records match this filter.</p>
+      )}
+    </section>
   );
 }
 
@@ -1870,10 +2049,12 @@ function EvidenceList({
   evidence,
   request,
   defaultOpen = false,
+  tableRows = false,
 }: {
   evidence: Evidence[];
   request: RequestFn;
   defaultOpen?: boolean;
+  tableRows?: boolean;
 }) {
   if (!evidence.length) return <p>No evidence yet.</p>;
   return (
@@ -1884,6 +2065,7 @@ function EvidenceList({
           evidence={item}
           request={request}
           defaultOpen={defaultOpen}
+          tableRow={tableRows}
         />
       ))}
     </div>
@@ -1894,10 +2076,12 @@ function EvidenceCard({
   evidence,
   request,
   defaultOpen = false,
+  tableRow = false,
 }: {
   evidence: Evidence;
   request: RequestFn;
   defaultOpen?: boolean;
+  tableRow?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [loaded, setLoaded] = useState<Evidence>();
@@ -1920,20 +2104,34 @@ function EvidenceCard({
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen}>
       <Collapsible.DefaultTrigger>
-        <span className="evidence-summary">
+        <span
+          className={`evidence-summary${tableRow ? " evidence-summary-row" : ""}`}
+        >
           <span className="scope">
             {String(
               evidence.action.method ||
-                `${evidence.kind}${evidence.action.action ? ` ${String(evidence.action.action)}` : ""}`,
+                `${evidence.kind === "browser" ? "Browser" : evidence.kind}${evidence.action.action ? ` ${String(evidence.action.action)}` : ""}`,
             )}{" "}
-            {evidence.observation.url || "Recorded action"}
+            {tableRow ? null : evidence.observation.url || "Recorded action"}
           </span>
-          <span className="sub">
+          {tableRow ? (
+            <span className="evidence-url" title={evidence.observation.url}>
+              {evidence.observation.url || "Recorded action"}
+            </span>
+          ) : null}
+          <span className={tableRow ? "evidence-result" : "sub"}>
             {evidence.observation.status === undefined
               ? "Response recorded"
               : `HTTP ${evidence.observation.status}`}{" "}
-            · {evidence.phase} · {date(evidence.createdAt)}
+            {tableRow
+              ? null
+              : `· ${evidence.phase} · ${date(evidence.createdAt)}`}
           </span>
+          {tableRow ? (
+            <span className="evidence-date">
+              {evidence.phase} · {date(evidence.createdAt)}
+            </span>
+          ) : null}
         </span>
       </Collapsible.DefaultTrigger>
       <Collapsible.DefaultPanel className="trace-detail">
@@ -1941,10 +2139,8 @@ function EvidenceCard({
           <p className="form-error">{error}</p>
         ) : loaded ? (
           <>
-            <h3>Inputs</h3>
-            <pre>{JSON.stringify(loaded.action, null, 2)}</pre>
-            <h3>Result</h3>
-            <pre>{JSON.stringify(observation, null, 2)}</pre>
+            <JsonCodeBlock label="Inputs" value={loaded.action} />
+            <JsonCodeBlock label="Result" value={observation} />
             {loaded.observation.screenshot ? (
               <Link
                 href={`/api/evidence/${loaded.id}/screenshot`}
@@ -1962,6 +2158,31 @@ function EvidenceCard({
         )}
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
+  );
+}
+
+function JsonCodeBlock({ label, value }: { label: string; value: unknown }) {
+  const [copyStatus, setCopyStatus] = useState("");
+  const code = JSON.stringify(value, null, 2);
+  return (
+    <div className="json-code-block">
+      <div className="json-code-heading">
+        <h3>{label}</h3>
+        <Button
+          variant="secondary"
+          onClick={() =>
+            void navigator.clipboard
+              .writeText(code)
+              .then(() => setCopyStatus("Copied"))
+              .catch(() => setCopyStatus("Copy failed"))
+          }
+        >
+          Copy {label.toLowerCase()}
+        </Button>
+        <span role="status">{copyStatus}</span>
+      </div>
+      <pre>{code}</pre>
+    </div>
   );
 }
 
