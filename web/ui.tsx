@@ -3,7 +3,11 @@ import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
-import { IconXmarkOutline18 as XIcon } from "nucleo-ui-essential-outline-18";
+import { Loader } from "@cloudflare/kumo/components/loader";
+import {
+  IconXmarkOutline18 as XIcon,
+  IconHalfDottedCirclePlayOutline18 as PlayIcon,
+} from "nucleo-ui-essential-outline-18";
 
 // UI copy: name the object, state, or action. Add help for a constraint or consequence.
 const badgeVariant = (value: string) => {
@@ -96,5 +100,58 @@ export function DialogFrame({
         {footer ? <div className="dialog-footer">{footer}</div> : null}
       </div>
     </Dialog>
+  );
+}
+
+export type RunStartPhase = "checking" | "starting" | "review";
+export type RunStartProgress = { agentId: string; phase: RunStartPhase };
+
+export function RunButton({
+  agentId,
+  progress,
+  onClick,
+  compact = false,
+  children = "Run now",
+}: {
+  agentId: string;
+  progress?: RunStartProgress;
+  onClick: () => void;
+  compact?: boolean;
+  children?: string;
+}) {
+  const phase = progress?.agentId === agentId ? progress.phase : undefined;
+  const pending = phase === "checking" || phase === "starting";
+  const label =
+    phase === "checking"
+      ? "Checking…"
+      : phase === "starting"
+        ? "Starting…"
+        : phase === "review"
+          ? "Review checks"
+          : children;
+  if (compact && !phase)
+    return (
+      <Button
+        variant="secondary"
+        shape="square"
+        icon={<PlayIcon />}
+        disabled={Boolean(progress)}
+        aria-label={label}
+        title={label}
+        onClick={onClick}
+      />
+    );
+  return (
+    <Button
+      className={compact ? undefined : "primary-action"}
+      aria-label={label}
+      variant="secondary"
+      icon={pending ? <Loader /> : <PlayIcon />}
+      disabled={Boolean(progress)}
+      aria-busy={pending}
+      onClick={onClick}
+    >
+      <span aria-live="polite">{label}</span>
+    </Button>
   );
 }

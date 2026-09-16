@@ -30,7 +30,7 @@ import type {
   WebhookStatus,
 } from "./model.ts";
 import { date, navigate } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, type RunStartPhase } from "./ui.tsx";
 
 export interface Confirmation {
   title: string;
@@ -92,10 +92,12 @@ export function ConfirmDialog({
 
 export function PreflightDialog({
   agentId,
+  onProgress,
   request,
   close,
 }: {
   agentId: string;
+  onProgress: (phase: RunStartPhase) => void;
   request: RequestFn;
   close: () => void;
 }) {
@@ -113,6 +115,7 @@ export function PreflightDialog({
           value.checks.every((check) => check.status === "pass")
         ) {
           setStarting(true);
+          onProgress("starting");
           const run = await request<Run>(
             `/api/agents/${agentId}/runs`,
             "POST",
@@ -125,6 +128,7 @@ export function PreflightDialog({
         }
         setResult(value);
         setOpen(true);
+        onProgress("review");
       })
       .catch((cause) => {
         if (active) {
@@ -133,14 +137,16 @@ export function PreflightDialog({
             cause instanceof Error ? cause.message : "The run check failed.",
           );
           setOpen(true);
+          onProgress("review");
         }
       });
     return () => {
       active = false;
     };
-  }, [agentId, request]);
+  }, [agentId, request, onProgress]);
   const start = async () => {
     setStarting(true);
+    onProgress("starting");
     setError("");
     try {
       const run = await request<Run>(`/api/agents/${agentId}/runs`, "POST", {});
@@ -152,6 +158,7 @@ export function PreflightDialog({
       );
     } finally {
       setStarting(false);
+      onProgress("review");
     }
   };
   return (
@@ -164,7 +171,13 @@ export function PreflightDialog({
     >
       <DialogFrame
         id="preflight-dialog"
-        title="Ready to start?"
+        title={
+          error
+            ? "Could not start the run"
+            : result?.ready
+              ? "Review before starting"
+              : "Fix these items to start"
+        }
         onClose={close}
         footer={
           <>
@@ -176,14 +189,14 @@ export function PreflightDialog({
               disabled={!result?.ready || starting}
               onClick={() => void start()}
             >
-              Start agent
+              {starting ? "Starting…" : "Start agent"}
             </Button>
           </>
         }
       >
         {!result && !error ? (
           <div className="loading-line">
-            <Loader /> Checking the run boundary…
+            <Loader /> Checking the run…
           </div>
         ) : null}
         {result ? (

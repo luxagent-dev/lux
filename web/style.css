@@ -363,8 +363,11 @@ pre {
   border-radius: 6px;
 }
 .usage-card {
-  margin-bottom: 20px;
-  padding: 18px;
+  margin-top: 16px;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-kumo-line);
+  border-radius: 0;
 }
 .card-heading,
 .list-heading {
@@ -565,7 +568,7 @@ pre {
 }
 .facts > div {
   display: grid;
-  grid-template-columns: minmax(90px, 0.32fr) minmax(0, 1fr);
+  grid-template-columns: 160px minmax(0, 1fr);
   gap: 14px;
   padding: 8px 0;
   border-bottom: 1px solid var(--color-kumo-line);
@@ -585,54 +588,49 @@ pre {
 .tab-panel {
   padding-top: 18px;
 }
-.result-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 5px 14px;
-  margin-bottom: 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--color-kumo-line);
-  border-radius: var(--lux-radius);
-  background: var(--color-kumo-base);
+.run-overview {
+  display: grid;
+  gap: 16px;
 }
-.result-summary strong {
-  color: var(--color-kumo-contrast);
-  font-size: 16px;
-}
-.result-summary span {
-  color: var(--color-kumo-subtle);
+.run-overview > p {
+  margin: 0;
 }
 .finding-summary {
   display: grid;
-  gap: 9px;
-  margin-bottom: 16px;
-  padding: 16px;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--color-kumo-line);
 }
-.finding-summary > div:first-child {
+.finding-summary-heading {
   display: flex;
-  gap: 6px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
 }
 .finding-summary h3,
 .finding-summary p {
   margin: 0;
 }
+.finding-summary h3 {
+  min-width: 0;
+}
+.finding-summary h3 a {
+  color: var(--color-kumo-contrast);
+  text-decoration: none;
+}
+.finding-summary h3 a:hover {
+  text-decoration: underline;
+}
 .finding-summary p {
   color: var(--color-kumo-subtle);
   overflow-wrap: anywhere;
-}
-.coverage-checks {
-  margin-bottom: 6px;
-}
-.coverage-checks h3 {
-  margin: 0 0 6px;
 }
 .coverage-check {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  padding: 10px 0;
+  gap: 16px;
+  padding: 12px 0;
   border-bottom: 1px solid var(--color-kumo-line);
 }
 .coverage-check > div {
@@ -645,11 +643,10 @@ pre {
   margin-top: 10px;
 }
 .run-conclusion {
-  padding: 13px 15px;
-  border-left: 3px solid var(--color-kumo-brand);
-  border-radius: 0 8px 8px 0;
-  background: var(--color-kumo-tint);
+  margin: 0;
+  color: var(--color-kumo-subtle);
 }
+
 .finding-title,
 .evidence-summary {
   display: flex;
@@ -718,7 +715,7 @@ pre {
   gap: 14px;
 }
 .evidence-table-head {
-  padding: 10px 14px;
+  padding: 12px 36px 12px 16px;
   border-bottom: 1px solid var(--color-kumo-line);
   color: var(--color-kumo-subtle);
   font-size: 12px;
@@ -743,6 +740,13 @@ pre {
   color: var(--color-kumo-subtle);
   font-size: 12px;
 }
+.evidence-table .evidence-list > * > button {
+  padding: 12px 16px;
+}
+.evidence-table .evidence-list > * > button > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
 .evidence-table .evidence-list > * {
   border-bottom: 1px solid var(--color-kumo-line);
 }
@@ -756,18 +760,33 @@ pre {
 .finding {
   margin-bottom: 12px;
 }
-.trace-detail,
-.options-panel {
+.trace-detail > div,
+.options-panel > div,
+.plain-panel > div {
   display: grid;
-  gap: 14px;
-  padding: 14px 2px 8px;
+  gap: 16px;
+  margin: 0;
+  padding: 16px 0;
+  border: 0;
+}
+.trace-detail > div > *,
+.options-panel > div > *,
+.plain-panel > div > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.plain-panel > div {
+  gap: 0;
 }
 .trace-detail {
-  padding: 16px;
+  padding: 0;
   border: 1px solid var(--color-kumo-line);
   border-top: 0;
   border-radius: 0 0 8px 8px;
   background: var(--color-kumo-recessed);
+}
+.trace-detail > div {
+  padding: 16px;
 }
 .json-code-heading {
   display: flex;
@@ -1104,8 +1123,8 @@ pre {
   }
   .table-card th:nth-child(2),
   .table-card td:nth-child(2),
-  .table-card th:nth-child(3),
-  .table-card td:nth-child(3) {
+  .table-card th:nth-child(3):not(:last-child),
+  .table-card td:nth-child(3):not(:last-child) {
     display: none;
   }
   .table-card th:first-child {
@@ -1283,6 +1302,7 @@ textarea,
   border-radius: 6px;
 }
 .primary-action[data-kumo-component="Button"] {
+  color: #171719;
   --text-color-kumo-default: #171719;
   background: #ededee;
 }
@@ -1291,7 +1311,22 @@ textarea,
 }
 .run-disclosure {
   border-bottom: 1px solid var(--color-border);
-  padding: 14px 0;
+  padding: 0;
+}
+.run-disclosure > button {
+  width: 100%;
+  padding: 12px 0;
+  justify-content: space-between;
+  text-align: left;
+}
+.run-disclosure > button > span:first-child {
+  min-width: 0;
+}
+.check-disclosure > button {
+  text-align: left;
+}
+.evidence-list [data-kumo-part="default-trigger"] {
+  text-align: left;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1379,4 +1414,65 @@ textarea,
   color: var(--color-kumo-subtle);
   font-size: 12px;
   font-weight: 400;
+}
+
+.agent-task {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.run-progress {
+  padding: 16px;
+}
+.run-progress h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.run-progress .event {
+  animation: activity-enter 220ms ease-out;
+}
+.check-disclosure > button {
+  width: 100%;
+}
+.coverage-check {
+  width: 100%;
+  text-align: left;
+}
+@keyframes activity-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-progress .event {
+    animation: none;
+  }
+}
+
+.check-disclosure > button > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.agent-task {
+  margin-top: 6px;
+}
+
+/* Accordion timing from https://transitions.dev/detail.html?t=accordion.
+   Kumo supplies the measured panel height and keyboard controls. */
+.activity-history {
+  transition-duration: 240ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-history {
+    transition: none;
+  }
 }

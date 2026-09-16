@@ -606,7 +606,7 @@ try {
   );
   assert.equal(records.rows.length, 1);
   assert.equal(records.rows[0]!.data.state, "stopping");
-  const cleanupCard = page.locator(".result-summary");
+  const cleanupCard = page.locator(".cleanup-disclosure");
   await cleanupCard.getByText(/Cleanup pending/).waitFor();
   await pool.query(
     "UPDATE lux_records SET data=jsonb_set(data,'{state}',to_jsonb('stopped'::text)) WHERE owner=$1 AND kind='run'",

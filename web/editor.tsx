@@ -11,7 +11,12 @@ import {
 } from "nucleo-ui-essential-outline-18";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
 import type { Agent, ProjectInput } from "../src/domain.ts";
-import { weekDays, type RequestFn, type State } from "./model.ts";
+import {
+  suggestedAgentName,
+  weekDays,
+  type RequestFn,
+  type State,
+} from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -281,7 +286,7 @@ export function EditorDialog({
         maxRunsPerMonth: Number(draft.maxRunsPerMonth),
       };
       const agent = {
-        name: draft.agentName,
+        name: draft.agentName.trim() || suggestedAgentName(draft.task),
         task: draft.task,
         role,
         strictBrowserScope: draft.strictBrowserScope,
@@ -518,20 +523,11 @@ export function EditorDialog({
                     update("projectId", String(value ?? ""))
                   }
                   items={projectItems}
-                  placeholder="Select destination project"
+                  placeholder="Select project"
                   required
                 />
               )}
               <section className="setup-section">
-                <Input
-                  id={editor.type === "setup" ? "f-agentName" : "f-name"}
-                  label={marker("Agent name", true)}
-                  required
-                  maxLength={200}
-                  value={draft.agentName}
-                  onValueChange={(value) => update("agentName", value)}
-                  placeholder="Login validation"
-                />
                 <InputArea
                   id="f-task"
                   label={marker("Assignment", true)}
@@ -539,12 +535,21 @@ export function EditorDialog({
                   rows={3}
                   value={draft.task}
                   onValueChange={(value) => update("task", value)}
-                  placeholder="Test invalid login behavior and session persistence."
+                  placeholder="Check that a user cannot sign in with the wrong password."
+                />
+                <Input
+                  id={editor.type === "setup" ? "f-agentName" : "f-name"}
+                  label={marker("Agent name", false)}
+                  maxLength={200}
+                  value={draft.agentName}
+                  onValueChange={(value) => update("agentName", value)}
+                  placeholder={suggestedAgentName(draft.task)}
+                  description="Leave blank to use the task as the name."
                 />
                 <p className="hint">
                   {draft.rules.length
                     ? "Custom scope rules apply."
-                    : "All paths and HTTP methods on the project’s domain are allowed by default."}
+                    : "Lux can test any page or endpoint on this domain."}
                 </p>
                 <Collapsible.Root open={scopeOpen} onOpenChange={setScopeOpen}>
                   <Collapsible.DefaultTrigger>
@@ -555,22 +560,22 @@ export function EditorDialog({
                     keepMounted
                   >
                     <Checkbox
-                      label="Apply scope rules to page dependencies"
+                      label="Apply these limits to images, scripts, and other page requests"
                       checked={draft.strictBrowserScope}
                       onCheckedChange={(value) =>
                         update("strictBrowserScope", value === true)
                       }
                     />
                     <Checkbox
-                      label="Require cleanup registration before writes"
+                      label="Require a cleanup plan before changing app data"
                       checked={draft.requireCleanup}
                       onCheckedChange={(value) =>
                         update("requireCleanup", value === true)
                       }
                     />
                     <p className="hint">
-                      Public page dependencies can load by default. Run limits
-                      and private-network protections remain active.
+                      Public images and scripts can load outside these limits by
+                      default.
                     </p>
                     <ScopeEditor
                       rules={draft.rules}

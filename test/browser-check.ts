@@ -273,6 +273,7 @@ try {
   await page.screenshot({
     path: "test-results/schedule-editor.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.locator("#save-editor").click();
   await page
@@ -314,7 +315,20 @@ try {
     app.store.get("agent", savedAgent.id).scheduleWindow,
     savedAgent.scheduleWindow,
   );
+  let releaseCheck!: () => void;
+  const checkGate = new Promise<void>((resolve) => {
+    releaseCheck = resolve;
+  });
+  let releaseStart!: () => void;
+  const startGate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  await page.route("**/api/agents/*/runs", async (route) => {
+    await startGate;
+    await route.continue();
+  });
   await page.route("**/api/agents/*/preflight", async (route) => {
+    await checkGate;
     const response = await route.fetch();
     const result = await response.json();
     await route.fulfill({
@@ -334,6 +348,15 @@ try {
       (button as HTMLButtonElement).click();
       (button as HTMLButtonElement).click();
     });
+  await page.getByRole("button", { name: "Checking…", exact: true }).waitFor();
+  assert(
+    await page
+      .getByRole("button", { name: "Checking…", exact: true })
+      .isDisabled(),
+  );
+  releaseCheck();
+  await page.getByRole("button", { name: "Starting…", exact: true }).waitFor();
+  releaseStart();
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
   for (const tab of ["Activity", "Evidence", "Details", "Overview"]) {
     await page.getByRole("tab", { name: tab, exact: true }).click();
@@ -352,6 +375,9 @@ try {
     );
   }
   assert(await page.locator("#preflight-dialog").isHidden());
+  assert(await page.locator(".run-progress").isVisible());
+  assert.equal(await page.locator(".result-summary").count(), 0);
+
   const activityRunId = app.store.list("run")[0]!.id;
   app.store.insert("event", {
     runId: activityRunId,
@@ -379,6 +405,18 @@ try {
       },
     });
   }
+  await page
+    .locator(".run-progress")
+    .getByText("Browser action (inspect) /login recorded.", { exact: true })
+    .waitFor();
+  await page
+    .locator(".run-progress")
+    .getByRole("button", { name: /Earlier activity/ })
+    .click();
+  await page
+    .locator(".run-progress")
+    .getByText("Browser action (navigate) /login recorded.", { exact: true })
+    .waitFor();
   await page.getByRole("tab", { name: "Activity", exact: true }).click();
   const actionGroup = page.getByRole("button", {
     name: /2 browser and network actions/,
@@ -429,11 +467,13 @@ try {
   await page.screenshot({
     path: "/tmp/lux-event-details-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.screenshot({
     path: "/tmp/lux-event-details-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
   assert.equal(app.store.list("run").length, 1);
@@ -481,8 +521,8 @@ try {
     .locator(".detail-head h2")
     .filter({ hasText: "Stopped" })
     .waitFor();
-  const cleanupCard = page.locator(".result-summary");
-  await cleanupCard.getByText(/Cleanup complete/).waitFor();
+  const cleanupCard = page.locator(".cleanup-disclosure");
+  assert.equal(await cleanupCard.count(), 0);
   const resource = app.store.insert("resource", {
     runId: run.id,
     label: "Test account",
@@ -495,21 +535,19 @@ try {
     phase: "explore",
     state: "pending",
   });
-  await cleanupCard.getByText(/Cleanup pending · 1 resource pending/).waitFor();
-  await page.getByText("Cleanup details", { exact: true }).click();
+  await cleanupCard.getByText(/Cleanup pending · 1 pending/).waitFor();
+  await page.getByRole("button", { name: /^Cleanup pending/ }).click();
   app.store.update("resource", resource.id, { state: "failed" });
   await cleanupCard.getByText(/Cleanup needs attention/).waitFor();
   app.store.update("resource", resource.id, { state: "complete" });
   await cleanupCard.getByText(/Cleanup complete/).waitFor();
   assert.equal(
     await page
-      .getByRole("button", { name: "Cleanup details", exact: true })
+      .getByRole("button", { name: /^Cleanup complete/ })
       .getAttribute("aria-expanded"),
     "true",
   );
-  await page
-    .getByRole("button", { name: "Cleanup details", exact: true })
-    .click();
+  await page.getByRole("button", { name: /^Cleanup complete/ }).click();
   await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByRole("tab", { name: "Details", exact: true }).focus();
   app.store.update("run", run.id, { cleanPasses: 3 });
@@ -682,9 +720,9 @@ try {
     verification: "Fixture for presentation testing only",
   });
   await page.reload();
-  await page.getByRole("heading", { name: "Checks", exact: true }).waitFor();
+  await page.getByRole("button", { name: /^Checks \(/ }).waitFor();
   const heading = await page
-    .getByRole("heading", { name: "Checks", exact: true })
+    .getByRole("button", { name: /^Checks \(/ })
     .elementHandle();
   assert(heading);
   const poll = await page.waitForResponse((r) =>
@@ -696,14 +734,30 @@ try {
     await heading.evaluate((element) => element.isConnected),
     "Unchanged polling must preserve the controls",
   );
+  assert.equal(await page.locator(".finding-summary").count(), 1);
+  assert.equal(await page.locator(".result-summary").count(), 0);
   assert.equal(
-    await page.locator(".result-summary strong").innerText(),
-    "1 confirmed finding",
+    await page
+      .getByRole("button", { name: /^Checks \(/ })
+      .getAttribute("aria-expanded"),
+    "false",
   );
-  assert(await page.getByText("Login page", { exact: true }).isVisible());
+  await page.getByRole("button", { name: /^Checks \(/ }).click();
+  const check = page
+    .locator(".check-disclosure")
+    .filter({ hasText: "Correct login rejection" });
+  await check.getByRole("button", { name: /Correct login rejection/ }).click();
+  await check.getByRole("button", { name: /POST/ }).click();
+  await check.locator(".facts").waitFor();
+  assert((await check.innerText()).includes("HTTP 401"));
   assert(
-    await page.getByText("Planned checks have not been completed.").isVisible(),
+    await check
+      .getByRole("heading", { name: "Inputs", exact: true })
+      .isHidden(),
   );
+  assert.equal(await page.locator(".run-progress").count(), 0);
+  assert(await page.getByText("Login page", { exact: true }).isVisible());
+
   assert(await page.getByText("gpt-5.6-luna", { exact: true }).isHidden());
   await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("gpt-5.6-luna", { exact: true }).waitFor();
@@ -729,16 +783,21 @@ try {
       .then((text) => text.includes("A later assignment"))),
   );
   assert.equal(
-    await page.getByRole("link", { name: "Open finding" }).getAttribute("href"),
+    await page
+      .getByRole("link", { name: "Invalid login returns success", exact: true })
+      .getAttribute("href"),
     `#finding/${reportFinding.id}`,
   );
+  await page
+    .getByRole("link", { name: "Invalid login returns success", exact: true })
+    .click();
   await page.getByRole("button", { name: "Copy bug report" }).click();
   assert(
     (await page.evaluate(() => navigator.clipboard.readText())).includes(
       "Invalid login returns success",
     ),
   );
-  await page.getByRole("link", { name: "Open finding" }).click();
+
   assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   await page.getByText("Report attachments", { exact: true }).click();
   await page
@@ -768,6 +827,7 @@ try {
   await page.screenshot({
     path: "test-results/finding-attachments.png",
     fullPage: true,
+    animations: "disabled",
   });
   assert.equal(report.attachments[0].body, undefined);
   await page.goto(app.origin + "/#findings");
@@ -780,10 +840,22 @@ try {
   );
   await findingLink.click();
   await page.getByText("Submit invalid credentials", { exact: true }).waitFor();
+  await page.locator(".trace-detail .facts").waitFor();
+  await page.screenshot({
+    path: "test-results/readable-evidence.png",
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page
+    .getByRole("button", { name: "Technical details", exact: true })
+    .click();
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
   assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   assert.equal(await page.locator(".evidence-list > *").count(), 1);
   await page.reload();
+  await page
+    .getByRole("button", { name: "Technical details", exact: true })
+    .click();
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
   assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   await page.goto(`${app.origin}/#run/${run.id}`);
@@ -808,6 +880,31 @@ try {
   await page.getByRole("searchbox", { name: "Search evidence" }).fill("");
   await page
     .getByRole("button", { name: /POST https:\/\/example\.test\/api\/login/ })
+    .click();
+  const columns = await page.evaluate(() => {
+    const heads = [...document.querySelectorAll(".evidence-table-head > span")];
+    const cells = [
+      ...document.querySelectorAll(".evidence-summary-row > span"),
+    ];
+    return heads.map((head, index) =>
+      Math.abs(
+        head.getBoundingClientRect().x -
+          cells[index]!.getBoundingClientRect().x,
+      ),
+    );
+  });
+  assert.equal(columns.length, 4);
+  assert(
+    columns.every((distance) => distance < 2),
+    "Evidence headers and values must align",
+  );
+  await page.screenshot({
+    path: "test-results/evidence-desktop.png",
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page
+    .getByRole("button", { name: "Technical details", exact: true })
     .click();
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
   await page.getByRole("button", { name: "Copy inputs", exact: true }).click();
@@ -834,6 +931,7 @@ try {
   await page.screenshot({
     path: "test-results/traces-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page
@@ -847,6 +945,7 @@ try {
   await page.screenshot({
     path: "test-results/run-details-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
@@ -857,6 +956,7 @@ try {
   await page.screenshot({
     path: "test-results/run-menu-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.keyboard.press("Escape");
   await page.waitForFunction(
@@ -866,12 +966,20 @@ try {
   await page.screenshot({
     path: "test-results/run-details-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await mkdir("test-results", { recursive: true });
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Run again", exact: true })
+      .evaluate((element) => getComputedStyle(element).color),
+    "rgb(23, 23, 25)",
+  );
   await page.screenshot({
     path: "test-results/run-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.goto(app.origin + "/#agents");
   await page.getByRole("table").waitFor();
@@ -890,6 +998,7 @@ try {
   await page.screenshot({
     path: "test-results/agents-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('[data-sidebar="sidebar"][data-mobile="true"]').waitFor();
@@ -902,6 +1011,7 @@ try {
   await page.screenshot({
     path: "test-results/agents-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   assert(
     await page
@@ -985,6 +1095,7 @@ try {
   await page.screenshot({
     path: "test-results/copy-agent-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(app.store.list("agent").length, 1);
@@ -1082,7 +1193,7 @@ try {
     .fill("Login and session behavior");
   await page.getByText("1 run", { exact: true }).waitFor();
   await page.locator("#content a.run-row").click();
-  await page.getByRole("heading", { name: "Checks", exact: true }).waitFor();
+  await page.getByRole("button", { name: /^Checks \(/ }).waitFor();
   assert(
     await page
       .getByRole("button", { name: "Run again", exact: true })
@@ -1135,7 +1246,7 @@ try {
   await page.getByText("Inventory agent 54", { exact: true }).waitFor();
   await page.getByLabel("Search", { exact: true }).fill("");
   await page.locator("#new-agent").click();
-  await page.getByLabel("Agent name").fill("Default domain scope");
+  assert.equal(await page.getByLabel("Agent name").inputValue(), "");
   await page.getByLabel("Assignment").fill("Check the project pages.");
   await page.screenshot({ path: "test-results/optional-scope-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1151,7 +1262,7 @@ try {
   await page.locator("#editor").waitFor({ state: "hidden" });
   const defaultAgent = app.store
     .list("agent")
-    .find((agent) => agent.name === "Default domain scope")!;
+    .find((agent) => agent.name === "Check the project pages.")!;
   assert(isDefaultScope(defaultAgent.rules));
   await page.getByLabel("Search", { exact: true }).fill(defaultAgent.name);
   await page
