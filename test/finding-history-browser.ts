@@ -154,13 +154,7 @@ try {
     .getByRole("button", { name: "Known bugs observed again", exact: true })
     .click();
   await page.getByRole("link", { name: repeated.title, exact: true }).waitFor();
-  assert.equal(
-    await page
-      .getByRole("region", { name: "Run result", exact: true })
-      .locator("strong")
-      .innerText(),
-    "0 confirmed findings",
-  );
+  assert.equal(await page.locator(".finding-summary").count(), 0);
   assert.deepEqual(errors, []);
   console.log(
     "Finding history, grouping, direct links and mobile checks passed.",
