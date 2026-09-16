@@ -1328,7 +1328,7 @@ try {
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
 
   await mobile.goto(`${app.origin}/#run/${run.id}`);
-  await mobile.getByRole("heading", { name: "Checks" }).waitFor();
+  await mobile.getByRole("button", { name: /^Checks \(/ }).waitFor();
   assert(
     await mobile.locator('[role="tablist"]').evaluate(
       (list) =>
