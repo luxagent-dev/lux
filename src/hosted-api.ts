@@ -59,6 +59,15 @@ import {
   saveWebhook,
   webhookStatus,
 } from "./outgoing-webhook.ts";
+import {
+  createLinearIssue,
+  disconnectLinear,
+  linearIssues,
+  linearLink,
+  linearStatus,
+  linearTeams,
+  linkLinearIssue,
+} from "./linear.ts";
 
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
@@ -240,6 +249,41 @@ export async function hostedAPI(
     if (method === "PUT")
       return send(await saveWebhook(store, await jsonBody(request, 4096)));
     if (method === "DELETE") return send(await deleteWebhook(store));
+    ensure(false, "Method not allowed.", 405);
+  }
+  if (
+    path.startsWith("/api/integrations/linear") ||
+    /^\/api\/findings\/[a-f0-9-]{36}\/linear$/.test(path)
+  ) {
+    ensure(!access, "Manage Linear through a signed-in browser session.", 403);
+    if (path === "/api/integrations/linear") {
+      if (method === "GET") return send(await linearStatus(store));
+      if (method === "DELETE") return send(await disconnectLinear(store));
+    }
+    if (path === "/api/integrations/linear/teams" && method === "GET")
+      return send(await linearTeams(store));
+    if (path === "/api/integrations/linear/issues" && method === "GET")
+      return send(
+        await linearIssues(
+          store,
+          new URL(request.url).searchParams.get("query") || "",
+        ),
+      );
+    const linearFinding = path.match(
+      /^\/api\/findings\/([a-f0-9-]{36})\/linear$/,
+    )?.[1];
+    if (linearFinding) {
+      if (method === "GET") return send(await linearLink(store, linearFinding));
+      if (method === "POST") {
+        const input = await jsonBody(request, 1024);
+        return send(
+          input && typeof input === "object" && "teamId" in input
+            ? await createLinearIssue(store, linearFinding, input)
+            : await linkLinearIssue(store, linearFinding, input),
+          201,
+        );
+      }
+    }
     ensure(false, "Method not allowed.", 405);
   }
   const lifecycle = await customerLifecycle(request, store, path);
