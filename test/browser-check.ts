@@ -499,7 +499,10 @@ try {
     page.getByRole("button", { name: "Resume", exact: true }).click(),
   ]);
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .locator(".detail-head")
+    .getByRole("button", { name: "More", exact: true })
+    .click();
   await page
     .getByRole("menuitem", { name: "Stop and clean up", exact: true })
     .click();
@@ -947,7 +950,10 @@ try {
     fullPage: true,
     animations: "disabled",
   });
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .locator(".detail-head")
+    .getByRole("button", { name: "More", exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
   await page.keyboard.press("ArrowDown");
   await page.waitForFunction(
@@ -1022,20 +1028,20 @@ try {
     const bounds = await button.boundingBox();
     assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
   }
-  await page.locator(".mobile-nav-trigger button").click();
-  await brand.locator("img").waitFor({ state: "visible" });
+  const mobileNav = page.getByRole("navigation", { name: "Mobile navigation" });
+  assert(await mobileNav.isVisible());
   await page.screenshot({
-    path: "/tmp/lux-logo-mobile.png",
+    path: "/tmp/lux-navigation-mobile.png",
     animations: "disabled",
   });
-  await page
-    .locator('[data-sidebar="sidebar"][data-mobile="true"]')
-    .getByRole("button", { name: "Runs", exact: true })
-    .click();
+  await mobileNav.getByRole("button", { name: "Runs", exact: true }).click();
   await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
-  await page
-    .locator('[data-sidebar="sidebar"][data-mobile="true"][aria-hidden="true"]')
-    .waitFor({ state: "attached" });
+  assert.equal(
+    await mobileNav
+      .getByRole("button", { name: "Runs", exact: true })
+      .getAttribute("aria-current"),
+    "page",
+  );
   await page.goto(app.origin + "/#agents");
   // A copy defaults to its source project and never starts a schedule.
   const connection = {
@@ -1218,8 +1224,10 @@ try {
       exact: true,
     })
     .waitFor();
-  await page.locator(".mobile-nav-trigger button").click();
-  await page.getByRole("button", { name: "Runs", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Mobile navigation" })
+    .getByRole("button", { name: "Runs", exact: true })
+    .click();
   await page.getByText("51 runs", { exact: true }).waitFor();
   await page.setViewportSize({ width: 1440, height: 960 });
   const { id: _agentId, createdAt: _agentCreated, ...agentData } = savedAgent;
@@ -1301,8 +1309,8 @@ try {
   });
   await mobile.goto(`${app.origin}/#agents`);
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
-  const menuTrigger = mobile.locator(".mobile-nav-trigger button");
-  assert.equal(await menuTrigger.getAttribute("aria-label"), "Open navigation");
+  const menu = mobile.getByRole("navigation", { name: "Mobile navigation" });
+  const menuTrigger = menu.getByRole("button", { name: "More" });
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
   assert(
     (await menuTrigger.boundingBox())!.height >= 44,
@@ -1317,14 +1325,31 @@ try {
   assert.equal(agentControls[0]?.top, agentControls[1]?.top);
   await menuTrigger.click();
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "true");
-  await mobile.getByRole("button", { name: "Settings" }).click();
-  await mobile.getByRole("menuitem", { name: "Workspace" }).click();
-  await mobile.getByRole("button", { name: "Close Workspace" }).click();
-  await mobile.waitForFunction(
-    () =>
-      document.querySelector(".lux-sidebar")!.getBoundingClientRect().right <=
-      0,
+  assert(
+    await menu.locator(".mobile-menu-shell").evaluate((shell) => {
+      const box = shell.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0;
+    }),
   );
+  await menu.getByRole("button", { name: "Settings" }).click();
+  assert(
+    await menu
+      .locator(".mobile-menu-shell")
+      .evaluate((shell) => shell.getBoundingClientRect().height < 350),
+    "The settings panel must fit its content.",
+  );
+  await mobile.screenshot({
+    path: "test-results/navigation-settings-mobile.png",
+    animations: "disabled",
+  });
+  await menu.getByRole("button", { name: "Back" }).click();
+  await menu.getByRole("button", { name: "Settings" }).click();
+  await mobile.keyboard.press("Escape");
+  assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
+  await menuTrigger.click();
+  await menu.getByRole("button", { name: "Settings" }).click();
+  await menu.getByRole("button", { name: "Workspace" }).click();
+  await mobile.getByRole("button", { name: "Close Workspace" }).click();
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
 
   await mobile.goto(`${app.origin}/#run/${run.id}`);
@@ -1377,8 +1402,8 @@ try {
   await mobile.goto(`${app.origin}/?mobile-settings#agents`);
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
   await menuTrigger.click();
-  await mobile.getByRole("button", { name: "Settings" }).click();
-  await mobile.getByRole("menuitem", { name: "Outgoing webhook" }).click();
+  await menu.getByRole("button", { name: "Settings" }).click();
+  await menu.getByRole("button", { name: "Outgoing webhook" }).click();
   const webhookGap = await mobile
     .locator("#outgoing-webhook-form")
     .evaluate((form) => {

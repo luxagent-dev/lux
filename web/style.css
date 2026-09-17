@@ -279,9 +279,6 @@ pre {
   border-bottom: 1px solid var(--color-kumo-line);
   background: var(--color-kumo-canvas);
 }
-.app-header-mobile-only {
-  display: none;
-}
 .breadcrumb {
   display: flex;
   min-width: 0;
@@ -297,8 +294,129 @@ pre {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mobile-nav-trigger {
+.mobile-menu {
   display: none;
+}
+.mobile-menu-shell {
+  position: relative;
+  width: min(304px, calc(100vw - 16px));
+  height: 64px;
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 32px;
+  background: var(--color-kumo-overlay);
+  box-shadow: 0 8px 32px #0008;
+  transition:
+    height 240ms ease,
+    border-radius 240ms ease;
+}
+.mobile-menu-shell[data-view="main"] {
+  height: 264px;
+  border-radius: 24px;
+}
+.mobile-menu-shell[data-view="settings"] {
+  height: min(
+    calc(164px + var(--settings-count) * 44px),
+    calc(100dvh - 32px - env(safe-area-inset-bottom))
+  );
+  border-radius: 24px;
+}
+.mobile-menu-panel {
+  position: absolute;
+  inset: 8px 8px 68px;
+  overflow-y: auto;
+  opacity: 1;
+  scrollbar-width: thin;
+  transition: opacity 160ms ease;
+}
+.mobile-menu-shell[data-view="closed"] .mobile-menu-panel {
+  opacity: 0;
+  visibility: hidden;
+}
+.mobile-menu-panel h2 {
+  margin: 4px 12px 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.mobile-menu-row {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--color-kumo-contrast);
+  text-align: left;
+  cursor: pointer;
+}
+.mobile-menu-row svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke-width: 1px;
+}
+.mobile-menu-row:not(:has(svg)) {
+  padding-left: 42px;
+}
+.mobile-menu-row small {
+  display: block;
+  color: var(--color-kumo-subtle);
+  font-size: 12px;
+}
+.mobile-menu-account {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-kumo-line);
+}
+.mobile-menu-account .account-action {
+  min-height: 44px;
+  color: var(--color-kumo-contrast);
+}
+.mobile-menu-bar {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  left: 4px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.mobile-menu-bar button {
+  display: flex;
+  min-width: 0;
+  min-height: 54px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+  border: 0;
+  border-radius: 28px;
+  background: transparent;
+  color: var(--color-kumo-subtle);
+  cursor: pointer;
+  font-size: 12px;
+}
+.mobile-menu-bar button[aria-current="page"],
+.mobile-menu-bar button[aria-expanded="true"] {
+  color: var(--color-kumo-contrast);
+  background: var(--color-kumo-fill);
+}
+.mobile-menu-bar svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1px;
+}
+.mobile-menu-row:hover,
+.mobile-menu-bar button:hover {
+  background: var(--color-kumo-fill-hover);
+}
+.mobile-menu-row:focus-visible,
+.mobile-menu-bar button:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: -2px;
 }
 .page-shell {
   width: 100%;
@@ -1071,6 +1189,18 @@ pre {
 }
 
 @media (max-width: 900px) {
+  .mobile-menu {
+    position: fixed;
+    z-index: 30;
+    right: 0;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 0;
+    display: block;
+    pointer-events: none;
+  }
+  .mobile-menu-shell {
+    pointer-events: auto;
+  }
   .usage-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px 12px;
@@ -1086,11 +1216,8 @@ pre {
     justify-content: flex-start;
     padding: 9px 14px;
   }
-  .mobile-nav-trigger {
-    display: block;
-  }
   .page-shell {
-    padding: 24px 15px 48px;
+    padding: 24px 15px calc(112px + env(safe-area-inset-bottom));
   }
   .run-layout [role="tablist"] {
     display: grid;
@@ -1188,7 +1315,6 @@ pre {
 }
 
 @media (pointer: coarse) {
-  .mobile-nav-trigger button,
   .lux-sidebar [data-sidebar="menu-button"],
   .lux-sidebar [data-sidebar="trigger"],
   .table-card td button,
@@ -1196,7 +1322,6 @@ pre {
   .dialog-heading button {
     min-height: 44px;
   }
-  .mobile-nav-trigger button,
   .table-card td button,
   .dialog-heading button {
     min-width: 44px;
@@ -1278,6 +1403,10 @@ textarea,
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
+  .mobile-menu-shell,
+  .mobile-menu-panel {
+    transition: none;
+  }
   .lux-sidebar [data-sidebar="menu-button"] > div > span,
   .lux-sidebar [data-sidebar="footer"] > [data-sidebar="trigger"]::after {
     transition: none;

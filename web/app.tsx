@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -252,6 +253,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           : route.name;
   const page = pageCopy(route, state, detail);
   const canCreate = !["run", "agent", "finding"].includes(route.name);
+  const settings = workspaceSettingsActions(state, setDialog, openEditor);
   return (
     <Sidebar.Provider
       defaultOpen
@@ -259,28 +261,25 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       style={{ "--sidebar-width": "204px" } as React.CSSProperties}
     >
       <WorkspaceSidebar section={section}>
-        <WorkspaceSettings
-          state={state}
-          setDialog={setDialog}
-          openEditor={openEditor}
-          accountAction={accountAction}
-        />
+        <WorkspaceSettings actions={settings} accountAction={accountAction} />
       </WorkspaceSidebar>
+      <MobileNavigation
+        section={section}
+        actions={settings}
+        accountAction={accountAction}
+      />
       <main className="app-main">
-        <header
-          className={`app-header${canCreate ? " app-header-mobile-only" : ""}`}
-        >
-          <div className="mobile-nav-trigger">
-            <MobileNavTrigger />
-          </div>
-          {route.name === "run" ? (
-            <BackLink href="#runs">All runs</BackLink>
-          ) : route.name === "finding" ? (
-            <BackLink href="#findings">All findings</BackLink>
-          ) : route.name === "agent" ? (
-            <BackLink href="#agents">All agents</BackLink>
-          ) : null}
-        </header>
+        {!canCreate ? (
+          <header className="app-header">
+            {route.name === "run" ? (
+              <BackLink href="#runs">All runs</BackLink>
+            ) : route.name === "finding" ? (
+              <BackLink href="#findings">All findings</BackLink>
+            ) : route.name === "agent" ? (
+              <BackLink href="#agents">All agents</BackLink>
+            ) : null}
+          </header>
+        ) : null}
         <div className="page-shell">
           {notice.message ? (
             <Banner
@@ -546,35 +545,222 @@ function WorkspaceSidebar({
   );
 }
 
-function MobileNavTrigger() {
-  const { openMobile } = useSidebar();
+type SettingsAction = {
+  label: string;
+  icon?: ReactNode;
+  detail?: string;
+  separator?: boolean;
+  select: () => void;
+};
+
+function workspaceSettingsActions(
+  state: State,
+  setDialog: (name: DialogName) => void,
+  openEditor: (editor: EditorState) => void,
+): SettingsAction[] {
+  return [
+    {
+      label: "Workspace",
+      icon: <GearIcon />,
+      select: () => setDialog("workspace"),
+    },
+    ...(state.hosted
+      ? [
+          {
+            label: "Connect your agent",
+            icon: <RobotIcon />,
+            select: () => setDialog("connections"),
+          },
+          {
+            label: "API tokens",
+            icon: <ShieldCheckIcon />,
+            select: () => setDialog("tokens"),
+          },
+          {
+            label: "OpenAI key",
+            icon: <KeyIcon />,
+            detail: connectionText(state),
+            select: () => setDialog("openai"),
+          },
+          {
+            label: "Credentials",
+            icon: <KeyIcon />,
+            select: () => openEditor({ type: "credential" }),
+          },
+          {
+            label: "Outgoing webhook",
+            icon: <WrenchIcon />,
+            select: () => setDialog("webhook"),
+          },
+        ]
+      : []),
+    { label: "Linear", select: () => setDialog("linear") },
+    {
+      label: "Add project",
+      icon: <PlusIcon />,
+      separator: true,
+      select: () => openEditor({ type: "project" }),
+    },
+  ];
+}
+
+function MobileNavigation({
+  section,
+  actions,
+  accountAction,
+}: {
+  section: string;
+  actions: SettingsAction[];
+  accountAction?: ReactElement;
+}) {
+  const [view, setView] = useState<"closed" | "main" | "settings">("closed");
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (view === "closed") return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setView("closed");
+    };
+    const closeEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setView("closed");
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeEscape);
+    };
+  }, [view]);
+  useEffect(() => setView("closed"), [section]);
+  const go = (path: string) => {
+    setView("closed");
+    navigate(path);
+  };
+  const select = (action: SettingsAction) => {
+    setView("closed");
+    action.select();
+  };
   return (
-    <Sidebar.Trigger
-      aria-label={openMobile ? "Close navigation" : "Open navigation"}
-      aria-expanded={openMobile}
-    />
+    <nav ref={root} className="mobile-menu" aria-label="Mobile navigation">
+      <div
+        className="mobile-menu-shell"
+        data-view={view}
+        style={
+          {
+            "--settings-count": actions.length + Number(Boolean(accountAction)),
+          } as React.CSSProperties
+        }
+      >
+        <div
+          id="mobile-menu-panel"
+          className="mobile-menu-panel"
+          aria-hidden={view === "closed"}
+          inert={view === "closed"}
+        >
+          {view === "settings" ? (
+            <>
+              <button
+                className="mobile-menu-row"
+                type="button"
+                onClick={() => setView("main")}
+              >
+                <CaretLeftIcon /> Back
+              </button>
+              <h2>Settings</h2>
+              {actions.map((action) => (
+                <button
+                  className="mobile-menu-row"
+                  key={action.label}
+                  type="button"
+                  onClick={() => select(action)}
+                >
+                  {action.icon}
+                  <span>
+                    {action.label}
+                    {action.detail ? <small>{action.detail}</small> : null}
+                  </span>
+                </button>
+              ))}
+              {accountAction ? (
+                <div className="mobile-menu-account">{accountAction}</div>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <button
+                className="mobile-menu-row"
+                type="button"
+                onClick={() => go("agents")}
+              >
+                <RobotIcon /> Agents
+              </button>
+              <button
+                className="mobile-menu-row"
+                type="button"
+                onClick={() => go("runs")}
+              >
+                <ListChecksIcon /> Runs
+              </button>
+              <button
+                className="mobile-menu-row"
+                type="button"
+                onClick={() => go("findings")}
+              >
+                <BugIcon /> Findings
+              </button>
+              <button
+                className="mobile-menu-row"
+                type="button"
+                onClick={() => setView("settings")}
+              >
+                <GearIcon /> Settings
+              </button>
+            </>
+          )}
+        </div>
+        <div className="mobile-menu-bar">
+          {(
+            [
+              ["agents", "Agents", RobotIcon],
+              ["runs", "Runs", ListChecksIcon],
+              ["findings", "Findings", BugIcon],
+            ] as const
+          ).map(([path, label, Icon]) => (
+            <button
+              key={path}
+              type="button"
+              aria-current={section === path ? "page" : undefined}
+              onClick={() => go(path)}
+            >
+              <Icon />
+              <span>{label}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-expanded={view !== "closed"}
+            aria-controls="mobile-menu-panel"
+            onClick={() => setView(view === "closed" ? "main" : "closed")}
+          >
+            <GearIcon />
+            <span>More</span>
+          </button>
+        </div>
+      </div>
+    </nav>
   );
 }
 
 function WorkspaceSettings({
-  state,
-  setDialog,
-  openEditor,
+  actions,
   accountAction,
 }: {
-  state: State;
-  setDialog: (name: DialogName) => void;
-  openEditor: (editor: EditorState) => void;
+  actions: SettingsAction[];
   accountAction?: ReactElement;
 }) {
   const { isMobile, setOpenMobile } = useSidebar();
-  const show = (name: DialogName) => {
+  const select = (action: SettingsAction) => {
     if (isMobile) setOpenMobile(false);
-    setDialog(name);
-  };
-  const edit = (type: "credential" | "project") => {
-    if (isMobile) setOpenMobile(false);
-    openEditor({ type });
+    action.select();
   };
   return (
     <DropdownMenu>
@@ -590,61 +776,22 @@ function WorkspaceSettings({
         }
       />
       <DropdownMenu.Content side="top" align="start" className="settings-menu">
-        <DropdownMenu.Item
-          icon={<GearIcon />}
-          onClick={() => show("workspace")}
-        >
-          Workspace
-        </DropdownMenu.Item>
-        {state.hosted ? (
-          <DropdownMenu.Item
-            icon={<RobotIcon />}
-            onClick={() => show("connections")}
-          >
-            Connect your agent
-          </DropdownMenu.Item>
-        ) : null}
-        {state.hosted ? (
-          <DropdownMenu.Item
-            icon={<ShieldCheckIcon />}
-            onClick={() => show("tokens")}
-          >
-            API tokens
-          </DropdownMenu.Item>
-        ) : null}
-        {state.hosted ? (
-          <DropdownMenu.Item icon={<KeyIcon />} onClick={() => show("openai")}>
-            <span>
-              <span>OpenAI key</span>
-              <small className="settings-key-status">
-                {connectionText(state)}
-              </small>
-            </span>
-          </DropdownMenu.Item>
-        ) : null}
-        {state.hosted ? (
-          <DropdownMenu.Item
-            icon={<KeyIcon />}
-            onClick={() => edit("credential")}
-          >
-            Credentials
-          </DropdownMenu.Item>
-        ) : null}
-        {state.hosted ? (
-          <DropdownMenu.Item
-            icon={<WrenchIcon />}
-            onClick={() => show("webhook")}
-          >
-            Outgoing webhook
-          </DropdownMenu.Item>
-        ) : null}
-        <DropdownMenu.Item onClick={() => show("linear")}>
-          Linear
-        </DropdownMenu.Item>
-        <DropdownMenu.Separator />
-        <DropdownMenu.Item icon={<PlusIcon />} onClick={() => edit("project")}>
-          Add project
-        </DropdownMenu.Item>
+        {actions.map((action) => (
+          <Fragment key={action.label}>
+            {action.separator ? <DropdownMenu.Separator /> : null}
+            <DropdownMenu.Item
+              icon={action.icon}
+              onClick={() => select(action)}
+            >
+              <span>
+                {action.label}
+                {action.detail ? (
+                  <small className="settings-key-status">{action.detail}</small>
+                ) : null}
+              </span>
+            </DropdownMenu.Item>
+          </Fragment>
+        ))}
         {accountAction ? (
           <>
             <DropdownMenu.Separator />

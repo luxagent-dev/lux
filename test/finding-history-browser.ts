@@ -138,7 +138,9 @@ try {
       .getByRole("combobox", { name: "Original bug", exact: true })
       .isVisible(),
   );
-  await page.locator(".mobile-nav-trigger").waitFor({ state: "visible" });
+  await page
+    .getByRole("navigation", { name: "Mobile navigation" })
+    .waitFor({ state: "visible" });
   assert(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
