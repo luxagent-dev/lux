@@ -21,8 +21,13 @@ const actions = [
     target: "Verify signatures",
   },
   {
-    title: "Reopen the link in a new session: 404",
+    title: "Reopen the link in a new session",
     tool: "browser · navigate",
+    target: "/guides/webhooks/verify-signatures",
+  },
+  {
+    title: "Inspect the 404 response",
+    tool: "browser · inspect",
     target: "/guides/webhooks/verify-signatures",
   },
 ] as const;

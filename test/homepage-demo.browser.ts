@@ -56,10 +56,11 @@ try {
     .getByRole("heading", { name: "Webhook guide links to a missing page" })
     .waitFor();
   assert.equal(await demo.locator("h2").count(), 1);
-  assert.equal(await demo.locator("ol > li").count(), 4);
+  assert.equal(await demo.locator("ol > li").count(), 5);
   assert(await demo.getByText("browser · navigate").last().isVisible());
   assert.deepEqual(await demo.locator("ol > li summary").allTextContents(), [
-    "Reopen the link in a new session: 404",
+    "Inspect the 404 response",
+    "Reopen the link in a new session",
     "Click “Verify signatures”",
     "Inspect /guides/webhooks",
     "Navigate to https://docs.example.com",
@@ -87,7 +88,7 @@ try {
     .getByRole("heading", { name: "Webhook guide links to a missing page" })
     .waitFor({ timeout: 15000 });
   assert.equal(await demo.locator("h2").count(), 1);
-  assert.equal(await demo.locator("ol > li").count(), 4);
+  assert.equal(await demo.locator("ol > li").count(), 5);
   assert.deepEqual(externalRequests, []);
 
   await page.setViewportSize({ width: 390, height: 844 });
