@@ -1123,6 +1123,18 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
     if (name === "report_blocker") {
       const args = schemas.report_blocker.parse(raw);
+      if (
+        run.snapshot.agent.mode === "first" &&
+        !(await this.store.forRun("finding", run.id)).some(
+          (finding) => finding.status === "confirmed",
+        ) &&
+        (await this.store.forRun("coverage", run.id)).some(
+          (check) => check.status === "passed",
+        )
+      )
+        throw new Error(
+          "This first-bug run has completed useful checks and still has no confirmed bug. Record this check as blocked and continue with another authorized surface until a bug is confirmed or the run limit is reached.",
+        );
       await this.store.update("run", run.id, {
         state: "pausing",
         error: args.reason,

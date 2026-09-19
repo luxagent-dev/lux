@@ -1747,6 +1747,34 @@ test("first-bug mode keeps testing when a clean checklist has no confirmed findi
   }
 });
 
+test("first-bug mode rejects a run-wide blocker after useful checks pass", async () => {
+  const s = await setup();
+  try {
+    const evidence = await s.runner.executor.http(s.run, {
+      url: "/api/correct/login",
+      method: "POST",
+      body: "{}",
+      identity: "control",
+    });
+    await s.runner.tool(s.run, "coverage", {
+      key: "control",
+      description: "Correct invalid-login response",
+      status: "passed",
+      evidenceIds: [evidence.id],
+    });
+    await assert.rejects(
+      s.runner.tool(s.run, "report_blocker", {
+        reason: "One candidate cannot be verified.",
+      }),
+      /continue with another authorized surface/,
+    );
+    assert.equal(s.run.state, "running");
+    assert.equal(s.run.error, undefined);
+  } finally {
+    await s.close();
+  }
+});
+
 test("first-bug idle turns continue with bounded retries and unchanged limits", async () => {
   const s = await setup();
   try {
