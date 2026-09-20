@@ -35,6 +35,7 @@ import {
 } from "../src/outgoing-webhook.ts";
 import type { safeRequest } from "../src/network.ts";
 import { createTarget } from "./target.ts";
+import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 
 test("paused input uses saved time without extending active or exhausted runs", () => {
   const run = { state: "paused" as const, deadline: 50, remainingMs: 100 };
@@ -485,11 +486,18 @@ test(
           unseal(fixJob.token_box, fix.id),
         );
         const fixStore = remoteStore(fixRpc);
+        await assert.rejects(() => fixRpc("bootstrap", "get"), /out of date/);
+        assert.equal((await alice.get("run", fix.id)).state, "blocked");
+        assert.match((await alice.get("run", fix.id)).error!, /out of date/);
+        await alice.update("run", fix.id, {
+          state: "queued",
+          error: undefined,
+        });
         await assert.rejects(
-          () => fixRpc("bootstrap", "get"),
+          () => fixRpc("bootstrap", "get", [WORKER_PROTOCOL]),
           /does not support/,
         );
-        await fixRpc("bootstrap", "get", ["verify-fix-v1"]);
+        await fixRpc("bootstrap", "get", [WORKER_PROTOCOL, "verify-fix-v1"]);
         await assert.rejects(
           () => fixRpc("provider", "create", []),
           /model|exploration/i,
@@ -638,6 +646,7 @@ test(
       const boot = await rpc<{ credentials: Record<string, string> }>(
         "bootstrap",
         "get",
+        [WORKER_PROTOCOL],
       );
       assert.equal(boot.credentials.LUX_TARGET_TEST, "private-test-value");
       // Use the same execution and verification code over the real HTTP broker.

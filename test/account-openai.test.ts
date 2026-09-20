@@ -21,6 +21,7 @@ import { unseal } from "../src/secrets.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { migrate } from "../scripts/migrate.ts";
+import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 
 test("OpenAI errors never return provider messages or key values", async () => {
   for (const [status, code, expected] of [
@@ -228,7 +229,7 @@ test(
           }),
           operation,
         );
-      const bootstrap = await rpc("bootstrap", "get");
+      const bootstrap = await rpc("bootstrap", "get", [WORKER_PROTOCOL]);
       assert(!(await bootstrap.text()).includes(keys.get(alice.owner)!));
       await rpc("provider", "retrieve", ["test-session"]);
       assert.equal(sent.at(-1), `Bearer ${keys.get(alice.owner)}`);

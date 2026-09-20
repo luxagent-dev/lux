@@ -6,6 +6,16 @@ export interface WorkerMachine {
   name: string;
   state: string;
   config: { metadata?: Record<string, string> };
+  events?: {
+    type: string;
+    request?: {
+      exit_event?: {
+        exit_code?: number;
+        signal?: number;
+        guest_signal?: number;
+      };
+    };
+  }[];
 }
 export interface WorkerHost {
   list(): Promise<WorkerMachine[]>;

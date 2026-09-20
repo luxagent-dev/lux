@@ -3,6 +3,7 @@ import { Runner } from "./runner.ts";
 import { ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { LoginCredentials } from "./domain.ts";
+import { WORKER_PROTOCOL } from "./worker-protocol.ts";
 
 const runId = process.env.LUX_RUN_ID,
   origin = process.env.APP_ORIGIN,
@@ -22,6 +23,7 @@ const rpc = remoteConnection(origin, runId, token),
   store = remoteStore(rpc),
   runner = new Runner(store, new RemoteAgentsAPI(rpc));
 let stopping = false;
+let failureStage = "bootstrap";
 process.on("SIGTERM", () => {
   stopping = true;
 });
@@ -34,6 +36,7 @@ try {
     credentials: Record<string, string>;
     login?: LoginCredentials;
   }>("bootstrap", "get", [
+    WORKER_PROTOCOL,
     "verify-fix-v1",
     "login-credentials-v1",
     "continue-run-v1",
@@ -59,6 +62,7 @@ try {
     });
   }
   for (;;) {
+    failureStage = "heartbeat";
     const command = await rpc<{
       id: string;
       command: string;
@@ -77,6 +81,7 @@ try {
         await rpc("ack", "done", [command.id]);
       }
     }
+    failureStage = "load-run";
     let run = await store.get("run", runId);
     if (stopping || Date.now() > hardEnd - 120000) {
       await store.update("run", runId, {
@@ -87,6 +92,7 @@ try {
     }
     if (["completed", "stopped", "failed"].includes(run.state)) break;
     if (!["paused", "blocked"].includes(run.state)) {
+      failureStage = "run-step";
       try {
         await runner.step(runId);
       } catch {
@@ -99,12 +105,16 @@ try {
         });
       }
     }
+    failureStage = "wait";
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
 } catch {
-  // Do not print responses, tokens, target credentials, or provider errors.
+  try {
+    await rpc("failure", "report", [failureStage]);
+  } catch {}
+  // The fixed stage names contain no target or provider data.
   console.error(
-    "Worker stopped after a control connection failure. Reconciliation is required.",
+    `Worker stopped during ${failureStage}. Reconciliation is required.`,
   );
   process.exitCode = 1;
 } finally {

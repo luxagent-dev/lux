@@ -2,7 +2,7 @@ import { runLimits } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { workerHost } from "./worker-host.ts";
-import type { WorkerHost } from "./worker-host.ts";
+import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { unseal } from "./secrets.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
@@ -11,6 +11,14 @@ import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
+
+export function workerExitMessage(machine?: WorkerMachine | null) {
+  const exit = machine?.events?.find((event) => event.type === "exit")?.request
+    ?.exit_event;
+  return exit?.exit_code === undefined
+    ? "Worker ended before completion. Review saved evidence and outstanding cleanup. No failed operation was repeated."
+    : `Worker process exited before completion with code ${exit.exit_code}${exit.signal !== undefined && exit.signal >= 0 ? ` and signal ${exit.signal}` : ""}. Review saved evidence and outstanding cleanup. No failed operation was repeated.`;
+}
 
 export async function dispatch(
   host?: WorkerHost,
@@ -249,17 +257,17 @@ async function dispatchCurrent(
             502,
           );
           await store.transaction(async () => {
+            const workerError = job.error || workerExitMessage(machine);
             const changed = await store.query(
-              "UPDATE lux_jobs SET state='retired',error=NULL,token_box='' WHERE run_id=$1 AND attempt_id=$2 RETURNING run_id",
-              [run.id, job.attempt_id],
+              "UPDATE lux_jobs SET state='retired',error=$3,token_box='' WHERE run_id=$1 AND attempt_id=$2 RETURNING run_id",
+              [run.id, job.attempt_id, workerError],
             );
             if (!changed.rowCount) return;
             await settleReservation(store, run.id, job.attempt_id);
-            if (!ended)
+            if (!ended && run.state !== "blocked")
               await store.update("run", run.id, {
                 state: "blocked",
-                error:
-                  "Worker ended before completion. Review saved evidence and outstanding cleanup. No failed operation was repeated.",
+                error: workerError,
               });
             await store.event(run.id, "Worker absence confirmed.");
           });

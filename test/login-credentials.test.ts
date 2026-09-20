@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Store } from "./sqlite-store.ts";
@@ -141,21 +142,25 @@ test(
           operation,
         );
       await assert.rejects(
-        () => rpc("bootstrap", ["verify-fix-v1"]),
+        () => rpc("bootstrap", [WORKER_PROTOCOL, "verify-fix-v1"]),
         /does not support login/,
       );
       await assert.rejects(
         () =>
           rpc(
             "bootstrap",
-            ["verify-fix-v1", "login-credentials-v1"],
+            [WORKER_PROTOCOL, "verify-fix-v1", "login-credentials-v1"],
             "get",
             "wrong",
           ),
         /authorization/,
       );
       const boot = await (
-        await rpc("bootstrap", ["verify-fix-v1", "login-credentials-v1"])
+        await rpc("bootstrap", [
+          WORKER_PROTOCOL,
+          "verify-fix-v1",
+          "login-credentials-v1",
+        ])
       ).json();
       assert.deepEqual(boot.value.login, login);
       assert.deepEqual(boot.value.credentials, {});
@@ -215,6 +220,20 @@ test(
         !JSON.stringify(await store.forRun("event", run.id)).includes(
           login.password,
         ),
+      );
+      await rpc("failure", ["heartbeat"], "report");
+      assert.equal((await store.get("run", run.id)).state, "blocked");
+      assert.match(
+        (await store.get("run", run.id)).error!,
+        /failed during heartbeat/,
+      );
+      assert.match(
+        (
+          await store.query("SELECT error FROM lux_jobs WHERE run_id=$1", [
+            run.id,
+          ])
+        ).rows[0]!.error,
+        /failed during heartbeat/,
       );
       await store.update("run", run.id, { state: "stopped" });
       await assert.rejects(() => api("DELETE"), /Stop this project/);

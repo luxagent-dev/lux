@@ -17,6 +17,7 @@ import { runLimits } from "../src/run-limits.ts";
 import { settleReservation } from "../src/account-allowances.ts";
 import { Runner } from "../src/runner.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
+import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 
 test("continuation rejects invalid allowances", () => {
   const body = {
@@ -329,17 +330,26 @@ test(
           operation,
         );
       await assert.rejects(
-        rpc(oldToken, "bootstrap", ["verify-fix-v1", "continue-run-v1"]),
+        rpc(oldToken, "bootstrap", [
+          WORKER_PROTOCOL,
+          "verify-fix-v1",
+          "continue-run-v1",
+        ]),
         /authorization/,
       );
       const token = unseal(job.token_box, run.id);
       await assert.rejects(
-        rpc(token, "bootstrap", ["verify-fix-v1"]),
+        rpc(token, "bootstrap", [WORKER_PROTOCOL, "verify-fix-v1"]),
         /does not support run continuation/,
       );
       assert.equal(
-        (await rpc(token, "bootstrap", ["verify-fix-v1", "continue-run-v1"]))
-          .status,
+        (
+          await rpc(token, "bootstrap", [
+            WORKER_PROTOCOL,
+            "verify-fix-v1",
+            "continue-run-v1",
+          ])
+        ).status,
         200,
       );
       await store.update("run", run.id, { state: "running" });

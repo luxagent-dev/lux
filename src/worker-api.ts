@@ -26,6 +26,7 @@ import { toolDefinitions } from "./tools.ts";
 import { APIError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
 import { accountProvider, providerError } from "./account-openai.ts";
+import { WORKER_PROTOCOL } from "./worker-protocol.ts";
 
 export function canSendRunInput(
   run: Pick<Run, "state" | "deadline" | "remainingMs">,
@@ -629,14 +630,28 @@ export async function workerAPI(
   const run = await store.get("run", input.runId);
   let value: unknown;
   if (operation === "bootstrap") {
+    if (!input.args.includes(WORKER_PROTOCOL)) {
+      const error = "The configured worker image is out of date.";
+      await store.query("UPDATE lux_jobs SET error=$2 WHERE run_id=$1", [
+        run.id,
+        error,
+      ]);
+      await store.update("run", run.id, {
+        state: "blocked",
+        error,
+        remainingMs: Math.max(0, run.deadline - Date.now()),
+      });
+      await store.event(run.id, error);
+      throw new UserError(error, 409);
+    }
     const login = await readLogin(store, run.snapshot.project.id);
     ensure(
-      !login || input.args[1] === "login-credentials-v1",
+      !login || input.args.includes("login-credentials-v1"),
       "This worker image does not support login credentials.",
       409,
     );
     ensure(
-      !run.fixCheck || input.args[0] === "verify-fix-v1",
+      !run.fixCheck || input.args.includes("verify-fix-v1"),
       "This worker image does not support saved procedure replay.",
       409,
     );
@@ -666,6 +681,24 @@ export async function workerAPI(
       login,
       expiresAt: new Date(job.expires_at).getTime(),
     };
+  } else if (operation === "failure") {
+    const stage = z
+      .enum(["bootstrap", "heartbeat", "load-run", "run-step", "wait"])
+      .parse(input.args[0]);
+    const error = `Worker process failed during ${stage}.`;
+    await store.transaction(async () => {
+      await authorizeAttempt();
+      await store.query("UPDATE lux_jobs SET error=$2 WHERE run_id=$1", [
+        run.id,
+        error,
+      ]);
+      await store.update("run", run.id, {
+        state: "blocked",
+        error,
+        remainingMs: Math.max(0, run.deadline - Date.now()),
+      });
+      await store.event(run.id, error);
+    });
   } else if (operation === "heartbeat") {
     value = await store.transaction(async () => {
       await authorizeAttempt();
