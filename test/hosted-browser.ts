@@ -252,6 +252,52 @@ try {
   assert(await page.getByText("Warning", { exact: true }).isHidden());
   assert(await page.locator("#usage-warning").isHidden());
   await page.unroute("**/api/state");
+  await page.route("**/api/quickstart/plan", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        prompt: "Find a bug in Directory https://docs.example.test/directory",
+        project: {
+          name: "Directory",
+          origin: "https://docs.example.test",
+          references: ["https://docs.example.test/directory"],
+        },
+        agent: {
+          name: "Directory",
+          task: "Find a bug in Directory https://docs.example.test/directory",
+          role: "Customer",
+          rules: [],
+          mode: "first",
+          maxFindings: 1,
+          maxMinutes: 30,
+          maxActions: 120,
+          intervalMinutes: 0,
+          software: {
+            packages: [{ name: "example-cli", version: "1.2.3" }],
+            setup: [],
+            commands: [
+              {
+                program: "example",
+                prefix: ["search"],
+                purpose: "Read-only search",
+              },
+            ],
+            credentials: [],
+          },
+        },
+      }),
+    }),
+  );
+  await page
+    .getByLabel("What should Lux test?")
+    .fill("Find a bug in Directory https://docs.example.test/directory");
+  await page.getByRole("button", { name: "Prepare test" }).click();
+  await page.getByRole("heading", { name: "Review test plan" }).waitFor();
+  await page.getByText("example-cli@1.2.3").waitFor();
+  await page.getByText("example search …").waitFor();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.unroute("**/api/quickstart/plan");
   let limitCase = "minutes";
   await page.route("**/api/state", async (route) => {
     const response = await route.fetch();

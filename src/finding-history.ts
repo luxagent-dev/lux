@@ -9,6 +9,7 @@ import {
 import type { Finding, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { findingResolutions } from "./fix-check.ts";
+import { softwareSurface } from "./software-plan.ts";
 
 import {
   knownFindingsSchema,
@@ -55,6 +56,17 @@ export async function bumpFindingRevision(store: Storage, projectId: string) {
   });
 }
 function visible(run: Run, finding: Finding) {
+  if (finding.surface.startsWith("command://"))
+    return Boolean(
+      run.snapshot.agent.software?.commands.some(
+        (command) =>
+          softwareSurface(
+            run.snapshot.agent.software!,
+            command.program,
+            command.prefix,
+          ) === finding.surface,
+      ),
+    );
   return finding.surface.startsWith("mcp:")
     ? run.snapshot.agent.mcpTools.includes(finding.surface.slice(4))
     : run.snapshot.agent.rules.some(
@@ -210,6 +222,11 @@ export async function finalizeFinding(
     const surface = new URL(finding.surface, run.snapshot.project.origin);
     const atSurface = (url: unknown) => {
       if (typeof url !== "string") return false;
+      if (
+        finding.surface.startsWith("command://") ||
+        finding.surface.startsWith("mcp:")
+      )
+        return url === finding.surface;
       const observed = new URL(url, run.snapshot.project.origin);
       return (
         observed.origin === surface.origin &&

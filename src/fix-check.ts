@@ -109,7 +109,8 @@ export async function prepareFix(
     (e) =>
       finding.evidenceIds.includes(e.id) &&
       e.phase === "verify" &&
-      (String(e.observation.url).startsWith("mcp:")
+      (String(e.observation.url).startsWith("mcp:") ||
+      String(e.observation.url).startsWith("command://")
         ? e.observation.url === finding.surface
         : new URL(String(e.observation.url), source.snapshot.project.origin)
             .pathname ===
@@ -159,7 +160,7 @@ function prepareProcedure(
     .filter((e) => e.kind !== "browser_network")
     .map((e) => {
       ensure(
-        ["http", "browser", "mcp"].includes(e.kind),
+        ["http", "browser", "mcp", "computer"].includes(e.kind),
         "Unsupported saved action.",
         409,
       );
@@ -168,13 +169,15 @@ function prepareProcedure(
         "Saved inputs were removed. Record a fresh failing procedure before checking this fix.",
         409,
       );
-      const kind = e.kind as "http" | "browser" | "mcp";
+      const kind = e.kind as "http" | "browser" | "mcp" | "computer";
       const schema =
         kind === "http"
           ? schemas.http_request
           : kind === "browser"
             ? schemas.browser
-            : schemas.mcp;
+            : kind === "mcp"
+              ? schemas.mcp
+              : schemas.computer;
       // The worker transport stores omitted optional fields as null. Normalize only
       // those fields; required fields and nested MCP argument values keep their meaning.
       const fields = schema.shape as Record<string, { isOptional(): boolean }>;
@@ -199,6 +202,14 @@ function prepareProcedure(
           connection &&
             (!args.tool || connection.readOnlyTools.includes(args.tool)),
           "A writing MCP procedure cannot be replayed automatically.",
+          409,
+        );
+      }
+      if (kind === "computer") {
+        const args = schemas.computer.parse(action);
+        ensure(
+          source.snapshot.agent.software?.commands[args.command],
+          "The saved software command is outside the approved plan.",
           409,
         );
       }
@@ -229,7 +240,7 @@ function prepareProcedure(
     }))
     .filter((r) => r.methods.length > 0);
   for (const record of records) {
-    if (record.kind === "mcp") continue;
+    if (record.kind === "mcp" || record.kind === "computer") continue;
     const url = String(record.action.url || record.observation.url);
     const method = String(record.action.method || "GET");
     ensure(

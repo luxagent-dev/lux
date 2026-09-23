@@ -15,6 +15,8 @@ import { safeRequest } from "./network.ts";
 import type { HttpResult } from "./network.ts";
 import type { Storage } from "./storage.ts";
 import type { LoginCredentials } from "./domain.ts";
+import { SoftwareComputer } from "./software.ts";
+import { softwareSurface } from "./software-plan.ts";
 
 export function stripDependencyCredentials(headers: Record<string, string>) {
   delete headers.authorization;
@@ -40,6 +42,7 @@ export class Executor {
   network = new Map<string, { requests: number; bytes: number }>();
   private runChecks = new Map<string, { until: number; value: Promise<Run> }>();
   login?: LoginCredentials & { projectId: string };
+  software = new SoftwareComputer();
   private currentRun(runId: string, fresh: boolean) {
     const cached = this.runChecks.get(runId);
     if (!fresh && cached && cached.until > Date.now()) return cached.value;
@@ -933,7 +936,43 @@ export class Executor {
       await client.close().catch(() => {});
     }
   }
+  async computer(
+    run: Run,
+    args: { command: number; args: string[]; identity: string },
+  ): Promise<Evidence> {
+    const plan = run.snapshot.agent.software;
+    ensure(plan, "No software plan was approved for this agent.", 403);
+    const command = plan.commands[args.command];
+    ensure(command, "Command is outside the approved software plan.", 403);
+    const fullArgs = [...command.prefix, ...args.args];
+    const surface = softwareSurface(plan, command.program, fullArgs);
+    ensure(surface, "Command is outside the approved software plan.", 403);
+    const current = await this.currentRun(run.id, true);
+    ensure(
+      ["running", "verifying"].includes(current.state) &&
+        Date.now() < current.deadline &&
+        current.actions < runLimits(current).actionLimit,
+      "Run limit reached or run is paused.",
+    );
+    await this.store.reserveAction(run.id, false);
+    const identity = this.identity(run, args.identity);
+    const result = await this.software.run(
+      run.id,
+      identity.id,
+      plan,
+      command.program,
+      fullArgs,
+    );
+    return this.evidence(
+      run,
+      "computer",
+      { ...args, program: command.program, fullArgs },
+      { url: surface, body: result.output, exitCode: result.code },
+      identity,
+    );
+  }
   async closeRun(runId: string) {
+    await this.software.closeRun(runId);
     this.network.delete(runId);
     for (const [key, identity] of this.identities)
       if (key.startsWith(runId + ":")) {
@@ -943,6 +982,7 @@ export class Executor {
       }
   }
   async close() {
+    await this.software.close();
     await this.browser?.close();
     await Promise.all(
       [...this.identities.values()].flatMap((identity) => [

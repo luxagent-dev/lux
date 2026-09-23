@@ -79,6 +79,7 @@ import {
 } from "./ui.tsx";
 
 import { AgentConnectionDialog } from "./agent-connection.tsx";
+import { QuickStart } from "./quickstart.tsx";
 import { LinearFindingDialog, LinearSettingsDialog } from "./linear.tsx";
 
 type DialogName =
@@ -316,6 +317,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
                 ? "Your monthly limit is used or reserved. New runs cannot start."
                 : "All run slots are in use. New runs must wait for a slot."}
             </p>
+          ) : null}
+          {route.name === "agents" ? (
+            <QuickStart request={request} refresh={refresh} start={start} />
           ) : null}
           {!["run", "agent", "finding"].includes(route.name) ? (
             <div className="toolbar">
@@ -2408,7 +2412,7 @@ function RunEvidenceView({
     const query = search.trim().toLowerCase();
     return (
       !query ||
-      `${item.action.method || ""} ${item.action.action || ""} ${item.observation.url || ""} ${item.observation.status || ""}`
+      `${item.action.method || ""} ${item.action.action || ""} ${item.action.program || ""} ${item.observation.url || ""} ${item.observation.status || ""}`
         .toLowerCase()
         .includes(query)
     );

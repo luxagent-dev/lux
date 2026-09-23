@@ -27,6 +27,7 @@ import { APIError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
 import { accountProvider, providerError } from "./account-openai.ts";
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
+import { softwareSecretName } from "./software-plan.ts";
 
 export function canSendRunInput(
   run: Pick<Run, "state" | "deadline" | "remainingMs">,
@@ -490,7 +491,11 @@ async function providerOperation(
     const session = await api
       .create(
         new Runner(store).instructions(run),
-        toolDefinitions(run.phase, run.snapshot.agent.mcpTools.length > 0),
+        toolDefinitions(
+          run.phase,
+          run.snapshot.agent.mcpTools.length > 0,
+          run.snapshot.agent.software,
+        ),
         input,
         run.id,
         run.sessionAttempt,
@@ -660,6 +665,12 @@ export async function workerAPI(
       "This worker image does not support run continuation.",
       409,
     );
+    ensure(
+      !run.snapshot.agent.software ||
+        input.args.includes("software-computer-v1"),
+      "This worker image does not support software testing.",
+      409,
+    );
     const credentials: Record<string, string> = {};
     const rows = await store.query(
       "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
@@ -668,6 +679,9 @@ export async function workerAPI(
     const allowed = [
       run.snapshot.project.credentialEnv,
       ...run.snapshot.project.mcps.map((c) => c.credentialEnv),
+      ...(run.snapshot.agent.software?.credentials.map((item) =>
+        softwareSecretName(item.variable),
+      ) ?? []),
     ];
     for (const row of rows.rows)
       if (allowed.includes(row.name))

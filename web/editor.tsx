@@ -11,6 +11,7 @@ import {
 } from "nucleo-ui-essential-outline-18";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
 import type { Agent, ProjectInput } from "../src/domain.ts";
+import type { SoftwarePlan } from "../src/software-plan.ts";
 import {
   suggestedAgentName,
   weekDays,
@@ -50,6 +51,7 @@ type Draft = {
   strictBrowserScope: boolean;
   requireCleanup: boolean;
   mcpTools: string;
+  software?: SoftwarePlan;
   mode: "first" | "coverage";
   maxFindings: string;
   maxMinutes: string;
@@ -120,6 +122,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     strictBrowserScope: source?.strictBrowserScope ?? false,
     requireCleanup: source ? source.requireCleanup !== false : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
+    software: source?.software,
     mode: source?.mode ?? "first",
     maxFindings: String(
       source?.maxFindings ?? (editor.type === "setup" ? 3 : 5),
@@ -252,6 +255,7 @@ export function EditorDialog({
           name: draft.projectName,
           origin: draft.projectOrigin,
           notes: draft.projectNotes,
+          references: [],
           allowLocal: draft.allowLocal,
           credentialEnv: draft.credentialEnv,
           mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
@@ -301,6 +305,7 @@ export function EditorDialog({
           .split("\n")
           .map((value) => value.trim())
           .filter(Boolean),
+        software: draft.software,
         mode: draft.mode,
         maxFindings: draft.mode === "first" ? 1 : maxFindings,
         maxMinutes,

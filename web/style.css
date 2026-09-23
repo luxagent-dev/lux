@@ -434,6 +434,36 @@ pre {
   color: var(--color-kumo-subtle);
   font-size: 13px;
 }
+.quickstart-card {
+  max-width: 760px;
+  padding: 16px;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: var(--lux-radius);
+  background: var(--color-kumo-base);
+}
+.quickstart-card form,
+.quickstart-plan {
+  display: grid;
+  gap: 16px;
+}
+.quickstart-card form > button {
+  justify-self: start;
+}
+.quickstart-plan p,
+.quickstart-plan ul {
+  margin: 0;
+}
+.quickstart-plan ul {
+  padding-left: 20px;
+}
+.quickstart-plan li,
+.quickstart-plan p {
+  overflow-wrap: anywhere;
+}
+.quickstart-plan code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
 #notice {
   margin-bottom: 20px;
 }
