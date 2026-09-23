@@ -589,7 +589,24 @@ try {
     },
     90000,
     "Continuation did not complete.",
-  );
+  ).catch(async (error) => {
+    const current = await store.get("run", continuedRun.id);
+    const job = await pool.query(
+      "SELECT state,machine_id,error FROM lux_jobs WHERE run_id=$1",
+      [continuedRun.id],
+    );
+    console.error("Continuation state", {
+      state: current.state,
+      phase: current.phase,
+      actions: current.actions,
+      error: current.error,
+      job: job.rows,
+      events: (await store.forRun("event", continuedRun.id))
+        .slice(-12)
+        .map((event) => event.message),
+    });
+    throw error;
+  });
   const afterContinuation = await store.get("run", continuedRun.id);
   assert(afterContinuation.actions > 5);
   assert(afterContinuation.actions <= priorActions + 20);

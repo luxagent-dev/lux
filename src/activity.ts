@@ -6,6 +6,7 @@ const labels: Record<string, string> = {
   http_request: "HTTP request",
   browser: "Browser action",
   mcp: "MCP tool call",
+  computer: "Software command",
   inspect_run: "Run review",
   known_findings: "Known bug review",
   register_cleanup: "Cleanup registration",
@@ -58,10 +59,17 @@ export function toolActivity(
         output.verification ||
         "This finding has not yet been independently verified.";
       details.evidenceIds = output.evidenceIds;
-    } else if (["http_request", "browser", "mcp"].includes(tool) && output) {
+    } else if (
+      ["http_request", "browser", "mcp", "computer"].includes(tool) &&
+      output
+    ) {
       details.evidenceIds = [output.id];
       const action =
-        tool === "http_request" ? output.action?.method : output.action?.action;
+        tool === "http_request"
+          ? output.action?.method
+          : tool === "computer"
+            ? output.action?.program
+            : output.action?.action;
       const status = output.observation?.status;
       let path = "";
       try {

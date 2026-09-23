@@ -323,6 +323,92 @@ test(
           [owner, [saved.id, setup.agent.id, setup.project.id]],
         );
       }
+      const quickstart = {
+        project: {
+          name: "Software target",
+          origin: "https://quickstart.example.test",
+        },
+        agent: {
+          name: "Software target",
+          task: "Check the documented search command.",
+          rules: [{ path: "/*", methods: ["GET"], purpose: "support" }],
+          software: {
+            packages: [{ name: "example-cli", version: "1.2.3" }],
+            setup: [],
+            commands: [
+              {
+                program: "example",
+                prefix: ["search"],
+                purpose: "Read-only search",
+              },
+            ],
+            credentials: [{ label: "Test key", variable: "TEST_KEY" }],
+          },
+          mode: "first",
+          maxFindings: 1,
+          maxMinutes: 5,
+          maxActions: 20,
+          intervalMinutes: 0,
+        },
+        credentials: [
+          {
+            name: "LUX_TARGET_SOFTWARE_TEST_KEY",
+            value: "private-quickstart-key",
+          },
+        ],
+      };
+      const approve = (body: unknown, token = false) =>
+        hostedAPI(
+          new Request(
+            `${origin}${token ? "/api/v1" : "/api"}/quickstart/approve`,
+            {
+              method: "POST",
+              headers: {
+                origin,
+                "x-lux-csrf": csrf(owner),
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
+            },
+          ),
+          owner,
+          token ? { id: "scope-test", owner, scopes: ["write"] } : undefined,
+        );
+      await assert.rejects(
+        () => approve(quickstart, true),
+        /signed-in Lux workspace/,
+      );
+      await assert.rejects(
+        () => approve({ ...quickstart, credentials: [] }),
+        /exactly the credentials/,
+      );
+      const approved = await (await approve(quickstart)).json();
+      assert.equal(approved.project.origin, quickstart.project.origin);
+      assert.equal(
+        (await (await approve(quickstart)).json()).agent.id,
+        approved.agent.id,
+      );
+      const secret = (
+        await alice.query(
+          "SELECT value FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=$3",
+          [owner, approved.project.id, quickstart.credentials[0]!.name],
+        )
+      ).rows[0]!.value;
+      assert.equal(
+        unseal(
+          secret,
+          `${owner}:${approved.project.id}:${quickstart.credentials[0]!.name}`,
+        ),
+        quickstart.credentials[0]!.value,
+      );
+      await alice.query(
+        "DELETE FROM lux_secrets WHERE owner=$1 AND project_id=$2",
+        [owner, approved.project.id],
+      );
+      await alice.query(
+        "DELETE FROM lux_records WHERE owner=$1 AND id=ANY($2)",
+        [owner, [approved.agent.id, approved.project.id]],
+      );
       const runCheck = () =>
         hostedAPI(
           new Request(`${origin}/api/agents/${agent.id}/preflight`, {

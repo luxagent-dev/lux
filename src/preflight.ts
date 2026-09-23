@@ -2,6 +2,7 @@ import type { Storage } from "./storage.ts";
 import { overlap } from "./domain.ts";
 import type { Project } from "./domain.ts";
 import { safeRequest } from "./network.ts";
+import { softwareSecretName } from "./software-plan.ts";
 
 export interface PreflightCheck {
   label: string;
@@ -24,6 +25,9 @@ export async function preflight(
   );
   const credentialNames = [
     project.credentialEnv,
+    ...(agent.software?.credentials.map((item) =>
+      softwareSecretName(item.variable),
+    ) ?? []),
     ...project.mcps
       .filter((connection) =>
         connection.tools.some((tool) =>
@@ -37,10 +41,11 @@ export async function preflight(
       label: "Test scope",
       status:
         agent.rules.some((rule) => rule.purpose === "test") ||
-        agent.mcpTools.length
+        agent.mcpTools.length ||
+        agent.software?.commands.length
           ? "pass"
           : "fail",
-      detail: `${agent.rules.length} path rules and ${agent.mcpTools.length} MCP tools`,
+      detail: `${agent.rules.length} path rules, ${agent.mcpTools.length} MCP tools, and ${agent.software?.commands.length ?? 0} software commands`,
     },
     {
       label: "Run conflict",

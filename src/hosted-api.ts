@@ -13,6 +13,7 @@ import {
   evidenceScreenshot,
 } from "./finding-report.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
 import {
@@ -20,6 +21,8 @@ import {
   UserError,
   MODEL,
   agentSchema,
+  agentDraftSchema,
+  projectSchema,
   redact,
   evidenceSummary,
   setupSchema,
@@ -53,6 +56,8 @@ import {
 } from "./account-openai.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { preflight } from "./preflight.ts";
+import { planQuickstart } from "./quickstart.ts";
+import { softwareSecretName } from "./software-plan.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
 import {
   deleteWebhook,
@@ -353,6 +358,11 @@ export async function hostedAPI(
   }
   if (path === "/api/setup" && method === "POST") {
     const input = setupSchema.parse(await jsonBody(request));
+    ensure(
+      !access || !input.agent.software,
+      "Software plans require approval in the signed-in Lux workspace.",
+      403,
+    );
     requireSchedulePermission(access, input.agent);
     return store.transaction(async () => {
       const project = await store.insert(
@@ -365,6 +375,81 @@ export async function hostedAPI(
       const agentInput = { ...input.agent, projectId: project.id };
       validateAgentProject(agentInput, project);
       const agent = await store.insert("agent", agentInput);
+      return send({ project, agent }, 201);
+    });
+  }
+  if (path === "/api/quickstart/plan" && method === "POST") {
+    ensure(
+      !access,
+      "Prepare a software plan in the signed-in Lux workspace.",
+      403,
+    );
+    return send(await planQuickstart(store, await jsonBody(request)));
+  }
+  if (path === "/api/quickstart/approve" && method === "POST") {
+    ensure(
+      !access,
+      "Approve a software plan in the signed-in Lux workspace.",
+      403,
+    );
+    const input = z
+      .object({
+        project: projectSchema,
+        agent: agentDraftSchema,
+        credentials: z.array(credentialSchema).max(3),
+      })
+      .strict()
+      .parse(await jsonBody(request));
+    const required =
+      input.agent.software?.credentials.map((item) =>
+        softwareSecretName(item.variable),
+      ) ?? [];
+    ensure(
+      input.credentials.length === required.length &&
+        input.credentials.every((item) => required.includes(item.name)) &&
+        new Set(input.credentials.map((item) => item.name)).size ===
+          required.length,
+      "Save exactly the credentials in the approved plan.",
+    );
+    return store.transaction(async () => {
+      const existing = (await store.list("project")).find(
+        (item) => item.origin === input.project.origin,
+      );
+      ensure(
+        !existing?.credentialEnv,
+        "This project already has a web credential. Use a separate project before testing software.",
+        409,
+      );
+      const project =
+        existing ||
+        (await store.insert(
+          "project",
+          prepareProject(
+            hostedProject(input.project),
+            await store.list("project"),
+          ),
+        ));
+      const agentInput = { ...input.agent, projectId: project.id };
+      validateAgentProject(agentInput, project);
+      await validateTestAgent(store, agentInput);
+      const agent =
+        (await store.list("agent")).find(
+          (item) =>
+            item.projectId === project.id &&
+            item.task === agentInput.task &&
+            item.name === agentInput.name &&
+            isDeepStrictEqual(item.software, agentInput.software),
+        ) || (await store.insert("agent", agentInput));
+      for (const credential of input.credentials)
+        await store.query(
+          "INSERT INTO lux_secrets VALUES($1,$2,$3,$4) ON CONFLICT(owner,project_id,name) DO UPDATE SET value=EXCLUDED.value",
+          [
+            owner,
+            project.id,
+            credential.name,
+            seal(credential.value, `${owner}:${project.id}:${credential.name}`),
+          ],
+        );
       return send({ project, agent }, 201);
     });
   }
@@ -395,6 +480,14 @@ export async function hostedAPI(
       [
         project.credentialEnv,
         ...project.mcps.map((c) => c.credentialEnv),
+        ...(await store.list("agent"))
+          .filter((agent) => agent.projectId === project.id)
+          .flatMap(
+            (agent) =>
+              agent.software?.credentials.map((item) =>
+                softwareSecretName(item.variable),
+              ) ?? [],
+          ),
       ].includes(input.name) && input.name,
       "Credential is not configured for this project.",
     );
@@ -419,6 +512,15 @@ export async function hostedAPI(
       (id && !agentMatch[2] && method === "PUT")
     ) {
       const input = agentSchema.parse(await jsonBody(request));
+      if (access && input.software) {
+        const existing = id ? await store.get("agent", id) : undefined;
+        ensure(
+          existing?.software &&
+            isDeepStrictEqual(existing.software, input.software),
+          "Software plans require approval in the signed-in Lux workspace.",
+          403,
+        );
+      }
       requireSchedulePermission(access, input);
       return store.transaction(async () => {
         const project = await store.get("project", input.projectId);

@@ -40,6 +40,7 @@ try {
     "verify-fix-v1",
     "login-credentials-v1",
     "continue-run-v1",
+    "software-computer-v1",
   ]);
   if (boot.login)
     runner.executor.login = {
@@ -95,6 +96,12 @@ try {
       failureStage = "run-step";
       try {
         await runner.step(runId);
+        if (
+          ["completed", "stopped", "failed"].includes(
+            (await store.get("run", runId)).state,
+          )
+        )
+          break;
       } catch {
         const current = await store.get("run", runId);
         if (run.state !== "stopping" && current.state === "stopping") continue;

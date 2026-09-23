@@ -190,6 +190,7 @@ export function describeEvidence(
   return {
     action:
       text(action.method) ||
+      (kind === "computer" ? `Run ${text(action.program)}` : "") ||
       verbs[text(action.action)] ||
       text(action.action) ||
       (kind === "mcp" ? "Call tool" : "Recorded action"),
@@ -203,8 +204,10 @@ export function describeEvidence(
       ? `Failed: ${error}`
       : typeof status === "number"
         ? `HTTP ${status}${statusNames[status] ? ` · ${statusNames[status]}` : ""}`
-        : observation.blocked?.length
-          ? `${observation.blocked.length} ${observation.blocked.length === 1 ? "request" : "requests"} blocked`
-          : "Action recorded",
+        : typeof observation.exitCode === "number"
+          ? `Exit code ${observation.exitCode}`
+          : observation.blocked?.length
+            ? `${observation.blocked.length} ${observation.blocked.length === 1 ? "request" : "requests"} blocked`
+            : "Action recorded",
   };
 }

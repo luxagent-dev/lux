@@ -230,7 +230,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   ])
     assert(rendered.includes(label));
   const editable = Object.keys(agentSchema.shape).filter(
-    (k) => k !== "projectId",
+    (k) => k !== "projectId" && k !== "software",
   );
   assert.deepEqual(
     editable.sort(),

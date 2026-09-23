@@ -2,6 +2,7 @@ import { HTTP_METHODS, defaultScope } from "./scope.ts";
 import type { AttachmentSelection } from "./finding-report.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { softwarePlanSchema } from "./software-plan.ts";
 
 export const MODEL = "gpt-5.6-luna" as const;
 export class UserError extends Error {
@@ -61,6 +62,7 @@ export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
   origin: httpUrl.transform((u) => new URL(u).origin),
   notes: z.string().max(20000).default(""),
+  references: z.array(httpUrl).max(5).default([]),
   allowLocal: z.boolean().default(false),
   credentialEnv: envName,
   mcps: z
@@ -148,6 +150,7 @@ const agentFields = {
     .array(z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/))
     .max(50)
     .default([]),
+  software: softwarePlanSchema.optional(),
   mode: z.enum(["first", "coverage"]).default("first"),
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(100),
@@ -158,9 +161,11 @@ const agentFields = {
 const hasTestSurface = (agent: {
   rules: { purpose: "test" | "support" }[];
   mcpTools: string[];
+  software?: unknown;
 }) =>
   agent.rules.some((rule) => rule.purpose === "test") ||
-  agent.mcpTools.length > 0;
+  agent.mcpTools.length > 0 ||
+  Boolean(agent.software);
 export const agentSchema = z
   .object({ projectId: short, ...agentFields })
   .refine(hasTestSurface, "Add a test path or MCP tool.");
@@ -255,7 +260,7 @@ export interface Run extends RecordBase {
     sourceContext: string;
     target: { kind: string; url: string; method?: string };
     steps: {
-      kind: "http" | "browser" | "mcp";
+      kind: "http" | "browser" | "mcp" | "computer";
       action: Record<string, unknown>;
     }[];
   };
@@ -338,10 +343,17 @@ export function evidenceText(e: Evidence): Evidence {
 export function evidenceSummary(e: Evidence): Evidence {
   return {
     ...e,
-    action: { method: e.action.method, action: e.action.action },
+    action: {
+      method: e.action.method,
+      action: e.action.action,
+      ...(e.action.program ? { program: e.action.program } : {}),
+    },
     observation: {
       url: e.observation.url,
       status: e.observation.status,
+      ...(e.observation.exitCode !== undefined
+        ? { exitCode: e.observation.exitCode }
+        : {}),
       ...(e.observation.screenshot || e.observation.hasScreenshot
         ? { hasScreenshot: true }
         : {}),
@@ -415,6 +427,7 @@ export const activityDetailsSchema = z
       "http_request",
       "browser",
       "mcp",
+      "computer",
       "register_cleanup",
       "candidate",
       "verdict",
@@ -475,6 +488,15 @@ export function overlap(a: AgentInput, b: AgentInput): boolean {
     a.projectId === b.projectId &&
     a.role.toLowerCase() === b.role.toLowerCase() &&
     (a.mcpTools.some((t) => b.mcpTools.includes(t)) ||
+      Boolean(
+        a.software?.commands.some((command) =>
+          b.software?.commands.some(
+            (other) =>
+              command.program === other.program &&
+              command.prefix.join("\u0000") === other.prefix.join("\u0000"),
+          ),
+        ),
+      ) ||
       a.rules.some((x) =>
         b.rules.some(
           (y) =>

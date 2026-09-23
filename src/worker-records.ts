@@ -19,7 +19,7 @@ export const workerRecords = {
     .object({
       runId: id,
       phase: z.enum(["explore", "verify", "cleanup"]),
-      kind: z.enum(["http", "browser", "browser_network", "mcp"]),
+      kind: z.enum(["http", "browser", "browser_network", "mcp", "computer"]),
       action: z.record(z.string(), z.unknown()),
       observation: z
         .object({
