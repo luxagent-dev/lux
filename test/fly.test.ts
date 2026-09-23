@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Fly, type FlyMachine } from "../src/fly.ts";
-import { workerExitMessage } from "../src/dispatch.ts";
+import { retirementError, workerExitMessage } from "../src/dispatch.ts";
 
 test("worker exits keep the recorded process status", () => {
   assert.match(
@@ -16,6 +16,18 @@ test("worker exits keep the recorded process status", () => {
     }),
     /code 1 and signal 9/,
   );
+});
+
+test("completed runs retire without a false worker error", () => {
+  const machine = {
+    id: "worker",
+    name: "worker",
+    state: "stopped",
+    config: {},
+    events: [{ type: "exit", request: { exit_event: { exit_code: 0 } } }],
+  };
+  assert.equal(retirementError("completed", null, machine), null);
+  assert.match(retirementError("running", null, machine)!, /before completion/);
 });
 
 test("Fly deletion accepts absence or an owned destroyed record, but not live compute", async () => {
