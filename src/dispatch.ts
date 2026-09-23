@@ -20,6 +20,13 @@ export function workerExitMessage(machine?: WorkerMachine | null) {
     : `Worker process exited before completion with code ${exit.exit_code}${exit.signal !== undefined && exit.signal >= 0 ? ` and signal ${exit.signal}` : ""}. Review saved evidence and outstanding cleanup. No failed operation was repeated.`;
 }
 
+async function removeSettledRpc(store: PostgresStore, runId: string) {
+  await store.query(
+    "DELETE FROM lux_rpc WHERE run_id=$1 AND state IN ('done','rejected')",
+    [runId],
+  );
+}
+
 export async function dispatch(
   host?: WorkerHost,
   injectedAPI?: AgentsAPI,
@@ -84,6 +91,7 @@ async function dispatchCurrent(
       run = await store.get("run", job.run_id);
     try {
       if (job.state === "retired") {
+        await removeSettledRpc(store, run.id);
         await settleReservation(store, run.id, job.attempt_id);
         continue;
       }
@@ -98,6 +106,7 @@ async function dispatchCurrent(
             [run.id, job.attempt_id],
           );
           if (!changed.rowCount) return;
+          await removeSettledRpc(store, run.id);
           await store.update("run", run.id, { state: "stopped" });
           await settleReservation(store, run.id, job.attempt_id);
         });
@@ -263,6 +272,7 @@ async function dispatchCurrent(
               [run.id, job.attempt_id, workerError],
             );
             if (!changed.rowCount) return;
+            await removeSettledRpc(store, run.id);
             await settleReservation(store, run.id, job.attempt_id);
             if (!ended && run.state !== "blocked")
               await store.update("run", run.id, {
