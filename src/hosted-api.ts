@@ -127,7 +127,9 @@ export function failure(error: unknown) {
       detail:
         cause instanceof UserError
           ? redact(cause.message)
-          : "Unexpected server error",
+          : cause instanceof Error
+            ? `${cause.name}: ${redact(cause.message)}\n${cause.stack?.split("\n").slice(1, 4).join("\n") || ""}`
+            : "Unexpected server error",
     });
   return Response.json(
     {
