@@ -66,6 +66,18 @@ test("software plans require pinned packages and bounded commands", () => {
     [0],
   );
   assert.match(computer.description, /0: stripe directory search/);
+  const coverage = toolDefinitions("explore", false, plan).find(
+    (tool) => "name" in tool && tool.name === "coverage",
+  );
+  assert(coverage && "parameters" in coverage);
+  assert.deepEqual(
+    (
+      coverage.parameters as {
+        properties: { status: { enum: string[] } };
+      }
+    ).properties.status.enum,
+    ["planned", "passed", "blocked"],
+  );
 });
 
 test("approved software command records evidence and rejects other commands", async () => {

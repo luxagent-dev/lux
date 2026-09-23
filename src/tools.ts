@@ -138,6 +138,11 @@ export function toolDefinitions(
           type: "integer",
           enum: software.commands.map((_, index) => index),
         };
+      if (name === "coverage" && phase === "explore")
+        (parameters.properties as Record<string, unknown>).status = {
+          type: "string",
+          enum: ["planned", "passed", "blocked"],
+        };
       return {
         type: "function",
         name,
