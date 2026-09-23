@@ -624,6 +624,8 @@ test("confirmation rejects fabricated evidence, valid behavior, and reused conte
       s.runner.tool(s.run, "verdict", {
         decision: "confirmed",
         explanation: "It is broken",
+        actual: "The separate request returned HTTP 200.",
+        steps: "Send invalid credentials from a separate identity.",
         evidenceIds: [e.id],
       }),
       /new matching evidence/,
@@ -639,6 +641,8 @@ test("confirmation rejects fabricated evidence, valid behavior, and reused conte
       knownFindingsRevision: (await s.store.knownFindings(s.run.id, {}))
         .revision,
       explanation: "Separate identity reproduces HTTP 200 for invalid login.",
+      actual: "The separate request returned HTTP 200.",
+      steps: "Send invalid credentials from a separate identity.",
       evidenceIds: [fresh.id],
     });
     assert.equal(s.store.get("finding", f.id).status, "confirmed");
@@ -740,6 +744,8 @@ test("first-finding completion records verified coverage and preserves the negat
         knownFindingsRevision: (await s.store.knownFindings(s.run.id, {}))
           .revision,
         explanation: "Fresh identity reproduced the failure.",
+        actual: "The fresh request returned HTTP 200.",
+        steps: "Send invalid credentials from a fresh identity.",
         evidenceIds: [fresh.id, control.id],
       },
     } as PendingAction);
@@ -1124,6 +1130,8 @@ test("mixed browser and HTTP evidence verifies the same failure without treating
         .revision,
       explanation:
         "Fresh request verifies the same invalid-login status failure.",
+      actual: "The fresh request returned HTTP 200.",
+      steps: "Send invalid credentials from a fresh identity.",
       evidenceIds: [browserEvidence.id, network.id],
     });
     assert.equal(s.store.forRun("finding", s.run.id)[0]!.status, "confirmed");

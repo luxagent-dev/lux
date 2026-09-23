@@ -33,6 +33,7 @@ import type { Evidence, Finding, Project, Run } from "../src/domain.ts";
 import type { Storage } from "../src/storage.ts";
 import { groupFinding } from "../src/finding-history.ts";
 import { findingResolutions, prepareFix } from "../src/fix-check.ts";
+import { findingReport } from "../src/finding-report.ts";
 
 for (const backend of ["sqlite", "postgres"] as const) {
   test(
@@ -185,6 +186,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
         const result = await store.finalizeFinding(c.run.id, {
           decision: "confirmed",
           explanation: "Independent reproduction",
+          actual: "The independent request returned HTTP 200.",
+          steps: "Send the request again from a separate identity.",
           evidenceIds: [c.fresh.id],
           knownFindingsRevision: history.revision,
           ...(duplicateOf
@@ -208,6 +211,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
               store.finalizeFinding(c.run.id, {
                 decision: "confirmed",
                 explanation: "No history",
+                actual: "The independent request returned HTTP 200.",
+                steps: "Send the request again from a separate identity.",
                 evidenceIds: [c.fresh.id],
               }),
               /known_findings/,
@@ -216,7 +221,18 @@ for (const backend of ["sqlite", "postgres"] as const) {
             await assert.rejects(
               store.finalizeFinding(c.run.id, {
                 decision: "confirmed",
+                explanation: "Missing final report facts",
+                evidenceIds: [c.fresh.id],
+                knownFindingsRevision: history.revision,
+              }),
+              /verified actual result and reproduction steps/,
+            );
+            await assert.rejects(
+              store.finalizeFinding(c.run.id, {
+                decision: "confirmed",
                 explanation: "Reused evidence",
+                actual: "The independent request returned HTTP 200.",
+                steps: "Send the request again from a separate identity.",
                 evidenceIds: [c.initial.id],
                 knownFindingsRevision: history.revision,
               }),
@@ -224,6 +240,14 @@ for (const backend of ["sqlite", "postgres"] as const) {
             );
             original = await confirm(c);
             assert.equal(original.status, "confirmed");
+            assert.equal(
+              original.actual,
+              "The independent request returned HTTP 200.",
+            );
+            assert.equal(
+              (await findingReport(store, original.id)).finding.steps,
+              "Send the request again from a separate identity.",
+            );
             assert.equal(original.observedAt, c.fresh.createdAt);
             assert(original.verifiedAt);
             const outside = await candidate("Other project finding", other);
@@ -297,6 +321,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
               arguments: {
                 decision: "confirmed",
                 explanation: "Reproduced the same selector failure",
+                actual: "The independent request returned HTTP 200.",
+                steps: "Send the request again from a separate identity.",
                 evidenceIds: [c.fresh.id],
                 knownFindingsRevision: history.revision,
                 duplicateOf: original.id,
@@ -334,6 +360,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
                 decision: "confirmed",
                 evidenceIds: [c.fresh.id],
                 explanation: "Reproduced",
+                actual: "The independent request returned HTTP 200.",
+                steps: "Send the request again from a separate identity.",
                 duplicateOf: full.id,
                 duplicateReason: "Same behavior",
                 knownFindingsRevision: shortlist.revision,
@@ -390,6 +418,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
             const verdict = (id: string, revision: number) => ({
               decision: "confirmed" as const,
               explanation: "Reproduced",
+              actual: "The independent request returned HTTP 200.",
+              steps: "Send the request again from a separate identity.",
               evidenceIds: [id],
               knownFindingsRevision: revision,
             });
@@ -483,6 +513,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
               const result = await store.finalizeFinding(c.run.id, {
                 decision: "confirmed",
                 explanation: "Reproduced",
+                actual: "The independent request returned HTTP 200.",
+                steps: "Send the request again from a separate identity.",
                 evidenceIds: [c.fresh.id],
                 knownFindingsRevision: revision,
               });

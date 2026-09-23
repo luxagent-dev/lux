@@ -138,6 +138,8 @@ class ScriptedAPI extends AgentsAPI {
               decision: "confirmed",
               knownFindingsRevision: run.findingReview?.revision,
               explanation: "A separate request returned 200 instead of 401.",
+              actual: "The separate request returned HTTP 200.",
+              steps: "Send invalid credentials from a separate identity.",
               evidenceIds: [observed?.id],
             },
           ],

@@ -78,6 +78,16 @@ test("software plans require pinned packages and bounded commands", () => {
     ).properties.status.enum,
     ["planned", "passed", "blocked"],
   );
+  const verdict = toolDefinitions("verify", false, plan).find(
+    (tool) => "name" in tool && tool.name === "verdict",
+  );
+  assert(verdict && "parameters" in verdict && "description" in verdict);
+  const verdictProperties = (
+    verdict.parameters as { properties: Record<string, unknown> }
+  ).properties;
+  assert(verdictProperties.actual);
+  assert(verdictProperties.steps);
+  assert.match(verdict.description, /replace the candidate text/);
 });
 
 test("approved software command records evidence and rejects other commands", async () => {
@@ -165,6 +175,8 @@ test("approved software command records evidence and rejects other commands", as
       decision: "confirmed",
       explanation:
         "A fresh search in a separate context returned no matching provider.",
+      actual: "The fresh search returned an empty JSON array.",
+      steps: "Run the approved Directory search again with the MCP filter.",
       evidenceIds: [replay.id],
       knownFindingsRevision: 0,
     })) as { status: string };
