@@ -1029,7 +1029,25 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         run.phase === "explore" && !run.candidateId,
         "Only one candidate can be verified at a time.",
       );
-      const args = schemas.candidate.parse(raw);
+      let args = schemas.candidate.parse(raw);
+      const evidence = await this.evidenceFor(run, args.evidenceIds);
+      const commandSurfaces = [
+        ...new Set(
+          evidence
+            .map((item) => item.observation.url)
+            .filter(
+              (url): url is string =>
+                typeof url === "string" && url.startsWith("command://"),
+            ),
+        ),
+      ];
+      const commandSurface = commandSurfaces[0];
+      if (
+        run.snapshot.agent.software &&
+        commandSurfaces.length === 1 &&
+        commandSurface
+      )
+        args = { ...args, surface: commandSurface };
       ensure(
         args.surface.startsWith("command://")
           ? Boolean(
@@ -1051,7 +1069,6 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
               ),
         "Finding is outside the test scope.",
       );
-      const evidence = await this.evidenceFor(run, args.evidenceIds);
       const failures = evidence.filter(
         (e) =>
           canAssert(e, args.assertion) &&

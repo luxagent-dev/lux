@@ -125,7 +125,7 @@ test("approved software command records evidence and rejects other commands", as
     const finding = (await runner.tool(run, "candidate", {
       title: "MCP filter omits Browserbase",
       severity: "medium",
-      surface: evidence.observation.url,
+      surface: "Stripe Directory CLI",
       expected: "Browserbase is in results",
       basis: "The Directory documentation lists Browserbase with MCP support.",
       actual: "The filtered search returns an empty JSON array.",

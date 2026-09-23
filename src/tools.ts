@@ -71,7 +71,7 @@ export const schemas = {
     key: z.string().min(1).max(100),
     description: line,
     status: z.enum(["planned", "passed", "bug", "blocked"]),
-    evidenceIds: z.array(z.string()).max(20),
+    evidenceIds: z.array(z.string().uuid()).max(20),
   }),
   candidate: z.object({
     title: line,
@@ -81,7 +81,7 @@ export const schemas = {
     basis: line,
     actual: line,
     steps: line,
-    evidenceIds: z.array(z.string()).min(1).max(10),
+    evidenceIds: z.array(z.string().uuid()).min(1).max(10),
     assertion: assertionSchema,
   }),
   verdict: verdictSchema,
