@@ -38,7 +38,23 @@ export class Executor {
   browser?: Browser;
   identities = new Map<string, Identity>();
   network = new Map<string, { requests: number; bytes: number }>();
+  private runChecks = new Map<string, { until: number; value: Promise<Run> }>();
   login?: LoginCredentials & { projectId: string };
+  private currentRun(runId: string, fresh: boolean) {
+    const cached = this.runChecks.get(runId);
+    if (!fresh && cached && cached.until > Date.now()) return cached.value;
+    const value = Promise.resolve(this.store.get("run", runId)).catch(
+      (error) => {
+        if (this.runChecks.get(runId)?.value === value)
+          this.runChecks.delete(runId);
+        throw error;
+      },
+    );
+    // ponytail: one-second state cache limits dependency RPC bursts; use pushed
+    // worker state if sub-second cancellation becomes necessary.
+    this.runChecks.set(runId, { until: Date.now() + 1000, value });
+    return value;
+  }
   private loginSecrets() {
     return this.login
       ? secretVariants(
@@ -143,7 +159,7 @@ export class Executor {
     countAction = true,
   ) {
     if (countAction) await this.store.reserveAction(run.id, cleanup);
-    const current = await this.store.get("run", run.id);
+    const current = await this.currentRun(run.id, countAction);
     ensure(
       cleanup
         ? current.state === "cleaning"

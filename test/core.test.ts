@@ -345,6 +345,27 @@ test("optional scope allows the project domain and retains execution safeguards"
   }
 });
 
+test("concurrent page dependencies share one run state check", async () => {
+  const s = await setup();
+  try {
+    const run = s.run;
+    const get = s.store.get.bind(s.store);
+    let reads = 0;
+    s.store.get = ((kind: Parameters<typeof get>[0], id: string) => {
+      if (kind === "run") reads++;
+      return get(kind, id);
+    }) as typeof s.store.get;
+    await Promise.all(
+      Array.from({ length: 50 }, () =>
+        s.runner.executor.guard(run, "/asset.js", "GET", false, true, false),
+      ),
+    );
+    assert.equal(reads, 1);
+  } finally {
+    await s.close();
+  }
+});
+
 test("control-origin targets use normal HTTP, browser, and cleanup rules", async () => {
   const s = await setup();
   const savedPort = process.env.PORT;
