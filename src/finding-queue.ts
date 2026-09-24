@@ -344,11 +344,11 @@ export async function findingQueueActivity(
 ) {
   await store.get("finding", findingId);
   const result = await store.query(
-    `SELECT id,actor_user_id AS "actorUserId",
+    `SELECT a.id,a.actor_user_id AS "actorUserId",
        CASE WHEN a.actor_user_id=substring(a.owner from 7) THEN 'Workspace owner'
             ELSE coalesce(m.email,a.actor_user_id) END AS actor,
-       kind,from_value AS "fromValue",
-       to_value AS "toValue",reason,created_at AS "createdAt"
+       a.kind,a.from_value AS "fromValue",
+       a.to_value AS "toValue",a.reason,a.created_at AS "createdAt"
      FROM lux_finding_activity a LEFT JOIN lux_finding_team_members m
        ON m.owner=a.owner AND m.user_id=a.actor_user_id
      WHERE a.owner=$1 AND a.finding_id=$2 ORDER BY a.created_at DESC LIMIT 100`,

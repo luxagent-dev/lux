@@ -1,0 +1,130 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { Pool } from "pg";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import {
+  findingQueueActivity,
+  listFindingQueue,
+  updateFindingQueue,
+} from "../src/finding-queue.ts";
+
+test(
+  "PostgreSQL queue filters duplicates and requires reasons to close and reopen",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const url = process.env.LUX_TEST_DATABASE_URL!;
+    assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
+    const admin = new Pool({ connectionString: url });
+    const schema = `queue_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const isolated = new URL(url);
+    isolated.searchParams.set("options", `-c search_path=${schema}`);
+    const pool = new Pool({ connectionString: isolated.toString() });
+    t.after(async () => {
+      await pool.end();
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      await admin.end();
+    });
+    const directory = new URL("../migrations/", import.meta.url);
+    for (const file of (await readdir(directory))
+      .filter((name) => name.endsWith(".sql"))
+      .sort())
+      await pool.query(await readFile(new URL(file, directory), "utf8"));
+
+    const store = new PostgresStore(`queue-${randomUUID()}`, pool);
+    const project = await store.insert(
+      "project",
+      projectSchema.parse({
+        name: "Queue test",
+        origin: "https://queue.example.test",
+      }),
+    );
+    const agent = await store.insert(
+      "agent",
+      agentSchema.parse({
+        projectId: project.id,
+        name: "Queue test",
+        task: "Check the page",
+      }),
+    );
+    const run = await store.insert("run", {
+      agentId: agent.id,
+      snapshot: { project, agent },
+      state: "completed",
+      phase: "explore",
+      verifierSessionIds: [],
+      actions: 0,
+      deadline: Date.now() + 60_000,
+      cleanPasses: 0,
+      discoveryVersion: 1,
+    });
+    const root = await store.insert("finding", {
+      runId: run.id,
+      projectId: project.id,
+      title: "The checkout page fails",
+      severity: "medium",
+      surface: "/checkout",
+      expected: "The page loads",
+      basis: "The route is public",
+      actual: "The page returns an error",
+      steps: "Open checkout",
+      evidenceIds: [],
+      assertion: { field: "status", operator: "equals", value: 200 },
+      status: "confirmed",
+      fingerprint: randomUUID(),
+    });
+    await store.insert("finding", {
+      runId: run.id,
+      projectId: project.id,
+      title: "Checkout page error repeated",
+      severity: "medium",
+      surface: "/checkout",
+      expected: "The page loads",
+      basis: "The route is public",
+      actual: "The page returns an error again",
+      steps: "Open checkout",
+      evidenceIds: [],
+      assertion: { field: "status", operator: "equals", value: 200 },
+      status: "duplicate",
+      fingerprint: randomUUID(),
+      duplicateOf: root.id,
+    });
+
+    const queue = await listFindingQueue(store);
+    assert.equal(queue.total, 1);
+    assert.equal(queue.items[0]?.id, root.id);
+    assert.equal(queue.items[0]?.observationCount, 2);
+    await assert.rejects(
+      updateFindingQueue(store, root.id, "owner", { state: "invalid" }),
+      /reason/i,
+    );
+    await updateFindingQueue(store, root.id, "owner", {
+      state: "invalid",
+      reason: "The expected behavior is outside the supported contract.",
+    });
+    await assert.rejects(
+      updateFindingQueue(store, root.id, "owner", { state: "triage" }),
+      /reason/i,
+    );
+    await updateFindingQueue(store, root.id, "owner", {
+      state: "triage",
+      reason: "New evidence confirms this bug.",
+    });
+    const activity = await findingQueueActivity(store, root.id);
+    const stateChanges = activity.filter((item) => item.kind === "state");
+    assert.deepEqual(
+      stateChanges.map((item) => item.toValue),
+      ["triage", "invalid"],
+    );
+    assert.deepEqual(
+      stateChanges.map((item) => item.reason),
+      [
+        "New evidence confirms this bug.",
+        "The expected behavior is outside the supported contract.",
+      ],
+    );
+  },
+);
