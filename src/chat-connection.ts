@@ -18,6 +18,7 @@ const oauthState = z.object({
   owner: z.string(),
   kind: chatKind,
   choice: chatChoice,
+  agentId: z.string().uuid().optional(),
   state: z.string(),
   expires: z.number(),
 });
@@ -47,7 +48,10 @@ export function chatAuthorization(
   owner: string,
   kind: ChatKind,
   choice: Choice,
+  agentId?: string,
 ) {
+  if (agentId)
+    ensure(z.string().uuid().safeParse(agentId).success, "Invalid agent.");
   const { id } = client(kind);
   const state = randomBytes(32).toString("base64url");
   const url = new URL(
@@ -67,6 +71,7 @@ export function chatAuthorization(
       owner,
       kind,
       choice,
+      agentId,
       state,
       expires: Date.now() + 600000,
     }),
@@ -97,7 +102,7 @@ export function chatOAuthState(
       value.expires > Date.now(),
     "Connection expired. Try again.",
   );
-  return value.choice;
+  return { choice: value.choice, agentId: value.agentId };
 }
 
 const slackResponse = z.object({

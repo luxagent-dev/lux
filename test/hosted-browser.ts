@@ -442,8 +442,23 @@ try {
       response.url().endsWith("/api/account/webhook/mention") &&
       response.request().method() === "PUT",
   );
-  await slackCard.getByRole("button", { name: "Save choice" }).click();
+  await slackCard.getByRole("button", { name: "Save person" }).click();
   assert.equal((await mentionSaved).status(), 200);
+  const channelSaved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/account/webhook/mention") &&
+      response.request().method() === "PUT",
+  );
+  await choose(slackCard.getByLabel("Notification choice"), "Post in channel");
+  assert.equal((await channelSaved).status(), 200);
+  assert.equal(
+    await slackCard.getByRole("button", { name: "Save choice" }).count(),
+    0,
+  );
+  await choose(
+    slackCard.getByLabel("Notification choice"),
+    "Mention another person",
+  );
   await page.setViewportSize({ width: 390, height: 900 });
   assert(
     await slackCard
@@ -598,6 +613,35 @@ try {
   const state = await context.request.get(`${origin}/api/state`);
   assert.equal(state.status(), 200);
   assert(!(await state.text()).includes("private-browser-test-value"));
+  await page.route("**/api/integrations/notifications/slack/start?*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "Channel picker opened.",
+    }),
+  );
+  await page.locator("#new-agent").click();
+  await page.getByLabel("Agent name").fill("Alert setup");
+  await page.getByLabel("Assignment").fill("Check the home page.");
+  await page.getByRole("button", { name: "Connect Slack" }).click();
+  await page.waitForURL((url) =>
+    url.pathname.endsWith("/api/integrations/notifications/slack/start"),
+  );
+  const savedForAlerts = new URL(page.url()).searchParams.get("agentId");
+  assert.match(savedForAlerts ?? "", /^[0-9a-f-]{36}$/);
+  assert(
+    (
+      (await (await context.request.get(`${origin}/api/state`)).json()) as {
+        agents: { id: string }[];
+      }
+    ).agents.some((agent) => agent.id === savedForAlerts),
+  );
+  await page.unroute("**/api/integrations/notifications/slack/start?*");
+  await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
+  await page.locator("#new-agent").waitFor();
+  await page
+    .getByRole("button", { name: "Usage and limits", exact: true })
+    .click();
   await page.locator("#new-agent").click();
   await page.getByLabel("Agent name").fill("Hosted login");
   await page
@@ -615,6 +659,23 @@ try {
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
   await choose(page.getByLabel("Run frequency"), "Hourly");
+  await page.getByRole("button", { name: "Connect Slack" }).waitFor();
+  await page.getByRole("button", { name: "Connect Discord" }).waitFor();
+  await page
+    .getByRole("heading", { name: "Bug alerts" })
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/agent-alert-setup-desktop.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .getByRole("button", { name: "Connect Slack" })
+    .scrollIntoViewIfNeeded();
+  assert(
+    await page
+      .locator("#editor")
+      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+  );
+  await page.screenshot({ path: "test-results/agent-alert-setup-mobile.png" });
+  await page.setViewportSize({ width: 1440, height: 960 });
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30) ON CONFLICT(owner) DO UPDATE SET monthly_minutes=30",
     [owner],
@@ -624,6 +685,15 @@ try {
     .getByRole("button", { name: "Schedule agent", exact: true })
     .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
+  await page
+    .getByText(
+      "Your agent is ready. Choose where new confirmed bugs from your agents go.",
+    )
+    .waitFor();
+  assert.match(new URL(page.url()).hash, /^#agent\/[0-9a-f-]{36}$/);
+  await page
+    .getByRole("button", { name: "Close Bug alerts", exact: true })
+    .click();
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page
     .getByRole("heading", { name: "Your OpenAI key", exact: true })
@@ -802,13 +872,16 @@ try {
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
+    .getByRole("button", { name: "Close Bug alerts", exact: true })
+    .click();
+  await page
     .getByRole("heading", { name: "Hosted login (copy)", exact: true })
     .waitFor();
   await page.getByText("No runs yet.", { exact: true }).waitFor();
   const copiedState = await (
     await context.request.get(`${origin}/api/state`)
   ).json();
-  assert.equal(copiedState.agents.length, 2);
+  assert.equal(copiedState.agents.length, 3);
   assert.equal(copiedState.runs.length, 1);
   const copy = copiedState.agents.find(
     (a: { name: string }) => a.name === "Hosted login (copy)",

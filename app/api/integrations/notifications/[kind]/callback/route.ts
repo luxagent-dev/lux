@@ -21,20 +21,27 @@ export async function GET(
   if (!kind.success)
     return NextResponse.redirect(`${appOrigin()}/?notification=failed#agents`);
   let result = "failed";
+  let agentId: string | undefined;
   try {
     const { userId } = await auth();
     if (!userId) throw new Error("Account session ended.");
     const state = request.nextUrl.searchParams.get("state");
     const cookie = request.cookies.get(`lux_chat_${kind.data}_oauth`)?.value;
     if (!state || !cookie) throw new Error("Connection state is missing.");
-    const choice = chatOAuthState(cookie, `clerk:${userId}`, kind.data, state);
+    const connection = chatOAuthState(
+      cookie,
+      `clerk:${userId}`,
+      kind.data,
+      state,
+    );
+    agentId = connection.agentId;
     if (request.nextUrl.searchParams.has("error")) result = "cancelled";
     else {
       const code = request.nextUrl.searchParams.get("code");
       if (!code) throw new Error("Authorization code is missing.");
       const store = new PostgresStore(`clerk:${userId}`);
       await requireCurrentSchema(store);
-      await connectChat(store, kind.data, code, choice);
+      await connectChat(store, kind.data, code, connection.choice);
       try {
         await sendTestWebhook(store, undefined, kind.data);
         result = "connected";
@@ -49,9 +56,11 @@ export async function GET(
       error instanceof Error ? error.name : "Error",
     );
   }
-  const response = NextResponse.redirect(
-    `${appOrigin()}/?notification=${result}&destination=${kind.data}#agents`,
-  );
+  const destination = new URL(appOrigin());
+  destination.searchParams.set("notification", result);
+  destination.searchParams.set("destination", kind.data);
+  destination.hash = agentId ? `agent/${agentId}` : "agents";
+  const response = NextResponse.redirect(destination);
   response.cookies.set(`lux_chat_${kind.data}_oauth`, "", {
     httpOnly: true,
     secure: new URL(appOrigin()).protocol === "https:",

@@ -35,7 +35,25 @@ test("chat authorization binds provider, owner, choice, and return state", () =>
       `https://luxagent.dev/api/integrations/notifications/${kind}/callback`,
     );
     const state = target.searchParams.get("state")!;
-    assert.equal(chatOAuthState(cookie, "owner-a", kind, state), "me");
+    assert.deepEqual(chatOAuthState(cookie, "owner-a", kind, state), {
+      choice: "me",
+      agentId: undefined,
+    });
+    const agentId = randomUUID();
+    const agentConnection = chatAuthorization(
+      "owner-a",
+      kind,
+      "channel",
+      agentId,
+    );
+    const agentState = new URL(agentConnection.url).searchParams.get("state")!;
+    assert.deepEqual(
+      chatOAuthState(agentConnection.cookie, "owner-a", kind, agentState),
+      { choice: "channel", agentId },
+    );
+    assert.throws(() =>
+      chatAuthorization("owner-a", kind, "me", "../settings"),
+    );
     assert.throws(() => chatOAuthState(cookie, "owner-b", kind, state));
     assert.throws(() => chatOAuthState(cookie, "owner-a", kind, "wrong-state"));
     assert.throws(() =>

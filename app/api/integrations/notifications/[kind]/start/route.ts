@@ -19,9 +19,15 @@ export async function GET(
     const choice = chatChoice.parse(
       request.nextUrl.searchParams.get("choice") ?? "channel",
     );
+    const agentId = request.nextUrl.searchParams.get("agentId") ?? undefined;
     const { userId } = await auth();
     if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
-    const { url, cookie } = chatAuthorization(`clerk:${userId}`, kind, choice);
+    const { url, cookie } = chatAuthorization(
+      `clerk:${userId}`,
+      kind,
+      choice,
+      agentId,
+    );
     const response = NextResponse.redirect(url);
     response.cookies.set(`lux_chat_${kind}_oauth`, cookie, {
       httpOnly: true,
