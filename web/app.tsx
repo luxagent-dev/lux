@@ -74,6 +74,7 @@ import {
   type Route,
   type RunSummary,
   type State,
+  type WebhookStatus,
 } from "./model.ts";
 import {
   EmptyState,
@@ -112,6 +113,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [runTab, setRunTab] = useState("overview");
   const [editor, setEditor] = useState<EditorState>();
   const [dialog, setDialog] = useState<DialogName>();
+  const [alertAgentId, setAlertAgentId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const preflightRef = useRef("");
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
@@ -219,6 +221,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       "notification",
     );
     if (notification) {
+      setAlertAgentId(
+        window.location.hash.match(/^#agent\/([0-9a-f-]{36})$/i)?.[1],
+      );
       setDialog("webhook");
       if (notification === "connected")
         notify("Channel connected. Check its test message.");
@@ -475,6 +480,24 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           start={start}
           notify={notify}
           confirmChoice={confirmChoice}
+          onCreated={(agentId) => {
+            void request<WebhookStatus[]>("/api/account/webhooks")
+              .then((statuses) => {
+                if (
+                  statuses.some(
+                    (status) =>
+                      (status.kind === "slack" || status.kind === "discord") &&
+                      status.configured,
+                  )
+                )
+                  return;
+                setAlertAgentId(agentId);
+                setDialog("webhook");
+              })
+              .catch(() =>
+                setNotice("Agent saved. Open Bug alerts to connect a channel."),
+              );
+          }}
         />
       ) : null}
       {dialog === "workspace" ? (
@@ -506,8 +529,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       {dialog === "webhook" ? (
         <OutgoingWebhookDialog
           request={request}
-          close={() => setDialog(undefined)}
+          close={() => {
+            setDialog(undefined);
+            setAlertAgentId(undefined);
+          }}
           notify={notify}
+          agentId={alertAgentId}
         />
       ) : null}
       {dialog === "linear" ? (

@@ -19,12 +19,14 @@ function ChatDestination({
   request,
   refresh,
   notify,
+  agentId,
 }: {
   kind: ChatKind;
   status?: WebhookStatus;
   request: RequestFn;
   refresh: () => Promise<void>;
   notify: (message: string) => void;
+  agentId?: string;
 }) {
   const name = kind === "slack" ? "Slack" : "Discord";
   const [choice, setChoice] = useState<Choice>("channel");
@@ -37,13 +39,14 @@ function ChatDestination({
     );
     setMemberId(status?.mentionsMe ? "" : (status?.mentionId ?? ""));
   }, [status?.mentionId, status?.mentionsMe]);
-  const act = async (action: () => Promise<void>) => {
+  const act = async (action: () => Promise<void>, onError?: () => void) => {
     setBusy(true);
     setError("");
     try {
       await action();
       await refresh();
     } catch (cause) {
+      onError?.();
       setError(
         cause instanceof Error ? cause.message : `Could not update ${name}.`,
       );
@@ -72,7 +75,23 @@ function ChatDestination({
       <Select
         label="Notification choice"
         value={choice}
-        onValueChange={(value) => setChoice(value as Choice)}
+        disabled={busy}
+        onValueChange={(value) => {
+          const next = value as Choice;
+          const previous = choice;
+          setChoice(next);
+          if (!status?.configured || next === "other") return;
+          void act(
+            async () => {
+              await request("/api/account/webhook/mention", "PUT", {
+                kind,
+                mentionId: next === "me" ? "self" : null,
+              });
+              notify(`${name} notification choice saved.`);
+            },
+            () => setChoice(previous),
+          );
+        }}
         items={{
           channel: "Post in channel",
           ...(status?.canMentionMe || !status ? { me: "Mention me" } : {}),
@@ -92,8 +111,12 @@ function ChatDestination({
         <Button
           disabled={busy}
           onClick={() => {
+            const params = new URLSearchParams({
+              choice: choice === "me" ? "me" : "channel",
+            });
+            if (agentId) params.set("agentId", agentId);
             window.location.assign(
-              `/api/integrations/notifications/${kind}/start?choice=${choice === "me" ? "me" : "channel"}`,
+              `/api/integrations/notifications/${kind}/start?${params}`,
             );
           }}
         >
@@ -101,30 +124,23 @@ function ChatDestination({
         </Button>
         {status?.configured ? (
           <>
-            <Button
-              variant="secondary"
-              disabled={
-                busy ||
-                (choice === "me" && !status.canMentionMe) ||
-                (choice === "other" && !memberId.trim())
-              }
-              onClick={() =>
-                void act(async () => {
-                  await request("/api/account/webhook/mention", "PUT", {
-                    kind,
-                    mentionId:
-                      choice === "me"
-                        ? "self"
-                        : choice === "other"
-                          ? memberId
-                          : null,
-                  });
-                  notify("Notification choice saved.");
-                })
-              }
-            >
-              Save choice
-            </Button>
+            {choice === "other" ? (
+              <Button
+                variant="secondary"
+                disabled={busy || !memberId.trim()}
+                onClick={() =>
+                  void act(async () => {
+                    await request("/api/account/webhook/mention", "PUT", {
+                      kind,
+                      mentionId: memberId,
+                    });
+                    notify(`${name} notification choice saved.`);
+                  })
+                }
+              >
+                Save person
+              </Button>
+            ) : null}
             <Button
               variant="secondary"
               disabled={busy}
@@ -177,10 +193,12 @@ export function OutgoingWebhookDialog({
   request,
   close,
   notify,
+  agentId,
 }: {
   request: RequestFn;
   close: () => void;
   notify: (message: string) => void;
+  agentId?: string;
 }) {
   const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
   const [kind, setKind] = useState<Kind>("automation");
@@ -235,7 +253,11 @@ export function OutgoingWebhookDialog({
       <DialogFrame
         id="outgoing-webhook-dialog"
         title="Bug alerts"
-        description="Send each new confirmed finding to your channels."
+        description={
+          agentId
+            ? "Your agent is ready. Choose where new confirmed bugs from your agents go."
+            : "Send each new confirmed finding to your channels."
+        }
         onClose={close}
       >
         <div className="chat-destinations">
@@ -247,6 +269,7 @@ export function OutgoingWebhookDialog({
               request={request}
               refresh={refresh}
               notify={notify}
+              agentId={agentId}
             />
           ))}
         </div>

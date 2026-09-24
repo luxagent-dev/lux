@@ -1,4 +1,10 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
@@ -17,6 +23,7 @@ import {
   weekDays,
   type RequestFn,
   type State,
+  type WebhookStatus,
 } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
 
@@ -189,6 +196,7 @@ export function EditorDialog({
   start,
   notify,
   confirmChoice,
+  onCreated,
 }: {
   editor: EditorState;
   state: State;
@@ -202,6 +210,7 @@ export function EditorDialog({
     description: string,
     action?: string,
   ) => Promise<boolean>;
+  onCreated: (agentId: string) => void;
 }) {
   const [defaults] = useState(() => draftFor(editor, state));
   const [draft, setDraft] = useState(defaults);
@@ -211,6 +220,22 @@ export function EditorDialog({
   const [saving, setSaving] = useState(false);
   const [projectOptionsOpen, setProjectOptionsOpen] = useState(false);
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
+  const [alertStatuses, setAlertStatuses] = useState<WebhookStatus[]>();
+  const [alertError, setAlertError] = useState("");
+  useEffect(() => {
+    if (editor.type !== "agent" && editor.type !== "setup") return;
+    let active = true;
+    void request<WebhookStatus[]>("/api/account/webhooks")
+      .then((statuses) => {
+        if (active) setAlertStatuses(statuses);
+      })
+      .catch(() => {
+        if (active) setAlertError("Could not load alert channels.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [editor.type, request]);
   const projectItems = useMemo(
     () =>
       Object.fromEntries(
@@ -233,7 +258,7 @@ export function EditorDialog({
     }));
   };
 
-  async function save(runNow: boolean) {
+  async function save(runNow: boolean, connectKind?: "slack" | "discord") {
     if (saving) return;
     setSaving(true);
     setError("");
@@ -284,8 +309,21 @@ export function EditorDialog({
       const intervalMinutes = draft.scheduled
         ? Number(draft.intervalMinutes)
         : 0;
+      const scheduleChanged =
+        editor.type === "setup" ||
+        !editor.id ||
+        editor.copy ||
+        Boolean(editor.rerun) ||
+        draft.scheduled !== defaults.scheduled ||
+        draft.intervalMinutes !== defaults.intervalMinutes ||
+        draft.maxRunsPerMonth !== defaults.maxRunsPerMonth ||
+        draft.maxMinutes !== defaults.maxMinutes ||
+        draft.scheduleStart !== defaults.scheduleStart ||
+        draft.scheduleEnd !== defaults.scheduleEnd ||
+        draft.scheduleDays.join() !== defaults.scheduleDays.join();
       if (
         intervalMinutes > 0 &&
+        scheduleChanged &&
         !(await confirmChoice(
           "Confirm schedule",
           `Schedule up to ${draft.maxRunsPerMonth} runs each month, at least ${intervalMinutes} minutes apart? Each run can reserve ${maxMinutes + 10} hosted minutes.`,
@@ -351,8 +389,17 @@ export function EditorDialog({
       }
       await refresh();
       close();
-      if (editor.copy) window.location.hash = `agent/${savedAgent.id}`;
+      const created = editor.type === "setup" || !editor.id || editor.copy;
+      if (created || connectKind)
+        window.location.hash = `agent/${savedAgent.id}`;
+      if (connectKind) {
+        window.location.assign(
+          `/api/integrations/notifications/${connectKind}/start?${new URLSearchParams({ agentId: savedAgent.id })}`,
+        );
+        return;
+      }
       if (runNow) start(savedAgent.id);
+      else if (created) onCreated(savedAgent.id);
     } catch (cause) {
       const message =
         cause instanceof Error ? cause.message : "Could not save.";
@@ -623,6 +670,46 @@ export function EditorDialog({
                 />
               ) : null}
               <ScheduleSettings draft={draft} update={update} />
+              {!editor.rerun ? (
+                <section className="setup-section">
+                  <h3>Bug alerts</h3>
+                  <p>
+                    Send new confirmed bugs from all your agents to a channel.
+                    Lux saves this agent before it opens the channel picker.
+                  </p>
+                  {alertError ? (
+                    <p className="form-error" role="alert">
+                      {alertError}
+                    </p>
+                  ) : alertStatuses ? (
+                    <div className="chat-actions">
+                      {(["slack", "discord"] as const).map((kind) => (
+                        <Button
+                          key={kind}
+                          type="button"
+                          variant="secondary"
+                          disabled={saving}
+                          onClick={() => {
+                            const form = document.getElementById(
+                              "editor-form",
+                            ) as HTMLFormElement | null;
+                            if (form?.reportValidity()) void save(false, kind);
+                          }}
+                        >
+                          {alertStatuses.some(
+                            (status) =>
+                              status.kind === kind && status.configured,
+                          )
+                            ? `Change ${kind === "slack" ? "Slack" : "Discord"} channel`
+                            : `Connect ${kind === "slack" ? "Slack" : "Discord"}`}
+                        </Button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p>Loading alert channels…</p>
+                  )}
+                </section>
+              ) : null}
               <AgentOptions
                 defaults={defaults}
                 draft={draft}
