@@ -1,0 +1,37 @@
+import { auth } from "@clerk/nextjs/server";
+import { NextRequest, NextResponse } from "next/server";
+import { appOrigin } from "../../../../../../src/agent-oauth";
+import {
+  chatAuthorization,
+  chatChoice,
+  chatKind,
+} from "../../../../../../src/chat-connection";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ kind: string }> },
+) {
+  try {
+    const kind = chatKind.parse((await params).kind);
+    const choice = chatChoice.parse(
+      request.nextUrl.searchParams.get("choice") ?? "channel",
+    );
+    const { userId } = await auth();
+    if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
+    const { url, cookie } = chatAuthorization(`clerk:${userId}`, kind, choice);
+    const response = NextResponse.redirect(url);
+    response.cookies.set(`lux_chat_${kind}_oauth`, cookie, {
+      httpOnly: true,
+      secure: new URL(appOrigin()).protocol === "https:",
+      sameSite: "lax",
+      path: `/api/integrations/notifications/${kind}`,
+      maxAge: 600,
+    });
+    return response;
+  } catch {
+    return NextResponse.redirect(`${appOrigin()}/?notification=failed#agents`);
+  }
+}

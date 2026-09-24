@@ -50,11 +50,11 @@ import {
   ContinueRunDialog,
   type Confirmation,
   OpenAISettingsDialog,
-  OutgoingWebhookDialog,
   PreflightDialog,
   TokenDialog,
   WorkspaceDialog,
 } from "./dialogs.tsx";
+import { OutgoingWebhookDialog } from "./chat-settings.tsx";
 import { EditorDialog, type EditorState } from "./editor.tsx";
 import {
   confirmedFindingCounts,
@@ -215,6 +215,26 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   }, [request, state?.csrf]);
 
   useEffect(() => {
+    const notification = new URLSearchParams(window.location.search).get(
+      "notification",
+    );
+    if (notification) {
+      setDialog("webhook");
+      if (notification === "connected")
+        notify("Channel connected. Check its test message.");
+      else if (notification === "unverified")
+        setNotice(
+          "Channel connected, but the test message did not arrive. Send a new test in Bug alerts.",
+        );
+      else if (notification === "cancelled")
+        setNotice("Channel connection was cancelled.");
+      else setNotice("Could not connect the channel. Try again.");
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.hash,
+      );
+    }
     if (
       new URLSearchParams(window.location.search).get("linear") === "connected"
     ) {
@@ -655,7 +675,7 @@ function workspaceSettingsActions(
             select: () => openEditor({ type: "credential" }),
           },
           {
-            label: "Outgoing webhook",
+            label: "Bug alerts",
             icon: <WrenchIcon />,
             select: () => setDialog("webhook"),
           },

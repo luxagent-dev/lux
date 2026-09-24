@@ -45,6 +45,11 @@ type WebhookRow = {
   target_box: string;
   secret_box: string | null;
   mention_id: string | null;
+  connected_user_id: string | null;
+  channel_name: string | null;
+  workspace_name: string | null;
+  configuration_url: string | null;
+  oauth_managed: boolean;
 };
 type DeliveryRow = {
   id: string;
@@ -59,6 +64,12 @@ export type WebhookStatus = {
   kind?: WebhookKind;
   target?: string;
   mentionId?: string;
+  canMentionMe?: boolean;
+  mentionsMe?: boolean;
+  channelName?: string;
+  workspaceName?: string;
+  configurationUrl?: string;
+  oauthManaged?: boolean;
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";
@@ -138,6 +149,18 @@ function statusFromRow(row: StatusRow): WebhookStatus {
       unseal(row.target_box, context(row, "target")),
     ),
     ...(row.mention_id ? { mentionId: row.mention_id } : {}),
+    ...(row.connected_user_id
+      ? {
+          canMentionMe: true,
+          mentionsMe: row.mention_id === row.connected_user_id,
+        }
+      : {}),
+    ...(row.channel_name ? { channelName: row.channel_name } : {}),
+    ...(row.workspace_name ? { workspaceName: row.workspace_name } : {}),
+    ...(row.configuration_url
+      ? { configurationUrl: row.configuration_url }
+      : {}),
+    ...(row.oauth_managed ? { oauthManaged: true } : {}),
     updatedAt: new Date(row.updated_at).toISOString(),
     ...(row.last_delivery_at
       ? { lastDeliveryAt: new Date(row.last_delivery_at).toISOString() }
@@ -167,9 +190,35 @@ export async function webhookStatus(
   return (await listWebhooks(store))[0] ?? { configured: false };
 }
 
-export async function saveWebhook(store: PostgresStore, input: unknown) {
-  const value = webhookValues(input),
-    id = randomUUID();
+type ConnectedDetails = {
+  channelName: string;
+  workspaceName: string;
+  connectedUserId: string;
+  configurationUrl?: string;
+  mentionMe: boolean;
+};
+
+async function replaceWebhook(
+  store: PostgresStore,
+  value: ReturnType<typeof webhookValues>,
+  details?: ConnectedDetails,
+) {
+  if (value.kind === "discord") {
+    const previous = (
+      await store.query(
+        "SELECT * FROM lux_webhooks WHERE owner=$1 AND kind='discord'",
+        [store.owner],
+      )
+    ).rows[0] as WebhookRow | undefined;
+    if (
+      previous &&
+      !details &&
+      unseal(previous.target_box, context(previous, "target")) === value.target
+    )
+      return (await listWebhooks(store)).find((row) => row.kind === "discord")!;
+    if (previous?.oauth_managed) await removeManagedDiscordWebhook(previous);
+  }
+  const id = randomUUID();
   return store.transaction(async () => {
     await store.query(
       "DELETE FROM lux_webhook_deliveries WHERE owner=$1 AND webhook_id IN (SELECT id FROM lux_webhooks WHERE owner=$1 AND kind=$2)",
@@ -180,7 +229,10 @@ export async function saveWebhook(store: PostgresStore, input: unknown) {
       value.kind,
     ]);
     await store.query(
-      "INSERT INTO lux_webhooks(id,owner,kind,target_box,secret_box) VALUES($1,$2,$3,$4,$5)",
+      `INSERT INTO lux_webhooks
+       (id,owner,kind,target_box,secret_box,channel_name,workspace_name,
+        connected_user_id,configuration_url,oauth_managed,mention_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [
         id,
         store.owner,
@@ -189,13 +241,49 @@ export async function saveWebhook(store: PostgresStore, input: unknown) {
         value.secret
           ? seal(value.secret, `${store.owner}:webhook:${id}:secret`)
           : null,
+        details?.channelName ?? null,
+        details?.workspaceName ?? null,
+        details?.connectedUserId ?? null,
+        details?.configurationUrl ?? null,
+        Boolean(details),
+        details?.mentionMe ? details.connectedUserId : null,
       ],
     );
     return (await listWebhooks(store)).find((row) => row.kind === value.kind)!;
   });
 }
 
+export async function saveWebhook(store: PostgresStore, input: unknown) {
+  return replaceWebhook(store, webhookValues(input));
+}
+
+export async function saveConnectedWebhook(
+  store: PostgresStore,
+  kind: "slack" | "discord",
+  url: string,
+  details: ConnectedDetails,
+) {
+  ensure(details.channelName.length <= 200, "Invalid channel name.");
+  ensure(details.workspaceName.length <= 200, "Invalid workspace name.");
+  ensure(
+    kind === "slack"
+      ? /^[UW][A-Z0-9]{2,31}$/.test(details.connectedUserId)
+      : /^\d{15,22}$/.test(details.connectedUserId),
+    "Invalid connected user.",
+  );
+  return replaceWebhook(store, webhookValues({ kind, url }), details);
+}
+
 export async function deleteWebhook(store: PostgresStore, kind?: WebhookKind) {
+  if (!kind || kind === "discord") {
+    const discord = (
+      await store.query(
+        "SELECT * FROM lux_webhooks WHERE owner=$1 AND kind='discord'",
+        [store.owner],
+      )
+    ).rows[0] as WebhookRow | undefined;
+    if (discord?.oauth_managed) await removeManagedDiscordWebhook(discord);
+  }
   return store.transaction(async () => {
     await store.query(
       "DELETE FROM lux_webhook_deliveries WHERE owner=$1 AND ($2::text IS NULL OR webhook_id IN (SELECT id FROM lux_webhooks WHERE owner=$1 AND kind=$2))",
@@ -210,15 +298,38 @@ export async function deleteWebhook(store: PostgresStore, kind?: WebhookKind) {
   });
 }
 
+async function removeManagedDiscordWebhook(row: WebhookRow) {
+  const url = unseal(row.target_box, context(row, "target"));
+  await removeDiscordWebhookUrl(url);
+}
+
+export async function removeDiscordWebhookUrl(
+  url: string,
+  send: typeof safeRequest = safeRequest,
+) {
+  validTarget("discord", url);
+  const response = await send(url, {
+    method: "DELETE",
+    allowLocal: false,
+    signal: AbortSignal.timeout(10000),
+    maxBytes: 0,
+  });
+  ensure(
+    response.status === 204 || response.status === 404,
+    "Discord could not remove the old webhook. Try again.",
+    502,
+  );
+}
+
 export async function setWebhookMention(store: PostgresStore, input: unknown) {
   const { mentionId, kind } = webhookMentionSchema.parse(input);
   return store.transaction(async () => {
     const rows = (
       await store.query(
-        "SELECT id,kind FROM lux_webhooks WHERE owner=$1 AND ($2::text IS NULL OR kind=$2) FOR UPDATE",
+        "SELECT id,kind,connected_user_id FROM lux_webhooks WHERE owner=$1 AND ($2::text IS NULL OR kind=$2) FOR UPDATE",
         [store.owner, kind ?? null],
       )
-    ).rows as Pick<WebhookRow, "id" | "kind">[];
+    ).rows as Pick<WebhookRow, "id" | "kind" | "connected_user_id">[];
     ensure(kind || rows.length <= 1, "Choose a webhook destination.");
     const row = rows[0];
     ensure(row, "Save an outgoing webhook first.", 404);
@@ -226,16 +337,18 @@ export async function setWebhookMention(store: PostgresStore, input: unknown) {
       row.kind === "slack" || row.kind === "discord",
       "User mentions require a Slack or Discord webhook.",
     );
-    if (mentionId)
+    const selectedId = mentionId === "self" ? row.connected_user_id : mentionId;
+    ensure(mentionId !== "self" || selectedId, "Connect this account first.");
+    if (selectedId)
       ensure(
         row.kind === "slack"
-          ? /^[UW][A-Z0-9]{2,31}$/.test(mentionId)
-          : /^\d{15,22}$/.test(mentionId),
+          ? /^[UW][A-Z0-9]{2,31}$/.test(selectedId)
+          : /^\d{15,22}$/.test(selectedId),
         `Use a valid ${row.kind === "slack" ? "Slack member" : "Discord user"} ID.`,
       );
     await store.query(
       "UPDATE lux_webhooks SET mention_id=$2,updated_at=now() WHERE id=$1",
-      [row.id, mentionId || null],
+      [row.id, selectedId || null],
     );
     return (await listWebhooks(store)).find(
       (saved) => saved.kind === row.kind,

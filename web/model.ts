@@ -217,6 +217,12 @@ export interface WebhookStatus {
   kind?: "automation" | "github" | "slack" | "discord";
   target?: string;
   mentionId?: string;
+  canMentionMe?: boolean;
+  mentionsMe?: boolean;
+  channelName?: string;
+  workspaceName?: string;
+  configurationUrl?: string;
+  oauthManaged?: boolean;
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";

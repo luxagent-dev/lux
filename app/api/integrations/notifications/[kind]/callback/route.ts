@@ -1,0 +1,63 @@
+import { auth } from "@clerk/nextjs/server";
+import { NextRequest, NextResponse } from "next/server";
+import { appOrigin } from "../../../../../../src/agent-oauth";
+import {
+  chatKind,
+  chatOAuthState,
+  connectChat,
+} from "../../../../../../src/chat-connection";
+import { PostgresStore } from "../../../../../../src/postgres";
+import { requireCurrentSchema } from "../../../../../../src/schema";
+import { sendTestWebhook } from "../../../../../../src/outgoing-webhook";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ kind: string }> },
+) {
+  const kind = chatKind.safeParse((await params).kind);
+  if (!kind.success)
+    return NextResponse.redirect(`${appOrigin()}/?notification=failed#agents`);
+  let result = "failed";
+  try {
+    const { userId } = await auth();
+    if (!userId) throw new Error("Account session ended.");
+    const state = request.nextUrl.searchParams.get("state");
+    const cookie = request.cookies.get(`lux_chat_${kind.data}_oauth`)?.value;
+    if (!state || !cookie) throw new Error("Connection state is missing.");
+    const choice = chatOAuthState(cookie, `clerk:${userId}`, kind.data, state);
+    if (request.nextUrl.searchParams.has("error")) result = "cancelled";
+    else {
+      const code = request.nextUrl.searchParams.get("code");
+      if (!code) throw new Error("Authorization code is missing.");
+      const store = new PostgresStore(`clerk:${userId}`);
+      await requireCurrentSchema(store);
+      await connectChat(store, kind.data, code, choice);
+      try {
+        await sendTestWebhook(store, undefined, kind.data);
+        result = "connected";
+      } catch {
+        result = "unverified";
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Chat connection failed",
+      kind.data,
+      error instanceof Error ? error.name : "Error",
+    );
+  }
+  const response = NextResponse.redirect(
+    `${appOrigin()}/?notification=${result}&destination=${kind.data}#agents`,
+  );
+  response.cookies.set(`lux_chat_${kind.data}_oauth`, "", {
+    httpOnly: true,
+    secure: new URL(appOrigin()).protocol === "https:",
+    sameSite: "lax",
+    path: `/api/integrations/notifications/${kind.data}`,
+    maxAge: 0,
+  });
+  return response;
+}

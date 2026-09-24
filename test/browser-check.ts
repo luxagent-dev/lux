@@ -195,10 +195,21 @@ try {
     })
     .click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
-  await page
-    .getByRole("checkbox", { name: "Run on a schedule", exact: true })
-    .last()
-    .check();
+  await choose(page.getByLabel("Run frequency"), "Hourly");
+  assert.equal(
+    await page.getByLabel("Maximum scheduled runs per month").inputValue(),
+    "744",
+  );
+  await choose(page.getByLabel("Run frequency"), "Custom interval");
+  assert.equal(
+    await page.getByLabel("Minimum interval (minutes)").inputValue(),
+    "120",
+  );
+  assert.equal(
+    await page.getByLabel("Maximum scheduled runs per month").inputValue(),
+    "30",
+  );
+  await page.getByText("Choose days and times", { exact: true }).click();
   assert.equal(
     await page.getByRole("checkbox", { name: "Sunday", exact: true }).count(),
     1,
@@ -265,6 +276,7 @@ try {
     await page.getByLabel("Minimum interval (minutes)").inputValue(),
     "120",
   );
+  await page.getByText("Choose days and times", { exact: true }).click();
   assert.equal(
     await page
       .getByRole("checkbox", { name: "Sunday", exact: true })
@@ -311,10 +323,7 @@ try {
     })
     .click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
-  await page
-    .getByRole("checkbox", { name: "Run on a schedule", exact: true })
-    .last()
-    .uncheck();
+  await choose(page.getByLabel("Run frequency"), "Manual");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).intervalMinutes, 0);
@@ -1166,14 +1175,7 @@ try {
   await page.goto(`${app.origin}/#agent/${source.id}`);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
   assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
-  await page.getByRole("button", { name: /^Agent options/ }).click();
-  assert.equal(
-    await page
-      .getByRole("checkbox", { name: "Run on a schedule", exact: true })
-      .last()
-      .isChecked(),
-    false,
-  );
+  assert.equal(await page.getByLabel("Run frequency").textContent(), "Manual");
   assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
   assert.equal(
     await page.getByRole("combobox", { name: "Project" }).textContent(),
@@ -1485,7 +1487,8 @@ try {
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
   await menuTrigger.click();
   await menu.getByRole("button", { name: "Settings" }).click();
-  await menu.getByRole("button", { name: "Outgoing webhook" }).click();
+  await menu.getByRole("button", { name: "Bug alerts" }).click();
+  await mobile.getByText("Use a webhook URL or automation").click();
   const webhookGap = await mobile
     .locator("#outgoing-webhook-form")
     .evaluate((form) => {
