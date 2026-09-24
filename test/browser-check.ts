@@ -295,9 +295,6 @@ try {
     animations: "disabled",
   });
   await page.locator("#save-editor").click();
-  await page
-    .getByRole("button", { name: "Schedule agent", exact: true })
-    .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 7);
   await page
@@ -311,9 +308,6 @@ try {
   assert.equal(await findingLimit.inputValue(), "7");
   await choose(page.getByLabel("Stop rule"), "First confirmed bug");
   await page.locator("#save-editor").click();
-  await page
-    .getByRole("button", { name: "Schedule agent", exact: true })
-    .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 1);
   await page
@@ -1356,6 +1350,8 @@ try {
     .list("agent")
     .find((agent) => agent.name === "Check the project pages.")!;
   assert(isDefaultScope(defaultAgent.rules));
+  assert.equal(new URL(page.url()).hash, `#agent/${defaultAgent.id}`);
+  await page.locator("#agents-nav").click();
   await page.getByLabel("Search", { exact: true }).fill(defaultAgent.name);
   await page
     .getByRole("button", { name: `Edit ${defaultAgent.name}`, exact: true })
@@ -1482,13 +1478,51 @@ try {
     const response = await route.fetch();
     await route.fulfill({ json: { ...(await response.json()), hosted: true } });
   });
+  await mobile.route("**/api/account/webhooks", (route) =>
+    route.fulfill({
+      json: [
+        {
+          kind: "slack",
+          configured: true,
+          workspaceName: "Test workspace",
+          channelName: "bugs",
+        },
+      ],
+    }),
+  );
+  let linearConnected = true;
+  await mobile.route("**/api/integrations/linear", (route) => {
+    if (route.request().method() === "DELETE") linearConnected = false;
+    return route.fulfill({
+      json: linearConnected
+        ? { connected: true, workspace: "Issue workspace" }
+        : { connected: false },
+    });
+  });
   await mobile.setViewportSize({ width: 320, height: 568 });
   await mobile.goto(`${app.origin}/?mobile-settings#agents`);
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
   await menuTrigger.click();
   await menu.getByRole("button", { name: "Settings" }).click();
-  await menu.getByRole("button", { name: "Bug alerts" }).click();
-  await mobile.getByText("Use a webhook URL or automation").click();
+  await menu.getByRole("button", { name: "Connections" }).click();
+  await mobile.getByText("Test workspace · bugs").waitFor();
+  await mobile.getByText("Issue workspace", { exact: false }).waitFor();
+  await mobile.getByText("Not connected. Choose a Discord channel").waitFor();
+  assert.equal(await mobile.locator(".chat-destination").count(), 3);
+  assert(
+    await mobile
+      .locator("#connections-dialog")
+      .evaluate(
+        (dialog) => dialog.getBoundingClientRect().width <= window.innerWidth,
+      ),
+    "Connections must fit a narrow phone.",
+  );
+  await mobile.screenshot({ path: "/tmp/lux-connections-mobile.png" });
+  await mobile.setViewportSize({ width: 1440, height: 900 });
+  await mobile.screenshot({ path: "/tmp/lux-connections-desktop.png" });
+  await mobile.setViewportSize({ width: 320, height: 568 });
+  await mobile.getByText("Manage Slack alerts").click();
+  await mobile.getByText("Other destinations").click();
   const webhookGap = await mobile
     .locator("#outgoing-webhook-form")
     .evaluate((form) => {
@@ -1499,6 +1533,13 @@ try {
       );
     });
   assert(webhookGap >= 14, "Webhook fields need clear space between them.");
+  await mobile.getByRole("button", { name: "Disconnect Linear" }).click();
+  await mobile.getByText("Not connected. Create or link issues").waitFor();
+  await mobile.getByRole("button", { name: "Close Connections" }).click();
+  linearConnected = true;
+  await mobile.goto(`${app.origin}/?linear=connected#agents`);
+  await mobile.getByRole("heading", { name: "Connections" }).waitFor();
+  await mobile.getByText("Issue workspace", { exact: false }).waitFor();
   await mobile.close();
   assert.deepEqual(errors, []);
   console.log(

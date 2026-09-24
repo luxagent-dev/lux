@@ -54,7 +54,7 @@ import {
   TokenDialog,
   WorkspaceDialog,
 } from "./dialogs.tsx";
-import { OutgoingWebhookDialog } from "./chat-settings.tsx";
+import { ConnectionsDialog } from "./chat-settings.tsx";
 import { EditorDialog, type EditorState } from "./editor.tsx";
 import {
   confirmedFindingCounts,
@@ -86,11 +86,11 @@ import {
 
 import { AgentConnectionDialog } from "./agent-connection.tsx";
 import { QuickStart } from "./quickstart.tsx";
-import { LinearFindingDialog, LinearSettingsDialog } from "./linear.tsx";
+import { LinearFindingDialog } from "./linear.tsx";
 import { FindingQueueSettingsDialog } from "./finding-queue-settings.tsx";
 
 type DialogName =
-  "workspace" | "tokens" | "openai" | "webhook" | "connections" | "linear";
+  "workspace" | "tokens" | "openai" | "integrations" | "connections";
 
 export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
@@ -224,12 +224,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       setAlertAgentId(
         window.location.hash.match(/^#agent\/([0-9a-f-]{36})$/i)?.[1],
       );
-      setDialog("webhook");
+      setDialog("integrations");
       if (notification === "connected")
         notify("Channel connected. Check its test message.");
       else if (notification === "unverified")
         setNotice(
-          "Channel connected, but the test message did not arrive. Send a new test in Bug alerts.",
+          "Channel connected, but the test message did not arrive. Send a new test in Connections.",
         );
       else if (notification === "cancelled")
         setNotice("Channel connection was cancelled.");
@@ -243,7 +243,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     if (
       new URLSearchParams(window.location.search).get("linear") === "connected"
     ) {
-      setNotice("Linear connected.");
+      setDialog("integrations");
+      notify("Linear connected.");
       window.history.replaceState(
         null,
         "",
@@ -492,10 +493,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
                 )
                   return;
                 setAlertAgentId(agentId);
-                setDialog("webhook");
+                setDialog("integrations");
               })
               .catch(() =>
-                setNotice("Agent saved. Open Bug alerts to connect a channel."),
+                setNotice(
+                  "Agent saved. Open Connections to connect a channel.",
+                ),
               );
           }}
         />
@@ -526,8 +529,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           refresh={refresh}
         />
       ) : null}
-      {dialog === "webhook" ? (
-        <OutgoingWebhookDialog
+      {dialog === "integrations" ? (
+        <ConnectionsDialog
           request={request}
           close={() => {
             setDialog(undefined);
@@ -535,12 +538,6 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           }}
           notify={notify}
           agentId={alertAgentId}
-        />
-      ) : null}
-      {dialog === "linear" ? (
-        <LinearSettingsDialog
-          request={request}
-          close={() => setDialog(undefined)}
         />
       ) : null}
       {preflightAgent ? (
@@ -681,7 +678,7 @@ function workspaceSettingsActions(
     ...(state.hosted
       ? [
           {
-            label: "Connect your agent",
+            label: "Agent access",
             icon: <RobotIcon />,
             select: () => setDialog("connections"),
           },
@@ -701,14 +698,13 @@ function workspaceSettingsActions(
             icon: <KeyIcon />,
             select: () => openEditor({ type: "credential" }),
           },
-          {
-            label: "Bug alerts",
-            icon: <WrenchIcon />,
-            select: () => setDialog("webhook"),
-          },
         ]
       : []),
-    { label: "Linear", select: () => setDialog("linear") },
+    {
+      label: "Connections",
+      icon: <WrenchIcon />,
+      select: () => setDialog("integrations"),
+    },
     {
       label: "Add project",
       icon: <PlusIcon />,

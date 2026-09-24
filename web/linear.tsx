@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Finding } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
@@ -14,20 +15,18 @@ type Team = { id: string; name: string; key: string };
 type Issue = { id: string; identifier: string; title: string; url: string };
 type Link = Pick<Issue, "id" | "identifier" | "url">;
 
-export function LinearSettingsDialog({
-  request,
-  close,
-}: {
-  request: RequestFn;
-  close: () => void;
-}) {
+export function LinearConnection({ request }: { request: RequestFn }) {
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void request<Status>("/api/integrations/linear")
       .then(setStatus)
-      .catch((cause) => setError(String(cause)));
+      .catch((cause) =>
+        setError(
+          cause instanceof Error ? cause.message : "Could not load Linear.",
+        ),
+      );
   }, [request]);
   const disconnect = async () => {
     setBusy(true);
@@ -43,51 +42,49 @@ export function LinearSettingsDialog({
     }
   };
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && close()}>
-      <DialogFrame
-        id="linear-settings-dialog"
-        title="Linear"
-        description="Find existing issues and create issues from confirmed findings."
-        onClose={close}
-        footer={
-          status?.connected ? (
-            <Button
-              variant="secondary-destructive"
-              disabled={busy}
-              onClick={() => void disconnect()}
-            >
-              Disconnect
-            </Button>
-          ) : (
-            <Button
-              disabled={!status}
-              onClick={() => {
-                window.location.href = "/api/integrations/linear/start";
-              }}
-            >
-              Connect Linear
-            </Button>
-          )
-        }
-      >
+    <LayerCard className="chat-destination">
+      <div>
+        <h3>Linear</h3>
         <p>
           {status?.connected
-            ? `Connected to ${status.workspace}.`
+            ? `Connected to ${status.workspace}. Create or link issues from confirmed findings.`
             : status
-              ? "Linear is not connected."
-              : "Loading Linear connection..."}
+              ? "Not connected. Create or link issues from confirmed findings."
+              : error
+                ? "Connection status unavailable."
+                : "Loading connection status..."}
         </p>
-        <p className="hint">
-          Lux asks for read access and permission to create issues. It checks
-          for matches only when you open a finding.
+      </div>
+      <div className="chat-actions">
+        {status?.connected ? (
+          <Button
+            variant="secondary-destructive"
+            disabled={busy}
+            onClick={() => void disconnect()}
+          >
+            Disconnect Linear
+          </Button>
+        ) : (
+          <Button
+            disabled={!status || busy}
+            onClick={() => {
+              window.location.href = "/api/integrations/linear/start";
+            }}
+          >
+            Connect Linear
+          </Button>
+        )}
+      </div>
+      <p className="hint">
+        Lux asks for read access and permission to create issues. It checks for
+        matches only when you open a finding.
+      </p>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
         </p>
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </DialogFrame>
-    </Dialog.Root>
+      ) : null}
+    </LayerCard>
   );
 }
 

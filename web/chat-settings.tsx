@@ -7,6 +7,7 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { RequestFn, WebhookStatus } from "./model.ts";
+import { LinearConnection } from "./linear.tsx";
 import { DialogFrame } from "./ui.tsx";
 
 type Kind = NonNullable<WebhookStatus["kind"]>;
@@ -16,6 +17,8 @@ type Choice = "channel" | "me" | "other";
 function ChatDestination({
   kind,
   status,
+  loaded,
+  loadError,
   request,
   refresh,
   notify,
@@ -23,6 +26,8 @@ function ChatDestination({
 }: {
   kind: ChatKind;
   status?: WebhookStatus;
+  loaded: boolean;
+  loadError: boolean;
   request: RequestFn;
   refresh: () => Promise<void>;
   notify: (message: string) => void;
@@ -54,6 +59,15 @@ function ChatDestination({
       setBusy(false);
     }
   };
+  const connect = () => {
+    const params = new URLSearchParams({
+      choice: choice === "me" ? "me" : "channel",
+    });
+    if (agentId) params.set("agentId", agentId);
+    window.location.assign(
+      `/api/integrations/notifications/${kind}/start?${params}`,
+    );
+  };
   return (
     <LayerCard className="chat-destination">
       <div>
@@ -61,9 +75,13 @@ function ChatDestination({
         <p>
           {status?.configured
             ? status.channelName
-              ? `${status.workspaceName} · ${status.channelName}`
+              ? `Connected to ${status.workspaceName} · ${status.channelName}. New confirmed bugs appear here.`
               : `Connected to ${status.target}.`
-            : `Choose a ${name} channel for new confirmed bugs.`}
+            : loadError
+              ? "Connection status unavailable."
+              : loaded
+                ? `Not connected. Choose a ${name} channel for new confirmed bugs.`
+                : "Loading connection status..."}
         </p>
         {status?.lastDeliveryStatus ? (
           <p className="hint">Last bug alert: {status.lastDeliveryStatus}.</p>
@@ -72,58 +90,48 @@ function ChatDestination({
           <p className="form-error">{status.lastError}</p>
         ) : null}
       </div>
-      <Select
-        label="Notification choice"
-        value={choice}
-        disabled={busy}
-        onValueChange={(value) => {
-          const next = value as Choice;
-          const previous = choice;
-          setChoice(next);
-          if (!status?.configured || next === "other") return;
-          void act(
-            async () => {
-              await request("/api/account/webhook/mention", "PUT", {
-                kind,
-                mentionId: next === "me" ? "self" : null,
-              });
-              notify(`${name} notification choice saved.`);
-            },
-            () => setChoice(previous),
-          );
-        }}
-        items={{
-          channel: "Post in channel",
-          ...(status?.canMentionMe || !status ? { me: "Mention me" } : {}),
-          ...(status?.configured ? { other: "Mention another person" } : {}),
-        }}
-      />
-      {choice === "other" ? (
-        <Input
-          label={kind === "slack" ? "Slack member ID" : "Discord user ID"}
-          value={memberId}
-          onValueChange={setMemberId}
-          autoComplete="off"
-          spellCheck={false}
-        />
-      ) : null}
-      <div className="chat-actions">
-        <Button
-          disabled={busy}
-          onClick={() => {
-            const params = new URLSearchParams({
-              choice: choice === "me" ? "me" : "channel",
-            });
-            if (agentId) params.set("agentId", agentId);
-            window.location.assign(
-              `/api/integrations/notifications/${kind}/start?${params}`,
-            );
-          }}
-        >
-          {status?.configured ? "Choose another channel" : `Connect ${name}`}
-        </Button>
-        {status?.configured ? (
-          <>
+      {status?.configured ? (
+        <details className="connection-controls">
+          <summary>Manage {name} alerts</summary>
+          <Select
+            label="Notification choice"
+            value={choice}
+            disabled={busy}
+            onValueChange={(value) => {
+              const next = value as Choice;
+              const previous = choice;
+              setChoice(next);
+              if (next === "other") return;
+              void act(
+                async () => {
+                  await request("/api/account/webhook/mention", "PUT", {
+                    kind,
+                    mentionId: next === "me" ? "self" : null,
+                  });
+                  notify(`${name} notification choice saved.`);
+                },
+                () => setChoice(previous),
+              );
+            }}
+            items={{
+              channel: "Post in channel",
+              ...(status.canMentionMe ? { me: "Mention me" } : {}),
+              other: "Mention another person",
+            }}
+          />
+          {choice === "other" ? (
+            <Input
+              label={kind === "slack" ? "Slack member ID" : "Discord user ID"}
+              value={memberId}
+              onValueChange={setMemberId}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          ) : null}
+          <div className="chat-actions">
+            <Button disabled={busy || !loaded} onClick={connect}>
+              Choose another channel
+            </Button>
             {choice === "other" ? (
               <Button
                 variant="secondary"
@@ -169,17 +177,38 @@ function ChatDestination({
             >
               {kind === "slack" ? "Stop Lux alerts" : "Disconnect"}
             </Button>
-          </>
-        ) : null}
-      </div>
-      {status?.configurationUrl ? (
-        <p className="hint">
-          <a href={status.configurationUrl} target="_blank" rel="noreferrer">
-            Manage this webhook in Slack
-          </a>
-          . Stopping Lux alerts does not remove the webhook from Slack.
-        </p>
-      ) : null}
+          </div>
+          {status?.configurationUrl ? (
+            <p className="hint">
+              <a
+                href={status.configurationUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Manage this webhook in Slack
+              </a>
+              . Stopping Lux alerts does not remove the webhook from Slack.
+            </p>
+          ) : null}
+        </details>
+      ) : (
+        <>
+          {loaded ? (
+            <details className="connection-controls">
+              <summary>Notification options</summary>
+              <Select
+                label="Notification choice"
+                value={choice}
+                onValueChange={(value) => setChoice(value as Choice)}
+                items={{ channel: "Post in channel", me: "Mention me" }}
+              />
+            </details>
+          ) : null}
+          <Button disabled={busy || !loaded} onClick={connect}>
+            Connect {name}
+          </Button>
+        </>
+      )}
       {error ? (
         <p className="form-error" role="alert">
           {error}
@@ -189,7 +218,7 @@ function ChatDestination({
   );
 }
 
-export function OutgoingWebhookDialog({
+export function ConnectionsDialog({
   request,
   close,
   notify,
@@ -201,6 +230,8 @@ export function OutgoingWebhookDialog({
   agentId?: string;
 }) {
   const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [kind, setKind] = useState<Kind>("automation");
   const [target, setTarget] = useState("");
   const [secret, setSecret] = useState("");
@@ -208,15 +239,18 @@ export function OutgoingWebhookDialog({
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
     setStatuses(await request<WebhookStatus[]>("/api/account/webhooks"));
+    setLoaded(true);
+    setLoadError(false);
   }, [request]);
   useEffect(() => {
-    void refresh().catch((cause) =>
+    void refresh().catch((cause) => {
+      setLoadError(true);
       setError(
         cause instanceof Error
           ? cause.message
-          : "Could not load notification settings.",
-      ),
-    );
+          : "Could not load connection settings.",
+      );
+    });
   }, [refresh]);
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -244,6 +278,9 @@ export function OutgoingWebhookDialog({
     }
   };
   const selected = statuses.find((status) => status.kind === kind);
+  const otherStatuses = statuses.filter(
+    (status) => status.kind === "automation" || status.kind === "github",
+  );
   const label =
     kind === "github"
       ? "Repository"
@@ -251,12 +288,12 @@ export function OutgoingWebhookDialog({
   return (
     <Dialog.Root open onOpenChange={(open) => !open && !busy && close()}>
       <DialogFrame
-        id="outgoing-webhook-dialog"
-        title="Bug alerts"
+        id="connections-dialog"
+        title="Connections"
         description={
           agentId
             ? "Your agent is ready. Choose where new confirmed bugs from your agents go."
-            : "Send each new confirmed finding to your channels."
+            : "Manage where Lux sends confirmed findings."
         }
         onClose={close}
       >
@@ -266,17 +303,29 @@ export function OutgoingWebhookDialog({
               key={chatKind}
               kind={chatKind}
               status={statuses.find((status) => status.kind === chatKind)}
+              loaded={loaded}
+              loadError={loadError}
               request={request}
               refresh={refresh}
               notify={notify}
               agentId={agentId}
             />
           ))}
+          <LinearConnection request={request} />
         </div>
         <details className="chat-advanced">
-          <summary>Use a webhook URL or automation</summary>
+          <summary>
+            Other destinations
+            {otherStatuses.length ? ` · ${otherStatuses.length} connected` : ""}
+          </summary>
+          {otherStatuses.map((status) => (
+            <p className="hint" key={status.kind}>
+              {status.kind === "github" ? "GitHub Actions" : "User automation"}:
+              connected to {status.target}.
+            </p>
+          ))}
           <p className="hint">
-            Use this for a webhook you already made, GitHub Actions, or your own
+            Use a webhook URL you already made, GitHub Actions, or your own
             automation.
           </p>
           <form

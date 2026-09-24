@@ -448,7 +448,7 @@ try {
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
-    .getByRole("menuitem", { name: "Connect your agent", exact: true })
+    .getByRole("menuitem", { name: "Agent access", exact: true })
     .click();
   await page
     .getByRole("heading", { name: "My test agent", exact: true })

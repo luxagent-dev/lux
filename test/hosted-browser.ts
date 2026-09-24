@@ -403,8 +403,9 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2900"),
   );
-  await openSetting("Bug alerts");
-  await page.getByText("Use a webhook URL or automation").click();
+  await openSetting("Connections");
+  assert.equal(await page.locator(".chat-destination").count(), 3);
+  await page.getByText("Other destinations").click();
   await choose(page.getByLabel("Destination", { exact: true }), "Slack URL");
   await page
     .getByLabel("Slack URL", { exact: true })
@@ -431,7 +432,8 @@ try {
     "The saved webhook path must stay hidden.",
   );
   const slackCard = page.locator(".chat-destination").first();
-  const discordCard = page.locator(".chat-destination").last();
+  const discordCard = page.locator(".chat-destination").nth(1);
+  await slackCard.getByText("Manage Slack alerts").click();
   await choose(
     slackCard.getByLabel("Notification choice"),
     "Mention another person",
@@ -486,6 +488,7 @@ try {
     .getByRole("button", { name: "Save destination", exact: true })
     .click();
   await discordCard.getByText("Connected to discord.com.").waitFor();
+  await discordCard.getByText("Manage Discord alerts").click();
   await discordCard.getByRole("button", { name: "Disconnect" }).click();
   await discordCard
     .getByText("Choose a Discord channel for new confirmed bugs.")
@@ -495,7 +498,7 @@ try {
     .getByText("Choose a Slack channel for new confirmed bugs.")
     .waitFor();
   await page
-    .getByRole("button", { name: "Close Bug alerts", exact: true })
+    .getByRole("button", { name: "Close Connections", exact: true })
     .click();
   await openSetting("API tokens");
   await page
@@ -692,7 +695,7 @@ try {
     .waitFor();
   assert.match(new URL(page.url()).hash, /^#agent\/[0-9a-f-]{36}$/);
   await page
-    .getByRole("button", { name: "Close Bug alerts", exact: true })
+    .getByRole("button", { name: "Close Connections", exact: true })
     .click();
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page
@@ -872,7 +875,7 @@ try {
   await page.getByRole("button", { name: "Create copy", exact: true }).click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
-    .getByRole("button", { name: "Close Bug alerts", exact: true })
+    .getByRole("button", { name: "Close Connections", exact: true })
     .click();
   await page
     .getByRole("heading", { name: "Hosted login (copy)", exact: true })

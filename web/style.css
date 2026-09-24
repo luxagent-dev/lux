@@ -1264,6 +1264,13 @@ pre {
 .chat-destination p {
   margin: 0;
 }
+.connection-controls summary {
+  color: var(--color-kumo-contrast);
+  cursor: pointer;
+}
+.connection-controls[open] > * + * {
+  margin-top: 12px;
+}
 .chat-actions {
   display: flex;
   flex-wrap: wrap;
