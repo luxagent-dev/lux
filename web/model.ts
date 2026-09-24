@@ -27,6 +27,7 @@ export type RunSummary = Omit<Run, "snapshot" | "prompts" | "fixCheck"> & {
 
 export interface State {
   usage?: UsageLedger;
+  costs?: AccountCost;
   hosted?: boolean;
   localTargets?: boolean;
   ready?: boolean;
@@ -41,6 +42,7 @@ export interface State {
 }
 
 export interface Detail {
+  cost?: CostReport;
   sessionsStarted?: number;
   worker?: {
     state: string;
@@ -56,6 +58,66 @@ export interface Detail {
   resources: Resource[];
 }
 
+export interface CostReport {
+  currency: "USD";
+  status: "pending" | "incomplete" | "estimated";
+  model: { estimatedMicros: number; payer: "customer" };
+  worker: { estimatedMicros: number; payer: "lux"; chargedMinutes: number };
+  totalEstimatedMicros: number;
+  tokens: { input: number; cachedInput: number; output: number };
+  modelUsage: {
+    sessionId: string;
+    turnId: string | null;
+    phase: string;
+    model: string;
+    state: string;
+    tokens: {
+      input: number | null;
+      cachedInput: number | null;
+      output: number | null;
+      reasoning: number | null;
+    };
+    estimatedMicros: number | null;
+    priceVersion: string | null;
+  }[];
+  workerAttempts: {
+    attemptId: string;
+    machineId: string | null;
+    startedAt: string | null;
+    stoppedAt: string | null;
+    region: string | null;
+    size: string | null;
+    priceVersion: string | null;
+    nanosPerSecond: number | null;
+    estimatedMicros: number | null;
+    chargedMinutes: number | null;
+  }[];
+  unknown: string[];
+  meteringUnknown: boolean;
+  budgetMicros: number | null;
+}
+
+export interface AccountCost {
+  currency: "USD";
+  modelEstimatedMicros: number;
+  workerEstimatedMicros: number;
+  unknownSessions: number;
+  pendingSessions: number;
+  unknownAttempts: number;
+  pendingAttempts: number;
+  reconciliations: {
+    provider: "fly" | "openai";
+    period_start: string;
+    period_end: string;
+    scope: string;
+    actual_usd_micros: number;
+    period_estimated_usd_micros: number | null;
+    unallocated_usd_micros: number | null;
+    source: string;
+    recorded_at: string;
+  }[];
+}
+
 export interface Preflight {
   ready: boolean;
   checks: {
@@ -66,6 +128,7 @@ export interface Preflight {
   reservation: {
     minutes: number;
     actions: number;
+    maxCostCents?: number;
     remainingAfterRun?: number;
   };
 }

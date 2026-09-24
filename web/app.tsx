@@ -65,6 +65,7 @@ import {
   terminalRun,
   weekDays,
   type Detail,
+  type CostReport,
   type RequestFn,
   type Route,
   type RunSummary,
@@ -813,6 +814,10 @@ function connectionText(state: State) {
   return state.hosted ? "Add your OpenAI key to start runs" : "API key missing";
 }
 
+function dollars(micros: number) {
+  return `$${(micros / 1000000).toFixed(micros < 1000000 ? 4 : 2)}`;
+}
+
 function UsageCard({ state }: { state: State }) {
   const usage = state.usage!;
   const used = usage.monthlyMinutes - usage.remainingMinutes;
@@ -821,6 +826,55 @@ function UsageCard({ state }: { state: State }) {
       <Collapsible.DefaultTrigger>Usage and limits</Collapsible.DefaultTrigger>
       <Collapsible.DefaultPanel id="usage-content" className="options-panel">
         <p>{usage.month}</p>
+        {state.costs ? (
+          <section className="cost-summary">
+            <h3>Cost estimates</h3>
+            <Grid variant="4up" className="usage-grid">
+              <Metric
+                label="OpenAI, paid by you"
+                value={dollars(state.costs.modelEstimatedMicros)}
+              />
+              <Metric
+                label="Workers, paid by Lux"
+                value={dollars(state.costs.workerEstimatedMicros)}
+              />
+            </Grid>
+            <p className="hint">
+              These are estimates across recorded runs, not invoice charges.
+              {state.costs.unknownSessions || state.costs.unknownAttempts
+                ? ` ${state.costs.unknownSessions} model sessions and ${state.costs.unknownAttempts} worker attempts lack a complete estimate.`
+                : ""}
+              {state.costs.pendingSessions
+                ? ` ${state.costs.pendingSessions} model sessions have pending usage.`
+                : ""}
+              {state.costs.pendingAttempts
+                ? ` ${state.costs.pendingAttempts} worker estimates are still changing.`
+                : ""}
+            </p>
+            {state.costs.reconciliations.length ? (
+              <div className="cost-reconciliations">
+                <h3>Provider bill records</h3>
+                {state.costs.reconciliations.map((item) => (
+                  <p
+                    key={`${item.provider}-${item.period_start}-${item.scope}`}
+                  >
+                    {item.provider === "fly" ? "Fly" : "OpenAI"} · {item.scope}{" "}
+                    · {item.period_start} to {item.period_end}:{" "}
+                    {dollars(item.actual_usd_micros)}
+                    {item.period_estimated_usd_micros !== null
+                      ? ` billed; ${dollars(item.period_estimated_usd_micros)} estimated for recorded workers; ${dollars(Math.abs(item.unallocated_usd_micros || 0))} ${item.unallocated_usd_micros && item.unallocated_usd_micros < 0 ? "above" : "below"} the bill`
+                      : " billed"}
+                    {` · Source: ${item.source}`}
+                  </p>
+                ))}
+                <p className="hint">
+                  Bill records cover a provider scope and period, not a single
+                  run.
+                </p>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
         <Grid variant="4up" className="usage-grid">
           <Metric label="Used minutes" value={String(usage.usedMinutes)} />
           <Metric
@@ -1648,6 +1702,7 @@ function RunView(
         />
       ) : null}
       {run.error ? <Banner variant="error" title={run.error} /> : null}
+      {detail.cost ? <RunCostCard cost={detail.cost} /> : null}
       <div className="run-layout">
         <div>
           <Tabs
@@ -1687,10 +1742,79 @@ function RunView(
   );
 }
 
+function RunCostCard({ cost }: { cost: CostReport }) {
+  return (
+    <section className="run-cost-card" aria-label="Run cost">
+      <div>
+        <h3>Run cost estimate</h3>
+        <strong>{dollars(cost.totalEstimatedMicros)}</strong>
+        <p>
+          {cost.status === "pending"
+            ? "Run or billing data is still pending."
+            : cost.status === "incomplete"
+              ? "Some usage is missing. The final cost is unknown."
+              : "This is not an invoice charge."}
+        </p>
+      </div>
+      <div>
+        <p>OpenAI, paid by you: {dollars(cost.model.estimatedMicros)}</p>
+        <p>Worker, paid by Lux: {dollars(cost.worker.estimatedMicros)}</p>
+        <p>
+          {cost.tokens.input.toLocaleString()} input tokens,{" "}
+          {cost.tokens.cachedInput.toLocaleString()} cached input tokens,{" "}
+          {cost.tokens.output.toLocaleString()} output tokens
+        </p>
+        {cost.budgetMicros !== null ? (
+          <p>Projected cost limit: {dollars(cost.budgetMicros)}</p>
+        ) : null}
+        {cost.unknown
+          .filter((item) => !item.startsWith("Provider bills"))
+          .map((item) => (
+            <p key={item}>{item}</p>
+          ))}
+      </div>
+    </section>
+  );
+}
+
 function RunDetails({ detail }: { detail: Detail }) {
   const { run } = detail;
   return (
     <div id="run-details" className="run-details">
+      {detail.cost ? (
+        <section>
+          <h3>Cost records</h3>
+          <p className="hint">
+            Session totals and turn records describe the same model use. They
+            are not added together. Worker values stay estimates. Provider
+            bills cannot confirm a single run charge.
+          </p>
+          {detail.cost.workerAttempts.map((item) => (
+            <p key={item.attemptId}>
+              Worker attempt <code>{item.attemptId}</code>:{" "}
+              {item.estimatedMicros === null
+                ? "Cost unknown"
+                : dollars(item.estimatedMicros)}{" "}
+              · {item.chargedMinutes ?? "Pending"} charged minutes ·{" "}
+              {item.size ?? "Size unknown"} ·{" "}
+              {item.priceVersion ?? "Price unknown"}
+            </p>
+          ))}
+          {detail.cost.modelUsage.map((item) => (
+            <p key={`${item.sessionId}-${item.turnId ?? "session"}`}>
+              {item.phase} {item.turnId ? "turn" : "session total"}{" "}
+              <code>{item.turnId ?? item.sessionId}</code>:{" "}
+              {item.estimatedMicros === null
+                ? "Cost unknown"
+                : dollars(item.estimatedMicros)}{" "}
+              · {item.tokens.input ?? "?"} input,{" "}
+              {item.tokens.cachedInput ?? "?"} cached,{" "}
+              {item.tokens.output ?? "?"} output tokens ·{" "}
+              {item.priceVersion ?? "Price unknown"}
+            </p>
+          ))}
+        </section>
+      ) : null}
       <section>
         <h3>Assignment and scope</h3>
         <Facts

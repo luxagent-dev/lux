@@ -1,5 +1,6 @@
 import { runLimits } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
+import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
@@ -172,6 +173,12 @@ async function dispatchCurrent(
           "UPDATE lux_jobs SET machine_id=$2,state='active' WHERE run_id=$1",
           [run.id, machine.id],
         );
+        await store.query(
+          `UPDATE lux_reservations SET machine_id=$3,
+            machine_started_at=COALESCE(machine_started_at,now())
+           WHERE owner=$1 AND attempt_id=$2`,
+          [job.owner, job.attempt_id, machine.id],
+        );
       } else {
         let machine = job.machine_id
           ? await workers.get(job.machine_id)
@@ -186,6 +193,35 @@ async function dispatchCurrent(
             [run.id, machine.id],
           );
         }
+        if (machine?.state === "started")
+          await store.query(
+            `UPDATE lux_reservations SET machine_id=COALESCE(machine_id,$3),
+              machine_started_at=COALESCE(machine_started_at,now())
+             WHERE owner=$1 AND attempt_id=$2`,
+            [job.owner, job.attempt_id, machine.id],
+          );
+        if (
+          run.snapshot.agent.maxCostCents &&
+          ["running", "verifying", "paused", "pausing", "blocked"].includes(
+            run.state,
+          )
+        ) {
+          const cost = await runCost(store, run);
+          if (
+            cost.meteringUnknown ||
+            cost.totalEstimatedMicros >= run.snapshot.agent.maxCostCents * 10000
+          ) {
+            await store.update("run", run.id, {
+              state: "stopping",
+              stopReason: "Projected cost limit reached",
+            });
+            await store.event(
+              run.id,
+              "Projected cost limit reached. Worker cleanup is pending.",
+            );
+            run.state = "stopping";
+          }
+        }
         const ended = ["completed", "stopped", "failed"].includes(run.state);
         const failed =
           machine?.state === "stopped" || machine?.state === "destroyed";
@@ -196,6 +232,12 @@ async function dispatchCurrent(
           );
           // Remove compute before any model request can delay this invocation.
           if (machine) await workers.destroy(machine, run.id, job.attempt_id);
+          if (machine)
+            await store.query(
+              `UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,now())
+               WHERE owner=$1 AND attempt_id=$2`,
+              [job.owner, job.attempt_id],
+            );
           if (machine || job.machine_id || !job.started_at)
             await store.query(
               "UPDATE lux_jobs SET compute_stopped_at=COALESCE(compute_stopped_at,now()) WHERE run_id=$1 AND attempt_id=$2",
@@ -250,6 +292,23 @@ async function dispatchCurrent(
               api ||= await accountProvider(store, true);
               await api.cancel(id);
               const session = await api.retrieve(id);
+              const ownerSession = (
+                await store.query(
+                  "SELECT attempt_id,phase FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
+                  [job.owner, run.id, id],
+                )
+              ).rows[0];
+              if (ownerSession)
+                await recordModelUsage(
+                  store,
+                  run,
+                  ownerSession.attempt_id || job.attempt_id,
+                  id,
+                  "__session__",
+                  session.status,
+                  session.usage,
+                  ownerSession.phase || run.phase,
+                );
               stopped = ["idle", "failed"].includes(session.status);
             } catch (error) {
               stopped = error instanceof APIError && error.status === 404;

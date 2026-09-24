@@ -155,6 +155,7 @@ const agentFields = {
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(100),
   maxMinutes: z.number().int().min(1).max(240).default(20),
+  maxCostCents: z.number().int().min(0).max(100000).optional(),
   scheduleWindow: scheduleWindowSchema.prefault({}),
   intervalMinutes: z.number().int().min(0).max(10080).default(0),
 };

@@ -232,6 +232,13 @@ export function PreflightDialog({
                   ? ""
                   : ` · ${result.reservation.remainingAfterRun} monthly minutes remaining`}
               </p>
+              {result.reservation.maxCostCents ? (
+                <p>
+                  Projected cost limit: $
+                  {(result.reservation.maxCostCents / 100).toFixed(2)}. This
+                  estimate may exceed the limit before testing stops.
+                </p>
+              ) : null}
             </LayerCard>
           </>
         ) : null}

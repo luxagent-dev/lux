@@ -28,7 +28,7 @@ export type FormSection = (typeof formSections)[number];
 export function formVersion(agent: Agent, section: FormSection) {
   const keys = {
     basics: ["name", "role", "task"],
-    budget: ["maxMinutes", "maxActions", "maxFindings", "mode"],
+    budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
     guardrails: ["strictBrowserScope", "requireCleanup"],
     rule: ["rules"],
     schedule: ["intervalMinutes", "scheduleWindow"],
@@ -174,6 +174,12 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         "Maximum findings (1–50)",
         String(agent.maxFindings),
         2,
+      ),
+      discordField(
+        "costCents",
+        "Projected cost limit in cents (0 for none)",
+        String(agent.maxCostCents ?? 0),
+        6,
       ),
       select(
         "mode",
@@ -352,7 +358,7 @@ export function parseFormSave(argument: string, agent: Agent) {
   }
   const keys = {
     basics: ["name", "role", "task"],
-    budget: ["maxMinutes", "maxActions", "maxFindings", "mode"],
+    budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
     guardrails: ["strictBrowserScope", "requireCleanup"],
     schedule: ["intervalMinutes", "scheduleWindow"],
     tools: ["mcpTools"],
@@ -406,6 +412,7 @@ export function agentFormCommand(
               maxMinutes: number("minutes", 1, 240),
               maxActions: number("actions", 5, 1000),
               maxFindings: number("findings", 1, 50),
+              maxCostCents: number("costCents", 0, 100000),
               mode: one("mode"),
             }
           : section === "rule"

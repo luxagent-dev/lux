@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
+import { workerEstimate, workerPrice } from "./costs.ts";
 
 export const allowanceSchema = z
   .object({
@@ -99,10 +100,23 @@ export async function recordReservation(
   attemptId: string,
   minutes: number,
 ) {
+  const price = workerPrice();
   await store.query(
-    `INSERT INTO lux_reservations(attempt_id,run_id,owner,month,reserved_minutes)
-    VALUES($1,$2,$3,date_trunc('month',now())::date,$4)`,
-    [attemptId, runId, store.owner, minutes],
+    `INSERT INTO lux_reservations
+      (attempt_id,run_id,owner,month,reserved_minutes,worker_region,worker_app,
+       worker_size,worker_price_version,worker_nanos_per_second)
+    VALUES($1,$2,$3,date_trunc('month',now())::date,$4,$5,$6,$7,$8,$9)`,
+    [
+      attemptId,
+      runId,
+      store.owner,
+      minutes,
+      price?.region ?? null,
+      price && price.region !== "local" ? process.env.FLY_APP : null,
+      price?.size ?? null,
+      price?.version ?? null,
+      price?.nanos ?? null,
+    ],
   );
 }
 
@@ -163,9 +177,25 @@ export async function settleReservation(
       );
     }
     await store.query(
-      `UPDATE lux_reservations SET charged_minutes=$3,settled_at=now()
+      `UPDATE lux_reservations SET charged_minutes=$3,settled_at=now(),
+         worker_estimated_usd_micros=$4
       WHERE owner=$1 AND attempt_id=$2`,
-      [store.owner, attemptId, charged],
+      [
+        store.owner,
+        attemptId,
+        charged,
+        reservation.machine_started_at
+          ? workerEstimate(
+              reservation.machine_started_at,
+              reservation.machine_stopped_at || job.compute_stopped_at,
+              reservation.worker_nanos_per_second === null
+                ? null
+                : Number(reservation.worker_nanos_per_second),
+            )
+          : job.started_at
+            ? null
+            : 0,
+      ],
     );
   });
 }

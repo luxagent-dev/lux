@@ -28,6 +28,7 @@ import { workerRecords, runPatch } from "./worker-records.ts";
 import { accountProvider, providerError } from "./account-openai.ts";
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
 import { softwareSecretName } from "./software-plan.ts";
+import { recordModelUsage, runCost } from "./costs.ts";
 
 export function canSendRunInput(
   run: Pick<Run, "state" | "deadline" | "remainingMs">,
@@ -413,9 +414,62 @@ async function recordRejectedRequest(
   );
 }
 
+class CostLimitError extends UserError {}
+
+export async function enforceCostBudget(
+  store: PostgresStore,
+  run: Run,
+  beforeInput = true,
+) {
+  const budget = run.snapshot.agent.maxCostCents;
+  if (!budget) return;
+  const report = await runCost(store, run);
+  const peak = (
+    await store.query(
+      `SELECT COALESCE(max(estimated_usd_micros),0)::bigint AS peak
+       FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id<>'__session__'`,
+      [store.owner, run.id],
+    )
+  ).rows[0]!.peak;
+  const projected =
+    report.totalEstimatedMicros +
+    (beforeInput ? Math.max(1000, Number(peak) * 2) : 0);
+  if (!report.meteringUnknown && projected < budget * 10000) return;
+  await store.transaction(async () => {
+    const current = await store.get("run", run.id);
+    if (
+      !["queued", "running", "verifying", "paused", "blocked"].includes(
+        current.state,
+      )
+    )
+      return;
+    await store.update("run", run.id, {
+      state: "stopping",
+      ...(beforeInput && current.sessionCreating
+        ? { sessionCreating: false }
+        : {}),
+      stopReason: report.meteringUnknown
+        ? "Cost limit: usage or price is unavailable"
+        : "Projected cost limit reached",
+    });
+    await store.event(
+      run.id,
+      report.meteringUnknown
+        ? "Cost limit stopped testing because usage or price is unavailable. Cleanup is pending."
+        : "Projected cost limit reached. Testing stopped and cleanup is pending.",
+    );
+  });
+  if (beforeInput)
+    throw new CostLimitError(
+      "Projected cost limit reached. Cleanup is pending.",
+      409,
+    );
+}
+
 async function providerOperation(
   store: PostgresStore,
   run: Run,
+  attemptId: string,
   method: string,
   args: unknown[],
   api: AgentsAPI,
@@ -426,6 +480,7 @@ async function providerOperation(
     403,
   );
   if (method === "create") {
+    await enforceCostBudget(store, run);
     ensure(
       args[0] === run.id &&
         args[1] === run.sessionAttempt &&
@@ -513,8 +568,9 @@ async function providerOperation(
       });
     // Save the provider ID before returning it across the network.
     await store.query(
-      "INSERT INTO lux_sessions VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-      [session.id, run.id, store.owner],
+      `INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase)
+       VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+      [session.id, run.id, store.owner, attemptId, run.phase],
     );
     ensure(
       (
@@ -533,6 +589,15 @@ async function providerOperation(
         ? { verifierSessionIds: [...run.verifierSessionIds, session.id] }
         : { explorerSessionId: session.id }),
     });
+    await recordModelUsage(
+      store,
+      run,
+      attemptId,
+      session.id,
+      "__session__",
+      session.status,
+      session.usage,
+    );
     return session;
   }
   if (method === "findAttempt") {
@@ -548,31 +613,82 @@ async function providerOperation(
         403,
       );
       await store.query(
-        "INSERT INTO lux_sessions VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-        [recovered.id, run.id, store.owner],
+        `INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase)
+         VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+        [recovered.id, run.id, store.owner, attemptId, run.phase],
+      );
+      await recordModelUsage(
+        store,
+        run,
+        attemptId,
+        recovered.id,
+        "__session__",
+        recovered.status,
+        recovered.usage,
       );
     }
     return recovered;
   }
   const sessionId = z.string().max(200).parse(args[0]);
-  ensure(
-    (
-      await store.query(
-        "SELECT 1 FROM lux_sessions WHERE session_id=$1 AND run_id=$2 AND owner=$3",
-        [sessionId, run.id, store.owner],
-      )
-    ).rowCount === 1,
-    "Session is outside this run.",
-    403,
-  );
-  if (method === "retrieve") return api.retrieve(sessionId);
-  if (method === "latestTurn") return api.latestTurn(sessionId);
+  const sessionRow = (
+    await store.query(
+      "SELECT attempt_id,phase FROM lux_sessions WHERE session_id=$1 AND run_id=$2 AND owner=$3",
+      [sessionId, run.id, store.owner],
+    )
+  ).rows[0];
+  ensure(sessionRow, "Session is outside this run.", 403);
+  const sessionAttempt = sessionRow.attempt_id || attemptId;
+  const sessionPhase = sessionRow.phase || run.phase;
+  if (method === "retrieve") {
+    const session = await api.retrieve(sessionId);
+    await recordModelUsage(
+      store,
+      run,
+      sessionAttempt,
+      sessionId,
+      "__session__",
+      session.status,
+      session.usage,
+      sessionPhase,
+    );
+    await enforceCostBudget(store, run, false);
+    return session;
+  }
+  if (method === "latestTurn") {
+    const turn = await api.latestTurn(sessionId);
+    if (turn)
+      await recordModelUsage(
+        store,
+        run,
+        sessionAttempt,
+        sessionId,
+        turn.id,
+        turn.status,
+        turn.usage,
+        sessionPhase,
+      );
+    await enforceCostBudget(store, run, false);
+    return turn;
+  }
   if (method === "cancel") return api.cancel(sessionId);
   if (method === "message") {
-    ensure(canSendRunInput(run), "Run is not active.", 409);
+    if (!canSendRunInput(run))
+      throw new SessionNotStartedError("Run is not active.", 409);
+    if (
+      !["running", "verifying", "paused", "blocked"].includes(
+        (await store.get("run", run.id)).state,
+      )
+    )
+      throw new SessionNotStartedError("Run is not active.", 409);
+    await enforceCostBudget(store, run);
     return api.message(sessionId, text.parse(args[1]));
   }
   if (method === "result") {
+    if (
+      !["running", "verifying"].includes((await store.get("run", run.id)).state)
+    )
+      throw new SessionNotStartedError("Run is not active.", 409);
+    await enforceCostBudget(store, run);
     const action = z
       .object({
         type: z.literal("function_call"),
@@ -803,11 +919,15 @@ export async function workerAPI(
         : await providerOperation(
             store,
             run,
+            job.attempt_id,
             input.method,
             input.args,
             api || (await accountProvider(store)),
           ).catch(async (error) => {
-            if (error instanceof SessionNotStartedError)
+            if (
+              error instanceof SessionNotStartedError ||
+              error instanceof CostLimitError
+            )
               await recordRejectedRequest(
                 store,
                 run.id,
