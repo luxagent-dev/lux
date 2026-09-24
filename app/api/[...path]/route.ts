@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
 import { hostedAPI, failure } from "../../../src/hosted-api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,7 +8,20 @@ async function handle(request: Request) {
     const { userId } = await auth();
     if (!userId)
       return Response.json({ error: "Sign in to continue." }, { status: 401 });
-    return await hostedAPI(request, `clerk:${userId}`);
+    const path = new URL(request.url).pathname;
+    const needsUser =
+      path === "/api/findings/team/invites/accept" ||
+      path === "/api/findings/workspaces";
+    const user = needsUser ? await currentUser() : null;
+    const primaryEmail = user?.emailAddresses.find(
+      (email) =>
+        email.id === user.primaryEmailAddressId &&
+        email.verification?.status === "verified",
+    )?.emailAddress;
+    return await hostedAPI(request, `clerk:${userId}`, undefined, undefined, {
+      userId,
+      ...(primaryEmail ? { email: primaryEmail } : {}),
+    });
   } catch (error) {
     return failure(error);
   }

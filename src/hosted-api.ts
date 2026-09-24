@@ -55,6 +55,7 @@ import {
   deleteOpenAIKey,
 } from "./account-openai.ts";
 import { findingResolutions } from "./fix-check.ts";
+import { appOrigin } from "./agent-oauth.ts";
 import { preflight } from "./preflight.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName } from "./software-plan.ts";
@@ -75,6 +76,24 @@ import {
   linearTeams,
   linkLinearIssue,
 } from "./linear.ts";
+import {
+  acceptFindingTeamInvite,
+  cancelFindingTeamInvite,
+  createFindingTeamInvite,
+  findingNotifications,
+  findingTeam,
+  findingWorkspaces,
+  getFindingWorkflow,
+  listFindingQueue,
+  findingQueueActivity,
+  markFindingNotificationsRead,
+  removeFindingTeamMember,
+  requireFindingTeamAdmin,
+  requireFindingWorkspace,
+  saveFindingWorkflow,
+  storeForFindingMember,
+  updateFindingQueue,
+} from "./finding-queue.ts";
 
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
@@ -158,6 +177,7 @@ export async function hostedAPI(
   owner: string,
   access?: CustomerAccess,
   sharedStore?: PostgresStore,
+  identity?: { userId: string; email?: string },
 ) {
   const store = sharedStore || new PostgresStore(owner),
     path = new URL(request.url).pathname.replace(/^\/api\/v1(?=\/|$)/, "/api"),
@@ -165,6 +185,9 @@ export async function hostedAPI(
   await requireCurrentSchema(store);
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+  const userId =
+    identity?.userId || (owner.startsWith("clerk:") ? owner.slice(6) : owner);
+  const inviteEmail = identity?.email || "";
   if (access) {
     ensure(
       access.owner === owner &&
@@ -266,6 +289,302 @@ export async function hostedAPI(
   }
   if (path === "/api/account/webhook/mention" && method === "PUT")
     return send(await setWebhookMention(store, await jsonBody(request, 256)));
+  if (path === "/api/findings/workspaces" && method === "GET")
+    return send(await findingWorkspaces(store, userId, inviteEmail));
+  if (path === "/api/findings/search" && method === "POST") {
+    const input = await jsonBody(request);
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      typeof input.workspaceOwner === "string" ? input.workspaceOwner : null,
+      userId,
+      access,
+    );
+    return send(await listFindingQueue(workspace, input));
+  }
+  if (
+    path === "/api/findings/workflow" &&
+    (method === "GET" || method === "POST")
+  ) {
+    const body = method === "POST" ? await jsonBody(request) : {};
+    const requestedOwner =
+      method === "POST"
+        ? typeof body.workspaceOwner === "string"
+          ? body.workspaceOwner
+          : null
+        : new URL(request.url).searchParams.get("workspaceOwner");
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      requestedOwner,
+      userId,
+      access,
+    );
+    return send(await getFindingWorkflow(workspace));
+  }
+  if (path === "/api/findings/workflow" && method === "PUT") {
+    const requestedOwner = new URL(request.url).searchParams.get(
+      "workspaceOwner",
+    );
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      requestedOwner,
+      userId,
+      access,
+    );
+    await requireFindingTeamAdmin(workspace, userId);
+    return send(await saveFindingWorkflow(workspace, await jsonBody(request)));
+  }
+  if (path === "/api/findings/notifications" && method === "GET") {
+    const workspaces = await findingWorkspaces(store, userId, inviteEmail);
+    const items = await Promise.all(
+      workspaces.map(async ({ owner: workspaceOwner }) =>
+        findingNotifications(
+          new PostgresStore(workspaceOwner, store.pool),
+          userId,
+        ),
+      ),
+    );
+    return send(
+      items
+        .flat()
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+        .slice(0, 100),
+    );
+  }
+  if (path === "/api/findings/notifications/read" && method === "POST") {
+    const input = z
+      .object({
+        ids: z.array(z.string().uuid()).min(1).max(100),
+        workspaceOwner: z.string().max(200).optional(),
+      })
+      .strict()
+      .parse(await jsonBody(request));
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      typeof input.workspaceOwner === "string" ? input.workspaceOwner : null,
+      userId,
+      access,
+    );
+    return send(
+      await markFindingNotificationsRead(workspace, userId, input.ids),
+    );
+  }
+  if (
+    path === "/api/findings/team" &&
+    (method === "GET" || method === "POST")
+  ) {
+    const body = method === "POST" ? await jsonBody(request) : {};
+    const requestedOwner =
+      method === "POST"
+        ? typeof body.workspaceOwner === "string"
+          ? body.workspaceOwner
+          : null
+        : new URL(request.url).searchParams.get("workspaceOwner");
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      requestedOwner,
+      userId,
+      access,
+    );
+    return send(await findingTeam(workspace));
+  }
+  if (path === "/api/findings/team/leave" && method === "POST") {
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      new URL(request.url).searchParams.get("workspaceOwner"),
+      userId,
+      access,
+    );
+    ensure(
+      workspace.owner !== owner,
+      "The workspace owner cannot leave its own queue.",
+      409,
+    );
+    z.object({})
+      .strict()
+      .parse(await jsonBody(request));
+    return send(await removeFindingTeamMember(workspace, userId, userId));
+  }
+  if (path === "/api/findings/team/invites" && method === "POST") {
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      new URL(request.url).searchParams.get("workspaceOwner"),
+      userId,
+      access,
+    );
+    await requireFindingTeamAdmin(workspace, userId);
+    return send(
+      await createFindingTeamInvite(
+        workspace,
+        userId,
+        await jsonBody(request),
+        appOrigin(),
+      ),
+      201,
+    );
+  }
+  const inviteAccept = path === "/api/findings/team/invites/accept";
+  if (inviteAccept && method === "POST") {
+    ensure(
+      !access,
+      "Accept team invitations in a signed-in browser session.",
+      403,
+    );
+    ensure(
+      inviteEmail,
+      "A verified sign-in email is required to accept this invitation.",
+      403,
+    );
+    return send(
+      await acceptFindingTeamInvite(
+        store,
+        userId,
+        inviteEmail,
+        await jsonBody(request),
+      ),
+    );
+  }
+  const inviteDelete = path.match(
+    /^\/api\/findings\/team\/invites\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (inviteDelete && method === "DELETE") {
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      new URL(request.url).searchParams.get("workspaceOwner"),
+      userId,
+      access,
+    );
+    await requireFindingTeamAdmin(workspace, userId);
+    return send(await cancelFindingTeamInvite(workspace, inviteDelete));
+  }
+  const memberDelete = path.match(
+    /^\/api\/findings\/team\/members\/(user_[A-Za-z0-9_-]+)$/,
+  )?.[1];
+  if (memberDelete && method === "DELETE") {
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      new URL(request.url).searchParams.get("workspaceOwner"),
+      userId,
+      access,
+    );
+    await requireFindingTeamAdmin(workspace, userId);
+    return send(await removeFindingTeamMember(workspace, memberDelete, userId));
+  }
+  const queueItem = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/(queue|activity)$/,
+  );
+  if (queueItem) {
+    const id = queueItem[1]!;
+    const workspace = await storeForFindingMember(store, owner, userId, id);
+    if (queueItem[2] === "queue" && method === "PUT")
+      return send(
+        await updateFindingQueue(
+          workspace,
+          id,
+          userId,
+          await jsonBody(request),
+        ),
+      );
+    if (queueItem[2] === "queue" && method === "GET") {
+      const finding = await workspace.get("finding", id);
+      const [project, projectFindings, activity, workflow] = await Promise.all([
+        workspace.get("project", finding.projectId),
+        workspace.query(
+          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+           AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
+           ORDER BY sequence DESC`,
+          [workspace.owner, finding.projectId, ["confirmed", "duplicate"]],
+        ),
+        findingQueueActivity(workspace, id),
+        getFindingWorkflow(workspace),
+      ]);
+      const findings = projectFindings.rows.map((row) => row.data);
+      if (!findings.some((item) => item.id === finding.id))
+        findings.push(finding);
+      const findingIds = findings
+        .filter((item) => ["confirmed", "duplicate"].includes(item.status))
+        .map((item) => item.id);
+      const runs = findingIds.length
+        ? await workspace.query(
+            `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+             AND data->'fixCheck'->>'findingId'=ANY($2::text[])`,
+            [workspace.owner, findingIds],
+          )
+        : { rows: [] };
+      const resolved = findingResolutions(
+        findings,
+        runs.rows.map((row) => row.data),
+      );
+      return send({
+        workspaceOwner: workspace.owner,
+        canVerify: workspace.owner === owner,
+        finding: {
+          ...resolved.find((item) => item.id === id)!,
+          projectName: project.name,
+        },
+        groupingFindings: findings
+          .filter(
+            (item) =>
+              item.projectId === finding.projectId &&
+              ["confirmed", "duplicate"].includes(item.status),
+          )
+          .map(
+            ({
+              id: itemId,
+              projectId,
+              status,
+              title,
+              surface,
+              createdAt,
+              observedAt,
+              duplicateOf,
+              regressionOf,
+              duplicateReason,
+            }) => ({
+              id: itemId,
+              projectId,
+              status,
+              title,
+              surface,
+              createdAt,
+              observedAt,
+              duplicateOf,
+              regressionOf,
+              duplicateReason,
+            }),
+          ),
+        activity,
+        workflow: workflow.states,
+      });
+    }
+    if (queueItem[2] === "activity" && method === "GET")
+      return send(await findingQueueActivity(workspace, id));
+  }
+  const sharedReport = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/report$/,
+  )?.[1];
+  if (sharedReport && method === "GET") {
+    const workspace = await storeForFindingMember(
+      store,
+      owner,
+      userId,
+      sharedReport,
+    );
+    return Response.json(await findingReport(workspace, sharedReport), {
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Disposition": `attachment; filename="finding-${sharedReport}.json"`,
+      },
+    });
+  }
   if (
     path.startsWith("/api/integrations/linear") ||
     /^\/api\/findings\/[a-f0-9-]{36}\/linear$/.test(path)
@@ -654,7 +973,7 @@ export async function hostedAPI(
   if (groupingId && method === "PUT")
     return send(
       await groupFinding(
-        store,
+        await storeForFindingMember(store, owner, userId, groupingId),
         groupingId,
         groupingSchema.parse(await jsonBody(request)),
       ),

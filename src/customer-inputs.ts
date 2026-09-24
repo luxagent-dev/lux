@@ -9,8 +9,15 @@ import {
 } from "./domain.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
 import { allowanceSchema } from "./account-allowances.ts";
-import { webhookInputSchema } from "./outgoing-webhook.ts";
-import { webhookMentionSchema } from "./outgoing-webhook.ts";
+import {
+  webhookInputSchema,
+  webhookMentionSchema,
+} from "./outgoing-webhook.ts";
+import {
+  findingQueueQuerySchema,
+  findingQueueUpdateSchema,
+  workflowSchema,
+} from "./finding-queue.ts";
 
 export const accountLimitsSchema = allowanceSchema;
 export const customerTestSchema = z
@@ -51,6 +58,21 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /findings/{id}/verify-fix": empty,
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
+  "POST /findings/search": findingQueueQuerySchema,
+  "POST /findings/team": z
+    .object({ workspaceOwner: z.string().max(200).optional() })
+    .strict(),
+  "POST /findings/workflow": z
+    .object({ workspaceOwner: z.string().max(200).optional() })
+    .strict(),
+  "PUT /findings/{id}/queue": findingQueueUpdateSchema,
+  "PUT /findings/workflow": workflowSchema,
+  "POST /findings/notifications/read": z
+    .object({
+      ids: z.array(z.string().uuid()).min(1).max(100),
+      workspaceOwner: z.string().max(200).optional(),
+    })
+    .strict(),
   "POST /tests": customerTestSchema,
   "POST /tests/{id}/cleanup": empty,
 };

@@ -56,6 +56,63 @@ export interface Detail {
   resources: Resource[];
 }
 
+export type FindingQueueItem = Finding & {
+  projectName: string;
+  observationCount?: number;
+};
+export type FindingQueue = {
+  items: FindingQueueItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+  workflow: {
+    key: string;
+    name: string;
+    category: "open" | "done" | "canceled";
+  }[];
+  projects: { id: string; name: string; origin: string }[];
+};
+export type FindingQueueHistoryItem = Pick<
+  Finding,
+  | "id"
+  | "projectId"
+  | "status"
+  | "title"
+  | "surface"
+  | "createdAt"
+  | "observedAt"
+  | "duplicateOf"
+  | "regressionOf"
+  | "duplicateReason"
+>;
+export type FindingWorkspace = {
+  owner: string;
+  role: "owner" | "admin" | "member";
+  name: string;
+  current: boolean;
+};
+export type FindingQueueDetail = {
+  workspaceOwner: string;
+  canVerify: boolean;
+  finding: FindingQueueItem;
+  groupingFindings: FindingQueueHistoryItem[];
+  workflow: {
+    key: string;
+    name: string;
+    category: "open" | "done" | "canceled";
+  }[];
+  activity: {
+    id: string;
+    actorUserId: string;
+    actor?: string;
+    kind: string;
+    fromValue?: unknown;
+    toValue?: unknown;
+    reason?: string;
+    createdAt: string;
+  }[];
+};
+
 export interface Preflight {
   ready: boolean;
   checks: {
