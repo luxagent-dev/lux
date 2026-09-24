@@ -288,7 +288,7 @@ export function EditorDialog({
         intervalMinutes > 0 &&
         !(await confirmChoice(
           "Confirm schedule",
-          `Schedule this agent every ${intervalMinutes} minutes? Each run can reserve ${maxMinutes + 10} hosted minutes.`,
+          `Schedule up to ${draft.maxRunsPerMonth} runs each month, at least ${intervalMinutes} minutes apart? Each run can reserve ${maxMinutes + 10} hosted minutes.`,
           "Schedule agent",
         ))
       )
@@ -622,6 +622,7 @@ export function EditorDialog({
                   setOpen={setProjectOptionsOpen}
                 />
               ) : null}
+              <ScheduleSettings draft={draft} update={update} />
               <AgentOptions
                 defaults={defaults}
                 draft={draft}
@@ -924,6 +925,132 @@ function ScopeEditor({
   );
 }
 
+function ScheduleSettings({
+  draft,
+  update,
+}: {
+  draft: Draft;
+  update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+}) {
+  const frequency = !draft.scheduled
+    ? "manual"
+    : draft.intervalMinutes === "60"
+      ? "hourly"
+      : draft.intervalMinutes === "1440"
+        ? "daily"
+        : "custom";
+  return (
+    <section className="setup-section">
+      <Select
+        label="Run frequency"
+        value={frequency}
+        onValueChange={(value) => {
+          if (value === "manual") update("scheduled", false);
+          else {
+            update("scheduled", true);
+            if (value === "hourly") {
+              update("intervalMinutes", "60");
+              update("maxRunsPerMonth", "744");
+            } else if (value === "daily") {
+              update("intervalMinutes", "1440");
+              update("maxRunsPerMonth", "31");
+            } else if (value === "custom") {
+              update("intervalMinutes", "120");
+              update("maxRunsPerMonth", "30");
+            }
+            if (value === "hourly" || value === "daily") {
+              update("scheduleDays", [0, 1, 2, 3, 4, 5, 6]);
+              update("scheduleStart", "00:00");
+              update("scheduleEnd", "00:00");
+            }
+          }
+        }}
+        items={{
+          manual: "Manual",
+          daily: "Daily",
+          hourly: "Hourly",
+          custom: "Custom interval",
+        }}
+      />
+      {draft.scheduled ? (
+        <fieldset id="schedule-fields" className="schedule-fields">
+          <legend>Schedule limit</legend>
+          {frequency === "custom" ? (
+            <Input
+              id="f-intervalMinutes"
+              label="Minimum interval (minutes)"
+              type="number"
+              min={1}
+              max={10080}
+              required
+              value={draft.intervalMinutes}
+              onValueChange={(value) => update("intervalMinutes", value)}
+            />
+          ) : null}
+          <Input
+            label="Maximum scheduled runs per month"
+            type="number"
+            min={1}
+            max={1000}
+            required
+            value={draft.maxRunsPerMonth}
+            onValueChange={(value) => update("maxRunsPerMonth", value)}
+          />
+          <p className="hint">
+            Up to {draft.maxRunsPerMonth || "0"} scheduled runs a month. Each
+            run can reserve up to {Number(draft.maxMinutes || 0) + 10} hosted
+            minutes, for up to{" "}
+            {(
+              Number(draft.maxRunsPerMonth || 0) *
+              (Number(draft.maxMinutes || 0) + 10)
+            ).toLocaleString()}{" "}
+            hosted minutes at this limit. Failed and stopped runs count. Manual
+            runs do not use this limit.
+          </p>
+          <details>
+            <summary>Choose days and times</summary>
+            <Checkbox.Group
+              className="schedule-days"
+              legend="Schedule days (UTC)"
+              value={draft.scheduleDays.map(String)}
+              onValueChange={(values) =>
+                update("scheduleDays", values.map(Number))
+              }
+            >
+              {weekDays.map((day, index) => (
+                <Checkbox.Item key={day} value={String(index)} label={day} />
+              ))}
+            </Checkbox.Group>
+            <div className="field-row">
+              <Input
+                label="Start time (UTC)"
+                type="time"
+                required
+                value={draft.scheduleStart}
+                onValueChange={(value) => update("scheduleStart", value)}
+              />
+              <Input
+                label="End time (UTC)"
+                type="time"
+                required
+                value={draft.scheduleEnd}
+                onValueChange={(value) => update("scheduleEnd", value)}
+              />
+            </div>
+            <p className="hint">
+              An end time of 00:00 means the end of the day.
+            </p>
+          </details>
+        </fieldset>
+      ) : (
+        <p className="hint">
+          Start a run when you choose. Lux will not start runs on a schedule.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function AgentOptions({
   defaults,
   draft,
@@ -1004,68 +1131,6 @@ function AgentOptions({
           Provider usage can arrive late, so this is not a guaranteed spending
           cap.
         </p>
-        <Checkbox
-          label="Run on a schedule"
-          checked={draft.scheduled}
-          onCheckedChange={(value) => update("scheduled", value)}
-        />
-        {draft.scheduled ? (
-          <fieldset id="schedule-fields" className="schedule-fields">
-            <legend>Schedule</legend>
-            <Input
-              id="f-intervalMinutes"
-              label="Minimum interval (minutes)"
-              type="number"
-              min={1}
-              max={10080}
-              required
-              value={draft.intervalMinutes}
-              onValueChange={(value) => update("intervalMinutes", value)}
-            />
-            <Checkbox.Group
-              className="schedule-days"
-              legend="Schedule days (UTC)"
-              value={draft.scheduleDays.map(String)}
-              onValueChange={(values) =>
-                update("scheduleDays", values.map(Number))
-              }
-            >
-              {weekDays.map((day, index) => (
-                <Checkbox.Item key={day} value={String(index)} label={day} />
-              ))}
-            </Checkbox.Group>
-            <div className="field-row">
-              <Input
-                label="Start time (UTC)"
-                type="time"
-                required
-                value={draft.scheduleStart}
-                onValueChange={(value) => update("scheduleStart", value)}
-              />
-              <Input
-                label="End time (UTC)"
-                type="time"
-                required
-                value={draft.scheduleEnd}
-                onValueChange={(value) => update("scheduleEnd", value)}
-              />
-            </div>
-            <Input
-              label="Maximum scheduled runs per month"
-              type="number"
-              min={1}
-              max={1000}
-              required
-              value={draft.maxRunsPerMonth}
-              onValueChange={(value) => update("maxRunsPerMonth", value)}
-            />
-            <p className="hint">
-              An end time of 00:00 means midnight at the end of the day. Failed
-              and stopped runs count toward the monthly limit. Manual starts do
-              not use this count.
-            </p>
-          </fieldset>
-        ) : null}
         {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}

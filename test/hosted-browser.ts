@@ -403,8 +403,9 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2900"),
   );
-  await openSetting("Outgoing webhook");
-  await choose(page.getByLabel("Destination", { exact: true }), "Slack");
+  await openSetting("Bug alerts");
+  await page.getByText("Use a webhook URL or automation").click();
+  await choose(page.getByLabel("Destination", { exact: true }), "Slack URL");
   await page
     .getByLabel("Slack URL", { exact: true })
     .fill("https://hooks.slack.com/services/team/channel/private");
@@ -413,26 +414,41 @@ try {
       response.url().endsWith("/api/account/webhook") &&
       response.request().method() === "PUT",
   );
-  await page.getByRole("button", { name: "Save webhook", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Save destination", exact: true })
+    .click();
   assert.equal((await webhookSaved).status(), 200);
-  await page.getByText("hooks.slack.com", { exact: true }).waitFor();
+  await page
+    .locator(".chat-destination")
+    .first()
+    .getByText("Connected to hooks.slack.com.")
+    .waitFor();
   assert.equal(
-    await page.getByText(/team|channel|private/).count(),
-    0,
+    (await page.locator("body").textContent())?.includes(
+      "/services/team/channel/private",
+    ),
+    false,
     "The saved webhook path must stay hidden.",
   );
-  await choose(page.getByLabel("Notification choice"), "Mention a user");
+  const slackCard = page.locator(".chat-destination").first();
+  const discordCard = page.locator(".chat-destination").last();
+  await choose(
+    slackCard.getByLabel("Notification choice"),
+    "Mention another person",
+  );
   await page.getByLabel("Slack member ID").fill("U012AB3CD");
   const mentionSaved = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/account/webhook/mention") &&
       response.request().method() === "PUT",
   );
-  await page.getByRole("button", { name: "Save notification choice" }).click();
+  await slackCard.getByRole("button", { name: "Save choice" }).click();
   assert.equal((await mentionSaved).status(), 200);
   await page.setViewportSize({ width: 390, height: 900 });
   assert(
-    await page.getByRole("button", { name: "Send test message" }).isVisible(),
+    await slackCard
+      .getByRole("button", { name: "Send test message" })
+      .isVisible(),
   );
   assert(await page.getByLabel("Slack member ID").isVisible());
   await page.screenshot({ path: "test-results/webhook-choice-mobile.png" });
@@ -444,31 +460,27 @@ try {
       body: '{"sent":true}',
     });
   });
-  await page.getByRole("button", { name: "Send test message" }).click();
-  await page
-    .getByText("Destination accepted the test message. Check the channel.")
-    .waitFor();
+  await slackCard.getByRole("button", { name: "Send test message" }).click();
+  await page.getByText("Test message sent to Slack.").waitFor();
   await page.unroute("**/api/account/webhook/test?kind=slack");
-  await choose(page.getByLabel("Destination", { exact: true }), "Discord");
+  await choose(page.getByLabel("Destination", { exact: true }), "Discord URL");
   await page
     .getByLabel("Discord URL", { exact: true })
     .fill("https://discord.com/api/webhooks/123456/private");
-  await page.getByRole("button", { name: "Save webhook", exact: true }).click();
-  await page.getByText("Connected: discord, slack.").waitFor();
-  await page.getByText("discord.com", { exact: true }).waitFor();
   await page
-    .getByRole("button", { name: "Remove selected webhook", exact: true })
+    .getByRole("button", { name: "Save destination", exact: true })
     .click();
-  await page.getByText("Connected: slack.").waitFor();
-  await choose(page.getByLabel("Destination", { exact: true }), "Slack");
-  await page
-    .getByRole("button", { name: "Remove selected webhook", exact: true })
-    .click();
-  await page
-    .getByText("No slack webhook is configured.", { exact: true })
+  await discordCard.getByText("Connected to discord.com.").waitFor();
+  await discordCard.getByRole("button", { name: "Disconnect" }).click();
+  await discordCard
+    .getByText("Choose a Discord channel for new confirmed bugs.")
+    .waitFor();
+  await slackCard.getByRole("button", { name: "Stop Lux alerts" }).click();
+  await slackCard
+    .getByText("Choose a Slack channel for new confirmed bugs.")
     .waitFor();
   await page
-    .getByRole("button", { name: "Close Outgoing webhook", exact: true })
+    .getByRole("button", { name: "Close Bug alerts", exact: true })
     .click();
   await openSetting("API tokens");
   await page
@@ -602,11 +614,7 @@ try {
   await page.getByLabel("User role").fill("");
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
-  await page
-    .getByRole("checkbox", { name: "Run on a schedule", exact: true })
-    .last()
-    .check();
-  await page.getByLabel("Minimum interval (minutes)").fill("60");
+  await choose(page.getByLabel("Run frequency"), "Hourly");
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30) ON CONFLICT(owner) DO UPDATE SET monthly_minutes=30",
     [owner],
