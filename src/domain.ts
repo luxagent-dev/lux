@@ -3,6 +3,7 @@ import type { AttachmentSelection } from "./finding-report.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
+import { validateSchedule } from "./schedule.ts";
 
 export const MODEL = "gpt-5.6-luna" as const;
 export class UserError extends Error {
@@ -158,6 +159,18 @@ const agentFields = {
   maxCostCents: z.number().int().min(0).max(100000).optional(),
   scheduleWindow: scheduleWindowSchema.prefault({}),
   intervalMinutes: z.number().int().min(0).max(10080).default(0),
+  cronExpression: z.string().trim().max(100).optional(),
+  scheduleTimeZone: z.string().trim().max(100).default("UTC"),
+  scheduleStartAt: z.string().datetime({ offset: true }).optional(),
+  scheduleEndAt: z.string().datetime({ offset: true }).optional(),
+  maxScheduledRuns: z.number().int().min(1).max(1000).optional(),
+  maxScheduledMinutes: z.number().int().min(1).max(250000).optional(),
+  maxScheduledCostCents: z.number().int().min(1).max(10000000).optional(),
+  stopOnFinding: z.boolean().default(false),
+  notificationEvents: z
+    .array(z.enum(["finding.confirmed", "run.failed", "schedule.completed"]))
+    .max(3)
+    .default(["finding.confirmed"]),
 };
 const hasTestSurface = (agent: {
   rules: { purpose: "test" | "support" }[];
@@ -169,10 +182,24 @@ const hasTestSurface = (agent: {
   Boolean(agent.software);
 export const agentSchema = z
   .object({ projectId: short, ...agentFields })
-  .refine(hasTestSurface, "Add a test path or MCP tool.");
+  .refine(hasTestSurface, "Add a test path or MCP tool.")
+  .superRefine((agent, ctx) => {
+    try {
+      validateSchedule(agent);
+    } catch (error) {
+      ctx.addIssue({ code: "custom", message: (error as Error).message });
+    }
+  });
 export const agentDraftSchema = z
   .object(agentFields)
-  .refine(hasTestSurface, "Add a test path or MCP tool.");
+  .refine(hasTestSurface, "Add a test path or MCP tool.")
+  .superRefine((agent, ctx) => {
+    try {
+      validateSchedule(agent);
+    } catch (error) {
+      ctx.addIssue({ code: "custom", message: (error as Error).message });
+    }
+  });
 export const setupSchema = z
   .object({ project: projectSchema, agent: agentDraftSchema })
   .strict();
@@ -216,6 +243,11 @@ export type Agent = AgentInput &
     lastRunAt?: number;
     scheduledMonth?: string;
     scheduledRuns?: number;
+    scheduledRunsTotal?: number;
+    scheduledReservedMinutes?: number;
+    scheduledCostCapacityCents?: number;
+    skippedScheduledRuns?: number;
+    lastScheduleSkipReason?: string;
   };
 export interface UsageLedger {
   month: string;
@@ -254,6 +286,7 @@ export const ACTIVE: RunState[] = [
 ];
 export interface Run extends RecordBase {
   agentId: string;
+  scheduled?: boolean;
   fixCheck?: {
     findingId: string;
     sourceRunId: string;

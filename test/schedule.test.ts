@@ -8,7 +8,14 @@ import {
   projectSchema,
   scheduleWindowSchema,
 } from "../src/domain.ts";
-import { scheduleDue } from "../src/schedule.ts";
+import {
+  initialScheduleTime,
+  nextEligibleScheduleTime,
+  previewSchedule,
+  scheduleDue,
+  scheduleStopReason,
+  validateSchedule,
+} from "../src/schedule.ts";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 
@@ -102,6 +109,143 @@ test("UTC windows, interval, month boundaries, defaults and validation", () => {
   }
 });
 
+test("finite hourly schedules stop after four admitted attempts", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-finite-schedule-"));
+  const store = new Store(directory);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ name: "Test", origin: "https://example.com" }),
+    );
+    const agent = store.insert("agent", {
+      ...input,
+      projectId: project.id,
+      intervalMinutes: 60,
+      maxScheduledRuns: 4,
+      scheduleWindow: scheduleWindowSchema.parse({}),
+      nextRunAt: 1,
+    });
+    const runner = new Runner(store);
+    for (let index = 0; index < 4; index++) {
+      store.update("agent", agent.id, { nextRunAt: 1, lastRunAt: 1 });
+      const run = await runner.startRun(agent.id, true);
+      store.update("run", run.id, { state: "failed" });
+    }
+    const stopped = store.get("agent", agent.id);
+    assert.equal(stopped.scheduledRunsTotal, 4);
+    assert.equal(stopped.intervalMinutes, 0);
+    assert.equal(stopped.nextRunAt, undefined);
+    assert.match(stopped.scheduleDisabledReason!, /Total scheduled run limit/);
+    await assert.rejects(runner.startRun(agent.id, true), /schedule/);
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("cron run count, time zone, preview and total budgets", () => {
+  const cron = agentSchema.parse({
+    ...input,
+    intervalMinutes: 0,
+    cronExpression: "0 9 * * * x4",
+    scheduleTimeZone: "America/New_York",
+    scheduleWindow: scheduleWindowSchema.parse({}),
+    maxCostCents: 100,
+    maxScheduledCostCents: 200,
+    maxMinutes: 10,
+    maxScheduledMinutes: 40,
+  });
+  validateSchedule(cron);
+  const from = Date.parse("2026-03-07T00:00:00Z");
+  assert.deepEqual(previewSchedule(cron, from, 2), [
+    "2026-03-07T14:00:00.000Z",
+    "2026-03-08T13:00:00.000Z",
+  ]);
+  assert.deepEqual(
+    previewSchedule(
+      {
+        ...cron,
+        scheduleWindow: scheduleWindowSchema.parse({ maxRunsPerMonth: 1 }),
+      },
+      from,
+      2,
+    ),
+    ["2026-03-07T14:00:00.000Z", "2026-04-01T13:00:00.000Z"],
+  );
+  assert.equal(
+    initialScheduleTime(cron, from),
+    Date.parse("2026-03-07T14:00:00Z"),
+  );
+  assert.equal(
+    nextEligibleScheduleTime(cron, Date.parse("2026-03-07T14:00:00Z")),
+    Date.parse("2026-03-08T13:00:00Z"),
+  );
+  assert.equal(
+    agentSchema.safeParse({
+      ...cron,
+      cronExpression: "* * * * * x4",
+      maxScheduledRuns: 3,
+    }).success,
+    false,
+  );
+  assert.equal(
+    agentSchema.safeParse({ ...cron, cronExpression: "* * * * * *" }).success,
+    false,
+  );
+  const edited = {
+    ...cron,
+    id: "agent",
+    createdAt: "2026-03-01T00:00:00Z",
+    cronExpression: undefined,
+    intervalMinutes: 60,
+    scheduledRunsTotal: 1,
+    scheduledReservedMinutes: 20,
+    scheduledCostCapacityCents: 100,
+    maxMinutes: 1,
+    maxCostCents: 1,
+    maxScheduledMinutes: 30,
+    maxScheduledCostCents: 100,
+  };
+  assert.equal(scheduleStopReason(edited), "Schedule time budget reached.");
+  assert.equal(
+    scheduleStopReason({ ...edited, maxScheduledMinutes: 100 }),
+    "Schedule cost budget reached.",
+  );
+});
+
+test("a missed final time disables a finite schedule without a catch-up run", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-missed-schedule-"));
+  const store = new Store(directory);
+  class IdleRunner extends Runner {
+    override async step(_runId: string) {}
+  }
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ name: "Test", origin: "https://example.com" }),
+    );
+    const agent = store.insert("agent", {
+      ...input,
+      projectId: project.id,
+      intervalMinutes: 1,
+      maxScheduledRuns: 4,
+      scheduleWindow: scheduleWindowSchema.parse({}),
+      scheduleEndAt: new Date(Date.now() + 10000).toISOString(),
+      nextRunAt: Date.now() - 300000,
+    });
+    await new IdleRunner(store).tick();
+    const stopped = store.get("agent", agent.id);
+    assert.equal(stopped.intervalMinutes, 0);
+    assert.equal(stopped.nextRunAt, undefined);
+    assert.equal(stopped.skippedScheduledRuns, 1);
+    assert.match(stopped.scheduleDisabledReason!, /end/);
+    assert.equal(store.list("run").length, 0);
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("scheduled admission is atomic and retains counts through edits and restarts", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-schedule-"));
   let store = new Store(directory);
@@ -182,6 +326,7 @@ test("local scheduler checks windows and charges only scheduled runs", async () 
     assert.equal(store.list("run").length, 0);
     store.update("agent", agent.id, {
       scheduleWindow: scheduleWindowSchema.parse({ maxRunsPerMonth: 1 }),
+      nextRunAt: 1,
     });
     await runner.tick();
     assert.equal(store.list("run").length, 1);

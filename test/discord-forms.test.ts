@@ -45,8 +45,19 @@ function setup() {
       if (method !== "GET") writes.push({ path, method });
       if (path === "/projects") return [project] as T;
       if (path.startsWith("/projects/")) return project as T;
-      if (method === "PUT" || method === "POST")
-        agent = { ...agent, ...agentSchema.parse(body) };
+      if (method === "PUT" || method === "POST") {
+        const input = agentSchema.parse(body);
+        agent = {
+          ...agent,
+          ...input,
+          cronExpression: input.cronExpression,
+          scheduleStartAt: input.scheduleStartAt,
+          scheduleEndAt: input.scheduleEndAt,
+          maxScheduledRuns: input.maxScheduledRuns,
+          maxScheduledMinutes: input.maxScheduledMinutes,
+          maxScheduledCostCents: input.maxScheduledCostCents,
+        };
+      }
       return agent as T;
     },
   };
@@ -210,6 +221,42 @@ test("Every editable agent field has a native form and preserves other fields", 
     { days: ["1", "3"] },
   );
   assert.equal(s.agent.intervalMinutes, 0);
+  await s.save("timing", {
+    cron: "0 9 * * 1-5 x4",
+    zone: "America/New_York",
+    total: "4",
+  });
+  assert.equal(s.agent.cronExpression, "0 9 * * 1-5 x4");
+  assert.equal(s.agent.maxScheduledRuns, 4);
+  await s.save(
+    "budget",
+    { minutes: "8", actions: "90", findings: "8", costCents: "100" },
+    { mode: ["coverage"] },
+  );
+  await s.save(
+    "schedule_limits",
+    { totalMinutes: "36", totalCost: "200" },
+    { stopOnFinding: ["true"] },
+  );
+  assert.equal(s.agent.maxScheduledMinutes, 36);
+  assert.equal(s.agent.maxScheduledCostCents, 200);
+  assert.equal(s.agent.stopOnFinding, true);
+  await s.save(
+    "notifications",
+    {},
+    {
+      "finding.confirmed": ["true"],
+      "run.failed": ["true"],
+      "schedule.completed": ["true"],
+    },
+  );
+  assert.deepEqual(s.agent.notificationEvents, [
+    "finding.confirmed",
+    "run.failed",
+    "schedule.completed",
+  ]);
+  await s.save("timing", { zone: "UTC" });
+  assert.equal(s.agent.cronExpression, undefined);
   assert.equal(s.agent.task.length, 12000);
   assert.equal(s.agent.rules.length, 2);
   assert(
@@ -226,6 +273,9 @@ test("Every editable agent field has a native form and preserves other fields", 
     "Scope",
     "Limits and mode",
     "Schedule",
+    "Cron and end",
+    "Schedule limits",
+    "Notifications",
     "MCP tools",
   ])
     assert(rendered.includes(label));
@@ -247,6 +297,15 @@ test("Every editable agent field has a native form and preserves other fields", 
       "maxMinutes",
       "scheduleWindow",
       "intervalMinutes",
+      "cronExpression",
+      "scheduleTimeZone",
+      "scheduleStartAt",
+      "scheduleEndAt",
+      "maxScheduledRuns",
+      "maxScheduledMinutes",
+      "maxScheduledCostCents",
+      "stopOnFinding",
+      "notificationEvents",
       "strictBrowserScope",
       "requireCleanup",
     ].sort(),

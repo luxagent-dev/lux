@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ensure, UserError } from "./domain.ts";
-import type { Finding, Run } from "./domain.ts";
+import type { Agent, Finding, Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { PostgresStore, database } from "./postgres.ts";
 import { localRuntime } from "./runtime.ts";
@@ -55,7 +55,14 @@ type DeliveryRow = {
   id: string;
   owner: string;
   webhook_id: string;
-  finding_id: string;
+  finding_id: string | null;
+  event_type: "run.failed" | "schedule.completed" | null;
+  event_payload: {
+    summary: string;
+    run?: { id: string };
+    agent?: { id: string; name: string };
+    project?: { id: string; name: string };
+  } | null;
   attempts: number;
   created_at: Date | string;
 };
@@ -362,12 +369,88 @@ export async function queueConfirmedFinding(
     Pick<Partial<Finding>, "regressionOf">,
 ) {
   if (finding.status !== "confirmed" && !finding.regressionOf) return;
+  const saved = await store.get("finding", finding.id);
+  const run = await store.get("run", saved.runId);
+  if (
+    run.snapshot.agent.notificationEvents &&
+    !run.snapshot.agent.notificationEvents.includes("finding.confirmed")
+  )
+    return;
   await store.query(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
      ON CONFLICT(webhook_id,finding_id) DO NOTHING`,
     [store.owner, finding.id],
   );
+}
+
+async function queueAgentEvent(
+  store: PostgresStore,
+  agent: Agent,
+  type: "run.failed" | "schedule.completed",
+  key: string,
+  summary: string,
+  run?: Run,
+) {
+  if (!agent.notificationEvents?.includes(type)) return;
+  const project = await store.get("project", agent.projectId);
+  await store.query(
+    `INSERT INTO lux_webhook_deliveries
+      (id,owner,webhook_id,event_type,event_key,event_payload)
+     SELECT gen_random_uuid(),$1,id,$2,$3,$4::jsonb FROM lux_webhooks WHERE owner=$1
+     ON CONFLICT DO NOTHING`,
+    [
+      store.owner,
+      type,
+      key,
+      JSON.stringify({
+        summary,
+        ...(run ? { run: { id: run.id } } : {}),
+        agent: { id: agent.id, name: agent.name },
+        project: { id: project.id, name: project.name },
+      }),
+    ],
+  );
+}
+
+export async function queueScheduleCompletion(
+  store: PostgresStore,
+  agent: Agent,
+) {
+  await queueAgentEvent(
+    store,
+    agent,
+    "schedule.completed",
+    `${agent.id}:${agent.updatedAt ?? agent.createdAt}`,
+    `Schedule completed: ${agent.name}. ${agent.scheduleDisabledReason ?? "No further runs are planned."}`,
+  );
+}
+
+export async function queueRunNotifications(store: PostgresStore, run: Run) {
+  const agentRow = await store.query(
+    "SELECT data FROM lux_records WHERE owner=$1 AND kind='agent' AND id=$2",
+    [store.owner, run.agentId],
+  );
+  const agent = agentRow.rows[0]?.data as Agent | undefined;
+  if (!agent) return;
+  if (run.state === "failed")
+    await queueAgentEvent(
+      store,
+      agent,
+      "run.failed",
+      run.id,
+      `Run failed: ${agent.name}. Open the run to see the error.`,
+      run,
+    );
+  if (
+    run.scheduled &&
+    ["completed", "stopped", "failed"].includes(run.state) &&
+    agent.scheduleDisabledReason &&
+    /^(Total scheduled run limit|Schedule end|Schedule time budget|Schedule cost budget|Stopped after a confirmed bug)/.test(
+      agent.scheduleDisabledReason,
+    )
+  )
+    await queueScheduleCompletion(store, agent);
 }
 
 function eventPayload(delivery: DeliveryRow, finding: Finding, run: Run) {
@@ -414,7 +497,15 @@ function webhookRequest(
   row: WebhookRow,
   event:
     | ReturnType<typeof eventPayload>
-    | { id: string; type: "webhook.test"; createdAt: string },
+    | {
+        id: string;
+        type: "webhook.test" | "run.failed" | "schedule.completed";
+        createdAt: string;
+        summary?: string;
+        run?: { id: string };
+        agent?: { id: string; name: string };
+        project?: { id: string; name: string };
+      },
   summary: string,
 ) {
   const target = unseal(row.target_box, context(row, "target"));
@@ -563,19 +654,47 @@ export async function deliverPendingWebhooks(
         )
       ).rows[0] as WebhookRow | undefined;
       if (!row) continue;
-      const finding = await store.get("finding", delivery.finding_id);
-      ensure(
-        finding.status === "confirmed" ||
-          (finding.status === "duplicate" && finding.regressionOf),
-        "Finding is not confirmed.",
-      );
-      const run = await store.get("run", finding.runId);
-      const event = eventPayload(delivery, finding, run);
-      const request = webhookRequest(
-        row,
-        event,
-        `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`,
-      );
+      let event:
+        | ReturnType<typeof eventPayload>
+        | {
+            id: string;
+            type: "run.failed" | "schedule.completed";
+            createdAt: string;
+            summary: string;
+            run?: { id: string };
+            agent?: { id: string; name: string };
+            project?: { id: string; name: string };
+          };
+      let summary: string;
+      if (delivery.finding_id) {
+        const finding = await store.get("finding", delivery.finding_id);
+        ensure(
+          finding.status === "confirmed" ||
+            (finding.status === "duplicate" && finding.regressionOf),
+          "Finding is not confirmed.",
+        );
+        const run = await store.get("run", finding.runId);
+        event = eventPayload(delivery, finding, run);
+        summary = `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`;
+      } else {
+        ensure(
+          delivery.event_type && delivery.event_payload,
+          "Notification is invalid.",
+        );
+        event = {
+          id: delivery.id,
+          type: delivery.event_type,
+          createdAt: new Date(delivery.created_at).toISOString(),
+          summary: delivery.event_payload.summary,
+          run: delivery.event_payload.run,
+          agent: delivery.event_payload.agent,
+          project: delivery.event_payload.project,
+        };
+        const origin = process.env.APP_ORIGIN;
+        ensure(origin, "APP_ORIGIN is required.", 503);
+        summary = `${delivery.event_payload.summary}\n${origin.replace(/\/$/, "")}/#${delivery.event_payload.run ? `run/${delivery.event_payload.run.id}` : `agent/${delivery.event_payload.agent?.id}`}`;
+      }
+      const request = webhookRequest(row, event, summary);
       const response = await send(request.target, {
         method: "POST",
         body: request.body,

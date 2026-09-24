@@ -19,6 +19,13 @@ import {
 import type { AgentInput, UsageLedger } from "./domain.ts";
 import { accountProvider } from "./account-openai.ts";
 import { prepareFix } from "./fix-check.ts";
+import {
+  nextEligibleScheduleTime,
+  scheduleDue,
+  scheduleEnabled,
+  scheduleStopReason,
+} from "./schedule.ts";
+import { queueScheduleCompletion } from "./outgoing-webhook.ts";
 
 class AllowanceError extends UserError {
   constructor(message: string) {
@@ -55,11 +62,100 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
   return store.transaction(async () => {
     const agent = await store.get("agent", agentId);
     if (
-      !agent.intervalMinutes ||
+      !scheduleEnabled(agent) ||
       !agent.nextRunAt ||
       agent.nextRunAt > Date.now()
     )
       return;
+    const advance = async (from: number, reason?: string) => {
+      const nextRunAt = nextEligibleScheduleTime(agent, from);
+      const updated = await store.update(
+        "agent",
+        agentId,
+        nextRunAt
+          ? {
+              nextRunAt,
+              ...(reason
+                ? {
+                    skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
+                    lastScheduleSkipReason: reason,
+                  }
+                : {}),
+            }
+          : {
+              intervalMinutes: 0,
+              cronExpression: undefined,
+              nextRunAt: undefined,
+              scheduleDisabledReason: "Schedule end reached.",
+              ...(reason
+                ? {
+                    skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
+                    lastScheduleSkipReason: reason,
+                  }
+                : {}),
+            },
+      );
+      if (!nextRunAt) await queueScheduleCompletion(store, updated);
+    };
+    const stopReason = scheduleStopReason(agent);
+    if (stopReason) {
+      const completed = await store.update("agent", agentId, {
+        intervalMinutes: 0,
+        cronExpression: undefined,
+        nextRunAt: undefined,
+        scheduleDisabledReason: stopReason,
+      });
+      await queueScheduleCompletion(store, completed);
+      return;
+    }
+    const now = new Date();
+    if (
+      agent.scheduledMonth === now.toISOString().slice(0, 7) &&
+      (agent.scheduledRuns ?? 0) >= agent.scheduleWindow.maxRunsPerMonth
+    ) {
+      const nextMonth = Date.UTC(
+        now.getUTCFullYear(),
+        now.getUTCMonth() + 1,
+        1,
+      );
+      await advance(nextMonth - 1);
+      return;
+    }
+    if (!scheduleDue(agent)) {
+      await advance(
+        Math.max(
+          agent.lastRunAt ?? 0,
+          Date.now() - agent.intervalMinutes * 60000,
+        ),
+      );
+      return;
+    }
+    const active = await store.active();
+    const project = await store.get("project", agent.projectId);
+    const conflict = active.some(
+      (run) =>
+        run.agentId === agentId ||
+        (run.snapshot.project.origin === project.origin &&
+          overlap(agent, {
+            ...run.snapshot.agent,
+            projectId: agent.projectId,
+          })),
+    );
+    if (
+      conflict ||
+      ((agent.cronExpression ||
+        agent.maxScheduledRuns ||
+        agent.scheduleEndAt) &&
+        Date.now() - agent.nextRunAt > 120000)
+    ) {
+      await advance(
+        Date.now(),
+        conflict
+          ? "A matching run was still active."
+          : "The scheduled time was missed.",
+      );
+      return;
+    }
     // Keep the account lock while rolling back a rejected reservation.
     await store.query("SAVEPOINT scheduled_admission");
     try {
@@ -67,17 +163,18 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       await store.query("RELEASE SAVEPOINT scheduled_admission");
     } catch (error) {
       await store.query("ROLLBACK TO SAVEPOINT scheduled_admission");
-      await store.update(
-        "agent",
-        agentId,
-        error instanceof AllowanceError
-          ? {
-              intervalMinutes: 0,
-              nextRunAt: undefined,
-              scheduleDisabledReason: error.message,
-            }
-          : { nextRunAt: Date.now() + 60000 },
-      );
+      if (error instanceof AllowanceError)
+        await store.update("agent", agentId, {
+          intervalMinutes: 0,
+          cronExpression: undefined,
+          nextRunAt: undefined,
+          scheduleDisabledReason: error.message,
+        });
+      else
+        await advance(
+          Date.now(),
+          "Admission failed; the scheduled time was skipped.",
+        );
     }
   });
 }
@@ -101,7 +198,7 @@ export async function validateTestAgent(
     ensure(
       agent.maxActions <= 40 &&
         agent.maxMinutes <= 10 &&
-        agent.intervalMinutes === 0,
+        !scheduleEnabled(agent),
       "Tests allow at most 40 actions, 10 minutes, and no repeat schedule.",
     );
   }
@@ -229,12 +326,13 @@ export async function enqueue(
     );
     await recordReservation(store, run.id, attemptId, reservedMinutes);
     if (
-      agent.intervalMinutes &&
+      scheduleEnabled(agent) &&
       (limits.monthly_minutes - usage.rows[0]!.minutes < reservedMinutes ||
         globalLimit - globalUsage.rows[0]!.minutes < reservedMinutes)
     )
       await store.update("agent", agentId, {
         intervalMinutes: 0,
+        cronExpression: undefined,
         nextRunAt: undefined,
         scheduleDisabledReason:
           "The remaining allowance cannot cover another run. Edit the assignment to enable its schedule again.",

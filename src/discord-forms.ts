@@ -22,6 +22,9 @@ export const formSections = [
   "guardrails",
   "rule",
   "schedule",
+  "timing",
+  "schedule_limits",
+  "notifications",
   "tools",
 ] as const;
 export type FormSection = (typeof formSections)[number];
@@ -31,7 +34,21 @@ export function formVersion(agent: Agent, section: FormSection) {
     budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
     guardrails: ["strictBrowserScope", "requireCleanup"],
     rule: ["rules"],
-    schedule: ["intervalMinutes", "scheduleWindow"],
+    schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
+    timing: [
+      "intervalMinutes",
+      "cronExpression",
+      "scheduleTimeZone",
+      "scheduleStartAt",
+      "scheduleEndAt",
+      "maxScheduledRuns",
+    ],
+    schedule_limits: [
+      "maxScheduledMinutes",
+      "maxScheduledCostCents",
+      "stopOnFinding",
+    ],
+    notifications: ["notificationEvents"],
     tools: ["mcpTools"],
   }[section];
   return createHash("sha256")
@@ -286,6 +303,93 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         4,
       ),
     );
+  } else if (section === "timing") {
+    modal
+      .setTitle("Cron and finite schedule")
+      .addLabelComponents(
+        discordField(
+          "cron",
+          "Cron expression (blank for interval)",
+          agent.cronExpression ?? "",
+          100,
+          false,
+          "Five fields: minute hour day month weekday. Add x4 for four runs.",
+        ),
+        discordField("zone", "Time zone", agent.scheduleTimeZone ?? "UTC", 100),
+        discordField(
+          "startAt",
+          "Start at, ISO time (optional)",
+          agent.scheduleStartAt ?? "",
+          40,
+          false,
+        ),
+        discordField(
+          "endAt",
+          "End at, ISO time (optional)",
+          agent.scheduleEndAt ?? "",
+          40,
+          false,
+        ),
+        discordField(
+          "total",
+          "Total scheduled runs (optional)",
+          String(agent.maxScheduledRuns ?? ""),
+          4,
+          false,
+        ),
+      );
+  } else if (section === "schedule_limits") {
+    modal.setTitle("Schedule limits").addLabelComponents(
+      discordField(
+        "totalMinutes",
+        "Total reserved minutes (optional)",
+        String(agent.maxScheduledMinutes ?? ""),
+        6,
+        false,
+      ),
+      discordField(
+        "totalCost",
+        "Total cost capacity in cents (optional)",
+        String(agent.maxScheduledCostCents ?? ""),
+        8,
+        false,
+      ),
+      select(
+        "stopOnFinding",
+        "Stop after a confirmed bug",
+        [
+          ["false", "No"],
+          ["true", "Yes"],
+        ],
+        [String(agent.stopOnFinding ?? false)],
+      ),
+    );
+  } else if (section === "notifications") {
+    modal.setTitle("Notification choices").addLabelComponents(
+      ...(
+        ["finding.confirmed", "run.failed", "schedule.completed"] as const
+      ).map((event) =>
+        select(
+          event,
+          event === "finding.confirmed"
+            ? "Confirmed bugs"
+            : event === "run.failed"
+              ? "Failed runs"
+              : "Schedule completion",
+          [
+            ["true", "Send"],
+            ["false", "Do not send"],
+          ],
+          [
+            String(
+              (agent.notificationEvents ?? ["finding.confirmed"]).includes(
+                event,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   } else {
     // Each entry fits a 100-character connection and a 200-character tool name. Splitting by entries preserves every permitted tool.
     modal
@@ -360,17 +464,45 @@ export function parseFormSave(argument: string, agent: Agent) {
     basics: ["name", "role", "task"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
     guardrails: ["strictBrowserScope", "requireCleanup"],
-    schedule: ["intervalMinutes", "scheduleWindow"],
+    schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
+    timing: [
+      "intervalMinutes",
+      "cronExpression",
+      "scheduleTimeZone",
+      "scheduleStartAt",
+      "scheduleEndAt",
+      "maxScheduledRuns",
+    ],
+    schedule_limits: [
+      "maxScheduledMinutes",
+      "maxScheduledCostCents",
+      "stopOnFinding",
+    ],
+    notifications: ["notificationEvents"],
     tools: ["mcpTools"],
   }[data.section];
   ensure(
     Object.keys(values).every((key) => keys.includes(key)),
     "This form cannot change other settings.",
   );
-  const parsed = z.object(agentSchema.shape).partial().strict().parse(values);
-  return Object.fromEntries(
-    Object.entries(parsed).filter(([key]) => Object.hasOwn(values, key)),
+  const clearable = new Set([
+    "cronExpression",
+    "scheduleStartAt",
+    "scheduleEndAt",
+    "maxScheduledRuns",
+    "maxScheduledMinutes",
+    "maxScheduledCostCents",
+  ]);
+  const present = Object.fromEntries(
+    Object.entries(values).filter(([, value]) => value !== null),
   );
+  const parsed = z.object(agentSchema.shape).partial().strict().parse(present);
+  return Object.fromEntries([
+    ...Object.entries(parsed).filter(([key]) => Object.hasOwn(values, key)),
+    ...Object.entries(values).filter(
+      ([key, value]) => value === null && clearable.has(key),
+    ),
+  ]);
 }
 export function agentFormCommand(
   customId: string,
@@ -390,6 +522,8 @@ export function agentFormCommand(
   const index = z.coerce.number().int().min(0).max(99).parse(rawIndex);
   const number = (id: string, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(get(id));
+  const optionalNumber = (id: string, max: number) =>
+    get(id).trim() ? number(id, 1, max) : null;
   const one = (id: string) =>
     z.array(z.string()).length(1).parse(selections(id))[0];
   const values =
@@ -425,6 +559,9 @@ export function agentFormCommand(
             : section === "schedule"
               ? {
                   intervalMinutes: number("interval", 0, 10080),
+                  ...(number("interval", 0, 10080) > 0
+                    ? { cronExpression: null }
+                    : {}),
                   scheduleWindow: scheduleWindowSchema.parse({
                     days: selections("days").map(Number),
                     start: get("start"),
@@ -432,13 +569,44 @@ export function agentFormCommand(
                     maxRunsPerMonth: number("monthly", 1, 1000),
                   }),
                 }
-              : {
-                  mcpTools: [0, 1, 2, 3].flatMap((i) =>
-                    get(`tools${i}`)
-                      .split(/\r?\n/)
-                      .map((v) => v.trim())
-                      .filter(Boolean),
-                  ),
-                };
+              : section === "timing"
+                ? {
+                    cronExpression: get("cron").trim() || null,
+                    ...(get("cron").trim() ? { intervalMinutes: 0 } : {}),
+                    scheduleTimeZone: get("zone"),
+                    scheduleStartAt: get("startAt").trim() || null,
+                    scheduleEndAt: get("endAt").trim() || null,
+                    maxScheduledRuns: optionalNumber("total", 1000),
+                  }
+                : section === "schedule_limits"
+                  ? {
+                      maxScheduledMinutes: optionalNumber(
+                        "totalMinutes",
+                        250000,
+                      ),
+                      maxScheduledCostCents: optionalNumber(
+                        "totalCost",
+                        10000000,
+                      ),
+                      stopOnFinding: one("stopOnFinding") === "true",
+                    }
+                  : section === "notifications"
+                    ? {
+                        notificationEvents: (
+                          [
+                            "finding.confirmed",
+                            "run.failed",
+                            "schedule.completed",
+                          ] as const
+                        ).filter((event) => one(event) === "true"),
+                      }
+                    : {
+                        mcpTools: [0, 1, 2, 3].flatMap((i) =>
+                          get(`tools${i}`)
+                            .split(/\r?\n/)
+                            .map((v) => v.trim())
+                            .filter(Boolean),
+                        ),
+                      };
   return `save-form ${target} ${JSON.stringify({ section, version, index, values, ...(section === "rule" ? { remove: z.enum(["save", "remove"]).parse(one("operation")) === "remove" } : {}) })}`;
 }

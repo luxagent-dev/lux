@@ -26,6 +26,7 @@ import {
   type WebhookStatus,
 } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
+import { previewSchedule } from "../src/schedule.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
 export interface EditorState {
@@ -65,7 +66,23 @@ type Draft = {
   maxActions: string;
   maxCostDollars: string;
   scheduled: boolean;
+  scheduleType: "interval" | "cron";
   intervalMinutes: string;
+  cronExpression: string;
+  scheduleTimeZone: string;
+  scheduleStartMode: "next" | "now" | "date";
+  scheduleStartAt: string;
+  scheduleEndAt: string;
+  maxScheduledRuns: string;
+  maxScheduledMinutes: string;
+  maxScheduledCostDollars: string;
+  scheduledRunsTotal: number;
+  scheduledRuns: number;
+  scheduledMonth: string;
+  scheduledReservedMinutes: number;
+  scheduledCostCapacityCents: number;
+  stopOnFinding: boolean;
+  notificationEvents: string[];
   scheduleDays: number[];
   scheduleStart: string;
   scheduleEnd: string;
@@ -144,8 +161,38 @@ function draftFor(editor: EditorState, state: State): Draft {
     maxCostDollars: source?.maxCostCents
       ? (source.maxCostCents / 100).toFixed(2)
       : "",
-    scheduled: !editor.copy && Boolean(source?.intervalMinutes),
+    scheduled:
+      !editor.copy &&
+      Boolean(source?.intervalMinutes || source?.cronExpression),
+    scheduleType: source?.cronExpression ? "cron" : "interval",
     intervalMinutes: String(source?.intervalMinutes || 60),
+    cronExpression: source?.cronExpression ?? "0 * * * *",
+    scheduleTimeZone: source?.scheduleTimeZone ?? "UTC",
+    scheduleStartMode: source?.scheduleStartAt ? "date" : "next",
+    scheduleStartAt: source?.scheduleStartAt
+      ? new Date(source.scheduleStartAt).toISOString().slice(0, 16)
+      : "",
+    scheduleEndAt: source?.scheduleEndAt
+      ? new Date(source.scheduleEndAt).toISOString().slice(0, 16)
+      : "",
+    maxScheduledRuns: String(source?.maxScheduledRuns ?? ""),
+    maxScheduledMinutes: String(source?.maxScheduledMinutes ?? ""),
+    maxScheduledCostDollars: source?.maxScheduledCostCents
+      ? (source.maxScheduledCostCents / 100).toFixed(2)
+      : "",
+    scheduledRunsTotal: editor.copy ? 0 : (source?.scheduledRunsTotal ?? 0),
+    scheduledRuns: editor.copy ? 0 : (source?.scheduledRuns ?? 0),
+    scheduledMonth: editor.copy ? "" : (source?.scheduledMonth ?? ""),
+    scheduledReservedMinutes: editor.copy
+      ? 0
+      : (source?.scheduledReservedMinutes ??
+        (source?.scheduledRunsTotal ?? 0) * ((source?.maxMinutes ?? 20) + 10)),
+    scheduledCostCapacityCents: editor.copy
+      ? 0
+      : (source?.scheduledCostCapacityCents ??
+        (source?.scheduledRunsTotal ?? 0) * (source?.maxCostCents ?? 0)),
+    stopOnFinding: source?.stopOnFinding ?? false,
+    notificationEvents: source?.notificationEvents ?? ["finding.confirmed"],
     scheduleDays: source?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6],
     scheduleStart: source?.scheduleWindow?.start ?? "00:00",
     scheduleEnd:
@@ -306,27 +353,61 @@ export function EditorDialog({
       const maxFindings = Number(
         draft.maxFindings.trim() || defaults.maxFindings,
       );
-      const intervalMinutes = draft.scheduled
-        ? Number(draft.intervalMinutes)
-        : 0;
+      const intervalMinutes =
+        draft.scheduled && draft.scheduleType === "interval"
+          ? Number(draft.intervalMinutes)
+          : 0;
+      const cronExpression =
+        draft.scheduled && draft.scheduleType === "cron"
+          ? draft.cronExpression.trim()
+          : undefined;
+      const maxScheduledCostCents = draft.maxScheduledCostDollars
+        ? Math.round(Number(draft.maxScheduledCostDollars) * 100)
+        : undefined;
+      if (
+        draft.maxScheduledCostDollars &&
+        !/^\d{1,6}(?:\.\d{1,2})?$/.test(draft.maxScheduledCostDollars)
+      )
+        throw new Error(
+          "Enter a schedule cost limit in dollars with at most two decimals.",
+        );
+      const totalRuns =
+        Number(draft.maxScheduledRuns) ||
+        Number(cronExpression?.match(/\s+x([1-9]\d{0,3})$/i)?.[1]) ||
+        0;
+      const visibleRuns = Math.min(
+        totalRuns || Number(draft.maxRunsPerMonth),
+        Number(draft.maxRunsPerMonth),
+      );
       const scheduleChanged =
         editor.type === "setup" ||
         !editor.id ||
         editor.copy ||
         Boolean(editor.rerun) ||
         draft.scheduled !== defaults.scheduled ||
+        draft.scheduleType !== defaults.scheduleType ||
         draft.intervalMinutes !== defaults.intervalMinutes ||
+        draft.cronExpression !== defaults.cronExpression ||
+        draft.scheduleTimeZone !== defaults.scheduleTimeZone ||
+        draft.scheduleStartMode !== defaults.scheduleStartMode ||
+        draft.scheduleStartAt !== defaults.scheduleStartAt ||
+        draft.scheduleEndAt !== defaults.scheduleEndAt ||
+        draft.maxScheduledRuns !== defaults.maxScheduledRuns ||
+        draft.maxScheduledMinutes !== defaults.maxScheduledMinutes ||
+        draft.maxScheduledCostDollars !== defaults.maxScheduledCostDollars ||
+        draft.stopOnFinding !== defaults.stopOnFinding ||
         draft.maxRunsPerMonth !== defaults.maxRunsPerMonth ||
         draft.maxMinutes !== defaults.maxMinutes ||
+        draft.maxCostDollars !== defaults.maxCostDollars ||
         draft.scheduleStart !== defaults.scheduleStart ||
         draft.scheduleEnd !== defaults.scheduleEnd ||
         draft.scheduleDays.join() !== defaults.scheduleDays.join();
       if (
-        intervalMinutes > 0 &&
+        draft.scheduled &&
         scheduleChanged &&
         !(await confirmChoice(
           "Confirm schedule",
-          `Schedule up to ${draft.maxRunsPerMonth} runs each month, at least ${intervalMinutes} minutes apart? Each run can reserve ${maxMinutes + 10} hosted minutes.`,
+          `Schedule ${totalRuns ? `up to ${totalRuns} runs in total` : `up to ${draft.maxRunsPerMonth} runs each month`} ${cronExpression ? `at ${cronExpression} (${draft.scheduleTimeZone})` : `at least ${intervalMinutes} minutes apart`}. Up to ${visibleRuns * (maxMinutes + 10)} hosted minutes can be reserved ${totalRuns ? "for this schedule" : "each month"}${maxCostCents ? `, with up to $${((visibleRuns * maxCostCents) / 100).toFixed(2)} in per-run cost capacity` : ""}.`,
           "Schedule agent",
         ))
       )
@@ -360,6 +441,36 @@ export function EditorDialog({
         maxActions,
         maxCostCents,
         intervalMinutes,
+        cronExpression,
+        scheduleTimeZone: draft.scheduleTimeZone,
+        scheduleStartAt:
+          draft.scheduled &&
+          draft.scheduleType === "interval" &&
+          draft.scheduleStartMode === "now"
+            ? new Date().toISOString()
+            : draft.scheduled &&
+                (draft.scheduleStartMode === "date" ||
+                  draft.scheduleType === "cron") &&
+                draft.scheduleStartAt
+              ? new Date(draft.scheduleStartAt).toISOString()
+              : undefined,
+        scheduleEndAt:
+          draft.scheduled && draft.scheduleEndAt
+            ? new Date(draft.scheduleEndAt).toISOString()
+            : undefined,
+        maxScheduledRuns:
+          draft.scheduled && draft.maxScheduledRuns
+            ? Number(draft.maxScheduledRuns)
+            : undefined,
+        maxScheduledMinutes:
+          draft.scheduled && draft.maxScheduledMinutes
+            ? Number(draft.maxScheduledMinutes)
+            : undefined,
+        maxScheduledCostCents: draft.scheduled
+          ? maxScheduledCostCents
+          : undefined,
+        stopOnFinding: draft.stopOnFinding,
+        notificationEvents: draft.notificationEvents,
         scheduleWindow,
       };
       let savedAgent: Agent;
@@ -670,12 +781,35 @@ export function EditorDialog({
                 />
               ) : null}
               <ScheduleSettings draft={draft} update={update} />
+              <section className="setup-section">
+                <Checkbox.Group
+                  legend="Send notifications for"
+                  value={draft.notificationEvents}
+                  onValueChange={(values) =>
+                    update("notificationEvents", values)
+                  }
+                >
+                  <Checkbox.Item
+                    value="finding.confirmed"
+                    label="Confirmed bugs"
+                  />
+                  <Checkbox.Item value="run.failed" label="Failed runs" />
+                  <Checkbox.Item
+                    value="schedule.completed"
+                    label="Schedule completion"
+                  />
+                </Checkbox.Group>
+                <p className="hint">
+                  Send a test message from notification settings to check a
+                  connected channel.
+                </p>
+              </section>
               {!editor.rerun ? (
                 <section className="setup-section">
                   <h3>Bug alerts</h3>
                   <p>
-                    Send new confirmed bugs from all your agents to a channel.
-                    Lux saves this agent before it opens the channel picker.
+                    Send selected agent alerts to a channel. Lux saves this
+                    agent before it opens the channel picker.
                   </p>
                   {alertError ? (
                     <p className="form-error" role="alert">
@@ -1012,6 +1146,69 @@ function ScopeEditor({
   );
 }
 
+function SchedulePreview({ draft }: { draft: Draft }) {
+  try {
+    const count = 4;
+    const times = previewSchedule(
+      {
+        intervalMinutes:
+          draft.scheduleType === "cron" ? 0 : Number(draft.intervalMinutes),
+        cronExpression:
+          draft.scheduleType === "cron" ? draft.cronExpression : undefined,
+        scheduleTimeZone: draft.scheduleTimeZone,
+        scheduleStartAt:
+          draft.scheduleType === "interval" && draft.scheduleStartMode === "now"
+            ? new Date().toISOString()
+            : draft.scheduleStartAt
+              ? new Date(draft.scheduleStartAt).toISOString()
+              : undefined,
+        scheduleEndAt: draft.scheduleEndAt
+          ? new Date(draft.scheduleEndAt).toISOString()
+          : undefined,
+        maxScheduledRuns: draft.maxScheduledRuns
+          ? Number(draft.maxScheduledRuns)
+          : undefined,
+        maxScheduledMinutes: draft.maxScheduledMinutes
+          ? Number(draft.maxScheduledMinutes)
+          : undefined,
+        maxScheduledCostCents: draft.maxScheduledCostDollars
+          ? Math.round(Number(draft.maxScheduledCostDollars) * 100)
+          : undefined,
+        maxMinutes: Number(draft.maxMinutes),
+        maxCostCents: draft.maxCostDollars
+          ? Math.round(Number(draft.maxCostDollars) * 100)
+          : undefined,
+        scheduledRunsTotal: draft.scheduledRunsTotal,
+        scheduledRuns: draft.scheduledRuns,
+        scheduledMonth: draft.scheduledMonth,
+        scheduledReservedMinutes: draft.scheduledReservedMinutes,
+        scheduledCostCapacityCents: draft.scheduledCostCapacityCents,
+        scheduleWindow: {
+          days: draft.scheduleDays,
+          start: draft.scheduleStart,
+          end: draft.scheduleEnd === "00:00" ? "24:00" : draft.scheduleEnd,
+          maxRunsPerMonth: Number(draft.maxRunsPerMonth),
+        },
+      },
+      Date.now(),
+      count,
+    );
+    return (
+      <p className="hint">
+        Next planned runs:{" "}
+        {times.length
+          ? times.map((time) => new Date(time).toLocaleString()).join(" · ")
+          : "None before the end date"}
+        . Missed times are skipped.
+      </p>
+    );
+  } catch {
+    return (
+      <p className="hint">Enter a valid schedule to see the next run times.</p>
+    );
+  }
+}
+
 function ScheduleSettings({
   draft,
   update,
@@ -1021,11 +1218,13 @@ function ScheduleSettings({
 }) {
   const frequency = !draft.scheduled
     ? "manual"
-    : draft.intervalMinutes === "60"
-      ? "hourly"
-      : draft.intervalMinutes === "1440"
-        ? "daily"
-        : "custom";
+    : draft.scheduleType === "cron"
+      ? "cron"
+      : draft.intervalMinutes === "60"
+        ? "hourly"
+        : draft.intervalMinutes === "1440"
+          ? "daily"
+          : "custom";
   return (
     <section className="setup-section">
       <Select
@@ -1035,6 +1234,7 @@ function ScheduleSettings({
           if (value === "manual") update("scheduled", false);
           else {
             update("scheduled", true);
+            update("scheduleType", value === "cron" ? "cron" : "interval");
             if (value === "hourly") {
               update("intervalMinutes", "60");
               update("maxRunsPerMonth", "744");
@@ -1057,11 +1257,33 @@ function ScheduleSettings({
           daily: "Daily",
           hourly: "Hourly",
           custom: "Custom interval",
+          cron: "Cron expression",
         }}
       />
       {draft.scheduled ? (
         <fieldset id="schedule-fields" className="schedule-fields">
           <legend>Schedule limit</legend>
+          {frequency === "cron" ? (
+            <>
+              <Input
+                id="f-cronExpression"
+                label="Cron expression (five fields)"
+                required
+                value={draft.cronExpression}
+                onValueChange={(value) => update("cronExpression", value)}
+              />
+              <Input
+                label="Time zone"
+                required
+                value={draft.scheduleTimeZone}
+                onValueChange={(value) => update("scheduleTimeZone", value)}
+              />
+              <p className="hint">
+                Example: 0 9 * * 1-5 runs at 9:00 on weekdays. Add x4 to stop
+                after four scheduled attempts.
+              </p>
+            </>
+          ) : null}
           {frequency === "custom" ? (
             <Input
               id="f-intervalMinutes"
@@ -1083,6 +1305,67 @@ function ScheduleSettings({
             value={draft.maxRunsPerMonth}
             onValueChange={(value) => update("maxRunsPerMonth", value)}
           />
+          <Input
+            label="Stop after this many scheduled runs"
+            type="number"
+            min={1}
+            max={1000}
+            value={draft.maxScheduledRuns}
+            onValueChange={(value) => update("maxScheduledRuns", value)}
+          />
+          <Input
+            label="End date and time"
+            type="datetime-local"
+            value={draft.scheduleEndAt}
+            onValueChange={(value) => update("scheduleEndAt", value)}
+          />
+          {frequency !== "cron" ? (
+            <Select
+              label="First run"
+              value={draft.scheduleStartMode}
+              onValueChange={(value) =>
+                update("scheduleStartMode", value as Draft["scheduleStartMode"])
+              }
+              items={{
+                next: "After the first interval",
+                now: "As soon as possible",
+                date: "At a chosen date and time",
+              }}
+            />
+          ) : null}
+          {draft.scheduleStartMode === "date" || frequency === "cron" ? (
+            <Input
+              label="Start date and time"
+              type="datetime-local"
+              value={draft.scheduleStartAt}
+              onValueChange={(value) => update("scheduleStartAt", value)}
+            />
+          ) : null}
+          <Input
+            label="Schedule budget in reserved minutes"
+            type="number"
+            min={1}
+            value={draft.maxScheduledMinutes}
+            onValueChange={(value) => update("maxScheduledMinutes", value)}
+          />
+          <Input
+            label="Schedule cost capacity in dollars"
+            type="number"
+            min={0.01}
+            step={0.01}
+            value={draft.maxScheduledCostDollars}
+            onValueChange={(value) => update("maxScheduledCostDollars", value)}
+          />
+          <Checkbox.Group
+            legend="Stop condition"
+            value={draft.stopOnFinding ? ["finding"] : []}
+            onValueChange={(values) =>
+              update("stopOnFinding", values.includes("finding"))
+            }
+          >
+            <Checkbox.Item value="finding" label="Stop after a confirmed bug" />
+          </Checkbox.Group>
+          <SchedulePreview draft={draft} />
           <p className="hint">
             Up to {draft.maxRunsPerMonth || "0"} scheduled runs a month. Each
             run can reserve up to {Number(draft.maxMinutes || 0) + 10} hosted
@@ -1091,43 +1374,47 @@ function ScheduleSettings({
               Number(draft.maxRunsPerMonth || 0) *
               (Number(draft.maxMinutes || 0) + 10)
             ).toLocaleString()}{" "}
-            hosted minutes at this limit. Failed and stopped runs count. Manual
-            runs do not use this limit.
+            hosted minutes at this monthly limit. Total limits can stop the
+            schedule earlier. The cost capacity adds per-run limits; actual
+            charges can be lower. Failed and stopped runs count. Manual runs do
+            not use scheduled limits.
           </p>
-          <details>
-            <summary>Choose days and times</summary>
-            <Checkbox.Group
-              className="schedule-days"
-              legend="Schedule days (UTC)"
-              value={draft.scheduleDays.map(String)}
-              onValueChange={(values) =>
-                update("scheduleDays", values.map(Number))
-              }
-            >
-              {weekDays.map((day, index) => (
-                <Checkbox.Item key={day} value={String(index)} label={day} />
-              ))}
-            </Checkbox.Group>
-            <div className="field-row">
-              <Input
-                label="Start time (UTC)"
-                type="time"
-                required
-                value={draft.scheduleStart}
-                onValueChange={(value) => update("scheduleStart", value)}
-              />
-              <Input
-                label="End time (UTC)"
-                type="time"
-                required
-                value={draft.scheduleEnd}
-                onValueChange={(value) => update("scheduleEnd", value)}
-              />
-            </div>
-            <p className="hint">
-              An end time of 00:00 means the end of the day.
-            </p>
-          </details>
+          {frequency !== "cron" ? (
+            <details>
+              <summary>Choose days and times</summary>
+              <Checkbox.Group
+                className="schedule-days"
+                legend="Schedule days (UTC)"
+                value={draft.scheduleDays.map(String)}
+                onValueChange={(values) =>
+                  update("scheduleDays", values.map(Number))
+                }
+              >
+                {weekDays.map((day, index) => (
+                  <Checkbox.Item key={day} value={String(index)} label={day} />
+                ))}
+              </Checkbox.Group>
+              <div className="field-row">
+                <Input
+                  label="Start time (UTC)"
+                  type="time"
+                  required
+                  value={draft.scheduleStart}
+                  onValueChange={(value) => update("scheduleStart", value)}
+                />
+                <Input
+                  label="End time (UTC)"
+                  type="time"
+                  required
+                  value={draft.scheduleEnd}
+                  onValueChange={(value) => update("scheduleEnd", value)}
+                />
+              </div>
+              <p className="hint">
+                An end time of 00:00 means the end of the day.
+              </p>
+            </details>
+          ) : null}
         </fieldset>
       ) : (
         <p className="hint">

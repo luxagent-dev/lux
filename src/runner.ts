@@ -1,5 +1,10 @@
 import { runLimits } from "./run-limits.ts";
-import { scheduleDue } from "./schedule.ts";
+import {
+  nextEligibleScheduleTime,
+  scheduleDue,
+  scheduleEnabled,
+  scheduleStopReason,
+} from "./schedule.ts";
 import { toolActivity } from "./activity.ts";
 import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
@@ -77,6 +82,7 @@ export class Runner {
       );
       const run = await this.store.insert("run", {
         agentId,
+        scheduled,
         model: fix ? "No model — saved procedure replay" : MODEL,
         ...(fix
           ? { fixCheck: fix.check, fixIndex: 0 }
@@ -103,10 +109,49 @@ export class Runner {
       });
       await this.store.event(run.id, "Run queued.");
       const month = new Date(now).toISOString().slice(0, 7);
+      const scheduledRunsTotal =
+        (agent.scheduledRunsTotal ?? 0) + (scheduled ? 1 : 0);
+      const scheduledReservedMinutes =
+        (agent.scheduledReservedMinutes ??
+          (agent.scheduledRunsTotal ?? 0) * (agent.maxMinutes + 10)) +
+        (scheduled ? agent.maxMinutes + 10 : 0);
+      const scheduledCostCapacityCents =
+        (agent.scheduledCostCapacityCents ??
+          (agent.scheduledRunsTotal ?? 0) * (agent.maxCostCents ?? 0)) +
+        (scheduled ? (agent.maxCostCents ?? 0) : 0);
+      const nextAgent = {
+        ...agent,
+        scheduledRunsTotal,
+        scheduledReservedMinutes,
+        scheduledCostCapacityCents,
+      };
+      const stopReason = scheduled
+        ? scheduleStopReason(nextAgent, now)
+        : undefined;
+      const nextRunAt =
+        (scheduled || (!agent.cronExpression && scheduleEnabled(agent))) &&
+        !stopReason
+          ? nextEligibleScheduleTime(agent, now)
+          : agent.nextRunAt;
       await this.store.update("agent", agentId, {
         lastRunAt: now,
-        ...(agent.intervalMinutes
-          ? { nextRunAt: now + agent.intervalMinutes * 60000 }
+        ...(scheduleEnabled(agent)
+          ? { nextRunAt: nextRunAt ?? undefined }
+          : {}),
+        ...(scheduled
+          ? {
+              scheduledRunsTotal,
+              scheduledReservedMinutes,
+              scheduledCostCapacityCents,
+            }
+          : {}),
+        ...(stopReason || (scheduled && !nextRunAt)
+          ? {
+              intervalMinutes: 0,
+              cronExpression: undefined,
+              nextRunAt: undefined,
+              scheduleDisabledReason: stopReason ?? "Schedule end reached.",
+            }
           : {}),
         ...(scheduled
           ? {
@@ -328,18 +373,105 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     if (this.closing) return;
     for (const agent of await this.store.list("agent"))
       if (
-        agent.intervalMinutes &&
+        scheduleEnabled(agent) &&
         agent.nextRunAt &&
         agent.nextRunAt <= Date.now()
       ) {
-        if (!(await this.store.active()).some((r) => r.agentId === agent.id)) {
-          try {
-            if (scheduleDue(agent)) await this.startRun(agent.id, true);
-          } catch {
-            await this.store.update("agent", agent.id, {
-              nextRunAt: Date.now() + 60000,
-            });
-          }
+        const advance = async (from: number, skipReason?: string) => {
+          const nextRunAt = nextEligibleScheduleTime(agent, from);
+          await this.store.update(
+            "agent",
+            agent.id,
+            nextRunAt
+              ? {
+                  nextRunAt,
+                  ...(skipReason
+                    ? {
+                        skippedScheduledRuns:
+                          (agent.skippedScheduledRuns ?? 0) + 1,
+                        lastScheduleSkipReason: skipReason,
+                      }
+                    : {}),
+                }
+              : {
+                  intervalMinutes: 0,
+                  cronExpression: undefined,
+                  nextRunAt: undefined,
+                  scheduleDisabledReason: "Schedule end reached.",
+                  ...(skipReason
+                    ? {
+                        skippedScheduledRuns:
+                          (agent.skippedScheduledRuns ?? 0) + 1,
+                        lastScheduleSkipReason: skipReason,
+                      }
+                    : {}),
+                },
+          );
+        };
+        const reason = scheduleStopReason(agent);
+        if (reason) {
+          await this.store.update("agent", agent.id, {
+            intervalMinutes: 0,
+            cronExpression: undefined,
+            nextRunAt: undefined,
+            scheduleDisabledReason: reason,
+          });
+          continue;
+        }
+        const now = new Date();
+        if (
+          agent.scheduledMonth === now.toISOString().slice(0, 7) &&
+          (agent.scheduledRuns ?? 0) >= agent.scheduleWindow.maxRunsPerMonth
+        ) {
+          const month = Date.UTC(
+            now.getUTCFullYear(),
+            now.getUTCMonth() + 1,
+            1,
+          );
+          await advance(month - 1);
+          continue;
+        }
+        if (!scheduleDue(agent)) {
+          await advance(
+            Math.max(
+              agent.lastRunAt ?? 0,
+              Date.now() - agent.intervalMinutes * 60000,
+            ),
+          );
+          continue;
+        }
+        const project = await this.store.get("project", agent.projectId);
+        const conflict = (await this.store.active()).some(
+          (run) =>
+            run.agentId === agent.id ||
+            (run.snapshot.project.origin === project.origin &&
+              overlap(agent, {
+                ...run.snapshot.agent,
+                projectId: agent.projectId,
+              })),
+        );
+        if (
+          conflict ||
+          ((agent.cronExpression ||
+            agent.maxScheduledRuns ||
+            agent.scheduleEndAt) &&
+            Date.now() - agent.nextRunAt > 120000)
+        ) {
+          await advance(
+            Date.now(),
+            conflict
+              ? "A matching run was still active."
+              : "The scheduled time was missed.",
+          );
+          continue;
+        }
+        try {
+          await this.startRun(agent.id, true);
+        } catch {
+          await advance(
+            Date.now(),
+            "Admission failed; the scheduled time was skipped.",
+          );
         }
       }
     // Each run is user-created. Concurrent work never expands into extra explorers.

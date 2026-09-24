@@ -377,9 +377,33 @@ export async function executeDiscordCommand(
     }
     const requested = z.record(z.string(), z.unknown()).parse(patch);
     // Zod defaults also apply to optional fields. Keep only explicitly supplied settings.
+    const cleared = Object.keys(requested).filter(
+      (key) => requested[key] === null,
+    );
+    ensure(
+      cleared.every((key) =>
+        [
+          "cronExpression",
+          "scheduleStartAt",
+          "scheduleEndAt",
+          "maxScheduledRuns",
+          "maxScheduledMinutes",
+          "maxScheduledCostCents",
+        ].includes(key),
+      ),
+      "This setting cannot be cleared.",
+    );
     const changes = Object.fromEntries(
       Object.entries(
-        z.object(agentSchema.shape).partial().strict().parse(requested),
+        z
+          .object(agentSchema.shape)
+          .partial()
+          .strict()
+          .parse(
+            Object.fromEntries(
+              Object.entries(requested).filter(([, value]) => value !== null),
+            ),
+          ),
       ).filter(([key]) => Object.hasOwn(requested, key)),
     );
     ensure(
@@ -390,14 +414,20 @@ export async function executeDiscordCommand(
     const configured = await api.request<Agent>(
       `/agents/${id}`,
       "PUT",
-      agentSchema.parse({ ...current, ...changes }),
+      agentSchema.parse(
+        Object.fromEntries(
+          Object.entries({ ...current, ...changes }).filter(
+            ([key]) => !cleared.includes(key),
+          ),
+        ),
+      ),
     );
     const project = await api.request<Project>(
       `/projects/${configured.projectId}`,
     );
     return {
       card: { kind: "agent", agent: configured, origin: project.origin },
-      text: `Agent ${configured.id} configured.\nLimits: ${configured.maxMinutes} minutes, ${configured.maxActions} actions, ${configured.maxFindings} findings.\nSchedule interval: ${configured.intervalMinutes} minutes (0 means manual only).\nScope: ${JSON.stringify(configured.rules).slice(0, 900)}\nFull configuration: ${api.origin}/#agent/${configured.id}`,
+      text: `Agent ${configured.id} configured.\nLimits: ${configured.maxMinutes} minutes, ${configured.maxActions} actions, ${configured.maxFindings} findings.\nSchedule: ${configured.cronExpression ?? (configured.intervalMinutes ? `every ${configured.intervalMinutes} minutes` : "manual")}.\nScope: ${JSON.stringify(configured.rules).slice(0, 900)}\nFull configuration: ${api.origin}/#agent/${configured.id}`,
     };
   }
   if (name === "start" || name === "verify-fix") {

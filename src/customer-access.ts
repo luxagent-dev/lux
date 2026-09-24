@@ -3,6 +3,7 @@ import { z } from "zod";
 import { database, PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 import { ensure } from "./domain.ts";
+import { scheduleEnabled } from "./schedule.ts";
 
 import { scopes } from "./customer-permissions.ts";
 import { authenticateOAuth } from "./agent-oauth.ts";
@@ -10,10 +11,10 @@ export { scopes } from "./customer-permissions.ts";
 export type CustomerAccess = { id: string; owner: string; scopes: string[] };
 export function requireSchedulePermission(
   access: CustomerAccess | undefined,
-  agent: { intervalMinutes: number },
+  agent: { intervalMinutes: number; cronExpression?: string },
 ) {
   ensure(
-    !access || agent.intervalMinutes === 0 || access.scopes.includes("run"),
+    !access || !scheduleEnabled(agent) || access.scopes.includes("run"),
     "Scheduled agents require run permission as well as write permission.",
     403,
   );

@@ -200,6 +200,27 @@ try {
     await page.getByLabel("Maximum scheduled runs per month").inputValue(),
     "744",
   );
+  await choose(page.getByLabel("Run frequency"), "Cron expression");
+  await page.getByLabel("Cron expression (five fields)").fill("0 9 * * 1-5 x4");
+  await page.getByLabel("Time zone").fill("America/New_York");
+  await page.getByLabel("Stop after this many scheduled runs").fill("4");
+  await page.getByText("Next planned runs:", { exact: false }).waitFor();
+  await page
+    .getByRole("checkbox", { name: "Stop after a confirmed bug" })
+    .check();
+  await page.getByRole("checkbox", { name: "Failed runs" }).check();
+  await page.getByRole("checkbox", { name: "Schedule completion" }).check();
+  await page.locator("#f-cronExpression").scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "/tmp/lux-finite-schedule-preview.png",
+    animations: "disabled",
+  });
+  await page
+    .getByRole("checkbox", { name: "Stop after a confirmed bug" })
+    .uncheck();
+  await page.getByRole("checkbox", { name: "Failed runs" }).uncheck();
+  await page.getByRole("checkbox", { name: "Schedule completion" }).uncheck();
+  await page.getByLabel("Stop after this many scheduled runs").fill("");
   await choose(page.getByLabel("Run frequency"), "Custom interval");
   assert.equal(
     await page.getByLabel("Minimum interval (minutes)").inputValue(),

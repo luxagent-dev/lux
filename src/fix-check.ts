@@ -280,6 +280,7 @@ function prepareProcedure(
       ],
       task: `Verify the saved failing procedure only. ${finding.steps}`,
       intervalMinutes: 0,
+      cronExpression: undefined,
       maxMinutes: Math.min(10, source.snapshot.agent.maxMinutes),
       maxActions: Math.min(40, source.snapshot.agent.maxActions),
     },
