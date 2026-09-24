@@ -63,6 +63,7 @@ import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
 import { accountCost, runCost } from "./costs.ts";
 import {
   deleteWebhook,
+  listWebhooks,
   saveWebhook,
   sendTestWebhook,
   setWebhookMention,
@@ -101,6 +102,12 @@ export function csrf(owner: string) {
   return createHmac("sha256", process.env.LUX_CSRF_SECRET)
     .update(owner)
     .digest("hex");
+}
+function webhookKind(request: Request) {
+  return z
+    .enum(["automation", "github", "slack", "discord"])
+    .optional()
+    .parse(new URL(request.url).searchParams.get("kind") ?? undefined);
 }
 export async function jsonBody(request: Request, limit = 128000) {
   ensure(
@@ -364,16 +371,19 @@ export async function hostedAPI(
   }
   if (path === "/api/account/costs" && method === "GET")
     return send(await accountCost(store));
+  if (path === "/api/account/webhooks" && method === "GET")
+    return send(await listWebhooks(store));
   if (path === "/api/account/webhook") {
     if (method === "GET") return send(await webhookStatus(store));
     if (method === "PUT")
       return send(await saveWebhook(store, await jsonBody(request, 4096)));
-    if (method === "DELETE") return send(await deleteWebhook(store));
+    if (method === "DELETE")
+      return send(await deleteWebhook(store, webhookKind(request)));
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/webhook/test" && method === "POST") {
     ensure(!access, "Send test messages from Lux settings.", 403);
-    return send(await sendTestWebhook(store));
+    return send(await sendTestWebhook(store, undefined, webhookKind(request)));
   }
   if (path === "/api/account/webhook/mention" && method === "PUT")
     return send(await setWebhookMention(store, await jsonBody(request, 256)));

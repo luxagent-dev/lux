@@ -32,7 +32,10 @@ export const webhookInputSchema = z.discriminatedUnion("kind", [
 ]);
 export type WebhookKind = z.infer<typeof webhookInputSchema>["kind"];
 export const webhookMentionSchema = z
-  .object({ mentionId: z.string().trim().nullable() })
+  .object({
+    mentionId: z.string().trim().nullable(),
+    kind: z.enum(["automation", "github", "slack", "discord"]).optional(),
+  })
   .strict();
 
 type WebhookRow = {
@@ -119,22 +122,14 @@ function displayTarget(kind: WebhookKind, target: string) {
   return url.host;
 }
 
-export async function webhookStatus(
-  store: PostgresStore,
-): Promise<WebhookStatus> {
-  const row = (
-    await store.query("SELECT * FROM lux_webhooks WHERE owner=$1", [
-      store.owner,
-    ])
-  ).rows[0] as
-    | (WebhookRow & {
-        updated_at: Date | string;
-        last_delivery_at: Date | string | null;
-        last_delivery_status: WebhookStatus["lastDeliveryStatus"] | null;
-        last_error: string | null;
-      })
-    | undefined;
-  if (!row) return { configured: false };
+type StatusRow = WebhookRow & {
+  updated_at: Date | string;
+  last_delivery_at: Date | string | null;
+  last_delivery_status: WebhookStatus["lastDeliveryStatus"] | null;
+  last_error: string | null;
+};
+
+function statusFromRow(row: StatusRow): WebhookStatus {
   return {
     configured: true,
     kind: row.kind,
@@ -154,14 +149,36 @@ export async function webhookStatus(
   };
 }
 
+export async function listWebhooks(
+  store: PostgresStore,
+): Promise<WebhookStatus[]> {
+  const rows = (
+    await store.query(
+      "SELECT * FROM lux_webhooks WHERE owner=$1 ORDER BY kind",
+      [store.owner],
+    )
+  ).rows as StatusRow[];
+  return rows.map(statusFromRow);
+}
+
+export async function webhookStatus(
+  store: PostgresStore,
+): Promise<WebhookStatus> {
+  return (await listWebhooks(store))[0] ?? { configured: false };
+}
+
 export async function saveWebhook(store: PostgresStore, input: unknown) {
   const value = webhookValues(input),
     id = randomUUID();
   return store.transaction(async () => {
-    await store.query("DELETE FROM lux_webhook_deliveries WHERE owner=$1", [
+    await store.query(
+      "DELETE FROM lux_webhook_deliveries WHERE owner=$1 AND webhook_id IN (SELECT id FROM lux_webhooks WHERE owner=$1 AND kind=$2)",
+      [store.owner, value.kind],
+    );
+    await store.query("DELETE FROM lux_webhooks WHERE owner=$1 AND kind=$2", [
       store.owner,
+      value.kind,
     ]);
-    await store.query("DELETE FROM lux_webhooks WHERE owner=$1", [store.owner]);
     await store.query(
       "INSERT INTO lux_webhooks(id,owner,kind,target_box,secret_box) VALUES($1,$2,$3,$4,$5)",
       [
@@ -174,18 +191,19 @@ export async function saveWebhook(store: PostgresStore, input: unknown) {
           : null,
       ],
     );
-    return webhookStatus(store);
+    return (await listWebhooks(store)).find((row) => row.kind === value.kind)!;
   });
 }
 
-export async function deleteWebhook(store: PostgresStore) {
+export async function deleteWebhook(store: PostgresStore, kind?: WebhookKind) {
   return store.transaction(async () => {
-    await store.query("DELETE FROM lux_webhook_deliveries WHERE owner=$1", [
-      store.owner,
-    ]);
+    await store.query(
+      "DELETE FROM lux_webhook_deliveries WHERE owner=$1 AND ($2::text IS NULL OR webhook_id IN (SELECT id FROM lux_webhooks WHERE owner=$1 AND kind=$2))",
+      [store.owner, kind ?? null],
+    );
     const changed = await store.query(
-      "DELETE FROM lux_webhooks WHERE owner=$1 RETURNING id",
-      [store.owner],
+      "DELETE FROM lux_webhooks WHERE owner=$1 AND ($2::text IS NULL OR kind=$2) RETURNING id",
+      [store.owner, kind ?? null],
     );
     ensure(changed.rowCount, "Outgoing webhook not found.", 404);
     return { deleted: true };
@@ -193,14 +211,16 @@ export async function deleteWebhook(store: PostgresStore) {
 }
 
 export async function setWebhookMention(store: PostgresStore, input: unknown) {
-  const { mentionId } = webhookMentionSchema.parse(input);
+  const { mentionId, kind } = webhookMentionSchema.parse(input);
   return store.transaction(async () => {
-    const row = (
+    const rows = (
       await store.query(
-        "SELECT kind FROM lux_webhooks WHERE owner=$1 FOR UPDATE",
-        [store.owner],
+        "SELECT id,kind FROM lux_webhooks WHERE owner=$1 AND ($2::text IS NULL OR kind=$2) FOR UPDATE",
+        [store.owner, kind ?? null],
       )
-    ).rows[0] as Pick<WebhookRow, "kind"> | undefined;
+    ).rows as Pick<WebhookRow, "id" | "kind">[];
+    ensure(kind || rows.length <= 1, "Choose a webhook destination.");
+    const row = rows[0];
     ensure(row, "Save an outgoing webhook first.", 404);
     ensure(
       row.kind === "slack" || row.kind === "discord",
@@ -214,10 +234,12 @@ export async function setWebhookMention(store: PostgresStore, input: unknown) {
         `Use a valid ${row.kind === "slack" ? "Slack member" : "Discord user"} ID.`,
       );
     await store.query(
-      "UPDATE lux_webhooks SET mention_id=$2,updated_at=now() WHERE owner=$1",
-      [store.owner, mentionId || null],
+      "UPDATE lux_webhooks SET mention_id=$2,updated_at=now() WHERE id=$1",
+      [row.id, mentionId || null],
     );
-    return webhookStatus(store);
+    return (await listWebhooks(store)).find(
+      (saved) => saved.kind === row.kind,
+    )!;
   });
 }
 
@@ -229,9 +251,9 @@ export async function queueConfirmedFinding(
   if (finding.status !== "confirmed" && !finding.regressionOf) return;
   await store.query(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
-     SELECT $2,$1,id,$3 FROM lux_webhooks WHERE owner=$1
+     SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
      ON CONFLICT(webhook_id,finding_id) DO NOTHING`,
-    [store.owner, randomUUID(), finding.id],
+    [store.owner, finding.id],
   );
 }
 
@@ -332,19 +354,28 @@ function webhookRequest(
 export async function sendTestWebhook(
   store: PostgresStore,
   send: typeof safeRequest = safeRequest,
+  kind?: WebhookKind,
 ) {
+  if (!kind) {
+    const rows = await store.query(
+      "SELECT id FROM lux_webhooks WHERE owner=$1",
+      [store.owner],
+    );
+    ensure((rows.rowCount ?? 0) <= 1, "Choose a webhook destination.");
+  }
   const row = (
     await store.query(
       `UPDATE lux_webhooks SET last_test_at=now()
-       WHERE owner=$1 AND (last_test_at IS NULL OR last_test_at<=now()-interval '1 minute')
+       WHERE owner=$1 AND ($2::text IS NULL OR kind=$2)
+         AND (last_test_at IS NULL OR last_test_at<=now()-interval '1 minute')
        RETURNING *`,
-      [store.owner],
+      [store.owner, kind ?? null],
     )
   ).rows[0] as WebhookRow | undefined;
   if (!row) {
     const configured = await store.query(
-      "SELECT 1 FROM lux_webhooks WHERE owner=$1",
-      [store.owner],
+      "SELECT 1 FROM lux_webhooks WHERE owner=$1 AND ($2::text IS NULL OR kind=$2)",
+      [store.owner, kind ?? null],
     );
     ensure(configured.rowCount, "Save an outgoing webhook first.", 404);
     throw new UserError("Wait one minute before another test message.", 429);

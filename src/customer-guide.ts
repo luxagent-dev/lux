@@ -21,7 +21,7 @@ export const customerGuide = {
   openaiKey:
     "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
   outgoingWebhook:
-    "Configure one outgoing webhook with PUT /account/webhook. Lux queues each new confirmed finding and each verified recurrence after a fix (finding.reopened) in the same database transaction as the finding update. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a webhook cancels its pending deliveries. GET returns status and a safe target label, never a secret or URL query. DELETE stops future delivery.",
+    "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues each new confirmed finding and each verified recurrence after a fix (finding.reopened) in the same database transaction as the finding update. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:
     "Read GET /agents/{id}, then POST /agents with its assignment fields, a new name, the destination projectId, and intervalMinutes:0. Use a new Idempotency-Key. Send only fields in the agent schema. The destination must belong to your account and provide the selected MCP tools. Its URL, credentials, and project notes apply to the copy. Runs and history are not copied. Review the target scope before enabling a schedule.",
   scheduledAgents:
@@ -92,25 +92,31 @@ export const customerGuide = {
       "GET",
       "/account/webhook",
       "read",
-      "Return outgoing webhook status and a safe target label",
+      "Return the first outgoing webhook status for older clients",
+    ],
+    [
+      "GET",
+      "/account/webhooks",
+      "read",
+      "List all outgoing webhook statuses and safe target labels",
     ],
     [
       "PUT",
       "/account/webhook",
       "credentials",
-      "Save user automation {kind,url,secret}, GitHub {kind,repository,token}, Slack {kind,url}, or Discord {kind,url}",
+      "Save or replace one destination: user automation {kind,url,secret}, GitHub {kind,repository,token}, Slack {kind,url}, or Discord {kind,url}",
     ],
     [
       "DELETE",
       "/account/webhook",
       "credentials",
-      "Stop outgoing delivery and cancel pending deliveries",
+      "Stop one destination with ?kind=, or all if kind is omitted",
     ],
     [
       "PUT",
       "/account/webhook/mention",
       "credentials",
-      "Set {mentionId} to a Slack member ID or Discord user ID, or null for a channel message. The webhook must already be saved.",
+      "Set {kind,mentionId} for Slack or Discord; use null for a channel message. The webhook must already be saved.",
     ],
     [
       "PUT",
