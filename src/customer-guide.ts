@@ -101,6 +101,12 @@ export const customerGuide = {
     ],
     [
       "PUT",
+      "/account/webhook/mention",
+      "credentials",
+      "Set {mentionId} to a Slack member ID or Discord user ID, or null for a channel message. The webhook must already be saved.",
+    ],
+    [
+      "PUT",
       "/account",
       "write",
       "Set user limits: {concurrentRuns,monthlyMinutes}, up to the account allowance returned by GET /account. Ask the operator to raise the allowance.",

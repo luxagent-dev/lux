@@ -31,6 +31,9 @@ export const webhookInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("discord"), url: endpoint }).strict(),
 ]);
 export type WebhookKind = z.infer<typeof webhookInputSchema>["kind"];
+export const webhookMentionSchema = z
+  .object({ mentionId: z.string().trim().nullable() })
+  .strict();
 
 type WebhookRow = {
   id: string;
@@ -38,6 +41,7 @@ type WebhookRow = {
   kind: WebhookKind;
   target_box: string;
   secret_box: string | null;
+  mention_id: string | null;
 };
 type DeliveryRow = {
   id: string;
@@ -51,6 +55,7 @@ export type WebhookStatus = {
   configured: boolean;
   kind?: WebhookKind;
   target?: string;
+  mentionId?: string;
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";
@@ -137,6 +142,7 @@ export async function webhookStatus(
       row.kind,
       unseal(row.target_box, context(row, "target")),
     ),
+    ...(row.mention_id ? { mentionId: row.mention_id } : {}),
     updatedAt: new Date(row.updated_at).toISOString(),
     ...(row.last_delivery_at
       ? { lastDeliveryAt: new Date(row.last_delivery_at).toISOString() }
@@ -183,6 +189,35 @@ export async function deleteWebhook(store: PostgresStore) {
     );
     ensure(changed.rowCount, "Outgoing webhook not found.", 404);
     return { deleted: true };
+  });
+}
+
+export async function setWebhookMention(store: PostgresStore, input: unknown) {
+  const { mentionId } = webhookMentionSchema.parse(input);
+  return store.transaction(async () => {
+    const row = (
+      await store.query(
+        "SELECT kind FROM lux_webhooks WHERE owner=$1 FOR UPDATE",
+        [store.owner],
+      )
+    ).rows[0] as Pick<WebhookRow, "kind"> | undefined;
+    ensure(row, "Save an outgoing webhook first.", 404);
+    ensure(
+      row.kind === "slack" || row.kind === "discord",
+      "User mentions require a Slack or Discord webhook.",
+    );
+    if (mentionId)
+      ensure(
+        row.kind === "slack"
+          ? /^[UW][A-Z0-9]{2,31}$/.test(mentionId)
+          : /^\d{15,22}$/.test(mentionId),
+        `Use a valid ${row.kind === "slack" ? "Slack member" : "Discord user"} ID.`,
+      );
+    await store.query(
+      "UPDATE lux_webhooks SET mention_id=$2,updated_at=now() WHERE owner=$1",
+      [store.owner, mentionId || null],
+    );
+    return webhookStatus(store);
   });
 }
 
@@ -233,18 +268,26 @@ function clip(value: string, limit: number) {
   return value.length <= limit ? value : `${value.slice(0, limit - 1)}…`;
 }
 
+function slackText(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 function webhookRequest(
   row: WebhookRow,
-  delivery: DeliveryRow,
-  finding: Finding,
-  run: Run,
+  event:
+    | ReturnType<typeof eventPayload>
+    | { id: string; type: "webhook.test"; createdAt: string },
+  summary: string,
 ) {
   const target = unseal(row.target_box, context(row, "target"));
   const secret = row.secret_box
     ? unseal(row.secret_box, context(row, "secret"))
     : undefined;
-  const event = eventPayload(delivery, finding, run);
-  const summary = `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`;
+  const mention = row.mention_id;
+  const message = mention ? `<@${mention}>\n${summary}` : summary;
   let body: string;
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -253,27 +296,30 @@ function webhookRequest(
   if (row.kind === "github") {
     ensure(secret, "GitHub token is unavailable.");
     body = JSON.stringify({
-      event_type: finding.regressionOf
-        ? "lux_finding_reopened"
-        : "lux_finding_confirmed",
+      event_type: `lux_${event.type.replaceAll(".", "_")}`,
       client_payload: event,
     });
     headers.accept = "application/vnd.github+json";
     headers.authorization = `Bearer ${secret}`;
     headers["x-github-api-version"] = "2022-11-28";
   } else if (row.kind === "slack")
-    body = JSON.stringify({ text: clip(summary, 3900) });
+    body = JSON.stringify({
+      text: clip(
+        `${mention ? `<@${mention}>\n` : ""}${slackText(summary)}`,
+        3900,
+      ),
+    });
   else if (row.kind === "discord")
     body = JSON.stringify({
-      content: clip(summary, 1900),
-      allowed_mentions: { parse: [] },
+      content: clip(message, 1900),
+      allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },
     });
   else {
     ensure(secret, "Signing secret is unavailable.");
     body = JSON.stringify(event);
     const timestamp = Math.floor(Date.now() / 1000).toString();
     headers["x-lux-event"] = event.type;
-    headers["x-lux-delivery"] = delivery.id;
+    headers["x-lux-delivery"] = event.id;
     headers["x-lux-timestamp"] = timestamp;
     headers["x-lux-signature"] = `sha256=${createHmac("sha256", secret)
       .update(`${timestamp}.${body}`)
@@ -281,6 +327,51 @@ function webhookRequest(
   }
   ensure(Buffer.byteLength(body) <= 64000, "Webhook payload is too large.");
   return { target, body, headers };
+}
+
+export async function sendTestWebhook(
+  store: PostgresStore,
+  send: typeof safeRequest = safeRequest,
+) {
+  const row = (
+    await store.query(
+      `UPDATE lux_webhooks SET last_test_at=now()
+       WHERE owner=$1 AND (last_test_at IS NULL OR last_test_at<=now()-interval '1 minute')
+       RETURNING *`,
+      [store.owner],
+    )
+  ).rows[0] as WebhookRow | undefined;
+  if (!row) {
+    const configured = await store.query(
+      "SELECT 1 FROM lux_webhooks WHERE owner=$1",
+      [store.owner],
+    );
+    ensure(configured.rowCount, "Save an outgoing webhook first.", 404);
+    throw new UserError("Wait one minute before another test message.", 429);
+  }
+  const request = webhookRequest(
+    row,
+    {
+      id: randomUUID(),
+      type: "webhook.test",
+      createdAt: new Date().toISOString(),
+    },
+    "Lux test notification. New confirmed findings will appear here.",
+  );
+  const response = await send(request.target, {
+    method: "POST",
+    body: request.body,
+    headers: request.headers,
+    allowLocal: localRuntime(),
+    signal: AbortSignal.timeout(10000),
+    maxBytes: 0,
+  });
+  ensure(
+    response.status >= 200 && response.status < 300,
+    `Webhook returned HTTP ${response.status}.`,
+    502,
+  );
+  return { sent: true };
 }
 
 async function claimDelivery() {
@@ -335,7 +426,12 @@ export async function deliverPendingWebhooks(
         "Finding is not confirmed.",
       );
       const run = await store.get("run", finding.runId);
-      const request = webhookRequest(row, delivery, finding, run);
+      const event = eventPayload(delivery, finding, run);
+      const request = webhookRequest(
+        row,
+        event,
+        `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`,
+      );
       const response = await send(request.target, {
         method: "POST",
         body: request.body,

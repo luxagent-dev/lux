@@ -54,7 +54,8 @@ export function requiredScope(
   path: string,
 ): (typeof scopes)[number] {
   if (method === "GET") return "read";
-  if (/\/account\/(?:openai-key|webhook)$/.test(path)) return "credentials";
+  if (/\/account\/(?:openai-key|webhook(?:\/(?:test|mention))?)$/.test(path))
+    return "credentials";
   if (/\/(?:login-)?credentials$/.test(path)) return "credentials";
   if (method === "DELETE" || /\/cleanup$/.test(path)) return "cleanup";
   if (/\/runs$|\/control$|\/verify-fix$|\/preflight$|\/continue$/.test(path))
