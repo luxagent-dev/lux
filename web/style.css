@@ -678,6 +678,128 @@ pre {
   flex: 1;
   text-decoration: none;
 }
+.finding-queue-toolbar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.queue-row-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(112px, 1fr));
+  align-items: center;
+  gap: 8px;
+  width: min(52%, 510px);
+}
+.queue-notifications {
+  margin-bottom: 16px;
+  padding: 16px;
+}
+.queue-notification {
+  display: grid;
+  width: 100%;
+  padding: 12px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--color-kumo-line);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.queue-notification:last-child {
+  border-bottom: 0;
+}
+.finding-queue-detail {
+  display: grid;
+  gap: 12px;
+}
+.queue-detail-card {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+.error-text {
+  margin: 0;
+  color: var(--color-kumo-danger);
+  font-size: 12px;
+}
+.queue-detail-card section {
+  display: grid;
+  gap: 6px;
+}
+.queue-detail-card section h3,
+.queue-detail-heading h2,
+.queue-detail-heading p {
+  margin: 0;
+}
+.queue-detail-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.queue-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(150px, 1fr));
+  gap: 8px;
+}
+.queue-controls > :last-child {
+  grid-column: 1 / -1;
+}
+.queue-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.queue-close-reason {
+  margin: 0;
+  color: var(--color-kumo-default);
+}
+.queue-activity-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-kumo-line);
+}
+.queue-settings-tabs,
+.queue-settings-section,
+.queue-invite-link {
+  display: grid;
+  gap: 12px;
+}
+.queue-settings-tabs {
+  grid-template-columns: repeat(2, max-content);
+  margin-bottom: 16px;
+}
+.queue-team-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+}
+.queue-invite-form,
+.queue-workflow-row,
+.queue-new-state {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 220px) auto;
+  align-items: end;
+  gap: 8px;
+}
+.queue-new-state {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.queue-save-workflow {
+  justify-self: end;
+}
+.queue-invite-link p {
+  margin: 0;
+}
 .list-card [aria-label="Pagination"] {
   padding: 12px 14px;
   border-top: 1px solid var(--color-kumo-line);
@@ -1391,6 +1513,25 @@ pre {
   .record-row {
     align-items: stretch;
     flex-direction: column;
+  }
+  .queue-row-controls {
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .queue-detail-heading {
+    flex-direction: column;
+  }
+  .queue-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .queue-controls > :last-child {
+    grid-column: auto;
+  }
+  .queue-team-row,
+  .queue-invite-form,
+  .queue-workflow-row,
+  .queue-new-state {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

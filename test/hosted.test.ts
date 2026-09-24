@@ -253,7 +253,13 @@ test(
     );
     await pool.query(
       await readFile(
-        new URL("../migrations/011_cost_observability.sql", import.meta.url),
+        new URL("../migrations/011_finding_queue.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/012_cost_observability.sql", import.meta.url),
         "utf8",
       ),
     );

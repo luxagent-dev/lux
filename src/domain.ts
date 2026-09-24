@@ -396,6 +396,10 @@ export interface Finding extends RecordBase {
   latestOccurrenceId?: string;
   resolution?: "open" | "fixed" | "still_failing";
   fixRunId?: string;
+  priority?: "urgent" | "high" | "normal" | "low";
+  queueState?: string;
+  assigneeId?: string;
+  closeReason?: string;
 }
 export interface Coverage extends RecordBase {
   runId: string;

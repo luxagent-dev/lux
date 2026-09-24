@@ -66,6 +66,10 @@ import {
   weekDays,
   type Detail,
   type CostReport,
+  type FindingQueue,
+  type FindingQueueDetail,
+  type FindingQueueHistoryItem,
+  type FindingWorkspace,
   type RequestFn,
   type Route,
   type RunSummary,
@@ -82,6 +86,7 @@ import {
 import { AgentConnectionDialog } from "./agent-connection.tsx";
 import { QuickStart } from "./quickstart.tsx";
 import { LinearFindingDialog, LinearSettingsDialog } from "./linear.tsx";
+import { FindingQueueSettingsDialog } from "./finding-queue-settings.tsx";
 
 type DialogName =
   "workspace" | "tokens" | "openai" | "webhook" | "connections" | "linear";
@@ -89,6 +94,7 @@ type DialogName =
 export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
   const [detail, setDetail] = useState<Detail>();
+  const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
   const [route, setRoute] = useState<Route>({ name: "agents" });
   const [notice, setNoticeState] = useState({
     message: "",
@@ -111,6 +117,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const loading = useRef<Promise<void> | undefined>(undefined);
+  const acceptedInvite = useRef("");
+  const queueFindingUpdatedAt = useRef(0);
 
   const request = useCallback<RequestFn>(
     async <T,>(path: string, method = "GET", data?: unknown) => {
@@ -129,30 +137,82 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     [state?.csrf],
   );
 
-  const refresh = useCallback(() => {
-    // Writes need a fresh read after an older poll has completed.
-    const next = (loading.current || Promise.resolve()).then(async () => {
-      try {
-        const next = await request<State>("/api/state");
-        setState(next);
-        const runId =
-          route.name === "run"
-            ? route.id
-            : route.name === "finding"
-              ? next.findings.find((finding) => finding.id === route.id)?.runId
-              : undefined;
-        setDetail(
-          runId ? await request<Detail>(`/api/runs/${runId}`) : undefined,
+  const refresh = useCallback(
+    (forceQueueFinding = false) => {
+      // Writes need a fresh read after an older poll has completed.
+      const next = (loading.current || Promise.resolve()).then(async () => {
+        try {
+          const next = await request<State>("/api/state");
+          setState(next);
+          if (route.name === "finding") {
+            setDetail(undefined);
+            if (
+              forceQueueFinding ||
+              !queueFinding ||
+              queueFinding.finding.id !== route.id ||
+              Date.now() - queueFindingUpdatedAt.current >= 30000
+            ) {
+              setQueueFinding(
+                await request<FindingQueueDetail>(
+                  `/api/findings/${route.id}/queue`,
+                ),
+              );
+              queueFindingUpdatedAt.current = Date.now();
+            }
+          } else {
+            setQueueFinding(undefined);
+            queueFindingUpdatedAt.current = 0;
+            setDetail(
+              route.name === "run"
+                ? await request<Detail>(`/api/runs/${route.id}`)
+                : undefined,
+            );
+          }
+        } catch (cause) {
+          setNotice(
+            cause instanceof Error ? cause.message : "Cannot reach Lux.",
+          );
+        }
+      });
+      loading.current = next;
+      return next.finally(() => {
+        if (loading.current === next) loading.current = undefined;
+      });
+    },
+    [request, route, queueFinding],
+  );
+
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get(
+      "findingInvite",
+    );
+    if (!token || !state?.csrf || acceptedInvite.current === token) return;
+    acceptedInvite.current = token;
+    void request<{ joined: boolean; workspaceOwner: string }>(
+      "/api/findings/team/invites/accept",
+      "POST",
+      { token },
+    )
+      .then((result) => {
+        localStorage.setItem("lux-finding-workspace", result.workspaceOwner);
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}#findings`,
         );
-      } catch (cause) {
-        setNotice(cause instanceof Error ? cause.message : "Cannot reach Lux.");
-      }
-    });
-    loading.current = next;
-    return next.finally(() => {
-      if (loading.current === next) loading.current = undefined;
-    });
-  }, [request, route]);
+        window.dispatchEvent(new Event("lux:finding-workspace"));
+        notify("You joined the finding queue.");
+        navigate("findings");
+      })
+      .catch((cause) => {
+        acceptedInvite.current = "";
+        setNotice(
+          cause instanceof Error
+            ? cause.message
+            : "Could not accept invitation.",
+        );
+      });
+  }, [request, state?.csrf]);
 
   useEffect(() => {
     if (
@@ -359,8 +419,10 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               route={route}
               state={state}
               detail={detail}
+              queueFinding={queueFinding}
               search={search}
               projectFilter={projectFilter}
+              setProjectFilter={setProjectFilter}
               runPage={runPage}
               setRunPage={setRunPage}
               runTab={runTab}
@@ -931,15 +993,17 @@ function WorkspaceView(props: {
   route: Route;
   state: State;
   detail?: Detail;
+  queueFinding?: FindingQueueDetail;
   search: string;
   projectFilter: string;
+  setProjectFilter: (value: string) => void;
   runPage: number;
   setRunPage: (page: number) => void;
   runTab: string;
   setRunTab: (tab: string) => void;
   request: RequestFn;
   act: (action: () => Promise<void>) => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: (forceQueueFinding?: boolean) => Promise<void>;
   openEditor: (editor: EditorState) => void;
   start: (id: string) => void;
   startProgress?: RunStartProgress;
@@ -960,12 +1024,14 @@ function WorkspaceView(props: {
   if (props.route.name === "agent")
     return <AgentView {...props} id={props.route.id} />;
   if (props.route.name === "finding")
-    return props.detail ? (
-      <FindingView {...props} detail={props.detail} id={props.route.id} />
+    return props.queueFinding ? (
+      <FindingView
+        {...props}
+        queueFinding={props.queueFinding}
+        id={props.route.id}
+      />
     ) : (
-      <EmptyState title="Finding not found">
-        This finding is not available in this workspace.
-      </EmptyState>
+      <SkeletonView />
     );
   if (props.route.name === "findings") return <FindingsView {...props} />;
   if (props.route.name === "runs") return <RunsView {...props} />;
@@ -1335,78 +1401,639 @@ function RunList({
 }
 
 function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
-  const findings = props.state.findings.filter(
-    (finding) =>
-      finding.status === "confirmed" &&
-      (!props.projectFilter || finding.projectId === props.projectFilter) &&
-      `${finding.title} ${finding.surface}`
-        .toLowerCase()
-        .includes(props.search.toLowerCase()),
-  );
-  if (!findings.length)
-    return (
-      <EmptyState title="No confirmed findings">
-        Findings appear after the recorded evidence passes verification.
-      </EmptyState>
+  return <FindingQueueView {...props} />;
+}
+
+function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
+  const [workspaces, setWorkspaces] = useState<FindingWorkspace[]>([]);
+  const [workspaceOwner, setWorkspaceOwner] = useState("");
+  const [queue, setQueue] = useState<FindingQueue>();
+  const [members, setMembers] = useState<
+    { userId: string; email: string; role: string }[]
+  >([]);
+  const [notifications, setNotifications] = useState<
+    {
+      id: string;
+      workspaceOwner: string;
+      findingId: string;
+      kind: string;
+      title: string;
+      createdAt: string;
+      readAt?: string;
+    }[]
+  >([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [priority, setPriority] = useState("");
+  const [severity, setSeverity] = useState("");
+  const [queueState, setQueueState] = useState("");
+  const [assignee, setAssignee] = useState("");
+  const [includeClosed, setIncludeClosed] = useState(false);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [unreadChanged, setUnreadChanged] = useState(0);
+  const sequence = useRef(0);
+  const loadWorkspaces = useCallback(async () => {
+    const values = await props.request<FindingWorkspace[]>(
+      "/api/findings/workspaces",
     );
+    setWorkspaces(values);
+    const saved = localStorage.getItem("lux-finding-workspace");
+    const selected =
+      values.find((item) => item.owner === saved) ||
+      values.find((item) => item.current) ||
+      values[0];
+    if (selected) setWorkspaceOwner(selected.owner);
+  }, [props.request]);
+  useEffect(() => {
+    void loadWorkspaces().catch((cause) =>
+      setError(
+        cause instanceof Error ? cause.message : "Cannot load finding queues.",
+      ),
+    );
+    const update = () => void loadWorkspaces();
+    window.addEventListener("lux:finding-workspace", update);
+    return () => window.removeEventListener("lux:finding-workspace", update);
+  }, [loadWorkspaces]);
+  useEffect(() => {
+    setPage(1);
+  }, [props.search, props.projectFilter]);
+  useEffect(() => {
+    if (!workspaceOwner) return;
+    localStorage.setItem("lux-finding-workspace", workspaceOwner);
+    void props
+      .request<{ members: { userId: string; email: string; role: string }[] }>(
+        `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
+      )
+      .then((team) => setMembers(team.members))
+      .catch(() => setMembers([]));
+  }, [props.request, workspaceOwner]);
+  useEffect(() => {
+    if (!workspaceOwner) return;
+    const requestNumber = ++sequence.current;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      void props
+        .request<FindingQueue>("/api/findings/search", "POST", {
+          search: props.search,
+          projectId: props.projectFilter || undefined,
+          state: queueState || undefined,
+          priority: priority || undefined,
+          severity: severity || undefined,
+          assigneeId: assignee === "unassigned" ? "" : assignee || undefined,
+          includeClosed,
+          page,
+          pageSize: 50,
+          workspaceOwner,
+        })
+        .then((value) => {
+          if (sequence.current === requestNumber) setQueue(value);
+        })
+        .catch((cause) => {
+          if (sequence.current === requestNumber)
+            setError(
+              cause instanceof Error ? cause.message : "Cannot load findings.",
+            );
+        })
+        .finally(() => {
+          if (sequence.current === requestNumber) setLoading(false);
+        });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [
+    props.request,
+    props.search,
+    props.projectFilter,
+    queueState,
+    priority,
+    severity,
+    assignee,
+    includeClosed,
+    page,
+    workspaceOwner,
+    revision,
+  ]);
+  const loadNotifications = useCallback(async () => {
+    setNotifications(
+      await props.request<typeof notifications>("/api/findings/notifications"),
+    );
+  }, [props.request]);
+  useEffect(() => {
+    void loadNotifications().catch(() => undefined);
+  }, [loadNotifications, unreadChanged]);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setRevision((value) => value + 1);
+      setUnreadChanged((value) => value + 1);
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const updateFinding = async (finding: Finding, body: unknown) => {
+    setError("");
+    try {
+      await props.request(`/api/findings/${finding.id}/queue`, "PUT", body);
+      setRevision((value) => value + 1);
+      setUnreadChanged((value) => value + 1);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not update finding.",
+      );
+    }
+  };
+  const clearFilters = () => {
+    props.setProjectFilter("");
+    setQueueState("");
+    setPriority("");
+    setSeverity("");
+    setAssignee("");
+    setPage(1);
+  };
+  const openNotification = async (item: (typeof notifications)[number]) => {
+    if (!item.readAt) {
+      try {
+        await props.request("/api/findings/notifications/read", "POST", {
+          ids: [item.id],
+          workspaceOwner: item.workspaceOwner,
+        });
+        setUnreadChanged((value) => value + 1);
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not mark this notification as read.",
+        );
+      }
+    }
+    navigate(`finding/${item.findingId}`);
+  };
+  const unread = notifications.filter((item) => !item.readAt).length;
+  const selectedWorkspace = workspaces.find(
+    (item) => item.owner === workspaceOwner,
+  );
+  const assigneeOptions = Object.fromEntries(
+    members.map((member) => [
+      member.userId,
+      member.role === "owner"
+        ? "Workspace owner"
+        : member.email || member.userId,
+    ]),
+  );
   return (
-    <LayerCard className="list-card">
-      <div className="list-heading">
-        <span>{findings.length} findings</span>
+    <div className="finding-queue-view">
+      <div className="finding-queue-toolbar">
+        <Select
+          aria-label="Finding queue"
+          value={workspaceOwner || null}
+          items={Object.fromEntries(
+            workspaces.map((item) => [
+              item.owner,
+              item.current ? "My queue" : item.name,
+            ]),
+          )}
+          onValueChange={(value) => {
+            setWorkspaceOwner(String(value || ""));
+            setPage(1);
+            clearFilters();
+          }}
+          placeholder="Choose queue"
+        />
+        <Select
+          aria-label="Filter by project"
+          value={props.projectFilter || null}
+          items={{
+            "": "All projects",
+            ...Object.fromEntries(
+              (queue?.projects || []).map((project) => [
+                project.id,
+                project.name,
+              ]),
+            ),
+          }}
+          onValueChange={(value) => {
+            props.setProjectFilter(String(value || ""));
+            setPage(1);
+          }}
+          placeholder="All projects"
+        />
+        <Select
+          aria-label="Filter by state"
+          value={queueState || null}
+          items={{
+            "": "All states",
+            ...Object.fromEntries(
+              (queue?.workflow || []).map((state) => [state.key, state.name]),
+            ),
+          }}
+          onValueChange={(value) => {
+            setQueueState(String(value || ""));
+            setPage(1);
+          }}
+          placeholder="All states"
+        />
+        <Select
+          aria-label="Filter by priority"
+          value={priority || null}
+          items={{
+            "": "All priorities",
+            urgent: "Urgent",
+            high: "High",
+            normal: "Normal",
+            low: "Low",
+          }}
+          onValueChange={(value) => {
+            setPriority(String(value || ""));
+            setPage(1);
+          }}
+          placeholder="All priorities"
+        />
+        <Select
+          aria-label="Filter by severity"
+          value={severity || null}
+          items={{
+            "": "All severities",
+            critical: "Critical",
+            high: "High",
+            medium: "Medium",
+            low: "Low",
+          }}
+          onValueChange={(value) => {
+            setSeverity(String(value || ""));
+            setPage(1);
+          }}
+          placeholder="All severities"
+        />
+        <Select
+          aria-label="Filter by assignee"
+          value={assignee || null}
+          items={{ "": "Anyone", unassigned: "Unassigned", ...assigneeOptions }}
+          onValueChange={(value) => {
+            setAssignee(String(value || ""));
+            setPage(1);
+          }}
+          placeholder="Anyone"
+        />
+        <Checkbox
+          label="Include closed"
+          checked={includeClosed}
+          onCheckedChange={(value) => {
+            setIncludeClosed(value);
+            setPage(1);
+          }}
+        />
+        <Button variant="secondary" onClick={() => setShowSettings(true)}>
+          Queue settings
+        </Button>
+        <Button
+          variant="secondary"
+          onClick={() => setShowNotifications((value) => !value)}
+        >
+          Notifications{unread ? ` (${unread})` : ""}
+        </Button>
       </div>
-      {findings.map((finding) => (
-        <div className="finding-list-row" key={finding.id}>
-          <Link href={`#finding/${finding.id}`}>
-            <span className="name">{finding.title}</span>
-            <span className="sub scope">{finding.surface}</span>
-            <span className="sub">
-              {finding.occurrenceCount || 1} observation
-              {finding.occurrenceCount === 1 ? "" : "s"} · Last observed{" "}
-              {date(finding.lastObservedAt || finding.createdAt)}
-            </span>
-          </Link>
-          <FindingResolution
-            finding={finding}
-            state={props.state}
-            request={props.request}
-            act={props.act}
-          />
+      {showNotifications ? (
+        <LayerCard className="queue-notifications">
+          <h3>Notifications</h3>
+          {notifications.length ? (
+            notifications.map((item) => (
+              <button
+                type="button"
+                className="queue-notification"
+                key={item.id}
+                onClick={() => void openNotification(item)}
+              >
+                {item.title}
+                <span className="sub">
+                  {item.kind === "assigned"
+                    ? "Assigned to you"
+                    : "Finding updated"}{" "}
+                  · {date(item.createdAt)}
+                </span>
+              </button>
+            ))
+          ) : (
+            <p>No notifications yet.</p>
+          )}
+        </LayerCard>
+      ) : null}
+      {error ? (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <LayerCard className="list-card">
+        <div className="list-heading">
+          <span>
+            {loading ? "Loading findings…" : `${queue?.total ?? 0} findings`}
+          </span>
+          <Button variant="ghost" onClick={clearFilters}>
+            Clear filters
+          </Button>
         </div>
-      ))}
-    </LayerCard>
+        {!loading && !queue?.items.length ? (
+          <EmptyState title="No findings match these filters">
+            Try a different state, project, priority, or search.
+          </EmptyState>
+        ) : null}
+        <div className="finding-queue-list">
+          {queue?.items.map((finding) => (
+            <div className="finding-list-row queue-row" key={finding.id}>
+              <Link href={`#finding/${finding.id}`}>
+                <span className="name">{finding.title}</span>
+                <span className="sub">
+                  {finding.projectName} · {finding.surface}
+                </span>
+                <span className="sub">
+                  {finding.status} verification · {finding.severity} severity ·{" "}
+                  {date(finding.createdAt)}
+                </span>
+                {finding.observationCount && finding.observationCount > 1 ? (
+                  <span className="sub">
+                    {finding.observationCount} observations
+                  </span>
+                ) : null}
+              </Link>
+              <div className="queue-row-controls">
+                <Select
+                  aria-label={`Priority for ${finding.title}`}
+                  value={finding.priority || "normal"}
+                  items={{
+                    urgent: "Urgent",
+                    high: "High",
+                    normal: "Normal",
+                    low: "Low",
+                  }}
+                  onValueChange={(value) =>
+                    void updateFinding(finding, { priority: String(value) })
+                  }
+                />
+                <Select
+                  aria-label={`State for ${finding.title}`}
+                  value={finding.queueState || "triage"}
+                  items={Object.fromEntries(
+                    (queue?.workflow || []).map((item) => [
+                      item.key,
+                      item.name,
+                    ]),
+                  )}
+                  onValueChange={(value) => {
+                    const next = queue?.workflow.find(
+                      (item) => item.key === value,
+                    );
+                    if (next?.category !== "open")
+                      navigate(`finding/${finding.id}`);
+                    else void updateFinding(finding, { state: String(value) });
+                  }}
+                />
+                <Select
+                  aria-label={`Assignee for ${finding.title}`}
+                  value={finding.assigneeId || ""}
+                  items={{ "": "Unassigned", ...assigneeOptions }}
+                  onValueChange={(value) =>
+                    void updateFinding(finding, {
+                      assigneeId: String(value || "") || null,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+        {queue && queue.total > queue.pageSize ? (
+          <Pagination
+            page={page}
+            perPage={queue.pageSize}
+            totalCount={queue.total}
+            setPage={setPage}
+            controls="simple"
+          />
+        ) : null}
+      </LayerCard>
+      {showSettings && selectedWorkspace ? (
+        <FindingQueueSettingsDialog
+          workspace={selectedWorkspace}
+          request={props.request}
+          close={() => setShowSettings(false)}
+          saved={() => {
+            setRevision((value) => value + 1);
+            void loadWorkspaces();
+          }}
+        />
+      ) : null}
+    </div>
   );
 }
 
 function FindingView({
   id,
-  detail,
+  queueFinding,
   state,
-  request,
   act,
-  notify,
+  request,
   refresh,
-}: Parameters<typeof WorkspaceView>[0] & { id: string; detail: Detail }) {
-  const finding =
-    state.findings.find((item) => item.id === id) ??
-    detail.findings.find((item) => item.id === id);
-  if (!finding)
-    return (
-      <EmptyState title="Finding not found">
-        This finding is not available in this workspace.
-      </EmptyState>
-    );
+  notify,
+}: Parameters<typeof WorkspaceView>[0] & {
+  id: string;
+  queueFinding: FindingQueueDetail;
+}) {
+  const { finding, activity, workflow, workspaceOwner, canVerify } =
+    queueFinding;
+  const [members, setMembers] = useState<
+    { userId: string; email: string; role: string }[]
+  >([]);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [runDetail, setRunDetail] = useState<Detail>();
+  useEffect(() => {
+    void request<Detail>(`/api/runs/${finding.runId}`)
+      .then(setRunDetail)
+      .catch(() => setRunDetail(undefined));
+  }, [finding.runId, request]);
+  useEffect(() => {
+    void request<{
+      members: { userId: string; email: string; role: string }[];
+    }>(
+      `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
+    )
+      .then((team) => setMembers(team.members))
+      .catch(() => setMembers([]));
+  }, [request, workspaceOwner]);
+  const update = async (body: unknown) => {
+    setError("");
+    try {
+      await request(`/api/findings/${id}/queue`, "PUT", body);
+      await refresh(true);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not update the finding.",
+      );
+    }
+  };
+  const memberItems = Object.fromEntries(
+    members.map((member) => [
+      member.userId,
+      member.role === "owner"
+        ? "Workspace owner"
+        : member.email || member.userId,
+    ]),
+  );
   return (
-    <FindingCard
-      finding={finding}
-      evidence={detail.evidence}
-      state={state}
-      request={request}
-      act={act}
-      notify={notify}
-      refresh={refresh}
-      defaultOpen
-      evidenceDefaultOpen
-    />
+    <div className="finding-queue-detail">
+      <Link href="#findings">Back to findings</Link>
+      <LayerCard className="queue-detail-card">
+        <header className="queue-detail-heading">
+          <div>
+            <h2>{finding.title}</h2>
+            <p className="sub">
+              {finding.projectName} · {finding.surface}
+            </p>
+          </div>
+          <a href={`/api/findings/${finding.id}/report`}>Download report</a>
+        </header>
+        <div className="finding-actions">
+          <Button
+            variant="secondary"
+            icon={<ClipboardTextIcon />}
+            onClick={() => void copyFindingReport(finding, notify)}
+          >
+            Copy bug report
+          </Button>
+        </div>
+        {canVerify ? (
+          <FindingResolution
+            finding={finding}
+            state={state}
+            request={request}
+            act={act}
+          />
+        ) : null}
+        <div className="queue-controls">
+          <Select
+            aria-label="Finding priority"
+            value={finding.priority || "normal"}
+            items={{
+              urgent: "Urgent",
+              high: "High",
+              normal: "Normal",
+              low: "Low",
+            }}
+            onValueChange={(value) => void update({ priority: String(value) })}
+          />
+          <Select
+            aria-label="Finding state"
+            value={finding.queueState || "triage"}
+            items={Object.fromEntries(
+              workflow.map((item) => [item.key, item.name]),
+            )}
+            onValueChange={(value) =>
+              void update({ state: String(value), reason })
+            }
+          />
+          <Select
+            aria-label="Finding assignee"
+            value={finding.assigneeId || ""}
+            items={{ "": "Unassigned", ...memberItems }}
+            onValueChange={(value) =>
+              void update({ assigneeId: String(value || "") || null })
+            }
+          />
+          <Input
+            aria-label="Reason for closing or reopening"
+            value={reason}
+            onValueChange={setReason}
+            placeholder="Reason for closing or reopening"
+            maxLength={2000}
+          />
+        </div>
+        {error ? (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {finding.closeReason ? (
+          <p className="queue-close-reason">{finding.closeReason}</p>
+        ) : null}
+        <FindingHistoryPanel
+          key={`${finding.id}:${finding.duplicateOf || ""}`}
+          finding={finding}
+          state={{ ...state, findings: queueFinding.groupingFindings }}
+          request={request}
+          act={act}
+          refresh={() => refresh(true)}
+          queueMode
+        />
+        <div className="queue-facts">
+          <StatusBadge value={finding.status} />
+          <StatusBadge value={finding.severity} />
+          <span>{date(finding.createdAt)}</span>
+          {finding.resolution ? (
+            <StatusBadge value={finding.resolution} />
+          ) : null}
+        </div>
+        <section>
+          <h3>Expected behavior</h3>
+          <p>{finding.expected || "Not recorded."}</p>
+        </section>
+        <section>
+          <h3>Why this should work</h3>
+          <p>{finding.basis || "Not recorded."}</p>
+        </section>
+        <section>
+          <h3>Observed behavior</h3>
+          <p>{finding.actual || "Not recorded."}</p>
+        </section>
+        <section>
+          <h3>Steps to reproduce</h3>
+          <p className="scope">{finding.steps || "Not recorded."}</p>
+        </section>
+        <section>
+          <h3>Verification</h3>
+          <p>
+            {finding.verification ||
+              "No separate verification note is recorded."}
+          </p>
+        </section>
+        {runDetail ? (
+          <>
+            <FindingAttachments
+              finding={finding}
+              evidence={runDetail.evidence}
+              request={request}
+              refresh={() => refresh(true)}
+            />
+            <EvidenceList
+              evidence={runDetail.evidence.filter((item) =>
+                finding.evidenceIds.includes(item.id),
+              )}
+              request={request}
+              defaultOpen
+            />
+          </>
+        ) : null}
+        <section>
+          <h3>Queue activity</h3>
+          {activity.length ? (
+            activity.map((event) => (
+              <div className="queue-activity-row" key={event.id}>
+                <span>
+                  {event.kind.replaceAll("_", " ")}:{" "}
+                  {String(event.toValue ?? "cleared")}
+                </span>
+                <span className="sub">
+                  {event.reason || event.actor || event.actorUserId} ·{" "}
+                  {date(event.createdAt)}
+                </span>
+              </div>
+            ))
+          ) : (
+            <p className="sub">No queue changes yet.</p>
+          )}
+        </section>
+      </LayerCard>
+    </div>
   );
 }
 
@@ -1416,12 +2043,14 @@ function FindingHistoryPanel({
   request,
   act,
   refresh,
+  queueMode = false,
 }: {
   finding: Finding;
-  state: State;
+  state: { findings: (Finding | FindingQueueHistoryItem)[] };
   request: RequestFn;
   act: (action: () => Promise<void>) => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: (forceQueueFinding?: boolean) => Promise<void>;
+  queueMode?: boolean;
 }) {
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
@@ -1463,8 +2092,12 @@ function FindingHistoryPanel({
               <Link href={`#finding/${item.id}`}>{item.title}</Link>
               {" · "}
               {date(item.observedAt || item.createdAt)}
-              {" · "}
-              <Link href={`#run/${item.runId}`}>Open run</Link>
+              {!queueMode && "runId" in item ? (
+                <>
+                  {" · "}
+                  <Link href={`#run/${item.runId}`}>Open run</Link>
+                </>
+              ) : null}
               {item.regressionOf ? " · Bug returned" : ""}
             </li>
           ))}
@@ -2114,42 +2747,17 @@ function copyFindingReport(
     .catch(() => notify("The browser did not permit clipboard access."));
 }
 
-function FindingSummaryCard({ finding }: { finding: Finding }) {
-  return (
-    <section className="finding-summary">
-      <div className="finding-summary-heading">
-        <h3>
-          <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
-        </h3>
-        <StatusBadge value={finding.severity} />
-      </div>
-      <p>{finding.actual}</p>
-    </section>
-  );
-}
-
-function FindingCard({
+function FindingAttachments({
   finding,
   evidence,
-  state,
   request,
-  act,
-  notify,
   refresh,
-  defaultOpen = false,
-  evidenceDefaultOpen = false,
 }: {
   finding: Finding;
   evidence: Evidence[];
-  state: State;
   request: RequestFn;
-  act: (action: () => Promise<void>) => Promise<void>;
-  notify: (message: string) => void;
   refresh: () => Promise<void>;
-  defaultOpen?: boolean;
-  evidenceDefaultOpen?: boolean;
 }) {
-  const [linearOpen, setLinearOpen] = useState(false);
   const [attachments, setAttachments] = useState(
     () => finding.reportAttachments ?? [],
   );
@@ -2195,6 +2803,90 @@ function FindingCard({
       );
     }
   };
+  return (
+    <Collapsible.Root className="report-attachments">
+      <Collapsible.DefaultTrigger>
+        Report attachments
+      </Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel className="attachment-options">
+        <p>
+          Select up to 10 records. Network attachments contain only the method,
+          URL path, status, and time. Review screenshots for private content
+          before selection.
+        </p>
+        {options.length ? (
+          options.map(({ item, kind }) => (
+            <div key={`${item.id}-${kind}`}>
+              <Checkbox
+                label={`${kind === "screenshot" ? "Screenshot" : "Network record"} · ${item.action.method || ""} ${item.observation.url || ""} · ${date(item.createdAt)}`}
+                checked={attachments.some(
+                  (attachment) =>
+                    attachment.evidenceId === item.id &&
+                    attachment.kind === kind,
+                )}
+                onCheckedChange={(checked) => toggle(item.id, kind, checked)}
+              />
+              {kind === "screenshot" ? (
+                <Link
+                  href={`/api/evidence/${item.id}/screenshot`}
+                  target="_blank"
+                  rel="noopener"
+                >
+                  View private screenshot
+                </Link>
+              ) : null}
+            </div>
+          ))
+        ) : (
+          <p>No screenshots or network records saved.</p>
+        )}
+        <div className="actions">
+          <Button variant="secondary" onClick={() => void save()}>
+            Save attachments
+          </Button>
+          <span role="status">{status}</span>
+        </div>
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
+  );
+}
+
+function FindingSummaryCard({ finding }: { finding: Finding }) {
+  return (
+    <section className="finding-summary">
+      <div className="finding-summary-heading">
+        <h3>
+          <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
+        </h3>
+        <StatusBadge value={finding.severity} />
+      </div>
+      <p>{finding.actual}</p>
+    </section>
+  );
+}
+
+function FindingCard({
+  finding,
+  evidence,
+  state,
+  request,
+  act,
+  notify,
+  refresh,
+  defaultOpen = false,
+  evidenceDefaultOpen = false,
+}: {
+  finding: Finding;
+  evidence: Evidence[];
+  state: State;
+  request: RequestFn;
+  act: (action: () => Promise<void>) => Promise<void>;
+  notify: (message: string) => void;
+  refresh: (forceQueueFinding?: boolean) => Promise<void>;
+  defaultOpen?: boolean;
+  evidenceDefaultOpen?: boolean;
+}) {
+  const [linearOpen, setLinearOpen] = useState(false);
   return (
     <Collapsible.Root defaultOpen={defaultOpen}>
       {!defaultOpen ? (
@@ -2255,7 +2947,7 @@ function FindingCard({
           state={state}
           request={request}
           act={act}
-          refresh={refresh}
+          refresh={() => refresh(true)}
         />
         <FindingResolution
           finding={finding}
@@ -2263,52 +2955,12 @@ function FindingCard({
           request={request}
           act={act}
         />
-        <Collapsible.Root className="report-attachments">
-          <Collapsible.DefaultTrigger>
-            Report attachments
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="attachment-options">
-            <p>
-              Select up to 10 records. Network attachments contain only the
-              method, URL path, status, and time. Review screenshots for private
-              content before selection.
-            </p>
-            {options.length ? (
-              options.map(({ item, kind }) => (
-                <div key={`${item.id}-${kind}`}>
-                  <Checkbox
-                    label={`${kind === "screenshot" ? "Screenshot" : "Network record"} · ${item.action.method || ""} ${item.observation.url || ""} · ${date(item.createdAt)}`}
-                    checked={attachments.some(
-                      (attachment) =>
-                        attachment.evidenceId === item.id &&
-                        attachment.kind === kind,
-                    )}
-                    onCheckedChange={(checked) =>
-                      toggle(item.id, kind, checked)
-                    }
-                  />
-                  {kind === "screenshot" ? (
-                    <Link
-                      href={`/api/evidence/${item.id}/screenshot`}
-                      target="_blank"
-                      rel="noopener"
-                    >
-                      View private screenshot
-                    </Link>
-                  ) : null}
-                </div>
-              ))
-            ) : (
-              <p>No screenshots or network records saved.</p>
-            )}
-            <div className="actions">
-              <Button variant="secondary" onClick={() => void save()}>
-                Save attachments
-              </Button>
-              <span role="status">{status}</span>
-            </div>
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
+        <FindingAttachments
+          finding={finding}
+          evidence={evidence}
+          request={request}
+          refresh={() => refresh()}
+        />
         <Link href={`/api/findings/${finding.id}/report`}>
           Download finding report
         </Link>

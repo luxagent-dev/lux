@@ -1,0 +1,687 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { ensure, UserError } from "./domain.ts";
+import type { Finding } from "./domain.ts";
+import { PostgresStore } from "./postgres.ts";
+import { digest } from "./secrets.ts";
+import { findingResolutions } from "./fix-check.ts";
+
+export const workflowStateSchema = z.object({
+  key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+  name: z.string().trim().min(1).max(60),
+  category: z.enum(["open", "done", "canceled"]),
+});
+export const workflowSchema = z
+  .object({ states: z.array(workflowStateSchema).min(2).max(12) })
+  .strict()
+  .refine(
+    ({ states }) =>
+      new Set(states.map((state) => state.key)).size === states.length &&
+      new Set(states.map((state) => state.name.trim().toLowerCase())).size ===
+        states.length &&
+      states.some((state) => state.category === "open") &&
+      states.some((state) => state.category !== "open"),
+    "Use unique state keys, with at least one open state and one closed state.",
+  );
+export const defaultWorkflow = [
+  { key: "triage", name: "Triage", category: "open" as const },
+  { key: "planned", name: "Planned", category: "open" as const },
+  { key: "in_progress", name: "In progress", category: "open" as const },
+  { key: "fixed", name: "Fixed", category: "done" as const },
+  { key: "invalid", name: "Invalid", category: "canceled" as const },
+  { key: "duplicate", name: "Duplicate", category: "canceled" as const },
+];
+export const findingQueueQuerySchema = z
+  .object({
+    search: z.string().trim().max(200).default(""),
+    state: z.string().max(40).optional(),
+    priority: z.enum(["urgent", "high", "normal", "low"]).optional(),
+    severity: z.enum(["low", "medium", "high", "critical"]).optional(),
+    projectId: z.string().uuid().optional(),
+    assigneeId: z.string().max(200).optional(),
+    page: z.number().int().min(1).max(10000).default(1),
+    pageSize: z.number().int().min(1).max(100).default(50),
+    includeClosed: z.boolean().default(false),
+    workspaceOwner: z.string().max(200).optional(),
+  })
+  .strict();
+export const findingQueueUpdateSchema = z
+  .object({
+    state: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,39}$/)
+      .optional(),
+    priority: z.enum(["urgent", "high", "normal", "low"]).optional(),
+    assigneeId: z.string().max(200).nullable().optional(),
+    reason: z.string().trim().max(2000).optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, "Choose a queue change.");
+
+type WorkflowState = z.infer<typeof workflowStateSchema>;
+type QueueQuery = z.infer<typeof findingQueueQuerySchema>;
+
+async function lockWorkspace(store: PostgresStore) {
+  await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+    `lux-finding-queue:${store.owner}`,
+  ]);
+}
+
+export async function getFindingWorkflow(store: PostgresStore) {
+  const result = await store.query(
+    "SELECT states FROM lux_finding_workflows WHERE owner=$1",
+    [store.owner],
+  );
+  return { states: result.rows[0]?.states || defaultWorkflow };
+}
+
+export async function saveFindingWorkflow(store: PostgresStore, raw: unknown) {
+  const { states } = workflowSchema.parse(raw);
+  return store.transaction(async () => {
+    await lockWorkspace(store);
+    const current = await store.list("finding");
+    const valid = new Set(states.map((state) => state.key));
+    ensure(
+      current.every(
+        (finding) => !finding.queueState || valid.has(finding.queueState),
+      ),
+      "Move findings out of states that you plan to remove, then save the workflow.",
+      409,
+    );
+    await store.query(
+      `INSERT INTO lux_finding_workflows(owner,states) VALUES($1,$2)
+       ON CONFLICT(owner) DO UPDATE SET states=EXCLUDED.states,updated_at=now()`,
+      [store.owner, JSON.stringify(states)],
+    );
+    return { states };
+  });
+}
+
+function stateOf(finding: Finding, states: WorkflowState[]) {
+  const key = finding.queueState || "triage";
+  return states.find((state) => state.key === key) || states[0]!;
+}
+
+export async function listFindingQueue(
+  store: PostgresStore,
+  raw: unknown = {},
+) {
+  const query = findingQueueQuerySchema.parse(raw) as QueueQuery;
+  const { states } = await getFindingWorkflow(store);
+  const closedKeys = states
+    .filter((state: WorkflowState) => state.category !== "open")
+    .map((state: WorkflowState) => state.key);
+  const [countResult, result, projects] = await Promise.all([
+    store.query(
+      `SELECT count(*)::int AS total FROM lux_records
+       WHERE owner=$1 AND kind='finding'
+         AND coalesce(data->>'status','') <> 'duplicate'
+         AND ($2='' OR data->>'projectId'=$2)
+         AND ($3='' OR lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')) LIKE '%' || lower($3) || '%')
+         AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
+         AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
+         AND ($6::text IS NULL OR data->>'severity'=$6)
+         AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
+         AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))`,
+      [
+        store.owner,
+        query.projectId || "",
+        query.search,
+        query.state || null,
+        query.priority || null,
+        query.severity || null,
+        query.assigneeId === undefined ? null : query.assigneeId,
+        query.includeClosed,
+        closedKeys,
+      ],
+    ),
+    store.query(
+      `SELECT data,count(*) OVER()::int AS total FROM lux_records
+     WHERE owner=$1 AND kind='finding'
+       AND coalesce(data->>'status','') <> 'duplicate'
+       AND ($2='' OR data->>'projectId'=$2)
+       AND ($3::text IS NULL OR lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')) LIKE '%' || lower($3) || '%')
+       AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
+       AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
+       AND ($6::text IS NULL OR data->>'severity'=$6)
+       AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
+       AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
+     ORDER BY CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+       coalesce(data->>'updatedAt',data->>'createdAt') DESC,id DESC
+     LIMIT $10 OFFSET $11`,
+      [
+        store.owner,
+        query.projectId || "",
+        query.search,
+        query.state || null,
+        query.priority || null,
+        query.severity || null,
+        query.assigneeId === undefined ? null : query.assigneeId,
+        query.includeClosed,
+        closedKeys,
+        query.pageSize,
+        (query.page - 1) * query.pageSize,
+      ],
+    ),
+    store.list("project"),
+  ]);
+  const projectNames = new Map(
+    projects.map((project) => [project.id, project.name]),
+  );
+  const pageFindings = result.rows.map(({ data }) => data as Finding);
+  const rootIds = [
+    ...new Set(
+      pageFindings.map((finding) => finding.duplicateOf || finding.id),
+    ),
+  ];
+  const relatedFindingRows = rootIds.length
+    ? await store.query(
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+         AND (id::text=ANY($2::text[]) OR data->>'duplicateOf'=ANY($2::text[]))`,
+        [store.owner, rootIds],
+      )
+    : { rows: [] as { data: Finding }[] };
+  const relatedFindings = relatedFindingRows.rows.map(
+    ({ data }) => data as Finding,
+  );
+  const runIds = [...new Set(relatedFindings.map((finding) => finding.runId))];
+  const relatedRuns = runIds.length
+    ? await store.query(
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+         AND (id::text=ANY($2::text[]) OR data->'fixCheck'->>'findingId'=ANY($3::text[]))`,
+        [store.owner, runIds, rootIds],
+      )
+    : { rows: [] as { data: import("./domain.ts").Run }[] };
+  const resolved = findingResolutions(
+    relatedFindings,
+    relatedRuns.rows.map(({ data }) => data as import("./domain.ts").Run),
+  );
+  const resolvedById = new Map(
+    resolved.map((finding) => [finding.id, finding]),
+  );
+  return {
+    items: pageFindings.map((rawFinding) => {
+      const finding = resolvedById.get(rawFinding.id) || rawFinding;
+      return {
+        ...finding,
+        projectName: projectNames.get(finding.projectId) || "Removed project",
+        observationCount: relatedFindings.filter(
+          (item) =>
+            (item.duplicateOf || item.id) ===
+            (finding.duplicateOf || finding.id),
+        ).length,
+        priority: finding.priority || "normal",
+        queueState: finding.queueState || "triage",
+      };
+    }),
+    page: query.page,
+    pageSize: query.pageSize,
+    total: Number(countResult.rows[0]?.total || 0),
+    workflow: states,
+    projects: projects.map(({ id, name, origin }) => ({ id, name, origin })),
+  };
+}
+
+export async function updateFindingQueue(
+  store: PostgresStore,
+  id: string,
+  actor: string,
+  raw: unknown,
+) {
+  const input = findingQueueUpdateSchema.parse(raw);
+  return store.transaction(async () => {
+    await lockWorkspace(store);
+    const rawFinding = await store.get("finding", id);
+    const findings = await store.list("finding");
+    const runs = await store.list("run");
+    const finding =
+      findingResolutions(findings, runs).find((item) => item.id === id) ||
+      rawFinding;
+    const { states } = await getFindingWorkflow(store);
+    const currentState = stateOf(finding, states);
+    const nextState = input.state
+      ? states.find((state: WorkflowState) => state.key === input.state)
+      : currentState;
+    ensure(nextState, "This state is not in the finding workflow.");
+    const reason = input.reason?.trim();
+    ensure(
+      !(
+        currentState.category !== "open" &&
+        nextState.key !== currentState.key &&
+        nextState.category !== "open"
+      ),
+      "Reopen a closed finding before you move it to another closed state.",
+      409,
+    );
+    if (nextState.category === "canceled" && nextState.key !== currentState.key)
+      ensure(
+        reason,
+        "Add a reason before you close this finding as invalid or duplicate.",
+      );
+    if (nextState.category === "done" && nextState.key !== currentState.key)
+      ensure(
+        finding.status === "confirmed" && finding.resolution === "fixed",
+        "Run a successful fix check before you move this finding to a done state.",
+        409,
+      );
+    if (nextState.category === "open" && currentState.category !== "open")
+      ensure(reason, "Add a reason before you reopen this finding.");
+    const changes: Partial<Finding> = {};
+    if (input.state) changes.queueState = nextState.key;
+    if (input.priority) changes.priority = input.priority;
+    if (input.assigneeId !== undefined) {
+      if (input.assigneeId) {
+        const member = await store.query(
+          "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+          [store.owner, input.assigneeId],
+        );
+        ensure(
+          input.assigneeId === findingUserId(store.owner) || member.rowCount,
+          "Assign the finding to the workspace owner or a team member.",
+          400,
+        );
+      }
+      changes.assigneeId = input.assigneeId || undefined;
+    }
+    if (input.state && nextState.category !== "open")
+      changes.closeReason = reason;
+    if (
+      input.state &&
+      nextState.category === "open" &&
+      currentState.category !== "open"
+    )
+      changes.closeReason = undefined;
+    const updated = await store.update("finding", id, changes);
+    const items = Object.entries(changes).filter(
+      ([key, value]) => finding[key as keyof Finding] !== value,
+    );
+    for (const [key, value] of items) {
+      const before = finding[key as keyof Finding];
+      const kind = key === "queueState" ? "state" : key;
+      await store.query(
+        `INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
+         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8)`,
+        [
+          store.owner,
+          randomUUID(),
+          id,
+          actor,
+          kind,
+          JSON.stringify(before ?? null),
+          JSON.stringify(value ?? null),
+          reason || null,
+        ],
+      );
+    }
+    const recipient =
+      input.assigneeId === undefined ? finding.assigneeId : input.assigneeId;
+    if (recipient && recipient !== actor && items.length) {
+      await store.query(
+        `INSERT INTO lux_finding_notifications(owner,id,recipient_user_id,finding_id,actor_user_id,kind)
+         VALUES($1,$2,$3,$4,$5,$6)`,
+        [
+          store.owner,
+          randomUUID(),
+          recipient,
+          id,
+          actor,
+          input.assigneeId !== undefined ? "assigned" : "updated",
+        ],
+      );
+      await store.query(
+        `DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2
+         AND id NOT IN (SELECT id FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2 ORDER BY created_at DESC LIMIT 100)`,
+        [store.owner, recipient],
+      );
+    }
+    return updated;
+  });
+}
+
+export async function findingQueueActivity(
+  store: PostgresStore,
+  findingId: string,
+) {
+  await store.get("finding", findingId);
+  const result = await store.query(
+    `SELECT a.id,a.actor_user_id AS "actorUserId",
+       CASE WHEN a.actor_user_id=substring(a.owner from 7) THEN 'Workspace owner'
+            ELSE coalesce(m.email,a.actor_user_id) END AS actor,
+       a.kind,a.from_value AS "fromValue",
+       a.to_value AS "toValue",a.reason,a.created_at AS "createdAt"
+     FROM lux_finding_activity a LEFT JOIN lux_finding_team_members m
+       ON m.owner=a.owner AND m.user_id=a.actor_user_id
+     WHERE a.owner=$1 AND a.finding_id=$2 ORDER BY a.created_at DESC LIMIT 100`,
+    [store.owner, findingId],
+  );
+  return result.rows;
+}
+
+export async function findingNotifications(
+  store: PostgresStore,
+  userId: string,
+) {
+  const result = await store.query(
+    `SELECT n.id,n.owner AS "workspaceOwner",n.finding_id AS "findingId",n.actor_user_id AS "actorUserId",n.kind,
+       n.created_at AS "createdAt",n.read_at AS "readAt",f.data->>'title' AS title
+     FROM lux_finding_notifications n JOIN lux_records f ON f.owner=n.owner AND f.kind='finding' AND f.id=n.finding_id
+     WHERE n.owner=$1 AND n.recipient_user_id=$2 ORDER BY n.created_at DESC LIMIT 100`,
+    [store.owner, userId],
+  );
+  return result.rows;
+}
+
+export async function markFindingNotificationsRead(
+  store: PostgresStore,
+  userId: string,
+  ids: string[],
+) {
+  ensure(
+    ids.length > 0 && ids.length <= 100,
+    "Select up to 100 notifications.",
+  );
+  const result = await store.query(
+    `UPDATE lux_finding_notifications SET read_at=now()
+     WHERE owner=$1 AND recipient_user_id=$2 AND id=ANY($3::uuid[]) AND read_at IS NULL`,
+    [store.owner, userId, ids],
+  );
+  return { read: result.rowCount || 0 };
+}
+
+export async function createFindingTeamInvite(
+  store: PostgresStore,
+  actor: string,
+  raw: unknown,
+  origin: string,
+) {
+  const input = z
+    .object({
+      email: z.string().trim().email().max(320),
+      role: z.enum(["admin", "member"]).default("member"),
+    })
+    .strict()
+    .parse(raw);
+  const email = input.email.toLowerCase();
+  ensure(email.length <= 320, "Use a valid email address.");
+  return store.transaction(async () => {
+    await lockWorkspace(store);
+    await store.query(
+      "UPDATE lux_finding_team_invites SET cancelled_at=now() WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at<=now()",
+      [store.owner],
+    );
+    await store.query(
+      "DELETE FROM lux_finding_team_invites WHERE owner=$1 AND ((cancelled_at IS NOT NULL AND cancelled_at<now()-interval '30 days') OR (accepted_at IS NOT NULL AND accepted_at<now()-interval '30 days'))",
+      [store.owner],
+    );
+    const pendingCount = await store.query(
+      "SELECT count(*)::int AS count FROM lux_finding_team_invites WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now()",
+      [store.owner],
+    );
+    ensure(
+      pendingCount.rows[0]?.count < 100,
+      "This queue has reached its pending invitation limit.",
+      409,
+    );
+    const existing = await store.query(
+      "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND lower(email)=$2 LIMIT 1",
+      [store.owner, email],
+    );
+    ensure(!existing.rowCount, "This person is already a team member.", 409);
+    await store.query(
+      "UPDATE lux_finding_team_invites SET cancelled_at=now() WHERE owner=$1 AND email=$2 AND accepted_at IS NULL AND cancelled_at IS NULL",
+      [store.owner, email],
+    );
+    const token = randomBytes(32).toString("base64url");
+    const id = randomUUID();
+    await store.query(
+      `INSERT INTO lux_finding_team_invites(owner,id,email,role,token_hash,created_by,expires_at)
+       VALUES($1,$2,$3,$4,$5,$6,now()+interval '7 days')`,
+      [store.owner, id, email, input.role, digest(token), actor],
+    );
+    return {
+      id,
+      email,
+      role: input.role,
+      expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
+      inviteUrl: `${origin}/finding-invite?token=${encodeURIComponent(token)}`,
+    };
+  });
+}
+
+export async function acceptFindingTeamInvite(
+  store: PostgresStore,
+  userId: string,
+  email: string,
+  raw: unknown,
+) {
+  const token = z
+    .object({ token: z.string().min(20).max(200) })
+    .strict()
+    .parse(raw).token;
+  const invite = (
+    await store.query(
+      `SELECT owner,email,role,accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
+     FROM lux_finding_team_invites WHERE token_hash=$1 AND cancelled_at IS NULL`,
+      [digest(token)],
+    )
+  ).rows[0];
+  ensure(invite, "This invitation is not valid.", 404);
+  ensure(
+    invite.email === email.trim().toLowerCase(),
+    "Sign in with the email address that received this invitation.",
+    403,
+  );
+  if (invite.acceptedAt) {
+    ensure(
+      invite.acceptedUserId === userId,
+      "This invitation was already accepted by another account.",
+      409,
+    );
+    return { joined: true, workspaceOwner: invite.owner };
+  }
+  const result = new PostgresStore(invite.owner, store.pool);
+  await result.transaction(async () => {
+    await lockWorkspace(result);
+    const current = (
+      await result.query(
+        `SELECT email,role,accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
+         FROM lux_finding_team_invites WHERE owner=$1 AND token_hash=$2
+         AND cancelled_at IS NULL AND expires_at>now() FOR UPDATE`,
+        [invite.owner, digest(token)],
+      )
+    ).rows[0];
+    ensure(current, "This invitation expired or was already accepted.", 404);
+    ensure(
+      current.email === email.trim().toLowerCase(),
+      "Sign in with the email address that received this invitation.",
+      403,
+    );
+    if (current.acceptedAt) {
+      ensure(
+        current.acceptedUserId === userId,
+        "This invitation was already accepted by another account.",
+        409,
+      );
+      return;
+    }
+    await result.query(
+      `INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,$3,$4)
+       ON CONFLICT(owner,user_id) DO UPDATE SET email=EXCLUDED.email,role=EXCLUDED.role`,
+      [invite.owner, userId, email.trim().toLowerCase(), current.role],
+    );
+    const accepted = await result.query(
+      "UPDATE lux_finding_team_invites SET accepted_at=now(),accepted_user_id=$3 WHERE owner=$1 AND token_hash=$2 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now() RETURNING id",
+      [invite.owner, digest(token), userId],
+    );
+    ensure(
+      accepted.rowCount,
+      "This invitation expired or was already accepted.",
+      404,
+    );
+  });
+  return { joined: true, workspaceOwner: invite.owner };
+}
+
+export async function findingWorkspaces(
+  store: PostgresStore,
+  userId: string,
+  email?: string,
+) {
+  if (email) {
+    const name = `${email.split("@")[0]}'s queue`.slice(0, 80);
+    await store.query(
+      "INSERT INTO lux_finding_workspaces(owner,name) VALUES($1,$2) ON CONFLICT(owner) DO NOTHING",
+      [store.owner, name],
+    );
+  }
+  const result = await store.query(
+    `SELECT w.owner,w.role,coalesce(n.name,'Shared finding queue') AS name,w.current
+     FROM (
+       SELECT $1::text AS owner,'admin'::text AS role,true AS current
+       UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2
+     ) w LEFT JOIN lux_finding_workspaces n ON n.owner=w.owner ORDER BY w.current DESC,w.owner`,
+    [store.owner, userId],
+  );
+  return result.rows;
+}
+
+export async function requireFindingWorkspace(
+  store: PostgresStore,
+  userOwner: string,
+  workspaceOwner: string | null,
+  userId: string,
+  _access?: { owner: string },
+) {
+  const owner = workspaceOwner || userOwner;
+  ensure(
+    owner === userOwner || /^clerk:user_[A-Za-z0-9_-]+$/.test(owner),
+    "Finding workspace not found.",
+    404,
+  );
+  if (owner !== userOwner) {
+    const member = await store.query(
+      "SELECT role FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+      [owner, userId],
+    );
+    ensure(
+      member.rowCount,
+      "You do not have access to this finding queue.",
+      403,
+    );
+  }
+  return new PostgresStore(owner, store.pool);
+}
+
+export async function storeForFindingMember(
+  store: PostgresStore,
+  userOwner: string,
+  userId: string,
+  findingId: string,
+) {
+  const result = await store.query(
+    `SELECT r.owner FROM lux_records r WHERE r.kind='finding' AND r.id=$1 AND
+     (r.owner=$2 OR EXISTS (SELECT 1 FROM lux_finding_team_members m WHERE m.owner=r.owner AND m.user_id=$3))`,
+    [z.string().uuid().parse(findingId), userOwner, userId],
+  );
+  ensure(result.rows[0], "Finding not found.", 404);
+  return new PostgresStore(result.rows[0].owner, store.pool);
+}
+
+export async function requireFindingTeamAdmin(
+  store: PostgresStore,
+  userId: string,
+) {
+  if (findingUserId(store.owner) === userId) return;
+  const result = await store.query(
+    "SELECT role FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+    [store.owner, userId],
+  );
+  ensure(
+    result.rows[0]?.role === "admin",
+    "Workspace owner access is required for team settings.",
+    403,
+  );
+}
+
+export async function findingTeam(store: PostgresStore) {
+  const [members, invites] = await Promise.all([
+    store.query(
+      'SELECT user_id AS "userId",email,role,created_at AS "createdAt" FROM lux_finding_team_members WHERE owner=$1 ORDER BY created_at',
+      [store.owner],
+    ),
+    store.query(
+      'SELECT id,email,role,created_by AS "createdBy",created_at AS "createdAt",expires_at AS "expiresAt" FROM lux_finding_team_invites WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now() ORDER BY created_at DESC',
+      [store.owner],
+    ),
+  ]);
+  return {
+    owner: findingUserId(store.owner),
+    members: [
+      {
+        userId: findingUserId(store.owner),
+        email: "",
+        role: "owner",
+        createdAt: null,
+      },
+      ...members.rows,
+    ],
+    invitations: invites.rows,
+  };
+}
+
+export async function removeFindingTeamMember(
+  store: PostgresStore,
+  userId: string,
+  actor: string,
+) {
+  ensure(
+    userId !== findingUserId(store.owner),
+    "The workspace owner cannot leave its own queue.",
+    409,
+  );
+  await store.transaction(async () => {
+    await lockWorkspace(store);
+    const result = await store.query(
+      "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 RETURNING user_id",
+      [store.owner, userId],
+    );
+    ensure(result.rowCount, "Team member not found.", 404);
+    await store.query(
+      "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
+      [store.owner, userId],
+    );
+    await store.query(
+      `WITH unassigned AS (
+         UPDATE lux_records
+         SET data=jsonb_strip_nulls(data || '{"assigneeId":null}'::jsonb || jsonb_build_object('updatedAt',$3::text))
+         WHERE owner=$1 AND kind='finding' AND data->>'assigneeId'=$2
+         RETURNING id
+       )
+       INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
+       SELECT $1,gen_random_uuid(),id,$4,'assignee',to_jsonb($2::text),'null'::jsonb,'Team member removed from queue'
+       FROM unassigned`,
+      [store.owner, userId, new Date().toISOString(), actor],
+    );
+  });
+  return { removed: true };
+}
+
+export async function cancelFindingTeamInvite(
+  store: PostgresStore,
+  inviteId: string,
+) {
+  const result = await store.query(
+    "UPDATE lux_finding_team_invites SET cancelled_at=now() WHERE owner=$1 AND id=$2 AND accepted_at IS NULL AND cancelled_at IS NULL RETURNING id",
+    [store.owner, z.string().uuid().parse(inviteId)],
+  );
+  ensure(result.rowCount, "Invitation not found.", 404);
+  return { cancelled: true };
+}
+
+export function findingUserId(owner: string) {
+  return owner.startsWith("clerk:") ? owner.slice("clerk:".length) : owner;
+}
+
+export function notFound(error: unknown) {
+  return error instanceof UserError && error.status === 404;
+}

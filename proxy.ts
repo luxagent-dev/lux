@@ -15,6 +15,7 @@ export const config = {
     "/oauth/consent",
     "/sign-in(.*)",
     "/sign-up(.*)",
+    "/finding-invite(.*)",
     "/__clerk(.*)",
     "/api/((?!worker(?:/|$)|cron(?:/|$)|v1(?:/|$)|clerk-webhook(?:/|$)).*)",
   ],

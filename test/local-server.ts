@@ -16,6 +16,7 @@ import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { findingResolutions } from "../src/fix-check.ts";
+import { defaultWorkflow } from "../src/finding-queue.ts";
 import {
   agentSchema,
   projectSchema,
@@ -126,9 +127,107 @@ export async function createLux(
               await store.list("run"),
             ),
           });
+        if (path === "/api/findings/workspaces" && request.method === "GET")
+          return send(response, 200, [
+            {
+              owner: "local-test",
+              role: "owner",
+              name: "My queue",
+              current: true,
+            },
+          ]);
+        if (path === "/api/findings/notifications" && request.method === "GET")
+          return send(response, 200, []);
+        if (path === "/api/findings/team" && request.method === "GET")
+          return send(response, 200, { members: [] });
+        if (path === "/api/findings/search" && request.method === "POST") {
+          const query = z
+            .object({
+              page: z.number().default(1),
+              pageSize: z.number().default(50),
+            })
+            .passthrough()
+            .parse(await body(request));
+          const findings = await store.list("finding");
+          const items = findings
+            .filter((finding) => finding.status !== "duplicate")
+            .map((finding) => ({
+              ...finding,
+              projectName: store.get("project", finding.projectId).name,
+              observationCount: findings.filter(
+                (item) =>
+                  (item.duplicateOf || item.id) ===
+                  (finding.duplicateOf || finding.id),
+              ).length,
+              queueState: finding.queueState || "triage",
+              priority: finding.priority || "normal",
+            }));
+          return send(response, 200, {
+            items: items.slice(
+              (query.page - 1) * query.pageSize,
+              query.page * query.pageSize,
+            ),
+            page: query.page,
+            pageSize: query.pageSize,
+            total: items.length,
+            workflow: defaultWorkflow,
+            projects: await store.list("project"),
+          });
+        }
         const groupingId = path.match(
           /^\/api\/findings\/([a-f0-9-]{36})\/group$/,
         )?.[1];
+        const queueFindingId = path.match(
+          /^\/api\/findings\/([a-f0-9-]{36})\/queue$/,
+        )?.[1];
+        if (queueFindingId && request.method === "GET") {
+          const finding = await store.get("finding", queueFindingId);
+          const project = await store.get("project", finding.projectId);
+          return send(response, 200, {
+            workspaceOwner: "local-test",
+            canVerify: true,
+            finding: {
+              ...findingResolutions([finding], await store.list("run"))[0],
+              projectName: project.name,
+              queueState: finding.queueState || "triage",
+              priority: finding.priority || "normal",
+              assigneeId: finding.assigneeId || null,
+            },
+            groupingFindings: (await store.list("finding"))
+              .filter(
+                (item) =>
+                  item.projectId === finding.projectId &&
+                  ["confirmed", "duplicate"].includes(item.status),
+              )
+              .map(
+                ({
+                  id,
+                  projectId,
+                  status,
+                  title,
+                  surface,
+                  createdAt,
+                  observedAt,
+                  duplicateOf,
+                  regressionOf,
+                  duplicateReason,
+                }) => ({
+                  id,
+                  projectId,
+                  status,
+                  title,
+                  surface,
+                  createdAt,
+                  observedAt,
+                  duplicateOf,
+                  regressionOf,
+                  duplicateReason,
+                }),
+              ),
+            activity: [],
+            workflow: defaultWorkflow,
+          });
+        }
         if (groupingId && request.method === "PUT")
           return send(
             response,
