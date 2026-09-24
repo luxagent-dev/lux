@@ -263,6 +263,12 @@ test(
         "utf8",
       ),
     );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/013_multiple_webhooks.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);
@@ -1457,6 +1463,7 @@ test(
         },
       ] as const;
       for (const provider of providerCases) {
+        await hostedAPI(webhookRequest("DELETE"), owner);
         await hostedAPI(webhookRequest("PUT", provider.input), owner);
         if (
           provider.input.kind === "slack" ||
@@ -1584,6 +1591,98 @@ test(
           );
         }
       }
+      await hostedAPI(webhookRequest("DELETE"), owner);
+      await hostedAPI(webhookRequest("PUT", providerCases[0]!.input), owner);
+      await hostedAPI(webhookRequest("PUT", providerCases[1]!.input), owner);
+      const both = await (
+        await hostedAPI(
+          new Request(`${origin}/api/account/webhooks`, { method: "GET" }),
+          owner,
+        )
+      ).json();
+      assert.deepEqual(
+        both.map((entry: { kind: string }) => entry.kind),
+        ["discord", "slack"],
+      );
+      assert(!JSON.stringify(both).includes("/services/team/channel/secret"));
+      for (const [kind, mentionId] of [
+        ["slack", "U012AB3CD"],
+        ["discord", "123456789012345678"],
+      ] as const) {
+        await hostedAPI(
+          new Request(`${origin}/api/account/webhook/mention`, {
+            method: "PUT",
+            headers: {
+              origin,
+              "x-lux-csrf": csrf(owner),
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ kind, mentionId }),
+          }),
+          owner,
+        );
+      }
+      const choices = await (
+        await hostedAPI(
+          new Request(`${origin}/api/account/webhooks`, { method: "GET" }),
+          owner,
+        )
+      ).json();
+      assert.deepEqual(
+        choices.map((entry: { kind: string; mentionId?: string }) => [
+          entry.kind,
+          entry.mentionId,
+        ]),
+        [
+          ["discord", "123456789012345678"],
+          ["slack", "U012AB3CD"],
+        ],
+      );
+      await queueConfirmedFinding(alice, confirmedFinding);
+      const queued = await pool.query(
+        `SELECT d.id,w.kind FROM lux_webhook_deliveries d
+         JOIN lux_webhooks w ON w.id=d.webhook_id
+         WHERE d.owner=$1 AND d.finding_id=$2 AND d.status='pending'`,
+        [owner, finding.id],
+      );
+      assert.equal(queued.rowCount, 2);
+      assert.notEqual(queued.rows[0]!.id, queued.rows[1]!.id);
+      const bothTargets: string[] = [];
+      assert.equal(
+        await deliverPendingWebhooks(2, Date.now() + 10000, async (url) => {
+          bothTargets.push(url);
+          return {
+            status: 204,
+            headers: {},
+            bytes: Buffer.alloc(0),
+            cookies: [],
+          };
+        }),
+        2,
+      );
+      assert.deepEqual(
+        bothTargets.sort(),
+        providerCases
+          .slice(0, 2)
+          .map((provider) => provider.target)
+          .sort(),
+      );
+      await hostedAPI(
+        new Request(`${origin}/api/account/webhook?kind=slack`, {
+          method: "DELETE",
+          headers: { origin, "x-lux-csrf": csrf(owner) },
+        }),
+        owner,
+      );
+      assert.deepEqual(
+        (
+          await alice.query("SELECT kind FROM lux_webhooks WHERE owner=$1", [
+            owner,
+          ])
+        ).rows.map((row) => row.kind),
+        ["discord"],
+      );
+      await hostedAPI(webhookRequest("DELETE"), owner);
       await hostedAPI(
         webhookRequest("PUT", {
           kind: "automation",

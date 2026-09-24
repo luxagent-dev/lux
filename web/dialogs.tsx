@@ -547,7 +547,7 @@ export function OutgoingWebhookDialog({
   close: () => void;
   notify: (message: string) => void;
 }) {
-  const [status, setStatus] = useState<WebhookStatus>();
+  const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
   const [kind, setKind] =
     useState<NonNullable<WebhookStatus["kind"]>>("automation");
   const [target, setTarget] = useState("");
@@ -556,12 +556,9 @@ export function OutgoingWebhookDialog({
   const [mentionId, setMentionId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const status = statuses.find((saved) => saved.kind === kind);
   const load = useCallback(async () => {
-    const saved = await request<WebhookStatus>("/api/account/webhook");
-    setStatus(saved);
-    setKind(saved.kind ?? "automation");
-    setMentionMode(saved.mentionId ? "user" : "channel");
-    setMentionId(saved.mentionId ?? "");
+    setStatuses(await request<WebhookStatus[]>("/api/account/webhooks"));
   }, [request]);
   useEffect(() => {
     void load().catch((cause) =>
@@ -572,6 +569,10 @@ export function OutgoingWebhookDialog({
       ),
     );
   }, [load]);
+  useEffect(() => {
+    setMentionMode(status?.mentionId ? "user" : "channel");
+    setMentionId(status?.mentionId ?? "");
+  }, [kind, status?.mentionId]);
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -601,7 +602,7 @@ export function OutgoingWebhookDialog({
     setBusy(true);
     setError("");
     try {
-      await request("/api/account/webhook", "DELETE");
+      await request(`/api/account/webhook?kind=${kind}`, "DELETE");
       await load();
       notify("Outgoing webhook removed.");
     } catch (cause) {
@@ -616,7 +617,7 @@ export function OutgoingWebhookDialog({
     setBusy(true);
     setError("");
     try {
-      await request("/api/account/webhook/test", "POST", {});
+      await request(`/api/account/webhook/test?kind=${kind}`, "POST", {});
       notify("Destination accepted the test message. Check the channel.");
     } catch (cause) {
       setError(
@@ -631,6 +632,7 @@ export function OutgoingWebhookDialog({
     setError("");
     try {
       await request("/api/account/webhook/mention", "PUT", {
+        kind,
         mentionId: mentionMode === "user" ? mentionId : null,
       });
       await load();
@@ -668,7 +670,7 @@ export function OutgoingWebhookDialog({
       <DialogFrame
         id="outgoing-webhook-dialog"
         title="Outgoing webhook"
-        description="Send each new confirmed finding to one external destination."
+        description="Send each new confirmed finding to your saved destinations."
         onClose={close}
         footer={
           <>
@@ -677,7 +679,7 @@ export function OutgoingWebhookDialog({
               disabled={!status?.configured || busy}
               onClick={() => void remove()}
             >
-              Remove webhook
+              Remove selected webhook
             </Button>
             <Button form="outgoing-webhook-form" type="submit" disabled={busy}>
               Save webhook
@@ -685,6 +687,11 @@ export function OutgoingWebhookDialog({
           </>
         }
       >
+        {statuses.length ? (
+          <p className="hint">
+            Connected: {statuses.map((saved) => saved.kind).join(", ")}.
+          </p>
+        ) : null}
         {status?.configured ? (
           <LayerCard className="record-row">
             <div>
@@ -705,7 +712,7 @@ export function OutgoingWebhookDialog({
             </Button>
           </LayerCard>
         ) : (
-          <p>No outgoing webhook is configured.</p>
+          <p>No {kind} webhook is configured.</p>
         )}
         {status?.kind === "slack" || status?.kind === "discord" ? (
           <div className="webhook-notification-choice">
@@ -791,9 +798,10 @@ export function OutgoingWebhookDialog({
             />
           ) : null}
           <p className="hint">
-            Replacing this webhook cancels pending deliveries for the old
-            destination. Lux retries temporary failures up to five times. User
-            automation can use the stable delivery ID to remove duplicates.
+            Saving this destination keeps your other destinations. Replacing a
+            destination cancels its pending deliveries. Lux retries temporary
+            failures up to five times. User automation can use the stable
+            delivery ID to remove duplicates.
           </p>
           {error ? (
             <p className="form-error" role="alert">

@@ -437,7 +437,7 @@ try {
   assert(await page.getByLabel("Slack member ID").isVisible());
   await page.screenshot({ path: "test-results/webhook-choice-mobile.png" });
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.route("**/api/account/webhook/test", async (route) => {
+  await page.route("**/api/account/webhook/test?kind=slack", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -448,12 +448,24 @@ try {
   await page
     .getByText("Destination accepted the test message. Check the channel.")
     .waitFor();
-  await page.unroute("**/api/account/webhook/test");
+  await page.unroute("**/api/account/webhook/test?kind=slack");
+  await choose(page.getByLabel("Destination", { exact: true }), "Discord");
   await page
-    .getByRole("button", { name: "Remove webhook", exact: true })
+    .getByLabel("Discord URL", { exact: true })
+    .fill("https://discord.com/api/webhooks/123456/private");
+  await page.getByRole("button", { name: "Save webhook", exact: true }).click();
+  await page.getByText("Connected: discord, slack.").waitFor();
+  await page.getByText("discord.com", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Remove selected webhook", exact: true })
+    .click();
+  await page.getByText("Connected: slack.").waitFor();
+  await choose(page.getByLabel("Destination", { exact: true }), "Slack");
+  await page
+    .getByRole("button", { name: "Remove selected webhook", exact: true })
     .click();
   await page
-    .getByText("No outgoing webhook is configured.", { exact: true })
+    .getByText("No slack webhook is configured.", { exact: true })
     .waitFor();
   await page
     .getByRole("button", { name: "Close Outgoing webhook", exact: true })
