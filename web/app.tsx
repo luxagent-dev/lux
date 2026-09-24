@@ -1786,8 +1786,8 @@ function RunDetails({ detail }: { detail: Detail }) {
           <h3>Cost records</h3>
           <p className="hint">
             Session totals and turn records describe the same model use. They
-            are not added together. Worker values stay estimates. Provider
-            bills cannot confirm a single run charge.
+            are not added together. Worker values stay estimates. Provider bills
+            cannot confirm a single run charge.
           </p>
           {detail.cost.workerAttempts.map((item) => (
             <p key={item.attemptId}>
