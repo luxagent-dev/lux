@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { safeAuthRedirect, authUrl } from "../app/auth-redirect.ts";
 import {
   findingQueueQuerySchema,
@@ -7,7 +8,11 @@ import {
   workflowSchema,
 } from "../src/finding-queue.ts";
 
-test("invitation redirects stay on the Lux origin and keep the invitation path", () => {
+test("invitation redirects stay on the Lux origin and keep the invitation path", async () => {
+  assert.match(
+    await readFile(new URL("../proxy.ts", import.meta.url), "utf8"),
+    /"\/finding-invite\(\.\*\)"/,
+  );
   const invite =
     "/?findingInvite=abcdefghijklmnopqrstuvwxyz0123456789#findings";
   assert.equal(safeAuthRedirect(invite), invite);
