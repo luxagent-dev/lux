@@ -53,6 +53,11 @@ export function requiredScope(
   method: string,
   path: string,
 ): (typeof scopes)[number] {
+  if (
+    method === "POST" &&
+    ["/findings/search", "/findings/team", "/findings/workflow"].includes(path)
+  )
+    return "read";
   if (method === "GET") return "read";
   if (/\/account\/(?:openai-key|webhook(?:\/(?:test|mention))?)$/.test(path))
     return "credentials";

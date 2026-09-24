@@ -330,13 +330,67 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.route("**/kumo.css", (route) =>
       route.fulfill({ contentType: "text/css", body: "" }),
     );
+    await page.route("**/api/findings/workspaces", (route) =>
+      route.fulfill({
+        json: [{ owner: "local", name: "My queue", current: true }],
+      }),
+    );
+    await page.route("**/api/findings/team?**", (route) =>
+      route.fulfill({
+        json: { members: [{ userId: "local", role: "owner" }] },
+      }),
+    );
+    await page.route("**/api/findings/search", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              ...findingResolutions([f.finding], [f.source])[0],
+              projectName: "Fix target",
+              priority: "normal",
+              queueState: "triage",
+            },
+          ],
+          projects: [{ id: f.finding.projectId, name: "Fix target" }],
+          total: 1,
+          page: 1,
+          pageSize: 50,
+          states: [],
+        },
+      }),
+    );
+    await page.route(`**/api/findings/${f.finding.id}/queue`, (route) =>
+      route.fulfill({
+        json: {
+          workspaceOwner: "local",
+          canVerify: true,
+          finding: {
+            ...findingResolutions(
+              [f.store.get("finding", f.finding.id)],
+              f.store.list("run"),
+            )[0],
+            projectName: "Fix target",
+            priority: "normal",
+            queueState: "triage",
+          },
+          groupingFindings: [f.finding],
+          activity: [],
+          workflow: [
+            { key: "triage", name: "Triage", category: "open" },
+            { key: "fixed", name: "Fixed", category: "done" },
+          ],
+        },
+      }),
+    );
     await page.goto(f.origin + "/#findings");
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("link", { name: /Login failure/ }).click();
     await page.getByRole("button", { name: "Verify fix", exact: true }).click();
     await page.getByRole("heading", { name: "Fix verification" }).waitFor();
     const run = f.store.list("run")[0]!;
     assert.equal(run.fixCheck?.findingId, f.finding.id);
     await page.goto(f.origin + "/#findings");
+    await page.getByRole("link", { name: /Login failure/ }).click();
     await page
       .getByRole("button", { name: "Verify fix", exact: true })
       .waitFor();
@@ -348,7 +402,7 @@ test("Verify fix button starts the saved check and shows its result", async () =
     );
     await complete(f.runner, run);
     await page.reload();
-    await page.getByText("Fixed", { exact: true }).waitFor();
+    await page.getByText("Fixed", { exact: true }).first().waitFor();
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

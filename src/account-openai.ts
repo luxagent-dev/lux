@@ -4,6 +4,7 @@ import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
 import { seal, unseal } from "./secrets.ts";
 import { MODEL, UserError, ensure } from "./domain.ts";
+import { removeFindingTeamMember } from "./finding-queue.ts";
 
 export class OpenAIKeyError extends UserError {
   code: string;
@@ -146,6 +147,15 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
   );
 }
 export async function requestAccountDeletion(store: PostgresStore) {
+  const userId = store.owner.startsWith("clerk:")
+    ? store.owner.slice(6)
+    : store.owner;
+  const memberOf = (
+    await store.query(
+      "SELECT owner FROM lux_finding_team_members WHERE user_id=$1 AND owner<>$2",
+      [userId, store.owner],
+    )
+  ).rows.map((row) => String(row.owner));
   await store.transaction(async () => {
     await store.query(
       "INSERT INTO lux_openai_keys(owner,deleted_at) VALUES($1,now()) ON CONFLICT(owner) DO UPDATE SET deleted_at=COALESCE(lux_openai_keys.deleted_at,now())",
@@ -177,6 +187,33 @@ export async function requestAccountDeletion(store: PostgresStore) {
     await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
       store.owner,
     ]);
+    await store.query("DELETE FROM lux_finding_team_members WHERE owner=$1", [
+      store.owner,
+    ]);
+    await store.query(
+      "DELETE FROM lux_finding_team_invites WHERE owner=$1 OR created_by=$2",
+      [store.owner, userId],
+    );
+    await store.query("DELETE FROM lux_finding_workspaces WHERE owner=$1", [
+      store.owner,
+    ]);
+    await store.query("DELETE FROM lux_finding_workflows WHERE owner=$1", [
+      store.owner,
+    ]);
+    await store.query("DELETE FROM lux_finding_activity WHERE owner=$1", [
+      store.owner,
+    ]);
+    await store.query(
+      "DELETE FROM lux_finding_notifications WHERE owner=$1 OR recipient_user_id=$2",
+      [store.owner, userId],
+    );
     await eraseDeletedAccountKey(store);
   });
+  for (const owner of memberOf) {
+    await removeFindingTeamMember(
+      new PostgresStore(owner, store.pool),
+      userId,
+      userId,
+    );
+  }
 }
