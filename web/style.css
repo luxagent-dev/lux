@@ -1076,6 +1076,14 @@ pre {
   display: grid;
   gap: 15px;
 }
+.webhook-notification-choice {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+}
+.webhook-notification-choice button {
+  justify-self: start;
+}
 .setup-section {
   display: grid;
   gap: 13px;
