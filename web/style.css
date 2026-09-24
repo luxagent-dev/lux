@@ -565,6 +565,21 @@ pre {
   margin-top: 9px;
   font-size: 12px;
 }
+.cost-summary {
+  margin-bottom: 24px;
+}
+.cost-summary h3,
+.run-cost-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.cost-reconciliations {
+  margin-top: 16px;
+}
+.cost-reconciliations p {
+  margin-bottom: 4px;
+}
 
 .table-card,
 .list-card {
@@ -818,6 +833,33 @@ pre {
   max-width: 700px;
   margin: 5px 0 0;
   color: var(--color-kumo-subtle);
+}
+.run-cost-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 24px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: var(--lux-radius);
+  background: var(--color-kumo-base);
+}
+.run-cost-card strong {
+  display: block;
+  font-size: 24px;
+  font-weight: 500;
+  color: var(--color-kumo-contrast);
+}
+.run-cost-card p {
+  margin: 4px 0 0;
+  color: var(--color-kumo-subtle);
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .run-cost-card {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
 }
 .detail-grid {
   display: grid;

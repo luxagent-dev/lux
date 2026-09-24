@@ -96,6 +96,7 @@ try {
   await page.getByLabel("User role").fill("   ");
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
+  await page.getByLabel("Projected cost limit (USD)").fill("0.25");
   await choose(page.getByLabel("Stop rule"), "First confirmed bug");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
@@ -161,7 +162,13 @@ try {
       .isEnabled(),
   );
   assert.equal(app.store.list("agent")[0]!.intervalMinutes, 0);
+  assert.equal(app.store.list("agent")[0]!.maxCostCents, 25);
   assert.equal(app.store.list("run").length, 0);
+  assert(
+    (await page.locator("#preflight-dialog").innerText()).includes(
+      "Projected cost limit: $0.25",
+    ),
+  );
   await page
     .locator("#preflight-dialog")
     .getByRole("button", { name: "Cancel", exact: true })
@@ -524,6 +531,81 @@ try {
     .locator(".detail-head h2")
     .filter({ hasText: "Stopped" })
     .waitFor();
+  await page.route(`**/api/runs/${run.id}`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        cost: {
+          currency: "USD",
+          status: "estimated",
+          model: { estimatedMicros: 24800, payer: "customer" },
+          worker: { estimatedMicros: 6171, payer: "lux", chargedMinutes: 12 },
+          totalEstimatedMicros: 30971,
+          tokens: { input: 100000, cachedInput: 40000, output: 10000 },
+          modelUsage: [],
+          workerAttempts: [],
+          unknown: ["Provider bills do not identify individual Lux runs."],
+          meteringUnknown: false,
+          budgetMicros: 250000,
+        },
+      },
+    });
+  });
+  await page.reload();
+  await page.getByRole("heading", { name: "Run cost estimate" }).waitFor();
+  assert(
+    (await page.locator(".run-cost-card").innerText()).includes("$0.0310"),
+  );
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.screenshot({ path: "test-results/run-cost-mobile.png" });
+  assert(
+    await page
+      .locator(".run-cost-card")
+      .evaluate(
+        (card) =>
+          card.scrollWidth <= card.clientWidth &&
+          card.getBoundingClientRect().right <= innerWidth,
+      ),
+    "The run cost must fit on a narrow phone.",
+  );
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.unroute(`**/api/runs/${run.id}`);
+  await page.route("**/api/state", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        usage: {
+          month: "2026-09",
+          reservedMinutes: 0,
+          usedMinutes: 12,
+          monthlyMinutes: 300,
+          remainingMinutes: 288,
+          activeWorkers: 0,
+          concurrentRuns: 2,
+        },
+        costs: {
+          currency: "USD",
+          modelEstimatedMicros: 24800,
+          workerEstimatedMicros: 6171,
+          unknownSessions: 0,
+          pendingSessions: 0,
+          unknownAttempts: 0,
+          pendingAttempts: 0,
+          reconciliations: [],
+        },
+      },
+    });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Usage and limits" }).click();
+  assert((await page.locator(".cost-summary").innerText()).includes("$0.0248"));
+  await page.unroute("**/api/state");
   const cleanupCard = page.locator(".cleanup-disclosure");
   assert.equal(await cleanupCard.count(), 0);
   const resource = app.store.insert("resource", {

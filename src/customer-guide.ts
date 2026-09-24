@@ -30,6 +30,7 @@ export const customerGuide = {
     "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
   continuation:
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-240}. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped runs with confirmed worker, session, and resource cleanup and no uncertain writes can continue. Scope and original assignment stay unchanged. Counters and evidence remain; continuation.actionLimit and toolCallLimit are cumulative limits for the new allocation. Browser identities and temporary credentials are fresh. A new request must use the current continuation number. No schedule is enabled.",
+  cost: "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the optional maxCostCents limit. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A configured cost limit stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
   operations: [
     [
       "GET",
@@ -73,6 +74,12 @@ export const customerGuide = {
       "/account/openai-key",
       "read",
       "OpenAI key status; never the saved key",
+    ],
+    [
+      "GET",
+      "/account/costs",
+      "read",
+      "Account cost estimates and provider bill records",
     ],
     ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
     [
@@ -171,6 +178,12 @@ export const customerGuide = {
       "/runs/{id}",
       "read",
       "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries",
+    ],
+    [
+      "GET",
+      "/runs/{id}/cost",
+      "read",
+      "Run cost estimate, usage, limits, and missing data",
     ],
     [
       "GET",

@@ -1,5 +1,6 @@
 import { ensure } from "./domain.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
+import { WORKER_GUEST } from "./worker-size.ts";
 export type FlyMachine = WorkerMachine;
 export class Fly implements WorkerHost {
   async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -55,7 +56,7 @@ export class Fly implements WorkerHost {
       region: process.env.FLY_REGION || "iad",
       config: {
         image: process.env.FLY_IMAGE,
-        guest: { cpu_kind: "shared", cpus: 2, memory_mb: 4096 },
+        guest: WORKER_GUEST,
         env: {
           APP_ORIGIN: process.env.APP_ORIGIN,
           LUX_RUN_ID: runId,

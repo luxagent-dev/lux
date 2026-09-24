@@ -1,0 +1,267 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { Pool } from "pg";
+import type { TokenUsage } from "openai/resources/beta/agents/agents";
+import type { Run } from "../src/domain.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import {
+  accountCost,
+  modelEstimate,
+  recordModelUsage,
+  runCost,
+  workerEstimate,
+} from "../src/costs.ts";
+import { enforceCostBudget } from "../src/worker-api.ts";
+import { hostedAPI, csrf } from "../src/hosted-api.ts";
+
+test("token and worker estimates keep cached tokens and sub-cent charges", () => {
+  const usage = {
+    input_tokens: 100000,
+    input_tokens_details: { cached_tokens: 40000 },
+    output_tokens: 10000,
+    output_tokens_details: { reasoning_tokens: 3000 },
+    total_tokens: 110000,
+  } satisfies TokenUsage;
+  assert.deepEqual(modelEstimate(usage), {
+    input: 100000,
+    cached: 40000,
+    output: 10000,
+    reasoning: 3000,
+    micros: 24800,
+  });
+  assert.equal(
+    workerEstimate("2026-09-24T00:00:00Z", "2026-09-24T00:12:00Z", 8570),
+    6171,
+  );
+  assert.equal(workerEstimate(null, "2026-09-24T00:12:00Z", 8570), null);
+  assert.throws(() =>
+    modelEstimate({
+      ...usage,
+      input_tokens_details: { cached_tokens: 100001 },
+    }),
+  );
+});
+
+test(
+  "cost records are owned, idempotent, and do not count a session twice",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async () => {
+    const url = process.env.LUX_TEST_DATABASE_URL!;
+    assert.match(new URL(url).pathname, /^\/lux_test_/);
+    const admin = new Pool({ connectionString: url });
+    const schema = `costs_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const isolated = new URL(url);
+    isolated.searchParams.set("options", `-c search_path=${schema}`);
+    const pool = new Pool({ connectionString: isolated.href });
+    const store = new PostgresStore("clerk:user_cost_owner", pool);
+    const other = new PostgresStore("clerk:other_owner", pool);
+    const operator = new PostgresStore("clerk:user_cost_operator", pool);
+    const run = {
+      id: randomUUID(),
+      phase: "explore",
+      state: "completed",
+      snapshot: { agent: { maxCostCents: 10 } },
+    } as Run;
+    const attempt = randomUUID();
+    const usage = {
+      input_tokens: 100000,
+      input_tokens_details: { cached_tokens: 40000 },
+      output_tokens: 10000,
+      output_tokens_details: { reasoning_tokens: 3000 },
+      total_tokens: 110000,
+    } satisfies TokenUsage;
+    try {
+      for (const file of (
+        await readdir(new URL("../migrations/", import.meta.url))
+      )
+        .filter((name) => name.endsWith(".sql"))
+        .sort())
+        await pool.query(
+          await readFile(
+            new URL(`../migrations/${file}`, import.meta.url),
+            "utf8",
+          ),
+        );
+      await store.query(
+        "INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase,closed) VALUES('session-a',$1,$2,$3,'explore',true)",
+        [run.id, store.owner, attempt],
+      );
+      await recordModelUsage(
+        store,
+        run,
+        attempt,
+        "session-a",
+        "turn-a",
+        "completed",
+        usage,
+      );
+      await recordModelUsage(
+        store,
+        run,
+        attempt,
+        "session-a",
+        "turn-a",
+        "completed",
+        usage,
+      );
+      await recordModelUsage(
+        store,
+        run,
+        attempt,
+        "session-a",
+        "__session__",
+        "idle",
+        usage,
+      );
+      await store.query(
+        `INSERT INTO lux_reservations
+          (attempt_id,run_id,owner,month,reserved_minutes,charged_minutes,settled_at,
+           worker_app,worker_nanos_per_second,machine_started_at,machine_stopped_at,
+           worker_estimated_usd_micros)
+         VALUES($1,$2,$3,'2026-09-01',30,12,now(),'lux-workers',8570,
+           '2026-09-24T00:00:00Z','2026-09-24T00:12:00Z',6171)`,
+        [attempt, run.id, store.owner],
+      );
+      const report = await runCost(store, run);
+      assert.equal(report.model.estimatedMicros, 24800);
+      assert.equal(report.worker.estimatedMicros, 6171);
+      assert.equal(report.totalEstimatedMicros, 30971);
+      assert.equal(report.status, "estimated");
+      assert.equal((await accountCost(other)).modelEstimatedMicros, 0);
+      const account = await accountCost(store);
+      assert.equal(account.modelEstimatedMicros, 24800);
+      assert.equal(account.workerEstimatedMicros, 6171);
+      const activeAttempt = randomUUID();
+      await store.query(
+        `INSERT INTO lux_reservations
+          (attempt_id,run_id,owner,month,reserved_minutes,worker_nanos_per_second,
+           machine_started_at)
+         VALUES($1,$2,$3,'2026-09-01',30,8570,now()-interval '2 minutes')`,
+        [activeAttempt, run.id, store.owner],
+      );
+      const activeAccount = await accountCost(store);
+      assert(
+        activeAccount.workerEstimatedMicros > account.workerEstimatedMicros,
+      );
+      assert.equal(activeAccount.pendingAttempts, 1);
+      await store.query(
+        "DELETE FROM lux_reservations WHERE owner=$1 AND attempt_id=$2",
+        [store.owner, activeAttempt],
+      );
+      await store.query(
+        `INSERT INTO lux_cost_reconciliations
+          (owner,provider,period_start,period_end,scope,actual_usd_micros,source,actor)
+         VALUES($1,'fly','2026-09-24','2026-09-25','lux-workers',7000,'invoice-1','operator')`,
+        [store.owner],
+      );
+      const reconciled = (await accountCost(store)).reconciliations[0]!;
+      assert.equal(reconciled.actual_usd_micros, 7000);
+      assert.equal(reconciled.period_estimated_usd_micros, 6171);
+      assert.equal(reconciled.unallocated_usd_micros, 829);
+      const priorOperatorIds = process.env.LUX_OPERATOR_USER_IDS;
+      const priorSecret = process.env.LUX_CSRF_SECRET;
+      const priorOrigin = process.env.APP_ORIGIN;
+      process.env.LUX_OPERATOR_USER_IDS = "user_cost_operator";
+      process.env.LUX_CSRF_SECRET = "cost-test-secret";
+      process.env.APP_ORIGIN = "https://lux.test";
+      try {
+        const request = (actualUsdMicros: number) =>
+          new Request(
+            "https://lux.test/api/operator/accounts/user_cost_owner/cost-reconciliation",
+            {
+              method: "PUT",
+              headers: {
+                "content-type": "application/json",
+                origin: "https://lux.test",
+                "x-lux-csrf": csrf(operator.owner),
+              },
+              body: JSON.stringify({
+                provider: "fly",
+                periodStart: "2026-09-24",
+                periodEnd: "2026-09-25",
+                scope: "lux-workers",
+                actualUsdMicros,
+                source: "invoice-2",
+              }),
+            },
+          );
+        assert.equal(
+          (await hostedAPI(request(7100), operator.owner, undefined, operator))
+            .status,
+          200,
+        );
+        assert.equal(
+          (await hostedAPI(request(7100), operator.owner, undefined, operator))
+            .status,
+          200,
+        );
+        assert.equal(
+          (
+            await store.query(
+              "SELECT count(*)::int AS count FROM lux_cost_reconciliation_audit WHERE owner=$1",
+              [store.owner],
+            )
+          ).rows[0]!.count,
+          1,
+        );
+        assert.equal(
+          (await accountCost(store)).reconciliations[0]!.actual_usd_micros,
+          7100,
+        );
+      } finally {
+        if (priorOperatorIds === undefined)
+          delete process.env.LUX_OPERATOR_USER_IDS;
+        else process.env.LUX_OPERATOR_USER_IDS = priorOperatorIds;
+        if (priorSecret === undefined) delete process.env.LUX_CSRF_SECRET;
+        else process.env.LUX_CSRF_SECRET = priorSecret;
+        if (priorOrigin === undefined) delete process.env.APP_ORIGIN;
+        else process.env.APP_ORIGIN = priorOrigin;
+      }
+      await recordModelUsage(
+        store,
+        run,
+        attempt,
+        "session-a",
+        "turn-b",
+        "failed",
+        null,
+      );
+      assert.equal((await runCost(store, run)).status, "estimated");
+      await store.query(
+        "UPDATE lux_model_usage SET state='unknown',estimated_usd_micros=NULL WHERE session_id='session-a' AND turn_id='__session__'",
+      );
+      assert.equal((await runCost(store, run)).status, "incomplete");
+      const limited = {
+        id: randomUUID(),
+        phase: "explore",
+        state: "running",
+        snapshot: { agent: { maxCostCents: 1 } },
+      } as Run;
+      await store.query(
+        `INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)`,
+        [store.owner, limited.id, JSON.stringify(limited)],
+      );
+      await store.query(
+        `INSERT INTO lux_reservations
+          (attempt_id,run_id,owner,month,reserved_minutes,charged_minutes,settled_at,
+           worker_nanos_per_second,machine_started_at,machine_stopped_at,
+           worker_estimated_usd_micros)
+         VALUES($1,$2,$3,'2026-09-01',30,60,now(),8570,
+           '2026-09-24T00:00:00Z','2026-09-24T01:00:00Z',30852)`,
+        [randomUUID(), limited.id, store.owner],
+      );
+      await enforceCostBudget(store, limited, false);
+      assert.equal((await store.get("run", limited.id)).state, "stopping");
+      assert.equal((await store.forRun("event", limited.id)).length, 1);
+      await enforceCostBudget(store, limited, false);
+      assert.equal((await store.forRun("event", limited.id)).length, 1);
+    } finally {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    }
+  },
+);

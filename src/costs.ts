@@ -1,0 +1,434 @@
+import type { TokenUsage } from "openai/resources/beta/agents/agents";
+import { MODEL, ensure } from "./domain.ts";
+import type { Run } from "./domain.ts";
+import { localRuntime } from "./runtime.ts";
+import type { PostgresStore } from "./postgres.ts";
+import { WORKER_GUEST } from "./worker-size.ts";
+
+// Prices are snapshots, not invoices. Change the version whenever a rate changes.
+export const MODEL_PRICE = {
+  version: "gpt-5.6-luna-standard-2026-09-24",
+  source: "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+  model: MODEL,
+  inputMicrosPerMillion: 200000,
+  cachedInputMicrosPerMillion: 20000,
+  outputMicrosPerMillion: 1200000,
+} as const;
+
+export function modelEstimate(usage: TokenUsage | null) {
+  if (!usage) return null;
+  const input = usage.input_tokens;
+  const cached = usage.input_tokens_details?.cached_tokens ?? 0;
+  const output = usage.output_tokens;
+  const reasoning = usage.output_tokens_details?.reasoning_tokens ?? 0;
+  ensure(
+    [input, cached, output, reasoning].every(
+      (value) => Number.isSafeInteger(value) && value >= 0,
+    ) &&
+      cached <= input &&
+      reasoning <= output,
+    "Provider usage is invalid.",
+    502,
+  );
+  const micros = Math.ceil(
+    ((input - cached) * MODEL_PRICE.inputMicrosPerMillion +
+      cached * MODEL_PRICE.cachedInputMicrosPerMillion +
+      output * MODEL_PRICE.outputMicrosPerMillion) /
+      1000000,
+  );
+  ensure(Number.isSafeInteger(micros), "Provider usage is too large.", 502);
+  return { input, cached, output, reasoning, micros };
+}
+
+export function workerPrice() {
+  if (localRuntime())
+    return {
+      region: "local",
+      size: "podman",
+      version: "local-no-fly-charge-2026-09-24",
+      nanos: 0,
+    };
+  const region = process.env.FLY_REGION || "iad";
+  const size = `${WORKER_GUEST.cpu_kind}-cpu-${WORKER_GUEST.cpus}x-${WORKER_GUEST.memory_mb}mb`;
+  const override = process.env.LUX_FLY_WORKER_NANOS_PER_SECOND;
+  if (override) {
+    const nanos = Number(override);
+    ensure(
+      Number.isSafeInteger(nanos) &&
+        nanos > 0 &&
+        Boolean(process.env.LUX_FLY_WORKER_PRICE_VERSION),
+      "Set a valid Fly worker rate and price version.",
+      503,
+    );
+    return {
+      region,
+      size,
+      version: process.env.LUX_FLY_WORKER_PRICE_VERSION!,
+      nanos,
+    };
+  }
+  if (
+    region !== "iad" ||
+    WORKER_GUEST.cpu_kind !== "shared" ||
+    WORKER_GUEST.cpus !== 2 ||
+    WORKER_GUEST.memory_mb !== 4096
+  )
+    return null;
+  return {
+    region,
+    size,
+    version: "fly-iad-shared-cpu-2x-4gb-2026-09-24",
+    nanos: 8570,
+  };
+}
+
+export function workerEstimate(
+  started: Date | string | null,
+  stopped: Date | string | null,
+  nanos: number | null,
+) {
+  if (!started || !stopped || nanos === null) return null;
+  const seconds = Math.max(
+    0,
+    Math.ceil(
+      (new Date(stopped).getTime() - new Date(started).getTime()) / 1000,
+    ),
+  );
+  return Math.ceil((seconds * nanos) / 1000);
+}
+
+export async function recordModelUsage(
+  store: PostgresStore,
+  run: Run,
+  attemptId: string,
+  sessionId: string,
+  turnId: string,
+  status: string,
+  usage: TokenUsage | null,
+  phase: "explore" | "verify" = run.phase,
+) {
+  let estimate: ReturnType<typeof modelEstimate> = null;
+  try {
+    estimate = modelEstimate(usage);
+  } catch {
+    // Metering must not make a completed provider request look uncertain.
+  }
+  const terminal = ["completed", "cancelled", "failed", "idle"].includes(
+    status,
+  );
+  const state = terminal ? (estimate ? "estimated" : "unknown") : "pending";
+  const saved = await store.query(
+    `INSERT INTO lux_model_usage
+      (owner,run_id,attempt_id,session_id,turn_id,phase,model,state,input_tokens,
+       cached_input_tokens,output_tokens,reasoning_tokens,estimated_usd_micros,price_version)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     ON CONFLICT(owner,session_id,turn_id) DO UPDATE SET
+       state=CASE WHEN EXCLUDED.state='estimated' THEN 'estimated'
+         WHEN lux_model_usage.state='estimated' THEN 'estimated' ELSE EXCLUDED.state END,
+       input_tokens=COALESCE(EXCLUDED.input_tokens,lux_model_usage.input_tokens),
+       cached_input_tokens=COALESCE(EXCLUDED.cached_input_tokens,lux_model_usage.cached_input_tokens),
+       output_tokens=COALESCE(EXCLUDED.output_tokens,lux_model_usage.output_tokens),
+       reasoning_tokens=COALESCE(EXCLUDED.reasoning_tokens,lux_model_usage.reasoning_tokens),
+       estimated_usd_micros=COALESCE(EXCLUDED.estimated_usd_micros,lux_model_usage.estimated_usd_micros),
+       price_version=COALESCE(EXCLUDED.price_version,lux_model_usage.price_version),
+       updated_at=now()
+     WHERE lux_model_usage.run_id=EXCLUDED.run_id`,
+    [
+      store.owner,
+      run.id,
+      attemptId,
+      sessionId,
+      turnId,
+      phase,
+      MODEL,
+      state,
+      estimate?.input ?? null,
+      estimate?.cached ?? null,
+      estimate?.output ?? null,
+      estimate?.reasoning ?? null,
+      estimate?.micros ?? null,
+      estimate ? MODEL_PRICE.version : null,
+    ],
+  );
+  ensure(saved.rowCount === 1, "Provider usage ownership conflict.", 409);
+}
+
+type ModelRow = {
+  session_id: string;
+  turn_id: string;
+  phase: string;
+  model: string;
+  state: "pending" | "estimated" | "unknown";
+  input_tokens: string | null;
+  cached_input_tokens: string | null;
+  output_tokens: string | null;
+  reasoning_tokens: string | null;
+  estimated_usd_micros: string | null;
+  price_version: string | null;
+};
+type WorkerRow = {
+  attempt_id: string;
+  machine_id: string | null;
+  machine_started_at: Date | null;
+  machine_stopped_at: Date | null;
+  worker_region: string | null;
+  worker_size: string | null;
+  worker_price_version: string | null;
+  worker_nanos_per_second: string | null;
+  worker_estimated_usd_micros: string | null;
+  settled_at: Date | null;
+  charged_minutes: number | null;
+};
+
+export async function runCost(store: PostgresStore, run: Run) {
+  const [modelRows, workerRows, sessionRows] = await Promise.all([
+    store.query(
+      `SELECT session_id,turn_id,phase,model,state,input_tokens,cached_input_tokens,
+        output_tokens,reasoning_tokens,estimated_usd_micros,price_version
+       FROM lux_model_usage
+       WHERE owner=$1 AND run_id=$2 ORDER BY session_id,turn_id`,
+      [store.owner, run.id],
+    ),
+    store.query(
+      `SELECT attempt_id,machine_id,machine_started_at,machine_stopped_at,
+        worker_region,worker_size,worker_price_version,
+        worker_nanos_per_second,worker_estimated_usd_micros,settled_at,charged_minutes
+       FROM lux_reservations WHERE owner=$1 AND run_id=$2 ORDER BY attempt_id`,
+      [store.owner, run.id],
+    ),
+    store.query(
+      "SELECT session_id FROM lux_sessions WHERE owner=$1 AND run_id=$2",
+      [store.owner, run.id],
+    ),
+  ]);
+  const bySession = new Map<string, ModelRow[]>();
+  for (const row of modelRows.rows as ModelRow[]) {
+    const rows = bySession.get(row.session_id) || [];
+    rows.push(row);
+    bySession.set(row.session_id, rows);
+  }
+  let modelMicros = 0;
+  let inputTokens = 0;
+  let cachedInputTokens = 0;
+  let outputTokens = 0;
+  let unknownModel = sessionRows.rows.some(
+    (row) => !bySession.has(row.session_id),
+  );
+  let pendingModel = false;
+  for (const rows of bySession.values()) {
+    const session = rows.find((row) => row.turn_id === "__session__");
+    const turns = rows.filter((row) => row.turn_id !== "__session__");
+    const turnCost = turns.reduce(
+      (sum, row) => sum + Number(row.estimated_usd_micros || 0),
+      0,
+    );
+    const useSession =
+      session?.estimated_usd_micros !== null &&
+      session?.estimated_usd_micros !== undefined &&
+      Number(session.estimated_usd_micros) >= turnCost;
+    const selected = useSession ? [session] : turns;
+    modelMicros += useSession ? Number(session.estimated_usd_micros) : turnCost;
+    for (const row of selected) {
+      inputTokens += Number(row.input_tokens || 0);
+      cachedInputTokens += Number(row.cached_input_tokens || 0);
+      outputTokens += Number(row.output_tokens || 0);
+    }
+    unknownModel ||=
+      !useSession && turns.some((row) => row.state === "unknown");
+    pendingModel ||= rows.some((row) => row.state === "pending");
+  }
+  let workerMicros = 0;
+  let unknownWorker = false;
+  let workerMinutes = 0;
+  const workerAttempts = [];
+  for (const row of workerRows.rows as WorkerRow[]) {
+    const cost =
+      row.worker_estimated_usd_micros === null
+        ? workerEstimate(
+            row.machine_started_at,
+            row.machine_stopped_at ||
+              (row.machine_started_at ? new Date() : null),
+            row.worker_nanos_per_second === null
+              ? null
+              : Number(row.worker_nanos_per_second),
+          )
+        : Number(row.worker_estimated_usd_micros);
+    if (cost === null) unknownWorker = true;
+    else workerMicros += cost;
+    workerMinutes += row.charged_minutes || 0;
+    workerAttempts.push({
+      attemptId: row.attempt_id,
+      machineId: row.machine_id,
+      startedAt: row.machine_started_at,
+      stoppedAt: row.machine_stopped_at,
+      region: row.worker_region,
+      size: row.worker_size,
+      priceVersion: row.worker_price_version,
+      nanosPerSecond:
+        row.worker_nanos_per_second === null
+          ? null
+          : Number(row.worker_nanos_per_second),
+      estimatedMicros: cost,
+      chargedMinutes: row.charged_minutes,
+    });
+  }
+  if (!workerRows.rows.length) unknownWorker = true;
+  const active = !["completed", "stopped", "failed"].includes(run.state);
+  return {
+    currency: "USD" as const,
+    status:
+      active || pendingModel || workerRows.rows.some((row) => !row.settled_at)
+        ? ("pending" as const)
+        : unknownModel || unknownWorker
+          ? ("incomplete" as const)
+          : ("estimated" as const),
+    model: { estimatedMicros: modelMicros, payer: "customer" as const },
+    worker: {
+      estimatedMicros: workerMicros,
+      payer: "lux" as const,
+      chargedMinutes: workerMinutes,
+    },
+    totalEstimatedMicros: modelMicros + workerMicros,
+    tokens: {
+      input: inputTokens,
+      cachedInput: cachedInputTokens,
+      output: outputTokens,
+    },
+    modelUsage: (modelRows.rows as ModelRow[]).map((row) => ({
+      sessionId: row.session_id,
+      turnId: row.turn_id === "__session__" ? null : row.turn_id,
+      phase: row.phase,
+      model: row.model,
+      state: row.state,
+      tokens: {
+        input: row.input_tokens === null ? null : Number(row.input_tokens),
+        cachedInput:
+          row.cached_input_tokens === null
+            ? null
+            : Number(row.cached_input_tokens),
+        output: row.output_tokens === null ? null : Number(row.output_tokens),
+        reasoning:
+          row.reasoning_tokens === null ? null : Number(row.reasoning_tokens),
+      },
+      estimatedMicros:
+        row.estimated_usd_micros === null
+          ? null
+          : Number(row.estimated_usd_micros),
+      priceVersion: row.price_version,
+    })),
+    workerAttempts,
+    unknown: [
+      ...(unknownModel ? ["Some model usage is unavailable."] : []),
+      ...(unknownWorker ? ["Worker price or runtime is unavailable."] : []),
+      "Provider bills do not identify individual Lux runs.",
+      "Model prices can differ for cache writes and long-context calls.",
+    ],
+    meteringUnknown: unknownModel || unknownWorker,
+    budgetMicros: run.snapshot.agent.maxCostCents
+      ? run.snapshot.agent.maxCostCents * 10000
+      : null,
+  };
+}
+
+export async function accountCost(store: PostgresStore) {
+  const [model, workers, reconciliations] = await Promise.all([
+    store.query(
+      `WITH sessions AS (
+         SELECT session_id,
+           max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
+           coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,
+           bool_or(state='pending') AS pending,
+           bool_or(state='unknown') AND
+             max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') IS NULL AS unknown
+         FROM lux_model_usage WHERE owner=$1 GROUP BY session_id
+       ) SELECT coalesce(sum(greatest(coalesce(session_cost,0),turn_cost)),0)::bigint AS micros,
+         count(*) FILTER (WHERE pending)::int AS pending_sessions,
+         (SELECT count(*)::int FROM lux_sessions s
+           LEFT JOIN sessions u ON u.session_id=s.session_id
+           WHERE s.owner=$1 AND (u.session_id IS NULL OR u.unknown)) AS unknown_sessions
+       FROM sessions`,
+      [store.owner],
+    ),
+    store.query(
+      `SELECT worker_app,machine_started_at,machine_stopped_at,settled_at,
+        worker_nanos_per_second,worker_estimated_usd_micros
+       FROM lux_reservations WHERE owner=$1`,
+      [store.owner],
+    ),
+    store.query(
+      `SELECT provider,period_start::text AS period_start,period_end::text AS period_end,
+      scope,actual_usd_micros,source,recorded_at
+     FROM lux_cost_reconciliations WHERE owner=$1 ORDER BY period_start DESC LIMIT 50`,
+      [store.owner],
+    ),
+  ]);
+  let workerEstimatedMicros = 0;
+  let unknownAttempts = 0;
+  let pendingAttempts = 0;
+  for (const row of workers.rows) {
+    const cost =
+      row.worker_estimated_usd_micros === null
+        ? workerEstimate(
+            row.machine_started_at,
+            row.machine_stopped_at ||
+              (row.machine_started_at ? new Date() : null),
+            row.worker_nanos_per_second === null
+              ? null
+              : Number(row.worker_nanos_per_second),
+          )
+        : Number(row.worker_estimated_usd_micros);
+    if (cost === null) unknownAttempts++;
+    else workerEstimatedMicros += cost;
+    if (!row.settled_at) pendingAttempts++;
+  }
+  const billRecords = reconciliations.rows.map((row) => {
+    let periodEstimateMicros: number | null = null;
+    if (row.provider === "fly") {
+      periodEstimateMicros = 0;
+      const periodStart = new Date(row.period_start).getTime();
+      const periodEnd = new Date(row.period_end).getTime();
+      for (const workerRow of workers.rows) {
+        if (
+          workerRow.worker_app !== row.scope ||
+          !workerRow.machine_stopped_at ||
+          workerRow.worker_nanos_per_second === null
+        )
+          continue;
+        const start = Math.max(
+          periodStart,
+          new Date(workerRow.machine_started_at).getTime(),
+        );
+        const stop = Math.min(
+          periodEnd,
+          new Date(workerRow.machine_stopped_at).getTime(),
+        );
+        if (stop > start)
+          periodEstimateMicros +=
+            workerEstimate(
+              new Date(start),
+              new Date(stop),
+              Number(workerRow.worker_nanos_per_second),
+            ) || 0;
+      }
+    }
+    return {
+      ...row,
+      actual_usd_micros: Number(row.actual_usd_micros),
+      period_estimated_usd_micros: periodEstimateMicros,
+      unallocated_usd_micros:
+        periodEstimateMicros === null
+          ? null
+          : Number(row.actual_usd_micros) - periodEstimateMicros,
+    };
+  });
+  return {
+    currency: "USD" as const,
+    modelEstimatedMicros: Number(model.rows[0]!.micros),
+    workerEstimatedMicros,
+    unknownSessions: model.rows[0]!.unknown_sessions as number,
+    pendingSessions: model.rows[0]!.pending_sessions as number,
+    unknownAttempts,
+    pendingAttempts,
+    reconciliations: billRecords,
+  };
+}

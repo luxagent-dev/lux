@@ -348,6 +348,7 @@ export async function createLux(
             reservation: {
               minutes: result.agent.maxMinutes,
               actions: result.agent.maxActions,
+              maxCostCents: result.agent.maxCostCents || 0,
             },
           });
         }

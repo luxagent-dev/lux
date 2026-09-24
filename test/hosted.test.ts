@@ -241,7 +241,25 @@ test(
     );
     await pool.query(
       await readFile(
+        new URL("../migrations/009_retired_rpc.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
         new URL("../migrations/010_webhook_notifications.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/011_finding_queue.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/012_cost_observability.sql", import.meta.url),
         "utf8",
       ),
     );
@@ -782,6 +800,30 @@ test(
       );
       fakeAPI.retrieve = retrieve;
       fakeAPI.latestTurn = latestTurn;
+      fakeAPI.latestTurn = async () =>
+        ({
+          id: "metered-turn",
+          status: "completed",
+          usage: {
+            input_tokens: 100,
+            input_tokens_details: { cached_tokens: 20 },
+            output_tokens: 50,
+            output_tokens_details: { reasoning_tokens: 10 },
+            total_tokens: 150,
+          },
+        }) as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+      await runner.api.latestTurn(`test-${run.id}`);
+      await runner.api.latestTurn(`test-${run.id}`);
+      assert.equal(
+        (
+          await alice.query(
+            "SELECT count(*)::int AS count FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id='metered-turn'",
+            [owner, run.id],
+          )
+        ).rows[0]!.count,
+        1,
+      );
+      fakeAPI.latestTurn = latestTurn;
       await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");
@@ -839,6 +881,23 @@ test(
       const detail = await detailResponse.json();
       assert.equal(detail.sessionsStarted, 1);
       assert.equal(detail.run.actions, 1);
+      assert.equal(detail.cost.model.estimatedMicros, 77);
+      assert(
+        detail.cost.modelUsage.some(
+          (item: { turnId: string }) => item.turnId === "metered-turn",
+        ),
+      );
+      const directCost = await (
+        await hostedAPI(new Request(`${origin}/api/runs/${run.id}/cost`), owner)
+      ).json();
+      assert.equal(
+        directCost.model.estimatedMicros,
+        detail.cost.model.estimatedMicros,
+      );
+      const accountCosts = await (
+        await hostedAPI(new Request(`${origin}/api/account/costs`), owner)
+      ).json();
+      assert.equal(accountCosts.modelEstimatedMicros, 77);
       assert.equal(
         Date.parse(detail.worker.expires_at),
         new Date(job.expires_at).getTime(),

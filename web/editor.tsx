@@ -56,6 +56,7 @@ type Draft = {
   maxFindings: string;
   maxMinutes: string;
   maxActions: string;
+  maxCostDollars: string;
   scheduled: boolean;
   intervalMinutes: string;
   scheduleDays: number[];
@@ -133,6 +134,9 @@ function draftFor(editor: EditorState, state: State): Draft {
     maxActions: String(
       source?.maxActions ?? (editor.type === "setup" ? 40 : 100),
     ),
+    maxCostDollars: source?.maxCostCents
+      ? (source.maxCostCents / 100).toFixed(2)
+      : "",
     scheduled: !editor.copy && Boolean(source?.intervalMinutes),
     intervalMinutes: String(source?.intervalMinutes || 60),
     scheduleDays: source?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6],
@@ -268,6 +272,12 @@ export function EditorDialog({
       const role = draft.role.trim() || defaults.role;
       const maxMinutes = Number(draft.maxMinutes.trim() || defaults.maxMinutes);
       const maxActions = Number(draft.maxActions.trim() || defaults.maxActions);
+      const costText = draft.maxCostDollars.trim();
+      if (costText && !/^\d{1,4}(?:\.\d{1,2})?$/.test(costText))
+        throw new Error(
+          "Enter a cost limit in dollars with at most two decimals.",
+        );
+      const maxCostCents = costText ? Math.round(Number(costText) * 100) : 0;
       const maxFindings = Number(
         draft.maxFindings.trim() || defaults.maxFindings,
       );
@@ -310,6 +320,7 @@ export function EditorDialog({
         maxFindings: draft.mode === "first" ? 1 : maxFindings,
         maxMinutes,
         maxActions,
+        maxCostCents,
         intervalMinutes,
         scheduleWindow,
       };
@@ -977,7 +988,22 @@ function AgentOptions({
             value={draft.maxActions}
             onValueChange={(value) => update("maxActions", value)}
           />
+          <Input
+            label={marker("Projected cost limit (USD)", false)}
+            type="number"
+            min={0.01}
+            max={1000}
+            step={0.01}
+            placeholder="No cost limit"
+            value={draft.maxCostDollars}
+            onValueChange={(value) => update("maxCostDollars", value)}
+          />
         </div>
+        <p className="hint">
+          Lux stops new model work when projected cost reaches this limit.
+          Provider usage can arrive late, so this is not a guaranteed spending
+          cap.
+        </p>
         <Checkbox
           label="Run on a schedule"
           checked={draft.scheduled}

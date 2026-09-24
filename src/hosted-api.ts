@@ -60,6 +60,7 @@ import { preflight } from "./preflight.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
+import { accountCost, runCost } from "./costs.ts";
 import {
   deleteWebhook,
   saveWebhook,
@@ -229,6 +230,91 @@ export async function hostedAPI(
       );
     ensure(false, "Method not allowed.", 405);
   }
+  const costReconciliation = path.match(
+    /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
+  );
+  if (costReconciliation) {
+    ensure(!access && isOperator(owner), "Operator access is required.", 403);
+    ensure(method === "PUT", "Method not allowed.", 405);
+    const input = z
+      .object({
+        provider: z.enum(["fly", "openai"]),
+        periodStart: z.iso.date(),
+        periodEnd: z.iso.date(),
+        scope: z.string().trim().min(1).max(200),
+        actualUsdMicros: z.number().int().min(0).max(1000000000000),
+        source: z.string().trim().min(1).max(500),
+      })
+      .strict()
+      .parse(await jsonBody(request));
+    ensure(input.periodEnd > input.periodStart, "Invalid billing period.");
+    const target = new PostgresStore(
+      `clerk:${costReconciliation[1]}`,
+      store.pool,
+    );
+    const result = await target.transaction(async () => {
+      const previous = (
+        await target.query(
+          `SELECT provider,period_start,period_end,scope,actual_usd_micros,
+            source,actor,recorded_at FROM lux_cost_reconciliations
+           WHERE owner=$1 AND provider=$2 AND period_start=$3 AND period_end=$4
+             AND scope=$5 FOR UPDATE`,
+          [
+            target.owner,
+            input.provider,
+            input.periodStart,
+            input.periodEnd,
+            input.scope,
+          ],
+        )
+      ).rows[0];
+      if (
+        previous &&
+        Number(previous.actual_usd_micros) === input.actualUsdMicros &&
+        previous.source === input.source
+      )
+        return previous;
+      const saved = await target.query(
+        `INSERT INTO lux_cost_reconciliations
+        (owner,provider,period_start,period_end,scope,actual_usd_micros,source,actor)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT(owner,provider,period_start,period_end,scope) DO UPDATE SET
+        actual_usd_micros=EXCLUDED.actual_usd_micros,
+        source=EXCLUDED.source,actor=EXCLUDED.actor,recorded_at=now()
+       RETURNING provider,period_start,period_end,scope,actual_usd_micros,source,actor,recorded_at`,
+        [
+          target.owner,
+          input.provider,
+          input.periodStart,
+          input.periodEnd,
+          input.scope,
+          input.actualUsdMicros,
+          input.source,
+          owner,
+        ],
+      );
+      await target.query(
+        `INSERT INTO lux_cost_reconciliation_audit
+         (owner,provider,period_start,period_end,scope,previous_value,new_value,actor)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          target.owner,
+          input.provider,
+          input.periodStart,
+          input.periodEnd,
+          input.scope,
+          previous ? JSON.stringify(previous) : null,
+          JSON.stringify({
+            actualUsdMicros: input.actualUsdMicros,
+            source: input.source,
+          }),
+          owner,
+        ],
+      );
+      return saved.rows[0];
+    });
+    return send(result);
+  }
   if (path === "/api/connections" && method === "GET") {
     return send(
       (
@@ -276,6 +362,8 @@ export async function hostedAPI(
       return send(await saveOpenAIKey(store, await jsonBody(request, 2048)));
     if (method === "DELETE") return send(await deleteOpenAIKey(store));
   }
+  if (path === "/api/account/costs" && method === "GET")
+    return send(await accountCost(store));
   if (path === "/api/account/webhook") {
     if (method === "GET") return send(await webhookStatus(store));
     if (method === "PUT")
@@ -635,19 +723,28 @@ export async function hostedAPI(
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
-    const [projects, agents, runs, findings, credentials, usage, openaiKey] =
-      await Promise.all([
-        store.list("project"),
-        store.list("agent"),
-        store.list("run"),
-        store.list("finding"),
-        store.query(
-          "SELECT project_id,name FROM lux_secrets WHERE owner=$1 ORDER BY project_id,name",
-          [owner],
-        ),
-        usageLedger(store),
-        openaiKeyStatus(store),
-      ]);
+    const [
+      projects,
+      agents,
+      runs,
+      findings,
+      credentials,
+      usage,
+      openaiKey,
+      costs,
+    ] = await Promise.all([
+      store.list("project"),
+      store.list("agent"),
+      store.list("run"),
+      store.list("finding"),
+      store.query(
+        "SELECT project_id,name FROM lux_secrets WHERE owner=$1 ORDER BY project_id,name",
+        [owner],
+      ),
+      usageLedger(store),
+      openaiKeyStatus(store),
+      accountCost(store),
+    ]);
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
@@ -669,6 +766,7 @@ export async function hostedAPI(
       findings: findingResolutions(findings, runs),
       savedCredentials,
       usage,
+      costs,
     });
   }
   if (path === "/api/projects" && method === "POST") {
@@ -960,6 +1058,7 @@ export async function hostedAPI(
       reservation: {
         minutes: reservation,
         actions: result.agent.maxActions,
+        maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
           limits.monthly_minutes - reservedMinutes - reservation,
@@ -1010,7 +1109,7 @@ export async function hostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!,
@@ -1021,7 +1120,10 @@ export async function hostedAPI(
       const data = runControlSchema.parse(await jsonBody(request));
       return send(await command(store, id, data.command, data.message));
     }
+    if (runMatch[2] === "cost" && method === "GET")
+      return send(await runCost(store, run));
     if (method === "GET") {
+      const cost = await runCost(store, run);
       const [events, evidence, findings, coverage, resources] =
         await Promise.all([
           store.forRun("event", id),
@@ -1057,6 +1159,7 @@ export async function hostedAPI(
             resources,
             worker,
             sessionsStarted,
+            cost,
           }).slice(0, -1) + ',"evidence":[';
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
@@ -1096,6 +1199,7 @@ export async function hostedAPI(
       const response = send({
         worker,
         sessionsStarted,
+        cost,
         run,
         events,
         evidence: evidence.map(evidenceSummary),
