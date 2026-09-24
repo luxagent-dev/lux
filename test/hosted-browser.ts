@@ -421,6 +421,34 @@ try {
     0,
     "The saved webhook path must stay hidden.",
   );
+  await choose(page.getByLabel("Notification choice"), "Mention a user");
+  await page.getByLabel("Slack member ID").fill("U012AB3CD");
+  const mentionSaved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/account/webhook/mention") &&
+      response.request().method() === "PUT",
+  );
+  await page.getByRole("button", { name: "Save notification choice" }).click();
+  assert.equal((await mentionSaved).status(), 200);
+  await page.setViewportSize({ width: 390, height: 900 });
+  assert(
+    await page.getByRole("button", { name: "Send test message" }).isVisible(),
+  );
+  assert(await page.getByLabel("Slack member ID").isVisible());
+  await page.screenshot({ path: "test-results/webhook-choice-mobile.png" });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.route("**/api/account/webhook/test", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: '{"sent":true}',
+    });
+  });
+  await page.getByRole("button", { name: "Send test message" }).click();
+  await page
+    .getByText("Destination accepted the test message. Check the channel.")
+    .waitFor();
+  await page.unroute("**/api/account/webhook/test");
   await page
     .getByRole("button", { name: "Remove webhook", exact: true })
     .click();

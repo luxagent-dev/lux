@@ -552,10 +552,16 @@ export function OutgoingWebhookDialog({
     useState<NonNullable<WebhookStatus["kind"]>>("automation");
   const [target, setTarget] = useState("");
   const [secret, setSecret] = useState("");
+  const [mentionMode, setMentionMode] = useState<"channel" | "user">("channel");
+  const [mentionId, setMentionId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
-    setStatus(await request<WebhookStatus>("/api/account/webhook"));
+    const saved = await request<WebhookStatus>("/api/account/webhook");
+    setStatus(saved);
+    setKind(saved.kind ?? "automation");
+    setMentionMode(saved.mentionId ? "user" : "channel");
+    setMentionId(saved.mentionId ?? "");
   }, [request]);
   useEffect(() => {
     void load().catch((cause) =>
@@ -601,6 +607,39 @@ export function OutgoingWebhookDialog({
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not remove webhook.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const test = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await request("/api/account/webhook/test", "POST", {});
+      notify("Destination accepted the test message. Check the channel.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not send test message.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const saveMention = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await request("/api/account/webhook/mention", "PUT", {
+        mentionId: mentionMode === "user" ? mentionId : null,
+      });
+      await load();
+      notify("Notification choice saved.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not save notification choice.",
       );
     } finally {
       setBusy(false);
@@ -657,10 +696,55 @@ export function OutgoingWebhookDialog({
               </p>
               {status.lastError ? <p>{status.lastError}</p> : null}
             </div>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void test()}
+            >
+              Send test message
+            </Button>
           </LayerCard>
         ) : (
           <p>No outgoing webhook is configured.</p>
         )}
+        {status?.kind === "slack" || status?.kind === "discord" ? (
+          <div className="webhook-notification-choice">
+            <Select
+              label="Notification choice"
+              value={mentionMode}
+              onValueChange={(value) =>
+                setMentionMode(value as typeof mentionMode)
+              }
+              items={{ channel: "Channel message", user: "Mention a user" }}
+            />
+            {mentionMode === "user" ? (
+              <Input
+                label={
+                  status.kind === "slack"
+                    ? "Slack member ID"
+                    : "Discord user ID"
+                }
+                value={mentionId}
+                onValueChange={setMentionId}
+                placeholder={
+                  status.kind === "slack" ? "U012AB3CD" : "123456789012345678"
+                }
+                autoComplete="off"
+                spellCheck={false}
+              />
+            ) : null}
+            <Button
+              variant="secondary"
+              disabled={busy || (mentionMode === "user" && !mentionId.trim())}
+              onClick={() => void saveMention()}
+            >
+              Save notification choice
+            </Button>
+            <p className="hint">
+              Save this choice before you send a test message.
+            </p>
+          </div>
+        ) : null}
         <form id="outgoing-webhook-form" onSubmit={(event) => void save(event)}>
           <Select
             id="webhook-kind"

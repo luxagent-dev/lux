@@ -60,5 +60,5 @@ CREATE TABLE IF NOT EXISTS lux_cost_reconciliation_audit (
   actor text NOT NULL,
   recorded_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO lux_migrations VALUES(10) ON CONFLICT DO NOTHING;
+INSERT INTO lux_migrations VALUES(11) ON CONFLICT DO NOTHING;
 COMMIT;

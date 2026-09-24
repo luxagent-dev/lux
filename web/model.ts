@@ -160,6 +160,7 @@ export interface WebhookStatus {
   configured: boolean;
   kind?: "automation" | "github" | "slack" | "discord";
   target?: string;
+  mentionId?: string;
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";

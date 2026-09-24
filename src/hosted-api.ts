@@ -63,6 +63,8 @@ import { accountCost, runCost } from "./costs.ts";
 import {
   deleteWebhook,
   saveWebhook,
+  sendTestWebhook,
+  setWebhookMention,
   webhookStatus,
 } from "./outgoing-webhook.ts";
 import {
@@ -346,6 +348,12 @@ export async function hostedAPI(
     if (method === "DELETE") return send(await deleteWebhook(store));
     ensure(false, "Method not allowed.", 405);
   }
+  if (path === "/api/account/webhook/test" && method === "POST") {
+    ensure(!access, "Send test messages from Lux settings.", 403);
+    return send(await sendTestWebhook(store));
+  }
+  if (path === "/api/account/webhook/mention" && method === "PUT")
+    return send(await setWebhookMention(store, await jsonBody(request, 256)));
   if (
     path.startsWith("/api/integrations/linear") ||
     /^\/api\/findings\/[a-f0-9-]{36}\/linear$/.test(path)

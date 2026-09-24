@@ -32,6 +32,7 @@ import { dispatch } from "../src/dispatch.ts";
 import {
   deliverPendingWebhooks,
   queueConfirmedFinding,
+  sendTestWebhook,
 } from "../src/outgoing-webhook.ts";
 import type { safeRequest } from "../src/network.ts";
 import { createTarget } from "./target.ts";
@@ -246,7 +247,13 @@ test(
     );
     await pool.query(
       await readFile(
-        new URL("../migrations/010_cost_observability.sql", import.meta.url),
+        new URL("../migrations/010_webhook_notifications.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/011_cost_observability.sql", import.meta.url),
         "utf8",
       ),
     );
@@ -996,7 +1003,7 @@ test(
         evidenceIds: [control.id],
       });
       const finding = (await runner.tool(current, "candidate", {
-        title: "Invalid login succeeds",
+        title: "Invalid login succeeds <!here>",
         severity: "high",
         surface: "/api/login",
         expected: project.notes,
@@ -1055,6 +1062,23 @@ test(
       assert.equal(webhookState.kind, "automation");
       assert.equal(webhookState.target, new URL(webhookUrl).host);
       assert.match(webhookState.updatedAt, /^\d{4}-/);
+      const testRequest = () =>
+        new Request(`${origin}/api/account/webhook/test`, {
+          method: "POST",
+          headers: { origin, "x-lux-csrf": csrf(owner) },
+        });
+      await assert.rejects(
+        hostedAPI(testRequest(), owner, {
+          id: "read-only",
+          owner,
+          scopes: ["read"],
+        }),
+        /permit/,
+      );
+      assert.equal((await hostedAPI(testRequest(), owner)).status, 200);
+      assert.equal(JSON.parse(webhookRequests[0]!.body).type, "webhook.test");
+      await assert.rejects(hostedAPI(testRequest(), owner), /Wait one minute/);
+      webhookRequests.length = 0;
       const encryptedWebhook = (
         await pool.query(
           "SELECT target_box,secret_box FROM lux_webhooks WHERE owner=$1",
@@ -1428,6 +1452,66 @@ test(
       ] as const;
       for (const provider of providerCases) {
         await hostedAPI(webhookRequest("PUT", provider.input), owner);
+        if (
+          provider.input.kind === "slack" ||
+          provider.input.kind === "discord"
+        ) {
+          const mentionId =
+            provider.input.kind === "slack"
+              ? "U012AB3CD"
+              : "123456789012345678";
+          const mentionRequest = (value: string | null) =>
+            new Request(`${origin}/api/account/webhook/mention`, {
+              method: "PUT",
+              headers: {
+                origin,
+                "x-lux-csrf": csrf(owner),
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ mentionId: value }),
+            });
+          await assert.rejects(
+            hostedAPI(mentionRequest("@everyone"), owner),
+            /valid .* ID/,
+          );
+          let testBody = "";
+          const testSend: typeof safeRequest = async (_url, options) => {
+            testBody = String(options.body);
+            return {
+              status: 204,
+              headers: {},
+              bytes: Buffer.alloc(0),
+              cookies: [],
+            };
+          };
+          assert.deepEqual(await sendTestWebhook(alice, testSend), {
+            sent: true,
+          });
+          assert.doesNotMatch(testBody, /<@/);
+          await assert.rejects(
+            sendTestWebhook(alice, testSend),
+            /Wait one minute/,
+          );
+          assert.equal(
+            (await (await hostedAPI(mentionRequest(mentionId), owner)).json())
+              .mentionId,
+            mentionId,
+          );
+          await alice.query(
+            "UPDATE lux_webhooks SET last_test_at=NULL WHERE owner=$1",
+            [owner],
+          );
+          assert.deepEqual(await sendTestWebhook(alice, testSend), {
+            sent: true,
+          });
+          assert.match(testBody, new RegExp(`<@${mentionId}>`));
+          assert.equal(
+            (await (await hostedAPI(mentionRequest(null), owner)).json())
+              .mentionId,
+            undefined,
+          );
+          await hostedAPI(mentionRequest(mentionId), owner);
+        }
         await queueConfirmedFinding(alice, confirmedFinding);
         assert.equal(
           (
@@ -1473,11 +1557,17 @@ test(
         assert(sent);
         assert.equal(sent.url, provider.target);
         const providerBody = JSON.parse(String(sent.options.body));
-        if (provider.input.kind === "slack")
+        if (provider.input.kind === "slack") {
           assert.match(providerBody.text, new RegExp(finding.id));
+          assert.match(providerBody.text, /<@U012AB3CD>/);
+          assert.match(providerBody.text, /&lt;!here&gt;/);
+        }
         if (provider.input.kind === "discord") {
           assert.match(providerBody.content, new RegExp(finding.id));
-          assert.deepEqual(providerBody.allowed_mentions, { parse: [] });
+          assert.deepEqual(providerBody.allowed_mentions, {
+            parse: [],
+            users: ["123456789012345678"],
+          });
         }
         if (provider.input.kind === "github") {
           assert.equal(providerBody.event_type, "lux_finding_confirmed");
