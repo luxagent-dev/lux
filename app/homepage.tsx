@@ -1,5 +1,5 @@
 import styles from "./homepage.module.css";
-import HomepageDemo from "./homepage-demo";
+import { HomepageStory } from "./homepage-run";
 
 export default function Homepage() {
   return (
@@ -12,7 +12,8 @@ export default function Homepage() {
           </a>
           <nav className={styles.nav} aria-label="Main navigation">
             <a href="#home">Home</a>
-            <a href="/sign-up">Create an agent</a>
+            <a href="#how-it-works">How it works</a>
+            <a href="#control">Your control</a>
             <a href="/sign-in">
               Sign in <span aria-hidden="true">↗</span>
             </a>
@@ -21,15 +22,47 @@ export default function Homepage() {
 
         <div className={styles.content}>
           <section
-            className={styles.hero}
+            className={`${styles.card} ${styles.hero}`}
             id="home"
             aria-labelledby="hero-title"
           >
-            <h1 id="hero-title">Find bugs in your web app.</h1>
-            <p className={styles.heroIntro}>
-              Lux uses your app and reports what doesn’t work as expected.
+            <h1 id="hero-title">
+              AI agents that test
+              <br />
+              your web app.
+            </h1>
+            <div className={styles.heroBottom}>
+              <p>
+                Give Lux your app’s URL and a task. It tests the areas you
+                specify and reports bugs with evidence you can inspect. Add a
+                test account for pages that require sign-in.
+              </p>
+              <a className={styles.cta} href="/sign-up">
+                Create an agent <span aria-hidden="true">↗</span>
+              </a>
+            </div>
+          </section>
+
+          <HomepageStory />
+
+          <section
+            className={styles.card}
+            id="control"
+            aria-labelledby="control-title"
+          >
+            <h2 id="control-title">Choose what the agent can access.</h2>
+            <p className={styles.intro}>
+              This run allowed /login and /account/* only. Allow the whole app,
+              restrict specific paths and methods, or connect approved MCP
+              tools.
             </p>
-            <HomepageDemo />
+            <p className={styles.controlNote}>
+              Use your own OpenAI API key, set run limits, and stop a run at any
+              time.
+            </p>
+            <a className={styles.cta} href="/sign-up">
+              Create an account <span aria-hidden="true">↗</span>
+            </a>
           </section>
           <footer className={styles.mobileFooter}>
             Lux · AI agents that test your web app.
