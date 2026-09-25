@@ -690,6 +690,29 @@ test(
           "fixed",
         );
         assert.equal((await alice.get("run", fix.id)).state, "completed");
+        class ScopedStore extends PostgresStore {
+          override async list<
+            K extends keyof import("../src/domain.ts").Records,
+          >(kind: K): Promise<import("../src/domain.ts").Records[K][]> {
+            assert(!["finding", "run"].includes(kind));
+            return super.list(kind);
+          }
+        }
+        const scoped = new ScopedStore(owner);
+        for (const suffix of ["", "/export"]) {
+          const detail = await (
+            await hostedAPI(
+              new Request(`${origin}/api/runs/${source.id}${suffix}`),
+              owner,
+              undefined,
+              scoped,
+            )
+          ).json();
+          assert.equal(detail.findings.length, 1);
+          assert.equal(detail.findings[0].id, finding.id);
+          assert.equal(detail.findings[0].resolution, "fixed");
+          assert.equal(detail.findings[0].fixRunId, fix.id);
+        }
         await replay.executor.closeRun(fix.id);
         await pool.query(
           "UPDATE lux_jobs SET state='retired' WHERE run_id=$1",

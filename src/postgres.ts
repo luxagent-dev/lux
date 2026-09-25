@@ -119,14 +119,14 @@ export class PostgresStore implements Storage {
     const findings = (
       await this.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'projectId'=$2
-       AND (id::text=ANY($3::text[]) OR data->>'duplicateOf'=ANY($3::text[])) ORDER BY sequence DESC`,
+       AND (id=ANY($3::uuid[]) OR data->>'duplicateOf'=ANY($3::text[])) ORDER BY sequence DESC`,
         [this.owner, projectId, rootIds],
       )
     ).rows.map((row) => row.data as Records["finding"]);
     const runs = (
       await this.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-       AND (id::text=ANY($2::text[]) OR data->'fixCheck'->>'findingId'=ANY($3::text[])) ORDER BY sequence DESC`,
+       AND (id=ANY($2::uuid[]) OR data->'fixCheck'->>'findingId'=ANY($3::text[])) ORDER BY sequence DESC`,
         [this.owner, findings.map((f) => f.runId), findings.map((f) => f.id)],
       )
     ).rows.map((row) => row.data as Records["run"]);
