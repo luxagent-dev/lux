@@ -10,7 +10,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
@@ -421,11 +421,30 @@ export async function createLux(
             await store.get("evidence", evidenceMatch[1]!),
           );
         const runMatch = path.match(
-          /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export))?$/,
+          /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|revision))?$/,
         );
         if (runMatch) {
           const id = runMatch[1]!,
             run = await store.get("run", id);
+          if (request.method === "GET" && runMatch[2] === "revision") {
+            const related = await Promise.all(
+              (
+                [
+                  "event",
+                  "evidence",
+                  "finding",
+                  "coverage",
+                  "resource",
+                ] as const
+              ).map((kind) => store.forRun(kind, id)),
+            );
+            return send(response, 200, {
+              state: run.state,
+              revision: createHash("sha256")
+                .update(JSON.stringify([run, related]))
+                .digest("hex"),
+            });
+          }
           if (request.method === "POST" && runMatch[2] === "control") {
             const data = z
               .object({

@@ -560,6 +560,21 @@ test(
           status: "confirmed",
           fingerprint: "hosted-fix-fixture",
         });
+        const listing = await (
+          await hostedAPI(new Request(`${origin}/api/state`), owner)
+        ).json();
+        const listedFinding = listing.findings.find(
+          (item: { id: string }) => item.id === finding.id,
+        );
+        assert.equal(listedFinding.title, finding.title);
+        assert.equal(listedFinding.actual, undefined);
+        assert.equal(listedFinding.steps, undefined);
+        const listedRun = listing.runs.find(
+          (item: { id: string }) => item.id === source.id,
+        );
+        assert.equal(listedRun.agentName, agent.name);
+        assert.equal(listedRun.snapshot, undefined);
+        assert.equal(listing.costs, undefined);
         await alice.update("run", source.id, { state: "completed" });
         const fixRequest = (who: string) =>
           new Request(origin + `/api/findings/${finding.id}/verify-fix`, {
@@ -869,6 +884,12 @@ test(
         deadline: resumed.deadline,
       });
       const current = await remote.get("run", run.id);
+      const beforeEvidence = await (
+        await hostedAPI(
+          new Request(`${origin}/api/runs/${run.id}/revision`),
+          owner,
+        )
+      ).json();
       const priorObjects = objects.size;
       const observed = await runner.executor.http(current, {
         url: "/api/login",
@@ -877,11 +898,37 @@ test(
         identity: "explorer",
       });
       assert.equal(observed.observation.status, 200);
+      const afterEvidence = await (
+        await hostedAPI(
+          new Request(`${origin}/api/runs/${run.id}/revision`),
+          owner,
+        )
+      ).json();
+      assert.equal(afterEvidence.state, "running");
+      assert.notEqual(afterEvidence.revision, beforeEvidence.revision);
+      await alice.query(
+        "UPDATE lux_jobs SET error='Worker status changed' WHERE owner=$1 AND run_id=$2",
+        [owner, run.id],
+      );
+      const afterWorker = await (
+        await hostedAPI(
+          new Request(`${origin}/api/runs/${run.id}/revision`),
+          owner,
+        )
+      ).json();
+      assert.notEqual(afterWorker.revision, afterEvidence.revision);
       const stateResponse = await hostedAPI(
         new Request(`${origin}/api/state`),
         owner,
       );
-      const ledger = (await stateResponse.json()).usage;
+      const workspace = await stateResponse.json();
+      const ledger = workspace.usage;
+      assert.equal(workspace.costs, undefined);
+      assert.equal(
+        workspace.runs.find((item: { id: string }) => item.id === run.id)
+          .snapshot,
+        undefined,
+      );
       assert.equal(ledger.reservedMinutes, 30);
       assert.equal(ledger.remainingMinutes, 270);
       assert.equal(ledger.activeWorkers, 1);

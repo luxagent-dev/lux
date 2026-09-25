@@ -20,10 +20,38 @@ export const weekDays = [
   "Saturday",
 ] as const;
 
-export type RunSummary = Omit<Run, "snapshot" | "prompts" | "fixCheck"> & {
+export type RunSummary = Pick<
+  Run,
+  "id" | "agentId" | "state" | "stopReason" | "createdAt" | "actions"
+> & {
   projectId: string;
   agentName: string;
 };
+
+export type FindingSummary = Pick<
+  Finding,
+  | "id"
+  | "runId"
+  | "projectId"
+  | "title"
+  | "surface"
+  | "status"
+  | "createdAt"
+  | "observedAt"
+  | "verifiedAt"
+  | "duplicateOf"
+  | "duplicateReason"
+  | "regressionOf"
+> &
+  Pick<
+    Finding,
+    | "resolution"
+    | "fixRunId"
+    | "fixedAt"
+    | "occurrenceCount"
+    | "lastObservedAt"
+    | "latestOccurrenceId"
+  >;
 
 export interface State {
   usage?: UsageLedger;
@@ -37,7 +65,7 @@ export interface State {
   projects: Project[];
   agents: Agent[];
   runs: RunSummary[];
-  findings: Finding[];
+  findings: FindingSummary[];
   savedCredentials?: Record<string, string[]>;
 }
 

@@ -741,25 +741,56 @@ export async function hostedAPI(
     const [
       projects,
       agents,
-      runs,
-      findings,
+      runRows,
+      findingRows,
       credentials,
       usage,
       openaiKey,
-      costs,
     ] = await Promise.all([
       store.list("project"),
       store.list("agent"),
-      store.list("run"),
-      store.list("finding"),
+      store.query(
+        `SELECT jsonb_strip_nulls(jsonb_build_object(
+          'id',data->'id','agentId',data->'agentId','state',data->'state',
+          'stopReason',data->'stopReason','createdAt',data->'createdAt',
+          'actions',data->'actions','projectId',data#>'{snapshot,project,id}',
+          'agentName',data#>'{snapshot,agent,name}')) AS summary,
+          data->>'updatedAt' AS updated_at,
+          data->'fixCheck'->>'findingId' AS fix_finding_id,
+          data->'fixResult' AS fix_result,
+          data->>'uncertainWrite' AS uncertain_write
+         FROM lux_records WHERE owner=$1 AND kind='run' ORDER BY sequence DESC`,
+        [owner],
+      ),
+      store.query(
+        `SELECT jsonb_strip_nulls(jsonb_build_object(
+          'id',data->'id','runId',data->'runId',
+          'projectId',data->'projectId','title',data->'title',
+          'surface',data->'surface','status',data->'status',
+          'createdAt',data->'createdAt','observedAt',data->'observedAt',
+          'verifiedAt',data->'verifiedAt','duplicateOf',data->'duplicateOf',
+          'duplicateReason',data->'duplicateReason',
+          'regressionOf',data->'regressionOf')) AS summary
+         FROM lux_records WHERE owner=$1 AND kind='finding' ORDER BY sequence DESC`,
+        [owner],
+      ),
       store.query(
         "SELECT project_id,name FROM lux_secrets WHERE owner=$1 ORDER BY project_id,name",
         [owner],
       ),
       usageLedger(store),
       openaiKeyStatus(store),
-      accountCost(store),
     ]);
+    const runs = runRows.rows.map((row) => ({
+      ...row.summary,
+      updatedAt: row.updated_at,
+      uncertainWrite: row.uncertain_write === "true",
+      ...(row.fix_finding_id
+        ? { fixCheck: { findingId: row.fix_finding_id } }
+        : {}),
+      ...(row.fix_result ? { fixResult: row.fix_result } : {}),
+    }));
+    const findings = findingRows.rows.map((row) => row.summary);
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
@@ -773,15 +804,10 @@ export async function hostedAPI(
       ready: missingServices().length === 0,
       projects,
       agents,
-      runs: runs.map(({ snapshot, prompts, fixCheck, ...run }) => ({
-        ...run,
-        projectId: snapshot.project.id,
-        agentName: snapshot.agent.name,
-      })),
+      runs: runRows.rows.map((row) => row.summary),
       findings: findingResolutions(findings, runs),
       savedCredentials,
       usage,
-      costs,
     });
   }
   if (path === "/api/projects" && method === "POST") {
@@ -1145,11 +1171,36 @@ export async function hostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision))?$/,
   );
   if (runMatch) {
-    const id = runMatch[1]!,
-      run = await store.get("run", id);
+    const id = runMatch[1]!;
+    if (runMatch[2] === "revision" && method === "GET") {
+      const result = await store.query(
+        `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
+          (SELECT max(sequence)::text FROM lux_records
+           WHERE owner=$1 AND ((kind='run' AND id=$2) OR
+             (kind IN ('event','evidence','finding','coverage','resource')
+               AND data->>'runId'=$2::text))) AS last_record,
+          (SELECT max(data->>'updatedAt') FROM lux_records
+           WHERE owner=$1 AND kind IN ('event','evidence','finding','coverage','resource')
+             AND data->>'runId'=$2::text) AS related_updated,
+          (SELECT max(updated_at)::text FROM lux_model_usage
+           WHERE owner=$1 AND run_id=$2) AS model_updated,
+          (SELECT concat_ws(':',state,error,expires_at::text,
+            heartbeat_at::text,compute_stopped_at::text)
+           FROM lux_jobs WHERE owner=$1 AND run_id=$2) AS worker,
+          (SELECT concat_ws(':',count(*)::text,max(settled_at)::text,
+            max(machine_stopped_at)::text) FROM lux_reservations
+           WHERE owner=$1 AND run_id=$2) AS reservation
+         FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2`,
+        [owner, id],
+      );
+      ensure(result.rows[0], "Run not found.", 404);
+      const { state, ...version } = result.rows[0];
+      return send({ state, revision: JSON.stringify({ state, ...version }) });
+    }
+    const run = await store.get("run", id);
     if (runMatch[2] === "continue" && method === "POST")
       return send(await continueRun(store, id, await jsonBody(request)), 201);
     if (runMatch[2] === "control" && method === "POST") {

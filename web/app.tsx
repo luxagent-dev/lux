@@ -120,6 +120,10 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const loading = useRef<Promise<void> | undefined>(undefined);
+  const runRevision = useRef<{ id: string; value: string } | undefined>(
+    undefined,
+  );
+  const queueFindingRef = useRef<FindingQueueDetail | undefined>(undefined);
   const acceptedInvite = useRef("");
   const queueFindingUpdatedAt = useRef(0);
 
@@ -140,37 +144,52 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     [state?.csrf],
   );
 
+  const refreshCosts = useCallback(async () => {
+    const costs =
+      await request<NonNullable<State["costs"]>>("/api/account/costs");
+    setState((current) => (current ? { ...current, costs } : current));
+  }, [request]);
+
   const refresh = useCallback(
-    (forceQueueFinding = false) => {
+    (forceQueueFinding = false, stateOnly = false) => {
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
         try {
           const next = await request<State>("/api/state");
-          setState(next);
+          setState((current) => ({ ...next, costs: current?.costs }));
+          if (stateOnly) return;
           if (route.name === "finding") {
             setDetail(undefined);
             if (
               forceQueueFinding ||
-              !queueFinding ||
-              queueFinding.finding.id !== route.id ||
+              !queueFindingRef.current ||
+              queueFindingRef.current.finding.id !== route.id ||
               Date.now() - queueFindingUpdatedAt.current >= 30000
             ) {
-              setQueueFinding(
-                await request<FindingQueueDetail>(
-                  `/api/findings/${route.id}/queue`,
-                ),
+              const value = await request<FindingQueueDetail>(
+                `/api/findings/${route.id}/queue`,
               );
+              queueFindingRef.current = value;
+              setQueueFinding(value);
               queueFindingUpdatedAt.current = Date.now();
             }
           } else {
+            queueFindingRef.current = undefined;
             setQueueFinding(undefined);
             queueFindingUpdatedAt.current = 0;
-            setDetail(
-              route.name === "run"
-                ? await request<Detail>(`/api/runs/${route.id}`)
-                : undefined,
-            );
+            if (route.name === "run") {
+              const version = await request<{ revision: string }>(
+                `/api/runs/${route.id}/revision`,
+              );
+              const nextDetail = await request<Detail>(`/api/runs/${route.id}`);
+              runRevision.current = { id: route.id, value: version.revision };
+              setDetail(nextDetail);
+            } else {
+              runRevision.current = undefined;
+              setDetail(undefined);
+            }
           }
+          void refreshCosts().catch(() => undefined);
         } catch (cause) {
           setNotice(
             cause instanceof Error ? cause.message : "Cannot reach Lux.",
@@ -182,7 +201,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
         if (loading.current === next) loading.current = undefined;
       });
     },
-    [request, route, queueFinding],
+    [request, route, refreshCosts],
   );
 
   useEffect(() => {
@@ -265,11 +284,87 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
 
   useEffect(() => {
     void refresh();
-    const interval = window.setInterval(() => {
-      if (!loading.current) void refresh();
-    }, 2500);
-    return () => window.clearInterval(interval);
   }, [refresh]);
+
+  useEffect(() => {
+    const poll = () => {
+      if (document.visibilityState === "visible" && !loading.current)
+        void refresh(false, route.name !== "finding");
+    };
+    const interval = window.setInterval(poll, 30000);
+    const visible = () => {
+      if (document.visibilityState === "visible" && !loading.current)
+        void refresh(false, !["finding", "run"].includes(route.name));
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [refresh, route.name]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible")
+        void refreshCosts().catch(() => undefined);
+    }, 60000);
+    return () => window.clearInterval(interval);
+  }, [refreshCosts]);
+
+  useEffect(() => {
+    if (
+      route.name !== "run" ||
+      detail?.run.id !== route.id ||
+      (terminalRun(detail.run.state) &&
+        !detail.resources.some((resource) => resource.state !== "complete") &&
+        (!detail.worker || detail.worker.state === "retired"))
+    )
+      return;
+    let cancelled = false;
+    let polling = false;
+    const poll = async () => {
+      if (
+        cancelled ||
+        document.visibilityState !== "visible" ||
+        loading.current ||
+        polling
+      )
+        return;
+      polling = true;
+      try {
+        const version = await request<{ revision: string; state: string }>(
+          `/api/runs/${route.id}/revision`,
+        );
+        if (cancelled || runRevision.current?.id !== route.id) return;
+        if (version.revision !== runRevision.current.value) {
+          const updated = await request<Detail>(`/api/runs/${route.id}`);
+          if (cancelled) return;
+          runRevision.current = { id: route.id, value: version.revision };
+          setDetail(updated);
+        }
+      } catch (cause) {
+        if (!cancelled)
+          setNotice(
+            cause instanceof Error ? cause.message : "Cannot reach Lux.",
+          );
+      } finally {
+        polling = false;
+      }
+    };
+    const interval = window.setInterval(
+      () => void poll(),
+      terminalRun(detail.run.state) ? 15000 : 5000,
+    );
+    const visible = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [request, route, detail, setNotice]);
 
   const confirmChoice = useCallback(
     (
@@ -1574,10 +1669,22 @@ function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
   }, [loadNotifications, unreadChanged]);
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setRevision((value) => value + 1);
-      setUnreadChanged((value) => value + 1);
+      if (document.visibilityState === "visible") {
+        setRevision((value) => value + 1);
+        setUnreadChanged((value) => value + 1);
+      }
     }, 30000);
-    return () => window.clearInterval(timer);
+    const visible = () => {
+      if (document.visibilityState === "visible") {
+        setRevision((value) => value + 1);
+        setUnreadChanged((value) => value + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, []);
   const updateFinding = async (finding: Finding, body: unknown) => {
     setError("");

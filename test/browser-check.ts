@@ -19,6 +19,8 @@ try {
     origin: app.origin,
   });
   const errors: string[] = [];
+  const refreshVisiblePage = () =>
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const choose = async (control: Locator, option: string) => {
     await control.click();
     await page.getByRole("option", { name: option, exact: true }).click();
@@ -613,23 +615,28 @@ try {
           activeWorkers: 0,
           concurrentRuns: 2,
         },
-        costs: {
-          currency: "USD",
-          modelEstimatedMicros: 24800,
-          workerEstimatedMicros: 6171,
-          unknownSessions: 0,
-          pendingSessions: 0,
-          unknownAttempts: 0,
-          pendingAttempts: 0,
-          reconciliations: [],
-        },
       },
     });
   });
+  await page.route("**/api/account/costs", (route) =>
+    route.fulfill({
+      json: {
+        currency: "USD",
+        modelEstimatedMicros: 24800,
+        workerEstimatedMicros: 6171,
+        unknownSessions: 0,
+        pendingSessions: 0,
+        unknownAttempts: 0,
+        pendingAttempts: 0,
+        reconciliations: [],
+      },
+    }),
+  );
   await page.reload();
   await page.getByRole("button", { name: "Usage and limits" }).click();
   assert((await page.locator(".cost-summary").innerText()).includes("$0.0248"));
   await page.unroute("**/api/state");
+  await page.unroute("**/api/account/costs");
   const cleanupCard = page.locator(".cleanup-disclosure");
   assert.equal(await cleanupCard.count(), 0);
   const resource = app.store.insert("resource", {
@@ -644,11 +651,14 @@ try {
     phase: "explore",
     state: "pending",
   });
+  await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup pending · 1 pending/).waitFor();
   await page.getByRole("button", { name: /^Cleanup pending/ }).click();
   app.store.update("resource", resource.id, { state: "failed" });
+  await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup needs attention/).waitFor();
   app.store.update("resource", resource.id, { state: "complete" });
+  await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup complete/).waitFor();
   assert.equal(
     await page
@@ -660,6 +670,7 @@ try {
   await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByRole("tab", { name: "Details", exact: true }).focus();
   app.store.update("run", run.id, { cleanPasses: 3 });
+  await refreshVisiblePage();
   await page
     .locator("#run-details dd")
     .getByText("3", { exact: true })
@@ -834,14 +845,15 @@ try {
     .getByRole("button", { name: /^Checks \(/ })
     .elementHandle();
   assert(heading);
-  const poll = await page.waitForResponse((r) =>
+  const poll = page.waitForResponse((r) =>
     r.url().endsWith(`/api/runs/${run.id}`),
   );
-  await poll.finished();
+  await refreshVisiblePage();
+  await (await poll).finished();
   await page.waitForTimeout(100);
   assert(
     await heading.evaluate((element) => element.isConnected),
-    "Unchanged polling must preserve the controls",
+    "An unchanged detail refresh must preserve the controls",
   );
   assert.equal(await page.locator(".finding-summary").count(), 1);
   assert.equal(await page.locator(".result-summary").count(), 0);
@@ -1562,6 +1574,37 @@ try {
   await mobile.getByRole("heading", { name: "Connections" }).waitFor();
   await mobile.getByText("Issue workspace", { exact: false }).waitFor();
   await mobile.close();
+  const pollingPage = await browser.newPage();
+  await pollingPage.clock.install();
+  let stateRequests = 0;
+  await pollingPage.route("**/api/state", async (route) => {
+    stateRequests++;
+    await route.continue();
+  });
+  await pollingPage.goto(`${app.origin}/#agents`);
+  await pollingPage.getByRole("button", { name: "Settings" }).waitFor();
+  const nextPoll = pollingPage.waitForRequest("**/api/state");
+  await pollingPage.clock.fastForward(31000);
+  await nextPoll;
+  await pollingPage.evaluate(() =>
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    }),
+  );
+  const beforeHidden = stateRequests;
+  await pollingPage.clock.fastForward(61000);
+  assert.equal(stateRequests, beforeHidden, "Hidden tabs must stop polling.");
+  const onReturn = pollingPage.waitForRequest("**/api/state");
+  await pollingPage.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await onReturn;
+  await pollingPage.close();
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",

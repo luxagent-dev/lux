@@ -14,11 +14,20 @@ export interface FixPreparation {
   check: NonNullable<Run["fixCheck"]>;
 }
 
-export function findingResolutions(
-  findings: Finding[],
-  runs: Run[],
-): Finding[] {
-  const groups = new Map<string, Finding[]>();
+type ResolutionFinding = Pick<
+  Finding,
+  "id" | "status" | "duplicateOf" | "createdAt" | "observedAt" | "verifiedAt"
+>;
+type ResolutionRun = Pick<
+  Run,
+  "id" | "createdAt" | "updatedAt" | "state" | "uncertainWrite" | "fixResult"
+> & { fixCheck?: { findingId: string } };
+
+export function findingResolutions<T extends ResolutionFinding>(
+  findings: T[],
+  runs: ResolutionRun[],
+): (T & Partial<Finding>)[] {
+  const groups = new Map<string, T[]>();
   for (const f of findings) {
     if (!["confirmed", "duplicate"].includes(f.status)) continue;
     const id = f.duplicateOf || f.id;
@@ -27,7 +36,7 @@ export function findingResolutions(
     groups.set(id, group);
   }
   const originals = new Map(findings.map((f) => [f.id, f.duplicateOf || f.id]));
-  const checks = new Map<string, Run[]>();
+  const checks = new Map<string, ResolutionRun[]>();
   for (const run of runs) {
     if (!run.fixCheck) continue;
     const id = originals.get(run.fixCheck.findingId) || run.fixCheck.findingId;
@@ -35,7 +44,7 @@ export function findingResolutions(
     list.push(run);
     checks.set(id, list);
   }
-  const time = (f: Finding) => f.observedAt || f.verifiedAt || f.createdAt;
+  const time = (f: T) => f.observedAt || f.verifiedAt || f.createdAt;
   const states = new Map<string, Partial<Finding>>();
   for (const [id, group] of groups) {
     const latest = group.reduce((a, b) => (time(a) > time(b) ? a : b));

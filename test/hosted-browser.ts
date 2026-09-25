@@ -214,6 +214,8 @@ try {
   ]);
   const page = await context.newPage(),
     errors: string[] = [];
+  const refreshVisiblePage = () =>
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const choose = async (control: Locator, option: string) => {
     await control.click();
     await page.getByRole("option", { name: option, exact: true }).click();
@@ -306,16 +308,19 @@ try {
     else data.usage.activeWorkers = data.usage.concurrentRuns;
     await route.fulfill({ response, json: data });
   });
+  await refreshVisiblePage();
   await page
     .locator("#usage-warning")
     .filter({ hasText: "monthly limit is used or reserved" })
     .waitFor();
   limitCase = "slots";
+  await refreshVisiblePage();
   await page
     .locator("#usage-warning")
     .filter({ hasText: "All run slots are in use" })
     .waitFor();
   await page.unroute("**/api/state");
+  await refreshVisiblePage();
   await page.locator("#usage-warning").waitFor({ state: "hidden" });
   assert(await page.locator("#usage-content").isHidden());
   await page
@@ -560,6 +565,7 @@ try {
     },
     { times: 1 },
   );
+  await refreshVisiblePage();
   await oldStateFetched;
   const projectSaved = page.waitForResponse(
     (response) =>
@@ -804,15 +810,18 @@ try {
     "UPDATE lux_records SET data=jsonb_set(data,'{state}',to_jsonb('stopped'::text)) WHERE owner=$1 AND kind='run'",
     [owner],
   );
+  await refreshVisiblePage();
   await page.getByRole("heading", { name: "Stopped", exact: true }).waitFor();
   await cleanupCard.getByText(/Cleanup pending/).waitFor();
   await pool.query("UPDATE lux_jobs SET state='blocked' WHERE owner=$1", [
     owner,
   ]);
+  await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup needs attention/).waitFor();
   await pool.query("UPDATE lux_jobs SET state='retired' WHERE owner=$1", [
     owner,
   ]);
+  await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup complete/).waitFor();
   const continuedId = records.rows[0]!.data.id;
   await pool.query(
