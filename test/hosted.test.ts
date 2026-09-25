@@ -102,6 +102,7 @@ test(
         "utf8",
       ),
     );
+    let objectReads = 0;
     const s3 = createServer(async (req, res) => {
       assert.match(req.headers.authorization || "", /^AWS4-HMAC-SHA256 /);
       const key = req.url!.split("?")[0]!;
@@ -116,6 +117,7 @@ test(
         objects.set(key, Buffer.concat(chunks));
         res.writeHead(200, { ETag: '"test"' }).end();
       } else if (req.method === "GET") {
+        objectReads++;
         const body = objects.get(key);
         if (!body) {
           res.writeHead(404).end();
@@ -576,6 +578,7 @@ test(
         assert.equal(listedRun.snapshot, undefined);
         assert.equal(listing.costs, undefined);
         await alice.update("run", source.id, { state: "completed" });
+        await alice.insert("evidence", { ...saved, contextId: randomUUID() });
         const fixRequest = (who: string) =>
           new Request(origin + `/api/findings/${finding.id}/verify-fix`, {
             method: "POST",
@@ -590,8 +593,10 @@ test(
           () => hostedAPI(fixRequest(bob.owner), bob.owner),
           /not found/,
         );
+        const readsBeforeFix = objectReads;
         const fixResponse = await hostedAPI(fixRequest(owner), owner);
         assert.equal(fixResponse.status, 201);
+        assert.equal(objectReads, readsBeforeFix + 1);
         const fix = await fixResponse.json();
         const access = { id: randomUUID(), owner, scopes: ["run"] };
         const requestKey = randomUUID();

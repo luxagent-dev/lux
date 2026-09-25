@@ -113,7 +113,17 @@ export async function prepareFix(
     "Original cleanup is incomplete.",
     409,
   );
-  const evidence = await store.forRun("evidence", source.id);
+  const metadata = await store.forRun("evidence", source.id, false);
+  const contexts = new Set(
+    metadata
+      .filter((e) => finding.evidenceIds.includes(e.id) && e.phase === "verify")
+      .map((e) => e.contextId),
+  );
+  const evidence = await Promise.all(
+    metadata
+      .filter((e) => e.phase === "verify" && contexts.has(e.contextId))
+      .map((e) => store.get("evidence", e.id)),
+  );
   const targets = evidence.filter(
     (e) =>
       finding.evidenceIds.includes(e.id) &&

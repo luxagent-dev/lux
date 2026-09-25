@@ -10,7 +10,7 @@ import { chromium } from "playwright";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { projectSchema, agentSchema, redact, inScope } from "../src/domain.ts";
-import type { Run } from "../src/domain.ts";
+import type { Records, Run } from "../src/domain.ts";
 import { findingResolutions, prepareFix } from "../src/fix-check.ts";
 
 class NoModel extends AgentsAPI {
@@ -183,6 +183,23 @@ test("browser fix replay uses the saved navigation and assertion", async () => {
     const run = await complete(f.runner, await f.runner.startFix(f.finding.id));
     assert.equal(run.fixResult?.status, "fixed");
     assert(f.requests.every((r) => r.path === "/login" && !r.cookie));
+  } finally {
+    await f.close();
+  }
+});
+test("fix preparation loads only the referenced verification context", async (t) => {
+  const f = await fixture();
+  try {
+    f.store.insert("evidence", { ...f.evidence, contextId: f.source.id });
+    const get = f.store.get.bind(f.store);
+    const loaded: string[] = [];
+    t.mock.method(f.store, "get", (kind: keyof Records, id: string) => {
+      if (kind === "evidence") loaded.push(id);
+      return get(kind, id);
+    });
+    const prepared = await prepareFix(f.store, f.finding.id);
+    assert.equal(prepared.check.steps.length, 1);
+    assert.deepEqual(loaded, [f.evidence.id]);
   } finally {
     await f.close();
   }

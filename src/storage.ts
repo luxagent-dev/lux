@@ -36,6 +36,7 @@ export interface Storage {
   forRun<K extends "event" | "evidence" | "finding" | "coverage" | "resource">(
     kind: K,
     runId: string,
+    hydrate?: boolean,
   ): Result<Records[K][]>;
   event(runId: string, message: string): Result<Records["event"]>;
   active(): Result<Run[]>;
