@@ -97,6 +97,9 @@ test(
     assert.equal(queue.total, 1);
     assert.equal(queue.items[0]?.id, root.id);
     assert.equal(queue.items[0]?.observationCount, 2);
+    const emptyPage = await listFindingQueue(store, { page: 2, pageSize: 1 });
+    assert.equal(emptyPage.total, 1);
+    assert.equal(emptyPage.items.length, 0);
     await assert.rejects(
       updateFindingQueue(store, root.id, "owner", { state: "invalid" }),
       /reason/i,

@@ -136,7 +136,7 @@ export async function listFindingQueue(
       ],
     ),
     store.query(
-      `SELECT data,count(*) OVER()::int AS total FROM lux_records
+      `SELECT data FROM lux_records
      WHERE owner=$1 AND kind='finding'
        AND coalesce(data->>'status','') <> 'duplicate'
        AND ($2='' OR data->>'projectId'=$2)

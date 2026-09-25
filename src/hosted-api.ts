@@ -1219,6 +1219,15 @@ export async function hostedAPI(
           store.forRun("coverage", id),
           store.forRun("resource", id),
         ]);
+      const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
+      const history = await store.findingHistory(
+        run.snapshot.project.id,
+        roots,
+      );
+      const resolvedFindings = findingResolutions(
+        history.findings,
+        history.runs,
+      ).filter((f) => f.runId === id);
       const worker =
         (
           await store.query(
@@ -1233,10 +1242,6 @@ export async function hostedAPI(
         )
       ).rows[0]!.count as number;
       if (runMatch[2] === "export") {
-        const resolvedFindings = findingResolutions(
-          await store.list("finding"),
-          await store.list("run"),
-        ).filter((f) => f.runId === id);
         async function* parts() {
           yield JSON.stringify({
             run,
@@ -1290,10 +1295,7 @@ export async function hostedAPI(
         run,
         events,
         evidence: evidence.map(evidenceSummary),
-        findings: findingResolutions(
-          await store.list("finding"),
-          await store.list("run"),
-        ).filter((f) => f.runId === id),
+        findings: resolvedFindings,
         coverage,
         resources,
       });
