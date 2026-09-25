@@ -12,6 +12,7 @@ import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
+import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 
 export function workerExitMessage(machine?: WorkerMachine | null) {
   const exit = machine?.events?.find((event) => event.type === "exit")?.request
@@ -407,6 +408,12 @@ async function dispatchCurrent(
       await deliverPendingWebhooks(3, started + 55000);
     } catch {
       console.error("Webhook delivery needs another attempt.");
+    }
+  if (startWork && Date.now() - started < 50000)
+    try {
+      await deliverDiscordRunThreads(1);
+    } catch {
+      console.error("Discord run threads need another attempt.");
     }
   return { processed };
 }

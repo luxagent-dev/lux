@@ -795,13 +795,18 @@ export function EditorDialog({
                   />
                   <Checkbox.Item value="run.failed" label="Failed runs" />
                   <Checkbox.Item
+                    value="run.thread"
+                    label="Discord run threads"
+                  />
+                  <Checkbox.Item
                     value="schedule.completed"
                     label="Schedule completion"
                   />
                 </Checkbox.Group>
                 <p className="hint">
-                  Send a test message from notification settings to check a
-                  connected channel.
+                  Discord run threads need a connected Discord channel and bot
+                  access. Send a test message from notification settings to
+                  check the channel.
                 </p>
               </section>
               {!editor.rerun ? (

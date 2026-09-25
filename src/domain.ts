@@ -168,8 +168,15 @@ const agentFields = {
   maxScheduledCostCents: z.number().int().min(1).max(10000000).optional(),
   stopOnFinding: z.boolean().default(false),
   notificationEvents: z
-    .array(z.enum(["finding.confirmed", "run.failed", "schedule.completed"]))
-    .max(3)
+    .array(
+      z.enum([
+        "finding.confirmed",
+        "run.failed",
+        "schedule.completed",
+        "run.thread",
+      ]),
+    )
+    .max(4)
     .default(["finding.confirmed"]),
 };
 const hasTestSurface = (agent: {

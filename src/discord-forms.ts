@@ -367,7 +367,12 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
   } else if (section === "notifications") {
     modal.setTitle("Notification choices").addLabelComponents(
       ...(
-        ["finding.confirmed", "run.failed", "schedule.completed"] as const
+        [
+          "finding.confirmed",
+          "run.failed",
+          "schedule.completed",
+          "run.thread",
+        ] as const
       ).map((event) =>
         select(
           event,
@@ -375,7 +380,9 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
             ? "Confirmed bugs"
             : event === "run.failed"
               ? "Failed runs"
-              : "Schedule completion",
+              : event === "run.thread"
+                ? "Discord run threads"
+                : "Schedule completion",
           [
             ["true", "Send"],
             ["false", "Do not send"],
@@ -597,6 +604,7 @@ export function agentFormCommand(
                             "finding.confirmed",
                             "run.failed",
                             "schedule.completed",
+                            "run.thread",
                           ] as const
                         ).filter((event) => one(event) === "true"),
                       }

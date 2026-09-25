@@ -1,0 +1,236 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { database, PostgresStore } from "../src/postgres.ts";
+import { saveWebhook, setWebhookMention } from "../src/outgoing-webhook.ts";
+import { deliverDiscordRunThreads } from "../src/discord-run-threads.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import type { safeRequest } from "../src/network.ts";
+
+test(
+  "Discord run thread recovers a lost response and posts one final reply",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async () => {
+    const url = process.env.LUX_TEST_DATABASE_URL!;
+    assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
+    process.env.DATABASE_URL = url;
+    process.env.APP_ORIGIN = "https://luxagent.dev";
+    process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+    process.env.DISCORD_BOT_TOKEN = "test-bot-token";
+    process.env.DISCORD_APPLICATION_ID = "123456789012345678";
+    const pool = database();
+    const directory = new URL("../migrations/", import.meta.url);
+    for (const file of (await readdir(directory))
+      .filter((name) => name.endsWith(".sql"))
+      .sort())
+      await pool.query(await readFile(new URL(file, directory), "utf8"));
+    const owner = `thread-${randomUUID()}`;
+    const store = new PostgresStore(owner);
+    await saveWebhook(store, {
+      kind: "discord",
+      url: "https://discord.com/api/webhooks/123456789012345678/secret",
+    });
+    await setWebhookMention(store, {
+      kind: "discord",
+      mentionId: "222222222222222222",
+    });
+    const projectId = randomUUID();
+    const agentId = randomUUID();
+    const project = {
+      ...projectSchema.parse({ origin: "https://1sc.dev" }),
+      id: projectId,
+      createdAt: new Date().toISOString(),
+    };
+    await store.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3)",
+      [owner, projectId, JSON.stringify(project)],
+    );
+    const agent = {
+      ...agentSchema.parse({
+        projectId,
+        name: "1sc bug check",
+        task: "Check the site.",
+        notificationEvents: ["run.thread", "finding.confirmed", "run.failed"],
+      }),
+      id: agentId,
+      createdAt: new Date().toISOString(),
+    };
+    await store.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'agent',$2,$3)",
+      [owner, agentId, JSON.stringify(agent)],
+    );
+    const run = await store.insert("run", {
+      agentId,
+      snapshot: {
+        agent,
+        project,
+      },
+      state: "queued",
+      phase: "explore",
+      actions: 0,
+      deadline: Date.now() + 600000,
+      verifierSessionIds: [],
+      cleanPasses: 0,
+      discoveryVersion: 0,
+    });
+    const channel = "333333333333333333";
+    const messages = new Map<
+      string,
+      { id: string; content: string; author: { id: string } }[]
+    >();
+    const threads = new Set<string>();
+    let lostRoot = true;
+    let lostFinal = true;
+    let counter = 1n;
+    const response = (status: number, value: unknown = {}) => ({
+      status,
+      headers: {},
+      bytes: Buffer.from(JSON.stringify(value)),
+      cookies: [],
+    });
+    const send: typeof safeRequest = async (target, options) => {
+      const path = new URL(target).pathname;
+      if (path.startsWith("/api/webhooks/"))
+        return response(200, { channel_id: channel });
+      const threadMatch = path.match(
+        /^\/api\/v10\/channels\/(\d+)\/messages\/(\d+)\/threads$/,
+      );
+      if (threadMatch && options.method === "POST") {
+        threads.add(threadMatch[2]!);
+        return response(201, { id: threadMatch[2] });
+      }
+      const channelMatch = path.match(/^\/api\/v10\/channels\/(\d+)$/);
+      if (channelMatch)
+        return response(threads.has(channelMatch[1]!) ? 200 : 404);
+      const messageMatch = path.match(
+        /^\/api\/v10\/channels\/(\d+)\/messages(?:\/(\d+))?$/,
+      );
+      assert(messageMatch, target);
+      const key = messageMatch[1]!;
+      const rows = messages.get(key) || [];
+      if (options.method === "PATCH") {
+        const row = rows.find((item) => item.id === messageMatch[2]);
+        assert(row);
+        row.content = JSON.parse(String(options.body)).content;
+        return response(200, row);
+      }
+      if (options.method === "POST") {
+        const body = JSON.parse(String(options.body));
+        const row = {
+          id: String((BigInt(Date.now() - 1420070400000) << 22n) + counter++),
+          content: body.content,
+          author: { id: process.env.DISCORD_APPLICATION_ID! },
+        };
+        rows.unshift(row);
+        messages.set(key, rows);
+        if (key === channel && lostRoot) {
+          lostRoot = false;
+          throw new Error("Response lost after Discord accepted the message.");
+        }
+        if (
+          key !== channel &&
+          body.content.includes("Run result:") &&
+          lostFinal
+        ) {
+          lostFinal = false;
+          throw new Error(
+            "Response lost after Discord accepted the final reply.",
+          );
+        }
+        return response(200, row);
+      }
+      assert.equal(options.method, "GET");
+      return response(200, rows);
+    };
+    assert.equal(await deliverDiscordRunThreads(1, send), 0);
+    assert.equal(messages.get(channel)?.length, 1);
+    await pool.query(
+      "UPDATE lux_discord_run_threads SET next_attempt_at=now() WHERE run_id=$1",
+      [run.id],
+    );
+    assert.equal(await deliverDiscordRunThreads(1, send), 1);
+    assert(threads.has(messages.get(channel)![0]!.id));
+    await store.update("run", run.id, { state: "running" });
+    assert.equal(await deliverDiscordRunThreads(1, send), 1);
+    assert.match(messages.get(channel)![0]!.content, /^Running:/);
+    const findingId = randomUUID();
+    await store.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+      [
+        owner,
+        findingId,
+        JSON.stringify({
+          runId: run.id,
+          status: "confirmed",
+          title: "Confirmed issue",
+          id: findingId,
+        }),
+      ],
+    );
+    const { queueConfirmedFinding } =
+      await import("../src/outgoing-webhook.ts");
+    await queueConfirmedFinding(store, { id: findingId, status: "confirmed" });
+    assert.equal(
+      (
+        await store.query(
+          "SELECT count(*)::int AS count FROM lux_webhook_deliveries WHERE owner=$1",
+          [owner],
+        )
+      ).rows[0].count,
+      0,
+    );
+    await store.update("run", run.id, { state: "completed", actions: 3 });
+    assert.equal(await deliverDiscordRunThreads(1, send), 0);
+    await pool.query(
+      "UPDATE lux_discord_run_threads SET next_attempt_at=now() WHERE run_id=$1",
+      [run.id],
+    );
+    assert.equal(await deliverDiscordRunThreads(1, send), 1);
+    const thread = messages.get(messages.get(channel)![0]!.id)!;
+    assert.equal(thread.length, 1);
+    assert.match(thread[0]!.content, /Run result: Completed/);
+    assert.match(thread[0]!.content, /Confirmed issue/);
+    assert.match(thread[0]!.content, /<@222222222222222222>/);
+    await store.update("run", run.id, { state: "completed" });
+    assert.equal(await deliverDiscordRunThreads(1, send), 0);
+    assert.equal(thread.length, 1);
+    const blocked = await store.insert("run", {
+      agentId,
+      snapshot: run.snapshot,
+      state: "queued",
+      phase: "explore",
+      actions: 0,
+      deadline: Date.now() + 600000,
+      verifierSessionIds: [],
+      cleanPasses: 0,
+      discoveryVersion: 0,
+    });
+    await store.update("run", blocked.id, {
+      state: "blocked",
+      error: "Worker lost contact.",
+    });
+    assert.equal(await deliverDiscordRunThreads(1, send), 1);
+    const blockedThread = messages.get(messages.get(channel)![0]!.id)!;
+    assert.match(blockedThread[0]!.content, /Blocked:/);
+    await store.update("run", blocked.id, {
+      state: "failed",
+      error: "Worker could not recover.",
+    });
+    assert.equal(await deliverDiscordRunThreads(1, send), 1);
+    assert.equal(blockedThread.length, 2);
+    assert.match(blockedThread[0]!.content, /Run result: Failed/);
+    assert.equal(
+      (
+        await store.query(
+          "SELECT count(*)::int AS count FROM lux_webhook_deliveries WHERE owner=$1",
+          [owner],
+        )
+      ).rows[0].count,
+      0,
+    );
+    await pool.query("DELETE FROM lux_webhooks WHERE owner=$1", [owner]);
+    await pool.query("DELETE FROM lux_records WHERE owner=$1", [owner]);
+    await pool.end();
+  },
+);
