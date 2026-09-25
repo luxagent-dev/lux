@@ -54,6 +54,7 @@ export type FindingSummary = Pick<
   >;
 
 export interface State {
+  revision?: string;
   usage?: UsageLedger;
   costs?: AccountCost;
   hosted?: boolean;

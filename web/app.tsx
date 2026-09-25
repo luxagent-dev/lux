@@ -120,6 +120,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const loading = useRef<Promise<void> | undefined>(undefined);
+  const stateRevision = useRef<string | undefined>(undefined);
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
   );
@@ -151,12 +152,22 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   }, [request]);
 
   const refresh = useCallback(
-    (forceQueueFinding = false, stateOnly = false) => {
+    (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
         try {
-          const next = await request<State>("/api/state");
-          setState((current) => ({ ...next, costs: current?.costs }));
+          const revision = ifChanged ? stateRevision.current : undefined;
+          const next = await request<
+            State | { revision: string; unchanged: true }
+          >(
+            revision === undefined
+              ? "/api/state"
+              : `/api/state?revision=${encodeURIComponent(revision)}`,
+          );
+          if (!("unchanged" in next)) {
+            stateRevision.current = next.revision;
+            setState((current) => ({ ...next, costs: current?.costs }));
+          }
           if (stateOnly) return;
           if (route.name === "finding") {
             setDetail(undefined);
@@ -289,7 +300,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   useEffect(() => {
     const poll = () => {
       if (document.visibilityState === "visible" && !loading.current)
-        void refresh(false, route.name !== "finding");
+        void refresh(false, route.name !== "finding", true);
     };
     const interval = window.setInterval(poll, 30000);
     const visible = () => {
