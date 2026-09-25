@@ -13,6 +13,8 @@ export const verdictSchema = z
   .object({
     decision: z.enum(["confirmed", "rejected", "unresolved"]),
     explanation: z.string().min(1).max(4000),
+    actual: z.string().min(1).max(4000).optional(),
+    steps: z.string().min(1).max(4000).optional(),
     evidenceIds: z.array(z.string().uuid()).max(10),
     duplicateOf: z.string().uuid().optional(),
     duplicateReason: z.string().min(1).max(2000).optional(),

@@ -210,7 +210,13 @@ export async function finalizeFinding(
   let verifiedAt: string | undefined;
   let observedAt: string | undefined;
   let regressionOf: string | undefined;
+  let verifiedReport: Pick<Finding, "actual" | "steps"> | undefined;
   if (args.decision === "confirmed") {
+    ensure(
+      args.actual && args.steps,
+      "Confirmation requires the independently verified actual result and reproduction steps.",
+    );
+    verifiedReport = { actual: args.actual, steps: args.steps };
     const original = await Promise.all(
       finding.evidenceIds.map((id) => store.get("evidence", id)),
     );
@@ -350,6 +356,7 @@ export async function finalizeFinding(
         ? "duplicate"
         : args.decision,
     verification: args.explanation,
+    ...verifiedReport,
     evidenceIds: [...new Set([...finding.evidenceIds, ...args.evidenceIds])],
     ...(verifiedAt ? { verifiedAt, observedAt } : {}),
     ...(args.duplicateOf

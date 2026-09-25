@@ -1333,6 +1333,8 @@ test(
         knownFindingsRevision: (await remote.knownFindings(run.id, {}))
           .revision,
         explanation: "Fresh execution returns 200 instead of 401.",
+        actual: "The fresh request returned HTTP 200.",
+        steps: "Send invalid credentials from a fresh identity.",
         evidenceIds: [replay.id],
       });
       const confirmedFinding = await alice.get("finding", finding.id);
@@ -1387,7 +1389,11 @@ test(
         deliveredBody.finding.url,
         `${origin}/#finding/${finding.id}`,
       );
-      assert.equal(deliveredBody.finding.reproduction, finding.steps);
+      assert.equal(deliveredBody.finding.reproduction, confirmedFinding.steps);
+      assert.equal(
+        deliveredBody.finding.reproduction,
+        "Send invalid credentials from a fresh identity.",
+      );
       assert.equal(
         deliveredWebhook.headers["x-lux-delivery"],
         deliveredBody.id,
