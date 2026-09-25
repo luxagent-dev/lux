@@ -553,6 +553,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           input,
           runId,
           attempt,
+          run.model,
         )
         .catch(async (error: unknown) => {
           if (
@@ -574,7 +575,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           throw error;
         });
       if (!session) return;
-      if (session.agent.model !== MODEL) {
+      if (session.agent.model !== run.model) {
         await this.api.cancel(session.id);
         throw new Error("The provider returned a different model.");
       }
@@ -600,7 +601,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       return;
     }
     const session = await this.api.retrieve(run.sessionId);
-    ensure(session.agent.model === MODEL, "Unexpected model in session.");
+    ensure(session.agent.model === run.model, "Unexpected model in session.");
     ensure(session.status !== "failed", "The agent session failed.");
     for (const action of session.required_actions) {
       run = await this.store.get("run", runId);

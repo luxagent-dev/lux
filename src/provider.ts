@@ -28,10 +28,11 @@ export class AgentsAPI {
     input: string,
     runId: string,
     attempt?: string,
+    model = MODEL,
   ) {
     return this.client.beta.agents.sessions.create({
       agent: {
-        model: MODEL,
+        model,
         instructions,
         tools,
         multi_agent: { enabled: false },
