@@ -91,6 +91,7 @@ export async function cleanupTest(store: PostgresStore, id: string) {
     ))
       await store.update("agent", agent.id, {
         intervalMinutes: 0,
+        cronExpression: undefined,
         nextRunAt: undefined,
       });
     for (const { run, worker } of report.runs) {

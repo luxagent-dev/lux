@@ -4,7 +4,11 @@ import {
   bumpFindingRevision,
 } from "./finding-history.ts";
 import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
-import { queueConfirmedFinding } from "./outgoing-webhook.ts";
+import {
+  queueConfirmedFinding,
+  queueRunNotifications,
+  queueScheduleCompletion,
+} from "./outgoing-webhook.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -64,8 +68,25 @@ export class PostgresStore implements Storage {
   finalizeFinding(runId: string, verdict: FindingVerdict) {
     return this.transaction(async () => {
       const result = await finalizeFinding(this, runId, verdict);
-      if (!("reviewRequired" in result))
+      if (!("reviewRequired" in result)) {
         await queueConfirmedFinding(this, result);
+        if (result.status === "confirmed" || result.regressionOf) {
+          const run = await this.get("run", runId);
+          const agent = await this.get("agent", run.agentId);
+          if (
+            agent.stopOnFinding &&
+            (agent.intervalMinutes || agent.cronExpression)
+          ) {
+            const stopped = await this.update("agent", agent.id, {
+              intervalMinutes: 0,
+              cronExpression: undefined,
+              nextRunAt: undefined,
+              scheduleDisabledReason: "Stopped after a confirmed bug.",
+            });
+            if (!run.scheduled) await queueScheduleCompletion(this, stopped);
+          }
+        }
+      }
       return result;
     });
   }
@@ -195,6 +216,11 @@ export class PostgresStore implements Storage {
     const updated = result.rows[0].data as Records[K];
     if (kind === "run" && ("state" in changes || "fixResult" in changes)) {
       const run = updated as Records["run"];
+      if (
+        "state" in changes &&
+        ["completed", "stopped", "failed", "blocked"].includes(run.state)
+      )
+        await queueRunNotifications(this, run);
       if (
         run.fixCheck &&
         run.fixResult &&

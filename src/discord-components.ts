@@ -90,7 +90,7 @@ export function renderDiscord(
     const { agent: a, project, section, page } = view;
     card.addTextDisplayComponents(
       text(
-        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs. Stop an active run before editing. Saving a schedule with an interval above 0 enables repeated runs.`,
+        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs. Stop an active run before editing. Saving an interval or cron expression enables repeated runs.`,
       ),
     );
     if (section === "menu") {
@@ -107,6 +107,11 @@ export function renderDiscord(
         ),
         row(
           button("Schedule", `schedule:${a.id}`),
+          button("Cron and end", `timing:${a.id}`),
+          button("Schedule limits", `schedule_limits:${a.id}`),
+          button("Notifications", `notifications:${a.id}`),
+        ),
+        row(
           button("MCP tools", `tool-list:${a.id}:0`),
           button("Guardrails", `guardrails:${a.id}`),
           link("Project settings", origin),
@@ -208,7 +213,7 @@ export function renderDiscord(
           )
           .join(
             "; ",
-          )}${a.rules.length > 5 ? "; more rules in Edit > Scope" : ""}\n**Role:** ${clean(a.role, 200)} · **Mode:** ${a.mode === "first" ? "First confirmed bug" : "Scoped coverage"}\n**MCP tools:** ${a.mcpTools.length} allowed\n**Limits:** ${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings\n${a.intervalMinutes ? `Scheduled every ${a.intervalMinutes} minutes. Edit Schedule to change or disable it.` : "Manual runs only. Create and Edit do not start a run unless you enable a schedule."}`,
+          )}${a.rules.length > 5 ? "; more rules in Edit > Scope" : ""}\n**Role:** ${clean(a.role, 200)} · **Mode:** ${a.mode === "first" ? "First confirmed bug" : "Scoped coverage"}\n**MCP tools:** ${a.mcpTools.length} allowed\n**Limits:** ${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings\n${a.cronExpression ? `Cron: ${clean(a.cronExpression, 100)} (${clean(a.scheduleTimeZone ?? "UTC", 100)}).` : a.intervalMinutes ? `Scheduled every ${a.intervalMinutes} minutes.` : "Manual runs only."} ${a.scheduledRunsTotal ?? 0}${a.maxScheduledRuns ? ` of ${a.maxScheduledRuns}` : ""} scheduled runs completed.`,
       ),
     );
     card.addActionRowComponents(

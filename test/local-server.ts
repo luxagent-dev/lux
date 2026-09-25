@@ -31,6 +31,11 @@ import {
   validationError,
 } from "../src/domain.ts";
 import { preflight } from "../src/preflight.ts";
+import {
+  initialScheduleTime,
+  scheduleEnabled,
+  validateSchedule,
+} from "../src/schedule.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export async function createLux(
@@ -271,14 +276,27 @@ export async function createLux(
                 prepareProject(input.project, store.list("project")),
               );
               const agentInput = { ...input.agent, projectId: project.id };
+              validateSchedule(agentInput);
+              ensure(
+                !scheduleEnabled(agentInput) || initialScheduleTime(agentInput),
+                "This schedule has no future run.",
+              );
               validateAgentProject(agentInput, project);
-              const agent = store.insert("agent", agentInput);
+              const agent = store.insert("agent", {
+                ...agentInput,
+                nextRunAt: initialScheduleTime(agentInput),
+              });
               return { project, agent };
             }),
           );
         }
         if (path === "/api/agents" && request.method === "POST") {
           const input = agentSchema.parse(await body(request));
+          validateSchedule(input);
+          ensure(
+            !scheduleEnabled(input) || initialScheduleTime(input),
+            "This schedule has no future run.",
+          );
           const project = await store.get("project", input.projectId);
           validateAgentProject(input, project);
           return send(
@@ -286,9 +304,7 @@ export async function createLux(
             201,
             await store.insert("agent", {
               ...input,
-              ...(input.intervalMinutes
-                ? { nextRunAt: Date.now() + input.intervalMinutes * 60000 }
-                : {}),
+              nextRunAt: initialScheduleTime(input),
             }),
           );
         }
@@ -304,6 +320,11 @@ export async function createLux(
               409,
             );
             const input = agentSchema.parse(await body(request));
+            validateSchedule(input);
+            ensure(
+              !scheduleEnabled(input) || initialScheduleTime(input),
+              "This schedule has no future run.",
+            );
             const project = await store.get("project", input.projectId);
             ensure(
               input.mcpTools.every((t) =>
@@ -318,9 +339,13 @@ export async function createLux(
               200,
               await store.update("agent", id, {
                 ...input,
-                nextRunAt: input.intervalMinutes
-                  ? Date.now() + input.intervalMinutes * 60000
-                  : undefined,
+                cronExpression: input.cronExpression,
+                scheduleStartAt: input.scheduleStartAt,
+                scheduleEndAt: input.scheduleEndAt,
+                maxScheduledRuns: input.maxScheduledRuns,
+                maxScheduledMinutes: input.maxScheduledMinutes,
+                maxScheduledCostCents: input.maxScheduledCostCents,
+                nextRunAt: initialScheduleTime(input),
               }),
             );
           }

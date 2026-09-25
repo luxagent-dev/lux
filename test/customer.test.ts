@@ -315,6 +315,20 @@ test(
         api("/agents", "POST", scheduledInput, randomUUID(), ["write"]),
         /run permission/,
       );
+      await assert.rejects(
+        api(
+          "/agents",
+          "POST",
+          {
+            ...scheduledInput,
+            intervalMinutes: 0,
+            cronExpression: "0 * * * * x4",
+          },
+          randomUUID(),
+          ["write"],
+        ),
+        /run permission/,
+      );
       const scheduleKey = randomUUID();
       const scheduled = await (
         await api("/agents", "POST", scheduledInput, scheduleKey, [
@@ -322,6 +336,41 @@ test(
           "run",
         ])
       ).json();
+      const cron = await (
+        await api(
+          "/agents",
+          "POST",
+          {
+            ...scheduledInput,
+            name: "Finite cron permission check",
+            intervalMinutes: 0,
+            cronExpression: "0 * * * * x4",
+          },
+          randomUUID(),
+          ["write", "run"],
+        )
+      ).json();
+      assert.equal(cron.cronExpression, "0 * * * * x4");
+      assert(cron.nextRunAt > Date.now());
+      await assert.rejects(
+        api(
+          "/agents",
+          "POST",
+          {
+            ...scheduledInput,
+            name: "Expired cron",
+            intervalMinutes: 0,
+            cronExpression: "0 * * * *",
+            scheduleEndAt: "2020-01-01T00:00:00Z",
+          },
+          randomUUID(),
+          ["write", "run"],
+        ),
+        /no future run/,
+      );
+      await api(`/agents/${cron.id}`, "DELETE", undefined, randomUUID(), [
+        "cleanup",
+      ]);
       await assert.rejects(
         api("/agents", "POST", scheduledInput, scheduleKey, ["write"]),
         /run permission/,

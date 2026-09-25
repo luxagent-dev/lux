@@ -57,6 +57,11 @@ import {
 import { findingResolutions } from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { preflight } from "./preflight.ts";
+import {
+  initialScheduleTime,
+  scheduleEnabled,
+  validateSchedule,
+} from "./schedule.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
@@ -793,6 +798,11 @@ export async function hostedAPI(
   }
   if (path === "/api/setup" && method === "POST") {
     const input = setupSchema.parse(await jsonBody(request));
+    validateSchedule(input.agent);
+    ensure(
+      !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
+      "This schedule has no future run.",
+    );
     ensure(
       !access || !input.agent.software,
       "Software plans require approval in the signed-in Lux workspace.",
@@ -809,7 +819,10 @@ export async function hostedAPI(
       );
       const agentInput = { ...input.agent, projectId: project.id };
       validateAgentProject(agentInput, project);
-      const agent = await store.insert("agent", agentInput);
+      const agent = await store.insert("agent", {
+        ...agentInput,
+        nextRunAt: initialScheduleTime(agentInput),
+      });
       return send({ project, agent }, 201);
     });
   }
@@ -835,6 +848,10 @@ export async function hostedAPI(
       })
       .strict()
       .parse(await jsonBody(request));
+    ensure(
+      !scheduleEnabled(input.agent),
+      "Approve a manual software agent first, then edit its schedule.",
+    );
     const required =
       input.agent.software?.credentials.map((item) =>
         softwareSecretName(item.variable),
@@ -947,6 +964,11 @@ export async function hostedAPI(
       (id && !agentMatch[2] && method === "PUT")
     ) {
       const input = agentSchema.parse(await jsonBody(request));
+      validateSchedule(input);
+      ensure(
+        !scheduleEnabled(input) || initialScheduleTime(input),
+        "This schedule has no future run.",
+      );
       if (access && input.software) {
         const existing = id ? await store.get("agent", id) : undefined;
         ensure(
@@ -971,10 +993,14 @@ export async function hostedAPI(
         }
         const data = {
           ...input,
+          cronExpression: input.cronExpression,
+          scheduleStartAt: input.scheduleStartAt,
+          scheduleEndAt: input.scheduleEndAt,
+          maxScheduledRuns: input.maxScheduledRuns,
+          maxScheduledMinutes: input.maxScheduledMinutes,
+          maxScheduledCostCents: input.maxScheduledCostCents,
           scheduleDisabledReason: undefined,
-          nextRunAt: input.intervalMinutes
-            ? Date.now() + input.intervalMinutes * 60000
-            : undefined,
+          nextRunAt: initialScheduleTime(input),
         };
         return send(
           id

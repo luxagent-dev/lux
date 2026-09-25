@@ -162,7 +162,7 @@ export async function requestAccountDeletion(store: PostgresStore) {
       [store.owner],
     );
     await store.query(
-      "UPDATE lux_records SET data=(data-'nextRunAt') || '{\"intervalMinutes\":0}'::jsonb WHERE owner=$1 AND kind='agent'",
+      "UPDATE lux_records SET data=(data-'nextRunAt'-'cronExpression') || '{\"intervalMinutes\":0}'::jsonb WHERE owner=$1 AND kind='agent'",
       [store.owner],
     );
     await store.query(

@@ -275,6 +275,12 @@ test(
         "utf8",
       ),
     );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/015_run_webhook_events.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);
@@ -1097,6 +1103,42 @@ test(
       assert.equal(JSON.parse(webhookRequests[0]!.body).type, "webhook.test");
       await assert.rejects(hostedAPI(testRequest(), owner), /Wait one minute/);
       webhookRequests.length = 0;
+      const notificationAgent = await alice.insert(
+        "agent",
+        agentSchema.parse({
+          ...agent,
+          name: "Notification check",
+          intervalMinutes: 60,
+          maxScheduledRuns: 1,
+          notificationEvents: ["run.failed", "schedule.completed"],
+        }),
+      );
+      const notificationRun = await alice.insert("run", {
+        ...run,
+        agentId: notificationAgent.id,
+        snapshot: { agent: notificationAgent, project },
+        state: "running",
+        scheduled: true,
+      });
+      await alice.update("agent", notificationAgent.id, {
+        intervalMinutes: 0,
+        scheduledRunsTotal: 1,
+        scheduleDisabledReason: "Total scheduled run limit reached.",
+      });
+      await alice.update("run", notificationRun.id, { state: "failed" });
+      assert.equal(await deliverPendingWebhooks(2), 2);
+      assert.deepEqual(
+        webhookRequests.map((item) => JSON.parse(item.body).type).sort(),
+        ["run.failed", "schedule.completed"],
+      );
+      assert(webhookRequests.every((item) => JSON.parse(item.body).summary));
+      await alice.update("run", notificationRun.id, { state: "failed" });
+      assert.equal(await deliverPendingWebhooks(2), 0);
+      webhookRequests.length = 0;
+      await alice.query(
+        "DELETE FROM lux_records WHERE owner=$1 AND id=ANY($2::uuid[])",
+        [owner, [notificationRun.id, notificationAgent.id]],
+      );
       const encryptedWebhook = (
         await pool.query(
           "SELECT target_box,secret_box FROM lux_webhooks WHERE owner=$1",
@@ -1234,6 +1276,11 @@ test(
         body: "{}",
         identity: "verifier",
       });
+      await alice.update("agent", agent.id, {
+        intervalMinutes: 60,
+        nextRunAt: Date.now() + 3600000,
+        stopOnFinding: true,
+      });
       await runner.tool(verification, "verdict", {
         decision: "confirmed",
         knownFindingsRevision: (await remote.knownFindings(run.id, {}))
@@ -1243,6 +1290,12 @@ test(
       });
       const confirmedFinding = await alice.get("finding", finding.id);
       assert.equal(confirmedFinding.status, "confirmed");
+      assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
+      assert.match(
+        (await alice.get("agent", agent.id)).scheduleDisabledReason!,
+        /confirmed bug/,
+      );
+      await alice.update("agent", agent.id, { stopOnFinding: false });
       assert.equal(
         (
           await pool.query(
@@ -2139,7 +2192,10 @@ test(
       );
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
+        lastRunAt: 1,
         nextRunAt: Date.now() - 1,
+        scheduledMonth: "2000-01",
+        scheduledRuns: 0,
       });
       const platformBefore = (
         await pool.query(
@@ -2235,7 +2291,10 @@ test(
       const oldGlobalLimit = process.env.LUX_MONTHLY_MINUTES;
       try {
         process.env.LUX_MONTHLY_MINUTES = "1";
-        await alice.update("agent", agent.id, { nextRunAt: Date.now() - 1 });
+        await alice.update("agent", agent.id, {
+          nextRunAt: Date.now() - 1,
+          lastRunAt: 1,
+        });
         await enqueueScheduled(alice, agent.id);
         assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
         assert.match(

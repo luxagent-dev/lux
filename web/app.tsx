@@ -44,6 +44,7 @@ import {
   IconPen3Outline18 as EditIcon,
 } from "nucleo-ui-essential-outline-18";
 import { runLimits } from "../src/run-limits.ts";
+import { scheduledRunLimit } from "../src/schedule.ts";
 import type { Activity, Agent, Evidence, Finding, Run } from "../src/domain.ts";
 import {
   ConfirmDialog,
@@ -1362,8 +1363,13 @@ function AgentView({
 }
 
 function scheduleText(agent: Agent) {
-  if (!agent.intervalMinutes) return "Manual";
-  return `At least ${agent.intervalMinutes} minutes apart · ${(agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", ")} · ${agent.scheduleWindow?.start ?? "00:00"}–${agent.scheduleWindow?.end ?? "24:00"} UTC · Maximum ${agent.scheduleWindow?.maxRunsPerMonth ?? 30} scheduled runs per month`;
+  if (!agent.intervalMinutes && !agent.cronExpression)
+    return agent.scheduleDisabledReason ?? "Manual";
+  const frequency = agent.cronExpression
+    ? `Cron: ${agent.cronExpression} (${agent.scheduleTimeZone})`
+    : `At least ${agent.intervalMinutes} minutes apart · ${(agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", ")} · ${agent.scheduleWindow?.start ?? "00:00"}–${agent.scheduleWindow?.end ?? "24:00"} UTC`;
+  const total = scheduledRunLimit(agent);
+  return `${frequency} · ${agent.scheduledRunsTotal ?? 0}${total ? ` of ${total}` : ""} scheduled runs · ${agent.scheduledRuns ?? 0} of ${agent.scheduleWindow.maxRunsPerMonth} this month · ${agent.skippedScheduledRuns ?? 0} skipped · Next ${agent.nextRunAt ? new Date(agent.nextRunAt).toLocaleString() : "none"}${agent.scheduleEndAt ? ` · Ends ${new Date(agent.scheduleEndAt).toLocaleString()}` : ""}${agent.maxScheduledMinutes ? ` · ${agent.scheduledReservedMinutes ?? 0} of ${agent.maxScheduledMinutes} reserved minutes` : ""}${agent.maxScheduledCostCents ? ` · $${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity` : ""}${agent.lastScheduleSkipReason ? ` · Last skip: ${agent.lastScheduleSkipReason}` : ""}`;
 }
 
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
