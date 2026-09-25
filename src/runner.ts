@@ -854,7 +854,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
   async requireRecordedCoverage(run: Run, failures: Evidence[] = []) {
     const coverage = await this.store.forRun("coverage", run.id);
     const evidence = await Promise.all(
-      (await this.store.forRun("evidence", run.id)).map((e) =>
+      (await this.store.forRun("evidence", run.id, false)).map((e) =>
         e.phase === "explore" &&
         ["http", "browser_network"].includes(e.kind) &&
         !e.action.method
@@ -970,7 +970,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       );
       const finalStep = index === check.steps.length - 1;
       const before = finalStep
-        ? (await this.store.forRun("evidence", run.id)).length
+        ? (await this.store.forRun("evidence", run.id, false)).length
         : 0;
       let observed: Evidence;
       if (step.kind === "http")
@@ -992,7 +992,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         observed = await this.executor.mcp(run, schemas.mcp.parse(step.action));
       let result: Evidence | undefined;
       if (finalStep && !observed.observation.blocked?.length) {
-        const records = await this.store.forRun("evidence", run.id);
+        const records = await this.store.forRun("evidence", run.id, false);
         const end = records.findIndex((e) => e.id === observed.id);
         const fresh = await Promise.all(
           records
@@ -1277,7 +1277,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       );
       ensure(args.discoveryComplete, "A complete discovery pass is required.");
       await this.requireRecordedCoverage(run);
-      const passEvidence = await this.store.forRun("evidence", run.id);
+      const passEvidence = await this.store.forRun("evidence", run.id, false);
       if (run.passEvidenceAt)
         ensure(
           coverage.every((c) =>
