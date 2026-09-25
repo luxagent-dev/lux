@@ -63,7 +63,15 @@ export function chatAuthorization(
     client_id: id,
     redirect_uri: callback(kind),
     response_type: "code",
-    scope: kind === "slack" ? "incoming-webhook" : "webhook.incoming identify",
+    scope:
+      kind === "slack" ? "incoming-webhook" : "webhook.incoming identify bot",
+    ...(kind === "discord"
+      ? {
+          permissions: String(
+            (1n << 10n) | (1n << 11n) | (1n << 16n) | (1n << 35n) | (1n << 38n),
+          ),
+        }
+      : {}),
     state,
   }).toString();
   const cookie = seal(
@@ -204,6 +212,8 @@ export async function connectChat(
         ? `Server ${value.data.webhook.guild_id}`
         : "Discord",
       connectedUserId: user.id,
+      channelId: value.data.webhook.channel_id,
+      guildId: value.data.webhook.guild_id || undefined,
       mentionMe: choice === "me",
     });
   } catch (error) {

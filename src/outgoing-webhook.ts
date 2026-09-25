@@ -50,6 +50,8 @@ type WebhookRow = {
   workspace_name: string | null;
   configuration_url: string | null;
   oauth_managed: boolean;
+  discord_channel_id: string | null;
+  discord_guild_id: string | null;
 };
 type DeliveryRow = {
   id: string;
@@ -203,6 +205,8 @@ type ConnectedDetails = {
   connectedUserId: string;
   configurationUrl?: string;
   mentionMe: boolean;
+  channelId?: string;
+  guildId?: string;
 };
 
 async function replaceWebhook(
@@ -238,8 +242,9 @@ async function replaceWebhook(
     await store.query(
       `INSERT INTO lux_webhooks
        (id,owner,kind,target_box,secret_box,channel_name,workspace_name,
-        connected_user_id,configuration_url,oauth_managed,mention_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        connected_user_id,configuration_url,oauth_managed,mention_id,
+        discord_channel_id,discord_guild_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [
         id,
         store.owner,
@@ -254,6 +259,8 @@ async function replaceWebhook(
         details?.configurationUrl ?? null,
         Boolean(details),
         details?.mentionMe ? details.connectedUserId : null,
+        details?.channelId ?? null,
+        details?.guildId ?? null,
       ],
     );
     return (await listWebhooks(store)).find((row) => row.kind === value.kind)!;
@@ -278,6 +285,13 @@ export async function saveConnectedWebhook(
       : /^\d{15,22}$/.test(details.connectedUserId),
     "Invalid connected user.",
   );
+  if (kind === "discord")
+    ensure(
+      details.channelId &&
+        /^\d{15,22}$/.test(details.channelId) &&
+        (!details.guildId || /^\d{15,22}$/.test(details.guildId)),
+      "Invalid Discord channel.",
+    );
   return replaceWebhook(store, webhookValues({ kind, url }), details);
 }
 
@@ -379,8 +393,10 @@ export async function queueConfirmedFinding(
   await store.query(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
+       AND (kind<>'discord' OR NOT EXISTS (
+         SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id))
      ON CONFLICT(webhook_id,finding_id) DO NOTHING`,
-    [store.owner, finding.id],
+    [store.owner, finding.id, run.id],
   );
 }
 
@@ -398,6 +414,8 @@ async function queueAgentEvent(
     `INSERT INTO lux_webhook_deliveries
       (id,owner,webhook_id,event_type,event_key,event_payload)
      SELECT gen_random_uuid(),$1,id,$2,$3,$4::jsonb FROM lux_webhooks WHERE owner=$1
+       AND (kind<>'discord' OR $5::uuid IS NULL OR NOT EXISTS (
+         SELECT 1 FROM lux_discord_run_threads WHERE run_id=$5 AND webhook_id=lux_webhooks.id))
      ON CONFLICT DO NOTHING`,
     [
       store.owner,
@@ -409,6 +427,7 @@ async function queueAgentEvent(
         agent: { id: agent.id, name: agent.name },
         project: { id: project.id, name: project.name },
       }),
+      type === "run.failed" ? (run?.id ?? null) : null,
     ],
   );
 }

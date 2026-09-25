@@ -248,12 +248,14 @@ test("Every editable agent field has a native form and preserves other fields", 
       "finding.confirmed": ["true"],
       "run.failed": ["true"],
       "schedule.completed": ["true"],
+      "run.thread": ["true"],
     },
   );
   assert.deepEqual(s.agent.notificationEvents, [
     "finding.confirmed",
     "run.failed",
     "schedule.completed",
+    "run.thread",
   ]);
   await s.save("timing", { zone: "UTC" });
   assert.equal(s.agent.cronExpression, undefined);

@@ -1,0 +1,416 @@
+import { createHash } from "node:crypto";
+import { ensure, UserError } from "./domain.ts";
+import type { Run } from "./domain.ts";
+import { safeRequest } from "./network.ts";
+import { database, PostgresStore } from "./postgres.ts";
+import { runCost } from "./costs.ts";
+
+type ThreadRow = {
+  run_id: string;
+  owner: string;
+  webhook_id: string;
+  channel_id: string | null;
+  root_id: string | null;
+  thread_id: string | null;
+  running_sent: boolean;
+  blocked_sent: boolean;
+  final_sent: boolean;
+  version: number;
+  attempts: number;
+  created_at: Date;
+};
+type DiscordMessage = { id: string; content: string; author: { id: string } };
+const api = "https://discord.com/api/v10";
+const terminal = new Set(["completed", "stopped", "failed"]);
+
+export async function queueDiscordRunThread(
+  store: PostgresStore,
+  run: Run,
+  created = false,
+) {
+  if (!run.snapshot.agent.notificationEvents?.includes("run.thread")) return;
+  if (created) {
+    await store.query(
+      `INSERT INTO lux_discord_run_threads(run_id,owner,webhook_id)
+       SELECT $2,$1,id FROM lux_webhooks WHERE owner=$1 AND kind='discord'
+       ON CONFLICT(run_id) DO NOTHING`,
+      [store.owner, run.id],
+    );
+    return;
+  }
+  await store.query(
+    `UPDATE lux_discord_run_threads SET status='pending',version=version+1,
+       attempts=0,next_attempt_at=now(),updated_at=now()
+     WHERE run_id=$1 AND owner=$2 AND final_sent=false`,
+    [run.id, store.owner],
+  );
+}
+
+async function request(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  send: typeof safeRequest = safeRequest,
+) {
+  const token = process.env.DISCORD_BOT_TOKEN;
+  ensure(token, "Discord bot is not configured.", 503);
+  const response = await send(`${api}${path}`, {
+    method,
+    headers: {
+      authorization: `Bot ${token}`,
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    allowLocal: false,
+    signal: AbortSignal.timeout(5000),
+    maxBytes: 2_000_000,
+  });
+  if (response.status < 200 || response.status >= 300)
+    throw new UserError(
+      `Discord returned HTTP ${response.status}. Check the bot's channel and thread permissions.`,
+      response.status,
+    );
+  return response.bytes.length
+    ? (JSON.parse(response.bytes.toString()) as Record<string, unknown>)
+    : {};
+}
+
+const nonce = (runId: string, stage: string) =>
+  createHash("sha256").update(`${runId}:${stage}`).digest("hex").slice(0, 25);
+
+async function existingMessage(
+  channel: string,
+  run: Run,
+  stage: string,
+  since: Date,
+  send: typeof safeRequest,
+) {
+  const appId = process.env.DISCORD_APPLICATION_ID;
+  ensure(appId, "Discord application is not configured.", 503);
+  const after = String(
+    (BigInt(Math.max(1420070400000, since.getTime() - 5000)) -
+      1420070400000n) <<
+      22n,
+  );
+  let before: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const query = new URLSearchParams({
+      limit: "100",
+      ...(before ? { before } : { after }),
+    });
+    const messages = (await request(
+      `/channels/${channel}/messages?${query}`,
+      "GET",
+      undefined,
+      send,
+    )) as unknown as DiscordMessage[];
+    const prefix =
+      stage === "final"
+        ? "Run result:"
+        : stage === "blocked"
+          ? "Blocked:"
+          : "Queued:";
+    const match = messages.find(
+      (message) =>
+        message.author.id === appId &&
+        message.content.includes(`/#run/${run.id}`) &&
+        (stage === "final"
+          ? message.content.includes(prefix)
+          : message.content.startsWith(prefix) ||
+            message.content.includes(`\n${prefix}`)),
+    );
+    if (match) return match.id;
+    if (messages.length < 100) return undefined;
+    before = messages[messages.length - 1]!.id;
+    if (BigInt(before) <= BigInt(after)) return undefined;
+  }
+  throw new UserError(
+    "Discord message history is too busy to recover a run message.",
+    503,
+  );
+}
+
+async function sendOnce(
+  channel: string,
+  run: Run,
+  stage: string,
+  content: string,
+  since: Date,
+  mention?: string,
+  send: typeof safeRequest = safeRequest,
+) {
+  const previous = await existingMessage(channel, run, stage, since, send);
+  if (previous) return previous;
+  const message = await request(
+    `/channels/${channel}/messages`,
+    "POST",
+    {
+      content: content.slice(0, 1900),
+      nonce: nonce(run.id, stage),
+      enforce_nonce: true,
+      allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },
+    },
+    send,
+  );
+  ensure(
+    typeof message.id === "string",
+    "Discord did not return a message ID.",
+    502,
+  );
+  return message.id;
+}
+
+async function processThread(
+  store: PostgresStore,
+  row: ThreadRow,
+  send: typeof safeRequest,
+) {
+  const run = await store.get("run", row.run_id);
+  const origin = process.env.APP_ORIGIN;
+  ensure(origin, "APP_ORIGIN is required.", 503);
+  const link = `${origin.replace(/\/$/, "")}/#run/${run.id}`;
+  const hook = (
+    await store.query(
+      "SELECT discord_channel_id,mention_id,target_box FROM lux_webhooks WHERE id=$1 AND owner=$2",
+      [row.webhook_id, row.owner],
+    )
+  ).rows[0] as
+    | {
+        discord_channel_id: string | null;
+        mention_id: string | null;
+        target_box: string;
+      }
+    | undefined;
+  ensure(hook, "Discord connection was removed.", 404);
+  let channel = row.channel_id || hook.discord_channel_id;
+  if (!channel) {
+    const { unseal } = await import("./secrets.ts");
+    const url = unseal(
+      hook.target_box,
+      `${row.owner}:webhook:${row.webhook_id}:target`,
+    );
+    const response = await send(url, {
+      allowLocal: false,
+      signal: AbortSignal.timeout(10000),
+      maxBytes: 10000,
+    });
+    ensure(
+      response.status === 200,
+      "Discord could not read the connected channel.",
+      502,
+    );
+    const data = JSON.parse(response.bytes.toString()) as {
+      channel_id?: string;
+    };
+    ensure(
+      data.channel_id && /^\d{15,22}$/.test(data.channel_id),
+      "Discord did not return a channel ID.",
+      502,
+    );
+    channel = data.channel_id;
+    await store.query(
+      "UPDATE lux_discord_run_threads SET channel_id=$2 WHERE run_id=$1",
+      [run.id, channel],
+    );
+  }
+  let root = row.root_id;
+  if (!root) {
+    root = await sendOnce(
+      channel,
+      run,
+      "root",
+      `Queued: ${run.snapshot.agent.name}\n${link}`,
+      row.created_at,
+      undefined,
+      send,
+    );
+    await store.query(
+      "UPDATE lux_discord_run_threads SET root_id=$2 WHERE run_id=$1",
+      [run.id, root],
+    );
+  }
+  let thread = row.thread_id;
+  if (!thread) {
+    const existing = await send(`${api}/channels/${root}`, {
+      headers: { authorization: `Bot ${process.env.DISCORD_BOT_TOKEN || ""}` },
+      allowLocal: false,
+      signal: AbortSignal.timeout(10000),
+      maxBytes: 10000,
+    });
+    if (existing.status === 200) thread = root;
+    else if (existing.status === 404) {
+      const created = await request(
+        `/channels/${channel}/messages/${root}/threads`,
+        "POST",
+        {
+          name: `Lux run: ${run.snapshot.agent.name}`.slice(0, 100),
+          auto_archive_duration: 1440,
+        },
+        send,
+      );
+      ensure(
+        typeof created.id === "string",
+        "Discord did not return a thread ID.",
+        502,
+      );
+      thread = created.id;
+    } else
+      throw new UserError(
+        `Discord returned HTTP ${existing.status}.`,
+        existing.status,
+      );
+    await store.query(
+      "UPDATE lux_discord_run_threads SET thread_id=$2 WHERE run_id=$1",
+      [run.id, thread],
+    );
+  }
+  if (
+    !row.running_sent &&
+    [
+      "running",
+      "verifying",
+      "pausing",
+      "paused",
+      "stopping",
+      "cleaning",
+    ].includes(run.state)
+  ) {
+    await request(
+      `/channels/${channel}/messages/${root}`,
+      "PATCH",
+      {
+        content: `Running: ${run.snapshot.agent.name}\n${link}`,
+        allowed_mentions: { parse: [] },
+      },
+      send,
+    );
+    await store.query(
+      "UPDATE lux_discord_run_threads SET running_sent=true WHERE run_id=$1",
+      [run.id],
+    );
+  }
+  if (run.state === "blocked" && !row.blocked_sent) {
+    const mention = hook.mention_id || undefined;
+    await sendOnce(
+      thread,
+      run,
+      "blocked",
+      `${mention ? `<@${mention}>\n` : ""}Blocked: ${run.snapshot.agent.name}\n${link}\n${run.error || run.stopReason || "Open the run for details."}`,
+      row.created_at,
+      mention,
+      send,
+    );
+    await store.query(
+      "UPDATE lux_discord_run_threads SET blocked_sent=true WHERE run_id=$1",
+      [run.id],
+    );
+  }
+  if (terminal.has(run.state) && !row.final_sent) {
+    const findings = (
+      await store.query(
+        "SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND (data->>'status'='confirmed' OR (data->>'status'='duplicate' AND data ? 'regressionOf')) ORDER BY sequence LIMIT 50",
+        [row.owner, run.id],
+      )
+    ).rows as { data: { id: string; title: string; duplicateOf?: string } }[];
+    const mention =
+      run.state === "failed" || findings.length
+        ? hook.mention_id || undefined
+        : undefined;
+    const minutes = Math.max(
+      0,
+      Math.round(
+        (new Date(run.updatedAt || Date.now()).getTime() -
+          new Date(run.createdAt).getTime()) /
+          60000,
+      ),
+    );
+    const cost = await runCost(store, run);
+    const findingLines = findings
+      .slice(0, 8)
+      .map(
+        ({ data }) =>
+          `${data.title}: ${origin.replace(/\/$/, "")}/#finding/${data.duplicateOf || data.id}`,
+      );
+    const lines = [
+      `${mention ? `<@${mention}>\n` : ""}Run result: ${run.state === "failed" ? "Failed" : run.state === "stopped" ? "Stopped" : "Completed"} — ${run.snapshot.agent.name}`,
+      link,
+      `${run.actions} actions · ${minutes} min · ${findings.length} confirmed ${findings.length === 1 ? "bug" : "bugs"}${cost.meteringUnknown ? "" : ` · about $${(cost.totalEstimatedMicros / 1_000_000).toFixed(2)}`}`,
+      ...findingLines,
+      ...(findings.length > findingLines.length
+        ? [`${findings.length - findingLines.length} more bugs are in the run.`]
+        : []),
+      ...(run.error || run.stopReason
+        ? [run.error || run.stopReason || ""]
+        : []),
+    ];
+    await sendOnce(
+      thread,
+      run,
+      "final",
+      lines.join("\n"),
+      row.created_at,
+      mention,
+      send,
+    );
+    await store.query(
+      "UPDATE lux_discord_run_threads SET final_sent=true WHERE run_id=$1",
+      [run.id],
+    );
+  }
+}
+
+export async function deliverDiscordRunThreads(
+  limit = 3,
+  send: typeof safeRequest = safeRequest,
+) {
+  let delivered = 0;
+  for (let i = 0; i < limit; i++) {
+    const result = await database().query(
+      `WITH due AS (SELECT run_id FROM lux_discord_run_threads
+       WHERE (status='pending' AND next_attempt_at<=now()) OR
+         (status='sending' AND locked_at<now()-interval '2 minutes')
+       ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1)
+       UPDATE lux_discord_run_threads t SET status='sending',attempts=attempts+1,
+         locked_at=now(),updated_at=now() FROM due WHERE t.run_id=due.run_id RETURNING t.*`,
+    );
+    const row = result.rows[0] as ThreadRow | undefined;
+    if (!row) break;
+    let error: string | undefined;
+    try {
+      await processThread(new PostgresStore(row.owner), row, send);
+    } catch (cause) {
+      error =
+        cause instanceof Error ? cause.message : "Discord delivery failed.";
+    }
+    const status = error ? (row.attempts >= 5 ? "failed" : "pending") : "idle";
+    await database().query(
+      `UPDATE lux_discord_run_threads SET status=CASE WHEN version=$2 THEN $3 ELSE 'pending' END,
+         next_attempt_at=CASE WHEN version=$2 THEN now()+($4::int*interval '1 second') ELSE now() END,
+         locked_at=NULL,last_error=$5,updated_at=now()
+       WHERE run_id=$1 AND status='sending'`,
+      [
+        row.run_id,
+        row.version,
+        status,
+        error ? [60, 300, 1800, 7200][Math.min(row.attempts - 1, 3)] : 0,
+        error || null,
+      ],
+    );
+    await database().query(
+      "UPDATE lux_webhooks SET last_delivery_at=now(),last_delivery_status=$2,last_error=$3 WHERE id=$1",
+      [
+        row.webhook_id,
+        error ? (status === "failed" ? "failed" : "retrying") : "delivered",
+        error || null,
+      ],
+    );
+    if (!error) delivered++;
+  }
+  await database().query(
+    `DELETE FROM lux_discord_run_threads WHERE run_id IN (
+       SELECT run_id FROM lux_discord_run_threads
+       WHERE (final_sent=true OR status='failed') AND updated_at<now()-interval '30 days'
+       LIMIT 100)`,
+  );
+  return delivered;
+}
