@@ -30,7 +30,7 @@ import {
   validateAgentProject,
   validationError,
 } from "./domain.ts";
-import { seal } from "./secrets.ts";
+import { digest, seal } from "./secrets.ts";
 import {
   enqueue,
   continueRun,
@@ -738,6 +738,23 @@ export async function hostedAPI(
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
+    const version = (
+      await store.query(
+        `SELECT COALESCE((SELECT revision::text FROM lux_state_revisions WHERE owner=$1),'0') AS value,
+          to_char(date_trunc('month',now()),'YYYY-MM') AS month`,
+        [owner],
+      )
+    ).rows[0]!;
+    const revision = JSON.stringify([
+      version.value,
+      version.month,
+      MODEL,
+      localRuntime(),
+      missingServices(),
+      access ? null : digest(csrf(owner)),
+    ]);
+    if (new URL(request.url).searchParams.get("revision") === revision)
+      return send({ revision, unchanged: true });
     const [
       projects,
       agents,
@@ -795,6 +812,7 @@ export async function hostedAPI(
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
     return send({
+      revision,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
       keyPresent: openaiKey.configured && openaiKey.validated,

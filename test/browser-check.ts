@@ -1577,15 +1577,18 @@ try {
   const pollingPage = await browser.newPage();
   await pollingPage.clock.install();
   let stateRequests = 0;
-  await pollingPage.route("**/api/state", async (route) => {
+  await pollingPage.route("**/api/state**", async (route) => {
     stateRequests++;
     await route.continue();
   });
   await pollingPage.goto(`${app.origin}/#agents`);
   await pollingPage.getByRole("button", { name: "Settings" }).waitFor();
-  const nextPoll = pollingPage.waitForRequest("**/api/state");
+  const nextPoll = pollingPage.waitForResponse((response) =>
+    response.url().includes("/api/state?revision="),
+  );
   await pollingPage.clock.fastForward(31000);
-  await nextPoll;
+  assert.equal((await nextPoll).status(), 200);
+  assert.equal((await (await nextPoll).json()).unchanged, true);
   await pollingPage.evaluate(() =>
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
@@ -1595,7 +1598,7 @@ try {
   const beforeHidden = stateRequests;
   await pollingPage.clock.fastForward(61000);
   assert.equal(stateRequests, beforeHidden, "Hidden tabs must stop polling.");
-  const onReturn = pollingPage.waitForRequest("**/api/state");
+  const onReturn = pollingPage.waitForResponse("**/api/state");
   await pollingPage.evaluate(() => {
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
@@ -1603,7 +1606,23 @@ try {
     });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await onReturn;
+  assert(Array.isArray((await (await onReturn).json()).projects));
+  const added = app.store.insert(
+    "project",
+    projectSchema.parse({
+      name: "Revision target",
+      origin: "https://revision.test",
+    }),
+  );
+  const changed = pollingPage.waitForResponse((response) =>
+    response.url().includes("/api/state?revision="),
+  );
+  await pollingPage.clock.fastForward(31000);
+  assert(
+    (await (await changed).json()).projects.some(
+      (project: { id: string }) => project.id === added.id,
+    ),
+  );
   await pollingPage.close();
   assert.deepEqual(errors, []);
   console.log(

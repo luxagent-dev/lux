@@ -113,8 +113,18 @@ export async function createLux(
             415,
           );
         }
-        if (path === "/api/state" && request.method === "GET")
+        if (path === "/api/state" && request.method === "GET") {
+          const revision = String(
+            (
+              store.db.prepare("SELECT total_changes() AS value").get() as {
+                value: number;
+              }
+            ).value,
+          );
+          if (url.searchParams.get("revision") === revision)
+            return send(response, 200, { revision, unchanged: true });
           return send(response, 200, {
+            revision,
             csrf,
             model: MODEL,
             keyPresent: Boolean(process.env.OPENAI_API_KEY),
@@ -132,6 +142,7 @@ export async function createLux(
               await store.list("run"),
             ),
           });
+        }
         if (path === "/api/findings/workspaces" && request.method === "GET")
           return send(response, 200, [
             {
