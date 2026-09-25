@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVE, ensure } from "../src/domain.ts";
+import { ACTIVE, ensure, evidenceSummary } from "../src/domain.ts";
 import type { Records, RecordBase } from "../src/domain.ts";
 
 export class Store {
@@ -139,13 +139,19 @@ export class Store {
   forRun<K extends "event" | "evidence" | "finding" | "coverage" | "resource">(
     kind: K,
     runId: string,
+    hydrate = true,
   ): Records[K][] {
     return this.db
       .prepare(
         "SELECT data FROM records WHERE kind=? AND json_extract(data,'$.runId')=? ORDER BY rowid",
       )
       .all(kind, runId)
-      .map((row) => JSON.parse(String(row.data)) as Records[K]);
+      .map((row) => {
+        const data = JSON.parse(String(row.data)) as Records[K];
+        return kind === "evidence" && !hydrate
+          ? (evidenceSummary(data as Records["evidence"]) as Records[K])
+          : data;
+      });
   }
   event(runId: string, message: string) {
     return this.insert("event", { runId, message });
