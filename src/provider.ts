@@ -43,6 +43,52 @@ export class AgentsAPI {
       metadata: { lux_run: runId, lux_attempt: attempt || "" },
     });
   }
+  async createVanilla(
+    task: string,
+    runId: string,
+    attempt: string,
+    login?: { username: string; password: string },
+  ) {
+    return this.client.beta.agents.sessions.create({
+      agent: { model: MODEL },
+      environment: {
+        type: "openai_hosted",
+        network: { access: "enabled" },
+        ...(login
+          ? {
+              env: {
+                LUX_TEST_USERNAME: login.username,
+                LUX_TEST_PASSWORD: login.password,
+              },
+            }
+          : {}),
+      },
+      input: task,
+      metadata: { lux_run: runId, lux_attempt: attempt },
+    });
+  }
+  async finalAnswer(id: string, turnId: string) {
+    const page = await this.client.beta.agents.sessions.items.list(id, {
+      limit: 100,
+      order: "desc",
+    });
+    return page.data
+      .filter(
+        (item) =>
+          item.type === "message" &&
+          item.role === "assistant" &&
+          item.phase === "final_answer" &&
+          item.turn_id === turnId,
+      )
+      .flatMap((item) =>
+        item.type === "message"
+          ? item.content
+              .filter((part) => part.type === "output_text")
+              .map((part) => part.text)
+          : [],
+      )
+      .join("\n");
+  }
   async retrieve(id: string) {
     return this.client.beta.agents.sessions.retrieve(id);
   }

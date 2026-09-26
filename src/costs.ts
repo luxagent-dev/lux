@@ -247,6 +247,9 @@ export async function runCost(store: PostgresStore, run: Run) {
     }
     unknownModel ||=
       !useSession && turns.some((row) => row.state === "unknown");
+    unknownModel ||=
+      session?.state === "unknown" &&
+      !turns.some((row) => row.state === "estimated");
     pendingModel ||= rows.some((row) => row.state === "pending");
   }
   let workerMicros = 0;
@@ -284,7 +287,21 @@ export async function runCost(store: PostgresStore, run: Run) {
       chargedMinutes: row.charged_minutes,
     });
   }
-  if (!workerRows.rows.length) unknownWorker = true;
+  const vanilla = run.snapshot.agent.mode === "vanilla" && !run.fixCheck;
+  if (!workerRows.rows.length && !vanilla) unknownWorker = true;
+  // The hosted sandbox has no per-session invoice endpoint. The 1 GB rate is
+  // $0.03 per 20 minutes, with a five-minute minimum.
+  const sandboxMicros =
+    vanilla && sessionRows.rows.length
+      ? Math.max(
+          5,
+          Math.ceil(
+            (Date.parse(run.completedAt || new Date().toISOString()) -
+              Date.parse(run.vanillaStartedAt || run.createdAt)) /
+              60000,
+          ),
+        ) * 1500
+      : 0;
   const active = !["completed", "stopped", "failed"].includes(run.state);
   const budgetCents = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
   return {
@@ -308,7 +325,14 @@ export async function runCost(store: PostgresStore, run: Run) {
       payer: "lux" as const,
       chargedMinutes: workerMinutes,
     },
-    totalEstimatedMicros: ratedModelMicros + workerMicros,
+    sandbox: {
+      estimatedMicros: sandboxMicros,
+      payer:
+        runBillingMode(run) === "prepaid"
+          ? ("lux" as const)
+          : ("customer" as const),
+    },
+    totalEstimatedMicros: ratedModelMicros + workerMicros + sandboxMicros,
     markupPercent,
     tokens: {
       input: inputTokens,

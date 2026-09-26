@@ -265,7 +265,10 @@ async function reserveAllowance(store: PostgresStore, reservedMinutes: number) {
   const limits = await accountLimits(store);
   const active = (
     await store.query(
-      "SELECT count(*)::int AS count FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked')",
+      `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked'))
+        + (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='run'
+          AND data->'snapshot'->'agent'->>'mode'='vanilla'
+          AND data->>'state' NOT IN ('completed','stopped','failed')) AS count`,
       [store.owner],
     )
   ).rows[0]!.count as number;
@@ -310,6 +313,23 @@ export async function enqueue(
   return store.transaction(async () => {
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    if (agent.mode === "vanilla" && !fix) {
+      await store.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
+      );
+      const activeVanilla = (
+        await store.query(
+          `SELECT count(*)::int AS count FROM lux_records WHERE kind='run'
+           AND data->'snapshot'->'agent'->>'mode'='vanilla'
+           AND data->>'state' NOT IN ('completed','stopped','failed')`,
+        )
+      ).rows[0]!.count as number;
+      ensure(
+        activeVanilla < 5,
+        "Vanilla agent capacity is full. Try again later.",
+        429,
+      );
+    }
     ensure(
       agent.maxCostCents && agent.maxCostCents > 0,
       "Set a projected cost limit before starting a run.",
@@ -324,7 +344,8 @@ export async function enqueue(
         409,
       );
     }
-    const reservedMinutes = agent.maxMinutes + 10;
+    const reservedMinutes =
+      agent.mode === "vanilla" ? 0 : agent.maxMinutes + 10;
     const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedMinutes,
@@ -333,6 +354,7 @@ export async function enqueue(
       store,
       await new Runner(store).startRun(agent.id, scheduled, fix),
     );
+    if (agent.mode === "vanilla" && !fix) return run;
     const token = randomBytes(32).toString("base64url");
     const attemptId = randomUUID();
     await store.query(
@@ -368,6 +390,32 @@ export async function command(
   name: string,
   message?: string,
 ) {
+  const current = await store.get("run", runId);
+  if (current.snapshot.agent.mode === "vanilla" && !current.fixCheck) {
+    ensure(
+      ["queued", "running"].includes(current.state),
+      "This run cannot accept a command now.",
+      409,
+    );
+    if (name === "stop") {
+      await store.update("run", runId, {
+        state: "stopping",
+        stopReason: "Stopped by user",
+      });
+      await store.event(runId, "Stop requested.");
+      return store.get("run", runId);
+    }
+    ensure(
+      name === "message" && current.sessionId && message?.trim(),
+      "This run accepts Stop or a message while the agent is running.",
+      409,
+    );
+    await (
+      await accountProvider(store, false, current)
+    ).message(current.sessionId!, message!);
+    await store.event(runId, `User instruction: ${redact(message!)}`);
+    return store.get("run", runId);
+  }
   return store.transaction(async () => {
     const run = await store.get("run", runId);
     ensure(

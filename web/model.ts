@@ -94,6 +94,7 @@ export interface CostReport {
   status: "pending" | "incomplete" | "estimated";
   model: { estimatedMicros: number; payer: "customer" | "lux" };
   worker: { estimatedMicros: number; payer: "lux"; chargedMinutes: number };
+  sandbox?: { estimatedMicros: number; payer: "customer" | "lux" };
   totalEstimatedMicros: number;
   markupPercent?: number;
   tokens: { input: number; cachedInput: number; output: number };

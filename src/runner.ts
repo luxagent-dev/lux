@@ -101,24 +101,29 @@ export class Runner {
         },
         ...(fix
           ? { fixCheck: fix.check, fixIndex: 0 }
-          : {
-              prompts: {
-                explore: this.instructions({
-                  snapshot: { agent, project },
-                  phase: "explore",
-                }),
-                verify: this.instructions({
-                  snapshot: { agent, project },
-                  phase: "verify",
-                }),
-              },
-            }),
+          : agent.mode === "vanilla"
+            ? {}
+            : {
+                prompts: {
+                  explore: this.instructions({
+                    snapshot: { agent, project },
+                    phase: "explore",
+                  }),
+                  verify: this.instructions({
+                    snapshot: { agent, project },
+                    phase: "verify",
+                  }),
+                },
+              }),
         snapshot: { agent, project },
         state: "queued",
         phase: fix ? "verify" : "explore",
         verifierSessionIds: [],
         actions: 0,
-        deadline: Date.now() + agent.maxMinutes * 60000,
+        deadline:
+          agent.mode === "vanilla"
+            ? Number.MAX_SAFE_INTEGER
+            : Date.now() + agent.maxMinutes * 60000,
         cleanPasses: 0,
         discoveryVersion: 0,
       });

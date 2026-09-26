@@ -213,7 +213,7 @@ export function renderDiscord(
           )
           .join(
             "; ",
-          )}${a.rules.length > 5 ? "; more rules in Edit > Scope" : ""}\n**Role:** ${clean(a.role, 200)} · **Mode:** ${a.mode === "first" ? "First confirmed bug" : "Scoped coverage"}\n**MCP tools:** ${a.mcpTools.length} allowed\n**Limits:** ${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings\n${a.cronExpression ? `Cron: ${clean(a.cronExpression, 100)} (${clean(a.scheduleTimeZone ?? "UTC", 100)}).` : a.intervalMinutes ? `Scheduled every ${a.intervalMinutes} minutes.` : "Manual runs only."} ${a.scheduledRunsTotal ?? 0}${a.maxScheduledRuns ? ` of ${a.maxScheduledRuns}` : ""} scheduled runs completed.`,
+          )}${a.rules.length > 5 ? "; more rules in Edit > Scope" : ""}\n**Role:** ${clean(a.role, 200)} · **Mode:** ${a.mode === "first" ? "First confirmed bug" : a.mode === "vanilla" ? "Vanilla agent" : "Scoped coverage"}\n**Limits:** ${a.mode === "vanilla" ? `$${(a.maxCostCents / 100).toFixed(2)} projected cost` : `${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings`}\n${a.cronExpression ? `Cron: ${clean(a.cronExpression, 100)} (${clean(a.scheduleTimeZone ?? "UTC", 100)}).` : a.intervalMinutes ? `Scheduled every ${a.intervalMinutes} minutes.` : "Manual runs only."} ${a.scheduledRunsTotal ?? 0}${a.maxScheduledRuns ? ` of ${a.maxScheduledRuns}` : ""} scheduled runs completed.`,
       ),
     );
     card.addActionRowComponents(
@@ -242,7 +242,9 @@ export function renderDiscord(
             value: r.id,
             description:
               "name" in r
-                ? `${r.maxMinutes} minutes · ${r.maxActions} actions`
+                ? r.mode === "vanilla"
+                  ? `$${(r.maxCostCents / 100).toFixed(2)} projected cost`
+                  : `${r.maxMinutes} minutes · ${r.maxActions} actions`
                 : `${r.state} · ${r.createdAt}`,
           })),
         );
@@ -286,10 +288,20 @@ export function renderDiscord(
     const bugs = report?.findings.filter((f) => f.status === "confirmed") || [];
     card.addTextDisplayComponents(
       text(
-        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}** · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`,
+        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
       ),
     );
-    if (report) {
+    if (run.snapshot.agent.mode === "vanilla") {
+      card.addTextDisplayComponents(
+        text(
+          run.vanillaResult
+            ? clean(run.vanillaResult, 3000)
+            : run.stopReason
+              ? `Stop reason: ${clean(run.stopReason, 180)}`
+              : "The agent is working on the assignment.",
+        ),
+      );
+    } else if (report) {
       const { coverage, resources, worker } = report;
       card.addTextDisplayComponents(
         text(
@@ -326,16 +338,24 @@ export function renderDiscord(
     if (!ended && available)
       card.addActionRowComponents(
         row(
-          button(
-            run.state === "paused" || run.state === "blocked"
-              ? "Resume"
-              : "Pause",
-            `${run.state === "paused" || run.state === "blocked" ? "resume" : "pause"}:${run.id}`,
-            ButtonStyle.Secondary,
-            !["queued", "running", "verifying", "paused", "blocked"].includes(
-              run.state,
-            ),
-          ),
+          ...(run.snapshot.agent.mode === "vanilla"
+            ? []
+            : [
+                button(
+                  run.state === "paused" || run.state === "blocked"
+                    ? "Resume"
+                    : "Pause",
+                  `${run.state === "paused" || run.state === "blocked" ? "resume" : "pause"}:${run.id}`,
+                  ButtonStyle.Secondary,
+                  ![
+                    "queued",
+                    "running",
+                    "verifying",
+                    "paused",
+                    "blocked",
+                  ].includes(run.state),
+                ),
+              ]),
           button(
             "Stop",
             `stop:${run.id}`,

@@ -174,7 +174,7 @@ const agentFields = {
     .max(50)
     .default([]),
   software: softwarePlanSchema.optional(),
-  mode: z.enum(["first", "coverage"]).default("first"),
+  mode: z.enum(["first", "coverage", "vanilla"]).default("first"),
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(1000),
   maxMinutes: z.number().int().min(1).max(240).default(240),
@@ -202,10 +202,12 @@ const agentFields = {
     .default(["finding.confirmed"]),
 };
 const hasTestSurface = (agent: {
+  mode: "first" | "coverage" | "vanilla";
   rules: { purpose: "test" | "support" }[];
   mcpTools: string[];
   software?: unknown;
 }) =>
+  agent.mode === "vanilla" ||
   agent.rules.some((rule) => rule.purpose === "test") ||
   agent.mcpTools.length > 0 ||
   Boolean(agent.software);
@@ -375,6 +377,9 @@ export interface Run extends RecordBase {
     evidenceId: string;
     observedAt?: string;
   };
+  vanillaResult?: string;
+  vanillaStartedAt?: string;
+  vanillaCheckedAt?: number;
   model?: string;
   billing?: {
     mode: "prepaid" | "customer_key";

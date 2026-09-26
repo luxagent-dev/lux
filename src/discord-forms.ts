@@ -176,19 +176,19 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
     modal.setTitle("Edit run limits and test mode").addLabelComponents(
       discordField(
         "minutes",
-        "Maximum minutes (1–240)",
+        "Maximum minutes (scoped runs)",
         String(agent.maxMinutes),
         3,
       ),
       discordField(
         "actions",
-        "Maximum actions (5–1000)",
+        "Maximum actions (scoped runs)",
         String(agent.maxActions),
         4,
       ),
       discordField(
         "findings",
-        "Maximum findings (1–50)",
+        "Maximum findings (scoped runs)",
         String(agent.maxFindings),
         2,
       ),
@@ -204,6 +204,7 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         [
           ["first", "Stop at the first confirmed bug"],
           ["coverage", "Complete scoped coverage, within limits"],
+          ["vanilla", "Run a vanilla agent with a cost limit"],
         ],
         [agent.mode],
       ),

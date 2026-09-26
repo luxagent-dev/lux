@@ -297,6 +297,13 @@ test("new agents have a cost limit and maximum technical ceilings", () => {
   assert.equal(agent.maxMinutes, 240);
   assert.equal(agent.maxActions, 1000);
   assert.throws(() => agentSchema.parse({ ...input, maxCostCents: 0 }));
+  assert.equal(
+    agentSchema.parse({ ...input, mode: "vanilla" }).mode,
+    "vanilla",
+  );
+  assert.throws(() =>
+    agentSchema.parse({ ...input, mode: "vanilla", intervalMinutes: 5 }),
+  );
 });
 
 test("preflight blocks an old agent without a cost limit", async () => {

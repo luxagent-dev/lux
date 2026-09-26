@@ -25,19 +25,22 @@ export async function preflight(
       run.snapshot.project.origin === project.origin &&
       overlap(agent, { ...run.snapshot.agent, projectId: agent.projectId }),
   );
-  const credentialNames = [
-    project.credentialEnv,
-    ...(agent.software?.credentials.map((item) =>
-      softwareSecretName(item.variable),
-    ) ?? []),
-    ...project.mcps
-      .filter((connection) =>
-        connection.tools.some((tool) =>
-          agent.mcpTools.includes(`${connection.name}/${tool}`),
-        ),
-      )
-      .map((connection) => connection.credentialEnv),
-  ].filter((name): name is string => Boolean(name));
+  const credentialNames =
+    agent.mode === "vanilla"
+      ? []
+      : [
+          project.credentialEnv,
+          ...(agent.software?.credentials.map((item) =>
+            softwareSecretName(item.variable),
+          ) ?? []),
+          ...project.mcps
+            .filter((connection) =>
+              connection.tools.some((tool) =>
+                agent.mcpTools.includes(`${connection.name}/${tool}`),
+              ),
+            )
+            .map((connection) => connection.credentialEnv),
+        ].filter((name): name is string => Boolean(name));
   const checks: PreflightCheck[] = [
     {
       label: "Projected cost limit",
@@ -50,12 +53,16 @@ export async function preflight(
     {
       label: "Test scope",
       status:
+        agent.mode === "vanilla" ||
         agent.rules.some((rule) => rule.purpose === "test") ||
         agent.mcpTools.length ||
         agent.software?.commands.length
           ? "pass"
           : "fail",
-      detail: `${agent.rules.length} path rules, ${agent.mcpTools.length} MCP tools, and ${agent.software?.commands.length ?? 0} software commands`,
+      detail:
+        agent.mode === "vanilla"
+          ? "The hosted agent can use shell and network access."
+          : `${agent.rules.length} path rules, ${agent.mcpTools.length} MCP tools, and ${agent.software?.commands.length ?? 0} software commands`,
     },
     {
       label: "Run conflict",

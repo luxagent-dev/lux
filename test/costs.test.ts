@@ -126,6 +126,44 @@ test("saved run terms survive a billing mode and model price change", async () =
   }
 });
 
+test("vanilla runs include hosted sandbox time without a worker reservation", async () => {
+  const store = {
+    owner: "clerk:test",
+    query: async (sql: string) => ({
+      rows: sql.includes("FROM lux_sessions")
+        ? [{ session_id: "session" }]
+        : sql.includes("FROM lux_model_usage")
+          ? [
+              {
+                session_id: "session",
+                turn_id: "__session__",
+                state: "estimated",
+                estimated_usd_micros: "2000",
+                input_tokens: "10000",
+                cached_input_tokens: "0",
+                output_tokens: "0",
+              },
+            ]
+          : [],
+    }),
+  } as unknown as PostgresStore;
+  const run = {
+    id: randomUUID(),
+    createdAt: "2026-09-26T00:00:00Z",
+    vanillaStartedAt: "2026-09-26T00:00:00Z",
+    completedAt: "2026-09-26T00:10:00Z",
+    state: "completed",
+    snapshot: { agent: { mode: "vanilla", maxCostCents: 100 } },
+    billing: { mode: "prepaid", markupPercent: 0 },
+  } as Run;
+  const cost = await runCost(store, run);
+  assert.equal(cost.sandbox.estimatedMicros, 15000);
+  assert.equal(cost.totalEstimatedMicros, 17000);
+  assert.equal(cost.status, "estimated");
+  run.completedAt = "2026-09-26T00:10:01Z";
+  assert.equal((await runCost(store, run)).sandbox.estimatedMicros, 16500);
+});
+
 test(
   "cost records are owned, idempotent, and do not count a session twice",
   { skip: !process.env.LUX_TEST_DATABASE_URL },

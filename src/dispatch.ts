@@ -17,6 +17,7 @@ import { checkCostAlerts } from "./cost-alerts.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 import { deliverSlackRunThreads } from "./slack-run-threads.ts";
 import { deleteExpiredEvidence } from "./evidence-retention.ts";
+import { dispatchVanilla } from "./vanilla.ts";
 
 export function workerExitMessage(machine?: WorkerMachine | null) {
   const exit = machine?.events?.find((event) => event.type === "exit")?.request
@@ -388,6 +389,13 @@ async function dispatchCurrent(
         "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1 AND attempt_id=$2",
         [run.id, job.attempt_id],
       );
+    }
+  }
+  if (startWork) {
+    try {
+      await dispatchVanilla();
+    } catch {
+      console.error("Hosted agent dispatch needs another attempt.");
     }
   }
   // Reconcile workers first. Rotate failed test cleanups so one unresolved

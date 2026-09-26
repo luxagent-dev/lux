@@ -1599,26 +1599,32 @@ function AgentView({
                 "Stop rule",
                 agent.mode === "first"
                   ? "First confirmed bug"
-                  : "Complete scoped coverage",
+                  : agent.mode === "vanilla"
+                    ? "Vanilla agent"
+                    : "Complete scoped coverage",
               ],
               [
                 "Limits",
-                `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
+                agent.mode === "vanilla"
+                  ? `$${(agent.maxCostCents / 100).toFixed(2)} projected cost`
+                  : `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
               ],
               ["Schedule", scheduleText(agent)],
               ["Model", state.model],
             ]}
           />
-          <h3>Scope</h3>
-          {agent.rules.map((rule, index) => (
-            <p key={`${rule.path}-${index}`}>
-              <span className="scope">
-                {rule.methods.join(", ")} {rule.path}
-              </span>
-              <br />
-              {rule.purpose} · {rule.effect}
-            </p>
-          ))}
+          {agent.mode !== "vanilla" ? <h3>Scope</h3> : null}
+          {agent.mode !== "vanilla"
+            ? agent.rules.map((rule, index) => (
+                <p key={`${rule.path}-${index}`}>
+                  <span className="scope">
+                    {rule.methods.join(", ")} {rule.path}
+                  </span>
+                  <br />
+                  {rule.purpose} · {rule.effect}
+                </p>
+              ))
+            : null}
           <ContractGoals expectations={agent.expectations} />
         </LayerCard>
       </div>
@@ -2601,8 +2607,11 @@ function RunView(
   const { run } = detail;
   const [showContinue, setShowContinue] = useState(false);
   const terminal = terminalRun(run.state);
-  const canPause = ["queued", "running", "verifying"].includes(run.state);
+  const canPause =
+    run.snapshot.agent.mode !== "vanilla" &&
+    ["queued", "running", "verifying"].includes(run.state);
   const canResume =
+    run.snapshot.agent.mode !== "vanilla" &&
     ["paused", "blocked"].includes(run.state) &&
     (!detail.worker || detail.worker.state === "active");
   const control = async (command: string) => {
@@ -2610,7 +2619,9 @@ function RunView(
       command === "stop" &&
       !(await confirmChoice(
         "Stop this run?",
-        "Stop testing and clean up registered test resources. This run cannot resume after it stops.",
+        run.snapshot.agent.mode === "vanilla"
+          ? "Stop the agent and remove its hosted sandbox. This run cannot resume after it stops."
+          : "Stop testing and clean up registered test resources. This run cannot resume after it stops.",
         "Stop and clean up",
         true,
       ))
@@ -2635,8 +2646,9 @@ function RunView(
         <div>
           <h2>{run.state.charAt(0).toUpperCase() + run.state.slice(1)}</h2>
           <p>
-            {runLimits(run).minutes}-minute limit · {run.actions} /{" "}
-            {runLimits(run).actionLimit} actions
+            {run.snapshot.agent.mode === "vanilla"
+              ? `$${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected cost limit`
+              : `${runLimits(run).minutes}-minute limit · ${run.actions} / ${runLimits(run).actionLimit} actions`}
           </p>
         </div>
         <div className="actions">
@@ -2804,6 +2816,13 @@ function RunCostCard({ cost }: { cost: CostReport }) {
           : {dollars(cost.model.estimatedMicros)}
         </p>
         <p>Worker, paid by Lux: {dollars(cost.worker.estimatedMicros)}</p>
+        {cost.sandbox?.estimatedMicros ? (
+          <p>
+            Hosted sandbox, paid by{" "}
+            {cost.sandbox.payer === "lux" ? "Lux" : "you"}:{" "}
+            {dollars(cost.sandbox.estimatedMicros)}
+          </p>
+        ) : null}
         <p>
           {cost.tokens.input.toLocaleString()} input tokens,{" "}
           {cost.tokens.cachedInput.toLocaleString()} cached input tokens,{" "}
@@ -2877,19 +2896,22 @@ function RunDetails({ detail }: { detail: Detail }) {
           </>
         ) : null}
         <ContractGoals expectations={run.snapshot.agent.expectations} />
-        <h3>Test scope</h3>
-        {run.snapshot.agent.rules.map((rule, index) => (
-          <p key={`${rule.path}-${index}`}>
-            <span className="scope">
-              {rule.methods.join(", ")} {rule.path}
-            </span>
-            <span className="sub">
-              {rule.purpose === "test" ? "Test" : "Support"} ·{" "}
-              {rule.effect === "session" ? "Session" : "Resource"}
-            </span>
-          </p>
-        ))}
-        {run.snapshot.agent.mcpTools.length ? (
+        {run.snapshot.agent.mode !== "vanilla" ? <h3>Test scope</h3> : null}
+        {run.snapshot.agent.mode === "vanilla"
+          ? null
+          : run.snapshot.agent.rules.map((rule, index) => (
+              <p key={`${rule.path}-${index}`}>
+                <span className="scope">
+                  {rule.methods.join(", ")} {rule.path}
+                </span>
+                <span className="sub">
+                  {rule.purpose === "test" ? "Test" : "Support"} ·{" "}
+                  {rule.effect === "session" ? "Session" : "Resource"}
+                </span>
+              </p>
+            ))}
+        {run.snapshot.agent.mode !== "vanilla" &&
+        run.snapshot.agent.mcpTools.length ? (
           <>
             <h3>MCP tools</h3>
             {run.snapshot.agent.mcpTools.map((tool) => (
@@ -2904,8 +2926,20 @@ function RunDetails({ detail }: { detail: Detail }) {
         <h3>Limits and usage</h3>
         <Facts
           items={[
-            ["Actions used", `${run.actions} / ${runLimits(run).actionLimit}`],
-            ["Time limit", `${runLimits(run).minutes} minutes`],
+            ...(run.snapshot.agent.mode === "vanilla"
+              ? [
+                  [
+                    "Cost limit",
+                    `$${(run.snapshot.agent.maxCostCents / 100).toFixed(2)}`,
+                  ] as [string, string],
+                ]
+              : ([
+                  [
+                    "Actions used",
+                    `${run.actions} / ${runLimits(run).actionLimit}`,
+                  ],
+                  ["Time limit", `${runLimits(run).minutes} minutes`],
+                ] as [string, string][])),
             ...(detail.worker
               ? [
                   ["Reserved minutes", String(runLimits(run).minutes + 10)] as [
@@ -2917,6 +2951,12 @@ function RunDetails({ detail }: { detail: Detail }) {
           ]}
         />
       </section>
+      {run.vanillaResult ? (
+        <section>
+          <h3>Agent result</h3>
+          <p className="prompt-text">{run.vanillaResult}</p>
+        </section>
+      ) : null}
       <section>
         <h3>Technical details</h3>
         <Facts
