@@ -48,3 +48,7 @@ Avoid terminal-style UI. Use sentence-case sans-serif text; reserve monospace fo
 
 - If GitHub billing or a spending limit prevents required CI from starting, confirm the cause and ask the user if you should bypass CI and merge this change into `main`.
 - If the user agrees, run available local checks and review the task diff against current `main`. Use an administrator merge without overwriting `main` history. Restore any branch protection that you change, and report that CI did not pass.
+
+## After a pull request merges
+
+- Run `git fetch origin main` locally. Verify that `origin/main` contains the merge commit. Keep the current branch and uncommitted files intact.
