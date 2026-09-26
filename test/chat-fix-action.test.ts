@@ -41,6 +41,7 @@ test(
           connectedUserId: "U12345678",
           teamId: "T123",
           channelId: "C123",
+          botToken: "xoxb-test-token",
           mentionMe: false,
         },
       );

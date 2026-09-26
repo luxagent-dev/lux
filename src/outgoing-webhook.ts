@@ -54,6 +54,7 @@ type WebhookRow = {
   discord_guild_id: string | null;
   slack_team_id: string | null;
   slack_channel_id: string | null;
+  slack_token_box: string | null;
 };
 type DeliveryRow = {
   id: string;
@@ -174,8 +175,10 @@ function statusFromRow(row: StatusRow): WebhookStatus {
       : {}),
     ...(row.oauth_managed ? { oauthManaged: true } : {}),
     ...(row.kind === "slack" &&
-    row.oauth_managed &&
-    (!row.slack_team_id || !row.slack_channel_id)
+    (!row.oauth_managed ||
+      !row.slack_team_id ||
+      !row.slack_channel_id ||
+      !row.slack_token_box)
       ? { needsReconnect: true }
       : {}),
     updatedAt: new Date(row.updated_at).toISOString(),
@@ -216,6 +219,7 @@ type ConnectedDetails = {
   channelId?: string;
   guildId?: string;
   teamId?: string;
+  botToken?: string;
 };
 
 async function replaceWebhook(
@@ -252,8 +256,8 @@ async function replaceWebhook(
       `INSERT INTO lux_webhooks
        (id,owner,kind,target_box,secret_box,channel_name,workspace_name,
         connected_user_id,configuration_url,oauth_managed,mention_id,
-        discord_channel_id,discord_guild_id,slack_team_id,slack_channel_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        discord_channel_id,discord_guild_id,slack_team_id,slack_channel_id,slack_token_box)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
       [
         id,
         store.owner,
@@ -272,6 +276,9 @@ async function replaceWebhook(
         value.kind === "discord" ? (details?.guildId ?? null) : null,
         details?.teamId ?? null,
         value.kind === "slack" ? (details?.channelId ?? null) : null,
+        details?.botToken
+          ? seal(details.botToken, `${store.owner}:webhook:${id}:slack-token`)
+          : null,
       ],
     );
     return (await listWebhooks(store)).find((row) => row.kind === value.kind)!;
@@ -310,6 +317,12 @@ export async function saveConnectedWebhook(
         details.channelId &&
         /^[A-Z0-9]{2,32}$/.test(details.channelId),
       "Invalid Slack workspace or channel.",
+    );
+  if (kind === "slack")
+    ensure(
+      details.botToken?.startsWith("xoxb-"),
+      "Invalid Slack bot token.",
+      502,
     );
   return replaceWebhook(store, webhookValues({ kind, url }), details);
 }
@@ -412,8 +425,10 @@ export async function queueConfirmedFinding(
   await store.query(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
-       AND (kind<>'discord' OR NOT EXISTS (
-         SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id))
+       AND NOT EXISTS (
+         SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)
+       AND NOT EXISTS (
+         SELECT 1 FROM lux_slack_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)
      ON CONFLICT(webhook_id,finding_id) DO NOTHING`,
     [store.owner, finding.id, run.id],
   );
@@ -433,8 +448,10 @@ async function queueAgentEvent(
     `INSERT INTO lux_webhook_deliveries
       (id,owner,webhook_id,event_type,event_key,event_payload)
      SELECT gen_random_uuid(),$1,id,$2,$3,$4::jsonb FROM lux_webhooks WHERE owner=$1
-       AND (kind<>'discord' OR $5::uuid IS NULL OR NOT EXISTS (
-         SELECT 1 FROM lux_discord_run_threads WHERE run_id=$5 AND webhook_id=lux_webhooks.id))
+       AND ($5::uuid IS NULL OR (NOT EXISTS (
+         SELECT 1 FROM lux_discord_run_threads WHERE run_id=$5 AND webhook_id=lux_webhooks.id)
+         AND NOT EXISTS (
+         SELECT 1 FROM lux_slack_run_threads WHERE run_id=$5 AND webhook_id=lux_webhooks.id)))
      ON CONFLICT DO NOTHING`,
     [
       store.owner,

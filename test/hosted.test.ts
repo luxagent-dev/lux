@@ -307,6 +307,18 @@ test(
         "utf8",
       ),
     );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/020_github_deployments.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/021_slack_run_threads.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);

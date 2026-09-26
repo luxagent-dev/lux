@@ -794,19 +794,16 @@ export function EditorDialog({
                     label="Confirmed bugs"
                   />
                   <Checkbox.Item value="run.failed" label="Failed runs" />
-                  <Checkbox.Item
-                    value="run.thread"
-                    label="Discord run threads"
-                  />
+                  <Checkbox.Item value="run.thread" label="Run threads" />
                   <Checkbox.Item
                     value="schedule.completed"
                     label="Schedule completion"
                   />
                 </Checkbox.Group>
                 <p className="hint">
-                  Discord run threads need a connected Discord channel and bot
-                  access. Send a test message from notification settings to
-                  check the channel.
+                  Send run updates to threads in connected Slack and Discord
+                  channels. Slack needs a connected account. A webhook URL alone
+                  sends alerts.
                 </p>
               </section>
               {!editor.rerun ? (

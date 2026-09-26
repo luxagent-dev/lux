@@ -86,11 +86,12 @@ function ChatDestination({
                 : "Loading connection status..."}
         </p>
         {status?.lastDeliveryStatus ? (
-          <p className="hint">Last bug alert: {status.lastDeliveryStatus}.</p>
+          <p className="hint">Last delivery: {status.lastDeliveryStatus}.</p>
         ) : null}
         {status?.needsReconnect ? (
           <p className="hint">
-            Reconnect Slack to add the Verify fix action to new alerts.
+            {status.oauthManaged ? "Reconnect" : "Connect"} Slack to enable run
+            threads.
           </p>
         ) : null}
         {status?.lastError ? (
@@ -138,7 +139,9 @@ function ChatDestination({
           <div className="chat-actions">
             <Button disabled={busy || !loaded} onClick={connect}>
               {status?.needsReconnect
-                ? "Reconnect Slack"
+                ? status.oauthManaged
+                  ? "Reconnect Slack"
+                  : "Connect Slack"
                 : "Choose another channel"}
             </Button>
             {choice === "other" ? (

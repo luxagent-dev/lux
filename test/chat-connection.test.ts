@@ -30,6 +30,11 @@ test("chat authorization binds provider, owner, choice, and return state", () =>
     const { url, cookie } = chatAuthorization("owner-a", kind, "me");
     const target = new URL(url);
     assert.equal(target.searchParams.get("response_type"), "code");
+    if (kind === "slack")
+      assert.equal(
+        target.searchParams.get("scope"),
+        "incoming-webhook,chat:write,channels:history,groups:history",
+      );
     assert.equal(
       target.searchParams.get("redirect_uri"),
       `https://luxagent.dev/api/integrations/notifications/${kind}/callback`,
@@ -111,10 +116,37 @@ test(
       .sort())
       await pool.query(await readFile(new URL(file, directory), "utf8"));
     const store = new PostgresStore(`chat-${randomUUID()}`, pool);
+    await assert.rejects(
+      connectChat(
+        store,
+        "slack",
+        "slack-code",
+        "me",
+        async () =>
+          new Response(
+            JSON.stringify({
+              ok: true,
+              access_token: "xoxb-test-bot-token",
+              scope: "incoming-webhook",
+              team: { id: "T123", name: "Test workspace" },
+              authed_user: { id: "U12345678" },
+              incoming_webhook: {
+                url: "https://hooks.slack.com/services/T123/B123/secret",
+                channel: "#bugs",
+                channel_id: "C12345678",
+              },
+            }),
+            { status: 200 },
+          ),
+      ),
+      /permissions for run threads/,
+    );
     const slackFetch: typeof fetch = async () =>
       new Response(
         JSON.stringify({
           ok: true,
+          access_token: "xoxb-test-bot-token",
+          scope: "incoming-webhook,chat:write,channels:history,groups:history",
           team: { id: "T123", name: "Test workspace" },
           authed_user: { id: "U12345678" },
           incoming_webhook: {
@@ -131,6 +163,12 @@ test(
     assert.equal(statuses[0]?.channelName, "#bugs");
     assert.equal(statuses[0]?.mentionsMe, true);
     assert.equal(statuses[0]?.target, "hooks.slack.com");
+    assert.equal(statuses[0]?.needsReconnect, undefined);
+    await store.query(
+      "UPDATE lux_webhooks SET slack_token_box=NULL WHERE owner=$1 AND kind='slack'",
+      [store.owner],
+    );
+    assert.equal((await listWebhooks(store))[0]?.needsReconnect, true);
     assert.equal(JSON.stringify(statuses).includes("secret"), false);
     const calls: string[] = [];
     const discordFetch: typeof fetch = async (input) => {

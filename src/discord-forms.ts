@@ -381,7 +381,7 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
             : event === "run.failed"
               ? "Failed runs"
               : event === "run.thread"
-                ? "Discord run threads"
+                ? "Run threads"
                 : "Schedule completion",
           [
             ["true", "Send"],

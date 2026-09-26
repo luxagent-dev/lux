@@ -64,7 +64,9 @@ export function chatAuthorization(
     redirect_uri: callback(kind),
     response_type: "code",
     scope:
-      kind === "slack" ? "incoming-webhook" : "webhook.incoming identify bot",
+      kind === "slack"
+        ? "incoming-webhook,chat:write,channels:history,groups:history"
+        : "webhook.incoming identify bot",
     ...(kind === "discord"
       ? {
           permissions: String(
@@ -115,6 +117,8 @@ export function chatOAuthState(
 
 const slackResponse = z.object({
   ok: z.literal(true),
+  access_token: z.string().min(1),
+  scope: z.string(),
   team: z.object({ id: z.string(), name: z.string() }),
   authed_user: z.object({ id: z.string() }),
   incoming_webhook: z.object({
@@ -180,6 +184,16 @@ export async function connectChat(
   if (kind === "slack") {
     const value = slackResponse.safeParse(response);
     ensure(value.success, "Slack did not return a channel webhook.", 502);
+    ensure(
+      [
+        "incoming-webhook",
+        "chat:write",
+        "channels:history",
+        "groups:history",
+      ].every((scope) => value.data.scope.split(",").includes(scope)),
+      "Slack did not grant the permissions for run threads. Check the Slack app settings and reconnect.",
+      502,
+    );
     const hook = value.data.incoming_webhook;
     if (hook.configuration_url) {
       const url = new URL(hook.configuration_url);
@@ -198,6 +212,7 @@ export async function connectChat(
       mentionMe: choice === "me",
       teamId: value.data.team.id,
       channelId: hook.channel_id,
+      botToken: value.data.access_token,
     });
   }
   const value = discordResponse.safeParse(response);

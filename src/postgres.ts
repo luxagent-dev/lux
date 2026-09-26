@@ -18,6 +18,7 @@ import { ACTIVE, ensure, evidenceSummary } from "./domain.ts";
 import type { Records, RecordBase } from "./domain.ts";
 import { putEvidence, readEvidence } from "./evidence-bucket.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
+import { queueSlackRunThread } from "./slack-run-threads.ts";
 
 let pool: Pool | undefined;
 const validId = (id: string) =>
@@ -175,8 +176,10 @@ export class PostgresStore implements Storage {
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
       [this.owner, kind, row.id, JSON.stringify(saved)],
     );
-    if (kind === "run")
+    if (kind === "run") {
       await queueDiscordRunThread(this, row as Records["run"], true);
+      await queueSlackRunThread(this, row as Records["run"], true);
+    }
     return row;
   }
   async update<K extends keyof Records>(
@@ -215,7 +218,10 @@ export class PostgresStore implements Storage {
     const updated = result.rows[0].data as Records[K];
     if (kind === "run" && ("state" in changes || "fixResult" in changes)) {
       const run = updated as Records["run"];
-      if ("state" in changes) await queueDiscordRunThread(this, run);
+      if ("state" in changes) {
+        await queueDiscordRunThread(this, run);
+        await queueSlackRunThread(this, run);
+      }
       if (
         "state" in changes &&
         ["completed", "stopped", "failed", "blocked"].includes(run.state)
