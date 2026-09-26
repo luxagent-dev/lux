@@ -1440,6 +1440,8 @@ test(
       assert(!JSON.stringify(encryptedWebhook).includes(deliverySecret));
       assert(!JSON.stringify(encryptedWebhook).includes(webhookUrl));
       // Synthetic JPEG marker bytes test private transport and report selection.
+      assert.equal(await alice.countScreenshots(run.id), 0);
+      await assert.rejects(() => bob.countScreenshots(run.id), /not found/);
       const shot = await remote.insert("evidence", {
         runId: run.id,
         phase: "explore",
@@ -1451,8 +1453,13 @@ test(
           screenshot: { mediaType: "image/jpeg", data: "/9j/2Q==" },
         },
       });
+      assert.equal(await remote.countScreenshots(run.id), 1);
+      await assert.rejects(async () =>
+        remote.countScreenshots(notificationRun.id),
+      );
       const { id: _shotId, createdAt: _shotCreated, ...shotInput } = shot;
       for (let i = 1; i < 9; i++) await remote.insert("evidence", shotInput);
+      assert.equal(await remote.countScreenshots(run.id), 9);
       const objectCount = objects.size;
       const finalSlots = await Promise.allSettled([
         remote.insert("evidence", shotInput),
@@ -1469,6 +1476,7 @@ test(
         /10 screenshots/,
       );
       assert.equal(objects.size, objectCount + 1);
+      assert.equal(await remote.countScreenshots(run.id), 10);
       const shotMetadata = (await alice.forRun("evidence", run.id, false)).find(
         (e) => e.id === shot.id,
       )!;
