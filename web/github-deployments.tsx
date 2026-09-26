@@ -51,9 +51,12 @@ export function GitHubDeployments({
   const refresh = useCallback(async () => {
     const next = await request<Settings>("/api/deployments/github");
     setSettings(next);
-    setInstallation(
-      (current) =>
-        current || String(next.installations[0]?.installation_id || ""),
+    setInstallation((current) =>
+      next.installations.some(
+        (item) => String(item.installation_id) === current,
+      )
+        ? current
+        : String(next.installations[0]?.installation_id || ""),
     );
   }, [request]);
   useEffect(() => {
@@ -321,7 +324,6 @@ export function GitHubDeployments({
                       `/api/deployments/github/installations/${item.installation_id}`,
                       "DELETE",
                     );
-                    setInstallation("");
                   })
                 }
               >

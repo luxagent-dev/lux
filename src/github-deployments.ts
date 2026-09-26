@@ -25,7 +25,10 @@ const ruleInput = z
   .strict();
 const eventInput = z.object({
   installation: z.object({ id }),
-  repository: z.object({ id }),
+  repository: z.object({
+    id,
+    full_name: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+  }),
   deployment: z.object({ id, environment: z.string() }),
   deployment_status: z.object({ id, state: z.string() }),
 });
@@ -75,19 +78,94 @@ async function github<T>(
     response.ok,
     response.status === 404
       ? "GitHub installation or repository is unavailable."
-      : "GitHub could not verify this connection.",
-    response.status === 404 ? 409 : 502,
+      : response.status === 401
+        ? "Reconnect GitHub in Settings."
+        : "GitHub could not verify this connection.",
+    response.status === 404 || response.status === 401 ? 409 : 502,
   );
   return response.json() as Promise<T>;
 }
 
-async function installationToken(installationId: number) {
-  const result = await github<{ token: string }>(
-    `/app/installations/${installationId}/access_tokens`,
-    githubJwt(),
-    { method: "POST" },
+const userToken = z.object({
+  access_token: z.string().min(1),
+  refresh_token: z.string().min(1).optional(),
+  expires_in: z.number().positive().optional(),
+});
+
+async function exchangeUserToken(body: Record<string, string>) {
+  const response = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: setting("GITHUB_APP_CLIENT_ID"),
+      client_secret: setting("GITHUB_APP_CLIENT_SECRET"),
+      ...body,
+    }),
+    signal: AbortSignal.timeout(12000),
+  });
+  ensure(response.ok, "GitHub could not confirm your account.", 502);
+  const token = userToken.safeParse(await response.json());
+  ensure(token.success, "GitHub did not authorize this connection.", 403);
+  ensure(
+    !token.data.expires_in || token.data.refresh_token,
+    "GitHub did not provide a refresh token.",
+    502,
   );
-  return result.token;
+  return token.data;
+}
+
+async function userAccessToken(store: PostgresStore, installationId: number) {
+  return store.transaction(async () => {
+    const row = (
+      await store.query(
+        "SELECT access_box,refresh_box,expires_at FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
+        [store.owner, installationId],
+      )
+    ).rows[0];
+    ensure(row, "Connect this GitHub installation first.", 403);
+    if (
+      !row.expires_at ||
+      new Date(row.expires_at).getTime() > Date.now() + 60000
+    )
+      return unseal(
+        row.access_box,
+        `${store.owner}:${installationId}:github:access`,
+      );
+    ensure(row.refresh_box, "Reconnect GitHub in Settings.", 409);
+    let token;
+    try {
+      token = await exchangeUserToken({
+        grant_type: "refresh_token",
+        refresh_token: unseal(
+          row.refresh_box,
+          `${store.owner}:${installationId}:github:refresh`,
+        ),
+      });
+    } catch {
+      throw new UserError("Reconnect GitHub in Settings.", 409);
+    }
+    await store.query(
+      "UPDATE lux_github_installations SET access_box=$3,refresh_box=$4,expires_at=$5 WHERE owner=$1 AND installation_id=$2",
+      [
+        store.owner,
+        installationId,
+        seal(
+          token.access_token,
+          `${store.owner}:${installationId}:github:access`,
+        ),
+        token.refresh_token
+          ? seal(
+              token.refresh_token,
+              `${store.owner}:${installationId}:github:refresh`,
+            )
+          : null,
+        token.expires_in
+          ? new Date(Date.now() + token.expires_in * 1000)
+          : null,
+      ],
+    );
+    return token.access_token;
+  });
 }
 
 export function installationStart(owner: string) {
@@ -166,27 +244,15 @@ export async function finishInstallation(
     "GitHub connection expired. Try again.",
     400,
   );
-  const response = await fetch("https://github.com/login/oauth/access_token", {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: setting("GITHUB_APP_CLIENT_ID"),
-      client_secret: setting("GITHUB_APP_CLIENT_SECRET"),
-      code,
-      redirect_uri: `${appOrigin()}/api/integrations/github/callback`,
-    }),
-    signal: AbortSignal.timeout(12000),
+  const token = await exchangeUserToken({
+    code,
+    redirect_uri: `${appOrigin()}/api/integrations/github/callback`,
   });
-  ensure(response.ok, "GitHub could not confirm your account.", 502);
-  const token = z
-    .object({ access_token: z.string().min(1) })
-    .safeParse(await response.json());
-  ensure(token.success, "GitHub did not authorize this connection.", 403);
   let authorized = false;
   for (let page = 1; page <= 10; page++) {
     const result = await github<{ installations: { id: number }[] }>(
       `/user/installations?per_page=100&page=${page}`,
-      token.data.access_token,
+      token.access_token,
     );
     if (
       result.installations.some((item) => item.id === selected.installationId)
@@ -197,6 +263,7 @@ export async function finishInstallation(
     if (result.installations.length < 100) break;
   }
   ensure(authorized, "Your GitHub account cannot use this installation.", 403);
+  const user = await github<{ id: number }>("/user", token.access_token);
   const installation = await github<{
     account: { login: string };
     suspended_at: string | null;
@@ -207,9 +274,28 @@ export async function finishInstallation(
     409,
   );
   await store.query(
-    `INSERT INTO lux_github_installations(owner,installation_id,account_login) VALUES($1,$2,$3)
-     ON CONFLICT(owner,installation_id) DO UPDATE SET account_login=EXCLUDED.account_login`,
-    [store.owner, selected.installationId, installation.account.login],
+    `INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box,refresh_box,expires_at)
+     VALUES($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT(owner,installation_id) DO UPDATE SET account_login=EXCLUDED.account_login,
+       github_user_id=EXCLUDED.github_user_id,access_box=EXCLUDED.access_box,
+       refresh_box=EXCLUDED.refresh_box,expires_at=EXCLUDED.expires_at`,
+    [
+      store.owner,
+      selected.installationId,
+      installation.account.login,
+      user.id,
+      seal(
+        token.access_token,
+        `${store.owner}:${selected.installationId}:github:access`,
+      ),
+      token.refresh_token
+        ? seal(
+            token.refresh_token,
+            `${store.owner}:${selected.installationId}:github:refresh`,
+          )
+        : null,
+      token.expires_in ? new Date(Date.now() + token.expires_in * 1000) : null,
+    ],
   );
 }
 
@@ -236,16 +322,14 @@ export async function installationRepositories(
   installationId: number,
   page: number,
 ) {
-  const linked = await store.query(
-    "SELECT 1 FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
-    [store.owner, installationId],
-  );
-  ensure(linked.rowCount, "Connect this GitHub installation first.", 403);
-  const token = await installationToken(installationId);
+  const token = await userAccessToken(store, installationId);
   const result = await github<{
     total_count: number;
     repositories: { id: number; full_name: string }[];
-  }>(`/installation/repositories?per_page=100&page=${page}`, token);
+  }>(
+    `/user/installations/${installationId}/repositories?per_page=100&page=${page}`,
+    token,
+  );
   return {
     repositories: result.repositories.map(({ id, full_name }) => ({
       id,
@@ -268,14 +352,9 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
     [store.owner, agent.projectId],
   );
   ensure(!test.rowCount, "Use a saved project agent for deployment runs.", 409);
-  const linked = await store.query(
-    "SELECT 1 FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
-    [store.owner, data.installationId],
-  );
-  ensure(linked.rowCount, "Connect this GitHub installation first.", 403);
   const repository = await github<{ id: number; full_name: string }>(
     `/repos/${data.repositoryName}`,
-    await installationToken(data.installationId),
+    await userAccessToken(store, data.installationId),
   );
   ensure(
     repository.id === data.repositoryId &&
@@ -337,7 +416,7 @@ export async function changeDeploymentRule(
     } else {
       if (enabled) {
         const current = await store.query(
-          "SELECT agent_id FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
+          "SELECT agent_id,installation_id,repository_id,repository_name FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
           [store.owner, uuid],
         );
         ensure(current.rows[0], "Deployment rule not found.", 404);
@@ -345,6 +424,15 @@ export async function changeDeploymentRule(
         ensure(
           agent.maxCostCents && agent.maxCostCents > 0,
           "Set a cost limit on this agent first.",
+          409,
+        );
+        const repository = await github<{ id: number }>(
+          `/repos/${current.rows[0].repository_name}`,
+          await userAccessToken(store, current.rows[0].installation_id),
+        );
+        ensure(
+          repository.id === Number(current.rows[0].repository_id),
+          "GitHub repository access changed.",
           409,
         );
       }
@@ -386,6 +474,17 @@ export async function receiveGithubWebhook(
   type: string | null,
   payload: unknown,
 ) {
+  if (type === "github_app_authorization") {
+    const event = z
+      .object({ action: z.string(), sender: z.object({ id }) })
+      .parse(payload);
+    if (event.action === "revoked")
+      await store.query(
+        "DELETE FROM lux_github_installations WHERE github_user_id=$1",
+        [event.sender.id],
+      );
+    return;
+  }
   if (type === "installation") {
     const event = z
       .object({ action: z.string(), installation: z.object({ id }) })
@@ -428,7 +527,7 @@ export async function receiveGithubWebhook(
     await account.transaction(async () => {
       const current = (
         await account.query(
-          "SELECT agent_id,repository_name,max_runs_per_day FROM lux_deployment_rules WHERE owner=$1 AND id=$2 AND enabled",
+          "SELECT agent_id,installation_id,repository_id,repository_name,max_runs_per_day FROM lux_deployment_rules WHERE owner=$1 AND id=$2 AND enabled",
           [rule.owner, rule.id],
         )
       ).rows[0];
@@ -457,6 +556,20 @@ export async function receiveGithubWebhook(
       }
       await account.query("SAVEPOINT deployment_admission");
       try {
+        const repository = await github<{ id: number }>(
+          `/repos/${event.repository.full_name}`,
+          await userAccessToken(account, current.installation_id),
+        );
+        ensure(
+          repository.id === Number(current.repository_id),
+          "GitHub repository access changed.",
+          409,
+        );
+        if (current.repository_name !== event.repository.full_name)
+          await account.query(
+            "UPDATE lux_deployment_rules SET repository_name=$2 WHERE id=$1",
+            [rule.id, event.repository.full_name],
+          );
         const agent = await account.get("agent", current.agent_id);
         ensure(
           agent.maxCostCents && agent.maxCostCents > 0,
@@ -466,10 +579,10 @@ export async function receiveGithubWebhook(
         const run = await enqueue(account, current.agent_id);
         await account.update("run", run.id, {
           deployment: {
-            repository: current.repository_name,
+            repository: event.repository.full_name,
             deploymentId: event.deployment.id,
             environment,
-            url: `https://github.com/${current.repository_name}/deployments/${event.deployment.id}`,
+            url: `https://github.com/${event.repository.full_name}/deployments/${event.deployment.id}`,
           },
         });
         await account.query("RELEASE SAVEPOINT deployment_admission");

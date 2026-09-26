@@ -7,14 +7,18 @@ import { Pool } from "pg";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import {
+  changeDeploymentRule,
   finishInstallation,
   installationAuthorization,
+  installationRepositories,
   installationStart,
   receiveGithubWebhook,
   saveDeploymentRule,
   deploymentSettings,
   verifyGithubWebhook,
 } from "../src/github-deployments.ts";
+import { seal } from "../src/secrets.ts";
+import { missingServices } from "../src/hosted-runs.ts";
 
 test("GitHub installation is bound to the Lux user and a verified GitHub account", async () => {
   const originalFetch = globalThis.fetch;
@@ -56,6 +60,7 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
       return Response.json({
         installations: userHasInstallation ? [{ id: 12 }] : [],
       });
+    if (target.endsWith("/user")) return Response.json({ id: 99 });
     if (target.endsWith("/app/installations/12"))
       return Response.json({
         account: { login: "example" },
@@ -71,7 +76,12 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
     assert.equal(queries.length, 0);
     userHasInstallation = true;
     await finishInstallation(store, next.cookie, state, "code");
-    assert.deepEqual(queries[0], ["clerk:alice", 12, "example"]);
+    assert.deepEqual(queries[0]!.slice(0, 4), [
+      "clerk:alice",
+      12,
+      "example",
+      99,
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -116,21 +126,53 @@ test(
       }),
     );
     await pool.query(
-      "INSERT INTO lux_github_installations(owner,installation_id,account_login) VALUES($1,12,'example')",
-      [owner],
+      `INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box)
+       VALUES($1,12,'example',99,$2)`,
+      [owner, seal("user-token", `${owner}:12:github:access`)],
     );
     const originalFetch = globalThis.fetch;
     const oldFlyApp = process.env.FLY_APP;
     process.env.FLY_APP = "";
-    globalThis.fetch = async (input) => {
+    let repositoryAccessible = false;
+    let activeToken = "user-token";
+    let refreshCount = 0;
+    globalThis.fetch = async (input, init) => {
       const target = String(input);
-      if (target.endsWith("/app/installations/12/access_tokens"))
-        return Response.json({ token: "install-token" });
+      if (target.endsWith("/login/oauth/access_token")) {
+        refreshCount++;
+        assert.equal(
+          JSON.parse(String(init?.body)).grant_type,
+          "refresh_token",
+        );
+        activeToken = "new-user-token";
+        return Response.json({
+          access_token: activeToken,
+          refresh_token: "new-refresh-token",
+          expires_in: 28800,
+        });
+      }
+      assert.equal(
+        new Headers(init?.headers).get("authorization"),
+        `Bearer ${activeToken}`,
+      );
+      if (target.includes("/user/installations/12/repositories?"))
+        return Response.json({
+          total_count: repositoryAccessible ? 1 : 0,
+          repositories: repositoryAccessible
+            ? [{ id: 34, full_name: "example/site" }]
+            : [],
+        });
       if (target.endsWith("/repos/example/site"))
-        return Response.json({ id: 34, full_name: "example/site" });
+        return repositoryAccessible
+          ? Response.json({ id: 34, full_name: "example/site" })
+          : Response.json({}, { status: 404 });
       throw new Error(`Unexpected GitHub request: ${target}`);
     };
     try {
+      assert.deepEqual(
+        (await installationRepositories(store, 12, 1)).repositories,
+        [],
+      );
       await assert.rejects(
         () =>
           saveDeploymentRule(other, {
@@ -141,29 +183,89 @@ test(
           }),
         /not found|Connect this GitHub installation/,
       );
+      await assert.rejects(
+        () =>
+          saveDeploymentRule(store, {
+            installationId: 12,
+            repositoryId: 34,
+            repositoryName: "example/site",
+            agentId: agent.id,
+          }),
+        /unavailable/,
+      );
+      repositoryAccessible = true;
+      assert.equal(
+        (await installationRepositories(store, 12, 1)).repositories[0]!.id,
+        34,
+      );
       await saveDeploymentRule(store, {
         installationId: 12,
         repositoryId: 34,
         repositoryName: "example/site",
         agentId: agent.id,
       });
+      await pool.query(
+        "UPDATE lux_github_installations SET refresh_box=$2,expires_at=now()-interval '1 minute' WHERE owner=$1",
+        [owner, seal("refresh-token", `${owner}:12:github:refresh`)],
+      );
+      await installationRepositories(store, 12, 1);
+      assert.equal(refreshCount, 1);
+      await installationRepositories(store, 12, 1);
+      assert.equal(refreshCount, 1);
       const rules = (await deploymentSettings(store)).rules;
       assert.equal(rules.length, 1);
       assert.equal((await deploymentSettings(other)).rules.length, 0);
+      await changeDeploymentRule(store, rules[0].id, false);
+      repositoryAccessible = false;
+      await assert.rejects(
+        () => changeDeploymentRule(store, rules[0].id, true),
+        /unavailable/,
+      );
+      repositoryAccessible = true;
+      await changeDeploymentRule(store, rules[0].id, true);
       const event = {
         installation: { id: 12 },
-        repository: { id: 34 },
+        repository: { id: 34, full_name: "example/site" },
         deployment: { id: 56, environment: "Production" },
         deployment_status: { id: 78, state: "success" },
       };
       const receiver = new PostgresStore("__github__", pool);
+      await pool.query(
+        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+        [owner, seal("sk-test-key", `${owner}:openai`)],
+      );
+      const missing = missingServices();
+      for (const name of missing) process.env[name] = "local-test";
+      try {
+        await receiveGithubWebhook(receiver, "deployment_status", {
+          ...event,
+          deployment: { id: 58, environment: "Production" },
+        });
+      } finally {
+        for (const name of missing) delete process.env[name];
+      }
+      const queued = await pool.query(
+        "SELECT run_id,result FROM lux_deployment_events WHERE deployment_id=58",
+      );
+      assert.equal(queued.rows[0].result, "queued");
+      assert.equal(
+        (await store.get("run", queued.rows[0].run_id)).deployment?.repository,
+        "example/site",
+      );
+      await receiveGithubWebhook(receiver, "deployment_status", {
+        ...event,
+        deployment: { id: 58, environment: "Production" },
+      });
+      assert.equal((await store.list("run")).length, 1);
+      repositoryAccessible = false;
       await receiveGithubWebhook(receiver, "deployment_status", event);
       await receiveGithubWebhook(receiver, "deployment_status", event);
       const recorded = await pool.query(
-        "SELECT result,reason FROM lux_deployment_events",
+        "SELECT result,reason FROM lux_deployment_events WHERE deployment_id=56",
       );
       assert.equal(recorded.rowCount, 1);
       assert.equal(recorded.rows[0].result, "skipped");
+      assert.match(recorded.rows[0].reason, /unavailable/);
       for (let deployment = 1; deployment <= 5; deployment++)
         await pool.query(
           "INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result) VALUES($1,$2,$2,'queued')",
@@ -181,7 +283,13 @@ test(
         capped.rows[0].reason,
         "Daily deployment run limit reached.",
       );
-      assert.equal((await store.list("run")).length, 0);
+      assert.equal((await store.list("run")).length, 1);
+      await receiveGithubWebhook(receiver, "github_app_authorization", {
+        action: "revoked",
+        sender: { id: 99 },
+      });
+      assert.equal((await deploymentSettings(store)).installations.length, 0);
+      assert.equal((await deploymentSettings(store)).rules.length, 0);
     } finally {
       globalThis.fetch = originalFetch;
       if (oldFlyApp === undefined) delete process.env.FLY_APP;
@@ -206,7 +314,7 @@ test("GitHub webhooks require a valid signature and successful production status
   } as unknown as PostgresStore;
   const event = {
     installation: { id: 12 },
-    repository: { id: 34 },
+    repository: { id: 34, full_name: "example/site" },
     deployment: { id: 56, environment: "Production" },
     deployment_status: { id: 78, state: "pending" },
   };

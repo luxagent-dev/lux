@@ -141,7 +141,7 @@ try {
           .locator("main")
           .evaluate((element) =>
             getComputedStyle(element).backgroundImage.includes(
-              "homepage_gradient.png",
+              "linear-gradient",
             ),
           ),
       );

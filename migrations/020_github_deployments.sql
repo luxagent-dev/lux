@@ -4,6 +4,10 @@ CREATE TABLE IF NOT EXISTS lux_github_installations (
   owner text NOT NULL,
   installation_id bigint NOT NULL,
   account_login text NOT NULL,
+  github_user_id bigint NOT NULL,
+  access_box text NOT NULL,
+  refresh_box text,
+  expires_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(owner,installation_id)
 );
