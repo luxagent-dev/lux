@@ -839,6 +839,71 @@ try {
     fingerprint: "browser-fixture",
     verification: "Fixture for presentation testing only",
   });
+  const costPage = await browser.newPage();
+  await costPage.clock.install({ time: new Date() });
+  let costRequests = 0;
+  let failCost = false;
+  let failState = false;
+  let holdState = false;
+  let releaseState: (() => void) | undefined;
+  await costPage.route("**/api/account/costs", (route) => {
+    costRequests++;
+    return route.fulfill(
+      failCost
+        ? { status: 503, json: { error: "Costs unavailable." } }
+        : { json: { currency: "USD", reconciliations: [] } },
+    );
+  });
+  await costPage.route("**/api/state*", async (route) => {
+    if (holdState)
+      await new Promise<void>((resolve) => {
+        releaseState = resolve;
+      });
+    return failState
+      ? route.fulfill({ status: 503, json: { error: "State unavailable." } })
+      : route.continue();
+  });
+  const costResponse = () =>
+    costPage.waitForResponse((response) =>
+      response.url().endsWith("/api/account/costs"),
+    );
+  const firstCost = costResponse();
+  await costPage.goto(`${app.origin}/#finding/${reportFinding.id}`);
+  await firstCost;
+  assert.equal(costRequests, 1);
+  failCost = true;
+  const secondCost = costResponse();
+  await costPage.clock.runFor(31000);
+  await secondCost;
+  assert.equal(costRequests, 2);
+  failCost = false;
+  holdState = true;
+  const thirdCost = costResponse();
+  await costPage.clock.runFor(30000);
+  await thirdCost;
+  assert(releaseState, "The state request must still be in progress.");
+  const resumedState = costPage.waitForResponse((response) =>
+    response.url().includes("/api/state"),
+  );
+  const resumedQueue = costPage.waitForResponse((response) =>
+    response.url().endsWith(`/api/findings/${reportFinding.id}/queue`),
+  );
+  holdState = false;
+  releaseState();
+  await resumedState;
+  await resumedQueue;
+  await costPage.clock.runFor(1000);
+  assert.equal(
+    costRequests,
+    3,
+    "The fallback timer must not repeat a recent cost request.",
+  );
+  failState = true;
+  const fallbackCost = costResponse();
+  await costPage.clock.runFor(60000);
+  await fallbackCost;
+  assert.equal(costRequests, 4, "Costs must refresh when state polling fails.");
+  await costPage.close();
   await page.reload();
   await page.getByRole("button", { name: /^Checks \(/ }).waitFor();
   const heading = await page
