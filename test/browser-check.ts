@@ -1566,6 +1566,9 @@ try {
       ],
     }),
   );
+  await mobile.route("**/api/deployments/github", (route) =>
+    route.fulfill({ json: { configured: true, installations: [], rules: [] } }),
+  );
   let linearConnected = true;
   await mobile.route("**/api/integrations/linear", (route) => {
     if (route.request().method() === "DELETE") linearConnected = false;
@@ -1584,7 +1587,8 @@ try {
   await mobile.getByText("Test workspace · bugs").waitFor();
   await mobile.getByText("Issue workspace", { exact: false }).waitFor();
   await mobile.getByText("Not connected. Choose a Discord channel").waitFor();
-  assert.equal(await mobile.locator(".chat-destination").count(), 3);
+  await mobile.getByRole("button", { name: "Connect GitHub" }).waitFor();
+  assert.equal(await mobile.locator(".chat-destination").count(), 4);
   assert(
     await mobile
       .locator("#connections-dialog")

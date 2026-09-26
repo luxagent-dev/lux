@@ -1,0 +1,27 @@
+import { auth } from "@clerk/nextjs/server";
+import { NextResponse } from "next/server";
+import { appOrigin } from "../../../../../src/agent-oauth";
+import { installationStart } from "../../../../../src/github-deployments";
+import { failure } from "../../../../../src/hosted-api";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    const { userId } = await auth();
+    if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
+    const { url, cookie } = installationStart(`clerk:${userId}`);
+    const response = NextResponse.redirect(url);
+    response.cookies.set("lux_github_install", cookie, {
+      httpOnly: true,
+      secure: new URL(appOrigin()).protocol === "https:",
+      sameSite: "lax",
+      path: "/api/integrations/github",
+      maxAge: 600,
+    });
+    return response;
+  } catch (error) {
+    return failure(error);
+  }
+}

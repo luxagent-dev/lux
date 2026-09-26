@@ -321,6 +321,17 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
         window.location.pathname + window.location.hash,
       );
     }
+    if (
+      new URLSearchParams(window.location.search).get("github") === "connected"
+    ) {
+      setDialog("integrations");
+      notify("GitHub connected. Choose a repository and agent.");
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.hash,
+      );
+    }
     const syncRoute = () => {
       setRoute(routeFromHash(window.location.hash));
       setRunPage(1);
@@ -688,6 +699,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       {dialog === "integrations" ? (
         <ConnectionsDialog
           request={request}
+          agents={state?.agents || []}
+          projects={state?.projects || []}
+          hosted={!!state?.hosted}
           close={() => {
             setDialog(undefined);
             setAlertAgentId(undefined);
@@ -2561,6 +2575,19 @@ function RunView(
         />
       ) : null}
       {run.error ? <Banner variant="error" title={run.error} /> : null}
+      {run.deployment ? (
+        <p className="hint">
+          Started after the {run.deployment.environment} deployment of{" "}
+          <a
+            href={run.deployment.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {run.deployment.repository}
+          </a>
+          .
+        </p>
+      ) : null}
       {detail.cost ? <RunCostCard cost={detail.cost} /> : null}
       <div className="run-layout">
         <div>

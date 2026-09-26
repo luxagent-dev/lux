@@ -17,6 +17,13 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { billingStatus, createCheckout } from "./billing.ts";
+import {
+  changeDeploymentRule,
+  deploymentSettings,
+  disconnectInstallation,
+  installationRepositories,
+  saveDeploymentRule,
+} from "./github-deployments.ts";
 import { prepaidBudgetCents } from "./prepaid.ts";
 import {
   ensure,
@@ -387,6 +394,50 @@ export async function hostedAPI(
     return send(await billingStatus(store));
   if (path === "/api/account/billing/checkout" && method === "POST")
     return send(await createCheckout(store, await jsonBody(request, 256)));
+  if (path.startsWith("/api/deployments/github")) {
+    ensure(!access, "Manage GitHub deployments in Lux settings.", 403);
+    const url = new URL(request.url);
+    if (path === "/api/deployments/github" && method === "GET")
+      return send(await deploymentSettings(store));
+    if (path === "/api/deployments/github/repositories" && method === "GET") {
+      const installationId = z.coerce
+        .number()
+        .int()
+        .positive()
+        .safe()
+        .parse(url.searchParams.get("installationId"));
+      const page = z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .parse(url.searchParams.get("page") || "1");
+      return send(await installationRepositories(store, installationId, page));
+    }
+    if (path === "/api/deployments/github/rules" && method === "POST")
+      return send(
+        await saveDeploymentRule(store, await jsonBody(request, 1024)),
+        201,
+      );
+    const ruleId = path.match(
+      /^\/api\/deployments\/github\/rules\/([a-f0-9-]{36})$/,
+    )?.[1];
+    if (ruleId && method === "PUT") {
+      const value = z
+        .object({ enabled: z.boolean() })
+        .strict()
+        .parse(await jsonBody(request, 128));
+      return send(await changeDeploymentRule(store, ruleId, value.enabled));
+    }
+    if (ruleId && method === "DELETE")
+      return send(await changeDeploymentRule(store, ruleId, null));
+    const installationId = path.match(
+      /^\/api\/deployments\/github\/installations\/(\d+)$/,
+    )?.[1];
+    if (installationId && method === "DELETE")
+      return send(await disconnectInstallation(store, Number(installationId)));
+    ensure(false, "Method not allowed.", 405);
+  }
   if (path === "/api/account/webhooks" && method === "GET")
     return send(await listWebhooks(store));
   if (path === "/api/account/webhook") {

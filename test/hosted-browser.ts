@@ -82,6 +82,7 @@ const child = spawn(
       APP_ORIGIN: origin,
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       CRON_SECRET: randomBytes(32).toString("hex"),
+      GITHUB_APP_WEBHOOK_SECRET: "local-github-webhook-test",
     },
     stdio: ["ignore", "ignore", "inherit"],
   },
@@ -154,6 +155,19 @@ try {
   await anonymous.getByRole("link", { name: "Lux home", exact: true }).click();
   await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
   assert.equal((await fetch(`${origin}/api/cron`)).status, 401);
+  assert.equal(
+    (
+      await fetch(`${origin}/api/integrations/github/webhook`, {
+        method: "POST",
+        headers: {
+          "x-github-event": "deployment_status",
+          "x-hub-signature-256": "sha256=invalid",
+        },
+        body: "{}",
+      })
+    ).status,
+    401,
+  );
   assert.equal(
     (
       await fetch(`${origin}/api/worker/bootstrap`, {
@@ -409,7 +423,8 @@ try {
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2900"),
   );
   await openSetting("Connections");
-  assert.equal(await page.locator(".chat-destination").count(), 3);
+  assert.equal(await page.locator(".chat-destination").count(), 4);
+  await page.getByRole("heading", { name: "Run after deployment" }).waitFor();
   await page.getByText("Other destinations").click();
   await choose(page.getByLabel("Destination", { exact: true }), "Slack URL");
   await page

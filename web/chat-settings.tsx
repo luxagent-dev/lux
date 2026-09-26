@@ -8,6 +8,8 @@ import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { RequestFn, WebhookStatus } from "./model.ts";
 import { LinearConnection } from "./linear.tsx";
+import { GitHubDeployments } from "./github-deployments.tsx";
+import type { Agent, Project } from "../src/domain.ts";
 import { DialogFrame } from "./ui.tsx";
 
 type Kind = NonNullable<WebhookStatus["kind"]>;
@@ -230,11 +232,17 @@ export function ConnectionsDialog({
   close,
   notify,
   agentId,
+  agents,
+  projects,
+  hosted,
 }: {
   request: RequestFn;
   close: () => void;
   notify: (message: string) => void;
   agentId?: string;
+  agents: Agent[];
+  projects: Project[];
+  hosted: boolean;
 }) {
   const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -300,7 +308,7 @@ export function ConnectionsDialog({
         description={
           agentId
             ? "Your agent is ready. Choose where new confirmed bugs from your agents go."
-            : "Manage where Lux sends confirmed findings."
+            : "Manage alerts, issue links, and deployment runs."
         }
         onClose={close}
       >
@@ -319,6 +327,14 @@ export function ConnectionsDialog({
             />
           ))}
           <LinearConnection request={request} />
+          {hosted ? (
+            <GitHubDeployments
+              request={request}
+              agents={agents}
+              projects={projects}
+              notify={notify}
+            />
+          ) : null}
         </div>
         <details className="chat-advanced">
           <summary>
