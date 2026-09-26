@@ -40,6 +40,14 @@ export async function preflight(
   ].filter((name): name is string => Boolean(name));
   const checks: PreflightCheck[] = [
     {
+      label: "Projected cost limit",
+      status: agent.maxCostCents && agent.maxCostCents > 0 ? "pass" : "fail",
+      detail:
+        agent.maxCostCents && agent.maxCostCents > 0
+          ? `This run has a $${(agent.maxCostCents / 100).toFixed(2)} projected cost limit.`
+          : "Set a projected cost limit before starting a run.",
+    },
+    {
       label: "Test scope",
       status:
         agent.rules.some((rule) => rule.purpose === "test") ||

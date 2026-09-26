@@ -80,8 +80,6 @@ export function createAgentInput(
     name,
     task,
     rules: rule ? [rule] : [],
-    maxMinutes: 5,
-    maxActions: 40,
     maxFindings: 3,
     intervalMinutes: 0,
   });

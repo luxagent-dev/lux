@@ -27,6 +27,7 @@ type Proposal = {
     maxFindings: number;
     maxMinutes: number;
     maxActions: number;
+    maxCostCents: number;
     intervalMinutes: number;
   };
 };
@@ -183,9 +184,9 @@ export function QuickStart({
                 </p>
               ) : null}
               <p>
-                <strong>Limit:</strong> {proposal.agent.maxMinutes} minutes and{" "}
-                {proposal.agent.maxActions} actions. This run stops after the
-                first confirmed bug.
+                <strong>Projected cost limit:</strong> $
+                {(proposal.agent.maxCostCents / 100).toFixed(2)}. This run stops
+                after the first confirmed bug.
               </p>
               {proposal.agent.software ? (
                 <>

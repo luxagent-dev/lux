@@ -272,8 +272,8 @@ try {
   const savedAgent = app.store.list("agent")[0]!;
   assert.equal(savedAgent.maxFindings, 1);
   assert.equal(savedAgent.role, "Customer");
-  assert.equal(savedAgent.maxMinutes, 10);
-  assert.equal(savedAgent.maxActions, 40);
+  assert.equal(savedAgent.maxMinutes, 240);
+  assert.equal(savedAgent.maxActions, 1000);
   assert.equal(savedAgent.rules[0]!.effect, "resource");
   assert.equal(savedAgent.rules[1]!.effect, "session");
   assert.equal(savedAgent.intervalMinutes, 120);

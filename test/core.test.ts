@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { Store } from "./sqlite-store.ts";
 import { stripDependencyCredentials } from "../src/executor.ts";
 import { Runner } from "../src/runner.ts";
@@ -281,6 +282,35 @@ test("a Lux test run cannot start another Lux run", async () => {
   } finally {
     if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
     else process.env.APP_ORIGIN = previousOrigin;
+    await s.close();
+  }
+});
+
+test("new agents have a cost limit and maximum technical ceilings", () => {
+  const input = {
+    projectId: randomUUID(),
+    name: "Cost guard",
+    task: "Check the target",
+  };
+  const agent = agentSchema.parse(input);
+  assert.equal(agent.maxCostCents, 100);
+  assert.equal(agent.maxMinutes, 240);
+  assert.equal(agent.maxActions, 1000);
+  assert.throws(() => agentSchema.parse({ ...input, maxCostCents: 0 }));
+});
+
+test("preflight blocks an old agent without a cost limit", async () => {
+  const s = await setup();
+  try {
+    s.store.update("agent", s.agent.id, { maxCostCents: 0 });
+    const result = await preflight(s.store, s.agent.id, async () => true);
+    assert.equal(result.ready, false);
+    assert.equal(
+      result.checks.find((check) => check.label === "Projected cost limit")
+        ?.status,
+      "fail",
+    );
+  } finally {
     await s.close();
   }
 });

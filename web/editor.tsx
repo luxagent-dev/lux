@@ -163,15 +163,11 @@ function draftFor(editor: EditorState, state: State): Draft {
     maxFindings: String(
       source?.maxFindings ?? (editor.type === "setup" ? 3 : 5),
     ),
-    maxMinutes: String(
-      source?.maxMinutes ?? (editor.type === "setup" ? 10 : 20),
-    ),
-    maxActions: String(
-      source?.maxActions ?? (editor.type === "setup" ? 40 : 100),
-    ),
+    maxMinutes: String(source?.maxMinutes ?? 240),
+    maxActions: String(source?.maxActions ?? 1000),
     maxCostDollars: source?.maxCostCents
       ? (source.maxCostCents / 100).toFixed(2)
-      : "",
+      : "1.00",
     scheduled:
       !editor.copy &&
       Boolean(source?.intervalMinutes || source?.cronExpression),
@@ -430,11 +426,11 @@ export function EditorDialog({
       const maxMinutes = Number(draft.maxMinutes.trim() || defaults.maxMinutes);
       const maxActions = Number(draft.maxActions.trim() || defaults.maxActions);
       const costText = draft.maxCostDollars.trim();
-      if (costText && !/^\d{1,4}(?:\.\d{1,2})?$/.test(costText))
+      if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(costText) || Number(costText) <= 0)
         throw new Error(
-          "Enter a cost limit in dollars with at most two decimals.",
+          "Enter a projected cost limit above $0 with at most two decimals.",
         );
-      const maxCostCents = costText ? Math.round(Number(costText) * 100) : 0;
+      const maxCostCents = Math.round(Number(costText) * 100);
       const maxFindings = Number(
         draft.maxFindings.trim() || defaults.maxFindings,
       );
@@ -1090,6 +1086,20 @@ export function EditorDialog({
                   )}
                 </section>
               ) : null}
+              <Input
+                label={marker("Projected cost limit (USD)", true)}
+                type="number"
+                min={0.01}
+                max={1000}
+                step={0.01}
+                value={draft.maxCostDollars}
+                onValueChange={(value) => update("maxCostDollars", value)}
+              />
+              <p className="hint">
+                Lux stops new model work when projected cost reaches this limit.
+                Provider usage can arrive late, so this is not a guaranteed
+                spending cap.
+              </p>
               <AgentOptions
                 defaults={defaults}
                 draft={draft}
@@ -1423,7 +1433,7 @@ function SchedulePreview({ draft }: { draft: Draft }) {
         maxMinutes: Number(draft.maxMinutes),
         maxCostCents: draft.maxCostDollars
           ? Math.round(Number(draft.maxCostDollars) * 100)
-          : undefined,
+          : 100,
         scheduledRunsTotal: draft.scheduledRunsTotal,
         scheduledRuns: draft.scheduledRuns,
         scheduledMonth: draft.scheduledMonth,
@@ -1735,22 +1745,7 @@ function AgentOptions({
             value={draft.maxActions}
             onValueChange={(value) => update("maxActions", value)}
           />
-          <Input
-            label={marker("Projected cost limit (USD)", false)}
-            type="number"
-            min={0.01}
-            max={1000}
-            step={0.01}
-            placeholder="No cost limit"
-            value={draft.maxCostDollars}
-            onValueChange={(value) => update("maxCostDollars", value)}
-          />
         </div>
-        <p className="hint">
-          Lux stops new model work when projected cost reaches this limit.
-          Provider usage can arrive late, so this is not a guaranteed spending
-          cap.
-        </p>
         {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}

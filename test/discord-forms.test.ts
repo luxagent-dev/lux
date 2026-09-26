@@ -161,13 +161,14 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.role, "Administrator");
   await s.save(
     "budget",
-    { minutes: "7", actions: "90", findings: "8" },
+    { minutes: "7", actions: "90", findings: "8", costCents: "100" },
     { mode: ["coverage"] },
   );
   assert.equal(s.agent.mode, "coverage");
   assert.equal(s.agent.maxMinutes, 7);
   assert.equal(s.agent.maxActions, 90);
   assert.equal(s.agent.maxFindings, 8);
+  assert.equal(s.agent.maxCostCents, 100);
   await s.save(
     "guardrails",
     {},
@@ -215,7 +216,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.intervalMinutes, 60);
   await s.save(
     "budget",
-    { minutes: "8", actions: "90", findings: "8" },
+    { minutes: "8", actions: "90", findings: "8", costCents: "100" },
     { mode: ["coverage"] },
   );
   assert.equal(
