@@ -591,7 +591,13 @@ export function chatAlert(
         !!row.slack_channel_id));
   if (row.kind === "slack") {
     const blocks: Record<string, unknown>[] = [
-      { type: "header", text: { type: "plain_text", text: title } },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: link ? `*<${slackText(link)}|${title}>*` : `*${title}*`,
+        },
+      },
       {
         type: "section",
         text: {
@@ -616,11 +622,6 @@ export function chatAlert(
             ),
           },
         ],
-      });
-    if (link)
-      blocks.push({
-        type: "section",
-        text: { type: "mrkdwn", text: `<${slackText(link)}|Open in Lux>` },
       });
     if (canVerify)
       blocks.push({
@@ -649,6 +650,8 @@ export function chatAlert(
         `${mention ? `<@${mention}>\n` : ""}${slackText(summary)}`,
         3900,
       ),
+      unfurl_links: false,
+      unfurl_media: false,
       blocks,
     };
   }

@@ -49,7 +49,7 @@ test(
     const agent = {
       ...agentSchema.parse({
         projectId,
-        name: "1sc bug check",
+        name: "1sc [signed-in] bug check",
         task: "Check the site.",
         notificationEvents: ["run.thread", "finding.confirmed", "run.failed"],
       }),
@@ -112,7 +112,9 @@ test(
       if (options.method === "PATCH") {
         const row = rows.find((item) => item.id === messageMatch[2]);
         assert(row);
-        row.content = JSON.parse(String(options.body)).content;
+        const body = JSON.parse(String(options.body));
+        assert.equal(body.flags, 1 << 2);
+        row.content = body.content;
         return response(200, row);
       }
       if (options.method === "POST") {
@@ -123,6 +125,7 @@ test(
           /^https:\/\/luxagent\.dev\/#run\/[0-9a-f-]{36}$/,
         );
         assert(body.content.includes(body.components[0].components[0].url));
+        if (key === channel) assert.equal(body.flags, 1 << 2);
         const row = {
           id: String((BigInt(Date.now() - 1420070400000) << 22n) + counter++),
           content: body.content,
@@ -151,6 +154,10 @@ test(
     };
     assert.equal(await deliverDiscordRunThreads(1, send), 0);
     assert.equal(messages.get(channel)?.length, 1);
+    assert.equal(
+      messages.get(channel)![0]!.content,
+      `[Queued: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
+    );
     await pool.query(
       "UPDATE lux_discord_run_threads SET next_attempt_at=now() WHERE run_id=$1",
       [run.id],
@@ -159,7 +166,10 @@ test(
     assert(threads.has(messages.get(channel)![0]!.id));
     await store.update("run", run.id, { state: "running" });
     assert.equal(await deliverDiscordRunThreads(1, send), 1);
-    assert.match(messages.get(channel)![0]!.content, /^Running:/);
+    assert.equal(
+      messages.get(channel)![0]!.content,
+      `[Running: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
+    );
     const findingId = randomUUID();
     await store.query(
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",

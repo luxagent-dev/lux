@@ -1,14 +1,10 @@
 import { z } from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
 import { parseFormSave } from "./discord-forms.ts";
+import { safeText } from "./discord-text.ts";
+export { safeText } from "./discord-text.ts";
 import type { DiscordCard } from "./discord-components.ts";
-import {
-  agentSchema,
-  agentDraftSchema,
-  ruleSchema,
-  ensure,
-  redact,
-} from "./domain.ts";
+import { agentSchema, agentDraftSchema, ruleSchema, ensure } from "./domain.ts";
 import type {
   Agent,
   Project,
@@ -98,12 +94,6 @@ export type RunReport = {
   resources: Resource[];
   worker: { state: string; error?: string } | null;
 };
-export function safeText(value: string) {
-  return redact(value)
-    .replace(/@/g, "＠")
-    .replace(/[<>]/g, "")
-    .replace(/`/g, "'");
-}
 export function reportText(report: RunReport, origin: string) {
   const { run, findings, coverage, resources, worker } = report;
   const confirmed = findings.filter((f) => f.status === "confirmed");

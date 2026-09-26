@@ -1764,8 +1764,10 @@ test(
           assert.match(providerBody.text, new RegExp(finding.id));
           assert.match(providerBody.text, /<@U012AB3CD>/);
           assert.match(providerBody.text, /&lt;!here&gt;/);
-          assert.equal(providerBody.blocks[0].type, "header");
-          assert.equal(providerBody.blocks.at(-1).type, "section");
+          assert.equal(providerBody.blocks[0].type, "section");
+          assert.match(providerBody.blocks[0].text.text, /\|Confirmed bug>\*$/);
+          assert.equal(providerBody.unfurl_links, false);
+          assert.equal(providerBody.unfurl_media, false);
         }
         if (provider.input.kind === "discord") {
           assert.equal(providerBody.flags, 32768);

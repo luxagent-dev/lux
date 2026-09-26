@@ -4,6 +4,7 @@ import type { Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { runCost } from "./costs.ts";
+import { safeText } from "./discord-text.ts";
 
 type ThreadRow = {
   run_id: string;
@@ -117,6 +118,7 @@ async function existingMessage(
         (stage === "final"
           ? message.content.includes(prefix)
           : message.content.startsWith(prefix) ||
+            message.content.startsWith(`[${prefix}`) ||
             message.content.includes(`\n${prefix}`)),
     );
     if (match) return match.id;
@@ -146,6 +148,7 @@ async function sendOnce(
     "POST",
     {
       content: content.slice(0, 1900),
+      ...(stage === "root" ? { flags: 1 << 2 } : {}),
       components: [
         {
           type: 1,
@@ -182,6 +185,9 @@ async function processThread(
   const origin = process.env.APP_ORIGIN;
   ensure(origin, "APP_ORIGIN is required.", 503);
   const link = `${origin.replace(/\/$/, "")}/#run/${run.id}`;
+  const name = safeText(run.snapshot.agent.name)
+    .replace(/([\\[\]()])/g, "\\$1")
+    .replace(/\s+/g, " ");
   const hook = (
     await store.query(
       "SELECT discord_channel_id,mention_id,target_box FROM lux_webhooks WHERE id=$1 AND owner=$2",
@@ -232,7 +238,7 @@ async function processThread(
       channel,
       run,
       "root",
-      `Queued: ${run.snapshot.agent.name}\n${link}`,
+      `[Queued: ${name}](${link})`,
       row.created_at,
       undefined,
       send,
@@ -292,7 +298,8 @@ async function processThread(
       `/channels/${channel}/messages/${root}`,
       "PATCH",
       {
-        content: `Running: ${run.snapshot.agent.name}\n${link}`,
+        content: `[Running: ${name}](${link})`,
+        flags: 1 << 2,
         allowed_mentions: { parse: [] },
       },
       send,
