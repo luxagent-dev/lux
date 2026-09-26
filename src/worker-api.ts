@@ -922,7 +922,7 @@ export async function workerAPI(
             job.attempt_id,
             input.method,
             input.args,
-            api || (await accountProvider(store)),
+            api || (await accountProvider(store, false, run)),
           ).catch(async (error) => {
             if (
               error instanceof SessionNotStartedError ||

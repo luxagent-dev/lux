@@ -4,6 +4,8 @@ import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
 import { seal, unseal } from "./secrets.ts";
 import { MODEL, UserError, ensure } from "./domain.ts";
+import type { Run } from "./domain.ts";
+import { runBillingMode } from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
 
 export class OpenAIKeyError extends UserError {
@@ -72,8 +74,16 @@ export async function openaiKeyStatus(store: PostgresStore) {
     model: MODEL,
   };
 }
-export async function accountProvider(store: PostgresStore, cleanup = false) {
-  if (process.env.LUX_BILLING_MODE === "prepaid") {
+export async function accountProvider(
+  store: PostgresStore,
+  cleanup = false,
+  run?: Run,
+) {
+  if (
+    run
+      ? runBillingMode(run) === "prepaid"
+      : process.env.LUX_BILLING_MODE === "prepaid"
+  ) {
     ensure(
       process.env.OPENAI_API_KEY,
       "OpenAI service key is unavailable.",

@@ -2,7 +2,7 @@ import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import { MODEL, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { localRuntime } from "./runtime.ts";
-import { prepaidMode } from "./prepaid.ts";
+import { runBillingMode, runMarkupPercent } from "./prepaid.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { WORKER_GUEST } from "./worker-size.ts";
 
@@ -16,7 +16,10 @@ export const MODEL_PRICE = {
   outputMicrosPerMillion: 1200000,
 } as const;
 
-export function modelEstimate(usage: TokenUsage | null) {
+export function modelEstimate(
+  usage: TokenUsage | null,
+  price: NonNullable<Run["billing"]>["modelPrice"] = MODEL_PRICE,
+) {
   if (!usage) return null;
   const input = usage.input_tokens;
   const cached = usage.input_tokens_details?.cached_tokens ?? 0;
@@ -32,9 +35,9 @@ export function modelEstimate(usage: TokenUsage | null) {
     502,
   );
   const micros = Math.ceil(
-    ((input - cached) * MODEL_PRICE.inputMicrosPerMillion +
-      cached * MODEL_PRICE.cachedInputMicrosPerMillion +
-      output * MODEL_PRICE.outputMicrosPerMillion) /
+    ((input - cached) * price.inputMicrosPerMillion +
+      cached * price.cachedInputMicrosPerMillion +
+      output * price.outputMicrosPerMillion) /
       1000000,
   );
   ensure(Number.isSafeInteger(micros), "Provider usage is too large.", 502);
@@ -110,7 +113,7 @@ export async function recordModelUsage(
 ) {
   let estimate: ReturnType<typeof modelEstimate> = null;
   try {
-    estimate = modelEstimate(usage);
+    estimate = modelEstimate(usage, run.billing?.modelPrice);
   } catch {
     // Metering must not make a completed provider request look uncertain.
   }
@@ -148,7 +151,9 @@ export async function recordModelUsage(
       estimate?.output ?? null,
       estimate?.reasoning ?? null,
       estimate?.micros ?? null,
-      estimate ? MODEL_PRICE.version : null,
+      estimate
+        ? (run.billing?.modelPrice.version ?? MODEL_PRICE.version)
+        : null,
     ],
   );
   ensure(saved.rowCount === 1, "Provider usage ownership conflict.", 409);
@@ -208,7 +213,8 @@ export async function runCost(store: PostgresStore, run: Run) {
     rows.push(row);
     bySession.set(row.session_id, rows);
   }
-  let modelMicros = 0;
+  let ratedModelMicros = 0;
+  const markupPercent = runMarkupPercent(run);
   let inputTokens = 0;
   let cachedInputTokens = 0;
   let outputTokens = 0;
@@ -228,7 +234,12 @@ export async function runCost(store: PostgresStore, run: Run) {
       session?.estimated_usd_micros !== undefined &&
       Number(session.estimated_usd_micros) >= turnCost;
     const selected = useSession ? [session] : turns;
-    modelMicros += useSession ? Number(session.estimated_usd_micros) : turnCost;
+    const sessionMicros = useSession
+      ? Number(session.estimated_usd_micros)
+      : turnCost;
+    ratedModelMicros += Math.ceil(
+      (sessionMicros * (100 + markupPercent)) / 100,
+    );
     for (const row of selected) {
       inputTokens += Number(row.input_tokens || 0);
       cachedInputTokens += Number(row.cached_input_tokens || 0);
@@ -276,9 +287,6 @@ export async function runCost(store: PostgresStore, run: Run) {
   if (!workerRows.rows.length) unknownWorker = true;
   const active = !["completed", "stopped", "failed"].includes(run.state);
   const budgetCents = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
-  const customerModelMicros = prepaidMode()
-    ? Math.ceil(modelMicros * 1.3)
-    : modelMicros;
   return {
     currency: "USD" as const,
     status:
@@ -287,14 +295,21 @@ export async function runCost(store: PostgresStore, run: Run) {
         : unknownModel || unknownWorker
           ? ("incomplete" as const)
           : ("estimated" as const),
-    model: { estimatedMicros: customerModelMicros, payer: "customer" as const },
+    model: {
+      estimatedMicros: ratedModelMicros,
+      payer:
+        run.billing?.modelPayer ??
+        (runBillingMode(run) === "prepaid" && run.fixCheck
+          ? ("lux" as const)
+          : ("customer" as const)),
+    },
     worker: {
       estimatedMicros: workerMicros,
       payer: "lux" as const,
       chargedMinutes: workerMinutes,
     },
-    totalEstimatedMicros: customerModelMicros + workerMicros,
-    markupPercent: prepaidMode() ? 30 : 0,
+    totalEstimatedMicros: ratedModelMicros + workerMicros,
+    markupPercent,
     tokens: {
       input: inputTokens,
       cachedInput: cachedInputTokens,
@@ -326,9 +341,7 @@ export async function runCost(store: PostgresStore, run: Run) {
     unknown: [
       ...(unknownModel ? ["Some model usage is unavailable."] : []),
       ...(unknownWorker ? ["Worker price or runtime is unavailable."] : []),
-      ...(prepaidMode()
-        ? []
-        : ["Provider bills do not identify individual Lux runs."]),
+      "Provider bills do not identify individual Lux runs.",
       "Model prices can differ for cache writes and long-context calls.",
     ],
     meteringUnknown: unknownModel || unknownWorker,
@@ -340,19 +353,27 @@ export async function accountCost(store: PostgresStore) {
   const [model, workers, reconciliations] = await Promise.all([
     store.query(
       `WITH sessions AS (
-         SELECT session_id,
+         SELECT run_id,session_id,
            max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
            coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,
            bool_or(state='pending') AS pending,
            bool_or(state='unknown') AND
              max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') IS NULL AS unknown
-         FROM lux_model_usage WHERE owner=$1 GROUP BY session_id
-       ) SELECT coalesce(sum(greatest(coalesce(session_cost,0),turn_cost)),0)::bigint AS micros,
+         FROM lux_model_usage WHERE owner=$1 GROUP BY run_id,session_id
+       ), rated AS (
+         SELECT s.*,
+           coalesce((r.data#>>'{billing,markupPercent}')::int,
+             CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
+         FROM sessions s
+         LEFT JOIN lux_records r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
+         LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id
+       ) SELECT coalesce(sum(ceil(greatest(coalesce(session_cost,0),turn_cost)::numeric
+           * (100+markup_percent)/100)),0)::bigint AS micros,
          count(*) FILTER (WHERE pending)::int AS pending_sessions,
          (SELECT count(*)::int FROM lux_sessions s
            LEFT JOIN sessions u ON u.session_id=s.session_id
            WHERE s.owner=$1 AND (u.session_id IS NULL OR u.unknown)) AS unknown_sessions
-       FROM sessions`,
+       FROM rated`,
       [store.owner],
     ),
     store.query(
@@ -429,9 +450,7 @@ export async function accountCost(store: PostgresStore) {
   });
   return {
     currency: "USD" as const,
-    modelEstimatedMicros: prepaidMode()
-      ? Math.ceil(Number(model.rows[0]!.micros) * 1.3)
-      : Number(model.rows[0]!.micros),
+    modelEstimatedMicros: Number(model.rows[0]!.micros),
     workerEstimatedMicros,
     unknownSessions: model.rows[0]!.unknown_sessions as number,
     pendingSessions: model.rows[0]!.pending_sessions as number,

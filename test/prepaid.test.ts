@@ -11,6 +11,7 @@ test("prepaid admission reserves a funded run and settlement bills one session",
   const writes: { sql: string; values: unknown[] }[] = [];
   const run = {
     id: "00000000-0000-4000-8000-000000000001",
+    billing: { mode: "prepaid", markupPercent: 30 },
     snapshot: { agent: { maxCostCents: 0 } },
   } as Run;
   const store = {
@@ -77,6 +78,7 @@ test("prepaid admission reserves a funded run and settlement bills one session",
           sql.includes("RETURNING owner") && values[1] === 1300000,
       ),
     );
+    delete process.env.LUX_BILLING_MODE;
     await settlePrepaid(store, saved);
     const event = writes.find(({ sql }) =>
       sql.includes("INSERT INTO lux_metronome_usage_events"),
@@ -111,7 +113,10 @@ test("unknown model use keeps the reservation until usage can be checked", async
   const previous = process.env.LUX_BILLING_MODE;
   process.env.LUX_BILLING_MODE = "prepaid";
   const writes: string[] = [];
-  const run = { id: "00000000-0000-4000-8000-000000000003" } as Run;
+  const run = {
+    id: "00000000-0000-4000-8000-000000000003",
+    billing: { mode: "prepaid", markupPercent: 30 },
+  } as Run;
   const store = {
     owner: "clerk:test",
     transaction: async (fn: () => Promise<unknown>) => fn(),

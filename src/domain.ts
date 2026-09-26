@@ -321,6 +321,17 @@ export interface Run extends RecordBase {
     observedAt?: string;
   };
   model?: string;
+  billing?: {
+    mode: "prepaid" | "customer_key";
+    modelPayer: "customer" | "lux";
+    markupPercent: number;
+    modelPrice: {
+      version: string;
+      inputMicrosPerMillion: number;
+      cachedInputMicrosPerMillion: number;
+      outputMicrosPerMillion: number;
+    };
+  };
   prepaidBudgetCents?: number;
   prompts?: { explore: string; verify: string };
   snapshot: Snapshot;

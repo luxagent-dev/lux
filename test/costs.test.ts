@@ -5,6 +5,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { Pool } from "pg";
 import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import type { Run } from "../src/domain.ts";
+import { MODEL } from "../src/domain.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import {
   accountCost,
@@ -42,6 +43,87 @@ test("token and worker estimates keep cached tokens and sub-cent charges", () =>
       input_tokens_details: { cached_tokens: 100001 },
     }),
   );
+});
+
+test("saved run terms survive a billing mode and model price change", async () => {
+  const previous = process.env.LUX_BILLING_MODE;
+  const usage = {
+    input_tokens: 1000,
+    input_tokens_details: { cached_tokens: 0 },
+    output_tokens: 0,
+    output_tokens_details: { reasoning_tokens: 0 },
+    total_tokens: 1000,
+  } satisfies TokenUsage;
+  const price = {
+    version: "saved-rate",
+    inputMicrosPerMillion: 1000000,
+    cachedInputMicrosPerMillion: 0,
+    outputMicrosPerMillion: 0,
+  };
+  const store = {
+    owner: "clerk:test",
+    query: async (sql: string) => ({
+      rows: sql.includes("FROM lux_model_usage")
+        ? [
+            {
+              session_id: "s",
+              turn_id: "__session__",
+              phase: "explore",
+              model: MODEL,
+              state: "estimated",
+              input_tokens: "1000",
+              cached_input_tokens: "0",
+              output_tokens: "0",
+              reasoning_tokens: "0",
+              estimated_usd_micros: "1000",
+              price_version: "saved-rate",
+            },
+          ]
+        : sql.includes("FROM lux_reservations")
+          ? [
+              {
+                attempt_id: "a",
+                machine_id: "m",
+                machine_started_at: new Date(),
+                machine_stopped_at: new Date(),
+                worker_region: "iad",
+                worker_size: "shared",
+                worker_price_version: "saved",
+                worker_nanos_per_second: "1",
+                worker_estimated_usd_micros: "0",
+                settled_at: new Date(),
+                charged_minutes: 1,
+              },
+            ]
+          : [{ session_id: "s" }],
+    }),
+  } as unknown as PostgresStore;
+  try {
+    assert.equal(modelEstimate(usage, price)?.micros, 1000);
+    const byok = {
+      id: randomUUID(),
+      state: "completed",
+      snapshot: { agent: {} },
+      billing: { mode: "customer_key", markupPercent: 0, modelPrice: price },
+    } as Run;
+    const prepaid = {
+      ...byok,
+      billing: {
+        ...byok.billing!,
+        mode: "prepaid" as const,
+        markupPercent: 30,
+      },
+    } as Run;
+    process.env.LUX_BILLING_MODE = "prepaid";
+    assert.equal((await runCost(store, byok)).model.estimatedMicros, 1000);
+    process.env.LUX_BILLING_MODE = "";
+    const report = await runCost(store, prepaid);
+    assert.equal(report.model.estimatedMicros, 1300);
+    assert.equal(report.markupPercent, 30);
+  } finally {
+    if (previous === undefined) delete process.env.LUX_BILLING_MODE;
+    else process.env.LUX_BILLING_MODE = previous;
+  }
 });
 
 test(
@@ -134,6 +216,52 @@ test(
       const account = await accountCost(store);
       assert.equal(account.modelEstimatedMicros, 24800);
       assert.equal(account.workerEstimatedMicros, 6171);
+      const prepaidRun = {
+        ...run,
+        id: randomUUID(),
+        billing: {
+          mode: "prepaid" as const,
+          modelPayer: "customer" as const,
+          markupPercent: 30,
+          modelPrice: {
+            version: "saved-rate",
+            inputMicrosPerMillion: 200000,
+            cachedInputMicrosPerMillion: 20000,
+            outputMicrosPerMillion: 1200000,
+          },
+        },
+      };
+      await store.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [store.owner, prepaidRun.id, { billing: prepaidRun.billing }],
+      );
+      await store.query(
+        "INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase,closed) VALUES('session-b',$1,$2,$3,'explore',true)",
+        [prepaidRun.id, store.owner, randomUUID()],
+      );
+      await recordModelUsage(
+        store,
+        prepaidRun,
+        randomUUID(),
+        "session-b",
+        "__session__",
+        "idle",
+        usage,
+      );
+      const previousMode = process.env.LUX_BILLING_MODE;
+      try {
+        process.env.LUX_BILLING_MODE = "prepaid";
+        assert.equal((await accountCost(store)).modelEstimatedMicros, 57040);
+        delete process.env.LUX_BILLING_MODE;
+        assert.equal((await accountCost(store)).modelEstimatedMicros, 57040);
+        assert.equal(
+          (await runCost(store, prepaidRun)).model.estimatedMicros,
+          32240,
+        );
+      } finally {
+        if (previousMode === undefined) delete process.env.LUX_BILLING_MODE;
+        else process.env.LUX_BILLING_MODE = previousMode;
+      }
       const activeAttempt = randomUUID();
       await store.query(
         `INSERT INTO lux_reservations

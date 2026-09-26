@@ -2163,6 +2163,10 @@ test(
       // A creation response can disappear after Fly has created the machine.
       // Reconcile the existing machine; never submit a second create request.
       const second = await enqueue(alice, agent.id);
+      assert.equal(second.billing?.mode, "customer_key");
+      assert.equal(second.billing?.modelPayer, "customer");
+      assert.equal(second.billing?.markupPercent, 0);
+      assert(second.billing?.modelPrice.version);
       class LostCreateFly extends Fly {
         machines: FlyMachine[] = [];
         creates = 0;

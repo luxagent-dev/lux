@@ -30,7 +30,8 @@ test(
     const { randomUUID } = await import("node:crypto");
     const { migrate } = await import("../scripts/migrate.ts");
     const { database, PostgresStore } = await import("../src/postgres.ts");
-    const { billingStatus, createCheckout } = await import("../src/billing.ts");
+    const { billingStatus, createCheckout, handleStripeBillingWebhook } =
+      await import("../src/billing.ts");
     const schema = `billing_${randomUUID().replaceAll("-", "")}`;
     const admin = new Pool({
       connectionString: process.env.LUX_TEST_DATABASE_URL,
@@ -44,6 +45,7 @@ test(
       LUX_BILLING_MODE: "prepaid",
       APP_ORIGIN: "https://lux.example",
       STRIPE_SECRET_KEY: "sk_test_billing",
+      STRIPE_WEBHOOK_SECRET: secret,
       METRONOME_API_TOKEN: "metro_test",
       LUX_METRONOME_RATE_CARD_ID: "11111111-1111-4111-8111-111111111111",
       LUX_METRONOME_DELIVERY_METHOD_ID: "22222222-2222-4222-8222-222222222222",
@@ -133,6 +135,24 @@ test(
       assert.equal(repeated.url, first.url);
       assert.equal((await billingStatus(store)).availableUsdMicros, 0);
       paid = true;
+      delete process.env.LUX_BILLING_MODE;
+      const event = Buffer.from(
+        JSON.stringify({
+          type: "checkout.session.completed",
+          data: { object: session() },
+        }),
+      );
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.`).update(event).digest("hex")}`;
+      const webhook = await handleStripeBillingWebhook(
+        new Request("https://lux.example/api/billing/stripe-webhook", {
+          method: "POST",
+          headers: { "stripe-signature": signature },
+          body: event,
+        }),
+      );
+      assert.equal(webhook.status, 200);
+      process.env.LUX_BILLING_MODE = "prepaid";
       assert.equal((await billingStatus(store)).availableUsdMicros, 20_000_000);
       assert.equal((await billingStatus(store)).availableUsdMicros, 20_000_000);
       assert.equal(edits, 1);

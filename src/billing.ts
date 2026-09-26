@@ -2,7 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { ensure, UserError } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
-import { prepaidMode } from "./prepaid.ts";
+import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 
 const creditEnd = "2099-12-31T00:00:00.000Z";
 const amountSchema = z
@@ -202,7 +202,7 @@ export async function billingStatus(store: PostgresStore) {
   return {
     enabled: true,
     currency: "usd",
-    markupPercent: 30,
+    markupPercent: PREPAID_MARKUP_PERCENT,
     minimumCents: 2000,
     maximumCents: 50000,
     creditEnd,
@@ -442,7 +442,7 @@ export function verifyStripeBillingSignature(
 
 export async function handleStripeBillingWebhook(request: Request) {
   ensure(
-    prepaidMode() && process.env.STRIPE_WEBHOOK_SECRET,
+    process.env.STRIPE_WEBHOOK_SECRET,
     "Billing webhook is unavailable.",
     503,
   );

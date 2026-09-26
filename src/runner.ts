@@ -27,6 +27,8 @@ import type { Run, Evidence, Finding, Resource } from "./domain.ts";
 import { prepareFix, matchingFixEvidence } from "./fix-check.ts";
 import type { FixPreparation } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
+import { MODEL_PRICE } from "./costs.ts";
+import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 
 export class Runner {
   store: Storage;
@@ -80,10 +82,17 @@ export class Runner {
         `This scope overlaps with ${conflict?.snapshot.agent.name}. Stop that run or narrow the assignment.`,
         409,
       );
+      const prepaid = prepaidMode();
       const run = await this.store.insert("run", {
         agentId,
         scheduled,
         model: fix ? "No model — saved procedure replay" : MODEL,
+        billing: {
+          mode: prepaid ? "prepaid" : "customer_key",
+          modelPayer: prepaid && fix ? "lux" : "customer",
+          markupPercent: prepaid && !fix ? PREPAID_MARKUP_PERCENT : 0,
+          modelPrice: { ...MODEL_PRICE },
+        },
         ...(fix
           ? { fixCheck: fix.check, fixIndex: 0 }
           : {

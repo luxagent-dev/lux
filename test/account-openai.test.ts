@@ -17,8 +17,9 @@ import { enqueue } from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { Fly } from "../src/fly.ts";
-import { unseal } from "../src/secrets.ts";
+import { seal, unseal } from "../src/secrets.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
+import type { Run } from "../src/domain.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
@@ -68,6 +69,52 @@ test("prepaid mode uses only the Lux OpenAI key", async () => {
     else process.env.LUX_BILLING_MODE = mode;
     if (key === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = key;
+  }
+});
+
+test("active runs keep their original OpenAI payer after a mode switch", async () => {
+  const previousMode = process.env.LUX_BILLING_MODE;
+  const previousKey = process.env.OPENAI_API_KEY;
+  const previousEncryption = process.env.LUX_ENCRYPTION_KEY;
+  try {
+    process.env.OPENAI_API_KEY = "sk-lux-test";
+    process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 5).toString("base64");
+    const store = {
+      owner: "clerk:test",
+      query: async () => ({
+        rows: [
+          {
+            value: seal("sk-customer-test", "clerk:test:openai"),
+            validated: true,
+          },
+        ],
+      }),
+    } as unknown as PostgresStore;
+    process.env.LUX_BILLING_MODE = "prepaid";
+    assert.equal(
+      (
+        await accountProvider(store, false, {
+          billing: { mode: "customer_key" },
+        } as Run)
+      ).client.apiKey,
+      "sk-customer-test",
+    );
+    delete process.env.LUX_BILLING_MODE;
+    assert.equal(
+      (
+        await accountProvider(store, false, {
+          billing: { mode: "prepaid" },
+        } as Run)
+      ).client.apiKey,
+      "sk-lux-test",
+    );
+  } finally {
+    if (previousMode === undefined) delete process.env.LUX_BILLING_MODE;
+    else process.env.LUX_BILLING_MODE = previousMode;
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+    if (previousEncryption === undefined) delete process.env.LUX_ENCRYPTION_KEY;
+    else process.env.LUX_ENCRYPTION_KEY = previousEncryption;
   }
 });
 
