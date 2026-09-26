@@ -33,7 +33,7 @@ import {
   safeText,
 } from "./discord-commands.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
-import { startChatFix } from "./chat-fix-action.ts";
+import { signDiscordAction } from "./discord-action-request.ts";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
 export const discordConfigSchema = z.object({
@@ -237,7 +237,7 @@ export async function runDiscordBot() {
           "Invalid alert control.",
         );
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const link = await startChatFix({
+        const body = JSON.stringify({
           kind: "discord",
           webhookId,
           findingId,
@@ -247,12 +247,42 @@ export async function runDiscordBot() {
           messageId: interaction.message.id,
           sourceWebhookId: interaction.message.webhookId,
         });
+        const timestamp = String(Date.now());
+        const response = await fetch(
+          new URL("/api/integrations/discord/actions", config.origin),
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-lux-timestamp": timestamp,
+              "x-lux-signature": signDiscordAction(
+                body,
+                timestamp,
+                config.token,
+              ),
+            },
+            body,
+            redirect: "error",
+            signal: AbortSignal.timeout(45000),
+          },
+        );
+        const result = (await response.json()) as {
+          link?: string;
+          error?: string;
+        };
+        if (!response.ok || !result.link)
+          throw new LuxRequestError(
+            response.status,
+            result.error || "Lux could not start the fix check.",
+          );
+        const link = result.link;
         await interaction.editReply(`Fix check started: ${link}`);
       } catch (error) {
-        const message =
+        const message = safeText(
           error instanceof Error
             ? error.message
-            : "Could not start the fix check.";
+            : "Could not start the fix check.",
+        );
         if (interaction.deferred || interaction.replied)
           await interaction.editReply(message);
         else

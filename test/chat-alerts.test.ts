@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { chatAlert } from "../src/outgoing-webhook.ts";
 import { parseSlackAction } from "../src/slack-interaction.ts";
+import {
+  parseDiscordAction,
+  signDiscordAction,
+} from "../src/discord-action-request.ts";
 
 test("native chat alerts keep links, mentions, and fix controls scoped", () => {
   process.env.APP_ORIGIN = "https://luxagent.dev";
@@ -130,6 +134,38 @@ test("Slack action requires a fresh signed request before reading its input", as
   await assert.rejects(parseSlackAction(request(body + "x")), /invalid/);
   await assert.rejects(
     parseSlackAction(request(body, String(Number(timestamp) - 301))),
+    /expired/,
+  );
+});
+
+test("Discord bot action requires a fresh signed request", async () => {
+  const token = "test-discord-bot-token";
+  process.env.DISCORD_BOT_TOKEN = token;
+  const input = {
+    kind: "discord",
+    webhookId: randomUUID(),
+    findingId: randomUUID(),
+    userId: "111111111111111111",
+    workspaceId: "222222222222222222",
+    channelId: "333333333333333333",
+    messageId: "444444444444444444",
+    sourceWebhookId: "555555555555555555",
+  };
+  const body = JSON.stringify(input);
+  const timestamp = String(Date.now());
+  const request = (value: string, time = timestamp) =>
+    new Request("https://luxagent.dev/api/integrations/discord/actions", {
+      method: "POST",
+      headers: {
+        "x-lux-timestamp": time,
+        "x-lux-signature": signDiscordAction(body, timestamp, token),
+      },
+      body: value,
+    });
+  assert.deepEqual(await parseDiscordAction(request(body)), input);
+  await assert.rejects(parseDiscordAction(request(`${body} `)), /invalid/);
+  await assert.rejects(
+    parseDiscordAction(request(body, String(Number(timestamp) - 300001))),
     /expired/,
   );
 });
