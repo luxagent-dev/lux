@@ -1100,6 +1100,27 @@ pre {
 .trace-detail > div {
   padding: 16px;
 }
+.contract-checks {
+  display: grid;
+  gap: 8px;
+}
+.contract-checks h3,
+.contract-checks p {
+  margin: 0;
+}
+.contract-checks > div {
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 8px;
+  padding: 12px;
+}
+.contract-checks strong {
+  font-weight: 500;
+}
+.contract-checks p {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  color: var(--color-kumo-subtle);
+}
 .json-code-heading {
   display: flex;
   align-items: center;
@@ -1351,6 +1372,11 @@ pre {
 .contract-source {
   display: block;
   white-space: pre-wrap;
+}
+.contract-schema {
+  max-width: 100%;
+  overflow: auto;
+  font-size: 12px;
 }
 .label-copy {
   display: inline-flex;

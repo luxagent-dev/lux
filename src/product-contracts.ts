@@ -64,17 +64,19 @@ function serverPath(value: unknown): string {
   );
   return parsed.pathname.replace(/\/$/, "");
 }
-function resolveLocal(
+function resolveLocalSource(
   doc: JsonObject,
   value: unknown,
   label: string,
-): JsonObject {
+  location: string,
+): { value: JsonObject; location: string } {
   let current = object(value);
   for (let depth = 0; depth < 8; depth++) {
     ensure(current, `Invalid ${label}.`);
-    if (!current.$ref) return current;
+    if (!current.$ref) return { value: current, location };
     const ref = string(current.$ref);
     ensure(ref.startsWith("#/"), `Use a local reference for ${label}.`);
+    location = ref.slice(1);
     let target: unknown = doc;
     for (const raw of ref.slice(2).split("/")) {
       const part = raw.replaceAll("~1", "/").replaceAll("~0", "~");
@@ -83,6 +85,133 @@ function resolveLocal(
     current = object(target);
   }
   throw new Error(`Reference chain is too long for ${label}.`);
+}
+function resolveLocal(
+  doc: JsonObject,
+  value: unknown,
+  label: string,
+): JsonObject {
+  return resolveLocalSource(doc, value, label, "").value;
+}
+
+function schemaBundle(
+  doc: JsonObject,
+  value: unknown,
+  label: string,
+  version: "3.0" | "3.1",
+): unknown {
+  const references = new Map<string, string>();
+  const definitions: JsonObject = {};
+  const active = new WeakSet<object>();
+  const schemaMaps = new Set([
+    "properties",
+    "patternProperties",
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+    "dependencies",
+  ]);
+  const schemaLists = new Set(["allOf", "anyOf", "oneOf", "prefixItems"]);
+  const schemaFields = new Set([
+    "items",
+    "additionalItems",
+    "additionalProperties",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+    "contains",
+    "propertyNames",
+    "not",
+    "if",
+    "then",
+    "else",
+    "contentSchema",
+  ]);
+  const resolve = (ref: string): unknown => {
+    if (!ref.startsWith("#/")) return undefined;
+    let target: unknown = doc;
+    for (const raw of ref.slice(2).split("/"))
+      target =
+        object(target)?.[raw.replaceAll("~1", "/").replaceAll("~0", "~")];
+    return typeof target === "boolean" || object(target) ? target : undefined;
+  };
+  const copy = (schema: unknown): unknown => {
+    const entry = object(schema);
+    if (!entry) return schema;
+    ensure(!active.has(entry), `Cyclic YAML schema for ${label}.`);
+    active.add(entry);
+    const result: JsonObject = {};
+    const fields: [string, unknown][] =
+      version === "3.0" && entry.$ref
+        ? [["$ref", entry.$ref]]
+        : Object.entries(entry);
+    for (const [key, child] of fields) {
+      if (key !== "$ref") {
+        if (
+          key === "$schema" &&
+          child === "https://spec.openapis.org/oas/3.1/dialect/base"
+        )
+          continue;
+        if (key === "required" && Array.isArray(child)) {
+          const properties = object(entry.properties);
+          result.required = child.filter(
+            (name) => object(properties?.[String(name)])?.writeOnly !== true,
+          );
+          continue;
+        }
+        if (
+          version === "3.0" &&
+          ["exclusiveMinimum", "exclusiveMaximum"].includes(key) &&
+          typeof child === "boolean"
+        )
+          continue;
+        const fields = object(child);
+        if (schemaMaps.has(key) && fields)
+          result[key] = Object.fromEntries(
+            Object.entries(fields).map(([name, nested]) => [
+              name,
+              typeof nested === "boolean" || object(nested)
+                ? copy(nested)
+                : nested,
+            ]),
+          );
+        else if (schemaLists.has(key) && Array.isArray(child))
+          result[key] = child.map(copy);
+        else if (schemaFields.has(key))
+          result[key] = Array.isArray(child) ? child.map(copy) : copy(child);
+        else result[key] = child;
+        continue;
+      }
+      const ref = string(child);
+      const target = resolve(ref);
+      if (target === undefined) {
+        result.$ref = ref;
+        continue;
+      }
+      let name = references.get(ref);
+      if (!name) {
+        name = `ref${references.size}`;
+        references.set(ref, name);
+        definitions[name] = true;
+        definitions[name] = copy(target);
+      }
+      result.$ref = `#/$defs/${name}`;
+    }
+    if (version === "3.0")
+      for (const bound of ["Minimum", "Maximum"] as const) {
+        const exclusive = `exclusive${bound}`;
+        const inclusive = bound.toLowerCase();
+        if (entry[exclusive] === true && typeof entry[inclusive] === "number") {
+          result[exclusive] = entry[inclusive];
+          delete result[inclusive];
+        }
+      }
+    active.delete(entry);
+    return result;
+  };
+  const schema = copy(value);
+  return Object.keys(definitions).length
+    ? { allOf: [schema], $defs: definitions }
+    : schema;
 }
 
 export function importOpenApi(text: string, name: string): ImportedContract {
@@ -106,6 +235,7 @@ export function importOpenApi(text: string, name: string): ImportedContract {
   ensure(paths, "OpenAPI paths are required.");
   const rootServer = serverPath(doc.servers);
   const expectations: ContractExpectation[] = [];
+  let importedSize = 0;
   for (const [route, rawPath] of Object.entries(paths)) {
     ensure(
       route.startsWith("/") && !/[?#%]/.test(route),
@@ -137,24 +267,65 @@ export function importOpenApi(text: string, name: string): ImportedContract {
         string(operation.summary) ||
         string(operation.description) ||
         `${method} ${path}`;
+      const documentedStatuses = Object.keys(responses).filter(
+        (code) => !code.startsWith("x-"),
+      );
       for (const [code, responseValue] of Object.entries(responses)) {
         if (code.startsWith("x-")) continue;
         ensure(
           /^[1-5]\d\d$|^[1-5]XX$|^default$/.test(code),
           `Invalid response code ${code} for ${method} ${route}.`,
         );
-        const response = resolveLocal(
+        const sourceLocation = `/paths/${pointer(route)}/${method.toLowerCase()}/responses/${pointer(code)}`;
+        const resolvedResponse = resolveLocalSource(
           doc,
           responseValue,
           `${method} ${route} response ${code}`,
+          sourceLocation,
         );
+        const response = resolvedResponse.value;
         const description = string(response.description);
         ensure(
           description,
           `${method} ${route} response ${code} needs a description.`,
         );
         const success = /^2\d\d$|^2XX$/.test(code);
-        expectations.push({
+        const content = object(response.content);
+        const media = Object.entries(content ?? {});
+        ensure(
+          media.length <= 20,
+          `${method} ${route} response ${code} has too many media types.`,
+        );
+        const contentSchemas = media.map(([mediaType, rawMedia]) => {
+          ensure(
+            /^[^\s/]+\/[^\s/]+$/.test(mediaType) ||
+              /^[^\s/]+\/\*$/.test(mediaType) ||
+              mediaType === "*/*",
+            `Invalid media type ${mediaType} for ${method} ${route}.`,
+          );
+          const resolvedMedia = resolveLocalSource(
+            doc,
+            rawMedia,
+            `${method} ${route} ${mediaType}`,
+            `${resolvedResponse.location}/content/${pointer(mediaType)}`,
+          );
+          const value = resolvedMedia.value;
+          return {
+            mediaType,
+            location: resolvedMedia.location,
+            ...(value.schema === undefined
+              ? {}
+              : {
+                  schema: schemaBundle(
+                    doc,
+                    value.schema,
+                    `${method} ${route} response ${code}`,
+                    /^3\.0\./.test(string(doc.openapi)) ? "3.0" : "3.1",
+                  ),
+                }),
+          };
+        });
+        const item: ContractExpectation = {
           method,
           path,
           goal: success ? goal : `${goal} — ${description}`,
@@ -163,13 +334,29 @@ export function importOpenApi(text: string, name: string): ImportedContract {
             : code === "default"
               ? `When the default response applies: ${description}`
               : `When the documented case applies, HTTP ${code}: ${description}`,
+          response: {
+            status: code,
+            location: resolvedResponse.location,
+            documentedStatuses,
+            schemaVersion: /^3\.0\./.test(string(doc.openapi)) ? "3.0" : "3.1",
+            ...(string(doc.jsonSchemaDialect)
+              ? { schemaDialect: string(doc.jsonSchemaDialect) }
+              : {}),
+            content: contentSchemas,
+          },
           source: {
             kind: "openapi",
             name: name.trim(),
-            location: `/paths/${pointer(route)}/${method.toLowerCase()}/responses/${pointer(code)}`,
+            location: sourceLocation,
             excerpt: `${method} ${route}\n${goal}\n${code === "default" ? "Default response" : `HTTP ${code}`}: ${description}`,
           },
-        });
+        };
+        importedSize += JSON.stringify(item).length;
+        ensure(
+          importedSize <= 8_000_000,
+          "The imported response contracts are too large. Use a smaller OpenAPI file.",
+        );
+        expectations.push(item);
       }
     }
   }

@@ -115,6 +115,27 @@ export const contractExpectationSchema = z.object({
   path: ruleSchema.shape.path,
   goal: z.string().trim().min(1).max(500),
   expected: z.string().trim().min(1).max(2000),
+  response: z
+    .object({
+      status: z.string().regex(/^[1-5]\d\d$|^[1-5]XX$|^default$/),
+      location: z.string().trim().min(1).max(1000),
+      documentedStatuses: z
+        .array(z.string().regex(/^[1-5]\d\d$|^[1-5]XX$|^default$/))
+        .min(1)
+        .max(1000),
+      schemaVersion: z.enum(["3.0", "3.1"]),
+      schemaDialect: z.string().trim().max(200).optional(),
+      content: z
+        .array(
+          z.object({
+            mediaType: z.string().trim().min(1).max(200),
+            location: z.string().trim().min(1).max(1000),
+            schema: z.unknown().optional(),
+          }),
+        )
+        .max(20),
+    })
+    .optional(),
   source: z.object({
     kind: z.enum(["openapi", "workflow"]),
     name: short,
@@ -412,7 +433,17 @@ export interface Observation {
   body?: string;
   url?: string;
   blocked?: string[];
+  contractChecks?: ResponseContractCheck[];
   [key: string]: unknown;
+}
+export interface ResponseContractCheck {
+  result: "passed" | "mismatch" | "partial";
+  source: { name: string; location: string };
+  issues: {
+    kind: "status" | "content_type" | "schema" | "not_checked";
+    message: string;
+    location: string;
+  }[];
 }
 export interface Evidence extends RecordBase {
   runId: string;
@@ -445,6 +476,14 @@ export function evidenceSummary(e: Evidence): Evidence {
     observation: {
       url: e.observation.url,
       status: e.observation.status,
+      ...(e.observation.contractChecks
+        ? {
+            contractChecks: e.observation.contractChecks.map((check) => ({
+              ...check,
+              issues: [],
+            })),
+          }
+        : {}),
       ...(e.observation.exitCode !== undefined
         ? { exitCode: e.observation.exitCode }
         : {}),

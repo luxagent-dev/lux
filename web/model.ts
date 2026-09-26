@@ -353,6 +353,13 @@ export function describeEvidence(
   };
   const error = text(observation.error);
   const status = observation.status;
+  const contractResult = observation.contractChecks?.some(
+    (check) => check.result === "mismatch",
+  )
+    ? "Contract mismatch · "
+    : observation.contractChecks?.some((check) => check.result === "partial")
+      ? "Contract partly checked · "
+      : "";
   return {
     action:
       text(action.method) ||
@@ -369,7 +376,7 @@ export function describeEvidence(
     result: error
       ? `Failed: ${error}`
       : typeof status === "number"
-        ? `HTTP ${status}${statusNames[status] ? ` · ${statusNames[status]}` : ""}`
+        ? `${contractResult}HTTP ${status}${statusNames[status] ? ` · ${statusNames[status]}` : ""}`
         : typeof observation.exitCode === "number"
           ? `Exit code ${observation.exitCode}`
           : observation.blocked?.length

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 
@@ -40,6 +41,14 @@ paths:
       responses:
         '200':
           description: The account details
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id:
+                    type: integer
         '404':
           description: Account not found
 `),
@@ -56,6 +65,10 @@ paths:
   assert.equal(saved.expectations.length, 2);
   assert.equal(saved.rules.length, 1);
   assert.equal(
+    saved.expectations[0]?.response?.content[0]?.mediaType,
+    "application/json",
+  );
+  assert.equal(
     saved.expectations[0]?.source.location,
     "/paths/~1accounts~1{id}/get/responses/200",
   );
@@ -71,6 +84,8 @@ paths:
       "HTTP 200: The account details",
     ),
   );
+  await page.getByText("View response schema").first().click();
+  await page.getByText('"required"', { exact: false }).first().waitFor();
   await page.getByRole("button", { name: "Edit assignment" }).click();
   await page.getByRole("button", { name: "Import product contract" }).click();
   await page.getByLabel("Workflow source name").fill("Sign-in guide");
@@ -100,6 +115,52 @@ paths:
   assert(run.prompts?.explore.includes("Sign-in guide"));
   assert(run.prompts?.verify.includes("lines 1-3"));
   assert.equal(run.snapshot.agent.expectations.length, 3);
+  app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    contextId: randomUUID(),
+    action: { method: "GET", url: "https://staging.example.test/accounts/1" },
+    observation: {
+      status: 200,
+      url: "https://staging.example.test/accounts/1",
+      body: '{"id":"wrong"}',
+      contractChecks: [
+        {
+          result: "mismatch",
+          source: {
+            name: "account.yaml",
+            location: "/paths/~1accounts~1{id}/get/responses/200",
+          },
+          issues: [
+            {
+              kind: "schema",
+              message: "Response /id: must be integer.",
+              location:
+                "/paths/~1accounts~1{id}/get/responses/200/content/application~1json/schema",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  await page.goto(`${app.origin}/#run/${run.id}`);
+  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  await page
+    .getByText("Contract mismatch · HTTP 200", { exact: false })
+    .waitFor();
+  await page.locator(".evidence-summary").first().click();
+  await page.getByText("Possible contract mismatch").waitFor();
+  await page
+    .getByText("Response /id: must be integer.", { exact: false })
+    .waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
   await page.close();
 } finally {
   await browser.close();
