@@ -91,7 +91,7 @@ export interface Detail {
 export interface CostReport {
   currency: "USD";
   status: "pending" | "incomplete" | "estimated";
-  model: { estimatedMicros: number; payer: "customer" };
+  model: { estimatedMicros: number; payer: "customer" | "lux" };
   worker: { estimatedMicros: number; payer: "lux"; chargedMinutes: number };
   totalEstimatedMicros: number;
   markupPercent?: number;

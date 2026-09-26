@@ -24,7 +24,7 @@ import {
   installationRepositories,
   saveDeploymentRule,
 } from "./github-deployments.ts";
-import { prepaidBudgetCents } from "./prepaid.ts";
+import { prepaidReserveMicros } from "./prepaid.ts";
 import {
   ensure,
   UserError,
@@ -1149,7 +1149,7 @@ export async function hostedAPI(
     });
     if (process.env.LUX_BILLING_MODE === "prepaid") {
       const balance = await billingStatus(store);
-      const required = prepaidBudgetCents(result.agent.maxCostCents) * 13000;
+      const required = prepaidReserveMicros(result.agent.maxCostCents);
       result.checks.push({
         label: "Prepaid credits",
         status:

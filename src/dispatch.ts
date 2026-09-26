@@ -11,7 +11,7 @@ import { ensure } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
-import { deliverPrepaidUsage, prepaidMode, settlePrepaid } from "./prepaid.ts";
+import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 
@@ -131,7 +131,7 @@ async function dispatchCurrent(
       if (job.state === "queued" && !expired) {
         if (!startWork) continue;
         const claimed = await store.transaction(async () => {
-          await accountProvider(store);
+          await accountProvider(store, false, run);
           await store.query(
             "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
           );
@@ -268,6 +268,7 @@ async function dispatchCurrent(
                 ? await (api ||= await accountProvider(
                     store,
                     true,
+                    run,
                   )).findAttempt(run.sessionAttempt, Date.parse(run.createdAt))
                 : undefined;
               if (recovered) {
@@ -293,7 +294,7 @@ async function dispatchCurrent(
             }
             let stopped = false;
             try {
-              api ||= await accountProvider(store, true);
+              api ||= await accountProvider(store, true, run);
               await api.cancel(id);
               const session = await api.retrieve(id);
               const ownerSession = (
@@ -406,7 +407,7 @@ async function dispatchCurrent(
   );
   for (const row of deleted.rows)
     await eraseDeletedAccountKey(new PostgresStore(row.owner));
-  if (prepaidMode()) {
+  {
     const billing = await pool.query(
       `SELECT r.owner,r.run_id FROM lux_prepaid_reservations r
        JOIN lux_records x ON x.owner=r.owner AND x.id=r.run_id AND x.kind='run'

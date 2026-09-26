@@ -4,6 +4,12 @@ import type { Run } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 
 export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
+export const PREPAID_MARKUP_PERCENT = 30;
+export const runBillingMode = (run: Run) =>
+  run.billing?.mode || (run.prepaidBudgetCents ? "prepaid" : "customer_key");
+export const runMarkupPercent = (run: Run) =>
+  run.billing?.markupPercent ??
+  (run.prepaidBudgetCents ? PREPAID_MARKUP_PERCENT : 0);
 
 export function prepaidBudgetCents(requested: number | undefined) {
   const cents = requested || 100;
@@ -11,11 +17,21 @@ export function prepaidBudgetCents(requested: number | undefined) {
   return cents;
 }
 
-export async function reservePrepaid(store: PostgresStore, run: Run) {
-  if (!prepaidMode() || run.fixCheck) return run;
-  const budget = prepaidBudgetCents(run.snapshot.agent.maxCostCents);
-  const reserved = budget * 13000;
+export function prepaidReserveMicros(
+  requestedCents: number | undefined,
+  markupPercent = PREPAID_MARKUP_PERCENT,
+) {
+  const reserved = Math.ceil(
+    (prepaidBudgetCents(requestedCents) * 10000 * (100 + markupPercent)) / 100,
+  );
   ensure(Number.isSafeInteger(reserved), "Run cost limit is too large.");
+  return reserved;
+}
+
+export async function reservePrepaid(store: PostgresStore, run: Run) {
+  if (runBillingMode(run) !== "prepaid" || run.fixCheck) return run;
+  const budget = prepaidBudgetCents(run.snapshot.agent.maxCostCents);
+  const reserved = prepaidReserveMicros(budget, runMarkupPercent(run));
   const result = await store.query(
     `UPDATE lux_prepaid_accounts SET available_usd_micros=available_usd_micros-$2,
        updated_at=now()
@@ -86,7 +102,7 @@ function billableSession(rows: UsageRow[]) {
 }
 
 export async function settlePrepaid(store: PostgresStore, run: Run) {
-  if (!prepaidMode() || run.fixCheck) return;
+  if (runBillingMode(run) !== "prepaid" || run.fixCheck) return;
   await store.transaction(async () => {
     const reservation = (
       await store.query(
@@ -139,7 +155,9 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
     let charged = 0;
     for (const [index, session] of sessions.rows.entries()) {
       const item = billable[index]!;
-      charged += Math.ceil((item.costMicros * 13) / 10);
+      charged += Math.ceil(
+        (item.costMicros * (100 + runMarkupPercent(run))) / 100,
+      );
       const transactionId = randomUUID();
       await store.query(
         `INSERT INTO lux_metronome_usage_events
@@ -188,12 +206,12 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
 }
 
 export async function deliverPrepaidUsage(store: PostgresStore) {
-  if (!prepaidMode()) return;
-  ensure(process.env.METRONOME_API_TOKEN, "Metronome is unavailable.", 503);
   const pending = await store.query(
     `SELECT transaction_id,event FROM lux_metronome_usage_events
      WHERE delivered_at IS NULL ORDER BY created_at LIMIT 3`,
   );
+  if (!pending.rowCount) return;
+  ensure(process.env.METRONOME_API_TOKEN, "Metronome is unavailable.", 503);
   for (const row of pending.rows) {
     const response = await fetch("https://api.metronome.com/v1/ingest", {
       method: "POST",

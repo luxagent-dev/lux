@@ -2644,9 +2644,11 @@ function RunCostCard({ cost }: { cost: CostReport }) {
       </div>
       <div>
         <p>
-          {cost.markupPercent
-            ? `Model use, including ${cost.markupPercent}% markup`
-            : "OpenAI, paid by you"}
+          {cost.model.payer === "lux"
+            ? "Model use, paid by Lux"
+            : cost.markupPercent
+              ? `Model use, including ${cost.markupPercent}% markup`
+              : "OpenAI, paid by you"}
           : {dollars(cost.model.estimatedMicros)}
         </p>
         <p>Worker, paid by Lux: {dollars(cost.worker.estimatedMicros)}</p>
