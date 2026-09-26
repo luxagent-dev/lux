@@ -256,14 +256,8 @@ export function hostedServiceCheck() {
   };
 }
 
-async function reserveAllowance(store: PostgresStore, reservedMinutes: number) {
-  await accountProvider(store);
-  await store.query(
-    "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
-    [store.owner],
-  );
-  const limits = await accountLimits(store);
-  const active = (
+export async function activeRunCount(store: PostgresStore) {
+  return (
     await store.query(
       `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked'))
         + (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='run'
@@ -272,6 +266,16 @@ async function reserveAllowance(store: PostgresStore, reservedMinutes: number) {
       [store.owner],
     )
   ).rows[0]!.count as number;
+}
+
+async function reserveAllowance(store: PostgresStore, reservedMinutes: number) {
+  await accountProvider(store);
+  await store.query(
+    "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
+    [store.owner],
+  );
+  const limits = await accountLimits(store);
+  const active = await activeRunCount(store);
   ensure(
     active < limits.concurrent_runs,
     "Your concurrent run limit is reached.",

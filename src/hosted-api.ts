@@ -49,6 +49,7 @@ import {
   hostedServiceCheck,
   validateTestAgent,
   usageLedger,
+  activeRunCount,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -1182,13 +1183,9 @@ export async function hostedAPI(
           [owner],
         )
       ).rows[0]?.minutes || 0;
-    const activeRuns = (
-      await store.query(
-        "SELECT count(*)::int AS count FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked')",
-        [owner],
-      )
-    ).rows[0]!.count as number;
-    const reservation = result.agent.maxMinutes + 10;
+    const activeRuns = await activeRunCount(store);
+    const vanilla = result.agent.mode === "vanilla";
+    const reservation = vanilla ? 0 : result.agent.maxMinutes + 10;
     const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
     const globalReserved =
       (
@@ -1220,11 +1217,12 @@ export async function hostedAPI(
         Number.isInteger(machineLimit) &&
         machineLimit > 0 &&
         machineLimit <= 100 &&
-        activeMachines < machineLimit
+        (vanilla || activeMachines < machineLimit)
           ? "pass"
           : "fail",
-      detail:
-        "Lux checked the platform run-time and worker limits for this run.",
+      detail: vanilla
+        ? "Lux checked hosted agent capacity for this run."
+        : "Lux checked the platform run-time and worker limits for this run.",
     });
     return send({
       ready:
@@ -1232,7 +1230,7 @@ export async function hostedAPI(
       checks: result.checks,
       reservation: {
         minutes: reservation,
-        actions: result.agent.maxActions,
+        actions: vanilla ? 0 : result.agent.maxActions,
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
