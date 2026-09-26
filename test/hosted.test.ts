@@ -297,7 +297,13 @@ test(
     );
     await pool.query(
       await readFile(
-        new URL("../migrations/018_slack_action_identity.sql", import.meta.url),
+        new URL("../migrations/018_prepaid_credits.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/019_slack_action_identity.sql", import.meta.url),
         "utf8",
       ),
     );

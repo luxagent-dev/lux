@@ -182,13 +182,7 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
       `UPDATE lux_prepaid_reservations SET charged_usd_micros=$3,
         uncovered_usd_micros=$4,metering_unknown=$5,settled_at=now()
        WHERE owner=$1 AND run_id=$2`,
-      [
-        store.owner,
-        run.id,
-        charged,
-        Math.max(0, -adjustment - balance),
-        false,
-      ],
+      [store.owner, run.id, charged, Math.max(0, -adjustment - balance), false],
     );
   });
 }
