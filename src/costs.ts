@@ -2,6 +2,7 @@ import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import { MODEL, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { localRuntime } from "./runtime.ts";
+import { prepaidMode } from "./prepaid.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { WORKER_GUEST } from "./worker-size.ts";
 
@@ -274,6 +275,10 @@ export async function runCost(store: PostgresStore, run: Run) {
   }
   if (!workerRows.rows.length) unknownWorker = true;
   const active = !["completed", "stopped", "failed"].includes(run.state);
+  const budgetCents = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
+  const customerModelMicros = prepaidMode()
+    ? Math.ceil(modelMicros * 1.3)
+    : modelMicros;
   return {
     currency: "USD" as const,
     status:
@@ -282,13 +287,14 @@ export async function runCost(store: PostgresStore, run: Run) {
         : unknownModel || unknownWorker
           ? ("incomplete" as const)
           : ("estimated" as const),
-    model: { estimatedMicros: modelMicros, payer: "customer" as const },
+    model: { estimatedMicros: customerModelMicros, payer: "customer" as const },
     worker: {
       estimatedMicros: workerMicros,
       payer: "lux" as const,
       chargedMinutes: workerMinutes,
     },
-    totalEstimatedMicros: modelMicros + workerMicros,
+    totalEstimatedMicros: customerModelMicros + workerMicros,
+    markupPercent: prepaidMode() ? 30 : 0,
     tokens: {
       input: inputTokens,
       cachedInput: cachedInputTokens,
@@ -320,13 +326,13 @@ export async function runCost(store: PostgresStore, run: Run) {
     unknown: [
       ...(unknownModel ? ["Some model usage is unavailable."] : []),
       ...(unknownWorker ? ["Worker price or runtime is unavailable."] : []),
-      "Provider bills do not identify individual Lux runs.",
+      ...(prepaidMode()
+        ? []
+        : ["Provider bills do not identify individual Lux runs."]),
       "Model prices can differ for cache writes and long-context calls.",
     ],
     meteringUnknown: unknownModel || unknownWorker,
-    budgetMicros: run.snapshot.agent.maxCostCents
-      ? run.snapshot.agent.maxCostCents * 10000
-      : null,
+    budgetMicros: budgetCents ? budgetCents * 10000 : null,
   };
 }
 
@@ -423,7 +429,9 @@ export async function accountCost(store: PostgresStore) {
   });
   return {
     currency: "USD" as const,
-    modelEstimatedMicros: Number(model.rows[0]!.micros),
+    modelEstimatedMicros: prepaidMode()
+      ? Math.ceil(Number(model.rows[0]!.micros) * 1.3)
+      : Number(model.rows[0]!.micros),
     workerEstimatedMicros,
     unknownSessions: model.rows[0]!.unknown_sessions as number,
     pendingSessions: model.rows[0]!.pending_sessions as number,

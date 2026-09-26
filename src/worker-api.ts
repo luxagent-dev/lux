@@ -421,7 +421,7 @@ export async function enforceCostBudget(
   run: Run,
   beforeInput = true,
 ) {
-  const budget = run.snapshot.agent.maxCostCents;
+  const budget = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
   if (!budget) return;
   const report = await runCost(store, run);
   const peak = (

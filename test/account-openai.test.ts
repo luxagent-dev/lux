@@ -43,6 +43,34 @@ test("OpenAI errors never return provider messages or key values", async () => {
   }
 });
 
+test("prepaid mode uses only the Lux OpenAI key", async () => {
+  const mode = process.env.LUX_BILLING_MODE;
+  const key = process.env.OPENAI_API_KEY;
+  try {
+    process.env.LUX_BILLING_MODE = "prepaid";
+    process.env.OPENAI_API_KEY = "sk-platform-test";
+    const store = { owner: "clerk:test" } as PostgresStore;
+    assert.equal(
+      (await accountProvider(store)).client.apiKey,
+      "sk-platform-test",
+    );
+    assert.equal((await openaiKeyStatus(store)).configured, true);
+    await assert.rejects(
+      () => saveOpenAIKey(store, { apiKey: "sk-customer" }),
+      {
+        status: 409,
+      },
+    );
+    delete process.env.OPENAI_API_KEY;
+    await assert.rejects(() => accountProvider(store), { status: 503 });
+  } finally {
+    if (mode === undefined) delete process.env.LUX_BILLING_MODE;
+    else process.env.LUX_BILLING_MODE = mode;
+    if (key === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = key;
+  }
+});
+
 test(
   "account keys isolate admission, worker calls, rotation and deletion",
   { skip: !process.env.LUX_TEST_DATABASE_URL },

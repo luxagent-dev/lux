@@ -16,6 +16,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
+import { billingStatus, createCheckout } from "./billing.ts";
+import { prepaidBudgetCents } from "./prepaid.ts";
 import {
   ensure,
   UserError,
@@ -203,6 +205,11 @@ export async function hostedAPI(
   const inviteEmail = identity?.email || "";
   if (access) {
     ensure(
+      !path.startsWith("/api/account/billing"),
+      "Manage billing through a signed-in browser session.",
+      403,
+    );
+    ensure(
       access.owner === owner &&
         access.scopes.includes(requiredScope(method, path)),
       "API token does not permit this operation.",
@@ -376,6 +383,10 @@ export async function hostedAPI(
   }
   if (path === "/api/account/costs" && method === "GET")
     return send(await accountCost(store));
+  if (path === "/api/account/billing" && method === "GET")
+    return send(await billingStatus(store));
+  if (path === "/api/account/billing/checkout" && method === "POST")
+    return send(await createCheckout(store, await jsonBody(request, 256)));
   if (path === "/api/account/webhooks" && method === "GET")
     return send(await listWebhooks(store));
   if (path === "/api/account/webhook") {
@@ -815,6 +826,7 @@ export async function hostedAPI(
       revision,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
+      prepaid: process.env.LUX_BILLING_MODE === "prepaid",
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
       hosted: true,
@@ -1074,9 +1086,26 @@ export async function hostedAPI(
       status: openaiKey.configured && openaiKey.validated ? "pass" : "fail",
       detail:
         openaiKey.configured && openaiKey.validated
-          ? "The account OpenAI key is ready."
-          : "Add and validate the account OpenAI key before this run.",
+          ? process.env.LUX_BILLING_MODE === "prepaid"
+            ? "Lux OpenAI access is ready."
+            : "The account OpenAI key is ready."
+          : process.env.LUX_BILLING_MODE === "prepaid"
+            ? "Lux OpenAI access is unavailable."
+            : "Add and validate the account OpenAI key before this run.",
     });
+    if (process.env.LUX_BILLING_MODE === "prepaid") {
+      const balance = await billingStatus(store);
+      const required = prepaidBudgetCents(result.agent.maxCostCents) * 13000;
+      result.checks.push({
+        label: "Prepaid credits",
+        status:
+          typeof balance.availableUsdMicros === "number" &&
+          balance.availableUsdMicros >= required
+            ? "pass"
+            : "fail",
+        detail: `This run reserves $${(required / 1000000).toFixed(2)} of prepaid credits. Add credits in Billing and credits if the balance is low.`,
+      });
+    }
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);

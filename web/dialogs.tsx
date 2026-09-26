@@ -912,3 +912,127 @@ export function ContinueRunDialog({
     </Dialog.Root>
   );
 }
+
+export function BillingDialog({
+  request,
+  close,
+}: {
+  request: RequestFn;
+  close: () => void;
+}) {
+  const [status, setStatus] = useState<{
+    enabled: boolean;
+    availableUsdMicros: number;
+    creditEnd: string;
+    purchases: { id: string; amount_cents: number; state: string }[];
+  }>();
+  const [amount, setAmount] = useState(2000);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const refresh = useCallback(() => {
+    request<typeof status>("/api/account/billing")
+      .then(setStatus)
+      .catch((cause) =>
+        setError(
+          cause instanceof Error ? cause.message : "Could not load billing.",
+        ),
+      );
+  }, [request]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+  const checkout = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ url: string }>(
+        "/api/account/billing/checkout",
+        "POST",
+        { amountCents: amount },
+      );
+      const url = new URL(result.url);
+      if (url.protocol !== "https:" || url.hostname !== "checkout.stripe.com")
+        throw new Error("Checkout link is invalid.");
+      window.location.assign(result.url);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not start checkout.",
+      );
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogFrame
+        id="billing-dialog"
+        title="Billing and credits"
+        description="Add credits before you start a run. Lux charges model use at the OpenAI price plus 30%."
+        onClose={close}
+        footer={
+          <>
+            <Button variant="secondary" onClick={close}>
+              Close
+            </Button>
+            <Button
+              disabled={!status?.enabled || busy}
+              onClick={() => void checkout()}
+            >
+              {busy ? "Opening checkout…" : `Add $${amount / 100} credits`}
+            </Button>
+          </>
+        }
+      >
+        {status?.enabled ? (
+          <>
+            <p>
+              Available credits:{" "}
+              <strong>
+                ${(status.availableUsdMicros / 1000000).toFixed(2)}
+              </strong>
+            </p>
+            <p>Choose an amount:</p>
+            <div className="billing-amounts">
+              {[2000, 5000, 10000].map((cents) => (
+                <Button
+                  key={cents}
+                  variant={amount === cents ? "primary" : "secondary"}
+                  onClick={() => setAmount(cents)}
+                >
+                  ${cents / 100}
+                </Button>
+              ))}
+            </div>
+            <p className="hint">
+              Credits are in US dollars and remain valid until December 31,
+              2099. Each run reserves its cost limit before it starts. Unused
+              credits return after the run ends.
+            </p>
+            {status.purchases.some(
+              (purchase) => purchase.state === "pending",
+            ) ? (
+              <p>
+                A payment is pending. Complete Checkout or wait for it to
+                expire.
+              </p>
+            ) : null}
+            <Button variant="secondary" onClick={refresh}>
+              Refresh balance
+            </Button>
+          </>
+        ) : (
+          <p>Loading credit balance…</p>
+        )}
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </DialogFrame>
+    </Dialog.Root>
+  );
+}
