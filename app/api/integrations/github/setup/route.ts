@@ -1,0 +1,33 @@
+import { auth } from "@clerk/nextjs/server";
+import { NextRequest, NextResponse } from "next/server";
+import { appOrigin } from "../../../../../src/agent-oauth";
+import { ensure } from "../../../../../src/domain";
+import { installationAuthorization } from "../../../../../src/github-deployments";
+import { failure } from "../../../../../src/hosted-api";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest) {
+  try {
+    const { userId } = await auth();
+    ensure(userId, "Sign in to connect GitHub.", 401);
+    const { url, cookie } = installationAuthorization(
+      request.cookies.get("lux_github_install")?.value,
+      `clerk:${userId}`,
+      request.nextUrl.searchParams.get("state"),
+      request.nextUrl.searchParams.get("installation_id"),
+    );
+    const response = NextResponse.redirect(url);
+    response.cookies.set("lux_github_install", cookie, {
+      httpOnly: true,
+      secure: new URL(appOrigin()).protocol === "https:",
+      sameSite: "lax",
+      path: "/api/integrations/github",
+      maxAge: 600,
+    });
+    return response;
+  } catch (error) {
+    return failure(error);
+  }
+}

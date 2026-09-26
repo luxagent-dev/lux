@@ -1,0 +1,343 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Select } from "@cloudflare/kumo/components/select";
+import type { Agent, Project } from "../src/domain.ts";
+import type { RequestFn } from "./model.ts";
+
+type Installation = { installation_id: number; account_login: string };
+type Rule = {
+  id: string;
+  installation_id: number;
+  repository_id: number;
+  repository_name: string;
+  environment: string;
+  agent_id: string;
+  enabled: boolean;
+  max_runs_per_day: number;
+  last_run_id: string | null;
+  last_result: string | null;
+};
+type Settings = {
+  configured: boolean;
+  installations: Installation[];
+  rules: Rule[];
+};
+type Repository = { id: number; full_name: string };
+
+export function GitHubDeployments({
+  request,
+  agents,
+  projects,
+  notify,
+}: {
+  request: RequestFn;
+  agents: Agent[];
+  projects: Project[];
+  notify: (message: string) => void;
+}) {
+  const [settings, setSettings] = useState<Settings>();
+  const [installation, setInstallation] = useState("");
+  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repository, setRepository] = useState("");
+  const [agent, setAgent] = useState("");
+  const [dailyLimit, setDailyLimit] = useState("5");
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const refresh = useCallback(async () => {
+    const next = await request<Settings>("/api/deployments/github");
+    setSettings(next);
+    setInstallation((current) =>
+      next.installations.some(
+        (item) => String(item.installation_id) === current,
+      )
+        ? current
+        : String(next.installations[0]?.installation_id || ""),
+    );
+  }, [request]);
+  useEffect(() => {
+    void refresh().catch((cause) =>
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not load GitHub deployments.",
+      ),
+    );
+  }, [refresh]);
+  useEffect(() => {
+    if (!installation) return;
+    let current = true;
+    setRepositories([]);
+    setRepository("");
+    setPage(1);
+    void request<{ repositories: Repository[]; hasMore: boolean }>(
+      `/api/deployments/github/repositories?installationId=${installation}&page=1`,
+    )
+      .then((result) => {
+        if (!current) return;
+        setRepositories(result.repositories);
+        setRepository(String(result.repositories[0]?.id || ""));
+        setHasMore(result.hasMore);
+      })
+      .catch((cause) => {
+        if (current)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not load repositories.",
+          );
+      });
+    return () => {
+      current = false;
+    };
+  }, [installation, request]);
+  const selectedAgent = agents.find((item) => item.id === agent);
+  const selectedProject = projects.find(
+    (item) => item.id === selectedAgent?.projectId,
+  );
+  const act = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not update deployment runs.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    const selectedRepository = repositories.find(
+      (item) => String(item.id) === repository,
+    );
+    if (!selectedRepository) return;
+    void act(async () => {
+      await request("/api/deployments/github/rules", "POST", {
+        installationId: Number(installation),
+        repositoryId: selectedRepository.id,
+        repositoryName: selectedRepository.full_name,
+        agentId: agent,
+        enabled: true,
+        maxRunsPerDay: Number(dailyLimit),
+      });
+      notify("Production deployment runs enabled.");
+    });
+  };
+  return (
+    <LayerCard className="chat-destination">
+      <div>
+        <h3>Run after deployment</h3>
+        <p>
+          Start a saved agent after a successful production deployment on
+          GitHub.
+        </p>
+        <p className="hint">
+          Your host must report deployment status to GitHub.
+        </p>
+      </div>
+      {settings && !settings.configured ? (
+        <p className="form-error">
+          GitHub deployment connection is not configured for Lux.
+        </p>
+      ) : null}
+      {settings?.configured ? (
+        <>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              window.location.assign("/api/integrations/github/start")
+            }
+          >
+            {settings.installations.length
+              ? "Add GitHub repository access"
+              : "Connect GitHub"}
+          </Button>
+          {settings.installations.length ? (
+            <form onSubmit={save} className="deployment-form">
+              <Select
+                label="GitHub account"
+                value={installation}
+                onValueChange={(value) => setInstallation(value || "")}
+                items={Object.fromEntries(
+                  settings.installations.map((item) => [
+                    String(item.installation_id),
+                    item.account_login,
+                  ]),
+                )}
+              />
+              <Select
+                label="Repository"
+                value={repository}
+                onValueChange={(value) => setRepository(value || "")}
+                items={Object.fromEntries(
+                  repositories.map((item) => [String(item.id), item.full_name]),
+                )}
+              />
+              {!repositories.length ? (
+                <p className="hint">
+                  No repositories are available for this GitHub account.
+                </p>
+              ) : null}
+              {hasMore ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      const next = await request<{
+                        repositories: Repository[];
+                        hasMore: boolean;
+                      }>(
+                        `/api/deployments/github/repositories?installationId=${installation}&page=${page + 1}`,
+                      );
+                      setRepositories((current) => [
+                        ...current,
+                        ...next.repositories,
+                      ]);
+                      setPage(page + 1);
+                      setHasMore(next.hasMore);
+                    })
+                  }
+                >
+                  Show more repositories
+                </Button>
+              ) : null}
+              <Select
+                label="Agent"
+                value={agent}
+                onValueChange={(value) => setAgent(value || "")}
+                items={Object.fromEntries(
+                  agents.map((item) => [item.id, item.name]),
+                )}
+              />
+              <Select
+                label="Maximum runs per 24 hours"
+                value={dailyLimit}
+                onValueChange={(value) => setDailyLimit(value || "5")}
+                items={{
+                  "1": "1 run",
+                  "3": "3 runs",
+                  "5": "5 runs",
+                  "10": "10 runs",
+                  "20": "20 runs",
+                }}
+              />
+              {selectedAgent ? (
+                <p className="hint">
+                  {selectedProject?.origin || "Project unavailable"} · Up to{" "}
+                  {selectedAgent.maxMinutes} minutes per run ·{" "}
+                  {selectedAgent.maxCostCents
+                    ? `$${(selectedAgent.maxCostCents / 100).toFixed(2)} estimated model cost limit`
+                    : "Set an agent cost limit before you enable this rule"}
+                  .
+                </p>
+              ) : null}
+              <Button
+                type="submit"
+                disabled={
+                  busy || !repository || !agent || !selectedAgent?.maxCostCents
+                }
+              >
+                Enable production runs
+              </Button>
+            </form>
+          ) : null}
+          {settings.rules.map((rule) => (
+            <div key={rule.id} className="deployment-rule">
+              <div>
+                <strong>{rule.repository_name}</strong>
+                <p>
+                  {agents.find((item) => item.id === rule.agent_id)?.name ||
+                    "Agent removed"}{" "}
+                  · {rule.enabled ? "On" : "Off"} · Up to{" "}
+                  {rule.max_runs_per_day} runs per 24 hours
+                </p>
+                {rule.last_result ? (
+                  <p>
+                    {rule.last_result}
+                    {rule.last_run_id ? (
+                      <>
+                        {" "}
+                        <a href={`#run/${rule.last_run_id}`}>Open run</a>
+                      </>
+                    ) : null}
+                  </p>
+                ) : null}
+              </div>
+              <div className="chat-actions">
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await request(
+                        `/api/deployments/github/rules/${rule.id}`,
+                        "PUT",
+                        { enabled: !rule.enabled },
+                      );
+                    })
+                  }
+                >
+                  {rule.enabled ? "Turn off" : "Turn on"}
+                </Button>
+                <Button
+                  variant="secondary-destructive"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await request(
+                        `/api/deployments/github/rules/${rule.id}`,
+                        "DELETE",
+                      );
+                    })
+                  }
+                >
+                  Remove
+                </Button>
+              </div>
+            </div>
+          ))}
+          {settings.installations.map((item) => (
+            <details key={item.installation_id}>
+              <summary>Manage {item.account_login} access</summary>
+              <p className="hint">
+                Disconnecting this account removes its deployment rules from
+                Lux. You can also remove the Lux app in GitHub.
+              </p>
+              <Button
+                variant="secondary-destructive"
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    await request(
+                      `/api/deployments/github/installations/${item.installation_id}`,
+                      "DELETE",
+                    );
+                  })
+                }
+              >
+                Disconnect {item.account_login}
+              </Button>
+            </details>
+          ))}
+        </>
+      ) : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </LayerCard>
+  );
+}

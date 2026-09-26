@@ -1264,6 +1264,21 @@ pre {
 .chat-destination p {
   margin: 0;
 }
+.deployment-form {
+  display: grid;
+  gap: 12px;
+}
+.deployment-rule {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-kumo-line);
+}
+.deployment-rule strong {
+  font-weight: 500;
+}
 .connection-controls summary {
   color: var(--color-kumo-contrast);
   cursor: pointer;

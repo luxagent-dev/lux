@@ -294,6 +294,12 @@ export const ACTIVE: RunState[] = [
 export interface Run extends RecordBase {
   agentId: string;
   scheduled?: boolean;
+  deployment?: {
+    repository: string;
+    deploymentId: number;
+    environment: string;
+    url: string;
+  };
   fixCheck?: {
     findingId: string;
     sourceRunId: string;
