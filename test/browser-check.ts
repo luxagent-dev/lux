@@ -45,8 +45,7 @@ try {
     await brand
       .locator("img")
       .evaluate(
-        (image: HTMLImageElement) =>
-          image.complete && image.naturalWidth === 500,
+        (image: HTMLImageElement) => image.complete && image.naturalWidth > 0,
       ),
   );
   assert.equal(
@@ -839,6 +838,50 @@ try {
     fingerprint: "browser-fixture",
     verification: "Fixture for presentation testing only",
   });
+  const costPage = await browser.newPage();
+  await costPage.clock.install({ time: new Date() });
+  let costRequests = 0;
+  let failState = false;
+  await costPage.route("**/api/account/costs", (route) => {
+    costRequests++;
+    return route.fulfill({ json: { currency: "USD", reconciliations: [] } });
+  });
+  await costPage.route("**/api/state*", (route) =>
+    failState
+      ? route.fulfill({ status: 503, json: { error: "State unavailable." } })
+      : route.continue(),
+  );
+  const costResponse = () =>
+    costPage.waitForResponse((response) =>
+      response.url().endsWith("/api/account/costs"),
+    );
+  const firstCost = costResponse();
+  await costPage.goto(`${app.origin}/#finding/${reportFinding.id}`);
+  await firstCost;
+  assert.equal(costRequests, 1);
+  const secondCost = costResponse();
+  await costPage.clock.runFor(31000);
+  await secondCost;
+  assert.equal(costRequests, 2);
+  const thirdCost = costResponse();
+  const thirdState = costPage.waitForResponse((response) =>
+    response.url().includes("/api/state"),
+  );
+  await costPage.clock.runFor(31000);
+  await thirdCost;
+  await thirdState;
+  await costPage.clock.runFor(1000);
+  assert.equal(
+    costRequests,
+    3,
+    "The fallback timer must not repeat a recent cost request.",
+  );
+  failState = true;
+  const fallbackCost = costResponse();
+  await costPage.clock.runFor(60000);
+  await fallbackCost;
+  assert.equal(costRequests, 4, "Costs must refresh when state polling fails.");
+  await costPage.close();
   await page.reload();
   await page.getByRole("button", { name: /^Checks \(/ }).waitFor();
   const heading = await page

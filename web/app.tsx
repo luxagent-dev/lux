@@ -99,6 +99,9 @@ type DialogName =
   | "integrations"
   | "connections";
 
+// Allow the 30-second state poll time to finish its cost request.
+const COST_REFRESH_MIN_AGE = 25000;
+
 export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
   const [detail, setDetail] = useState<Detail>();
@@ -134,6 +137,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const loading = useRef<Promise<void> | undefined>(undefined);
+  const costsLoading = useRef<Promise<void> | undefined>(undefined);
+  const costsUpdatedAt = useRef(0);
   const stateRevision = useRef<string | undefined>(undefined);
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
@@ -159,14 +164,32 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     [state?.csrf],
   );
 
-  const refreshCosts = useCallback(async () => {
-    const costs =
-      await request<NonNullable<State["costs"]>>("/api/account/costs");
-    setState((current) => (current ? { ...current, costs } : current));
-  }, [request]);
+  const refreshCosts = useCallback(
+    (minAgeMs = 0) => {
+      if (costsLoading.current) return costsLoading.current;
+      if (Date.now() - costsUpdatedAt.current < minAgeMs)
+        return Promise.resolve();
+      const pending = request<NonNullable<State["costs"]>>("/api/account/costs")
+        .then((costs) => {
+          costsUpdatedAt.current = Date.now();
+          setState((current) => (current ? { ...current, costs } : current));
+        })
+        .finally(() => {
+          costsLoading.current = undefined;
+        });
+      costsLoading.current = pending;
+      return pending;
+    },
+    [request],
+  );
 
   const refresh = useCallback(
-    (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
+    (
+      forceQueueFinding = false,
+      stateOnly = false,
+      ifChanged = false,
+      recentCosts = false,
+    ) => {
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
         try {
@@ -214,7 +237,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               setDetail(undefined);
             }
           }
-          void refreshCosts().catch(() => undefined);
+          void refreshCosts(
+            ifChanged || recentCosts ? COST_REFRESH_MIN_AGE : 0,
+          ).catch(() => undefined);
         } catch (cause) {
           setNotice(
             cause instanceof Error ? cause.message : "Cannot reach Lux.",
@@ -308,7 +333,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    void refresh(false, false, false, true);
   }, [refresh]);
 
   useEffect(() => {
@@ -319,7 +344,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     const interval = window.setInterval(poll, 30000);
     const visible = () => {
       if (document.visibilityState === "visible" && !loading.current)
-        void refresh(false, !["finding", "run"].includes(route.name));
+        void refresh(
+          false,
+          !["finding", "run"].includes(route.name),
+          false,
+          true,
+        );
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
@@ -331,7 +361,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible")
-        void refreshCosts().catch(() => undefined);
+        void refreshCosts(COST_REFRESH_MIN_AGE).catch(() => undefined);
     }, 60000);
     return () => window.clearInterval(interval);
   }, [refreshCosts]);
