@@ -129,7 +129,22 @@ export function localEnvironment(
     FLY_APP: "",
     FLY_API_TOKEN: "",
     FLY_IMAGE: "",
-    OPENAI_API_KEY: "",
+    LUX_BILLING_MODE: clerk.LUX_BILLING_MODE || "",
+    OPENAI_API_KEY:
+      clerk.LUX_BILLING_MODE === "prepaid" ? clerk.OPENAI_API_KEY || "" : "",
+    METRONOME_API_TOKEN:
+      clerk.LUX_BILLING_MODE === "prepaid"
+        ? clerk.METRONOME_API_TOKEN || ""
+        : "",
+    STRIPE_SECRET_KEY:
+      clerk.LUX_BILLING_MODE === "prepaid" ? clerk.STRIPE_SECRET_KEY || "" : "",
+    LUX_METRONOME_RATE_CARD_ID: clerk.LUX_METRONOME_RATE_CARD_ID || "",
+    LUX_METRONOME_CREDIT_PRODUCT_ID:
+      clerk.LUX_METRONOME_CREDIT_PRODUCT_ID || "",
+    LUX_METRONOME_DELIVERY_METHOD_ID:
+      clerk.LUX_METRONOME_DELIVERY_METHOD_ID || "",
+    LUX_STRIPE_CREDIT_PRODUCT_ID: clerk.LUX_STRIPE_CREDIT_PRODUCT_ID || "",
+    STRIPE_WEBHOOK_SECRET: clerk.STRIPE_WEBHOOK_SECRET || "",
     LUX_RUN_ID: "",
     LUX_RUN_TOKEN: "",
     LUX_MAX_MACHINES: "2",
@@ -160,6 +175,15 @@ async function clerkEnvironment() {
       "CLERK_WEBHOOK_SIGNING_SECRET",
       "CLERK_JWT_KEY",
       "LUX_CLERK_RELAY_TOKEN",
+      "LUX_BILLING_MODE",
+      "OPENAI_API_KEY",
+      "METRONOME_API_TOKEN",
+      "STRIPE_SECRET_KEY",
+      "LUX_METRONOME_RATE_CARD_ID",
+      "LUX_METRONOME_CREDIT_PRODUCT_ID",
+      "LUX_METRONOME_DELIVERY_METHOD_ID",
+      "LUX_STRIPE_CREDIT_PRODUCT_ID",
+      "STRIPE_WEBHOOK_SECRET",
     ].map((key) => [key, values[key] || ""]),
   );
 }

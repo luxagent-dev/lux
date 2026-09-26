@@ -18,6 +18,7 @@ import {
 } from "./domain.ts";
 import type { AgentInput, UsageLedger } from "./domain.ts";
 import { accountProvider } from "./account-openai.ts";
+import { reservePrepaid } from "./prepaid.ts";
 import { prepareFix } from "./fix-check.ts";
 import {
   nextEligibleScheduleTime,
@@ -225,6 +226,18 @@ export function missingServices() {
       : ["FLY_APP", "FLY_API_TOKEN", "FLY_IMAGE"]),
     "S3_BUCKET",
     "AWS_REGION",
+    ...(process.env.LUX_BILLING_MODE === "prepaid"
+      ? [
+          "OPENAI_API_KEY",
+          "METRONOME_API_TOKEN",
+          "STRIPE_SECRET_KEY",
+          "STRIPE_WEBHOOK_SECRET",
+          "LUX_METRONOME_RATE_CARD_ID",
+          "LUX_METRONOME_CREDIT_PRODUCT_ID",
+          "LUX_METRONOME_DELIVERY_METHOD_ID",
+          "LUX_STRIPE_CREDIT_PRODUCT_ID",
+        ]
+      : []),
   ].filter((name) => !process.env[name]);
 }
 
@@ -310,7 +323,10 @@ export async function enqueue(
       store,
       reservedMinutes,
     );
-    const run = await new Runner(store).startRun(agent.id, scheduled, fix);
+    const run = await reservePrepaid(
+      store,
+      await new Runner(store).startRun(agent.id, scheduled, fix),
+    );
     const token = randomBytes(32).toString("base64url");
     const attemptId = randomUUID();
     await store.query(

@@ -58,6 +58,7 @@ export interface State {
   usage?: UsageLedger;
   costs?: AccountCost;
   hosted?: boolean;
+  prepaid?: boolean;
   localTargets?: boolean;
   ready?: boolean;
   csrf: string;
@@ -93,6 +94,7 @@ export interface CostReport {
   model: { estimatedMicros: number; payer: "customer" };
   worker: { estimatedMicros: number; payer: "lux"; chargedMinutes: number };
   totalEstimatedMicros: number;
+  markupPercent?: number;
   tokens: { input: number; cachedInput: number; output: number };
   modelUsage: {
     sessionId: string;

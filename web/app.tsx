@@ -47,6 +47,7 @@ import { runLimits } from "../src/run-limits.ts";
 import { scheduledRunLimit } from "../src/schedule.ts";
 import type { Activity, Agent, Evidence, Finding, Run } from "../src/domain.ts";
 import {
+  BillingDialog,
   ConfirmDialog,
   ContinueRunDialog,
   type Confirmation,
@@ -91,7 +92,12 @@ import { LinearFindingDialog } from "./linear.tsx";
 import { FindingQueueSettingsDialog } from "./finding-queue-settings.tsx";
 
 type DialogName =
-  "workspace" | "tokens" | "openai" | "integrations" | "connections";
+  | "workspace"
+  | "tokens"
+  | "openai"
+  | "billing"
+  | "integrations"
+  | "connections";
 
 export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
@@ -114,6 +120,14 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [runTab, setRunTab] = useState("overview");
   const [editor, setEditor] = useState<EditorState>();
   const [dialog, setDialog] = useState<DialogName>();
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("billing")) {
+      setDialog("billing");
+      url.searchParams.delete("billing");
+      window.history.replaceState(null, "", url);
+    }
+  }, []);
   const [alertAgentId, setAlertAgentId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const preflightRef = useRef("");
@@ -421,7 +435,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     setEditor(next);
   };
   const start = (agentId: string) => {
-    if (state?.hosted && !state.keyPresent) setDialog("openai");
+    if (state?.hosted && !state.keyPresent)
+      setDialog(state.prepaid ? "billing" : "openai");
     else if (!preflightRef.current) {
       preflightRef.current = agentId;
       setNotice("");
@@ -623,6 +638,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       {dialog === "connections" ? (
         <AgentConnectionDialog
           request={request}
+          prepaid={!!state?.prepaid}
           close={() => setDialog(undefined)}
         />
       ) : null}
@@ -635,6 +651,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           close={() => setDialog(undefined)}
           refresh={refresh}
         />
+      ) : null}
+      {dialog === "billing" ? (
+        <BillingDialog request={request} close={() => setDialog(undefined)} />
       ) : null}
       {dialog === "integrations" ? (
         <ConnectionsDialog
@@ -794,12 +813,18 @@ function workspaceSettingsActions(
             icon: <ShieldCheckIcon />,
             select: () => setDialog("tokens"),
           },
-          {
-            label: "OpenAI key",
-            icon: <KeyIcon />,
-            detail: connectionText(state),
-            select: () => setDialog("openai"),
-          },
+          state.prepaid
+            ? {
+                label: "Billing and credits",
+                icon: <KeyIcon />,
+                select: () => setDialog("billing"),
+              }
+            : {
+                label: "OpenAI key",
+                icon: <KeyIcon />,
+                detail: connectionText(state),
+                select: () => setDialog("openai"),
+              },
           {
             label: "Credentials",
             icon: <KeyIcon />,
@@ -1043,7 +1068,11 @@ function UsageCard({ state }: { state: State }) {
             <h3>Cost estimates</h3>
             <Grid variant="4up" className="usage-grid">
               <Metric
-                label="OpenAI, paid by you"
+                label={
+                  state.prepaid
+                    ? "Model use, paid from credits"
+                    : "OpenAI, paid by you"
+                }
                 value={dollars(state.costs.modelEstimatedMicros)}
               />
               <Metric
@@ -2557,7 +2586,12 @@ function RunCostCard({ cost }: { cost: CostReport }) {
         </p>
       </div>
       <div>
-        <p>OpenAI, paid by you: {dollars(cost.model.estimatedMicros)}</p>
+        <p>
+          {cost.markupPercent
+            ? `Model use, including ${cost.markupPercent}% markup`
+            : "OpenAI, paid by you"}
+          : {dollars(cost.model.estimatedMicros)}
+        </p>
         <p>Worker, paid by Lux: {dollars(cost.worker.estimatedMicros)}</p>
         <p>
           {cost.tokens.input.toLocaleString()} input tokens,{" "}

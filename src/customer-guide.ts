@@ -10,6 +10,7 @@ import {
   continuationSchema,
 } from "./domain.ts";
 import { scopes } from "./customer-access.ts";
+import { prepaidMode } from "./prepaid.ts";
 
 export const customerGuide = {
   version: 1,
@@ -18,8 +19,9 @@ export const customerGuide = {
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
-  openaiKey:
-    "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
+  openaiKey: prepaidMode()
+    ? "Lux provides OpenAI access for prepaid runs. Add credits in Billing and credits in the signed-in dashboard. GET /account/openai-key shows access status. Runs reserve credits before they start. Model use costs the OpenAI rate plus 30 percent."
+    : "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues each new confirmed finding and each verified recurrence after a fix (finding.reopened) in the same database transaction as the finding update. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:
@@ -30,7 +32,9 @@ export const customerGuide = {
     "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
   continuation:
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-240}. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped runs with confirmed worker, session, and resource cleanup and no uncertain writes can continue. Scope and original assignment stay unchanged. Counters and evidence remain; continuation.actionLimit and toolCallLimit are cumulative limits for the new allocation. Browser identities and temporary credentials are fresh. A new request must use the current continuation number. No schedule is enabled.",
-  cost: "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the optional maxCostCents limit. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A configured cost limit stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
+  cost: prepaidMode()
+    ? "GET /runs/{id}/cost reports model tokens and estimates. Add prepaid USD credits in the signed-in dashboard. Lux charges model use at the OpenAI rate plus 30 percent and reserves a run budget before it starts. Any unused reservation returns after Lux confirms model use. Credits remain valid until December 31, 2099. Lux pays worker costs."
+    : "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the optional maxCostCents limit. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A configured cost limit stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
   operations: [
     [
       "GET",
@@ -81,13 +85,22 @@ export const customerGuide = {
       "read",
       "Account cost estimates and provider bill records",
     ],
-    ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
-    [
-      "DELETE",
-      "/account/openai-key",
-      "credentials",
-      "Remove the saved key after run cleanup",
-    ],
+    ...(!prepaidMode()
+      ? [
+          [
+            "PUT",
+            "/account/openai-key",
+            "credentials",
+            "Validate and save {apiKey}",
+          ],
+          [
+            "DELETE",
+            "/account/openai-key",
+            "credentials",
+            "Remove the saved key after run cleanup",
+          ],
+        ]
+      : []),
     [
       "GET",
       "/account/webhook",

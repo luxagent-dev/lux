@@ -47,6 +47,7 @@ export default async function Page({
   await requireActiveAccount(owner);
   return (
     <OAuthConsent
+      prepaid={process.env.LUX_BILLING_MODE === "prepaid"}
       name={authorization.name}
       callback={new URL(authorization.redirect).origin}
       ticket={consentTicket(owner, authorization)}

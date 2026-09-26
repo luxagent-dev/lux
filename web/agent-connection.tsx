@@ -13,12 +13,14 @@ export function OAuthConsent({
   permissions,
   ticket,
   csrf,
+  prepaid,
 }: {
   name: string;
   callback: string;
   permissions: string[];
   ticket: string;
   csrf: string;
+  prepaid: boolean;
 }) {
   return (
     <main className="connection-page">
@@ -36,8 +38,9 @@ export function OAuthConsent({
         ))}
       </ul>
       <p>
-        Runs use your OpenAI key and Lux account limits. You can disconnect this
-        application in Settings. The connection expires after 90 days.
+        Runs use {prepaid ? "your prepaid credits" : "your OpenAI key"} and Lux
+        account limits. You can disconnect this application in Settings. The
+        connection expires after 90 days.
       </p>
       <form action="/oauth/consent" method="post">
         <input type="hidden" name="ticket" value={ticket} />
@@ -70,9 +73,11 @@ type Connection = {
 export function AgentConnectionDialog({
   request,
   close,
+  prepaid,
 }: {
   request: RequestFn;
   close: () => void;
+  prepaid: boolean;
 }) {
   const [connections, setConnections] = useState<Connection[]>();
   const [error, setError] = useState("");
@@ -144,9 +149,11 @@ export function AgentConnectionDialog({
           {copied ? "Copied" : "Copy address"}
         </Button>
         <p>
-          After connection, ask your agent to use Lux. Your OpenAI key must be
-          saved before a run can start. Target account passwords are separate
-          from your Lux sign-in.
+          After connection, ask your agent to use Lux.{" "}
+          {prepaid
+            ? "Add credits in Billing and credits before a run can start."
+            : "Your OpenAI key must be saved before a run can start."}{" "}
+          Target account passwords are separate from your Lux sign-in.
         </p>
         <h2>Connected applications</h2>
         {connections === undefined && !error ? (

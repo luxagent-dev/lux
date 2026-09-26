@@ -52,6 +52,13 @@ export function providerError(error: unknown, modelLookup = false) {
   );
 }
 export async function openaiKeyStatus(store: PostgresStore) {
+  if (process.env.LUX_BILLING_MODE === "prepaid")
+    return {
+      configured: !!process.env.OPENAI_API_KEY,
+      validated: !!process.env.OPENAI_API_KEY,
+      updatedAt: null,
+      model: MODEL,
+    };
   const row = (
     await store.query(
       "SELECT value IS NOT NULL AS configured,validated,updated_at,deleted_at FROM lux_openai_keys WHERE owner=$1",
@@ -66,6 +73,14 @@ export async function openaiKeyStatus(store: PostgresStore) {
   };
 }
 export async function accountProvider(store: PostgresStore, cleanup = false) {
+  if (process.env.LUX_BILLING_MODE === "prepaid") {
+    ensure(
+      process.env.OPENAI_API_KEY,
+      "OpenAI service key is unavailable.",
+      503,
+    );
+    return new AgentsAPI(process.env.OPENAI_API_KEY, cleanup ? 10000 : 30000);
+  }
   const row = (
     await store.query(
       "SELECT value,validated,deleted_at FROM lux_openai_keys WHERE owner=$1",
@@ -99,6 +114,11 @@ async function requireIdle(store: PostgresStore) {
   );
 }
 export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
+  ensure(
+    process.env.LUX_BILLING_MODE !== "prepaid",
+    "Lux manages the OpenAI key for prepaid runs.",
+    409,
+  );
   const { apiKey } = openAIKeySchema.parse(input);
   if (!/^sk-(?!admin-)[A-Za-z0-9_-]{7,}$/.test(apiKey))
     throw new OpenAIKeyError(
@@ -131,6 +151,11 @@ export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
   });
 }
 export async function deleteOpenAIKey(store: PostgresStore) {
+  ensure(
+    process.env.LUX_BILLING_MODE !== "prepaid",
+    "Lux manages the OpenAI key for prepaid runs.",
+    409,
+  );
   return store.transaction(async () => {
     await requireIdle(store);
     await store.query(

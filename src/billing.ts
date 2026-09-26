@@ -1,0 +1,494 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { ensure, UserError } from "./domain.ts";
+import { PostgresStore } from "./postgres.ts";
+import { prepaidMode } from "./prepaid.ts";
+
+const creditEnd = "2099-12-31T00:00:00.000Z";
+const amountSchema = z
+  .object({ amountCents: z.number().int().min(2000).max(50000) })
+  .strict();
+
+type StripeObject = {
+  id: string;
+  url?: string;
+  payment_status?: string;
+  status?: string;
+  customer?: string;
+  amount_total?: number;
+  currency?: string;
+  metadata?: { purchase_id?: string; owner?: string };
+};
+
+async function stripe(
+  path: string,
+  form?: URLSearchParams,
+  idempotencyKey?: string,
+): Promise<StripeObject> {
+  ensure(process.env.STRIPE_SECRET_KEY, "Stripe is unavailable.", 503);
+  const response = await fetch(`https://api.stripe.com/v1/${path}`, {
+    method: form ? "POST" : "GET",
+    headers: {
+      authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`,
+      ...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+    },
+    body: form?.toString(),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok)
+    throw new UserError(
+      "Stripe could not complete billing. Try again later.",
+      503,
+    );
+  return response.json();
+}
+
+async function metronome(path: string, body?: unknown): Promise<any> {
+  ensure(process.env.METRONOME_API_TOKEN, "Metronome is unavailable.", 503);
+  const response = await fetch(`https://api.metronome.com${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      authorization: `Bearer ${process.env.METRONOME_API_TOKEN}`,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok)
+    throw new UserError(
+      "Metronome could not complete billing. Try again later.",
+      503,
+    );
+  return (await response.json()).data;
+}
+
+async function provision(store: PostgresStore) {
+  ensure(
+    process.env.LUX_METRONOME_RATE_CARD_ID &&
+      process.env.LUX_METRONOME_DELIVERY_METHOD_ID,
+    "Billing setup is incomplete.",
+    503,
+  );
+  await store.query(
+    "INSERT INTO lux_prepaid_accounts(owner) VALUES($1) ON CONFLICT DO NOTHING",
+    [store.owner],
+  );
+  let account = (
+    await store.query(
+      "SELECT * FROM lux_prepaid_accounts WHERE owner=$1 FOR UPDATE",
+      [store.owner],
+    )
+  ).rows[0];
+  if (!account.stripe_customer_id) {
+    const customer = await stripe(
+      "customers",
+      new URLSearchParams({
+        description: `Lux account ${store.owner}`,
+        "metadata[lux_owner]": store.owner,
+      }),
+      `lux-customer-${store.owner}`,
+    );
+    ensure(customer.id.startsWith("cus_"), "Stripe customer is invalid.", 503);
+    await store.query(
+      "UPDATE lux_prepaid_accounts SET stripe_customer_id=$2 WHERE owner=$1",
+      [store.owner, customer.id],
+    );
+    account.stripe_customer_id = customer.id;
+  }
+  if (!account.metronome_customer_id) {
+    const listed = await metronome(
+      `/v1/customers?ingest_alias=${encodeURIComponent(store.owner)}`,
+    );
+    const customer =
+      listed?.[0] ||
+      (await metronome("/v1/customers", {
+        name: `Lux ${store.owner}`,
+        ingest_aliases: [store.owner],
+        customer_billing_provider_configurations: [
+          {
+            billing_provider: "stripe",
+            delivery_method_id: process.env.LUX_METRONOME_DELIVERY_METHOD_ID,
+            configuration: {
+              stripe_customer_id: account.stripe_customer_id,
+              stripe_collection_method: "charge_automatically",
+            },
+          },
+        ],
+      }));
+    ensure(
+      z.string().uuid().safeParse(customer?.id).success,
+      "Metronome customer is invalid.",
+      503,
+    );
+    await store.query(
+      "UPDATE lux_prepaid_accounts SET metronome_customer_id=$2 WHERE owner=$1",
+      [store.owner, customer.id],
+    );
+    account.metronome_customer_id = customer.id;
+  }
+  if (!account.metronome_contract_id) {
+    const contracts = await metronome("/v2/contracts/list", {
+      customer_id: account.metronome_customer_id,
+    });
+    const existing = contracts?.find(
+      (item: { name?: string }) => item.name === `Lux prepaid ${store.owner}`,
+    );
+    const contract =
+      existing ||
+      (await metronome("/v1/contracts/create", {
+        customer_id: account.metronome_customer_id,
+        name: `Lux prepaid ${store.owner}`,
+        starting_at: new Date(
+          Math.floor(Date.now() / 3600000) * 3600000,
+        ).toISOString(),
+        rate_card_id: process.env.LUX_METRONOME_RATE_CARD_ID,
+        billing_provider_configuration: {
+          billing_provider: "stripe",
+          delivery_method: "direct_to_billing_provider",
+        },
+      }));
+    ensure(
+      z.string().uuid().safeParse(contract?.id).success,
+      "Metronome contract is invalid.",
+      503,
+    );
+    await store.query(
+      "UPDATE lux_prepaid_accounts SET metronome_contract_id=$2 WHERE owner=$1",
+      [store.owner, contract.id],
+    );
+    account.metronome_contract_id = contract.id;
+  }
+  return account;
+}
+
+export async function billingStatus(store: PostgresStore) {
+  if (!prepaidMode()) return { enabled: false };
+  const pendingPayment = (
+    await store.query(
+      "SELECT id,stripe_checkout_session_id FROM lux_prepaid_purchases WHERE owner=$1 AND state='pending' ORDER BY created_at DESC LIMIT 1",
+      [store.owner],
+    )
+  ).rows[0];
+  if (pendingPayment?.stripe_checkout_session_id) {
+    const session = await stripe(
+      `checkout/sessions/${pendingPayment.stripe_checkout_session_id}`,
+    );
+    if (session.payment_status === "paid") {
+      try {
+        await store.transaction(() => releaseCredits(store, pendingPayment.id));
+      } catch {
+        console.error("Credit grant needs another attempt.");
+      }
+    } else if (session.status === "expired") {
+      await store.query(
+        "UPDATE lux_prepaid_purchases SET state='failed',updated_at=now() WHERE id=$1 AND owner=$2 AND state='pending'",
+        [pendingPayment.id, store.owner],
+      );
+    }
+  }
+  const account = (
+    await store.query(
+      "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows[0];
+  const pending = (
+    await store.query(
+      "SELECT id,amount_cents,state,created_at FROM lux_prepaid_purchases WHERE owner=$1 ORDER BY created_at DESC LIMIT 10",
+      [store.owner],
+    )
+  ).rows;
+  return {
+    enabled: true,
+    currency: "usd",
+    markupPercent: 30,
+    minimumCents: 2000,
+    maximumCents: 50000,
+    creditEnd,
+    availableUsdMicros: Number(account?.available_usd_micros || 0),
+    purchases: pending,
+  };
+}
+
+export async function createCheckout(store: PostgresStore, input: unknown) {
+  ensure(prepaidMode(), "Prepaid billing is not enabled.", 404);
+  ensure(process.env.APP_ORIGIN, "App origin is unavailable.", 503);
+  const { amountCents } = amountSchema.parse(input);
+  return store.transaction(async () => {
+    const account = await provision(store);
+    let purchase = (
+      await store.query(
+        "SELECT * FROM lux_prepaid_purchases WHERE owner=$1 AND state='pending' ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+        [store.owner],
+      )
+    ).rows[0];
+    if (purchase?.stripe_checkout_session_id) {
+      const session = await stripe(
+        `checkout/sessions/${purchase.stripe_checkout_session_id}`,
+      );
+      if (session.payment_status === "paid") {
+        await releaseCredits(store, purchase.id);
+        purchase = null;
+      } else if (session.status === "expired") {
+        await store.query(
+          "UPDATE lux_prepaid_purchases SET state='failed',updated_at=now() WHERE id=$1",
+          [purchase.id],
+        );
+        purchase = null;
+      } else {
+        ensure(
+          purchase.amount_cents === amountCents,
+          "Finish the current credit purchase first.",
+          409,
+        );
+        ensure(session.url, "Checkout session is unavailable.", 503);
+        return { url: session.url };
+      }
+    }
+    if (purchase && purchase.amount_cents !== amountCents)
+      throw new UserError("Finish the current credit purchase first.", 409);
+    const id = purchase?.id || randomUUID();
+    if (!purchase)
+      await store.query(
+        "INSERT INTO lux_prepaid_purchases(id,owner,amount_cents,state) VALUES($1,$2,$3,'pending')",
+        [id, store.owner, amountCents],
+      );
+    const form = new URLSearchParams({
+      mode: "payment",
+      customer: account.stripe_customer_id,
+      success_url: `${process.env.APP_ORIGIN}/?billing=success`,
+      cancel_url: `${process.env.APP_ORIGIN}/?billing=cancel`,
+      "line_items[0][price_data][currency]": "usd",
+      "line_items[0][price_data][product]":
+        process.env.LUX_STRIPE_CREDIT_PRODUCT_ID || "",
+      "line_items[0][price_data][unit_amount]": String(amountCents),
+      "line_items[0][quantity]": "1",
+      "metadata[purchase_id]": id,
+      "metadata[owner]": store.owner,
+      "payment_intent_data[metadata][purchase_id]": id,
+    });
+    ensure(
+      process.env.LUX_STRIPE_CREDIT_PRODUCT_ID,
+      "Credit product is unavailable.",
+      503,
+    );
+    const session = await stripe(
+      "checkout/sessions",
+      form,
+      `lux-purchase-${id}`,
+    );
+    ensure(session.id.startsWith("cs_"), "Checkout session is invalid.", 503);
+    ensure(session.url, "Checkout session is unavailable.", 503);
+    await store.query(
+      "UPDATE lux_prepaid_purchases SET stripe_checkout_session_id=$2,updated_at=now() WHERE id=$1",
+      [id, session.id],
+    );
+    return { url: session.url };
+  });
+}
+
+async function releaseCredits(store: PostgresStore, purchaseId: string) {
+  const purchase = (
+    await store.query(
+      "SELECT * FROM lux_prepaid_purchases WHERE id=$1 AND owner=$2 FOR UPDATE",
+      [purchaseId, store.owner],
+    )
+  ).rows[0];
+  if (!purchase || purchase.state === "paid") return;
+  ensure(
+    purchase.stripe_checkout_session_id,
+    "Purchase session is unavailable.",
+    503,
+  );
+  const session = await stripe(
+    `checkout/sessions/${purchase.stripe_checkout_session_id}`,
+  );
+  ensure(session.payment_status === "paid", "Payment is not complete.", 409);
+  const account = (
+    await store.query(
+      "SELECT * FROM lux_prepaid_accounts WHERE owner=$1 FOR UPDATE",
+      [store.owner],
+    )
+  ).rows[0];
+  ensure(
+    account?.metronome_contract_id && account?.metronome_customer_id,
+    "Billing account is unavailable.",
+    503,
+  );
+  ensure(
+    session.id === purchase.stripe_checkout_session_id &&
+      session.customer === account.stripe_customer_id &&
+      session.metadata?.purchase_id === purchaseId &&
+      session.metadata.owner === store.owner &&
+      session.currency === "usd" &&
+      session.amount_total === purchase.amount_cents,
+    "Paid checkout does not match this credit purchase.",
+    503,
+  );
+  const name = `Lux credits ${purchaseId}`;
+  const contract = await metronome("/v2/contracts/get", {
+    customer_id: account.metronome_customer_id,
+    contract_id: account.metronome_contract_id,
+  });
+  let commit = contract?.commits?.find(
+    (item: { name?: string }) => item.name === name,
+  );
+  if (!commit) {
+    const now = new Date(
+      Math.floor(Date.now() / 3600000) * 3600000,
+    ).toISOString();
+    try {
+      await metronome("/v2/contracts/edit", {
+        customer_id: account.metronome_customer_id,
+        contract_id: account.metronome_contract_id,
+        uniqueness_key: `lux-${purchaseId}`,
+        add_commits: [
+          {
+            name,
+            product_id: process.env.LUX_METRONOME_CREDIT_PRODUCT_ID,
+            type: "prepaid",
+            rate_type: "commit_rate",
+            priority: 100,
+            access_schedule: {
+              schedule_items: [
+                {
+                  amount: purchase.amount_cents,
+                  starting_at: now,
+                  ending_before: creditEnd,
+                },
+              ],
+            },
+          },
+        ],
+      });
+    } catch (error) {
+      const current = await metronome("/v2/contracts/get", {
+        customer_id: account.metronome_customer_id,
+        contract_id: account.metronome_contract_id,
+      });
+      commit = current?.commits?.find(
+        (item: { name?: string }) => item.name === name,
+      );
+      if (!commit) throw error;
+    }
+    if (!commit) {
+      const current = await metronome("/v2/contracts/get", {
+        customer_id: account.metronome_customer_id,
+        contract_id: account.metronome_contract_id,
+      });
+      commit = current?.commits?.find(
+        (item: { name?: string }) => item.name === name,
+      );
+    }
+  }
+  ensure(commit?.id, "Metronome did not confirm the credit grant.", 503);
+  ensure(
+    commit.product?.id === process.env.LUX_METRONOME_CREDIT_PRODUCT_ID &&
+      commit.type?.toLowerCase() === "prepaid" &&
+      commit.access_schedule?.schedule_items?.reduce(
+        (total: number, item: { amount: number }) =>
+          total + Number(item.amount),
+        0,
+      ) === purchase.amount_cents,
+    "Metronome credit grant does not match this purchase.",
+    503,
+  );
+  await store.query(
+    "UPDATE lux_prepaid_purchases SET state='paid',metronome_commit_id=$2,updated_at=now() WHERE id=$1",
+    [purchaseId, commit.id],
+  );
+  await store.query(
+    "UPDATE lux_prepaid_accounts SET available_usd_micros=available_usd_micros+$2,updated_at=now() WHERE owner=$1",
+    [store.owner, purchase.amount_cents * 10000],
+  );
+}
+
+export function verifyStripeBillingSignature(
+  body: Buffer,
+  signature: string | null,
+  secret: string,
+  now = Date.now(),
+) {
+  const parts = signature?.split(",") || [];
+  const timestamp = parts
+    .find((part) => part.trim().startsWith("t="))
+    ?.trim()
+    .slice(2);
+  const signatures = parts
+    .filter((part) => part.trim().startsWith("v1="))
+    .map((part) => part.trim().slice(3));
+  ensure(
+    timestamp &&
+      /^\d+$/.test(timestamp) &&
+      Math.abs(now / 1000 - Number(timestamp)) < 300,
+    "Invalid webhook time.",
+    401,
+  );
+  const expected = createHmac("sha256", secret)
+    .update(`${timestamp}.`)
+    .update(body)
+    .digest("hex");
+  ensure(
+    signatures.some(
+      (value) =>
+        value.length === expected.length &&
+        timingSafeEqual(Buffer.from(value), Buffer.from(expected)),
+    ),
+    "Invalid webhook signature.",
+    401,
+  );
+}
+
+export async function handleStripeBillingWebhook(request: Request) {
+  ensure(
+    prepaidMode() && process.env.STRIPE_WEBHOOK_SECRET,
+    "Billing webhook is unavailable.",
+    503,
+  );
+  const body = Buffer.from(await request.arrayBuffer());
+  ensure(body.length <= 65536, "Webhook body is too large.", 413);
+  verifyStripeBillingSignature(
+    body,
+    request.headers.get("stripe-signature"),
+    process.env.STRIPE_WEBHOOK_SECRET,
+  );
+  const event = JSON.parse(body.toString()) as {
+    type?: string;
+    data?: { object?: StripeObject };
+  };
+  if (
+    ![
+      "checkout.session.completed",
+      "checkout.session.async_payment_succeeded",
+    ].includes(event.type || "")
+  )
+    return Response.json({ received: true });
+  const session = event.data?.object;
+  const id = session?.metadata?.purchase_id;
+  const owner = session?.metadata?.owner;
+  ensure(
+    id &&
+      z.string().uuid().safeParse(id).success &&
+      owner &&
+      owner.length < 200,
+    "Invalid purchase event.",
+    400,
+  );
+  const store = new PostgresStore(owner);
+  await store.transaction(async () => {
+    const row = (
+      await store.query(
+        "SELECT stripe_checkout_session_id FROM lux_prepaid_purchases WHERE id=$1 AND owner=$2",
+        [id, owner],
+      )
+    ).rows[0];
+    ensure(
+      row?.stripe_checkout_session_id === session?.id,
+      "Unknown purchase session.",
+      400,
+    );
+    await releaseCredits(store, id);
+  });
+  return Response.json({ received: true });
+}

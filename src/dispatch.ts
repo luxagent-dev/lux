@@ -11,6 +11,7 @@ import { ensure } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
+import { deliverPrepaidUsage, prepaidMode, settlePrepaid } from "./prepaid.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 
@@ -201,8 +202,10 @@ async function dispatchCurrent(
              WHERE owner=$1 AND attempt_id=$2`,
             [job.owner, job.attempt_id, machine.id],
           );
+        const costLimitCents =
+          run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
         if (
-          run.snapshot.agent.maxCostCents &&
+          costLimitCents &&
           ["running", "verifying", "paused", "pausing", "blocked"].includes(
             run.state,
           )
@@ -210,7 +213,7 @@ async function dispatchCurrent(
           const cost = await runCost(store, run);
           if (
             cost.meteringUnknown ||
-            cost.totalEstimatedMicros >= run.snapshot.agent.maxCostCents * 10000
+            cost.totalEstimatedMicros >= costLimitCents * 10000
           ) {
             await store.update("run", run.id, {
               state: "stopping",
@@ -403,6 +406,29 @@ async function dispatchCurrent(
   );
   for (const row of deleted.rows)
     await eraseDeletedAccountKey(new PostgresStore(row.owner));
+  if (prepaidMode()) {
+    const billing = await pool.query(
+      `SELECT r.owner,r.run_id FROM lux_prepaid_reservations r
+       JOIN lux_records x ON x.owner=r.owner AND x.id=r.run_id AND x.kind='run'
+       WHERE r.settled_at IS NULL
+         AND x.data->>'state' IN ('completed','stopped','failed')
+         AND NOT EXISTS (SELECT 1 FROM lux_jobs j WHERE j.run_id=r.run_id AND j.state<>'retired')
+       ORDER BY x.sequence LIMIT 5`,
+    );
+    for (const row of billing.rows) {
+      try {
+        const account = new PostgresStore(row.owner);
+        await settlePrepaid(account, await account.get("run", row.run_id));
+      } catch {
+        console.error("Prepaid settlement needs another attempt.");
+      }
+    }
+    try {
+      await deliverPrepaidUsage(new PostgresStore("__billing__"));
+    } catch {
+      console.error("Metronome usage delivery needs another attempt.");
+    }
+  }
   if (startWork && Date.now() - started < 45000)
     try {
       await deliverPendingWebhooks(3, started + 55000);
