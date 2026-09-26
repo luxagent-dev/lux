@@ -20,6 +20,7 @@ try {
       projectId: project.id,
       name: "Docs reader",
       task: "Read the docs",
+      maxCostCents: 500,
     }),
   );
   const run = await app.runner.startRun(agent.id);
@@ -157,6 +158,104 @@ try {
     .click();
   await page.getByRole("link", { name: repeated.title, exact: true }).waitFor();
   assert.equal(await page.locator(".finding-summary").count(), 0);
+  await page.route("**/api/state*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...(await response.json()), hosted: true } });
+  });
+  let linearConnected = false;
+  await page.route("**/api/integrations/linear", (route) =>
+    route.fulfill({ json: { connected: linearConnected } }),
+  );
+  await page.route(`**/api/findings/${original.id}/linear`, (route) =>
+    route.fulfill({ json: null }),
+  );
+  await page.route("**/api/integrations/linear/teams", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          name: "Docs",
+          key: "DOC",
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/integrations/linear/issues?*", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/integrations/linear/start?*", (route) => {
+    assert.equal(
+      new URL(route.request().url()).searchParams.get("findingId"),
+      original.id,
+    );
+    linearConnected = true;
+    return route.fulfill({
+      status: 302,
+      headers: {
+        location: `${app.origin}/?linear=connected&findingId=${original.id}#finding/${original.id}`,
+      },
+    });
+  });
+  await page.goto(`${app.origin}/#finding/${original.id}`);
+  await page.getByRole("button", { name: "Linear issue" }).click();
+  await page.getByRole("button", { name: "Connect Linear" }).click();
+  await page.getByLabel("Search issues").waitFor();
+  assert.equal(new URL(page.url()).hash, `#finding/${original.id}`);
+  await page.getByRole("button", { name: "Close Linear issue" }).click();
+  await page.route("**/api/deployments/github", (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        installations: [{ installation_id: 12, account_login: "example" }],
+        rules: [],
+      },
+    }),
+  );
+  await page.route("**/api/deployments/github/repositories?*", (route) =>
+    route.fulfill({
+      json: {
+        repositories: [{ id: 34, full_name: "example/docs" }],
+        hasMore: false,
+      },
+    }),
+  );
+  await page.goto(`${app.origin}/#agent/${agent.id}`);
+  await page.getByRole("button", { name: "Run after deployment" }).click();
+  await page.getByText("Repository: example/docs").waitFor();
+  await page.getByText("Agent: Docs reader").waitFor();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Repository" }).count(),
+    0,
+  );
+  assert.match(
+    await page
+      .getByRole("combobox", { name: "Maximum runs per 24 hours" })
+      .innerText(),
+    /1 run/,
+  );
+  await page.getByRole("button", { name: "Close Connections" }).click();
+  app.store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Second reader",
+      task: "Read the second page",
+      maxCostCents: 500,
+    }),
+  );
+  await page.goto(
+    `${app.origin}/?github=connected&agentId=${agent.id}#agent/${agent.id}`,
+  );
+  await page.getByText("Repository: example/docs").waitFor();
+  assert.match(
+    await page.getByRole("combobox", { name: "Agent" }).innerText(),
+    /Docs reader/,
+  );
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Finding history, grouping, direct links and mobile checks passed.",

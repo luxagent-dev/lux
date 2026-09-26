@@ -39,7 +39,8 @@ function clientId() {
 export function linearCallback() {
   return `${appOrigin()}/api/integrations/linear/callback`;
 }
-export function linearAuthorization(owner: string) {
+export function linearAuthorization(owner: string, findingId?: string) {
+  if (findingId) findingId = z.string().uuid().parse(findingId);
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -55,7 +56,13 @@ export function linearAuthorization(owner: string) {
     prompt: "consent",
   }).toString();
   const cookie = seal(
-    JSON.stringify({ owner, state, verifier, expires: Date.now() + 600000 }),
+    JSON.stringify({
+      owner,
+      state,
+      verifier,
+      findingId,
+      expires: Date.now() + 600000,
+    }),
     "linear-oauth-state",
   );
   return { url: url.toString(), cookie };
@@ -72,6 +79,7 @@ export function linearOAuthState(cookie: string, owner: string, state: string) {
       owner: z.string(),
       state: z.string(),
       verifier: z.string(),
+      findingId: z.string().uuid().optional(),
       expires: z.number(),
     })
     .safeParse(decoded);
@@ -83,7 +91,7 @@ export function linearOAuthState(cookie: string, owner: string, state: string) {
       value.expires > Date.now(),
     "Linear connection expired. Try again.",
   );
-  return value.verifier;
+  return { verifier: value.verifier, findingId: value.findingId };
 }
 async function tokenRequest(body: URLSearchParams) {
   const response = await fetch("https://api.linear.app/oauth/token", {

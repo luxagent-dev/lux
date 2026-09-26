@@ -21,13 +21,15 @@ export async function GET(request: NextRequest) {
     const cookie = request.cookies.get("lux_linear_oauth")?.value;
     ensure(code && state && cookie, "Linear connection expired. Try again.");
     const owner = `clerk:${userId}`;
-    const verifier = linearOAuthState(cookie, owner, state);
+    const { verifier, findingId } = linearOAuthState(cookie, owner, state);
     const store = new PostgresStore(owner);
     await requireCurrentSchema(store);
     await connectLinear(store, code, verifier);
-    const response = NextResponse.redirect(
-      `${appOrigin()}/?linear=connected#agents`,
-    );
+    const destination = new URL(appOrigin());
+    destination.searchParams.set("linear", "connected");
+    if (findingId) destination.searchParams.set("findingId", findingId);
+    destination.hash = findingId ? `finding/${findingId}` : "agents";
+    const response = NextResponse.redirect(destination);
     response.cookies.set("lux_linear_oauth", "", {
       httpOnly: true,
       secure: new URL(appOrigin()).protocol === "https:",

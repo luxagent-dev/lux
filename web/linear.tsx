@@ -263,7 +263,15 @@ export function LinearFindingDialog({
             </p>
           </>
         ) : status ? (
-          <p>Connect Linear in Settings to use this action.</p>
+          <Button
+            onClick={() => {
+              window.location.assign(
+                `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
+              );
+            }}
+          >
+            Connect Linear
+          </Button>
         ) : (
           <p>Loading Linear connection...</p>
         )}

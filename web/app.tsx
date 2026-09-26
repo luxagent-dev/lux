@@ -132,6 +132,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     }
   }, []);
   const [alertAgentId, setAlertAgentId] = useState<string>();
+  const [deploymentAgentId, setDeploymentAgentId] = useState<string>();
+  const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const preflightRef = useRef("");
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
@@ -310,10 +312,11 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
         window.location.pathname + window.location.hash,
       );
     }
-    if (
-      new URLSearchParams(window.location.search).get("linear") === "connected"
-    ) {
-      setDialog("integrations");
+    const callbackParams = new URLSearchParams(window.location.search);
+    if (callbackParams.get("linear") === "connected") {
+      const findingId = callbackParams.get("findingId");
+      if (findingId) setResumeLinearFindingId(findingId);
+      else setDialog("integrations");
       notify("Linear connected.");
       window.history.replaceState(
         null,
@@ -321,11 +324,10 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
         window.location.pathname + window.location.hash,
       );
     }
-    if (
-      new URLSearchParams(window.location.search).get("github") === "connected"
-    ) {
+    if (callbackParams.get("github") === "connected") {
+      setDeploymentAgentId(callbackParams.get("agentId") || undefined);
       setDialog("integrations");
-      notify("GitHub connected. Choose a repository and agent.");
+      notify("GitHub connected. Review the deployment rule.");
       window.history.replaceState(
         null,
         "",
@@ -638,6 +640,14 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               }
               notify={notify}
               confirmChoice={confirmChoice}
+              openDeploymentConnection={(id) => {
+                setDeploymentAgentId(id);
+                setDialog("integrations");
+              }}
+              resumeLinearFindingId={resumeLinearFindingId}
+              clearResumeLinearFinding={() =>
+                setResumeLinearFindingId(undefined)
+              }
             />
           </div>
           {state.usage ? <UsageCard state={state} /> : null}
@@ -715,9 +725,11 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           close={() => {
             setDialog(undefined);
             setAlertAgentId(undefined);
+            setDeploymentAgentId(undefined);
           }}
           notify={notify}
           agentId={alertAgentId}
+          deploymentAgentId={deploymentAgentId}
         />
       ) : null}
       {preflightAgent ? (
@@ -1258,6 +1270,9 @@ function WorkspaceView(props: {
     action?: string,
     destructive?: boolean,
   ) => Promise<boolean>;
+  openDeploymentConnection: (agentId: string) => void;
+  resumeLinearFindingId?: string;
+  clearResumeLinearFinding: () => void;
 }) {
   if (props.route.name === "run")
     return props.detail ? (
@@ -1461,6 +1476,7 @@ function AgentView({
   act,
   confirmChoice,
   startProgress,
+  openDeploymentConnection,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
   const agent = state.agents.find((item) => item.id === id);
   if (!agent)
@@ -1502,6 +1518,14 @@ function AgentView({
           >
             Copy agent
           </Button>
+          {state.hosted ? (
+            <Button
+              variant="secondary"
+              onClick={() => openDeploymentConnection(id)}
+            >
+              Run after deployment
+            </Button>
+          ) : null}
           <Button variant="secondary-destructive" onClick={() => void remove()}>
             Delete agent
           </Button>
@@ -2094,6 +2118,8 @@ function FindingView({
   request,
   refresh,
   notify,
+  resumeLinearFindingId,
+  clearResumeLinearFinding,
 }: Parameters<typeof WorkspaceView>[0] & {
   id: string;
   queueFinding: FindingQueueDetail;
@@ -2106,6 +2132,10 @@ function FindingView({
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [runDetail, setRunDetail] = useState<Detail>();
+  const [linearOpen, setLinearOpen] = useState(false);
+  useEffect(() => {
+    if (resumeLinearFindingId === id) setLinearOpen(true);
+  }, [resumeLinearFindingId, id]);
   useEffect(() => {
     void request<Detail>(`/api/runs/${finding.runId}`)
       .then(setRunDetail)
@@ -2162,7 +2192,22 @@ function FindingView({
           >
             Copy bug report
           </Button>
+          {finding.status === "confirmed" ? (
+            <Button variant="secondary" onClick={() => setLinearOpen(true)}>
+              Linear issue
+            </Button>
+          ) : null}
         </div>
+        {linearOpen && finding.status === "confirmed" ? (
+          <LinearFindingDialog
+            finding={finding}
+            request={request}
+            close={() => {
+              setLinearOpen(false);
+              clearResumeLinearFinding();
+            }}
+          />
+        ) : null}
         {canVerify ? (
           <FindingResolution
             finding={finding}
@@ -3149,117 +3194,6 @@ function FindingSummaryCard({ finding }: { finding: Finding }) {
       </div>
       <p>{finding.actual}</p>
     </section>
-  );
-}
-
-function FindingCard({
-  finding,
-  evidence,
-  state,
-  request,
-  act,
-  notify,
-  refresh,
-  defaultOpen = false,
-  evidenceDefaultOpen = false,
-}: {
-  finding: Finding;
-  evidence: Evidence[];
-  state: State;
-  request: RequestFn;
-  act: (action: () => Promise<void>) => Promise<void>;
-  notify: (message: string) => void;
-  refresh: (forceQueueFinding?: boolean) => Promise<void>;
-  defaultOpen?: boolean;
-  evidenceDefaultOpen?: boolean;
-}) {
-  const [linearOpen, setLinearOpen] = useState(false);
-  return (
-    <Collapsible.Root defaultOpen={defaultOpen}>
-      {!defaultOpen ? (
-        <Collapsible.DefaultTrigger>
-          <span className="finding-title">
-            <StatusBadge value={finding.status} />
-            <strong>{finding.title}</strong>
-            <StatusBadge value={finding.severity} />
-          </span>
-        </Collapsible.DefaultTrigger>
-      ) : null}
-      <Collapsible.DefaultPanel className="finding options-panel">
-        <div className="finding-actions">
-          {defaultOpen ? (
-            <>
-              <StatusBadge value={finding.status} />
-              <StatusBadge value={finding.severity} />
-            </>
-          ) : null}
-          {!defaultOpen ? (
-            <LinkButton variant="secondary" href={`#finding/${finding.id}`}>
-              Open finding
-            </LinkButton>
-          ) : null}
-          <Button
-            variant="secondary"
-            icon={<ClipboardTextIcon />}
-            onClick={() => void copyFindingReport(finding, notify)}
-          >
-            Copy bug report
-          </Button>
-          {finding.status === "confirmed" ? (
-            <Button variant="secondary" onClick={() => setLinearOpen(true)}>
-              Linear issue
-            </Button>
-          ) : null}
-        </div>
-        {linearOpen ? (
-          <LinearFindingDialog
-            finding={finding}
-            request={request}
-            close={() => setLinearOpen(false)}
-          />
-        ) : null}
-        <Facts
-          items={[
-            ["Surface", finding.surface],
-            ["Expected", finding.expected],
-            ["Basis", finding.basis],
-            ["Actual", finding.actual],
-            ["Reproduce", finding.steps],
-            ["Verification", finding.verification || "Pending"],
-          ]}
-        />
-        <FindingHistoryPanel
-          key={`${finding.id}:${finding.duplicateOf || ""}`}
-          finding={finding}
-          state={state}
-          request={request}
-          act={act}
-          refresh={() => refresh(true)}
-        />
-        <FindingResolution
-          finding={finding}
-          state={state}
-          request={request}
-          act={act}
-        />
-        <FindingAttachments
-          finding={finding}
-          evidence={evidence}
-          request={request}
-          refresh={() => refresh()}
-        />
-        <Link href={`/api/findings/${finding.id}/report`}>
-          Download finding report
-        </Link>
-        <EvidenceList
-          evidence={evidence.filter((item) =>
-            finding.evidenceIds.includes(item.id),
-          )}
-          request={request}
-          defaultOpen={evidenceDefaultOpen}
-        />
-      </Collapsible.DefaultPanel>
-    </Collapsible.Root>
   );
 }
 

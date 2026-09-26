@@ -21,15 +21,17 @@ export async function GET(request: NextRequest) {
     );
     const store = new PostgresStore(`clerk:${userId}`);
     await requireCurrentSchema(store);
-    await finishInstallation(
+    const agentId = await finishInstallation(
       store,
       request.cookies.get("lux_github_install")?.value,
       request.nextUrl.searchParams.get("state"),
       request.nextUrl.searchParams.get("code"),
     );
-    const response = NextResponse.redirect(
-      `${appOrigin()}/?github=connected#agents`,
-    );
+    const destination = new URL(appOrigin());
+    destination.searchParams.set("github", "connected");
+    if (agentId) destination.searchParams.set("agentId", agentId);
+    destination.hash = agentId ? `agent/${agentId}` : "agents";
+    const response = NextResponse.redirect(destination);
     response.cookies.set("lux_github_install", "", {
       httpOnly: true,
       secure: new URL(appOrigin()).protocol === "https:",

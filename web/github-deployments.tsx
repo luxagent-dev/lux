@@ -32,18 +32,20 @@ export function GitHubDeployments({
   agents,
   projects,
   notify,
+  agentId,
 }: {
   request: RequestFn;
   agents: Agent[];
   projects: Project[];
   notify: (message: string) => void;
+  agentId?: string;
 }) {
   const [settings, setSettings] = useState<Settings>();
   const [installation, setInstallation] = useState("");
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [repository, setRepository] = useState("");
   const [agent, setAgent] = useState("");
-  const [dailyLimit, setDailyLimit] = useState("5");
+  const [dailyLimit, setDailyLimit] = useState("1");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,6 +70,14 @@ export function GitHubDeployments({
       ),
     );
   }, [refresh]);
+  useEffect(() => {
+    setAgent((current) =>
+      agents.some((item) => item.id === current)
+        ? current
+        : agents.find((item) => item.id === agentId)?.id ||
+          (agents.length === 1 ? agents[0]?.id || "" : ""),
+    );
+  }, [agentId, agents]);
   useEffect(() => {
     if (!installation) return;
     let current = true;
@@ -133,6 +143,10 @@ export function GitHubDeployments({
       notify("Production deployment runs enabled.");
     });
   };
+  const connect = () =>
+    window.location.assign(
+      `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
+    );
   return (
     <LayerCard className="chat-destination">
       <div>
@@ -152,37 +166,41 @@ export function GitHubDeployments({
       ) : null}
       {settings?.configured ? (
         <>
-          <Button
-            variant="secondary"
-            onClick={() =>
-              window.location.assign("/api/integrations/github/start")
-            }
-          >
-            {settings.installations.length
-              ? "Add GitHub repository access"
-              : "Connect GitHub"}
-          </Button>
+          {!settings.installations.length ? (
+            <Button variant="secondary" onClick={connect}>
+              Connect GitHub
+            </Button>
+          ) : null}
           {settings.installations.length ? (
             <form onSubmit={save} className="deployment-form">
-              <Select
-                label="GitHub account"
-                value={installation}
-                onValueChange={(value) => setInstallation(value || "")}
-                items={Object.fromEntries(
-                  settings.installations.map((item) => [
-                    String(item.installation_id),
-                    item.account_login,
-                  ]),
-                )}
-              />
-              <Select
-                label="Repository"
-                value={repository}
-                onValueChange={(value) => setRepository(value || "")}
-                items={Object.fromEntries(
-                  repositories.map((item) => [String(item.id), item.full_name]),
-                )}
-              />
+              {settings.installations.length > 1 ? (
+                <Select
+                  label="GitHub account"
+                  value={installation}
+                  onValueChange={(value) => setInstallation(value || "")}
+                  items={Object.fromEntries(
+                    settings.installations.map((item) => [
+                      String(item.installation_id),
+                      item.account_login,
+                    ]),
+                  )}
+                />
+              ) : null}
+              {repositories.length === 1 && !hasMore ? (
+                <p>Repository: {repositories[0]?.full_name}</p>
+              ) : repositories.length ? (
+                <Select
+                  label="Repository"
+                  value={repository}
+                  onValueChange={(value) => setRepository(value || "")}
+                  items={Object.fromEntries(
+                    repositories.map((item) => [
+                      String(item.id),
+                      item.full_name,
+                    ]),
+                  )}
+                />
+              ) : null}
               {!repositories.length ? (
                 <p className="hint">
                   No repositories are available for this GitHub account.
@@ -213,18 +231,22 @@ export function GitHubDeployments({
                   Show more repositories
                 </Button>
               ) : null}
-              <Select
-                label="Agent"
-                value={agent}
-                onValueChange={(value) => setAgent(value || "")}
-                items={Object.fromEntries(
-                  agents.map((item) => [item.id, item.name]),
-                )}
-              />
+              {agents.length === 1 ? (
+                <p>Agent: {agents[0]?.name}</p>
+              ) : (
+                <Select
+                  label="Agent"
+                  value={agent}
+                  onValueChange={(value) => setAgent(value || "")}
+                  items={Object.fromEntries(
+                    agents.map((item) => [item.id, item.name]),
+                  )}
+                />
+              )}
               <Select
                 label="Maximum runs per 24 hours"
                 value={dailyLimit}
-                onValueChange={(value) => setDailyLimit(value || "5")}
+                onValueChange={(value) => setDailyLimit(value || "1")}
                 items={{
                   "1": "1 run",
                   "3": "3 runs",
@@ -252,6 +274,11 @@ export function GitHubDeployments({
                 Enable production runs
               </Button>
             </form>
+          ) : null}
+          {settings.installations.length ? (
+            <Button variant="secondary" onClick={connect}>
+              Add GitHub repository access
+            </Button>
           ) : null}
           {settings.rules.map((rule) => (
             <div key={rule.id} className="deployment-rule">

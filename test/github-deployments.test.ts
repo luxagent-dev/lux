@@ -34,7 +34,8 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
   })
     .privateKey.export({ type: "pkcs8", format: "pem" })
     .toString();
-  const { cookie, url } = installationStart("clerk:alice");
+  const agentId = randomUUID();
+  const { cookie, url } = installationStart("clerk:alice", agentId);
   const state = new URL(url).searchParams.get("state")!;
   assert.throws(() =>
     installationAuthorization(cookie, "clerk:bob", state, "12"),
@@ -42,6 +43,7 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
   assert.throws(() =>
     installationAuthorization(cookie, "clerk:alice", "wrong", "12"),
   );
+  assert.throws(() => installationStart("clerk:alice", "bad-agent"));
   const next = installationAuthorization(cookie, "clerk:alice", state, "12");
   assert.equal(new URL(next.url).searchParams.get("state"), state);
   const queries: unknown[][] = [];
@@ -75,7 +77,10 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
     );
     assert.equal(queries.length, 0);
     userHasInstallation = true;
-    await finishInstallation(store, next.cookie, state, "code");
+    assert.equal(
+      await finishInstallation(store, next.cookie, state, "code"),
+      agentId,
+    );
     assert.deepEqual(queries[0]!.slice(0, 4), [
       "clerk:alice",
       12,

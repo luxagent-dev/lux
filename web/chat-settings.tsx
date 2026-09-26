@@ -235,6 +235,7 @@ export function ConnectionsDialog({
   close,
   notify,
   agentId,
+  deploymentAgentId,
   agents,
   projects,
   hosted,
@@ -243,6 +244,7 @@ export function ConnectionsDialog({
   close: () => void;
   notify: (message: string) => void;
   agentId?: string;
+  deploymentAgentId?: string;
   agents: Agent[];
   projects: Project[];
   hosted: boolean;
@@ -309,13 +311,24 @@ export function ConnectionsDialog({
         id="connections-dialog"
         title="Connections"
         description={
-          agentId
-            ? "Your agent is ready. Choose where new confirmed bugs from your agents go."
-            : "Manage alerts, issue links, and deployment runs."
+          deploymentAgentId
+            ? "Review the GitHub deployment rule for this agent."
+            : agentId
+              ? "Your agent is ready. Choose where new confirmed bugs from your agents go."
+              : "Manage alerts, issue links, and deployment runs."
         }
         onClose={close}
       >
         <div className="chat-destinations">
+          {hosted && deploymentAgentId ? (
+            <GitHubDeployments
+              request={request}
+              agents={agents}
+              projects={projects}
+              notify={notify}
+              agentId={deploymentAgentId}
+            />
+          ) : null}
           {(["slack", "discord"] as const).map((chatKind) => (
             <ChatDestination
               key={chatKind}
@@ -330,7 +343,7 @@ export function ConnectionsDialog({
             />
           ))}
           <LinearConnection request={request} />
-          {hosted ? (
+          {hosted && !deploymentAgentId ? (
             <GitHubDeployments
               request={request}
               agents={agents}

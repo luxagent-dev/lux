@@ -20,7 +20,7 @@ const ruleInput = z
     repositoryName: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
     agentId: z.string().uuid(),
     enabled: z.boolean().default(true),
-    maxRunsPerDay: z.number().int().min(1).max(20).default(5),
+    maxRunsPerDay: z.number().int().min(1).max(20).default(1),
   })
   .strict();
 const eventInput = z.object({
@@ -168,11 +168,12 @@ async function userAccessToken(store: PostgresStore, installationId: number) {
   });
 }
 
-export function installationStart(owner: string) {
+export function installationStart(owner: string, agentId?: string) {
   ensure(configured(), "GitHub deployment connection is unavailable.", 503);
+  if (agentId) agentId = z.string().uuid().parse(agentId);
   const state = randomBytes(32).toString("base64url");
   const cookie = seal(
-    JSON.stringify({ owner, state, expires: Date.now() + 600000 }),
+    JSON.stringify({ owner, state, agentId, expires: Date.now() + 600000 }),
     "github-install-state",
   );
   return {
@@ -196,6 +197,7 @@ function installationState(
     .object({
       owner: z.string(),
       state: z.string(),
+      agentId: z.string().uuid().optional(),
       expires: z.number(),
       installationId: id.optional(),
     })
@@ -297,6 +299,7 @@ export async function finishInstallation(
       token.expires_in ? new Date(Date.now() + token.expires_in * 1000) : null,
     ],
   );
+  return selected.agentId;
 }
 
 export async function deploymentSettings(store: PostgresStore) {

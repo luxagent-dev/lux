@@ -1,5 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { linearAuthorization } from "../../../../../src/linear";
 import { failure } from "../../../../../src/hosted-api";
 import { appOrigin } from "../../../../../src/agent-oauth";
@@ -7,11 +7,14 @@ import { appOrigin } from "../../../../../src/agent-oauth";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
-    const { url, cookie } = linearAuthorization(`clerk:${userId}`);
+    const { url, cookie } = linearAuthorization(
+      `clerk:${userId}`,
+      request.nextUrl.searchParams.get("findingId") || undefined,
+    );
     const response = NextResponse.redirect(url);
     response.cookies.set("lux_linear_oauth", cookie, {
       httpOnly: true,
