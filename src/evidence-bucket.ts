@@ -2,6 +2,7 @@ import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
+  DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
 import { ensure, UserError } from "./domain.ts";
 import type { Evidence } from "./domain.ts";
@@ -55,7 +56,7 @@ export async function readEvidence(
     .catch((error: unknown) => {
       if (error instanceof Error && error.name === "NoSuchKey")
         throw new UserError(
-          "Evidence has expired. Its metadata and findings remain saved.",
+          "Evidence has expired. Finding summaries remain saved.",
           410,
         );
       throw error;
@@ -72,4 +73,19 @@ export async function readEvidence(
     500,
   );
   return JSON.parse(body) as Evidence;
+}
+export async function deleteEvidence(
+  owner: string,
+  runId: string,
+  id: string,
+  key: string,
+) {
+  ensure(
+    key === `evidence/${digest(owner)}/${runId}/${id}.json`,
+    "Invalid evidence key.",
+    500,
+  );
+  await s3().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }), {
+    abortSignal: AbortSignal.timeout(5000),
+  });
 }

@@ -11,6 +11,10 @@ import { ensure, prepareProject, projectSchema } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { command, usageLedger } from "./hosted-runs.ts";
+import {
+  evidenceRetention,
+  saveEvidenceRetention,
+} from "./evidence-retention.ts";
 
 export function hostedProject(input: unknown) {
   const project = projectSchema.parse(input);
@@ -75,7 +79,7 @@ export async function testReport(store: PostgresStore, id: string) {
       Boolean(row.cleanup_requested_at) &&
       details.every((d) => d.cleanupComplete),
     retention:
-      "Run records and evidence are retained. Closed model sessions are not a provider-record deletion claim. This record does not certify public sign-up.",
+      "Run records and finding summaries remain saved. Evidence follows account retention. Closed model sessions are not a provider-record deletion claim. This record does not certify public sign-up.",
   };
 }
 
@@ -131,6 +135,7 @@ export async function customerLifecycle(
     const limits = await accountLimits(store);
     return send({
       owner: store.owner,
+      evidenceRetention: await evidenceRetention(store),
       limits: {
         concurrent_runs: usage.concurrentRuns,
         monthly_minutes: usage.monthlyMinutes,
@@ -142,6 +147,10 @@ export async function customerLifecycle(
       ...usage,
     });
   }
+  if (path === "/api/account/evidence-retention" && method === "PUT")
+    return send(
+      await saveEvidenceRetention(store, await jsonBody(request, 128)),
+    );
   if (path === "/api/account" && method === "PUT") {
     const limits = accountLimitsSchema.parse(await jsonBody(request));
     return store.transaction(async () => {
@@ -260,7 +269,8 @@ export async function customerLifecycle(
       );
       return send({
         deleted: true,
-        retained: "Historical run records and evidence",
+        retained:
+          "Historical run records and finding summaries; evidence follows account retention",
       });
     });
   }

@@ -16,6 +16,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
+import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { billingStatus, createCheckout } from "./billing.ts";
 import {
   changeDeploymentRule,
@@ -1293,8 +1294,11 @@ export async function hostedAPI(
            FROM lux_jobs WHERE owner=$1 AND run_id=$2) AS worker,
           (SELECT concat_ws(':',count(*)::text,max(settled_at)::text,
             max(machine_stopped_at)::text) FROM lux_reservations
-           WHERE owner=$1 AND run_id=$2) AS reservation
-         FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2`,
+           WHERE owner=$1 AND run_id=$2) AS reservation,
+          COALESCE(p.days,30) AS retention_days,
+          (${expiredRun}) AS evidence_expired
+         FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+         WHERE r.owner=$1 AND r.kind='run' AND r.id=$2`,
         [owner, id],
       );
       ensure(result.rows[0], "Run not found.", 404);
@@ -1393,6 +1397,7 @@ export async function hostedAPI(
         worker,
         sessionsStarted,
         cost,
+        evidenceExpired: await evidenceExpired(store, id),
         run,
         events,
         evidence: evidence.map(evidenceSummary),

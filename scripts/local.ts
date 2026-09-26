@@ -533,10 +533,9 @@ async function services(saved: Config) {
         LifecycleConfiguration: {
           Rules: [
             {
-              ID: "EvidenceRetention",
+              ID: "IncompleteEvidenceUploads",
               Status: "Enabled",
               Filter: { Prefix: "evidence/" },
-              Expiration: { Days: 30 },
               AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
             },
           ],

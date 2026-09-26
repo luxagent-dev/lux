@@ -24,10 +24,9 @@ Resources:
               SSEAlgorithm: AES256
       LifecycleConfiguration:
         Rules:
-          - Id: EvidenceRetention
+          - Id: IncompleteEvidenceUploads
             Status: Enabled
             Prefix: evidence/
-            ExpirationInDays: 30
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
   BucketPolicy:

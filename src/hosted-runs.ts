@@ -1,4 +1,5 @@
 import { runLimits } from "./run-limits.ts";
+import { evidenceExpired } from "./evidence-retention.ts";
 import {
   accountLimits,
   recordReservation,
@@ -470,6 +471,11 @@ export async function continueRun(
     ensure(
       run.state === "stopped" && !run.fixCheck,
       "Only a stopped test run can continue. Complete Stop and cleanup first.",
+      409,
+    );
+    ensure(
+      !(await evidenceExpired(store, runId)),
+      "Evidence has expired. Start a new run.",
       409,
     );
     ensure(

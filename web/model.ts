@@ -72,6 +72,7 @@ export interface State {
 }
 
 export interface Detail {
+  evidenceExpired?: boolean;
   cost?: CostReport;
   sessionsStarted?: number;
   worker?: {
@@ -221,6 +222,7 @@ export interface Preflight {
 }
 
 export interface Account {
+  evidenceRetention: { days: number };
   limits: { concurrent_runs: number; monthly_minutes: number };
   allowance: { concurrent_runs: number; monthly_minutes: number };
   reservedMinutes: number;

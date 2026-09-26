@@ -3,7 +3,8 @@ export const permissionLabels = {
   write: "Create and edit projects and agents",
   run: "Start and control runs",
   credentials: "Manage target and OpenAI credentials",
-  cleanup: "Clean up tests and delete projects and agents",
+  cleanup:
+    "Clean up tests, delete projects and agents, and set evidence retention",
 } as const;
 export const scopes = [
   "read",

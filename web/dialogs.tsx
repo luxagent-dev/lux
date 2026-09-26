@@ -561,6 +561,7 @@ export function WorkspaceDialog({
   const [tests, setTests] = useState<CustomerTest[]>([]);
   const [concurrent, setConcurrent] = useState("");
   const [minutes, setMinutes] = useState("");
+  const [retentionDays, setRetentionDays] = useState("30");
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     if (!state.hosted) return;
@@ -571,6 +572,7 @@ export function WorkspaceDialog({
     setAccount(nextAccount);
     setConcurrent(String(nextAccount.limits.concurrent_runs));
     setMinutes(String(nextAccount.limits.monthly_minutes));
+    setRetentionDays(String(nextAccount.evidenceRetention.days));
     setTests(nextTests);
   }, [request, state.hosted]);
   useEffect(() => {
@@ -597,11 +599,28 @@ export function WorkspaceDialog({
       );
     }
   };
+  const saveRetention = async (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    try {
+      await request("/api/account/evidence-retention", "PUT", {
+        days: Number(retentionDays),
+      });
+      await load();
+      notify("Evidence retention saved.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not save evidence retention.",
+      );
+    }
+  };
   const deleteProject = async (id: string, name: string) => {
     if (
       !(await confirmChoice(
         "Delete project?",
-        `Delete ${name}? Historical run evidence is retained.`,
+        `Delete ${name}? Run history stays saved. Evidence follows your retention setting.`,
         "Delete project",
         true,
       ))
@@ -684,6 +703,32 @@ export function WorkspaceDialog({
               operator for a higher allowance.
             </p>
             <Button type="submit">Save limits</Button>
+          </form>
+        ) : null}
+        {state.hosted ? (
+          <form
+            className="workspace-retention-form"
+            onSubmit={(event) => void saveRetention(event)}
+          >
+            <h3>Evidence retention</h3>
+            <p>
+              Evidence from ended runs is removed after this period. Finding
+              summaries stay saved. A shorter period also applies to past runs.
+              A longer period cannot restore removed evidence.
+            </p>
+            <div className="field-row">
+              <Input
+                id="account-retention"
+                label="Days after run ends"
+                type="number"
+                min={1}
+                max={365}
+                required
+                value={retentionDays}
+                onValueChange={setRetentionDays}
+              />
+            </div>
+            <Button type="submit">Save retention</Button>
           </form>
         ) : null}
         <section className="workspace-projects">

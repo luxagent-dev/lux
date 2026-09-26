@@ -17,6 +17,7 @@ import type { Storage } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary } from "./domain.ts";
 import type { Records, RecordBase } from "./domain.ts";
 import { putEvidence, readEvidence } from "./evidence-bucket.ts";
+import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 import { queueSlackRunThread } from "./slack-run-threads.ts";
 
@@ -146,10 +147,22 @@ export class PostgresStore implements Storage {
   async get<K extends keyof Records>(kind: K, id: string): Promise<Records[K]> {
     ensure(validId(id), `${kind} not found.`, 404);
     const result = await this.query(
-      "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
+      kind === "evidence"
+        ? `SELECT e.data,(${expiredRun}) AS expired FROM lux_records e
+           LEFT JOIN lux_records r ON r.owner=e.owner AND r.kind='run'
+             AND r.id=(e.data->>'runId')::uuid
+           LEFT JOIN lux_evidence_retention p ON p.owner=e.owner
+           WHERE e.owner=$1 AND e.kind=$2 AND e.id=$3`
+        : "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
       [this.owner, kind, id],
     );
     ensure(result.rows[0], `${kind} not found.`, 404);
+    if (kind === "evidence")
+      ensure(
+        !result.rows[0].expired,
+        "Evidence has expired. Finding summaries remain saved.",
+        410,
+      );
     return this.hydrate(result.rows[0].data) as Promise<Records[K]>;
   }
   async insert<K extends keyof Records>(
@@ -205,6 +218,12 @@ export class PostgresStore implements Storage {
       404,
     );
     const clean = { ...changes } as Record<string, unknown>;
+    if (kind === "run" && "state" in changes) {
+      const terminal = ["completed", "stopped", "failed"];
+      clean.completedAt = terminal.includes(String(changes.state))
+        ? (await this.get("run", id)).completedAt || new Date().toISOString()
+        : null;
+    }
     delete clean.id;
     delete clean.createdAt;
     delete clean.runId;
@@ -251,6 +270,7 @@ export class PostgresStore implements Storage {
       [this.owner, kind, runId],
     );
     ensure(result.rows.length, "run not found.", 404);
+    if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];
     const rows = result.rows.filter((r) => r.data !== null);
     if (!hydrate) return rows.map((r) => r.data as Records[K]);
     return Promise.all(rows.map((r) => this.hydrate(r.data))) as Promise<

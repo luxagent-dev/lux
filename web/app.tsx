@@ -382,6 +382,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       route.name !== "run" ||
       detail?.run.id !== route.id ||
       (terminalRun(detail.run.state) &&
+        !detail.evidence.length &&
         !detail.resources.some((resource) => resource.state !== "complete") &&
         (!detail.worker || detail.worker.state === "retired"))
     )
@@ -1453,7 +1454,7 @@ function AgentView({
     if (
       !(await confirmChoice(
         "Delete agent?",
-        `Delete ${agent.name}? Historical run evidence is retained.`,
+        `Delete ${agent.name}? Run history stays saved. Evidence follows your retention setting.`,
         "Delete agent",
         true,
       ))
@@ -2520,7 +2521,10 @@ function RunView(
               </Button>
             </>
           ) : null}
-          {run.state === "stopped" && !run.fixCheck && detail.worker ? (
+          {run.state === "stopped" &&
+          !run.fixCheck &&
+          detail.worker &&
+          !detail.evidenceExpired ? (
             <Button
               variant="secondary"
               disabled={detail.worker.state !== "retired"}
@@ -2528,6 +2532,9 @@ function RunView(
             >
               Continue with more allowance
             </Button>
+          ) : null}
+          {run.state === "stopped" && detail.evidenceExpired ? (
+            <p className="hint">Evidence expired. Start a new run.</p>
           ) : null}
           {canPause ? (
             <Button variant="secondary" onClick={() => void control("pause")}>

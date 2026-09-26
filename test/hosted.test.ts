@@ -14,6 +14,7 @@ import {
   enqueue,
   command,
   enqueueScheduled,
+  continueRun,
   usageLedger,
 } from "../src/hosted-runs.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
@@ -29,6 +30,7 @@ import { AgentsAPI } from "../src/provider.ts";
 import { Fly } from "../src/fly.ts";
 import type { FlyMachine } from "../src/fly.ts";
 import { dispatch } from "../src/dispatch.ts";
+import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
 import {
   deliverPendingWebhooks,
   queueConfirmedFinding,
@@ -129,6 +131,9 @@ test(
             "Content-Type": "application/json",
           })
           .end(body);
+      } else if (req.method === "DELETE") {
+        objects.delete(key);
+        res.writeHead(204).end();
       } else res.writeHead(405).end();
     });
     await new Promise<void>((r) => s3.listen(0, "127.0.0.1", r));
@@ -316,6 +321,12 @@ test(
     await pool.query(
       await readFile(
         new URL("../migrations/021_slack_run_threads.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/022_evidence_retention.sql", import.meta.url),
         "utf8",
       ),
     );
@@ -754,6 +765,140 @@ test(
           "UPDATE lux_jobs SET state='retired' WHERE run_id=$1",
           [fix.id],
         );
+        const retentionRequest = (days: number) =>
+          hostedAPI(
+            new Request(`${origin}/api/account/evidence-retention`, {
+              method: "PUT",
+              headers: {
+                origin,
+                "x-lux-csrf": csrf(owner),
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ days }),
+            }),
+            owner,
+          );
+        assert.equal((await retentionRequest(0).catch(failure)).status, 400);
+        assert.equal((await retentionRequest(1)).status, 200);
+        assert.equal(
+          (
+            await (
+              await hostedAPI(new Request(`${origin}/api/account`), owner)
+            ).json()
+          ).evidenceRetention.days,
+          1,
+        );
+        await alice.update("finding", finding.id, {
+          reportAttachments: [{ evidenceId: saved.id, kind: "network" }],
+        });
+        await alice.query(
+          "UPDATE lux_records SET data=jsonb_set(data,'{completedAt}',to_jsonb((now()-interval '2 days')::text)) WHERE owner=$1 AND kind='run' AND id=$2",
+          [owner, source.id],
+        );
+        assert.equal((await retentionRequest(365)).status, 200);
+        assert.equal((await alice.get("evidence", saved.id)).id, saved.id);
+        const runRevision = async () =>
+          (
+            await (
+              await hostedAPI(
+                new Request(`${origin}/api/runs/${source.id}/revision`),
+                owner,
+              )
+            ).json()
+          ).revision as string;
+        const beforeExpiry = await runRevision();
+        assert.equal((await retentionRequest(1)).status, 200);
+        assert.notEqual(await runRevision(), beforeExpiry);
+        await alice.query(
+          "INSERT INTO lux_calls(owner,run_id,phase,call_id,state,result) VALUES($1,$2,'verify','retained','done','private result')",
+          [owner, source.id],
+        );
+        await alice.query(
+          "INSERT INTO lux_rpc(run_id,request_id,state,response) VALUES($1,$2,'done','private response')",
+          [source.id, randomUUID()],
+        );
+        assert.deepEqual(await alice.forRun("evidence", source.id, false), []);
+        await assert.rejects(() => alice.get("evidence", saved.id), /expired/);
+        const readsBeforeExpiry = objectReads;
+        assert.equal(
+          (
+            await hostedAPI(
+              new Request(`${origin}/api/evidence/${saved.id}`),
+              owner,
+            ).catch(failure)
+          ).status,
+          410,
+        );
+        assert.equal(objectReads, readsBeforeExpiry);
+        const expiredDetail = await (
+          await hostedAPI(new Request(`${origin}/api/runs/${source.id}`), owner)
+        ).json();
+        assert.equal(expiredDetail.evidenceExpired, true);
+        assert.equal(expiredDetail.evidence.length, 0);
+        assert.equal(expiredDetail.findings[0].id, finding.id);
+        await alice.update("run", source.id, { state: "stopped" });
+        await assert.rejects(
+          () =>
+            continueRun(alice, source.id, {
+              requestId: randomUUID(),
+              expectedContinuation: 0,
+              additionalActions: 1,
+              additionalMinutes: 1,
+            }),
+          /Evidence has expired/,
+        );
+        await alice.update("run", source.id, { state: "completed" });
+        const report = await (
+          await hostedAPI(
+            new Request(`${origin}/api/findings/${finding.id}/report`),
+            owner,
+          )
+        ).json();
+        assert.deepEqual(report.attachments, []);
+        assert.equal(report.finding.id, finding.id);
+        assert.equal(await deleteExpiredEvidence(5), 2);
+        assert.equal(
+          [...objects.keys()].filter((key) => key.includes(`/${source.id}/`))
+            .length,
+          0,
+        );
+        assert.equal(
+          (
+            await alice.query(
+              "SELECT count(*)::int AS n FROM lux_calls WHERE run_id=$1",
+              [source.id],
+            )
+          ).rows[0].n,
+          0,
+        );
+        assert.equal(
+          (
+            await alice.query(
+              "SELECT count(*)::int AS n FROM lux_rpc WHERE run_id=$1",
+              [source.id],
+            )
+          ).rows[0].n,
+          0,
+        );
+        await alice.query(
+          "INSERT INTO lux_calls(owner,run_id,phase,call_id,state,result) VALUES($1,$2,'verify','late-copy','done','private result')",
+          [owner, source.id],
+        );
+        assert.equal(await deleteExpiredEvidence(5), 0);
+        assert.equal(
+          (
+            await alice.query(
+              "SELECT count(*)::int AS n FROM lux_calls WHERE run_id=$1",
+              [source.id],
+            )
+          ).rows[0].n,
+          0,
+        );
+        assert.equal(
+          (await alice.get("finding", finding.id)).title,
+          finding.title,
+        );
+        await retentionRequest(30);
       }
       const usageBefore = (
         await pool.query("SELECT * FROM lux_usage ORDER BY owner,month")

@@ -493,7 +493,11 @@ try {
       Bucket: process.env.S3_BUCKET,
     }),
   );
-  assert.equal(lifecycle.Rules?.[0]?.Expiration?.Days, 30);
+  assert.equal(lifecycle.Rules?.[0]?.Expiration, undefined);
+  assert.equal(
+    lifecycle.Rules?.[0]?.AbortIncompleteMultipartUpload?.DaysAfterInitiation,
+    1,
+  );
   assert.equal(
     (
       await fetch(
