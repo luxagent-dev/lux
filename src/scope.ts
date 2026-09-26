@@ -1,5 +1,4 @@
-import type { z } from "zod";
-import type { ruleSchema } from "./domain.ts";
+import { z } from "zod";
 
 export const HTTP_METHODS = [
   "GET",
@@ -10,6 +9,29 @@ export const HTTP_METHODS = [
   "DELETE",
   "OPTIONS",
 ] as const;
+export const ruleSchema = z.object({
+  path: z
+    .string()
+    .min(1)
+    .max(1000)
+    .refine(
+      (p) =>
+        p.startsWith("/") &&
+        !/[?#\\%]/.test(p) &&
+        !p.includes("..") &&
+        !p.slice(0, -1).includes("*") &&
+        p
+          .split("/")
+          .every(
+            (part) =>
+              !/[{}]/.test(part) || /^\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(part),
+          ),
+      "Use /path or /path/* without a query string.",
+    ),
+  methods: z.array(z.enum(HTTP_METHODS)).min(1).max(7),
+  purpose: z.enum(["test", "support"]).default("test"),
+  effect: z.enum(["session", "resource"]).default("resource"),
+});
 export function defaultScope(): z.infer<typeof ruleSchema>[] {
   return [
     {

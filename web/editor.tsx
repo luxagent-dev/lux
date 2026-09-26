@@ -16,7 +16,16 @@ import {
   IconTrashOutline18 as TrashIcon,
 } from "nucleo-ui-essential-outline-18";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
-import type { Agent, ProjectInput } from "../src/domain.ts";
+import type {
+  Agent,
+  ContractExpectation,
+  ProjectInput,
+} from "../src/domain.ts";
+import {
+  importOpenApi,
+  importWorkflow,
+  type ImportedContract,
+} from "../src/product-contracts.ts";
 import type { SoftwarePlan } from "../src/software-plan.ts";
 import {
   suggestedAgentName,
@@ -54,6 +63,7 @@ type Draft = {
   mcps: string;
   agentName: string;
   task: string;
+  expectations: ContractExpectation[];
   role: string;
   rules: ScopeRow[];
   strictBrowserScope: boolean;
@@ -142,6 +152,7 @@ function draftFor(editor: EditorState, state: State): Draft {
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
     task: source?.task ?? "",
+    expectations: source?.expectations ?? [],
     role: source?.role ?? "Customer",
     rules,
     strictBrowserScope: source?.strictBrowserScope ?? false,
@@ -269,6 +280,12 @@ export function EditorDialog({
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
   const [alertStatuses, setAlertStatuses] = useState<WebhookStatus[]>();
   const [alertError, setAlertError] = useState("");
+  const [contractPreview, setContractPreview] =
+    useState<ImportedContract | null>(null);
+  const [selectedGoals, setSelectedGoals] = useState<number[]>([]);
+  const [contractError, setContractError] = useState("");
+  const [workflowName, setWorkflowName] = useState("");
+  const [workflowText, setWorkflowText] = useState("");
   useEffect(() => {
     if (editor.type !== "agent" && editor.type !== "setup") return;
     let active = true;
@@ -303,6 +320,74 @@ export function EditorDialog({
         rule.id === id ? { ...rule, ...patch } : rule,
       ),
     }));
+  };
+  const showContract = (imported: ImportedContract) => {
+    setContractPreview(imported);
+    setSelectedGoals(
+      imported.expectations.slice(0, 100).map((_, index) => index),
+    );
+    setContractError("");
+  };
+  const addContractGoals = () => {
+    if (!contractPreview || !selectedGoals.length) return;
+    const additions = selectedGoals.map(
+      (index) => contractPreview.expectations[index]!,
+    );
+    const keys = new Set(
+      additions.map(
+        (item) =>
+          `${item.source.kind}:${item.source.name}:${item.source.location}`,
+      ),
+    );
+    const retained = draft.expectations.filter(
+      (item) =>
+        !keys.has(
+          `${item.source.kind}:${item.source.name}:${item.source.location}`,
+        ),
+    );
+    if (retained.length + additions.length > 100) {
+      setContractError("An agent can have at most 100 contract goals.");
+      return;
+    }
+    if (JSON.stringify([...retained, ...additions]).length > 60_000) {
+      setContractError(
+        "Contract goals must fit within 60 KB. Select fewer goals.",
+      );
+      return;
+    }
+    setDraft((current) => ({
+      ...current,
+      expectations: [...retained, ...additions],
+      rules: [
+        ...current.rules,
+        ...additions
+          .filter(
+            (item, index, all) =>
+              all.findIndex(
+                (other) =>
+                  other.method === item.method && other.path === item.path,
+              ) === index,
+          )
+          .filter(
+            (item) =>
+              !current.rules.some(
+                (rule) =>
+                  rule.method === item.method &&
+                  rule.path === item.path &&
+                  rule.purpose === "test",
+              ),
+          )
+          .map((item) => ({
+            id: crypto.randomUUID(),
+            method: item.method,
+            path: item.path,
+            purpose: "test" as const,
+            effect: "resource" as const,
+          })),
+      ],
+    }));
+    setContractPreview(null);
+    setScopeOpen(true);
   };
 
   async function save(runNow: boolean, connectKind?: "slack" | "discord") {
@@ -421,6 +506,7 @@ export function EditorDialog({
       const agent = {
         name: draft.agentName.trim() || suggestedAgentName(draft.task),
         task: draft.task,
+        expectations: draft.expectations,
         role,
         strictBrowserScope: draft.strictBrowserScope,
         requireCleanup: draft.requireCleanup,
@@ -720,6 +806,164 @@ export function EditorDialog({
                   placeholder={suggestedAgentName(draft.task)}
                   description="Leave blank to use the task as the name."
                 />
+                <Collapsible.Root>
+                  <Collapsible.DefaultTrigger>
+                    Import product contract
+                  </Collapsible.DefaultTrigger>
+                  <Collapsible.DefaultPanel
+                    className="options-panel"
+                    keepMounted
+                  >
+                    <p className="hint">
+                      Import OpenAPI JSON or YAML, or enter a workflow with
+                      explicit scope, goal, and expected result. Requests use
+                      the project URL.
+                    </p>
+                    <label htmlFor="contract-file">OpenAPI file</label>
+                    <input
+                      id="contract-file"
+                      type="file"
+                      accept=".json,.yaml,.yml,application/json,text/yaml"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 1_000_000) {
+                          setContractError(
+                            "The OpenAPI file must be at most 1 MB.",
+                          );
+                          return;
+                        }
+                        void file
+                          .text()
+                          .then((text) =>
+                            showContract(importOpenApi(text, file.name)),
+                          )
+                          .catch((cause) => {
+                            setContractPreview(null);
+                            setContractError(
+                              cause instanceof Error
+                                ? cause.message
+                                : "Could not read the OpenAPI file.",
+                            );
+                          });
+                      }}
+                    />
+                    <Input
+                      label="Workflow source name"
+                      maxLength={200}
+                      value={workflowName}
+                      onValueChange={setWorkflowName}
+                      placeholder="Account sign-in guide"
+                    />
+                    <InputArea
+                      label="Documented workflow"
+                      rows={5}
+                      value={workflowText}
+                      onValueChange={setWorkflowText}
+                      placeholder={
+                        "Scope: POST /session\nGoal: Sign in with the test account\nExpected: HTTP 200 and a session cookie"
+                      }
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        try {
+                          showContract(
+                            importWorkflow(workflowText, workflowName),
+                          );
+                        } catch (cause) {
+                          setContractPreview(null);
+                          setContractError(
+                            cause instanceof Error
+                              ? cause.message
+                              : "Could not read the workflow.",
+                          );
+                        }
+                      }}
+                    >
+                      Preview workflow goals
+                    </Button>
+                    {contractError ? (
+                      <p className="form-error" role="alert">
+                        {contractError}
+                      </p>
+                    ) : null}
+                    {contractPreview ? (
+                      <div className="contract-goals">
+                        <h4>
+                          {contractPreview.expectations.length} goals found
+                        </h4>
+                        {contractPreview.expectations.length > 100 ? (
+                          <p className="hint">
+                            The first 100 goals are selected. Select up to 100
+                            for one agent.
+                          </p>
+                        ) : null}
+                        {contractPreview.expectations.map((item, index) => (
+                          <Checkbox
+                            key={`${item.source.location}-${index}`}
+                            label={`${item.method} ${item.path}: ${item.goal}. ${item.expected} Source: ${item.source.name}, ${item.source.location}`}
+                            checked={selectedGoals.includes(index)}
+                            onCheckedChange={(checked) =>
+                              setSelectedGoals((current) =>
+                                checked === true
+                                  ? [...current, index]
+                                  : current.filter((value) => value !== index),
+                              )
+                            }
+                          />
+                        ))}
+                        <Button
+                          type="button"
+                          disabled={!selectedGoals.length}
+                          onClick={addContractGoals}
+                        >
+                          Add selected goals
+                        </Button>
+                      </div>
+                    ) : null}
+                    {draft.expectations.length ? (
+                      <div className="contract-goals">
+                        <h4>Saved goals</h4>
+                        {draft.expectations.map((item, index) => (
+                          <div
+                            className="contract-goal"
+                            key={`${item.source.name}-${item.source.location}-${index}`}
+                          >
+                            <p>
+                              <strong>
+                                {item.method} {item.path}: {item.goal}
+                              </strong>
+                              <br />
+                              {item.expected}
+                              <br />
+                              <small>
+                                Source: {item.source.name},{" "}
+                                {item.source.location}
+                              </small>
+                            </p>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              aria-label={`Remove goal ${item.goal}`}
+                              onClick={() =>
+                                update(
+                                  "expectations",
+                                  draft.expectations.filter(
+                                    (_, position) => position !== index,
+                                  ),
+                                )
+                              }
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </Collapsible.DefaultPanel>
+                </Collapsible.Root>
                 <p className="hint">
                   {draft.rules.length
                     ? "Custom scope rules apply."

@@ -45,7 +45,14 @@ import {
 } from "nucleo-ui-essential-outline-18";
 import { runLimits } from "../src/run-limits.ts";
 import { scheduledRunLimit } from "../src/schedule.ts";
-import type { Activity, Agent, Evidence, Finding, Run } from "../src/domain.ts";
+import type {
+  Activity,
+  Agent,
+  ContractExpectation,
+  Evidence,
+  Finding,
+  Run,
+} from "../src/domain.ts";
 import {
   BillingDialog,
   ConfirmDialog,
@@ -1612,8 +1619,39 @@ function AgentView({
               {rule.purpose} · {rule.effect}
             </p>
           ))}
+          <ContractGoals expectations={agent.expectations} />
         </LayerCard>
       </div>
+    </>
+  );
+}
+
+function ContractGoals({
+  expectations,
+}: {
+  expectations?: ContractExpectation[];
+}) {
+  if (!expectations?.length) return null;
+  return (
+    <>
+      <h3>Contract goals</h3>
+      {expectations.map((item, index) => (
+        <div key={`${item.source.name}-${item.source.location}-${index}`}>
+          <strong>
+            {item.method} {item.path}: {item.goal}
+          </strong>
+          <br />
+          {item.expected}
+          <br />
+          <small>
+            Source: {item.source.name}, {item.source.location}
+          </small>
+          <details>
+            <summary>View source text</summary>
+            <span className="contract-source">{item.source.excerpt}</span>
+          </details>
+        </div>
+      ))}
     </>
   );
 }
@@ -2828,6 +2866,7 @@ function RunDetails({ detail }: { detail: Detail }) {
             <p>{run.snapshot.project.notes}</p>
           </>
         ) : null}
+        <ContractGoals expectations={run.snapshot.agent.expectations} />
         <h3>Test scope</h3>
         {run.snapshot.agent.rules.map((rule, index) => (
           <p key={`${rule.path}-${index}`}>

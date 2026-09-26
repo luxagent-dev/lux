@@ -1,4 +1,5 @@
-import { HTTP_METHODS, defaultScope } from "./scope.ts";
+import { HTTP_METHODS, defaultScope, ruleSchema } from "./scope.ts";
+export { ruleSchema } from "./scope.ts";
 import type { AttachmentSelection } from "./finding-report.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
@@ -45,23 +46,6 @@ const httpUrl = z
       ["http:", "https:"].includes(u.protocol) && !u.username && !u.password
     );
   }, "Use HTTP or HTTPS without credentials.");
-export const ruleSchema = z.object({
-  path: z
-    .string()
-    .min(1)
-    .max(1000)
-    .refine(
-      (p) =>
-        p.startsWith("/") &&
-        !/[?#\\%]/.test(p) &&
-        !p.includes("..") &&
-        !p.slice(0, -1).includes("*"),
-      "Use /path or /path/* without a query string.",
-    ),
-  methods: z.array(z.enum(HTTP_METHODS)).min(1).max(7),
-  purpose: z.enum(["test", "support"]).default("test"),
-  effect: z.enum(["session", "resource"]).default("resource"),
-});
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
   origin: httpUrl.transform((u) => new URL(u).origin),
@@ -126,10 +110,24 @@ export const scheduleWindowSchema = z
     (window) => window.start !== window.end,
     "Start and end times must differ.",
   );
+export const contractExpectationSchema = z.object({
+  method: z.enum(HTTP_METHODS),
+  path: ruleSchema.shape.path,
+  goal: z.string().trim().min(1).max(500),
+  expected: z.string().trim().min(1).max(2000),
+  source: z.object({
+    kind: z.enum(["openapi", "workflow"]),
+    name: short,
+    location: z.string().trim().min(1).max(1000),
+    excerpt: z.string().trim().min(1).max(4000),
+  }),
+});
+export type ContractExpectation = z.infer<typeof contractExpectationSchema>;
 const agentFields = {
   name: short,
   task: z.string().trim().min(1).max(12000),
   role: short.default("Customer"),
+  expectations: z.array(contractExpectationSchema).max(100).default([]),
   rules: z
     .array(ruleSchema)
     .max(100)
@@ -194,6 +192,7 @@ export const agentSchema = z
   .object({ projectId: short, ...agentFields })
   .refine(hasTestSurface, "Add a test path or MCP tool.")
   .superRefine((agent, ctx) => {
+    validateExpectations(agent, ctx);
     try {
       validateSchedule(agent);
     } catch (error) {
@@ -204,12 +203,44 @@ export const agentDraftSchema = z
   .object(agentFields)
   .refine(hasTestSurface, "Add a test path or MCP tool.")
   .superRefine((agent, ctx) => {
+    validateExpectations(agent, ctx);
     try {
       validateSchedule(agent);
     } catch (error) {
       ctx.addIssue({ code: "custom", message: (error as Error).message });
     }
   });
+function validateExpectations(
+  agent: {
+    expectations: ContractExpectation[];
+    rules: z.infer<typeof ruleSchema>[];
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (JSON.stringify(agent.expectations).length > 60_000)
+    ctx.addIssue({
+      code: "custom",
+      path: ["expectations"],
+      message: "Contract goals must fit within 60 KB. Select fewer goals.",
+    });
+  agent.expectations.forEach((item, index) => {
+    if (
+      !agent.rules.some(
+        (rule) =>
+          rule.purpose === "test" &&
+          rule.methods.includes(item.method) &&
+          (rule.path === item.path ||
+            (rule.path.endsWith("/*") &&
+              item.path.startsWith(rule.path.slice(0, -1)))),
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectations", index],
+        message: "Contract goal must be within the test scope.",
+      });
+  });
+}
 export const setupSchema = z
   .object({ project: projectSchema, agent: agentDraftSchema })
   .strict();
@@ -526,9 +557,17 @@ export interface Records {
 }
 
 export function matches(path: string, rule: string): boolean {
-  return rule.endsWith("*")
-    ? path.startsWith(rule.slice(0, -1))
-    : path === rule;
+  if (rule.endsWith("*")) return path.startsWith(rule.slice(0, -1));
+  const actual = path.split("/");
+  const pattern = rule.split("/");
+  return (
+    actual.length === pattern.length &&
+    pattern.every((part, index) =>
+      /^\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(part)
+        ? Boolean(actual[index])
+        : actual[index] === part,
+    )
+  );
 }
 export function inScope(
   url: string,
