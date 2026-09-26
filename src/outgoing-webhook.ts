@@ -52,6 +52,8 @@ type WebhookRow = {
   oauth_managed: boolean;
   discord_channel_id: string | null;
   discord_guild_id: string | null;
+  slack_team_id: string | null;
+  slack_channel_id: string | null;
 };
 type DeliveryRow = {
   id: string;
@@ -79,6 +81,7 @@ export type WebhookStatus = {
   workspaceName?: string;
   configurationUrl?: string;
   oauthManaged?: boolean;
+  needsReconnect?: boolean;
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";
@@ -170,6 +173,11 @@ function statusFromRow(row: StatusRow): WebhookStatus {
       ? { configurationUrl: row.configuration_url }
       : {}),
     ...(row.oauth_managed ? { oauthManaged: true } : {}),
+    ...(row.kind === "slack" &&
+    row.oauth_managed &&
+    (!row.slack_team_id || !row.slack_channel_id)
+      ? { needsReconnect: true }
+      : {}),
     updatedAt: new Date(row.updated_at).toISOString(),
     ...(row.last_delivery_at
       ? { lastDeliveryAt: new Date(row.last_delivery_at).toISOString() }
@@ -207,6 +215,7 @@ type ConnectedDetails = {
   mentionMe: boolean;
   channelId?: string;
   guildId?: string;
+  teamId?: string;
 };
 
 async function replaceWebhook(
@@ -243,8 +252,8 @@ async function replaceWebhook(
       `INSERT INTO lux_webhooks
        (id,owner,kind,target_box,secret_box,channel_name,workspace_name,
         connected_user_id,configuration_url,oauth_managed,mention_id,
-        discord_channel_id,discord_guild_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        discord_channel_id,discord_guild_id,slack_team_id,slack_channel_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [
         id,
         store.owner,
@@ -259,8 +268,10 @@ async function replaceWebhook(
         details?.configurationUrl ?? null,
         Boolean(details),
         details?.mentionMe ? details.connectedUserId : null,
-        details?.channelId ?? null,
-        details?.guildId ?? null,
+        value.kind === "discord" ? (details?.channelId ?? null) : null,
+        value.kind === "discord" ? (details?.guildId ?? null) : null,
+        details?.teamId ?? null,
+        value.kind === "slack" ? (details?.channelId ?? null) : null,
       ],
     );
     return (await listWebhooks(store)).find((row) => row.kind === value.kind)!;
@@ -291,6 +302,14 @@ export async function saveConnectedWebhook(
         /^\d{15,22}$/.test(details.channelId) &&
         (!details.guildId || /^\d{15,22}$/.test(details.guildId)),
       "Invalid Discord channel.",
+    );
+  if (kind === "slack")
+    ensure(
+      details.teamId &&
+        /^[A-Z0-9]{2,32}$/.test(details.teamId) &&
+        details.channelId &&
+        /^[A-Z0-9]{2,32}$/.test(details.channelId),
+      "Invalid Slack workspace or channel.",
     );
   return replaceWebhook(store, webhookValues({ kind, url }), details);
 }
@@ -512,27 +531,166 @@ function slackText(value: string) {
     .replaceAll(">", "&gt;");
 }
 
-function webhookRequest(
-  row: WebhookRow,
-  event:
-    | ReturnType<typeof eventPayload>
-    | {
-        id: string;
-        type: "webhook.test" | "run.failed" | "schedule.completed";
-        createdAt: string;
-        summary?: string;
-        run?: { id: string };
-        agent?: { id: string; name: string };
-        project?: { id: string; name: string };
-      },
+type AlertEvent =
+  | ReturnType<typeof eventPayload>
+  | {
+      id: string;
+      type: "webhook.test" | "run.failed" | "schedule.completed";
+      createdAt: string;
+      summary?: string;
+      run?: { id: string };
+      agent?: { id: string; name: string };
+      project?: { id: string; name: string };
+    };
+
+export function chatAlert(
+  row: Pick<
+    WebhookRow,
+    | "id"
+    | "kind"
+    | "oauth_managed"
+    | "connected_user_id"
+    | "slack_team_id"
+    | "slack_channel_id"
+  >,
+  event: AlertEvent,
   summary: string,
+  mention?: string | null,
 ) {
+  const finding = "finding" in event ? event.finding : undefined;
+  const origin = process.env.APP_ORIGIN?.replace(/\/$/, "");
+  const link =
+    finding?.url ||
+    (event.run && origin
+      ? `${origin}/#run/${event.run.id}`
+      : "agent" in event && event.agent && origin
+        ? `${origin}/#agent/${event.agent.id}`
+        : undefined);
+  const title = finding
+    ? event.type === "finding.reopened"
+      ? "Bug returned"
+      : "Confirmed bug"
+    : event.type === "run.failed"
+      ? "Run failed"
+      : event.type === "schedule.completed"
+        ? "Schedule completed"
+        : "Lux test notification";
+  const detail =
+    finding?.title ||
+    ("summary" in event ? event.summary : undefined) ||
+    summary.split("\n")[0] ||
+    title;
+  const canVerify =
+    !!finding &&
+    row.oauth_managed &&
+    (row.kind === "discord" ||
+      (row.kind === "slack" &&
+        !!process.env.SLACK_SIGNING_SECRET &&
+        !!row.connected_user_id &&
+        !!row.slack_team_id &&
+        !!row.slack_channel_id));
+  if (row.kind === "slack") {
+    const blocks: Record<string, unknown>[] = [
+      { type: "header", text: { type: "plain_text", text: title } },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `${mention ? `<@${mention}>\n` : ""}${clip(slackText(detail), 2850)}`,
+        },
+      },
+    ];
+    if (finding)
+      blocks.push({
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: clip(
+              slackText(
+                [finding.severity, event.project?.name]
+                  .filter(Boolean)
+                  .join(" · "),
+              ),
+              1900,
+            ),
+          },
+        ],
+      });
+    if (link)
+      blocks.push({
+        type: "section",
+        text: { type: "mrkdwn", text: `<${slackText(link)}|Open in Lux>` },
+      });
+    if (canVerify)
+      blocks.push({
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            action_id: "lux_verify_fix",
+            text: { type: "plain_text", text: "Verify fix" },
+            value: `${row.id}:${finding!.id}`,
+            visible_to_user_ids: [row.connected_user_id],
+            confirm: {
+              title: { type: "plain_text", text: "Start a fix check?" },
+              text: {
+                type: "mrkdwn",
+                text: "Lux will start one run and use your account allowance.",
+              },
+              confirm: { type: "plain_text", text: "Start check" },
+              deny: { type: "plain_text", text: "Cancel" },
+            },
+          },
+        ],
+      });
+    return {
+      text: clip(
+        `${mention ? `<@${mention}>\n` : ""}${slackText(summary)}`,
+        3900,
+      ),
+      blocks,
+    };
+  }
+  const clean = (value: string) =>
+    value.replace(/([\\*_~|`>\[\]()])/g, "\\$1").replaceAll("@", "＠");
+  const components: Record<string, unknown>[] = [
+    {
+      type: 10,
+      content: `${mention ? `<@${mention}>\n` : ""}**${title}**\n${clean(clip(detail, 1500))}`,
+    },
+  ];
+  if (finding)
+    components.push({
+      type: 10,
+      content: clean(
+        [finding.severity, event.project?.name].filter(Boolean).join(" · "),
+      ),
+    });
+  const buttons: Record<string, unknown>[] = [];
+  if (link)
+    buttons.push({ type: 2, style: 5, label: "Open in Lux", url: link });
+  if (canVerify)
+    buttons.push({
+      type: 2,
+      style: 1,
+      label: "Verify fix",
+      custom_id: `lux:alert-verify:${row.id}:${finding!.id}`,
+    });
+  if (buttons.length) components.push({ type: 1, components: buttons });
+  return {
+    flags: 32768,
+    components: [{ type: 17, components }],
+    allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },
+  };
+}
+
+function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
   const target = unseal(row.target_box, context(row, "target"));
   const secret = row.secret_box
     ? unseal(row.secret_box, context(row, "secret"))
     : undefined;
   const mention = row.mention_id;
-  const message = mention ? `<@${mention}>\n${summary}` : summary;
   let body: string;
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -547,18 +705,8 @@ function webhookRequest(
     headers.accept = "application/vnd.github+json";
     headers.authorization = `Bearer ${secret}`;
     headers["x-github-api-version"] = "2022-11-28";
-  } else if (row.kind === "slack")
-    body = JSON.stringify({
-      text: clip(
-        `${mention ? `<@${mention}>\n` : ""}${slackText(summary)}`,
-        3900,
-      ),
-    });
-  else if (row.kind === "discord")
-    body = JSON.stringify({
-      content: clip(message, 1900),
-      allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },
-    });
+  } else if (row.kind === "slack" || row.kind === "discord")
+    body = JSON.stringify(chatAlert(row, event, summary, mention));
   else {
     ensure(secret, "Signing secret is unavailable.");
     body = JSON.stringify(event);
@@ -571,6 +719,11 @@ function webhookRequest(
       .digest("hex")}`;
   }
   ensure(Buffer.byteLength(body) <= 64000, "Webhook payload is too large.");
+  if (row.kind === "discord") {
+    const url = new URL(target);
+    url.searchParams.set("with_components", "true");
+    return { target: url.toString(), body, headers };
+  }
   return { target, body, headers };
 }
 

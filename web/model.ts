@@ -254,6 +254,7 @@ export interface WebhookStatus {
   workspaceName?: string;
   configurationUrl?: string;
   oauthManaged?: boolean;
+  needsReconnect?: boolean;
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";

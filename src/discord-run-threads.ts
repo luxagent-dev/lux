@@ -146,6 +146,19 @@ async function sendOnce(
     "POST",
     {
       content: content.slice(0, 1900),
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: 5,
+              label: "View run",
+              url: `${process.env.APP_ORIGIN?.replace(/\/$/, "")}/#run/${run.id}`,
+            },
+          ],
+        },
+      ],
       nonce: nonce(run.id, stage),
       enforce_nonce: true,
       allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },

@@ -123,7 +123,9 @@ test("unknown model use keeps the reservation until usage can be checked", async
         return { rows: [{ session_id: "sess_unknown", closed: true }] };
       if (sql.includes("SELECT metronome_customer_id,available_usd_micros"))
         return {
-          rows: [{ metronome_customer_id: "metro_test", available_usd_micros: "0" }],
+          rows: [
+            { metronome_customer_id: "metro_test", available_usd_micros: "0" },
+          ],
         };
       if (sql.includes("FROM lux_model_usage"))
         return { rows: [{ session_id: "sess_unknown", state: "unknown" }] };
@@ -134,8 +136,16 @@ test("unknown model use keeps the reservation until usage can be checked", async
     await settlePrepaid(store, run);
     assert(writes.some((sql) => sql.includes("SET metering_unknown=true")));
     assert(!writes.some((sql) => sql.includes("SET charged_usd_micros")));
-    assert(!writes.some((sql) => sql.includes("INSERT INTO lux_metronome_usage_events")));
-    assert(!writes.some((sql) => sql.includes("available_usd_micros=available_usd_micros+$2")));
+    assert(
+      !writes.some((sql) =>
+        sql.includes("INSERT INTO lux_metronome_usage_events"),
+      ),
+    );
+    assert(
+      !writes.some((sql) =>
+        sql.includes("available_usd_micros=available_usd_micros+$2"),
+      ),
+    );
   } finally {
     if (previous === undefined) delete process.env.LUX_BILLING_MODE;
     else process.env.LUX_BILLING_MODE = previous;

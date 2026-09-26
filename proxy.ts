@@ -17,6 +17,6 @@ export const config = {
     "/sign-up(.*)",
     "/finding-invite(.*)",
     "/__clerk(.*)",
-    "/api/((?!worker(?:/|$)|cron(?:/|$)|v1(?:/|$)|clerk-webhook(?:/|$)).*)",
+    "/api/((?!worker(?:/|$)|cron(?:/|$)|v1(?:/|$)|clerk-webhook(?:/|$)|integrations/(?:slack|discord)/actions(?:/|$)).*)",
   ],
 };
