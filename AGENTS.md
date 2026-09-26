@@ -43,3 +43,8 @@ The goal is to continuously turn repeated patterns and implicit concepts into si
 ## FRONTEND
 
 Avoid terminal-style UI. Use sentence-case sans-serif text; reserve monospace for actual code, JSON, commands, and identifiers. Do not use all-caps labels, eyebrow text, or decorative status metadata.
+
+## GitHub billing
+
+- If GitHub billing or a spending limit prevents required CI from starting, confirm the cause and ask the user if you should bypass CI and merge this change into `main`.
+- If the user agrees, run available local checks and review the task diff against current `main`. Use an administrator merge without overwriting `main` history. Restore any branch protection that you change, and report that CI did not pass.
