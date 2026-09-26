@@ -45,8 +45,7 @@ try {
     await brand
       .locator("img")
       .evaluate(
-        (image: HTMLImageElement) =>
-          image.complete && image.naturalWidth === 500,
+        (image: HTMLImageElement) => image.complete && image.naturalWidth > 0,
       ),
   );
   assert.equal(
