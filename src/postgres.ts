@@ -20,6 +20,8 @@ import { putEvidence, readEvidence } from "./evidence-bucket.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 
 let pool: Pool | undefined;
+const validId = (id: string) =>
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 export function database() {
   ensure(process.env.DATABASE_URL, "DATABASE_URL is required.", 503);
   return (pool ||= new Pool({
@@ -141,13 +143,7 @@ export class PostgresStore implements Storage {
     return result.rows.map((r) => r.data as Records[K]);
   }
   async get<K extends keyof Records>(kind: K, id: string): Promise<Records[K]> {
-    ensure(
-      /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
-        id,
-      ),
-      `${kind} not found.`,
-      404,
-    );
+    ensure(validId(id), `${kind} not found.`, 404);
     const result = await this.query(
       "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
       [this.owner, kind, id],
@@ -239,13 +235,19 @@ export class PostgresStore implements Storage {
   async forRun<
     K extends "event" | "evidence" | "finding" | "coverage" | "resource",
   >(kind: K, runId: string, hydrate = true): Promise<Records[K][]> {
-    await this.get("run", runId);
+    ensure(validId(runId), "run not found.", 404);
     const result = await this.query(
-      "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 AND data->>'runId'=$3 ORDER BY sequence",
+      `SELECT related.data FROM lux_records AS run
+       LEFT JOIN lux_records AS related ON related.owner=run.owner
+         AND related.kind=$2 AND related.data->>'runId'=$3
+       WHERE run.owner=$1 AND run.kind='run' AND run.id=$3::uuid
+       ORDER BY related.sequence`,
       [this.owner, kind, runId],
     );
-    if (!hydrate) return result.rows.map((r) => r.data as Records[K]);
-    return Promise.all(result.rows.map((r) => this.hydrate(r.data))) as Promise<
+    ensure(result.rows.length, "run not found.", 404);
+    const rows = result.rows.filter((r) => r.data !== null);
+    if (!hydrate) return rows.map((r) => r.data as Records[K]);
+    return Promise.all(rows.map((r) => this.hydrate(r.data))) as Promise<
       Records[K][]
     >;
   }

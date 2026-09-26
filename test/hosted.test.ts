@@ -770,6 +770,27 @@ test(
       await alice.update("agent", agent.id, { intervalMinutes: 0 });
       assert.equal(starts.filter((s) => s.status === "fulfilled").length, 1);
       const run = (await alice.list("run"))[0]!;
+      const counted = new PostgresStore(owner, pool);
+      const query = counted.query.bind(counted);
+      let queries = 0;
+      counted.query = (...args) => {
+        queries++;
+        return query(...args);
+      };
+      assert((await counted.forRun("event", run.id)).length > 0);
+      assert.equal(queries, 1);
+      queries = 0;
+      assert.deepEqual(await counted.forRun("resource", run.id), []);
+      assert.equal(queries, 1);
+      await assert.rejects(
+        () => counted.forRun("event", randomUUID()),
+        /not found/,
+      );
+      await assert.rejects(
+        () => counted.forRun("event", "invalid"),
+        /not found/,
+      );
+      await assert.rejects(() => bob.forRun("event", run.id), /not found/);
       const job = (
         await pool.query("SELECT * FROM lux_jobs WHERE run_id=$1", [run.id])
       ).rows[0]!;

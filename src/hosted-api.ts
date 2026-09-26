@@ -65,6 +65,7 @@ import {
 } from "./account-openai.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
+import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
 import {
   initialScheduleTime,
@@ -917,6 +918,7 @@ export async function hostedAPI(
     );
     requireSchedulePermission(access, input.agent);
     return store.transaction(async () => {
+      guardLuxTestSchedule(await store.active(), input.agent);
       const project = await store.insert(
         "project",
         prepareProject(
@@ -1087,6 +1089,7 @@ export async function hostedAPI(
       }
       requireSchedulePermission(access, input);
       return store.transaction(async () => {
+        guardLuxTestSchedule(await store.active(), input);
         const project = await store.get("project", input.projectId);
         await validateTestAgent(store, input);
         validateAgentProject(input, project);

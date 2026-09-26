@@ -15,6 +15,7 @@ import { safeRequest } from "./network.ts";
 import type { HttpResult } from "./network.ts";
 import type { Storage } from "./storage.ts";
 import type { LoginCredentials } from "./domain.ts";
+import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
 import { softwareSurface } from "./software-plan.ts";
 
@@ -177,6 +178,7 @@ export class Executor {
       );
     }
     const u = new URL(url, run.snapshot.project.origin);
+    ensure(!startsLuxRun(u, method), "Lux agents cannot start Lux runs.");
     const rawPath = u.pathname + u.search + u.hash;
     let path = rawPath;
     // Normalize percent escapes before checking; lower-case escapes are valid too.
@@ -821,6 +823,10 @@ export class Executor {
       (c) => c.name === args.connection,
     );
     ensure(connection, "MCP connection is not configured.");
+    ensure(
+      !args.tool || !startsLuxRunThroughMcp(new URL(connection.url), args.tool),
+      "Lux agents cannot start Lux runs.",
+    );
     if (args.tool) {
       ensure(
         connection.tools.includes(args.tool) &&

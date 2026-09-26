@@ -29,6 +29,7 @@ import type { FixPreparation } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
 import { MODEL_PRICE } from "./costs.ts";
 import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
+import { activeLuxTest } from "./self-test.ts";
 
 export class Runner {
   store: Storage;
@@ -67,6 +68,11 @@ export class Runner {
           409,
         );
       const active = await this.store.active();
+      ensure(
+        !activeLuxTest(active),
+        "A Lux test run is active. Wait for it to end before starting another run.",
+        409,
+      );
       ensure(
         !active.some((r) => r.agentId === agentId),
         "This agent already has an unfinished run.",

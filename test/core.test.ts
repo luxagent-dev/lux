@@ -30,6 +30,12 @@ import { createTarget } from "./target.ts";
 import { createLux } from "./local-server.ts";
 import { createServer } from "node:http";
 import { APIError } from "openai";
+import { preflight } from "../src/preflight.ts";
+import {
+  guardLuxTestSchedule,
+  startsLuxRun,
+  startsLuxRunThroughMcp,
+} from "../src/self-test.ts";
 
 test("activity summaries distinguish results and exclude raw tool data", () => {
   for (const [status, prefix] of [
@@ -199,6 +205,85 @@ async function recordCoverage(
     evidenceIds: evidence.map((e) => e.id),
   });
 }
+
+test("a Lux test run cannot start another Lux run", async () => {
+  const s = await setup();
+  const previousOrigin = process.env.APP_ORIGIN;
+  process.env.APP_ORIGIN = s.target.origin;
+  try {
+    const other = s.store.insert(
+      "agent",
+      agentSchema.parse({
+        ...s.agent,
+        name: "Other",
+        rules: [{ path: "/other", methods: ["GET"] }],
+      }),
+    );
+    await assert.rejects(
+      s.runner.startRun(other.id),
+      /A Lux test run is active/,
+    );
+    assert.throws(
+      () =>
+        guardLuxTestSchedule(s.store.active(), {
+          ...other,
+          intervalMinutes: 60,
+        }),
+      /A Lux test run is active/,
+    );
+    const check = await preflight(s.store, other.id, async () => true);
+    assert.equal(check.ready, false);
+    assert.match(
+      check.checks.find((item) => item.label === "Run conflict")!.detail,
+      /A Lux test run is active/,
+    );
+    await assert.rejects(
+      s.runner.executor.guard(
+        s.run,
+        `/api/agents/${other.id}/runs`,
+        "POST",
+        false,
+        false,
+        false,
+      ),
+      /Lux agents cannot start Lux runs/,
+    );
+    assert(
+      startsLuxRun(
+        new URL(`/api/v1/findings/${other.id}/verify-fix`, s.target.origin),
+        "POST",
+      ),
+    );
+    assert(
+      startsLuxRunThroughMcp(
+        new URL("/mcp", s.target.origin),
+        "lux_post_agents_by_id_runs",
+      ),
+    );
+    assert(
+      startsLuxRun(
+        new URL(`/api/runs/${other.id}/continue`, s.target.origin),
+        "POST",
+      ),
+    );
+    assert(
+      startsLuxRunThroughMcp(
+        new URL("/mcp", s.target.origin),
+        "lux_post_runs_by_id_continue",
+      ),
+    );
+    assert.equal(
+      startsLuxRun(new URL("/api/agents", s.target.origin), "POST"),
+      false,
+    );
+    s.store.update("run", s.run.id, { state: "completed" });
+    await s.runner.startRun(other.id);
+  } finally {
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
+    await s.close();
+  }
+});
 
 test("scope rejects other hosts, prefixes, encoded paths, private addresses and invalid rules", async () => {
   const s = await setup();
@@ -976,6 +1061,7 @@ test("browser login records actual responses and blocks out-of-scope navigation"
 test("control server rejects cross-origin writes and saves valid assignments", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-server-"));
   const app = await createLux({ directory, worker: false, port: 0 });
+  const previousOrigin = process.env.APP_ORIGIN;
   try {
     const state = (await fetch(app.origin + "/api/state").then((r) =>
       r.json(),
@@ -997,7 +1083,57 @@ test("control server rejects cross-origin writes and saves valid assignments", a
       body: JSON.stringify({ name: "App", origin: "https://example.test" }),
     });
     assert.equal(created.status, 201);
+    const project = (await created.json()) as { id: string };
+    process.env.APP_ORIGIN = app.origin;
+    const luxProject = app.store.insert(
+      "project",
+      projectSchema.parse({ origin: app.origin, allowLocal: true }),
+    );
+    const luxAgent = app.store.insert(
+      "agent",
+      agentSchema.parse({
+        projectId: luxProject.id,
+        name: "Lux test",
+        task: "Check Lux.",
+      }),
+    );
+    await app.runner.startRun(luxAgent.id);
+    const agentInput = {
+      projectId: project.id,
+      name: "Other test",
+      task: "Check another site.",
+    };
+    const postAgent = (input: object) =>
+      fetch(app.origin + "/api/agents", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Lux-Csrf": state.csrf,
+        },
+        body: JSON.stringify(input),
+      });
+    assert.equal(
+      (await postAgent({ ...agentInput, intervalMinutes: 60 })).status,
+      409,
+    );
+    const other = await postAgent(agentInput);
+    assert.equal(other.status, 201);
+    const otherAgent = (await other.json()) as { id: string };
+    assert.equal(
+      (
+        await fetch(app.origin + `/api/agents/${otherAgent.id}/runs`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Lux-Csrf": state.csrf,
+          },
+        })
+      ).status,
+      409,
+    );
   } finally {
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
     await app.close();
     await rm(directory, { recursive: true, force: true });
   }

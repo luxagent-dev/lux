@@ -31,6 +31,7 @@ import {
   validationError,
 } from "../src/domain.ts";
 import { preflight } from "../src/preflight.ts";
+import { guardLuxTestSchedule } from "../src/self-test.ts";
 import {
   initialScheduleTime,
   scheduleEnabled,
@@ -282,6 +283,7 @@ export async function createLux(
             response,
             201,
             await store.transaction(async () => {
+              guardLuxTestSchedule(store.active(), input.agent);
               const project = store.insert(
                 "project",
                 prepareProject(input.project, store.list("project")),
@@ -309,6 +311,7 @@ export async function createLux(
             "This schedule has no future run.",
           );
           const project = await store.get("project", input.projectId);
+          guardLuxTestSchedule(store.active(), input);
           validateAgentProject(input, project);
           return send(
             response,
@@ -332,6 +335,7 @@ export async function createLux(
             );
             const input = agentSchema.parse(await body(request));
             validateSchedule(input);
+            guardLuxTestSchedule(store.active(), input);
             ensure(
               !scheduleEnabled(input) || initialScheduleTime(input),
               "This schedule has no future run.",
