@@ -722,9 +722,7 @@ export class Executor {
     }
     if (args.action === "screenshot")
       ensure(
-        (await this.store.forRun("evidence", run.id)).filter(
-          (e) => e.observation.screenshot || e.observation.hasScreenshot,
-        ).length < 10,
+        (await this.store.countScreenshots(run.id)) < 10,
         "This run already has 10 screenshots.",
       );
     const screenshot =

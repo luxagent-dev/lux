@@ -64,6 +64,7 @@ test("finding attachments preserve private evidence and expose only selected fie
       identity: "test",
       action: "screenshot",
     });
+    assert.equal(app.store.countScreenshots(run.id), 2);
     assert.equal(
       screenshotSchema.parse(secondShot.observation.screenshot).data,
       image.data,
@@ -86,6 +87,7 @@ test("finding attachments preserve private evidence and expose only selected fie
       false,
     );
     for (let i = 2; i < 10; i++) app.store.insert("evidence", shot);
+    assert.equal(app.store.countScreenshots(run.id), 10);
     await assert.rejects(
       app.runner.executor.browserAction(active, {
         identity: "test",

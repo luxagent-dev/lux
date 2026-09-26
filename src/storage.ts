@@ -38,6 +38,7 @@ export interface Storage {
     runId: string,
     hydrate?: boolean,
   ): Result<Records[K][]>;
+  countScreenshots(runId: string): Result<number>;
   event(runId: string, message: string): Result<Records["event"]>;
   active(): Result<Run[]>;
   transaction<T>(fn: () => Promise<T>): Promise<T>;

@@ -277,6 +277,21 @@ export class PostgresStore implements Storage {
       Records[K][]
     >;
   }
+  async countScreenshots(runId: string): Promise<number> {
+    ensure(validId(runId), "run not found.", 404);
+    const result = await this.query(
+      `SELECT count(e.id) FILTER (WHERE e.data->'observation'->>'hasScreenshot'='true'
+         OR jsonb_typeof(e.data->'observation'->'screenshot')='object')::int AS count
+       FROM lux_records AS run
+       LEFT JOIN lux_records AS e ON e.owner=run.owner AND e.kind='evidence'
+         AND e.data->>'runId'=$2
+       WHERE run.owner=$1 AND run.kind='run' AND run.id=$2::uuid
+       GROUP BY run.id`,
+      [this.owner, runId],
+    );
+    ensure(result.rows[0], "run not found.", 404);
+    return result.rows[0].count as number;
+  }
   event(runId: string, message: string) {
     return this.insert("event", { runId, message });
   }
