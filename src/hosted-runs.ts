@@ -27,6 +27,7 @@ import {
   scheduleStopReason,
 } from "./schedule.ts";
 import { queueScheduleCompletion } from "./outgoing-webhook.ts";
+import { activeLuxTest } from "./self-test.ts";
 
 class AllowanceError extends UserError {
   constructor(message: string) {
@@ -542,8 +543,14 @@ export async function continueRun(
         "Disposable tests allow at most 40 total actions and 10 minutes per allocation.",
         409,
       );
+    const active = await store.active();
     ensure(
-      !(await store.active()).some(
+      !activeLuxTest(active),
+      "A Lux test run is active. Wait for it to end before continuing another run.",
+      409,
+    );
+    ensure(
+      !active.some(
         (other) =>
           other.agentId === run.agentId ||
           (other.snapshot.project.origin === run.snapshot.project.origin &&

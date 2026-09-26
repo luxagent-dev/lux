@@ -3,6 +3,7 @@ import { overlap } from "./domain.ts";
 import type { Project } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { softwareSecretName } from "./software-plan.ts";
+import { activeLuxTest } from "./self-test.ts";
 
 export interface PreflightCheck {
   label: string;
@@ -18,6 +19,7 @@ export async function preflight(
   const agent = await store.get("agent", agentId);
   const project = await store.get("project", agent.projectId);
   const active = await store.active();
+  const selfTestActive = activeLuxTest(active);
   const conflict = active.find(
     (run) =>
       run.snapshot.project.origin === project.origin &&
@@ -49,10 +51,12 @@ export async function preflight(
     },
     {
       label: "Run conflict",
-      status: conflict ? "fail" : "pass",
-      detail: conflict
-        ? `${conflict.snapshot.agent.name} has overlapping active work.`
-        : "No overlapping active run was found.",
+      status: selfTestActive || conflict ? "fail" : "pass",
+      detail: selfTestActive
+        ? "A Lux test run is active. Wait for it to end before starting another run."
+        : conflict
+          ? `${conflict.snapshot.agent.name} has overlapping active work.`
+          : "No overlapping active run was found.",
     },
     {
       label: "Credentials",
