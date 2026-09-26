@@ -546,7 +546,12 @@ type AlertEvent =
 export function chatAlert(
   row: Pick<
     WebhookRow,
-    "id" | "kind" | "oauth_managed" | "slack_team_id" | "slack_channel_id"
+    | "id"
+    | "kind"
+    | "oauth_managed"
+    | "connected_user_id"
+    | "slack_team_id"
+    | "slack_channel_id"
   >,
   event: AlertEvent,
   summary: string,
@@ -581,6 +586,7 @@ export function chatAlert(
     (row.kind === "discord" ||
       (row.kind === "slack" &&
         !!process.env.SLACK_SIGNING_SECRET &&
+        !!row.connected_user_id &&
         !!row.slack_team_id &&
         !!row.slack_channel_id));
   if (row.kind === "slack") {
@@ -625,6 +631,7 @@ export function chatAlert(
             action_id: "lux_verify_fix",
             text: { type: "plain_text", text: "Verify fix" },
             value: `${row.id}:${finding!.id}`,
+            visible_to_user_ids: [row.connected_user_id],
             confirm: {
               title: { type: "plain_text", text: "Start a fix check?" },
               text: {

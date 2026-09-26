@@ -39,6 +39,7 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
       id: webhookId,
       kind: "slack",
       oauth_managed: true,
+      connected_user_id: "U123",
       slack_team_id: "T123",
       slack_channel_id: "C123",
     },
@@ -54,11 +55,15 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
     slack.blocks.at(-1).elements[0].value,
     `${webhookId}:${findingId}`,
   );
+  assert.deepEqual(slack.blocks.at(-1).elements[0].visible_to_user_ids, [
+    "U123",
+  ]);
   const manual = chatAlert(
     {
       id: webhookId,
       kind: "slack",
       oauth_managed: false,
+      connected_user_id: null,
       slack_team_id: null,
       slack_channel_id: null,
     },
@@ -71,6 +76,7 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
       id: webhookId,
       kind: "discord",
       oauth_managed: true,
+      connected_user_id: "123456789012345678",
       slack_team_id: null,
       slack_channel_id: null,
     },
