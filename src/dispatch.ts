@@ -13,6 +13,7 @@ import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
 import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
+import { checkCostAlerts } from "./cost-alerts.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 import { deliverSlackRunThreads } from "./slack-run-threads.ts";
 import { deleteExpiredEvidence } from "./evidence-retention.ts";
@@ -443,6 +444,12 @@ async function dispatchCurrent(
       console.error("Metronome usage delivery needs another attempt.");
     }
   }
+  if (startWork && Date.now() - started < 40000)
+    try {
+      await checkCostAlerts(3, pool, started + 50000);
+    } catch {
+      console.error("Cost alert check needs another attempt.");
+    }
   if (startWork && Date.now() - started < 45000)
     try {
       await deliverPendingWebhooks(3, started + 55000);

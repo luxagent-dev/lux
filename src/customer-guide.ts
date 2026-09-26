@@ -89,7 +89,19 @@ export const customerGuide = {
       "GET",
       "/account/costs",
       "read",
-      "Account cost estimates and provider bill records",
+      "Account cost estimates, current UTC month, cost alert status, and provider bill records",
+    ],
+    [
+      "GET",
+      "/account/cost-alert",
+      "read",
+      "Monthly estimated cost alert threshold and last alert month",
+    ],
+    [
+      "PUT",
+      "/account/cost-alert",
+      "write",
+      "Set {thresholdCents} to a positive USD cent amount, or null to disable. Estimates include model and worker use for runs started in the UTC month. One alert is sent per month to connected destinations.",
     ],
     ...(!prepaidMode()
       ? [

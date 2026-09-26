@@ -41,6 +41,11 @@ export const runControlSchema = z
   .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "PUT /account/cost-alert": z
+    .object({
+      thresholdCents: z.number().int().min(1).max(100000000).nullable(),
+    })
+    .strict(),
   "PUT /account": accountLimitsSchema,
   "PUT /account/evidence-retention": evidenceRetentionSchema,
   "PUT /account/openai-key": openAIKeySchema,

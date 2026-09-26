@@ -61,12 +61,13 @@ type DeliveryRow = {
   owner: string;
   webhook_id: string;
   finding_id: string | null;
-  event_type: "run.failed" | "schedule.completed" | null;
+  event_type: "run.failed" | "schedule.completed" | "cost.threshold" | null;
   event_payload: {
     summary: string;
     run?: { id: string };
     agent?: { id: string; name: string };
     project?: { id: string; name: string };
+    cost?: { month: string; thresholdCents: number; estimatedMicros: number };
   } | null;
   attempts: number;
   created_at: Date | string;
@@ -508,6 +509,28 @@ export async function queueRunNotifications(store: PostgresStore, run: Run) {
     await queueScheduleCompletion(store, agent);
 }
 
+export async function queueCostAlert(
+  store: PostgresStore,
+  month: string,
+  thresholdCents: number,
+  estimatedMicros: number,
+) {
+  await store.query(
+    `INSERT INTO lux_webhook_deliveries
+      (id,owner,webhook_id,event_type,event_key,event_payload)
+     SELECT gen_random_uuid(),$1,id,'cost.threshold',$2,$3::jsonb
+     FROM lux_webhooks WHERE owner=$1 ON CONFLICT DO NOTHING`,
+    [
+      store.owner,
+      month,
+      JSON.stringify({
+        summary: `Estimated ${month} use reached $${(estimatedMicros / 1000000).toFixed(2)}, above your $${(thresholdCents / 100).toFixed(2)} alert threshold.`,
+        cost: { month, thresholdCents, estimatedMicros },
+      }),
+    ],
+  );
+}
+
 function eventPayload(delivery: DeliveryRow, finding: Finding, run: Run) {
   const origin = process.env.APP_ORIGIN;
   ensure(origin, "APP_ORIGIN is required.", 503);
@@ -552,7 +575,8 @@ type AlertEvent =
   | ReturnType<typeof eventPayload>
   | {
       id: string;
-      type: "webhook.test" | "run.failed" | "schedule.completed";
+      type:
+        "webhook.test" | "run.failed" | "schedule.completed" | "cost.threshold";
       createdAt: string;
       summary?: string;
       run?: { id: string };
@@ -591,7 +615,9 @@ export function chatAlert(
       ? "Run failed"
       : event.type === "schedule.completed"
         ? "Schedule completed"
-        : "Lux test notification";
+        : event.type === "cost.threshold"
+          ? "Cost alert"
+          : "Lux test notification";
   const detail =
     finding?.title ||
     ("summary" in event ? event.summary : undefined) ||
@@ -850,12 +876,17 @@ export async function deliverPendingWebhooks(
         | ReturnType<typeof eventPayload>
         | {
             id: string;
-            type: "run.failed" | "schedule.completed";
+            type: "run.failed" | "schedule.completed" | "cost.threshold";
             createdAt: string;
             summary: string;
             run?: { id: string };
             agent?: { id: string; name: string };
             project?: { id: string; name: string };
+            cost?: {
+              month: string;
+              thresholdCents: number;
+              estimatedMicros: number;
+            };
           };
       let summary: string;
       if (delivery.finding_id) {
@@ -881,10 +912,11 @@ export async function deliverPendingWebhooks(
           run: delivery.event_payload.run,
           agent: delivery.event_payload.agent,
           project: delivery.event_payload.project,
+          cost: delivery.event_payload.cost,
         };
         const origin = process.env.APP_ORIGIN;
         ensure(origin, "APP_ORIGIN is required.", 503);
-        summary = `${delivery.event_payload.summary}\n${origin.replace(/\/$/, "")}/#${delivery.event_payload.run ? `run/${delivery.event_payload.run.id}` : `agent/${delivery.event_payload.agent?.id}`}`;
+        summary = `${delivery.event_payload.summary}\n${origin.replace(/\/$/, "")}${delivery.event_payload.cost ? "" : `/#${delivery.event_payload.run ? `run/${delivery.event_payload.run.id}` : `agent/${delivery.event_payload.agent?.id}`}`}`;
       }
       const request = webhookRequest(row, event, summary);
       const response = await send(request.target, {

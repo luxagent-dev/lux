@@ -349,10 +349,12 @@ export async function runCost(store: PostgresStore, run: Run) {
   };
 }
 
-export async function accountCost(store: PostgresStore) {
-  const [model, workers, reconciliations] = await Promise.all([
-    store.query(
-      `WITH sessions AS (
+export async function accountModelEstimate(
+  store: PostgresStore,
+  runsStartedSince: Date | null = null,
+) {
+  return store.query(
+    `WITH sessions AS (
          SELECT run_id,session_id,
            max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
            coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,
@@ -367,6 +369,7 @@ export async function accountCost(store: PostgresStore) {
          FROM sessions s
          LEFT JOIN lux_records r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
          LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id
+         WHERE $2::timestamptz IS NULL OR (r.data->>'createdAt')::timestamptz >= $2
        ) SELECT coalesce(sum(ceil(greatest(coalesce(session_cost,0),turn_cost)::numeric
            * (100+markup_percent)/100)),0)::bigint AS micros,
          count(*) FILTER (WHERE pending)::int AS pending_sessions,
@@ -374,8 +377,13 @@ export async function accountCost(store: PostgresStore) {
            LEFT JOIN sessions u ON u.session_id=s.session_id
            WHERE s.owner=$1 AND (u.session_id IS NULL OR u.unknown)) AS unknown_sessions
        FROM rated`,
-      [store.owner],
-    ),
+    [store.owner, runsStartedSince],
+  );
+}
+
+export async function accountCost(store: PostgresStore) {
+  const [model, workers, reconciliations] = await Promise.all([
+    accountModelEstimate(store),
     store.query(
       `SELECT worker_app,machine_started_at,machine_stopped_at,settled_at,
         worker_nanos_per_second,worker_estimated_usd_micros
