@@ -512,6 +512,24 @@ test("HTTP tool saves a contract mismatch with the response evidence", async () 
       browserResponse?.observation.contractChecks?.[0]?.issues[0]?.kind,
       "status",
     );
+    store.db
+      .prepare(
+        "UPDATE records SET data=json_remove(data, '$.snapshot.agent.expectations') WHERE id=?",
+      )
+      .run(run.id);
+    const legacyRun = store.get("run", run.id);
+    const legacyHttp = await runner.executor.http(legacyRun, {
+      url: "/api/session",
+      method: "GET",
+      identity: "legacy-http",
+    });
+    assert.equal(legacyHttp.observation.contractChecks, undefined);
+    const legacyBrowser = await runner.executor.browserAction(legacyRun, {
+      action: "navigate",
+      url: "/login",
+      identity: "legacy-browser",
+    });
+    assert.equal(legacyBrowser.observation.url, `${target.origin}/login`);
   } finally {
     await runner.close();
     store.close();

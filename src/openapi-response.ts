@@ -44,12 +44,13 @@ function schemaMessage(error: ErrorObject): string {
 }
 
 export function checkOpenApiResponse(
-  expectations: ContractExpectation[],
+  expectations: ContractExpectation[] | undefined,
   origin: string,
   method: string,
   url: string,
   response: { status: number; headers: Record<string, string>; bytes: Buffer },
 ): ResponseContractCheck[] {
+  if (!expectations?.length) return [];
   const target = new URL(url);
   if (target.origin !== new URL(origin).origin) return [];
   const groups = new Map<string, ContractExpectation[]>();
