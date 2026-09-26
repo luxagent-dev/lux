@@ -562,17 +562,24 @@ export function WorkspaceDialog({
   const [concurrent, setConcurrent] = useState("");
   const [minutes, setMinutes] = useState("");
   const [retentionDays, setRetentionDays] = useState("30");
+  const [costThreshold, setCostThreshold] = useState("");
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     if (!state.hosted) return;
-    const [nextAccount, nextTests] = await Promise.all([
+    const [nextAccount, nextTests, alert] = await Promise.all([
       request<Account>("/api/account"),
       request<CustomerTest[]>("/api/tests"),
+      request<{ thresholdCents: number | null }>("/api/account/cost-alert"),
     ]);
     setAccount(nextAccount);
     setConcurrent(String(nextAccount.limits.concurrent_runs));
     setMinutes(String(nextAccount.limits.monthly_minutes));
     setRetentionDays(String(nextAccount.evidenceRetention.days));
+    setCostThreshold(
+      alert.thresholdCents === null
+        ? ""
+        : (alert.thresholdCents / 100).toFixed(2),
+    );
     setTests(nextTests);
   }, [request, state.hosted]);
   useEffect(() => {
@@ -613,6 +620,22 @@ export function WorkspaceDialog({
         cause instanceof Error
           ? cause.message
           : "Could not save evidence retention.",
+      );
+    }
+  };
+  const saveCostAlert = async (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    try {
+      const thresholdCents =
+        costThreshold === "" ? null : Math.round(Number(costThreshold) * 100);
+      await request("/api/account/cost-alert", "PUT", { thresholdCents });
+      await load();
+      await refresh();
+      notify("Cost alert saved.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not save cost alert.",
       );
     }
   };
@@ -729,6 +752,28 @@ export function WorkspaceDialog({
               />
             </div>
             <Button type="submit">Save retention</Button>
+          </form>
+        ) : null}
+        {state.hosted ? (
+          <form onSubmit={(event) => void saveCostAlert(event)}>
+            <h3>Monthly cost alert</h3>
+            <Input
+              id="account-cost-alert"
+              label="Alert threshold (USD)"
+              type="number"
+              min="0.01"
+              max="1000000"
+              step="0.01"
+              value={costThreshold}
+              onValueChange={setCostThreshold}
+            />
+            <p className="hint">
+              Leave this blank to turn off the alert. Estimates include model
+              and worker use for runs started in the UTC month. Connected
+              destinations receive one alert each month. This alert does not
+              stop runs.
+            </p>
+            <Button type="submit">Save cost alert</Button>
           </form>
         ) : null}
         <section className="workspace-projects">

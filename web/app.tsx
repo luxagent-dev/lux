@@ -533,6 +533,15 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           </header>
         ) : null}
         <div className="page-shell">
+          {state.costs &&
+          state.costs.alert.thresholdCents !== null &&
+          state.costs.alert.alertedMonth ===
+            `${state.costs.monthly.month}-01` ? (
+            <Banner
+              variant="alert"
+              title={`Estimated ${state.costs.monthly.month} use reached your $${(state.costs.alert.thresholdCents / 100).toFixed(2)} alert threshold.`}
+            />
+          ) : null}
           {notice.message ? (
             <Banner
               id="notice"
@@ -1111,6 +1120,17 @@ function UsageCard({ state }: { state: State }) {
         {state.costs ? (
           <section className="cost-summary">
             <h3>Cost estimates</h3>
+            <p>
+              {state.costs.monthly.month}:{" "}
+              {dollars(
+                state.costs.monthly.modelEstimatedMicros +
+                  state.costs.monthly.workerEstimatedMicros,
+              )}{" "}
+              estimated use
+              {state.costs.alert.thresholdCents !== null
+                ? ` of your $${(state.costs.alert.thresholdCents / 100).toFixed(2)} alert threshold.`
+                : ". Set an alert in Workspace."}
+            </p>
             <Grid variant="4up" className="usage-grid">
               <Metric
                 label={

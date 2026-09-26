@@ -77,6 +77,7 @@ import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
 import { accountCost, runCost } from "./costs.ts";
+import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
 import {
   deleteWebhook,
   listWebhooks,
@@ -391,7 +392,17 @@ export async function hostedAPI(
     if (method === "DELETE") return send(await deleteOpenAIKey(store));
   }
   if (path === "/api/account/costs" && method === "GET")
-    return send(await accountCost(store));
+    return send({
+      ...(await accountCost(store)),
+      monthly: await monthlyCost(store),
+      alert: await costAlertSettings(store),
+    });
+  if (path === "/api/account/cost-alert") {
+    if (method === "GET") return send(await costAlertSettings(store));
+    if (method === "PUT")
+      return send(await setCostAlert(store, await jsonBody(request, 128)));
+    ensure(false, "Method not allowed.", 405);
+  }
   if (path === "/api/account/billing" && method === "GET")
     return send(await billingStatus(store));
   if (path === "/api/account/billing/checkout" && method === "POST")

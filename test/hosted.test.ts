@@ -33,6 +33,7 @@ import { dispatch } from "../src/dispatch.ts";
 import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
 import {
   deliverPendingWebhooks,
+  queueCostAlert,
   queueConfirmedFinding,
   sendTestWebhook,
 } from "../src/outgoing-webhook.ts";
@@ -327,6 +328,12 @@ test(
     await pool.query(
       await readFile(
         new URL("../migrations/022_evidence_retention.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/023_cost_alerts.sql", import.meta.url),
         "utf8",
       ),
     );
@@ -1411,6 +1418,14 @@ test(
       assert(webhookRequests.every((item) => JSON.parse(item.body).summary));
       await alice.update("run", notificationRun.id, { state: "failed" });
       assert.equal(await deliverPendingWebhooks(2), 0);
+      webhookRequests.length = 0;
+      await queueCostAlert(alice, "2026-09", 1, 11000);
+      assert.equal(await deliverPendingWebhooks(1), 1);
+      assert.equal(JSON.parse(webhookRequests[0]!.body).type, "cost.threshold");
+      assert.equal(
+        JSON.parse(webhookRequests[0]!.body).cost.estimatedMicros,
+        11000,
+      );
       webhookRequests.length = 0;
       await alice.query(
         "DELETE FROM lux_records WHERE owner=$1 AND id=ANY($2::uuid[])",
