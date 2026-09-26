@@ -20,6 +20,9 @@ export function ensure(
 ): asserts condition {
   if (!condition) throw new UserError(message, status);
 }
+export const evidenceRetentionSchema = z
+  .object({ days: z.number().int().min(1).max(365) })
+  .strict();
 const short = z.string().trim().min(1).max(200);
 export const loginCredentialsSchema = z
   .object({
@@ -336,6 +339,7 @@ export interface Run extends RecordBase {
   prompts?: { explore: string; verify: string };
   snapshot: Snapshot;
   state: RunState;
+  completedAt?: string;
   phase: "explore" | "verify";
   sessionId?: string;
   ignoredTurnId?: string;

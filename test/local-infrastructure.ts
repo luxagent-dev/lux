@@ -493,7 +493,7 @@ try {
       Bucket: process.env.S3_BUCKET,
     }),
   );
-  assert.equal(lifecycle.Rules?.[0]?.Expiration?.Days, 30);
+  assert.equal(lifecycle.Rules?.[0]?.Expiration?.Days, 400);
   assert.equal(
     (
       await fetch(

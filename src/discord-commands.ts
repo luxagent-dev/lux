@@ -515,7 +515,7 @@ export async function executeDiscordCommand(
       "DELETE",
     );
     return {
-      text: `Deleted ${name === "delete-agent" ? "agent" : "project"} ${id}. Recorded run evidence is retained.`,
+      text: `Deleted ${name === "delete-agent" ? "agent" : "project"} ${id}. Run history stays saved. Evidence follows account retention.`,
     };
   }
   throw new Error(

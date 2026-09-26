@@ -1453,7 +1453,7 @@ function AgentView({
     if (
       !(await confirmChoice(
         "Delete agent?",
-        `Delete ${agent.name}? Historical run evidence is retained.`,
+        `Delete ${agent.name}? Run history stays saved. Evidence follows your retention setting.`,
         "Delete agent",
         true,
       ))

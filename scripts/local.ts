@@ -536,7 +536,7 @@ async function services(saved: Config) {
               ID: "EvidenceRetention",
               Status: "Enabled",
               Filter: { Prefix: "evidence/" },
-              Expiration: { Days: 30 },
+              Expiration: { Days: 400 },
               AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
             },
           ],

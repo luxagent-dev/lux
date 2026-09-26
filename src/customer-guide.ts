@@ -71,7 +71,13 @@ export const customerGuide = {
       "GET",
       "/account",
       "read",
-      "Account identity, limits, month, reserved and remaining minutes, active workers. Minutes are not a dollar estimate.",
+      "Account identity, limits, evidence retention days, month, reserved and remaining minutes, active workers. Minutes are not a dollar estimate.",
+    ],
+    [
+      "PUT",
+      "/account/evidence-retention",
+      "cleanup",
+      "Set {days:1-365} after a run ends. Old evidence and stored tool results are removed; finding summaries and run records stay saved. The default is 30 days. A shorter period applies to past runs.",
     ],
     [
       "GET",

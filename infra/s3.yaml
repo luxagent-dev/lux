@@ -27,7 +27,7 @@ Resources:
           - Id: EvidenceRetention
             Status: Enabled
             Prefix: evidence/
-            ExpirationInDays: 30
+            ExpirationInDays: 400
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
   BucketPolicy:

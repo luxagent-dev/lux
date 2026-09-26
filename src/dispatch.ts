@@ -15,6 +15,7 @@ import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 import { deliverSlackRunThreads } from "./slack-run-threads.ts";
+import { deleteExpiredEvidence } from "./evidence-retention.ts";
 
 export function workerExitMessage(machine?: WorkerMachine | null) {
   const exit = machine?.events?.find((event) => event.type === "exit")?.request
@@ -403,6 +404,12 @@ async function dispatchCurrent(
       );
     }
   }
+  if (Date.now() - started < 30000)
+    try {
+      await deleteExpiredEvidence();
+    } catch {
+      console.error("Evidence retention needs another attempt.");
+    }
   const deleted = await pool.query(
     "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND value IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) LIMIT 20",
   );

@@ -1240,6 +1240,11 @@ pre {
   display: grid;
   gap: 15px;
 }
+.workspace-retention-form {
+  display: grid;
+  gap: 15px;
+  margin-top: 24px;
+}
 .webhook-notification-choice {
   display: grid;
   gap: 12px;
