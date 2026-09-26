@@ -714,6 +714,7 @@ export function WorkspaceDialog({
             <p>
               Evidence from ended runs is removed after this period. Finding
               summaries stay saved. A shorter period also applies to past runs.
+              A longer period cannot restore removed evidence.
             </p>
             <div className="field-row">
               <Input

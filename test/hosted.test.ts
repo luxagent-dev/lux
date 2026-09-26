@@ -14,6 +14,7 @@ import {
   enqueue,
   command,
   enqueueScheduled,
+  continueRun,
   usageLedger,
 } from "../src/hosted-runs.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
@@ -796,7 +797,18 @@ test(
         );
         assert.equal((await retentionRequest(365)).status, 200);
         assert.equal((await alice.get("evidence", saved.id)).id, saved.id);
+        const runRevision = async () =>
+          (
+            await (
+              await hostedAPI(
+                new Request(`${origin}/api/runs/${source.id}/revision`),
+                owner,
+              )
+            ).json()
+          ).revision as string;
+        const beforeExpiry = await runRevision();
         assert.equal((await retentionRequest(1)).status, 200);
+        assert.notEqual(await runRevision(), beforeExpiry);
         await alice.query(
           "INSERT INTO lux_calls(owner,run_id,phase,call_id,state,result) VALUES($1,$2,'verify','retained','done','private result')",
           [owner, source.id],
@@ -821,8 +833,21 @@ test(
         const expiredDetail = await (
           await hostedAPI(new Request(`${origin}/api/runs/${source.id}`), owner)
         ).json();
+        assert.equal(expiredDetail.evidenceExpired, true);
         assert.equal(expiredDetail.evidence.length, 0);
         assert.equal(expiredDetail.findings[0].id, finding.id);
+        await alice.update("run", source.id, { state: "stopped" });
+        await assert.rejects(
+          () =>
+            continueRun(alice, source.id, {
+              requestId: randomUUID(),
+              expectedContinuation: 0,
+              additionalActions: 1,
+              additionalMinutes: 1,
+            }),
+          /Evidence has expired/,
+        );
+        await alice.update("run", source.id, { state: "completed" });
         const report = await (
           await hostedAPI(
             new Request(`${origin}/api/findings/${finding.id}/report`),

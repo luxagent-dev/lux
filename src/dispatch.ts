@@ -79,9 +79,14 @@ async function dispatchCurrent(
   injectedAPI?: AgentsAPI,
   startWork = true,
 ) {
-  const workers = host || (await workerHost());
   const pool = database(),
     started = Date.now();
+  try {
+    await deleteExpiredEvidence(1);
+  } catch {
+    console.error("Evidence retention needs another attempt.");
+  }
+  const workers = host || (await workerHost());
   await pool.query(
     "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
   );
@@ -406,7 +411,7 @@ async function dispatchCurrent(
   }
   if (Date.now() - started < 30000)
     try {
-      await deleteExpiredEvidence();
+      await deleteExpiredEvidence(4);
     } catch {
       console.error("Evidence retention needs another attempt.");
     }

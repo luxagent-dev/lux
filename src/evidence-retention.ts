@@ -39,6 +39,7 @@ export async function evidenceExpired(store: PostgresStore, runId: string) {
   return result.rows[0]?.expired === true;
 }
 
+// ponytail: five S3 deletes per dispatch bound cost; raise this if expired evidence builds up.
 export async function deleteExpiredEvidence(limit = 5) {
   const candidates = await database().query(
     `SELECT e.owner,e.id,e.data->>'runId' AS run_id,e.data->'blob'->>'key' AS key

@@ -31,7 +31,7 @@ export const customerGuide = {
   idempotency:
     "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
   continuation:
-    "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-240}. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped runs with confirmed worker, session, and resource cleanup and no uncertain writes can continue. Scope and original assignment stay unchanged. Counters and evidence remain; continuation.actionLimit and toolCallLimit are cumulative limits for the new allocation. Browser identities and temporary credentials are fresh. A new request must use the current continuation number. No schedule is enabled.",
+    "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-240}. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped runs with confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Scope and original assignment stay unchanged. Counters and evidence remain; continuation.actionLimit and toolCallLimit are cumulative limits for the new allocation. Browser identities and temporary credentials are fresh. A new request must use the current continuation number. No schedule is enabled.",
   cost: prepaidMode()
     ? "GET /runs/{id}/cost reports model tokens and estimates. Add prepaid USD credits in the signed-in dashboard. Lux charges model use at the OpenAI rate plus 30 percent and reserves a run budget before it starts. Any unused reservation returns after Lux confirms model use. Credits remain valid until December 31, 2099. Lux pays worker costs."
     : "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the optional maxCostCents limit. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A configured cost limit stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
@@ -77,7 +77,7 @@ export const customerGuide = {
       "PUT",
       "/account/evidence-retention",
       "cleanup",
-      "Set {days:1-365} after a run ends. Old evidence and stored tool results are removed; finding summaries and run records stay saved. The default is 30 days. A shorter period applies to past runs.",
+      "Set {days:1-365} after a run ends. Old evidence and stored tool results are removed; finding summaries and run records stay saved. The default is 30 days. A shorter period applies to past runs. A longer period cannot restore removed evidence.",
     ],
     [
       "GET",
@@ -162,7 +162,7 @@ export const customerGuide = {
       "DELETE",
       "/projects/{id}",
       "cleanup",
-      "Delete after agents and resource cleanup; retain run evidence",
+      "Delete after agents and resource cleanup; keep run records and apply account evidence retention",
     ],
     [
       "PUT",
@@ -189,7 +189,7 @@ export const customerGuide = {
       "DELETE",
       "/agents/{id}",
       "cleanup",
-      "Delete after resource cleanup; retain run evidence",
+      "Delete after resource cleanup; keep run records and apply account evidence retention",
     ],
     ["POST", "/agents/{id}/runs", "run", "Start one run; body may be empty"],
     [

@@ -72,6 +72,7 @@ export interface State {
 }
 
 export interface Detail {
+  evidenceExpired?: boolean;
   cost?: CostReport;
   sessionsStarted?: number;
   worker?: {
