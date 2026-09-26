@@ -63,6 +63,7 @@ test(
       "AWS_REGION",
     ])
       process.env[key] = "test";
+    process.env.APP_ORIGIN = "https://lux.test";
     process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
     const pool = database();
     const store = new PostgresStore("clerk:continuation");

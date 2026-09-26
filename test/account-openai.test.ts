@@ -147,6 +147,7 @@ test(
       "AWS_REGION",
     ])
       process.env[name] = "test";
+    process.env.APP_ORIGIN = "https://lux.test";
     const pool = database();
     await migrate(pool);
     const alice = new PostgresStore("clerk:alice"),
