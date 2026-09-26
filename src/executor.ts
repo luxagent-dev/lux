@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ensure, inScope, matches, redact, secretVariants } from "./domain.ts";
 import type { Run, Evidence, Observation } from "./domain.ts";
 import { safeRequest } from "./network.ts";
+import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
 import type { Storage } from "./storage.ts";
 import type { LoginCredentials } from "./domain.ts";
@@ -376,6 +377,15 @@ export class Executor {
     for (const cookie of response.cookies)
       await identity.jar.setCookie(cookie, url);
     const body = response.bytes.toString("utf8");
+    const contractChecks = cleanup
+      ? []
+      : checkOpenApiResponse(
+          run.snapshot.agent.expectations,
+          run.snapshot.project.origin,
+          args.method,
+          url,
+          response,
+        );
     return await this.evidence(
       run,
       "http",
@@ -386,6 +396,7 @@ export class Executor {
         body: body.slice(0, 30000),
         bodyTruncated: body.length > 30000,
         headers: response.headers,
+        ...(contractChecks.length ? { contractChecks } : {}),
       },
       identity,
       cleanup,
@@ -522,6 +533,13 @@ export class Executor {
             response.headers["set-cookie"] = response.cookies.join("\n");
           if (!asset) {
             const body = response.bytes.toString("utf8");
+            const contractChecks = checkOpenApiResponse(
+              run.snapshot.agent.expectations,
+              run.snapshot.project.origin,
+              request.method(),
+              url,
+              response,
+            );
             await this.evidence(
               run,
               "browser_network",
@@ -531,6 +549,7 @@ export class Executor {
                 url,
                 body: body.slice(0, 15000),
                 bodyTruncated: body.length > 15000,
+                ...(contractChecks.length ? { contractChecks } : {}),
               },
               identity,
             );

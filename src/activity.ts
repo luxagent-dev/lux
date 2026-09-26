@@ -80,8 +80,14 @@ export function toolActivity(
         /* MCP results need not have a URL. */
       }
       message = `${label}${action ? ` (${action})` : ""}${path} recorded${status ? `: HTTP ${status}` : "."}`;
+      if (
+        output.observation?.contractChecks?.some(
+          (check: { result: string }) => check.result === "mismatch",
+        )
+      )
+        message += " Possible OpenAPI contract mismatch.";
       details.description =
-        "An action was recorded. This does not mean the test passed. Open the evidence to inspect the request and result.";
+        "An action was recorded. This does not mean the test passed. Open the evidence to inspect the request, result, and any contract check.";
     }
   }
   return {

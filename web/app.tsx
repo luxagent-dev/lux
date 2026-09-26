@@ -1650,6 +1650,16 @@ function ContractGoals({
             <summary>View source text</summary>
             <span className="contract-source">{item.source.excerpt}</span>
           </details>
+          {item.response?.content.some(
+            (entry) => entry.schema !== undefined,
+          ) ? (
+            <details>
+              <summary>View response schema</summary>
+              <pre className="contract-schema">
+                {JSON.stringify(item.response.content, null, 2)}
+              </pre>
+            </details>
+          ) : null}
         </div>
       ))}
     </>
@@ -3621,6 +3631,7 @@ function EvidenceCard({
     ? (({ screenshot: _screenshot, ...value }) => value)(loaded.observation)
     : undefined;
   const facts = describeEvidence(loaded || evidence);
+  const contractChecks = (loaded || evidence).observation.contractChecks;
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen}>
       <Collapsible.DefaultTrigger>
@@ -3656,6 +3667,38 @@ function EvidenceCard({
             {loaded.observation.url &&
             loaded.observation.url !== facts.target ? (
               <Facts items={[["Page", loaded.observation.url]]} />
+            ) : null}
+            {contractChecks?.length ? (
+              <section
+                className="contract-checks"
+                aria-label="OpenAPI contract checks"
+              >
+                <h3>OpenAPI contract checks</h3>
+                {contractChecks.map((check, index) => (
+                  <div
+                    key={`${check.source.name}-${check.source.location}-${index}`}
+                  >
+                    <strong>
+                      {check.result === "mismatch"
+                        ? "Possible contract mismatch"
+                        : check.result === "partial"
+                          ? "Contract partly checked"
+                          : "Response matches the selected contract"}
+                    </strong>
+                    {check.issues.map((issue, position) => (
+                      <p key={`${issue.location}-${position}`}>
+                        {issue.message} Source: {check.source.name},{" "}
+                        {issue.location}
+                      </p>
+                    ))}
+                    {!check.issues.length ? (
+                      <p>
+                        Source: {check.source.name}, {check.source.location}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </section>
             ) : null}
             <Collapsible.Root>
               <Collapsible.DefaultTrigger>
