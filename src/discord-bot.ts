@@ -33,6 +33,7 @@ import {
   safeText,
 } from "./discord-commands.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
+import { startChatFix } from "./chat-fix-action.ts";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
 export const discordConfigSchema = z.object({
@@ -217,6 +218,51 @@ export async function runDiscordBot() {
     }
   });
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (
+      interaction.isButton() &&
+      interaction.customId.startsWith("lux:alert-verify:")
+    ) {
+      try {
+        const [prefix, action, webhookId, findingId, ...rest] =
+          interaction.customId.split(":");
+        ensure(
+          prefix === "lux" &&
+            action === "alert-verify" &&
+            !rest.length &&
+            webhookId &&
+            findingId &&
+            interaction.guildId &&
+            interaction.channelId &&
+            interaction.message.webhookId,
+          "Invalid alert control.",
+        );
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const link = await startChatFix({
+          kind: "discord",
+          webhookId,
+          findingId,
+          userId: interaction.user.id,
+          workspaceId: interaction.guildId,
+          channelId: interaction.channelId,
+          messageId: interaction.message.id,
+          sourceWebhookId: interaction.message.webhookId,
+        });
+        await interaction.editReply(`Fix check started: ${link}`);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Could not start the fix check.";
+        if (interaction.deferred || interaction.replied)
+          await interaction.editReply(message);
+        else
+          await interaction.reply({
+            content: message,
+            flags: MessageFlags.Ephemeral,
+          });
+      }
+      return;
+    }
     if (
       !(
         interaction.isChatInputCommand() && interaction.commandName === "lux"

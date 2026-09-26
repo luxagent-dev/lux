@@ -295,6 +295,12 @@ test(
         "utf8",
       ),
     );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/018_slack_action_identity.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);
@@ -1720,15 +1726,27 @@ test(
           JSON.stringify(providerDeliveryState),
         );
         assert(sent);
-        assert.equal(sent.url, provider.target);
+        assert.equal(
+          sent.url,
+          provider.input.kind === "discord"
+            ? `${provider.target}?with_components=true`
+            : provider.target,
+        );
         const providerBody = JSON.parse(String(sent.options.body));
         if (provider.input.kind === "slack") {
           assert.match(providerBody.text, new RegExp(finding.id));
           assert.match(providerBody.text, /<@U012AB3CD>/);
           assert.match(providerBody.text, /&lt;!here&gt;/);
+          assert.equal(providerBody.blocks[0].type, "header");
+          assert.equal(providerBody.blocks.at(-1).type, "section");
         }
         if (provider.input.kind === "discord") {
-          assert.match(providerBody.content, new RegExp(finding.id));
+          assert.equal(providerBody.flags, 32768);
+          assert.equal(providerBody.components[0].type, 17);
+          assert.match(
+            JSON.stringify(providerBody.components),
+            new RegExp(finding.id),
+          );
           assert.deepEqual(providerBody.allowed_mentions, {
             parse: [],
             users: ["123456789012345678"],
@@ -1816,7 +1834,11 @@ test(
         bothTargets.sort(),
         providerCases
           .slice(0, 2)
-          .map((provider) => provider.target)
+          .map((provider) =>
+            provider.input.kind === "discord"
+              ? `${provider.target}?with_components=true`
+              : provider.target,
+          )
           .sort(),
       );
       await hostedAPI(

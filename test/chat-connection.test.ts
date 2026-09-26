@@ -120,6 +120,7 @@ test(
           incoming_webhook: {
             url: "https://hooks.slack.com/services/T123/B123/secret",
             channel: "#bugs",
+            channel_id: "C12345678",
             configuration_url: "https://app.slack.com/services/B123",
           },
         }),

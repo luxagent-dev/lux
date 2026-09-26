@@ -117,6 +117,12 @@ test(
       }
       if (options.method === "POST") {
         const body = JSON.parse(String(options.body));
+        assert.equal(body.components[0].components[0].label, "View run");
+        assert.match(
+          body.components[0].components[0].url,
+          /^https:\/\/luxagent\.dev\/#run\/[0-9a-f-]{36}$/,
+        );
+        assert(body.content.includes(body.components[0].components[0].url));
         const row = {
           id: String((BigInt(Date.now() - 1420070400000) << 22n) + counter++),
           content: body.content,

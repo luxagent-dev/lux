@@ -120,6 +120,7 @@ const slackResponse = z.object({
   incoming_webhook: z.object({
     url: z.string().url(),
     channel: z.string(),
+    channel_id: z.string(),
     configuration_url: z.string().url().optional(),
   }),
 });
@@ -195,6 +196,8 @@ export async function connectChat(
       connectedUserId: value.data.authed_user.id,
       configurationUrl: hook.configuration_url,
       mentionMe: choice === "me",
+      teamId: value.data.team.id,
+      channelId: hook.channel_id,
     });
   }
   const value = discordResponse.safeParse(response);

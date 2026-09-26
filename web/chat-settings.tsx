@@ -86,6 +86,11 @@ function ChatDestination({
         {status?.lastDeliveryStatus ? (
           <p className="hint">Last bug alert: {status.lastDeliveryStatus}.</p>
         ) : null}
+        {status?.needsReconnect ? (
+          <p className="hint">
+            Reconnect Slack to add the Verify fix action to new alerts.
+          </p>
+        ) : null}
         {status?.lastError ? (
           <p className="form-error">{status.lastError}</p>
         ) : null}
@@ -130,7 +135,9 @@ function ChatDestination({
           ) : null}
           <div className="chat-actions">
             <Button disabled={busy || !loaded} onClick={connect}>
-              Choose another channel
+              {status?.needsReconnect
+                ? "Reconnect Slack"
+                : "Choose another channel"}
             </Button>
             {choice === "other" ? (
               <Button
