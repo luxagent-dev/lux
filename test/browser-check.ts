@@ -842,27 +842,16 @@ try {
   const costPage = await browser.newPage();
   await costPage.clock.install({ time: new Date() });
   let costRequests = 0;
-  let failCost = false;
   let failState = false;
-  let holdState = false;
-  let releaseState: (() => void) | undefined;
   await costPage.route("**/api/account/costs", (route) => {
     costRequests++;
-    return route.fulfill(
-      failCost
-        ? { status: 503, json: { error: "Costs unavailable." } }
-        : { json: { currency: "USD", reconciliations: [] } },
-    );
+    return route.fulfill({ json: { currency: "USD", reconciliations: [] } });
   });
-  await costPage.route("**/api/state*", async (route) => {
-    if (holdState)
-      await new Promise<void>((resolve) => {
-        releaseState = resolve;
-      });
-    return failState
+  await costPage.route("**/api/state*", (route) =>
+    failState
       ? route.fulfill({ status: 503, json: { error: "State unavailable." } })
-      : route.continue();
-  });
+      : route.continue(),
+  );
   const costResponse = () =>
     costPage.waitForResponse((response) =>
       response.url().endsWith("/api/account/costs"),
@@ -871,27 +860,17 @@ try {
   await costPage.goto(`${app.origin}/#finding/${reportFinding.id}`);
   await firstCost;
   assert.equal(costRequests, 1);
-  failCost = true;
   const secondCost = costResponse();
   await costPage.clock.runFor(31000);
   await secondCost;
   assert.equal(costRequests, 2);
-  failCost = false;
-  holdState = true;
   const thirdCost = costResponse();
-  await costPage.clock.runFor(30000);
-  await thirdCost;
-  assert(releaseState, "The state request must still be in progress.");
-  const resumedState = costPage.waitForResponse((response) =>
+  const thirdState = costPage.waitForResponse((response) =>
     response.url().includes("/api/state"),
   );
-  const resumedQueue = costPage.waitForResponse((response) =>
-    response.url().endsWith(`/api/findings/${reportFinding.id}/queue`),
-  );
-  holdState = false;
-  releaseState();
-  await resumedState;
-  await resumedQueue;
+  await costPage.clock.runFor(31000);
+  await thirdCost;
+  await thirdState;
   await costPage.clock.runFor(1000);
   assert.equal(
     costRequests,

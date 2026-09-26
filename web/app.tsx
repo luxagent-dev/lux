@@ -184,7 +184,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   );
 
   const refresh = useCallback(
-    (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
+    (
+      forceQueueFinding = false,
+      stateOnly = false,
+      ifChanged = false,
+      recentCosts = false,
+    ) => {
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
         try {
@@ -232,9 +237,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               setDetail(undefined);
             }
           }
-          void refreshCosts(ifChanged ? COST_REFRESH_MIN_AGE : 0).catch(
-            () => undefined,
-          );
+          void refreshCosts(
+            ifChanged || recentCosts ? COST_REFRESH_MIN_AGE : 0,
+          ).catch(() => undefined);
         } catch (cause) {
           setNotice(
             cause instanceof Error ? cause.message : "Cannot reach Lux.",
@@ -328,7 +333,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    void refresh(false, false, false, true);
   }, [refresh]);
 
   useEffect(() => {
@@ -339,7 +344,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     const interval = window.setInterval(poll, 30000);
     const visible = () => {
       if (document.visibilityState === "visible" && !loading.current)
-        void refresh(false, !["finding", "run"].includes(route.name));
+        void refresh(
+          false,
+          !["finding", "run"].includes(route.name),
+          false,
+          true,
+        );
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
