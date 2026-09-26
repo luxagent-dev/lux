@@ -119,21 +119,27 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
        WHERE owner=$1 AND run_id=$2 ORDER BY session_id,turn_id`,
       [store.owner, run.id],
     );
-    let charged = 0;
-    let unknown = (usage.rows as UsageRow[]).some(
-      (row) => row.state !== "estimated",
-    );
-    for (const session of sessions.rows) {
-      const billable = billableSession(
+    const billable = sessions.rows.map((session) =>
+      billableSession(
         (usage.rows as UsageRow[]).filter(
           (row) => row.session_id === session.session_id,
         ),
+      ),
+    );
+    if (
+      (usage.rows as UsageRow[]).some((row) => row.state !== "estimated") ||
+      billable.some((item) => !item)
+    ) {
+      await store.query(
+        "UPDATE lux_prepaid_reservations SET metering_unknown=true WHERE owner=$1 AND run_id=$2",
+        [store.owner, run.id],
       );
-      if (!billable) {
-        unknown = true;
-        continue;
-      }
-      charged += Math.ceil((billable.costMicros * 13) / 10);
+      return;
+    }
+    let charged = 0;
+    for (const [index, session] of sessions.rows.entries()) {
+      const item = billable[index]!;
+      charged += Math.ceil((item.costMicros * 13) / 10);
       const transactionId = randomUUID();
       await store.query(
         `INSERT INTO lux_metronome_usage_events
@@ -152,9 +158,9 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
             properties: {
               model: `openai/${MODEL}`,
               provider: "openai",
-              input_tokens: billable.inputTokens,
-              cached_input_tokens: billable.cachedInputTokens,
-              output_tokens: billable.outputTokens,
+              input_tokens: item.inputTokens,
+              cached_input_tokens: item.cachedInputTokens,
+              output_tokens: item.outputTokens,
               cached_write_tokens: 0,
             },
           },
@@ -181,7 +187,7 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
         run.id,
         charged,
         Math.max(0, -adjustment - balance),
-        unknown,
+        false,
       ],
     );
   });

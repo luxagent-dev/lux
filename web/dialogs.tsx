@@ -1010,7 +1010,7 @@ export function BillingDialog({
             <p className="hint">
               Credits are in US dollars and remain valid until December 31,
               2099. Each run reserves its cost limit before it starts. Unused
-              credits return after the run ends.
+              credits return after Lux confirms the run's model use.
             </p>
             {status.purchases.some(
               (purchase) => purchase.state === "pending",
