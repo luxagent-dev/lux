@@ -116,6 +116,12 @@ export function LinearFindingDialog({
         if (!active) return;
         setStatus(connection);
         setLink(saved);
+        if (!connection.connected && !saved) {
+          window.location.assign(
+            `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
+          );
+          return;
+        }
         if (connection.connected && !saved) {
           const initialQuery = finding.title.slice(0, 100).trim();
           const [list, matches] = await Promise.all([
@@ -211,7 +217,6 @@ export function LinearFindingDialog({
           </p>
         ) : status?.connected ? (
           <>
-            <p>Check for an existing issue before you create one.</p>
             <form onSubmit={(event) => void search(event)}>
               <Input
                 id="linear-search"
@@ -248,15 +253,19 @@ export function LinearFindingDialog({
                 <p>No matching issues.</p>
               )
             ) : null}
-            <Select
-              id="linear-team"
-              label="Team for a new issue"
-              value={teamId}
-              onValueChange={(value) => setTeamId(value || "")}
-              items={Object.fromEntries(
-                teams.map((item) => [item.id, `${item.name} (${item.key})`]),
-              )}
-            />
+            {teams.length === 1 ? (
+              <p>Team: {teams[0]?.name}</p>
+            ) : (
+              <Select
+                id="linear-team"
+                label="Team for a new issue"
+                value={teamId}
+                onValueChange={(value) => setTeamId(value || "")}
+                items={Object.fromEntries(
+                  teams.map((item) => [item.id, `${item.name} (${item.key})`]),
+                )}
+              />
+            )}
             <p className="hint">
               A new issue includes the finding title, steps, result, and a link
               back to Lux.

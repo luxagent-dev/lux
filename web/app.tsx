@@ -56,7 +56,7 @@ import {
   TokenDialog,
   WorkspaceDialog,
 } from "./dialogs.tsx";
-import { ConnectionsDialog } from "./chat-settings.tsx";
+import { ConnectionsDialog, DeploymentDialog } from "./chat-settings.tsx";
 import { EditorDialog, type EditorState } from "./editor.tsx";
 import {
   confirmedFindingCounts,
@@ -97,6 +97,7 @@ type DialogName =
   | "openai"
   | "billing"
   | "integrations"
+  | "deployment"
   | "connections";
 
 // Allow the 30-second state poll time to finish its cost request.
@@ -325,8 +326,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       );
     }
     if (callbackParams.get("github") === "connected") {
-      setDeploymentAgentId(callbackParams.get("agentId") || undefined);
-      setDialog("integrations");
+      const agentId = callbackParams.get("agentId");
+      if (agentId) setDeploymentAgentId(agentId);
+      setDialog(agentId ? "deployment" : "integrations");
       notify("GitHub connected. Review the deployment rule.");
       window.history.replaceState(
         null,
@@ -641,8 +643,27 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               notify={notify}
               confirmChoice={confirmChoice}
               openDeploymentConnection={(id) => {
-                setDeploymentAgentId(id);
-                setDialog("integrations");
+                void request<{
+                  configured: boolean;
+                  installations: { installation_id: number }[];
+                }>("/api/deployments/github")
+                  .then((settings) => {
+                    if (settings.configured && !settings.installations.length) {
+                      window.location.assign(
+                        `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+                      );
+                    } else {
+                      setDeploymentAgentId(id);
+                      setDialog("deployment");
+                    }
+                  })
+                  .catch((cause) =>
+                    setNotice(
+                      cause instanceof Error
+                        ? cause.message
+                        : "Could not load GitHub deployments.",
+                    ),
+                  );
               }}
               resumeLinearFindingId={resumeLinearFindingId}
               clearResumeLinearFinding={() =>
@@ -725,11 +746,22 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           close={() => {
             setDialog(undefined);
             setAlertAgentId(undefined);
-            setDeploymentAgentId(undefined);
           }}
           notify={notify}
           agentId={alertAgentId}
-          deploymentAgentId={deploymentAgentId}
+        />
+      ) : null}
+      {dialog === "deployment" && deploymentAgentId ? (
+        <DeploymentDialog
+          request={request}
+          agents={state?.agents || []}
+          projects={state?.projects || []}
+          agentId={deploymentAgentId}
+          close={() => {
+            setDialog(undefined);
+            setDeploymentAgentId(undefined);
+          }}
+          notify={notify}
         />
       ) : null}
       {preflightAgent ? (

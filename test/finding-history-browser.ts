@@ -198,19 +198,41 @@ try {
   });
   await page.goto(`${app.origin}/#finding/${original.id}`);
   await page.getByRole("button", { name: "Linear issue" }).click();
-  await page.getByRole("button", { name: "Connect Linear" }).click();
   await page.getByLabel("Search issues").waitFor();
+  await page.getByText("Team: Docs").waitFor();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Team for a new issue" }).count(),
+    0,
+  );
   assert.equal(new URL(page.url()).hash, `#finding/${original.id}`);
   await page.getByRole("button", { name: "Close Linear issue" }).click();
+  let githubConnected = false;
+  let githubStarts = 0;
   await page.route("**/api/deployments/github", (route) =>
     route.fulfill({
       json: {
         configured: true,
-        installations: [{ installation_id: 12, account_login: "example" }],
+        installations: githubConnected
+          ? [{ installation_id: 12, account_login: "example" }]
+          : [],
         rules: [],
       },
     }),
   );
+  await page.route("**/api/integrations/github/start?*", (route) => {
+    assert.equal(
+      new URL(route.request().url()).searchParams.get("agentId"),
+      agent.id,
+    );
+    githubStarts++;
+    githubConnected = true;
+    return route.fulfill({
+      status: 302,
+      headers: {
+        location: `${app.origin}/?github=connected&agentId=${agent.id}#agent/${agent.id}`,
+      },
+    });
+  });
   await page.route("**/api/deployments/github/repositories?*", (route) =>
     route.fulfill({
       json: {
@@ -222,6 +244,11 @@ try {
   await page.goto(`${app.origin}/#agent/${agent.id}`);
   await page.getByRole("button", { name: "Run after deployment" }).click();
   await page.getByText("Repository: example/docs").waitFor();
+  assert.equal(githubStarts, 1);
+  assert.equal(
+    await page.locator("#deployment-dialog .chat-destination").count(),
+    1,
+  );
   await page.getByText("Agent: Docs reader").waitFor();
   assert.equal(
     await page.getByRole("combobox", { name: "Repository" }).count(),
@@ -233,7 +260,15 @@ try {
       .innerText(),
     /1 run/,
   );
-  await page.getByRole("button", { name: "Close Connections" }).click();
+  await page
+    .getByRole("button", { name: "Close GitHub deployment runs" })
+    .click();
+  await page.getByRole("button", { name: "Run after deployment" }).click();
+  await page.getByText("Repository: example/docs").waitFor();
+  assert.equal(githubStarts, 1);
+  await page
+    .getByRole("button", { name: "Close GitHub deployment runs" })
+    .click();
   app.store.insert(
     "agent",
     agentSchema.parse({
