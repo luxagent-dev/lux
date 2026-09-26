@@ -310,6 +310,10 @@ export async function enqueue(
   return store.transaction(async () => {
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    ensure(
+      agent.maxCostCents && agent.maxCostCents > 0,
+      "Set a projected cost limit before starting a run.",
+    );
     const test = await validateTestAgent(store, agent);
     if (test) {
       ensure(

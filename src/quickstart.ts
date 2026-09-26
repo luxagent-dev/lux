@@ -251,8 +251,9 @@ export async function planQuickstart(store: PostgresStore, input: unknown) {
       software,
       mode: "first",
       maxFindings: 1,
-      maxMinutes: 30,
-      maxActions: 120,
+      maxMinutes: 240,
+      maxActions: 1000,
+      maxCostCents: 100,
       intervalMinutes: 0,
     },
   };
