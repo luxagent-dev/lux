@@ -15,6 +15,7 @@ import {
   parseDiscordCommand,
 } from "../src/discord-commands.ts";
 import { componentCommand, renderDiscord } from "../src/discord-components.ts";
+import { importWorkflow } from "../src/product-contracts.ts";
 const agentId = "11111111-1111-4111-8111-111111111111",
   projectId = "22222222-2222-4222-8222-222222222222";
 function setup() {
@@ -142,6 +143,13 @@ test("Create chooses exact, prefix, or all paths and explicit methods without st
 });
 test("Every editable agent field has a native form and preserves other fields", async () => {
   const s = setup();
+  const imported = importWorkflow(
+    "Scope: GET /login\nGoal: Open sign-in\nExpected: The sign-in form appears",
+    "Sign-in guide",
+  ).expectations;
+  await s.execute(
+    `configure ${agentId} ${JSON.stringify({ expectations: imported })}`,
+  );
   await s.save("basics", {
     name: "New",
     role: "Administrator",
@@ -261,6 +269,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.cronExpression, undefined);
   assert.equal(s.agent.task.length, 12000);
   assert.equal(s.agent.rules.length, 2);
+  assert.deepEqual(s.agent.expectations, imported);
   assert(
     s.writes.every(
       (w) => w.method === "PUT" && w.path === `/agents/${agentId}`,
@@ -282,7 +291,8 @@ test("Every editable agent field has a native form and preserves other fields", 
   ])
     assert(rendered.includes(label));
   const editable = Object.keys(agentSchema.shape).filter(
-    (k) => k !== "projectId" && k !== "software",
+    // Contract files use the dashboard import preview; Discord forms retain them.
+    (k) => !["projectId", "software", "expectations"].includes(k),
   );
   assert.deepEqual(
     editable.sort(),
