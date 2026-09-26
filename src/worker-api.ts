@@ -113,6 +113,10 @@ async function storeOperation(
     const kind = z.enum(["run", "finding"]).parse(args[0]);
     return kind === "run" ? [run] : store.forRun("finding", id);
   }
+  if (method === "countScreenshots") {
+    ensure(args[0] === id, "Wrong run.", 403);
+    return store.countScreenshots(id);
+  }
   if (method === "forRun") {
     ensure(args[1] === id, "Wrong run.", 403);
     return store.forRun(relatedSchema.parse(args[0]), id, false);
@@ -169,9 +173,7 @@ async function storeOperation(
       (data.observation as Records["evidence"]["observation"]).screenshot
     )
       ensure(
-        (await store.forRun("evidence", id, false)).filter(
-          (e) => e.observation.hasScreenshot,
-        ).length < 10,
+        (await store.countScreenshots(id)) < 10,
         "This run already has 10 screenshots.",
       );
     if (kind === "finding")

@@ -153,6 +153,17 @@ export class Store {
           : data;
       });
   }
+  countScreenshots(runId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT count(*) AS count FROM records WHERE kind='evidence'
+         AND json_extract(data,'$.runId')=?
+         AND (json_extract(data,'$.observation.hasScreenshot')=1
+           OR json_type(data,'$.observation.screenshot')='object')`,
+      )
+      .get(runId);
+    return Number(row!.count);
+  }
   event(runId: string, message: string) {
     return this.insert("event", { runId, message });
   }
