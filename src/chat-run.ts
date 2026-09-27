@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { customerRequest } from "./customer-requests.ts";
-import { agentSchema, ensure, projectSchema, UserError } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
+import type { Agent, Project } from "./domain.ts";
 import { hostedAPI } from "./hosted-api.ts";
 import { database, PostgresStore } from "./postgres.ts";
 
@@ -26,13 +27,38 @@ export type ChatAgent = {
   revision: string;
 };
 
-function agentRevision(agent: unknown, project: unknown) {
+export function chatAgentRevision(agent: Agent, project: Project) {
+  const settings = { ...agent } as Record<string, unknown>;
+  for (const key of [
+    "createdAt",
+    "updatedAt",
+    "lastRunAt",
+    "nextRunAt",
+    "scheduleDisabledReason",
+    "scheduledMonth",
+    "scheduledRuns",
+    "scheduledRunsTotal",
+    "scheduledReservedMinutes",
+    "scheduledCostCapacityCents",
+    "skippedScheduledRuns",
+    "lastScheduleSkipReason",
+  ])
+    delete settings[key];
+  const target = { ...project } as Record<string, unknown>;
+  delete target.createdAt;
+  delete target.updatedAt;
+  delete target.findingRevision;
   return createHash("sha256")
-    .update(
-      JSON.stringify([agentSchema.parse(agent), projectSchema.parse(project)]),
-    )
+    .update(JSON.stringify([settings, target]))
     .digest("hex")
     .slice(0, 12);
+}
+
+function taskSummary(task: string) {
+  const sentence = task.trim().split(/(?<=[.!?])\s/)[0]!;
+  if (sentence.length <= 200) return sentence;
+  const prefix = sentence.slice(0, 197);
+  return `${prefix.replace(/\s+\S*$/, "") || prefix}…`;
 }
 
 export function requestedAgent(text: string) {
@@ -127,10 +153,10 @@ export async function prepareChatRun(
     id: agent.id,
     name: agent.name,
     target: projects[index]!.origin,
-    task: agent.task.slice(0, 300),
+    task: taskSummary(agent.task),
     maxMinutes: agent.maxMinutes,
     maxCostCents: agent.maxCostCents,
-    revision: agentRevision(agent, projects[index]),
+    revision: chatAgentRevision(agent, projects[index]!),
   }));
   return options.length === 1
     ? { kind: "preview" as const, agent: options[0]! }
@@ -208,7 +234,7 @@ export async function startChatRun(
     const agent = await store.get("agent", agentId);
     const project = await store.get("project", agent.projectId);
     ensure(
-      agentRevision(agent, project) === revision,
+      chatAgentRevision(agent, project) === revision,
       "This agent changed. Ask Lux for a new preview.",
       409,
     );

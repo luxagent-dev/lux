@@ -1,11 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { requestedAgent, startChatRun } from "../src/chat-run.ts";
+import {
+  chatAgentRevision,
+  requestedAgent,
+  startChatRun,
+} from "../src/chat-run.ts";
 import { slackChatPreview } from "../src/chat-preview.ts";
 import { renderDiscord } from "../src/discord-components.ts";
 import { runSourceCosts } from "../src/costs.ts";
 import type { PostgresStore } from "../src/postgres.ts";
+import type { Agent, Project } from "../src/domain.ts";
 
 test("chat requests select one saved agent without changing its task", () => {
   const id = randomUUID();
@@ -66,6 +71,34 @@ test("chat preview offers a Start control and stale requests cannot start", asyn
       agent.revision,
     ),
     /expired/,
+  );
+});
+
+test("legacy saved agents can appear in a stable preview", () => {
+  const agent = {
+    id: randomUUID(),
+    name: "Legacy",
+    task: "Check access.",
+    maxCostCents: 0,
+    lastRunAt: 1,
+  } as Agent;
+  const project = {
+    id: randomUUID(),
+    origin: "https://example.test",
+    findingRevision: 1,
+  } as Project;
+  const revision = chatAgentRevision(agent, project);
+  assert.match(revision, /^[a-f0-9]{12}$/);
+  assert.equal(
+    chatAgentRevision(
+      { ...agent, lastRunAt: 2 },
+      { ...project, findingRevision: 2 },
+    ),
+    revision,
+  );
+  assert.notEqual(
+    chatAgentRevision({ ...agent, task: "Check billing." }, project),
+    revision,
   );
 });
 
