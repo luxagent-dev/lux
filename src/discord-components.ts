@@ -110,11 +110,7 @@ export function renderDiscord(
       ),
     );
   } else if (view.kind === "help") {
-    card.addTextDisplayComponents(
-      text(
-        "### Lux testing agents\nCreate an agent, check its scope, then preview and start one run. I will post the results here.\nChoose allowed paths and HTTP methods in Create. New agents have a 5-minute limit and no schedule. Use Edit for all agent settings. Keep keys and passwords in Lux settings.",
-      ),
-    );
+    card.addTextDisplayComponents(text("### Lux testing agents"));
     card.addActionRowComponents(
       row(
         button("Create agent", "create", ButtonStyle.Primary),
