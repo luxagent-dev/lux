@@ -54,6 +54,18 @@ export function chatAgentRevision(agent: Agent, project: Project) {
     .slice(0, 12);
 }
 
+export function chatAgentOption(agent: Agent, project: Project): ChatAgent {
+  return {
+    id: agent.id,
+    name: agent.name,
+    target: project.origin,
+    task: taskSummary(agent.task),
+    maxMinutes: agent.maxMinutes ?? 0,
+    maxCostCents: agent.maxCostCents ?? 0,
+    revision: chatAgentRevision(agent, project),
+  };
+}
+
 function taskSummary(task: string) {
   const sentence = task.trim().split(/(?<=[.!?])\s/)[0]!;
   if (sentence.length <= 200) return sentence;
@@ -149,15 +161,9 @@ export async function prepareChatRun(
   const projects = await Promise.all(
     selected.map((agent) => store.get("project", agent.projectId)),
   );
-  const options: ChatAgent[] = selected.map((agent, index) => ({
-    id: agent.id,
-    name: agent.name,
-    target: projects[index]!.origin,
-    task: taskSummary(agent.task),
-    maxMinutes: agent.maxMinutes,
-    maxCostCents: agent.maxCostCents,
-    revision: chatAgentRevision(agent, projects[index]!),
-  }));
+  const options = selected.map((agent, index) =>
+    chatAgentOption(agent, projects[index]!),
+  );
   return options.length === 1
     ? { kind: "preview" as const, agent: options[0]! }
     : { kind: "choices" as const, agents: options, more: matches.length > 25 };
