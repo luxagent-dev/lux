@@ -1,6 +1,10 @@
 import { after } from "next/server";
 import { z } from "zod";
-import { startChatRun } from "../../../../../src/chat-run";
+import { prepareChatRun } from "../../../../../src/chat-run";
+import {
+  slackChatChoices,
+  slackChatPreview,
+} from "../../../../../src/chat-preview";
 import { verifySlackRequest } from "../../../../../src/slack-interaction";
 import { database } from "../../../../../src/postgres";
 import { unseal } from "../../../../../src/secrets";
@@ -35,7 +39,7 @@ async function reply(
   channel: string,
   user: string,
   thread: string,
-  text: string,
+  message: { text: string; blocks?: unknown[] },
 ) {
   const rows = (
     await database().query(
@@ -59,7 +63,7 @@ async function reply(
     body: JSON.stringify({
       channel,
       thread_ts: thread,
-      text,
+      ...message,
       parse: "none",
       unfurl_links: false,
       unfurl_media: false,
@@ -90,13 +94,14 @@ export async function POST(request: Request) {
     if (mention.bot_id) return Response.json({ ok: true });
     const text = mention.text.replace(/^\s*<@[^>]+>\s*/, "").trim();
     after(async () => {
-      let message: string;
+      let message: { text: string; blocks?: unknown[] };
       try {
         if (secretInput(text))
-          message =
-            "Remove credentials from this channel. Save them in Lux settings.";
+          message = {
+            text: "Remove credentials from this channel. Save them in Lux settings.",
+          };
         else {
-          const run = await startChatRun({
+          const preview = await prepareChatRun({
             kind: "slack",
             userId: mention.user,
             workspaceId: data.team_id,
@@ -104,18 +109,22 @@ export async function POST(request: Request) {
             messageId: mention.ts,
             text,
           });
-          if (run.replayed) return;
-          message = `Run accepted: <${run.link}|View run>. I will post the result here.`;
+          message =
+            preview.kind === "preview"
+              ? slackChatPreview(preview.agent, mention.ts)
+              : slackChatChoices(preview.agents, mention.ts, preview.more);
         }
       } catch (error) {
-        message =
-          error instanceof UserError
-            ? error.message
-                .slice(0, 500)
-                .replaceAll("&", "&amp;")
-                .replaceAll("<", "&lt;")
-                .replaceAll(">", "&gt;")
-            : "Lux could not start this run.";
+        message = {
+          text:
+            error instanceof UserError
+              ? error.message
+                  .slice(0, 500)
+                  .replaceAll("&", "&amp;")
+                  .replaceAll("<", "&lt;")
+                  .replaceAll(">", "&gt;")
+              : "Lux could not prepare this agent.",
+        };
       }
       try {
         await reply(

@@ -170,8 +170,13 @@ export async function runDiscordBot() {
     historyReady = false,
     started = false,
     pendingMentions = 0;
-  async function startFromChat(
-    text: string,
+  async function chatAction(
+    action: {
+      mode: "preview" | "start";
+      text?: string;
+      agentId?: string;
+      revision?: string;
+    },
     messageId: string,
     identity = {
       userId: config.userId,
@@ -184,7 +189,7 @@ export async function runDiscordBot() {
       kind: "discord",
       ...identity,
       messageId,
-      text,
+      ...action,
     });
     const timestamp = String(Date.now());
     const response = await fetch(
@@ -207,13 +212,60 @@ export async function runDiscordBot() {
         response.status,
         typeof data.error === "string"
           ? safeText(data.error)
-          : "Lux could not start this run.",
+          : "Lux could not prepare this agent.",
       );
+    if (action.mode === "preview") {
+      const preview = z
+        .discriminatedUnion("kind", [
+          z.object({
+            kind: z.literal("preview"),
+            agent: z.object({
+              id: z.uuid(),
+              name: z.string(),
+              target: z.string(),
+              task: z.string(),
+              maxMinutes: z.number(),
+              maxCostCents: z.number(),
+              revision: z.string(),
+            }),
+          }),
+          z.object({
+            kind: z.literal("choices"),
+            agents: z.array(
+              z.object({
+                id: z.uuid(),
+                name: z.string(),
+                target: z.string(),
+                task: z.string(),
+                maxMinutes: z.number(),
+                maxCostCents: z.number(),
+                revision: z.string(),
+              }),
+            ),
+            more: z.boolean(),
+          }),
+        ])
+        .parse(data);
+      return preview.kind === "preview"
+        ? {
+            text: "Review this agent before starting.",
+            card: { kind: "chat-preview", agent: preview.agent, messageId },
+          }
+        : {
+            text: "Choose an agent.",
+            card: {
+              kind: "chat-choices",
+              agents: preview.agents,
+              messageId,
+              more: preview.more,
+            },
+          };
+    }
     const run = z
       .object({ runId: z.uuid(), link: z.url(), connected: z.boolean() })
       .parse(data);
     return {
-      text: `Run accepted: ${run.runId}. I will post the result here.\n${run.link}`,
+      text: `Agent started. I will post the result here.\n${run.link}`,
       ...(run.connected ? {} : { runId: run.runId }),
     };
   }
@@ -300,8 +352,8 @@ export async function runDiscordBot() {
             ? {
                 text: "Remove credentials from this channel. Save them in Lux settings.",
               }
-            : await startFromChat(
-                command,
+            : await chatAction(
+                { mode: "preview", text: command },
                 mention.messageId,
                 {
                   userId: mention.userId,
@@ -310,10 +362,22 @@ export async function runDiscordBot() {
                 },
                 false,
               );
-          await message.reply({
-            content: result.text,
-            allowedMentions: { parse: [], repliedUser: false },
-          });
+          await message.reply(
+            result.card
+              ? {
+                  ...renderDiscord(
+                    result,
+                    config.origin,
+                    `chat-${mention.messageId}`,
+                  ),
+                  flags: MessageFlags.IsComponentsV2,
+                  allowedMentions: { parse: [], repliedUser: false },
+                }
+              : {
+                  content: result.text,
+                  allowedMentions: { parse: [], repliedUser: false },
+                },
+          );
         } catch (error) {
           try {
             await message.reply({
@@ -338,6 +402,113 @@ export async function runDiscordBot() {
     }
   });
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (
+      (interaction.isButton() || interaction.isStringSelectMenu()) &&
+      interaction.customId.startsWith("lux:chat-")
+    ) {
+      try {
+        const [prefix, action, messageId, agentFromButton, revision, ...extra] =
+          interaction.customId.split(":");
+        ensure(
+          prefix === "lux" &&
+            !extra.length &&
+            ["chat-start", "chat-select", "chat-cancel"].includes(
+              action || "",
+            ) &&
+            messageId &&
+            /^\d{15,22}$/.test(messageId) &&
+            interaction.guildId &&
+            interaction.channelId &&
+            interaction.message.author.id === config.applicationId,
+          "Invalid agent control.",
+        );
+        const agentId =
+          action === "chat-select" && interaction.isStringSelectMenu()
+            ? z.array(z.uuid()).length(1).parse(interaction.values)[0]
+            : agentFromButton;
+        if (action !== "chat-cancel") z.uuid().parse(agentId);
+        if (action === "chat-start")
+          ensure(
+            /^[a-f0-9]{12}$/.test(revision || ""),
+            "Invalid agent control.",
+          );
+        const identity = {
+          userId: interaction.user.id,
+          workspaceId: interaction.guildId!,
+          channelId: interaction.channelId!,
+        };
+        const useToken = allowedMessage(config, {
+          guildId: interaction.guildId,
+          channelId: interaction.channelId!,
+          author: interaction.user,
+        });
+        await interaction.deferUpdate();
+        if (action === "chat-cancel") {
+          await chatAction(
+            { mode: "preview", text: "find a bug in my app" },
+            messageId!,
+            identity,
+            useToken,
+          );
+          await interaction.editReply({
+            ...renderDiscord(
+              { text: "Canceled." },
+              config.origin,
+              `chat-${messageId}`,
+            ),
+            flags: MessageFlags.IsComponentsV2,
+          });
+        } else {
+          const preview = await chatAction(
+            { mode: "preview", agentId },
+            messageId!,
+            identity,
+            useToken,
+          );
+          if (action === "chat-select") {
+            await interaction.editReply({
+              ...renderDiscord(preview, config.origin, `chat-${messageId}`),
+              flags: MessageFlags.IsComponentsV2,
+            });
+          } else {
+            const started = await chatAction(
+              { mode: "start", agentId, revision },
+              messageId!,
+              identity,
+              useToken,
+            );
+            if (started.runId) store.watchRun(messageId!, started.runId);
+            await interaction.editReply({
+              ...renderDiscord(
+                {
+                  text: `${preview.card?.kind === "chat-preview" ? `${preview.card.agent.name} started. ` : "Agent started. "}I will post the result here.\n${started.text.split("\n").at(-1)}`,
+                },
+                config.origin,
+                `chat-${messageId}`,
+              ),
+              flags: MessageFlags.IsComponentsV2,
+            });
+          }
+        }
+      } catch (error) {
+        const message = safeText(
+          error instanceof LuxRequestError || error instanceof UserError
+            ? error.message
+            : "Lux could not complete this action.",
+        );
+        if (interaction.deferred || interaction.replied)
+          await interaction.followUp({
+            content: message,
+            flags: MessageFlags.Ephemeral,
+          });
+        else
+          await interaction.reply({
+            content: message,
+            flags: MessageFlags.Ephemeral,
+          });
+      }
+      return;
+    }
     if (
       interaction.isButton() &&
       interaction.customId.startsWith("lux:alert-verify:")
@@ -651,7 +822,10 @@ export async function runDiscordBot() {
                     }
                   : command.name === "start" ||
                       /^(find|test|check)\s/i.test(row.content)
-                    ? await startFromChat(row.content, row.id)
+                    ? await chatAction(
+                        { mode: "preview", text: row.content },
+                        row.id,
+                      )
                     : await executeDiscordCommand(
                         api,
                         command,

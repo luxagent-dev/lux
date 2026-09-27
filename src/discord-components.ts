@@ -14,8 +14,17 @@ import { ensure } from "./domain.ts";
 import type { Agent, Project, Run } from "./domain.ts";
 import { safeText } from "./discord-commands.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
+import type { ChatAgent } from "./chat-run.ts";
+import { previewText } from "./chat-preview.ts";
 
 export type DiscordCard =
+  | { kind: "chat-preview"; agent: ChatAgent; messageId: string }
+  | {
+      kind: "chat-choices";
+      agents: ChatAgent[];
+      messageId: string;
+      more: boolean;
+    }
   | { kind: "help" }
   | {
       kind: "settings";
@@ -66,10 +75,43 @@ export function renderDiscord(
   const view = result.card;
   if (!view)
     card.addTextDisplayComponents(text(safeText(result.text).slice(0, 3300)));
-  else if (view.kind === "help") {
+  else if (view.kind === "chat-preview") {
+    card.addTextDisplayComponents(text(clean(previewText(view.agent), 1000)));
+    card.addActionRowComponents(
+      row(
+        button(
+          "Start agent",
+          `chat-start:${view.messageId}:${view.agent.id}:${view.agent.revision}`,
+          ButtonStyle.Primary,
+        ),
+        button("Cancel", `chat-cancel:${view.messageId}`),
+      ),
+    );
+  } else if (view.kind === "chat-choices") {
     card.addTextDisplayComponents(
       text(
-        "### Lux testing agents\nCreate an agent, check its scope, then start one run. I will post the results here.\nChoose allowed paths and HTTP methods in Create. New agents have a 5-minute limit and no schedule. Use Edit for all agent settings. Keep keys and passwords in Lux settings.",
+        view.more
+          ? "Which saved agent should Lux use? Showing the first 25."
+          : "Which saved agent should Lux use?",
+      ),
+    );
+    card.addActionRowComponents(
+      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`lux:chat-select:${view.messageId}`)
+          .setPlaceholder("Choose an agent")
+          .addOptions(
+            view.agents.map((agent) => ({
+              label: agent.name.slice(0, 100),
+              value: agent.id,
+            })),
+          ),
+      ),
+    );
+  } else if (view.kind === "help") {
+    card.addTextDisplayComponents(
+      text(
+        "### Lux testing agents\nCreate an agent, check its scope, then preview and start one run. I will post the results here.\nChoose allowed paths and HTTP methods in Create. New agents have a 5-minute limit and no schedule. Use Edit for all agent settings. Keep keys and passwords in Lux settings.",
       ),
     );
     card.addActionRowComponents(
@@ -406,7 +448,9 @@ export function renderDiscord(
   card.addActionRowComponents(
     row(
       button("Help", `receipt:${receipt}`),
-      ...(view?.kind === "help"
+      ...(view?.kind === "help" ||
+      view?.kind === "chat-preview" ||
+      view?.kind === "chat-choices"
         ? []
         : [button("Agents", "agents:0"), button("Create agent", "create")]),
     ),

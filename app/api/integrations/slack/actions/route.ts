@@ -3,6 +3,9 @@ import { parseSlackAction } from "../../../../../src/slack-interaction";
 import { failure } from "../../../../../src/hosted-api";
 import { startChatFix } from "../../../../../src/chat-fix-action";
 import { safeRequest } from "../../../../../src/network";
+import { prepareChatRun, startChatRun } from "../../../../../src/chat-run";
+import { slackChatPreview } from "../../../../../src/chat-preview";
+import { UserError } from "../../../../../src/domain";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,23 +13,67 @@ export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
-    const { input, responseUrl } = await parseSlackAction(request);
+    const action = await parseSlackAction(request);
     after(async () => {
-      let text: string;
+      let result: Record<string, unknown>;
       try {
-        const link = await startChatFix(input);
-        text = `Fix check started: <${link}|View run>`;
+        if (action.action === "fix") {
+          const link = await startChatFix(action.input);
+          result = {
+            response_type: "ephemeral",
+            text: `Fix check started: <${link}|View run>`,
+          };
+        } else if (action.action === "select") {
+          const preview = await prepareChatRun(
+            action.input,
+            undefined,
+            action.input.agentId,
+          );
+          if (preview.kind !== "preview")
+            throw new Error("Agent is unavailable.");
+          result = {
+            ...slackChatPreview(preview.agent, action.input.messageId),
+            replace_original: true,
+          };
+        } else if (action.action === "cancel") {
+          await prepareChatRun({
+            ...action.input,
+            text: "find a bug in my app",
+          });
+          result = { text: "Canceled.", replace_original: true };
+        } else {
+          const preview = await prepareChatRun(
+            { ...action.input, text: "find a bug in my app" },
+            undefined,
+            action.input.agentId,
+          );
+          const name =
+            preview.kind === "preview" ? preview.agent.name : "the agent";
+          const run = await startChatRun(
+            action.input,
+            undefined,
+            action.input.agentId,
+            action.input.revision,
+          );
+          result = {
+            text: `Starting ${name}. I will post the result here. <${run.link}|View progress>`,
+            replace_original: true,
+          };
+        }
       } catch (error) {
-        text =
-          error instanceof Error && error.message.includes("Only the person")
-            ? error.message
-            : "Lux could not start the fix check. Open Lux to review this finding.";
+        result = {
+          response_type: "ephemeral",
+          text:
+            error instanceof UserError
+              ? error.message
+              : "Lux could not complete this action. Ask Lux again.",
+        };
       }
       try {
-        await safeRequest(responseUrl, {
+        await safeRequest(action.responseUrl, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ response_type: "ephemeral", text }),
+          body: JSON.stringify(result),
           allowLocal: false,
           signal: AbortSignal.timeout(10000),
           maxBytes: 0,
@@ -37,7 +84,7 @@ export async function POST(request: Request) {
     });
     return Response.json({
       response_type: "ephemeral",
-      text: "Starting one fix check. Lux will post the result here.",
+      text: action.action === "start" ? "Starting the agent…" : "",
     });
   } catch (error) {
     const response = failure(error);

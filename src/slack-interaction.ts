@@ -12,8 +12,14 @@ const action = z.object({
   actions: z
     .array(
       z.object({
-        action_id: z.literal("lux_verify_fix"),
-        value: z.string(),
+        action_id: z.enum([
+          "lux_verify_fix",
+          "lux_chat_start",
+          "lux_chat_select",
+          "lux_chat_cancel",
+        ]),
+        value: z.string().optional(),
+        selected_option: z.object({ value: z.string() }).optional(),
       }),
     )
     .length(1),
@@ -57,8 +63,6 @@ export async function parseSlackAction(request: Request) {
   const payload = action.parse(
     JSON.parse(new URLSearchParams(body).get("payload") || "null"),
   );
-  const [webhookId, findingId, ...rest] = payload.actions[0]!.value.split(":");
-  ensure(!rest.length && webhookId && findingId, "Invalid Lux action.");
   const responseUrl = new URL(payload.response_url);
   ensure(
     responseUrl.protocol === "https:" &&
@@ -69,16 +73,58 @@ export async function parseSlackAction(request: Request) {
     "Invalid Slack response URL.",
     400,
   );
-  return {
+  const common = {
     responseUrl: responseUrl.toString(),
+    userId: payload.user.id,
+    workspaceId: payload.team.id,
+    channelId: payload.channel.id,
+  };
+  const selected = payload.actions[0]!;
+  if (selected.action_id === "lux_verify_fix") {
+    const [webhookId, findingId, ...rest] = (selected.value || "").split(":");
+    ensure(!rest.length && webhookId && findingId, "Invalid Lux action.");
+    return {
+      action: "fix" as const,
+      responseUrl: common.responseUrl,
+      input: {
+        kind: "slack" as const,
+        webhookId,
+        findingId,
+        userId: common.userId,
+        workspaceId: common.workspaceId,
+        channelId: common.channelId,
+        messageId: payload.container.message_ts,
+      },
+    };
+  }
+  const value =
+    selected.action_id === "lux_chat_select"
+      ? selected.selected_option?.value
+      : selected.value;
+  const [messageId, agentId, revision, ...rest] = (value || "").split(":");
+  ensure(
+    !rest.length && /^\d{10}\.\d{6}$/.test(messageId || ""),
+    "Invalid Lux action.",
+  );
+  if (selected.action_id !== "lux_chat_cancel") z.uuid().parse(agentId);
+  if (selected.action_id === "lux_chat_start")
+    ensure(/^[a-f0-9]{12}$/.test(revision || ""), "Invalid Lux action.");
+  return {
+    action:
+      selected.action_id === "lux_chat_start"
+        ? ("start" as const)
+        : selected.action_id === "lux_chat_select"
+          ? ("select" as const)
+          : ("cancel" as const),
+    responseUrl: common.responseUrl,
     input: {
-      kind: "slack",
-      webhookId,
-      findingId,
-      userId: payload.user.id,
-      workspaceId: payload.team.id,
-      channelId: payload.channel.id,
-      messageId: payload.container.message_ts,
-    } as const,
+      kind: "slack" as const,
+      userId: common.userId,
+      workspaceId: common.workspaceId,
+      channelId: common.channelId,
+      messageId: messageId!,
+      ...(agentId ? { agentId } : {}),
+      ...(revision ? { revision } : {}),
+    },
   };
 }
