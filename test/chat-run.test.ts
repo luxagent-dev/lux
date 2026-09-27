@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
+  chatAgentOption,
   chatAgentRevision,
   requestedAgent,
   startChatRun,
@@ -100,6 +101,32 @@ test("legacy saved agents can appear in a stable preview", () => {
     chatAgentRevision({ ...agent, task: "Check billing." }, project),
     revision,
   );
+  const option = chatAgentOption(agent, project);
+  assert.equal(option.maxMinutes, 0);
+  assert.equal(option.maxCostCents, 0);
+  assert.equal(
+    chatAgentOption(
+      { ...agent, maxMinutes: 5, maxCostCents: undefined } as unknown as Agent,
+      project,
+    ).maxCostCents,
+    0,
+  );
+  const slack = slackChatPreview(option, "1234567890.123456");
+  assert.match(slack.text, /Set this agent's run limits/);
+  assert.doesNotMatch(JSON.stringify(slack.blocks), /lux_chat_start/);
+  const discord = renderDiscord(
+    {
+      text: "",
+      card: {
+        kind: "chat-preview",
+        agent: option,
+        messageId: "123456789012345678",
+      },
+    },
+    "https://luxagent.dev",
+    "test",
+  );
+  assert.doesNotMatch(JSON.stringify(discord.components), /chat-start/);
 });
 
 test("monthly source costs rate model sessions once and include worker use", async () => {

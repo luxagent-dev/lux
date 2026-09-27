@@ -1,7 +1,10 @@
 import type { ChatAgent } from "./chat-run.ts";
 
+export const chatAgentHasLimits = (agent: ChatAgent) =>
+  agent.maxMinutes > 0 && agent.maxCostCents > 0;
+
 export function previewText(agent: ChatAgent) {
-  return `Start ${agent.name}?\nTarget: ${agent.target}\nTask: ${agent.task}\nLimits: ${agent.maxMinutes} minutes, $${(agent.maxCostCents / 100).toFixed(2)} projected cost.`;
+  return `${chatAgentHasLimits(agent) ? "Start" : "Review"} ${agent.name}?\nTarget: ${agent.target}\nTask: ${agent.task}\n${chatAgentHasLimits(agent) ? `Limits: ${agent.maxMinutes} minutes, $${(agent.maxCostCents / 100).toFixed(2)} projected cost.` : "Set this agent's run limits in Lux before starting."}`;
 }
 
 export function slackChatPreview(agent: ChatAgent, messageId: string) {
@@ -12,24 +15,28 @@ export function slackChatPreview(agent: ChatAgent, messageId: string) {
         type: "section",
         text: { type: "plain_text", text: previewText(agent) },
       },
-      {
-        type: "actions",
-        elements: [
-          {
-            type: "button",
-            action_id: "lux_chat_start",
-            text: { type: "plain_text", text: "Start agent" },
-            style: "primary",
-            value: `${messageId}:${agent.id}:${agent.revision}`,
-          },
-          {
-            type: "button",
-            action_id: "lux_chat_cancel",
-            text: { type: "plain_text", text: "Cancel" },
-            value: messageId,
-          },
-        ],
-      },
+      ...(chatAgentHasLimits(agent)
+        ? [
+            {
+              type: "actions",
+              elements: [
+                {
+                  type: "button",
+                  action_id: "lux_chat_start",
+                  text: { type: "plain_text", text: "Start agent" },
+                  style: "primary",
+                  value: `${messageId}:${agent.id}:${agent.revision}`,
+                },
+                {
+                  type: "button",
+                  action_id: "lux_chat_cancel",
+                  text: { type: "plain_text", text: "Cancel" },
+                  value: messageId,
+                },
+              ],
+            },
+          ]
+        : []),
     ],
   };
 }

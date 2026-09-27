@@ -15,7 +15,7 @@ import type { Agent, Project, Run } from "./domain.ts";
 import { safeText } from "./discord-commands.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import type { ChatAgent } from "./chat-run.ts";
-import { previewText } from "./chat-preview.ts";
+import { chatAgentHasLimits, previewText } from "./chat-preview.ts";
 
 export type DiscordCard =
   | { kind: "chat-preview"; agent: ChatAgent; messageId: string }
@@ -77,16 +77,17 @@ export function renderDiscord(
     card.addTextDisplayComponents(text(safeText(result.text).slice(0, 3300)));
   else if (view.kind === "chat-preview") {
     card.addTextDisplayComponents(text(clean(previewText(view.agent), 1000)));
-    card.addActionRowComponents(
-      row(
-        button(
-          "Start agent",
-          `chat-start:${view.messageId}:${view.agent.id}:${view.agent.revision}`,
-          ButtonStyle.Primary,
+    if (chatAgentHasLimits(view.agent))
+      card.addActionRowComponents(
+        row(
+          button(
+            "Start agent",
+            `chat-start:${view.messageId}:${view.agent.id}:${view.agent.revision}`,
+            ButtonStyle.Primary,
+          ),
+          button("Cancel", `chat-cancel:${view.messageId}`),
         ),
-        button("Cancel", `chat-cancel:${view.messageId}`),
-      ),
-    );
+      );
   } else if (view.kind === "chat-choices") {
     card.addTextDisplayComponents(
       text(
