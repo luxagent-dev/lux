@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { verifyDiscordRequest } from "../../../../../src/discord-action-request";
-import { startChatRun } from "../../../../../src/chat-run";
+import { prepareChatRun, startChatRun } from "../../../../../src/chat-run";
 import { failure } from "../../../../../src/hosted-api";
 import { authenticateCustomer } from "../../../../../src/customer-access";
 import { ensure } from "../../../../../src/domain";
@@ -16,7 +16,13 @@ const input = z
     workspaceId: z.string().regex(/^\d{15,22}$/),
     channelId: z.string().regex(/^\d{15,22}$/),
     messageId: z.string().regex(/^\d{15,22}$/),
-    text: z.string().min(1).max(4000),
+    mode: z.enum(["preview", "start"]),
+    text: z.string().min(1).max(4000).optional(),
+    agentId: z.uuid().optional(),
+    revision: z
+      .string()
+      .regex(/^[a-f0-9]{12}$/)
+      .optional(),
   })
   .strict();
 
@@ -32,7 +38,20 @@ export async function POST(request: Request) {
         "The Discord bot needs run permission.",
         403,
       );
-    return Response.json(await startChatRun(command, access?.owner));
+    if (command.mode === "preview") {
+      ensure(command.text || command.agentId, "Enter a request.");
+      return Response.json(
+        await prepareChatRun(command, access?.owner, command.agentId),
+      );
+    }
+    return Response.json(
+      await startChatRun(
+        command,
+        access?.owner,
+        command.agentId,
+        command.revision,
+      ),
+    );
   } catch (error) {
     return failure(error);
   }

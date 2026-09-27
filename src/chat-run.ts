@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { customerRequest } from "./customer-requests.ts";
-import { ensure, UserError } from "./domain.ts";
+import { agentSchema, ensure, projectSchema, UserError } from "./domain.ts";
 import { hostedAPI } from "./hosted-api.ts";
 import { database, PostgresStore } from "./postgres.ts";
 
@@ -13,8 +13,27 @@ export type ChatRunInput = {
   workspaceId: string;
   channelId: string;
   messageId: string;
-  text: string;
+  text?: string;
 };
+
+export type ChatAgent = {
+  id: string;
+  name: string;
+  target: string;
+  task: string;
+  maxMinutes: number;
+  maxCostCents: number;
+  revision: string;
+};
+
+function agentRevision(agent: unknown, project: unknown) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([agentSchema.parse(agent), projectSchema.parse(project)]),
+    )
+    .digest("hex")
+    .slice(0, 12);
+}
 
 export function requestedAgent(text: string) {
   const value = text
@@ -34,11 +53,7 @@ export function requestedAgent(text: string) {
   return { name: natural[1]!.trim() };
 }
 
-export async function startChatRun(
-  input: ChatRunInput,
-  discordTokenOwner?: string,
-) {
-  ensure(input.text.length <= 4000, "Request is too long.");
+async function chatAccount(input: ChatRunInput, discordTokenOwner?: string) {
   const connection = (
     await database().query(
       `SELECT id,owner FROM lux_webhooks WHERE kind=$1 AND oauth_managed=true
@@ -65,8 +80,91 @@ export async function startChatRun(
       "Discord is connected to a different Lux account.",
       403,
     );
-  const connectionId = connection[0]?.id || "bot";
-  const owner = connection[0]?.owner || discordTokenOwner!;
+  return {
+    connectionId: connection[0]?.id || "bot",
+    owner: connection[0]?.owner || discordTokenOwner!,
+    connected: Boolean(connection.length),
+  };
+}
+
+export async function prepareChatRun(
+  input: ChatRunInput,
+  discordTokenOwner?: string,
+  agentId?: string,
+) {
+  ensure(
+    agentId || (input.text && input.text.length <= 4000),
+    "Request is too long.",
+  );
+  const { owner } = await chatAccount(input, discordTokenOwner);
+  const store = new PostgresStore(owner);
+  const agents = await store.list("agent");
+  const choice = agentId
+    ? { id: uuid.parse(agentId) }
+    : requestedAgent(input.text!);
+  const matches = agents.filter((agent) =>
+    "id" in choice
+      ? agent.id === choice.id
+      : /^(my app|the app|my site|the site)$/i.test(choice.name)
+        ? true
+        : agent.name.toLowerCase() === choice.name.toLowerCase(),
+  );
+  ensure(
+    matches.length,
+    agents.length
+      ? `Choose a saved agent: ${agents
+          .slice(0, 5)
+          .map((agent) => agent.name)
+          .join(", ")}.`
+      : "Create an agent in Lux first.",
+    409,
+  );
+  const selected = matches.slice(0, 25);
+  const projects = await Promise.all(
+    selected.map((agent) => store.get("project", agent.projectId)),
+  );
+  const options: ChatAgent[] = selected.map((agent, index) => ({
+    id: agent.id,
+    name: agent.name,
+    target: projects[index]!.origin,
+    task: agent.task.slice(0, 300),
+    maxMinutes: agent.maxMinutes,
+    maxCostCents: agent.maxCostCents,
+    revision: agentRevision(agent, projects[index]),
+  }));
+  return options.length === 1
+    ? { kind: "preview" as const, agent: options[0]! }
+    : { kind: "choices" as const, agents: options, more: matches.length > 25 };
+}
+
+export async function startChatRun(
+  input: ChatRunInput,
+  discordTokenOwner?: string,
+  agentId?: string,
+  revision?: string,
+) {
+  ensure(agentId, "Select an agent before starting.");
+  uuid.parse(agentId);
+  ensure(
+    revision && /^[a-f0-9]{12}$/.test(revision),
+    "This preview is invalid. Ask Lux again.",
+    409,
+  );
+  const sentAt =
+    input.kind === "slack"
+      ? Number(input.messageId) * 1000
+      : Number((BigInt(input.messageId) >> 22n) + 1420070400000n);
+  ensure(
+    Number.isFinite(sentAt) &&
+      Date.now() - sentAt <= 15 * 60_000 &&
+      sentAt <= Date.now() + 60_000,
+    "This preview expired. Ask Lux again.",
+    409,
+  );
+  const { connectionId, owner, connected } = await chatAccount(
+    input,
+    discordTokenOwner,
+  );
   const access = {
     id: `chat:${input.kind}:${connectionId}`,
     owner,
@@ -77,7 +175,7 @@ export async function startChatRun(
     .digest("hex")}`;
   const store = new PostgresStore(owner);
   return store.transaction(async () => {
-    if (connection.length) {
+    if (connected) {
       const current = await store.query(
         "SELECT id FROM lux_webhooks WHERE id=$1 AND owner=$2 AND oauth_managed=true AND connected_user_id=$3",
         [connectionId, owner, input.userId],
@@ -94,40 +192,26 @@ export async function startChatRun(
     );
     if (prior.rowCount) {
       const run = z.object({ id: uuid }).parse(prior.rows[0]!.response);
+      const existing = await store.get("run", run.id);
+      ensure(
+        existing.agentId === agentId,
+        "This request already started another agent. Ask Lux again.",
+        409,
+      );
       return {
         runId: run.id,
         link: `${appOrigin()}/#run/${run.id}`,
         replayed: true,
-        connected: Boolean(connection.length),
+        connected,
       };
     }
-    const choice = requestedAgent(input.text);
-    const agents = await store.list("agent");
-    const matches = agents.filter((agent) =>
-      "id" in choice
-        ? agent.id === choice.id
-        : /^(my app|the app|my site|the site)$/i.test(choice.name)
-          ? true
-          : agent.name.toLowerCase() === choice.name.toLowerCase(),
-    );
+    const agent = await store.get("agent", agentId);
+    const project = await store.get("project", agent.projectId);
     ensure(
-      matches.length === 1,
-      matches.length
-        ? `Choose an agent by name: ${matches
-            .slice(0, 5)
-            .map((agent) => agent.name)
-            .join(", ")}.`
-        : `Choose a saved agent in Lux${
-            agents.length
-              ? `: ${agents
-                  .slice(0, 5)
-                  .map((agent) => agent.name)
-                  .join(", ")}`
-              : "."
-          }`,
+      agentRevision(agent, project) === revision,
+      "This agent changed. Ask Lux for a new preview.",
       409,
     );
-    const agent = matches[0]!;
     const check = await hostedAPI(
       new Request(`${appOrigin()}/api/v1/agents/${agent.id}/preflight`, {
         method: "POST",
@@ -169,7 +253,7 @@ export async function startChatRun(
       runId: run.id,
       link: `${appOrigin()}/#run/${run.id}`,
       replayed: response.headers.has("Idempotency-Replayed"),
-      connected: Boolean(connection.length),
+      connected,
     };
   });
 }

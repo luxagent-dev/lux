@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { requestedAgent } from "../src/chat-run.ts";
+import { requestedAgent, startChatRun } from "../src/chat-run.ts";
+import { slackChatPreview } from "../src/chat-preview.ts";
+import { renderDiscord } from "../src/discord-components.ts";
 import { runSourceCosts } from "../src/costs.ts";
 import type { PostgresStore } from "../src/postgres.ts";
 
@@ -12,6 +14,59 @@ test("chat requests select one saved agent without changing its task", () => {
   assert.deepEqual(requestedAgent("test Checkout"), { name: "Checkout" });
   assert.throws(() => requestedAgent("create a new unlimited agent"));
   assert.throws(() => requestedAgent("start somebody-else"));
+});
+
+test("chat preview offers a Start control and stale requests cannot start", async () => {
+  const agent = {
+    id: randomUUID(),
+    name: "1sc signed-in access check",
+    target: "https://1sc.dev",
+    task: "Check signed-in access.",
+    maxMinutes: 5,
+    maxCostCents: 100,
+    revision: "012345abcdef",
+  };
+  const slack = slackChatPreview(agent, "1234567890.123456");
+  assert.match(slack.text, /1sc signed-in access check/);
+  assert.match(slack.text, /\$1\.00/);
+  assert.match(JSON.stringify(slack.blocks), /lux_chat_start/);
+  const discord = renderDiscord(
+    {
+      text: "",
+      card: { kind: "chat-preview", agent, messageId: "123456789012345678" },
+    },
+    "https://luxagent.dev",
+    "test",
+  );
+  assert.match(
+    JSON.stringify(discord.components),
+    /lux:chat-start:123456789012345678/,
+  );
+  await assert.rejects(
+    startChatRun({
+      kind: "slack",
+      userId: "U",
+      workspaceId: "T",
+      channelId: "C",
+      messageId: "1234567890.123456",
+    }),
+    /Select an agent/,
+  );
+  await assert.rejects(
+    startChatRun(
+      {
+        kind: "slack",
+        userId: "U",
+        workspaceId: "T",
+        channelId: "C",
+        messageId: "1234567890.123456",
+      },
+      undefined,
+      agent.id,
+      agent.revision,
+    ),
+    /expired/,
+  );
 });
 
 test("monthly source costs rate model sessions once and include worker use", async () => {

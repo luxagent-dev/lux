@@ -176,6 +176,30 @@ test("Slack action requires a fresh signed request before reading its input", as
   const action = await parseSlackAction(request(body));
   assert.equal(action.input.userId, "U123");
   assert.equal(action.input.channelId, "C123");
+  const startBody = new URLSearchParams({
+    payload: JSON.stringify({
+      ...payload,
+      actions: [
+        {
+          action_id: "lux_chat_start",
+          value: `${Math.floor(Date.now() / 1000)}.123456:${randomUUID()}:012345abcdef`,
+        },
+      ],
+    }),
+  }).toString();
+  const startSignature = `v0=${createHmac("sha256", process.env.SLACK_SIGNING_SECRET).update(`v0:${timestamp}:${startBody}`).digest("hex")}`;
+  const start = await parseSlackAction(
+    new Request("https://luxagent.dev/api/integrations/slack/actions", {
+      method: "POST",
+      headers: {
+        "x-slack-request-timestamp": timestamp,
+        "x-slack-signature": startSignature,
+      },
+      body: startBody,
+    }),
+  );
+  assert.equal(start.action, "start");
+  assert.equal(start.input.messageId.endsWith(".123456"), true);
   await assert.rejects(parseSlackAction(request(body + "x")), /invalid/);
   await assert.rejects(
     parseSlackAction(request(body, String(Number(timestamp) - 301))),

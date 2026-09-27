@@ -147,6 +147,13 @@ export class DiscordStore {
       throw error;
     }
   }
+  watchRun(id: string, runId: string) {
+    this.db
+      .prepare(
+        "INSERT INTO watches(id,run_id) VALUES(?,?) ON CONFLICT(run_id) DO NOTHING",
+      )
+      .run(id, runId);
+  }
   pendingResponses() {
     return this.db
       .prepare(
