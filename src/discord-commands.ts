@@ -21,6 +21,7 @@ create <URL> | <agent name> | <task> — create an agent; does not start a run
 configure <agent ID> <JSON> — change agent settings or scope
 preflight <agent ID> — check readiness without starting
 start <agent ID> — start one run
+find a bug in my app — run your saved agent; name it when you have more than one
 status <run ID> / results <run ID> — get progress or findings
 pause / resume / stop <run ID> — control a run
 close <run ID> — close a blocked run after manual cleanup review

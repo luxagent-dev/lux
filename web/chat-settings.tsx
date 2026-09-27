@@ -77,7 +77,7 @@ function ChatDestination({
         <p>
           {status?.configured
             ? status.channelName
-              ? `Connected to ${status.workspaceName} · ${status.channelName}. New confirmed bugs appear here.`
+              ? `Connected to ${status.workspaceName} · ${status.channelName}. New confirmed bugs appear here.${kind === "slack" && !status.needsReconnect ? " Mention Lux here to run a saved agent." : ""}`
               : `Connected to ${status.target}.`
             : loadError
               ? "Connection status unavailable."
@@ -91,7 +91,7 @@ function ChatDestination({
         {status?.needsReconnect ? (
           <p className="hint">
             {status.oauthManaged ? "Reconnect" : "Connect"} Slack to enable run
-            threads.
+            threads and mentions.
           </p>
         ) : null}
         {status?.lastError ? (

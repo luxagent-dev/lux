@@ -55,6 +55,7 @@ type WebhookRow = {
   slack_team_id: string | null;
   slack_channel_id: string | null;
   slack_token_box: string | null;
+  slack_mentions_enabled: boolean;
 };
 type DeliveryRow = {
   id: string;
@@ -179,7 +180,8 @@ function statusFromRow(row: StatusRow): WebhookStatus {
     (!row.oauth_managed ||
       !row.slack_team_id ||
       !row.slack_channel_id ||
-      !row.slack_token_box)
+      !row.slack_token_box ||
+      !row.slack_mentions_enabled)
       ? { needsReconnect: true }
       : {}),
     updatedAt: new Date(row.updated_at).toISOString(),
@@ -257,8 +259,9 @@ async function replaceWebhook(
       `INSERT INTO lux_webhooks
        (id,owner,kind,target_box,secret_box,channel_name,workspace_name,
         connected_user_id,configuration_url,oauth_managed,mention_id,
-        discord_channel_id,discord_guild_id,slack_team_id,slack_channel_id,slack_token_box)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        discord_channel_id,discord_guild_id,slack_team_id,slack_channel_id,slack_token_box,
+        slack_mentions_enabled)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
       [
         id,
         store.owner,
@@ -280,6 +283,7 @@ async function replaceWebhook(
         details?.botToken
           ? seal(details.botToken, `${store.owner}:webhook:${id}:slack-token`)
           : null,
+        value.kind === "slack" && Boolean(details?.botToken),
       ],
     );
     return (await listWebhooks(store)).find((row) => row.kind === value.kind)!;

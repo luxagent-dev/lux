@@ -350,6 +350,7 @@ export const ACTIVE: RunState[] = [
 ];
 export interface Run extends RecordBase {
   agentId: string;
+  source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment";
   scheduled?: boolean;
   deployment?: {
     repository: string;

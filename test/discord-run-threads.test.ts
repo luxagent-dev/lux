@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { saveWebhook, setWebhookMention } from "../src/outgoing-webhook.ts";
+import {
+  saveConnectedWebhook,
+  setWebhookMention,
+} from "../src/outgoing-webhook.ts";
 import { deliverDiscordRunThreads } from "../src/discord-run-threads.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { safeRequest } from "../src/network.ts";
@@ -27,10 +30,19 @@ test(
       await pool.query(await readFile(new URL(file, directory), "utf8"));
     const owner = `thread-${randomUUID()}`;
     const store = new PostgresStore(owner);
-    await saveWebhook(store, {
-      kind: "discord",
-      url: "https://discord.com/api/webhooks/123456789012345678/secret",
-    });
+    await saveConnectedWebhook(
+      store,
+      "discord",
+      "https://discord.com/api/webhooks/123456789012345678/secret",
+      {
+        channelName: "Test channel",
+        workspaceName: "Test server",
+        connectedUserId: "222222222222222222",
+        channelId: "333333333333333333",
+        guildId: "111111111111111111",
+        mentionMe: true,
+      },
+    );
     await setWebhookMention(store, {
       kind: "discord",
       mentionId: "222222222222222222",
@@ -51,7 +63,7 @@ test(
         projectId,
         name: "1sc [signed-in] bug check",
         task: "Check the site.",
-        notificationEvents: ["run.thread", "finding.confirmed", "run.failed"],
+        notificationEvents: ["finding.confirmed", "run.failed"],
       }),
       id: agentId,
       createdAt: new Date().toISOString(),
@@ -62,6 +74,7 @@ test(
     );
     const run = await store.insert("run", {
       agentId,
+      source: "discord",
       snapshot: {
         agent,
         project,
@@ -213,6 +226,7 @@ test(
     assert.equal(thread.length, 1);
     const blocked = await store.insert("run", {
       agentId,
+      source: "discord",
       snapshot: run.snapshot,
       state: "queued",
       phase: "explore",

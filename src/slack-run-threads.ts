@@ -33,14 +33,24 @@ export async function queueSlackRunThread(
   run: Run,
   created = false,
 ) {
-  if (!run.snapshot.agent.notificationEvents?.includes("run.thread")) return;
+  if (
+    run.source !== "slack" &&
+    !run.snapshot.agent.notificationEvents?.includes("run.thread")
+  )
+    return;
   if (created) {
     await store.query(
       `INSERT INTO lux_slack_run_threads(run_id,owner,webhook_id)
        SELECT $2,$1,id FROM lux_webhooks WHERE owner=$1 AND kind='slack'
          AND slack_token_box IS NOT NULL AND slack_channel_id IS NOT NULL
+         AND ($3::boolean=false OR oauth_managed=true)
        ON CONFLICT(run_id) DO NOTHING`,
-      [store.owner, run.id],
+      [
+        store.owner,
+        run.id,
+        run.source === "slack" &&
+          !run.snapshot.agent.notificationEvents?.includes("run.thread"),
+      ],
     );
     return;
   }

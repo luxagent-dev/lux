@@ -311,6 +311,7 @@ export async function enqueue(
   agentId: string,
   scheduled = false,
   findingId?: string,
+  source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment",
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -356,7 +357,7 @@ export async function enqueue(
     );
     const run = await reservePrepaid(
       store,
-      await new Runner(store).startRun(agent.id, scheduled, fix),
+      await new Runner(store).startRun(agent.id, scheduled, fix, source),
     );
     if (agent.mode === "vanilla" && !fix) return run;
     const token = randomBytes(32).toString("base64url");

@@ -33,7 +33,7 @@ test("chat authorization binds provider, owner, choice, and return state", () =>
     if (kind === "slack")
       assert.equal(
         target.searchParams.get("scope"),
-        "incoming-webhook,chat:write,channels:history,groups:history",
+        "incoming-webhook,chat:write,channels:history,groups:history,app_mentions:read",
       );
     assert.equal(
       target.searchParams.get("redirect_uri"),
@@ -146,7 +146,8 @@ test(
         JSON.stringify({
           ok: true,
           access_token: "xoxb-test-bot-token",
-          scope: "incoming-webhook,chat:write,channels:history,groups:history",
+          scope:
+            "incoming-webhook,chat:write,channels:history,groups:history,app_mentions:read",
           team: { id: "T123", name: "Test workspace" },
           authed_user: { id: "U12345678" },
           incoming_webhook: {
@@ -164,6 +165,11 @@ test(
     assert.equal(statuses[0]?.mentionsMe, true);
     assert.equal(statuses[0]?.target, "hooks.slack.com");
     assert.equal(statuses[0]?.needsReconnect, undefined);
+    await store.query(
+      "UPDATE lux_webhooks SET slack_mentions_enabled=false WHERE owner=$1 AND kind='slack'",
+      [store.owner],
+    );
+    assert.equal((await listWebhooks(store))[0]?.needsReconnect, true);
     await store.query(
       "UPDATE lux_webhooks SET slack_token_box=NULL WHERE owner=$1 AND kind='slack'",
       [store.owner],

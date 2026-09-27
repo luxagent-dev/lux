@@ -448,11 +448,7 @@ export function decodeDiscordResponse(value: string): CommandResult {
   }
   return { text: value };
 }
-export function secretInput(value: string) {
-  return /(?:sk-[A-Za-z0-9_-]{16,}|lux_[A-Za-z0-9_-]{43}|\b(?:password|api_key|token|secret)\s*[:=]\s*\S+)/i.test(
-    value,
-  );
-}
+export { secretInput } from "./chat-secret-input.ts";
 export function componentCommand(customId: string, values: string[] = []) {
   const [prefix, action, target, ...rest] = customId.split(":");
   if (prefix === "lux" && ["rules", "tool-list"].includes(action || "")) {

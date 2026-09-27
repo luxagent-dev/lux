@@ -53,6 +53,7 @@ export class Runner {
     agentId: string,
     scheduled = false,
     fix?: FixPreparation,
+    source: Run["source"] = scheduled ? "schedule" : "api",
   ): Promise<Run> {
     return await this.store.transaction(async () => {
       const agent =
@@ -92,6 +93,7 @@ export class Runner {
       const run = await this.store.insert("run", {
         agentId,
         scheduled,
+        source,
         model: fix ? "No model — saved procedure replay" : MODEL,
         billing: {
           mode: prepaid ? "prepaid" : "customer_key",

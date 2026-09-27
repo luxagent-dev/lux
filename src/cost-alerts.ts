@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Pool } from "pg";
 import { database, PostgresStore } from "./postgres.ts";
 import { queueCostAlert } from "./outgoing-webhook.ts";
-import { accountModelEstimate } from "./costs.ts";
+import { accountModelEstimate, runSourceCosts } from "./costs.ts";
 
 const thresholdSchema = z
   .object({ thresholdCents: z.number().int().min(1).max(100000000).nullable() })
@@ -31,21 +31,22 @@ export async function setCostAlert(store: PostgresStore, input: unknown) {
   return costAlertSettings(store);
 }
 
-export async function monthlyCost(store: PostgresStore) {
+export async function monthlyCost(
+  store: PostgresStore,
+  bySource?: Awaited<ReturnType<typeof runSourceCosts>>,
+) {
   const monthStart = new Date();
   monthStart.setUTCDate(1);
   monthStart.setUTCHours(0, 0, 0, 0);
-  const [model, workers] = await Promise.all([
-    accountModelEstimate(store, monthStart),
-    store.query(
-      `SELECT w.worker_estimated_usd_micros,w.machine_started_at,w.machine_stopped_at,
+  const model = await accountModelEstimate(store, monthStart);
+  const workers = await store.query(
+    `SELECT w.worker_estimated_usd_micros,w.machine_started_at,w.machine_stopped_at,
          w.worker_nanos_per_second
        FROM lux_reservations w
        JOIN lux_records r ON r.owner=w.owner AND r.kind='run' AND r.id=w.run_id
        WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2`,
-      [store.owner, monthStart],
-    ),
-  ]);
+    [store.owner, monthStart],
+  );
   let workerMicros = 0;
   for (const row of workers.rows) {
     if (row.worker_estimated_usd_micros !== null) {
@@ -68,6 +69,9 @@ export async function monthlyCost(store: PostgresStore) {
     month: monthStart.toISOString().slice(0, 7),
     modelEstimatedMicros: Number(model.rows[0]!.micros),
     workerEstimatedMicros: workerMicros,
+    sandboxEstimatedMicros: (
+      bySource || (await runSourceCosts(store))
+    ).sources.reduce((sum, item) => sum + item.sandboxEstimatedMicros, 0),
   };
 }
 
@@ -97,7 +101,9 @@ export async function checkCostAlerts(
         if (!settings || settings.threshold_cents === null) return;
         const cost = await monthlyCost(store);
         const totalMicros =
-          cost.modelEstimatedMicros + cost.workerEstimatedMicros;
+          cost.modelEstimatedMicros +
+          cost.workerEstimatedMicros +
+          cost.sandboxEstimatedMicros;
         const month = `${cost.month}-01`;
         if (
           totalMicros >= settings.threshold_cents * 10000 &&

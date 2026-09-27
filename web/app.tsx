@@ -1175,7 +1175,8 @@ function UsageCard({ state }: { state: State }) {
               {state.costs.monthly.month}:{" "}
               {dollars(
                 state.costs.monthly.modelEstimatedMicros +
-                  state.costs.monthly.workerEstimatedMicros,
+                  state.costs.monthly.workerEstimatedMicros +
+                  state.costs.monthly.sandboxEstimatedMicros,
               )}{" "}
               estimated use
               {state.costs.alert.thresholdCents !== null
@@ -1208,6 +1209,34 @@ function UsageCard({ state }: { state: State }) {
                 ? ` ${state.costs.pendingAttempts} worker estimates are still changing.`
                 : ""}
             </p>
+            {state.costs.bySource.sources.length ? (
+              <div className="cost-sources">
+                <h3>Use by source in {state.costs.bySource.month}</h3>
+                {state.costs.bySource.sources.map((item) => (
+                  <p key={item.source}>
+                    {(
+                      {
+                        web: "Web",
+                        api: "API",
+                        slack: "Slack",
+                        discord: "Discord",
+                        schedule: "Schedule",
+                        deployment: "Deployment",
+                        unattributed: "Runs without a source",
+                      } as Record<string, string>
+                    )[item.source] || item.source}
+                    :{" "}
+                    {dollars(
+                      item.modelEstimatedMicros +
+                        item.workerEstimatedMicros +
+                        item.sandboxEstimatedMicros,
+                    )}{" "}
+                    estimated across {item.runs}{" "}
+                    {item.runs === 1 ? "run" : "runs"}.
+                  </p>
+                ))}
+              </div>
+            ) : null}
             {state.costs.reconciliations.length ? (
               <div className="cost-reconciliations">
                 <h3>Provider bill records</h3>

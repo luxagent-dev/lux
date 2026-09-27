@@ -405,6 +405,118 @@ export async function accountModelEstimate(
   );
 }
 
+export async function runSourceCosts(store: PostgresStore) {
+  const month = new Date();
+  month.setUTCDate(1);
+  month.setUTCHours(0, 0, 0, 0);
+  const runRows = await store.query(
+    `SELECT id,data FROM lux_records WHERE owner=$1 AND kind='run'
+      AND (data->>'createdAt')::timestamptz >= $2`,
+    [store.owner, month],
+  );
+  const modelRows = await store.query(
+    `WITH sessions AS (
+        SELECT u.run_id,u.session_id,
+          max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
+          coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost
+        FROM lux_model_usage u JOIN lux_records r ON r.owner=u.owner AND r.id=u.run_id AND r.kind='run'
+        WHERE u.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2
+        GROUP BY u.run_id,u.session_id
+      ) SELECT s.run_id,s.session_cost,s.turn_cost,
+          coalesce((r.data#>>'{billing,markupPercent}')::int,
+            CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
+        FROM sessions s JOIN lux_records r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
+        LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id`,
+    [store.owner, month],
+  );
+  const workerRows = await store.query(
+    `SELECT run_id,worker_estimated_usd_micros,machine_started_at,
+      machine_stopped_at,worker_nanos_per_second FROM lux_reservations w
+      JOIN lux_records r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run'
+      WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2`,
+    [store.owner, month],
+  );
+  const sessionRows = await store.query(
+    `SELECT s.run_id,count(*)::int AS count FROM lux_sessions s
+      JOIN lux_records r ON r.owner=s.owner AND r.id=s.run_id AND r.kind='run'
+      WHERE s.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 GROUP BY s.run_id`,
+    [store.owner, month],
+  );
+  const runs = runRows.rows as { id: string; data: Run }[];
+  const byRun = new Map(runs.map((row) => [row.id, row.data]));
+  const totals = new Map<
+    string,
+    {
+      source: string;
+      runs: number;
+      modelEstimatedMicros: number;
+      workerEstimatedMicros: number;
+      sandboxEstimatedMicros: number;
+    }
+  >();
+  for (const row of runs) {
+    const source = row.data.source || "unattributed";
+    const entry = totals.get(source) || {
+      source,
+      runs: 0,
+      modelEstimatedMicros: 0,
+      workerEstimatedMicros: 0,
+      sandboxEstimatedMicros: 0,
+    };
+    entry.runs++;
+    totals.set(source, entry);
+  }
+  const entryFor = (runId: string) =>
+    totals.get(byRun.get(runId)?.source || "unattributed");
+  for (const row of modelRows.rows) {
+    if (!byRun.has(row.run_id)) continue;
+    const micros = Math.max(
+      Number(row.session_cost || 0),
+      Number(row.turn_cost || 0),
+    );
+    entryFor(row.run_id)!.modelEstimatedMicros += Math.ceil(
+      (micros * (100 + Number(row.markup_percent))) / 100,
+    );
+  }
+  for (const row of workerRows.rows) {
+    if (!byRun.has(row.run_id)) continue;
+    entryFor(row.run_id)!.workerEstimatedMicros +=
+      row.worker_estimated_usd_micros === null
+        ? workerEstimate(
+            row.machine_started_at,
+            row.machine_stopped_at ||
+              (row.machine_started_at ? new Date() : null),
+            row.worker_nanos_per_second === null
+              ? null
+              : Number(row.worker_nanos_per_second),
+          ) || 0
+        : Number(row.worker_estimated_usd_micros);
+  }
+  for (const row of sessionRows.rows) {
+    const run = byRun.get(row.run_id);
+    if (
+      !run ||
+      run.snapshot.agent.mode !== "vanilla" ||
+      run.fixCheck ||
+      !row.count
+    )
+      continue;
+    entryFor(row.run_id)!.sandboxEstimatedMicros +=
+      Math.max(
+        5,
+        Math.ceil(
+          (Date.parse(run.completedAt || new Date().toISOString()) -
+            Date.parse(run.vanillaStartedAt || run.createdAt)) /
+            60000,
+        ),
+      ) * 1500;
+  }
+  return {
+    month: month.toISOString().slice(0, 7),
+    sources: [...totals.values()],
+  };
+}
+
 export async function accountCost(store: PostgresStore) {
   const [model, workers, reconciliations] = await Promise.all([
     accountModelEstimate(store),

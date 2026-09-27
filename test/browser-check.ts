@@ -623,6 +623,25 @@ try {
         currency: "USD",
         modelEstimatedMicros: 24800,
         workerEstimatedMicros: 6171,
+        monthly: {
+          month: "2026-09",
+          modelEstimatedMicros: 24800,
+          workerEstimatedMicros: 6171,
+          sandboxEstimatedMicros: 0,
+        },
+        bySource: {
+          month: "2026-09",
+          sources: [
+            {
+              source: "slack",
+              runs: 1,
+              modelEstimatedMicros: 24800,
+              workerEstimatedMicros: 6171,
+              sandboxEstimatedMicros: 0,
+            },
+          ],
+        },
+        alert: { thresholdCents: null, alertedMonth: null },
         unknownSessions: 0,
         pendingSessions: 0,
         unknownAttempts: 0,
@@ -634,6 +653,11 @@ try {
   await page.reload();
   await page.getByRole("button", { name: "Usage and limits" }).click();
   assert((await page.locator(".cost-summary").innerText()).includes("$0.0248"));
+  assert(
+    (await page.locator(".cost-sources").innerText()).includes(
+      "Slack: $0.0310",
+    ),
+  );
   await page.unroute("**/api/state");
   await page.unroute("**/api/account/costs");
   const cleanupCard = page.locator(".cleanup-disclosure");
@@ -844,7 +868,26 @@ try {
   let failState = false;
   await costPage.route("**/api/account/costs", (route) => {
     costRequests++;
-    return route.fulfill({ json: { currency: "USD", reconciliations: [] } });
+    return route.fulfill({
+      json: {
+        currency: "USD",
+        reconciliations: [],
+        monthly: {
+          month: "2026-09",
+          modelEstimatedMicros: 0,
+          workerEstimatedMicros: 0,
+          sandboxEstimatedMicros: 0,
+        },
+        bySource: { month: "2026-09", sources: [] },
+        alert: { thresholdCents: null, alertedMonth: null },
+        modelEstimatedMicros: 0,
+        workerEstimatedMicros: 0,
+        unknownSessions: 0,
+        pendingSessions: 0,
+        unknownAttempts: 0,
+        pendingAttempts: 0,
+      },
+    });
   });
   await costPage.route("**/api/state*", (route) =>
     failState
