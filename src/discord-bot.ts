@@ -110,6 +110,21 @@ export function finalReport(report: RunReport) {
       (!report.worker || ["retired", "blocked"].includes(report.worker.state)))
   );
 }
+export async function immediateDiscordResponse(
+  command: string,
+  api: Pick<LuxDiscordAPI, "request" | "origin">,
+  id: string,
+) {
+  const parsed = parseDiscordCommand(command);
+  if ((parsed.name !== "help" && parsed.name !== "commands") || parsed.argument)
+    return null;
+  const result = await executeDiscordCommand(api, parsed, id);
+  return {
+    components: renderDiscord(result, api.origin, id).components,
+    flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+    allowedMentions: { parse: [] as never[] },
+  };
+}
 
 type ChannelMessage = {
   id: string;
@@ -167,9 +182,22 @@ export async function runDiscordBot() {
   );
   let stopping = false,
     busy = false,
+    wakeRequested = false,
     historyReady = false,
     started = false,
     pendingMentions = 0;
+  function runTick(periodic = false) {
+    void tick(periodic).catch((error) =>
+      console.error(
+        "Discord queue failed",
+        error instanceof Error ? error.name : "Error",
+      ),
+    );
+  }
+  function wake() {
+    wakeRequested = true;
+    runTick();
+  }
   async function chatAction(
     action: {
       mode: "preview" | "start";
@@ -326,14 +354,17 @@ export async function runDiscordBot() {
     if (command === null) return;
     // Discord is a shared channel, never a credential input surface.
     if (secretInput(command)) {
-      store.add(message.id, "invalid-secret-input");
+      if (store.add(message.id, "invalid-secret-input")) wake();
       return;
     }
-    store.add(
-      message.id,
-      command,
-      Number((BigInt(message.id) >> 22n) + 1420070400000n),
-    );
+    if (
+      store.add(
+        message.id,
+        command,
+        Number((BigInt(message.id) >> 22n) + 1420070400000n),
+      )
+    )
+      wake();
   }
   client.on(Events.MessageCreate, (message) => {
     try {
@@ -684,6 +715,15 @@ export async function runDiscordBot() {
               interaction.customId,
               interaction.isStringSelectMenu() ? interaction.values : [],
             );
+      const immediate = await immediateDiscordResponse(
+        command,
+        api,
+        interaction.id,
+      );
+      if (immediate) {
+        await interaction.reply(immediate);
+        return;
+      }
       const source =
         interaction.isButton() ||
         interaction.isStringSelectMenu() ||
@@ -705,6 +745,7 @@ export async function runDiscordBot() {
         requestKey,
       );
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      if (added) wake();
       await interaction.editReply(
         added
           ? "Command received. The result will appear in this channel."
@@ -769,17 +810,20 @@ export async function runDiscordBot() {
     );
     historyReady = true;
   }
-  async function tick() {
+  async function tick(periodic = false) {
     if (busy || stopping || !started) return;
     busy = true;
+    wakeRequested = false;
     try {
-      try {
-        await recover();
-      } catch {
-        historyReady = false;
-        console.error(
-          "Discord history recovery failed; check Read Message History permission.",
-        );
+      if (periodic) {
+        try {
+          await recover();
+        } catch {
+          historyReady = false;
+          console.error(
+            "Discord history recovery failed; check Read Message History permission.",
+          );
+        }
       }
       if (!historyReady) return;
       const row = store.next();
@@ -850,7 +894,12 @@ export async function runDiscordBot() {
             );
         }
       }
-      for (const response of store.pendingResponses()) {
+      const pending = row ? store.pendingResponses(row.id) : [];
+      if (periodic)
+        pending.push(
+          ...store.pendingResponses().filter((r) => r.id !== row?.id),
+        );
+      for (const response of pending) {
         try {
           try {
             if (
@@ -890,6 +939,7 @@ export async function runDiscordBot() {
           console.error("Discord response delivery pending", response.id);
         }
       }
+      if (!periodic) return;
       for (const watch of store.watches()) {
         try {
           const report = await api.request<RunReport>(`/runs/${watch.run_id}`);
@@ -929,6 +979,8 @@ export async function runDiscordBot() {
       store.prune();
     } finally {
       busy = false;
+      if (!stopping && (wakeRequested || (historyReady && store.next())))
+        queueMicrotask(() => runTick());
     }
   }
   async function shutdown() {
@@ -939,14 +991,7 @@ export async function runDiscordBot() {
     while (busy) await new Promise((r) => setTimeout(r, 100));
     store.close();
   }
-  const timer = setInterval(() => {
-    void tick().catch((error) =>
-      console.error(
-        "Discord queue failed",
-        error instanceof Error ? error.name : "Error",
-      ),
-    );
-  }, 10000);
+  const timer = setInterval(() => runTick(true), 10000);
   process.once("SIGTERM", () => void shutdown());
   process.once("SIGINT", () => void shutdown());
   try {
