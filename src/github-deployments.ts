@@ -579,7 +579,13 @@ export async function receiveGithubWebhook(
           "Set a cost limit on this agent first.",
           409,
         );
-        const run = await enqueue(account, current.agent_id);
+        const run = await enqueue(
+          account,
+          current.agent_id,
+          false,
+          undefined,
+          "deployment",
+        );
         await account.update("run", run.id, {
           deployment: {
             repository: event.repository.full_name,

@@ -132,10 +132,21 @@ export interface CostReport {
 
 export interface AccountCost {
   currency: "USD";
+  bySource: {
+    month: string;
+    sources: {
+      source: string;
+      runs: number;
+      modelEstimatedMicros: number;
+      workerEstimatedMicros: number;
+      sandboxEstimatedMicros: number;
+    }[];
+  };
   monthly: {
     month: string;
     modelEstimatedMicros: number;
     workerEstimatedMicros: number;
+    sandboxEstimatedMicros: number;
   };
   alert: { thresholdCents: number | null; alertedMonth: string | null };
   modelEstimatedMicros: number;

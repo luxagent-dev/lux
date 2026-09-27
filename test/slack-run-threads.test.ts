@@ -54,7 +54,7 @@ test(
         projectId,
         name: "1sc <signed-in> bug check",
         task: "Check the site.",
-        notificationEvents: ["run.thread", "finding.confirmed", "run.failed"],
+        notificationEvents: ["finding.confirmed", "run.failed"],
       }),
       id: agentId,
       createdAt: new Date().toISOString(),
@@ -69,6 +69,7 @@ test(
     );
     const run = await store.insert("run", {
       agentId,
+      source: "slack",
       snapshot: { agent, project },
       state: "queued",
       phase: "explore",
@@ -210,6 +211,7 @@ test(
     );
     const blocked = await store.insert("run", {
       agentId,
+      source: "slack",
       snapshot: run.snapshot,
       state: "queued",
       phase: "explore",

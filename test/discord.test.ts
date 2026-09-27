@@ -7,6 +7,7 @@ import { DiscordStore } from "../src/discord-store.ts";
 import {
   discordHistory,
   allowedMessage,
+  connectedMention,
   finalReport,
   discordConfigSchema,
 } from "../src/discord-bot.ts";
@@ -40,6 +41,32 @@ test("Discord mentions and identity boundaries reject other users, bots, channel
     { author: { id: "owner", bot: true } },
   ])
     assert(!allowedMessage(config, { ...message, ...change }));
+  const connected = { ...config, applicationId: "123" };
+  const mention = {
+    ...message,
+    id: "987",
+    content: "<@123> find a bug in my app",
+    channelId: "another",
+    author: { id: "another-user", bot: false },
+  };
+  assert.deepEqual(connectedMention(connected, mention), {
+    text: "find a bug in my app",
+    messageId: "987",
+    userId: "another-user",
+    workspaceId: "guild",
+    channelId: "another",
+  });
+  assert.equal(
+    connectedMention(connected, { ...mention, guildId: null }),
+    null,
+  );
+  assert.equal(
+    connectedMention(connected, {
+      ...mention,
+      author: { id: "another-user", bot: true },
+    }),
+    null,
+  );
   assert.equal(mentionCommand("<@123> start abc", "123"), "start abc");
   assert.equal(mentionCommand(" <@!123> help", "123"), "help");
   for (const text of [

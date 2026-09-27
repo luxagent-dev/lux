@@ -11,6 +11,7 @@ export async function customerRequest(
   request: Request,
   access: CustomerAccess,
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
+  sharedStore?: PostgresStore,
 ) {
   const path = new URL(request.url).pathname;
   const owner = access.owner;
@@ -53,7 +54,7 @@ export async function customerRequest(
         : JSON.stringify(body),
   });
   const fingerprint = digest(JSON.stringify([request.method, path, body]));
-  const store = new PostgresStore(owner);
+  const store = sharedStore || new PostgresStore(owner);
   // The handler must use this store so admission and the receipt commit together.
   return store.transaction(async () => {
     const existing = (

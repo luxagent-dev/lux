@@ -77,7 +77,7 @@ import {
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
-import { accountCost, runCost } from "./costs.ts";
+import { accountCost, runCost, runSourceCosts } from "./costs.ts";
 import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
 import {
   deleteWebhook,
@@ -208,6 +208,13 @@ export async function hostedAPI(
   const store = sharedStore || new PostgresStore(owner),
     path = new URL(request.url).pathname.replace(/^\/api\/v1(?=\/|$)/, "/api"),
     method = request.method;
+  const runSource = access?.id?.startsWith("chat:slack:")
+    ? "slack"
+    : access?.id?.startsWith("chat:discord:")
+      ? "discord"
+      : access
+        ? "api"
+        : "web";
   await requireCurrentSchema(store);
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -392,12 +399,15 @@ export async function hostedAPI(
       return send(await saveOpenAIKey(store, await jsonBody(request, 2048)));
     if (method === "DELETE") return send(await deleteOpenAIKey(store));
   }
-  if (path === "/api/account/costs" && method === "GET")
+  if (path === "/api/account/costs" && method === "GET") {
+    const bySource = await runSourceCosts(store);
     return send({
       ...(await accountCost(store)),
-      monthly: await monthlyCost(store),
+      monthly: await monthlyCost(store, bySource),
+      bySource,
       alert: await costAlertSettings(store),
     });
+  }
   if (path === "/api/account/cost-alert") {
     if (method === "GET") return send(await costAlertSettings(store));
     if (method === "PUT")
@@ -810,7 +820,10 @@ export async function hostedAPI(
       .parse(await jsonBody(request));
     const finding = await store.get("finding", fixFinding);
     const source = await store.get("run", finding.runId);
-    return send(await enqueue(store, source.agentId, false, finding.id), 201);
+    return send(
+      await enqueue(store, source.agentId, false, finding.id, runSource),
+      201,
+    );
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/state" && method === "GET") {
@@ -1080,7 +1093,7 @@ export async function hostedAPI(
   if (agentMatch) {
     const id = agentMatch[1];
     if (id && agentMatch[2] && method === "POST")
-      return send(await enqueue(store, id), 201);
+      return send(await enqueue(store, id, false, undefined, runSource), 201);
     if (
       (!id && method === "POST") ||
       (id && !agentMatch[2] && method === "PUT")

@@ -9,6 +9,7 @@ import { MODEL } from "../src/domain.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import {
   accountCost,
+  runSourceCosts,
   modelEstimate,
   recordModelUsage,
   runCost,
@@ -206,6 +207,19 @@ test(
           ),
         );
       await store.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [
+          store.owner,
+          run.id,
+          {
+            ...run,
+            source: "slack",
+            createdAt: new Date().toISOString(),
+            snapshot: { agent: { mode: "first", maxCostCents: 10 } },
+          },
+        ],
+      );
+      await store.query(
         "INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase,closed) VALUES('session-a',$1,$2,$3,'explore',true)",
         [run.id, store.owner, attempt],
       );
@@ -250,6 +264,15 @@ test(
       assert.equal(report.worker.estimatedMicros, 6171);
       assert.equal(report.totalEstimatedMicros, 30971);
       assert.equal(report.status, "estimated");
+      assert.deepEqual((await runSourceCosts(store)).sources, [
+        {
+          source: "slack",
+          runs: 1,
+          modelEstimatedMicros: 24800,
+          workerEstimatedMicros: 6171,
+          sandboxEstimatedMicros: 0,
+        },
+      ]);
       assert.equal((await accountCost(other)).modelEstimatedMicros, 0);
       const account = await accountCost(store);
       assert.equal(account.modelEstimatedMicros, 24800);

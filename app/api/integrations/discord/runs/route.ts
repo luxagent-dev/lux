@@ -1,0 +1,39 @@
+import { z } from "zod";
+import { verifyDiscordRequest } from "../../../../../src/discord-action-request";
+import { startChatRun } from "../../../../../src/chat-run";
+import { failure } from "../../../../../src/hosted-api";
+import { authenticateCustomer } from "../../../../../src/customer-access";
+import { ensure } from "../../../../../src/domain";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const input = z
+  .object({
+    kind: z.literal("discord"),
+    userId: z.string().regex(/^\d{15,22}$/),
+    workspaceId: z.string().regex(/^\d{15,22}$/),
+    channelId: z.string().regex(/^\d{15,22}$/),
+    messageId: z.string().regex(/^\d{15,22}$/),
+    text: z.string().min(1).max(4000),
+  })
+  .strict();
+
+export async function POST(request: Request) {
+  try {
+    const command = input.parse(await verifyDiscordRequest(request, 8192));
+    const access = request.headers.has("authorization")
+      ? await authenticateCustomer(request)
+      : undefined;
+    if (access)
+      ensure(
+        access.scopes.includes("run"),
+        "The Discord bot needs run permission.",
+        403,
+      );
+    return Response.json(await startChatRun(command, access?.owner));
+  } catch (error) {
+    return failure(error);
+  }
+}

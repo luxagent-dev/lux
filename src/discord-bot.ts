@@ -10,7 +10,7 @@ import {
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { agentForm, agentFormCommand, formSections } from "./discord-forms.ts";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import {
   renderDiscord,
@@ -72,6 +72,34 @@ export function allowedMessage(
     message.author.id === config.userId &&
     !message.author.bot
   );
+}
+export function connectedMention(
+  config: {
+    guildId: string;
+    channelId: string;
+    userId: string;
+    applicationId: string;
+  },
+  message: {
+    id: string;
+    guildId: string | null;
+    channelId: string;
+    content: string;
+    author: { id: string; bot: boolean };
+  },
+) {
+  if (allowedMessage(config, message) || !message.guildId || message.author.bot)
+    return null;
+  const text = mentionCommand(message.content, config.applicationId);
+  return text === null
+    ? null
+    : {
+        text,
+        messageId: message.id,
+        userId: message.author.id,
+        workspaceId: message.guildId,
+        channelId: message.channelId,
+      };
 }
 export function finalReport(report: RunReport) {
   return (
@@ -140,7 +168,55 @@ export async function runDiscordBot() {
   let stopping = false,
     busy = false,
     historyReady = false,
-    started = false;
+    started = false,
+    pendingMentions = 0;
+  async function startFromChat(
+    text: string,
+    messageId: string,
+    identity = {
+      userId: config.userId,
+      workspaceId: config.guildId,
+      channelId: config.channelId,
+    },
+    useToken = true,
+  ): Promise<CommandResult> {
+    const body = JSON.stringify({
+      kind: "discord",
+      ...identity,
+      messageId,
+      text,
+    });
+    const timestamp = String(Date.now());
+    const response = await fetch(
+      `${config.origin}/api/integrations/discord/runs`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(useToken ? { authorization: `Bearer ${config.luxToken}` } : {}),
+          "x-lux-timestamp": timestamp,
+          "x-lux-signature": signDiscordAction(body, timestamp, config.token),
+        },
+        body,
+        signal: AbortSignal.timeout(45000),
+      },
+    );
+    const data = await response.json();
+    if (!response.ok)
+      throw new LuxRequestError(
+        response.status,
+        typeof data.error === "string"
+          ? safeText(data.error)
+          : "Lux could not start this run.",
+      );
+    const run = z
+      .object({ runId: z.uuid(), link: z.url(), connected: z.boolean() })
+      .parse(data);
+    return {
+      text: `Run accepted: ${run.runId}. I will post the result here.\n${run.link}`,
+      ...(run.connected ? {} : { runId: run.runId }),
+    };
+  }
   async function previousMessage(nonce: string, since: number) {
     const after = String(
       (BigInt(Math.max(1420070400000, since - 5000)) - 1420070400000n) << 22n,
@@ -209,7 +285,51 @@ export async function runDiscordBot() {
   }
   client.on(Events.MessageCreate, (message) => {
     try {
-      ingest(message);
+      if (allowedMessage(config, message)) {
+        ingest(message);
+        return;
+      }
+      const mention = connectedMention(config, message);
+      if (!mention) return;
+      const command = mention.text;
+      if (pendingMentions >= 10) return;
+      pendingMentions++;
+      void (async () => {
+        try {
+          const result = secretInput(command)
+            ? {
+                text: "Remove credentials from this channel. Save them in Lux settings.",
+              }
+            : await startFromChat(
+                command,
+                mention.messageId,
+                {
+                  userId: mention.userId,
+                  workspaceId: mention.workspaceId,
+                  channelId: mention.channelId,
+                },
+                false,
+              );
+          await message.reply({
+            content: result.text,
+            allowedMentions: { parse: [], repliedUser: false },
+          });
+        } catch (error) {
+          try {
+            await message.reply({
+              content:
+                error instanceof LuxRequestError || error instanceof UserError
+                  ? safeText(error.message)
+                  : "Lux could not start this run.",
+              allowedMentions: { parse: [], repliedUser: false },
+            });
+          } catch {
+            console.error("Discord mention reply failed.");
+          }
+        } finally {
+          pendingMentions--;
+        }
+      })();
     } catch (error) {
       console.error(
         "Discord command admission failed",
@@ -529,11 +649,14 @@ export async function runDiscordBot() {
                   ? {
                       text: "Command rejected: do not put credentials in Discord. Remove the message and use Lux account or project settings.",
                     }
-                  : await executeDiscordCommand(
-                      api,
-                      command,
-                      row.request_key || row.id,
-                    );
+                  : command.name === "start" ||
+                      /^(find|test|check)\s/i.test(row.content)
+                    ? await startFromChat(row.content, row.id)
+                    : await executeDiscordCommand(
+                        api,
+                        command,
+                        row.request_key || row.id,
+                      );
             store.finish(row.id, JSON.stringify(result), result.runId);
           }
         } catch (error) {

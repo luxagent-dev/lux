@@ -65,7 +65,7 @@ export function chatAuthorization(
     response_type: "code",
     scope:
       kind === "slack"
-        ? "incoming-webhook,chat:write,channels:history,groups:history"
+        ? "incoming-webhook,chat:write,channels:history,groups:history,app_mentions:read"
         : "webhook.incoming identify bot",
     ...(kind === "discord"
       ? {
@@ -190,6 +190,7 @@ export async function connectChat(
         "chat:write",
         "channels:history",
         "groups:history",
+        "app_mentions:read",
       ].every((scope) => value.data.scope.split(",").includes(scope)),
       "Slack did not grant the permissions for run threads. Check the Slack app settings and reconnect.",
       502,
