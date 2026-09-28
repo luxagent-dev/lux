@@ -18,20 +18,21 @@ function options(name: string, values: Record<string, string | number> = {}) {
   } as Parameters<typeof discordSlashCommand>[0];
 }
 
-test("typing /lux lists each user command as a native subcommand", () => {
+test("typing /lux lists the main tasks and retains old command handling", () => {
   const definition = discordSlashDefinition().toJSON();
   assert.equal(definition.name, "lux");
-  assert.equal(definition.options?.length, 25);
   assert.deepEqual(
     definition.options?.map((option) => option.name),
-    discordSlashCommands.map((command) => command.name),
+    ["help", "run", "agents", "runs", "create", "command"],
   );
+  assert.equal(discordSlashCommands.length, 26);
   assert(
     definition.options?.every(
       (option) => option.type === ApplicationCommandOptionType.Subcommand,
     ),
   );
   assert.equal(discordSlashCommand(options("help")), "help");
+  assert.equal(discordSlashCommand(options("run")), "agents");
 });
 
 test("native slash arguments use the existing command validation path", async () => {
@@ -71,5 +72,7 @@ test("native slash arguments use the existing command validation path", async ()
     "click-1",
   );
   assert(help);
-  assert.match(JSON.stringify(help.components), /Lux testing agents/);
+  assert.match(JSON.stringify(help.components), /Run an agent/);
+  assert.match(JSON.stringify(help.components), /\/lux run/);
+  assert.doesNotMatch(JSON.stringify(help.components), /\/lux configure/);
 });

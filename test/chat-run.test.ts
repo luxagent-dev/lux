@@ -7,7 +7,7 @@ import {
   requestedAgent,
   startChatRun,
 } from "../src/chat-run.ts";
-import { slackChatPreview } from "../src/chat-preview.ts";
+import { slackChatHelp, slackChatPreview } from "../src/chat-preview.ts";
 import { renderDiscord } from "../src/discord-components.ts";
 import { runSourceCosts } from "../src/costs.ts";
 import type { PostgresStore } from "../src/postgres.ts";
@@ -18,6 +18,10 @@ test("chat requests select one saved agent without changing its task", () => {
   assert.deepEqual(requestedAgent(`start ${id}`), { id });
   assert.deepEqual(requestedAgent("find a bug in my app"), { name: "my app" });
   assert.deepEqual(requestedAgent("test Checkout"), { name: "Checkout" });
+  assert.deepEqual(requestedAgent("agents"), { all: true });
+  assert.deepEqual(requestedAgent("run"), { all: true });
+  assert.match(slackChatHelp, /@Lux agents/);
+  assert.match(slackChatHelp, /Start agent/);
   assert.throws(() => requestedAgent("create a new unlimited agent"));
   assert.throws(() => requestedAgent("start somebody-else"));
 });

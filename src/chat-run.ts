@@ -78,6 +78,7 @@ export function requestedAgent(text: string) {
     .trim()
     .replace(/[.!?]+$/, "")
     .trim();
+  if (/^(agents|run)$/i.test(value)) return { all: true };
   const explicit = /^start\s+([a-f\d-]{36})$/i.exec(value);
   if (explicit) return { id: uuid.parse(explicit[1]) };
   const natural =
@@ -143,9 +144,11 @@ export async function prepareChatRun(
   const matches = agents.filter((agent) =>
     "id" in choice
       ? agent.id === choice.id
-      : /^(my app|the app|my site|the site)$/i.test(choice.name)
+      : "all" in choice
         ? true
-        : agent.name.toLowerCase() === choice.name.toLowerCase(),
+        : /^(my app|the app|my site|the site)$/i.test(choice.name)
+          ? true
+          : agent.name.toLowerCase() === choice.name.toLowerCase(),
   );
   ensure(
     matches.length,

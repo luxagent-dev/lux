@@ -1,5 +1,8 @@
 import type { ChatAgent } from "./chat-run.ts";
 
+export const slackChatHelp =
+  "Use @Lux agents to choose a saved agent, or @Lux test <agent name> to review a run. Select Start agent to begin. Create and edit agents in Lux.";
+
 export const chatAgentHasLimits = (agent: ChatAgent) =>
   agent.maxMinutes > 0 && agent.maxCostCents > 0;
 

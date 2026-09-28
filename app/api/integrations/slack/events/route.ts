@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prepareChatRun } from "../../../../../src/chat-run";
 import {
   slackChatChoices,
+  slackChatHelp,
   slackChatPreview,
 } from "../../../../../src/chat-preview";
 import { verifySlackRequest } from "../../../../../src/slack-interaction";
@@ -100,6 +101,8 @@ export async function POST(request: Request) {
           message = {
             text: "Remove credentials from this channel. Save them in Lux settings.",
           };
+        else if (!text || /^help$/i.test(text))
+          message = { text: slackChatHelp };
         else {
           const preview = await prepareChatRun({
             kind: "slack",

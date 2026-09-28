@@ -16,7 +16,10 @@ import type {
 } from "./domain.ts";
 
 export const discordHelp = `Use /lux to choose a command:
-${discordSlashCommands.map(({ name, description }) => `/${name} — ${description}`).join("\n")}
+${discordSlashCommands
+  .filter((command) => !command.hidden)
+  .map(({ name, description }) => `/lux ${name} — ${description}`)
+  .join("\n")}
 
 Keep keys and passwords in Lux settings.`;
 
