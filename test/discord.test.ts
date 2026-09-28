@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MessageFlags } from "discord.js";
 import { DiscordStore } from "../src/discord-store.ts";
 import {
   discordHistory,
@@ -10,6 +11,7 @@ import {
   connectedMention,
   finalReport,
   discordConfigSchema,
+  immediateDiscordResponse,
 } from "../src/discord-bot.ts";
 import {
   createInput,
@@ -83,6 +85,32 @@ test("Discord mentions and identity boundaries reject other users, bots, channel
   assert.deepEqual(parseDiscordCommand(""), { name: "help", argument: "" });
   assert.throws(() => parseDiscordCommand("x".repeat(12001)));
   assert(discordHelp.length < 1900);
+});
+
+test("Help and Command guide reply through the interaction without an API request", async () => {
+  const api = {
+    origin: "https://lux.test",
+    async request(): Promise<never> {
+      throw new Error("Static commands must not call Lux.");
+    },
+  };
+  for (const command of ["help", "commands"]) {
+    const response = await immediateDiscordResponse(command, api, "click-1");
+    assert(response);
+    assert.equal(
+      response.flags,
+      MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+    );
+    assert.match(
+      JSON.stringify(response.components),
+      /Lux testing agents|Use \/lux to choose a command/,
+    );
+  }
+  assert.equal(await immediateDiscordResponse("agents", api, "click-2"), null);
+  assert.equal(
+    await immediateDiscordResponse("help extra", api, "click-3"),
+    null,
+  );
 });
 
 test("create requires an explicit task and defaults to all target paths within a bounded run", () => {
@@ -237,6 +265,8 @@ test("durable inbox and watches survive a restart without repeating completed co
     store = new DiscordStore(path, "owner-channel");
     assert.equal(store.next(), undefined);
     assert.equal(store.pendingResponses()[0]!.reply_id, "reply1");
+    assert.equal(store.pendingResponses("message1").length, 1);
+    assert.equal(store.pendingResponses("other").length, 0);
     assert.equal(store.watches()[0]!.run_id, runId);
     store.delivered("message1");
     store.notified("message1", "final1");

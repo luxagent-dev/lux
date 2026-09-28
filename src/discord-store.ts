@@ -154,12 +154,12 @@ export class DiscordStore {
       )
       .run(id, runId);
   }
-  pendingResponses() {
+  pendingResponses(id?: string) {
     return this.db
       .prepare(
-        "SELECT id,reply_id,response,reply_attempt_at,source_message_id FROM inbox WHERE done=1 AND response IS NOT NULL AND reply_id IS NOT NULL LIMIT 20",
+        "SELECT id,reply_id,response,reply_attempt_at,source_message_id FROM inbox WHERE done=1 AND response IS NOT NULL AND reply_id IS NOT NULL AND (? IS NULL OR id=?) LIMIT 20",
       )
-      .all() as {
+      .all(id ?? null, id ?? null) as {
       id: string;
       reply_id: string;
       response: string;
