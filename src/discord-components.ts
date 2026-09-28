@@ -110,21 +110,17 @@ export function renderDiscord(
       ),
     );
   } else if (view.kind === "help") {
-    card.addTextDisplayComponents(text("### Lux testing agents"));
+    card.addTextDisplayComponents(
+      text(`### Lux\n${safeText(result.text || "Choose an action.")}`),
+    );
     card.addActionRowComponents(
       row(
+        button("Run an agent", "agents:0", ButtonStyle.Primary),
         button("Create agent", "create", ButtonStyle.Primary),
-        button("Select agent", "agents:0"),
         button("Runs", "runs:0"),
       ),
     );
-    card.addActionRowComponents(
-      row(
-        button("Limits", "limits"),
-        button("Command guide", "commands"),
-        link("Lux settings", origin),
-      ),
-    );
+    card.addActionRowComponents(row(link("Lux settings", origin)));
   } else if (view.kind === "settings") {
     const { agent: a, project, section, page } = view;
     card.addTextDisplayComponents(

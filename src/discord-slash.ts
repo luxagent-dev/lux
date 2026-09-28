@@ -15,6 +15,7 @@ type Command = {
   name: string;
   description: string;
   fields?: readonly Field[];
+  hidden?: true;
 };
 
 const agent: Field = {
@@ -40,8 +41,14 @@ const page: Field = {
 };
 
 export const discordSlashCommands: readonly Command[] = [
-  { name: "help", description: "Show Lux commands" },
-  { name: "projects", description: "List projects", fields: [page] },
+  { name: "help", description: "Show what Lux can do" },
+  { name: "run", description: "Choose an agent and review a run" },
+  {
+    name: "projects",
+    description: "List projects",
+    fields: [page],
+    hidden: true,
+  },
   { name: "agents", description: "List saved agents", fields: [page] },
   { name: "runs", description: "List runs", fields: [page] },
   { name: "create", description: "Open the agent creation form" },
@@ -58,15 +65,41 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 6000,
       },
     ],
+    hidden: true,
   },
-  { name: "preflight", description: "Check agent readiness", fields: [agent] },
-  { name: "start", description: "Preview an agent run", fields: [agent] },
-  { name: "status", description: "Show run progress", fields: [run] },
-  { name: "results", description: "Show run findings", fields: [run] },
-  { name: "pause", description: "Pause a run", fields: [run] },
-  { name: "resume", description: "Resume a run", fields: [run] },
-  { name: "stop", description: "Stop a run", fields: [run] },
-  { name: "close", description: "Close a blocked run", fields: [run] },
+  {
+    name: "preflight",
+    description: "Check agent readiness",
+    fields: [agent],
+    hidden: true,
+  },
+  {
+    name: "start",
+    description: "Preview an agent run",
+    fields: [agent],
+    hidden: true,
+  },
+  {
+    name: "status",
+    description: "Show run progress",
+    fields: [run],
+    hidden: true,
+  },
+  {
+    name: "results",
+    description: "Show run findings",
+    fields: [run],
+    hidden: true,
+  },
+  { name: "pause", description: "Pause a run", fields: [run], hidden: true },
+  { name: "resume", description: "Resume a run", fields: [run], hidden: true },
+  { name: "stop", description: "Stop a run", fields: [run], hidden: true },
+  {
+    name: "close",
+    description: "Close a blocked run",
+    fields: [run],
+    hidden: true,
+  },
   {
     name: "message",
     description: "Send an instruction to a run",
@@ -80,6 +113,7 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 4000,
       },
     ],
+    hidden: true,
   },
   {
     name: "verify-fix",
@@ -93,6 +127,7 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 36,
       },
     ],
+    hidden: true,
   },
   {
     name: "limits",
@@ -113,11 +148,13 @@ export const discordSlashCommands: readonly Command[] = [
         max: 1000000,
       },
     ],
+    hidden: true,
   },
   {
     name: "delete-agent",
     description: "Delete an idle agent",
     fields: [agent],
+    hidden: true,
   },
   {
     name: "delete-project",
@@ -131,27 +168,40 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 36,
       },
     ],
+    hidden: true,
   },
-  { name: "config", description: "Show bot connection details" },
-  { name: "agent", description: "Show an agent", fields: [agent] },
-  { name: "settings", description: "Open agent settings", fields: [agent] },
+  { name: "config", description: "Show bot connection details", hidden: true },
+  {
+    name: "agent",
+    description: "Show an agent",
+    fields: [agent],
+    hidden: true,
+  },
+  {
+    name: "settings",
+    description: "Open agent settings",
+    fields: [agent],
+    hidden: true,
+  },
   {
     name: "rules",
     description: "Show agent scope rules",
     fields: [agent, page],
+    hidden: true,
   },
   {
     name: "tool-list",
     description: "Show agent tools",
     fields: [agent, page],
+    hidden: true,
   },
   {
     name: "command",
-    description: "Use a text command or describe a test",
+    description: "Use an existing text command",
     fields: [
       {
         name: "text",
-        description: "Command or test request",
+        description: "Text command, such as agents or start <ID>",
         kind: "string",
         required: true,
         maxLength: 6000,
@@ -164,7 +214,7 @@ export function discordSlashDefinition() {
   const definition = new SlashCommandBuilder()
     .setName("lux")
     .setDescription("Create and control Lux testing agents");
-  for (const command of discordSlashCommands)
+  for (const command of discordSlashCommands.filter((item) => !item.hidden))
     definition.addSubcommand((subcommand) => {
       subcommand.setName(command.name).setDescription(command.description);
       for (const field of command.fields || []) {
@@ -204,6 +254,7 @@ export function discordSlashCommand(
   if (!name) return options.getString("command", true);
   const command = discordSlashCommands.find((item) => item.name === name);
   ensure(command, "Unknown Lux command.");
+  if (name === "run") return "agents";
   if (name === "command") return options.getString("text", true);
   const values = (command.fields || []).map((field) => {
     const value =
