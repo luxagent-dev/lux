@@ -86,3 +86,7 @@ Avoid terminal-style UI. Use sentence-case sans-serif text; reserve monospace fo
 
 - If GitHub billing or a spending limit prevents required CI from starting, confirm the cause and ask the user if you should bypass CI and merge this change into `main`.
 - If the user agrees, run available local checks and review the task diff against current `main`. Use an administrator merge without overwriting `main` history. Restore any branch protection that you change, and report that CI did not pass.
+
+## Worktree cleanup
+
+After a task branch merges into `main`, verify the merge and remove its worktree with `git worktree remove` before you finish. Save local changes and stop active processes first.
