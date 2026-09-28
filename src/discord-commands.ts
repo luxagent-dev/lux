@@ -4,6 +4,7 @@ import { parseFormSave } from "./discord-forms.ts";
 import { safeText } from "./discord-text.ts";
 export { safeText } from "./discord-text.ts";
 import type { DiscordCard } from "./discord-components.ts";
+import { discordSlashCommands } from "./discord-slash.ts";
 import { agentSchema, agentDraftSchema, ruleSchema, ensure } from "./domain.ts";
 import type {
   Agent,
@@ -14,24 +15,10 @@ import type {
   Resource,
 } from "./domain.ts";
 
-export const discordHelp = `Mention me with one of these commands (or use /lux command):
-help — show commands
-projects / agents / runs — list your records
-create <URL> | <agent name> | <task> — create an agent; does not start a run
-configure <agent ID> <JSON> — change agent settings or scope
-preflight <agent ID> — check readiness without starting
-start <agent ID> — preview a saved agent, then press Start agent
-find a bug in my app — choose a saved agent, then press Start agent
-status <run ID> / results <run ID> — get progress or findings
-pause / resume / stop <run ID> — control a run
-close <run ID> — close a blocked run after manual cleanup review
-message <run ID> <instruction> — give the run an instruction
-verify-fix <finding ID> — start a bounded fix check
-limits — show account allowance
-limits <concurrent runs> <monthly minutes> — lower account limits
-delete-agent <ID> / delete-project <ID> — remove idle records after cleanup
-config — show this bot's scope and connection status
-Create defaults: GET/HEAD on the URL path, 5 minutes, 40 actions, 3 findings, no schedule. Use Create for paths and methods, then Edit for role, full task, rules, limits, test mode, schedules, and MCP permissions. Enabling a schedule permits repeated runs within account limits. Keep keys and passwords in Lux account/project settings, never in Discord.`;
+export const discordHelp = `Use /lux to choose a command:
+${discordSlashCommands.map(({ name, description }) => `/${name} — ${description}`).join("\n")}
+
+Keep keys and passwords in Lux settings.`;
 
 const uuid = z.uuid();
 export type DiscordCommand = { name: string; argument: string };

@@ -103,7 +103,7 @@ test("Help and Command guide reply through the interaction without an API reques
     );
     assert.match(
       JSON.stringify(response.components),
-      /Lux testing agents|Mention me/,
+      /Lux testing agents|Use \/lux to choose a command/,
     );
   }
   assert.equal(await immediateDiscordResponse("agents", api, "click-2"), null);

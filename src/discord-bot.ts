@@ -4,7 +4,6 @@ import {
   GatewayIntentBits,
   REST,
   Routes,
-  SlashCommandBuilder,
   MessageFlags,
 } from "discord.js";
 import { z } from "zod";
@@ -34,6 +33,10 @@ import {
 } from "./discord-commands.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import { signDiscordAction } from "./discord-action-request.ts";
+import {
+  discordSlashCommand,
+  discordSlashDefinition,
+} from "./discord-slash.ts";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
 export const discordConfigSchema = z.object({
@@ -644,6 +647,13 @@ export async function runDiscordBot() {
         });
         return;
       }
+      if (
+        interaction.isChatInputCommand() &&
+        interaction.options.getSubcommand(false) === "create"
+      ) {
+        await interaction.showModal(discordModal("create"));
+        return;
+      }
       if (interaction.isButton() || interaction.isStringSelectMenu()) {
         const [prefix, action, target, rawIndex, ...extra] =
           interaction.customId.split(":");
@@ -697,7 +707,7 @@ export async function runDiscordBot() {
         }
       }
       const command = interaction.isChatInputCommand()
-        ? interaction.options.getString("command", true)
+        ? discordSlashCommand(interaction.options)
         : interaction.isModalSubmit()
           ? interaction.customId === "lux:form-create-v2" ||
             formSections.some((s) =>
@@ -998,16 +1008,7 @@ export async function runDiscordBot() {
     const identity = (await rest.get(Routes.user("@me"))) as { id: string };
     if (identity.id !== config.applicationId)
       throw new Error("Discord application identity mismatch.");
-    const definition = new SlashCommandBuilder()
-      .setName("lux")
-      .setDescription("Create and control scoped Lux testing agents")
-      .addStringOption((option) =>
-        option
-          .setName("command")
-          .setDescription("Use help to list commands")
-          .setRequired(true)
-          .setMaxLength(6000),
-      );
+    const definition = discordSlashDefinition();
     const existing = (await rest.get(
       Routes.applicationGuildCommands(config.applicationId, config.guildId),
     )) as { id: string; name: string }[];
