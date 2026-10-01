@@ -59,6 +59,51 @@ test("credential encryption binds ciphertext to its owner and project", () => {
   assert.throws(() => unseal(encrypted.slice(0, -4) + "AAAA", "alice:project"));
 });
 
+test("Fly retries one uncertain creation with the same machine name", async () => {
+  const previousImage = process.env.FLY_IMAGE;
+  const previousOrigin = process.env.APP_ORIGIN;
+  process.env.FLY_IMAGE = "registry.fly.io/lux-test@sha256:" + "a".repeat(64);
+  process.env.APP_ORIGIN = "https://lux.example.test";
+  const runId = randomUUID();
+  const attempt = randomUUID();
+  const machine: FlyMachine = {
+    id: "existing-machine",
+    name: `lux-${runId}`,
+    state: "started",
+    config: { metadata: { lux_run: runId, lux_attempt: attempt } },
+  };
+  class LostResponseFly extends Fly {
+    posts: string[] = [];
+    lists = 0;
+    override async request<T>(
+      _path: string,
+      method = "GET",
+      body?: unknown,
+    ): Promise<T> {
+      if (method === "POST") {
+        this.posts.push((body as { name: string }).name);
+        throw new Error(
+          this.posts.length === 1 ? "response lost" : "name exists",
+        );
+      }
+      return (this.lists++ ? [machine] : []) as T;
+    }
+  }
+  try {
+    const fly = new LostResponseFly();
+    assert.equal(
+      (await fly.create(runId, attempt, "test-token", Date.now() + 60000)).id,
+      machine.id,
+    );
+    assert.deepEqual(fly.posts, [machine.name, machine.name]);
+  } finally {
+    if (previousImage === undefined) delete process.env.FLY_IMAGE;
+    else process.env.FLY_IMAGE = previousImage;
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
+  }
+});
+
 test(
   "hosted storage, admission, worker boundaries, evidence and lifecycle",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
