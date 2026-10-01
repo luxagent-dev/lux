@@ -427,7 +427,7 @@ test("Verify fix button starts the saved check and shows its result", async () =
       true,
     );
     await page.getByRole("link", { name: "Latest fix check" }).click();
-    await page.getByRole("heading", { name: "Saved assertion" }).waitFor();
+    await page.getByRole("heading", { name: "Assertion result" }).waitFor();
     assert.equal(f.requests.length, 2);
   } finally {
     await browser.close();

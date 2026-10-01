@@ -1,3 +1,10 @@
+import {
+  saveRegression,
+  regressionDetail,
+  updateRegression,
+  protectRegression,
+} from "../src/regression-tests.ts";
+import { regressionOutcome } from "../src/regression-result.ts";
 import { groupFinding, groupingSchema } from "../src/finding-history.ts";
 // Test fixture only. All interactive use goes through the Next.js app.
 import {
@@ -136,6 +143,9 @@ export async function createLux(
                 ...run,
                 projectId: snapshot.project.id,
                 agentName: snapshot.agent.name,
+                ...(snapshot.agent.regression
+                  ? { regressionResult: regressionOutcome(run) }
+                  : {}),
               }),
             ),
             findings: findingResolutions(
@@ -255,6 +265,40 @@ export async function createLux(
               groupingSchema.parse(await body(request)),
             ),
           );
+        const regressionFinding = path.match(
+          /^\/api\/findings\/([a-f0-9-]{36})\/regression$/,
+        )?.[1];
+        if (regressionFinding && request.method === "POST") {
+          z.object({})
+            .strict()
+            .parse(await body(request));
+          return send(
+            response,
+            201,
+            await saveRegression(store, regressionFinding),
+          );
+        }
+        if (path === "/api/regressions" && request.method === "GET")
+          return send(
+            response,
+            200,
+            store.list("agent").filter((agent) => agent.regression),
+          );
+        const regressionId = path.match(
+          /^\/api\/regressions\/([a-f0-9-]{36})$/,
+        )?.[1];
+        if (regressionId && request.method === "GET")
+          return send(
+            response,
+            200,
+            await regressionDetail(store, regressionId),
+          );
+        if (regressionId && request.method === "PUT")
+          return send(
+            response,
+            200,
+            await updateRegression(store, regressionId, await body(request)),
+          );
         const fixFinding = path.match(
           /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
         )?.[1];
@@ -334,6 +378,7 @@ export async function createLux(
               409,
             );
             const input = agentSchema.parse(await body(request));
+            if (id) protectRegression(store.get("agent", id), input);
             validateSchedule(input);
             guardLuxTestSchedule(store.active(), input);
             ensure(
@@ -374,7 +419,7 @@ export async function createLux(
             preflightMatch[1]!,
             async (_project, names) => names.every((name) => process.env[name]),
           );
-          if (!process.env.OPENAI_API_KEY)
+          if (!process.env.OPENAI_API_KEY && !result.agent.regression)
             result.checks.unshift({
               label: "OpenAI access",
               status: "fail",

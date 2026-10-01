@@ -523,7 +523,6 @@ try {
       .rows[0].state,
     "retired",
   );
-  const continuationErrors = errors.length;
   const continuationProject = await store.insert(
     "project",
     projectSchema.parse({ ...project, name: "Continuation target" }),
@@ -559,6 +558,7 @@ try {
   );
   await dispatch(workers, api, false);
   assert.equal(await workers.get(oldWorker.id), null);
+  const continuationErrors = errors.length;
   const priorEvidence = await store.forRun("evidence", continuedRun.id);
   const priorActions = (await store.get("run", continuedRun.id)).actions;
   await continueRun(store, continuedRun.id, {

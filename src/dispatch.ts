@@ -140,7 +140,7 @@ async function dispatchCurrent(
       if (job.state === "queued" && !expired) {
         if (!startWork) continue;
         const claimed = await store.transaction(async () => {
-          await accountProvider(store, false, run);
+          if (!run.fixCheck) await accountProvider(store, false, run);
           await store.query(
             "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
           );

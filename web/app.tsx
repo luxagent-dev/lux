@@ -43,6 +43,8 @@ import {
   IconSlidersOutline18 as WrenchIcon,
   IconPen3Outline18 as EditIcon,
 } from "nucleo-ui-essential-outline-18";
+import { regressionOutcome } from "../src/regression-result.ts";
+import { RegressionSettingsDialog } from "./regression-tests.tsx";
 import { runLimits } from "../src/run-limits.ts";
 import { scheduledRunLimit } from "../src/schedule.ts";
 import type {
@@ -129,6 +131,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
+  const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [dialog, setDialog] = useState<DialogName>();
   useEffect(() => {
@@ -485,10 +488,18 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       !state.projects.some((project) => project.id === next.rerun?.projectId)
     )
       return setNotice("This run’s project is no longer available.");
+    const regression = state.agents.find(
+      (agent) => agent.id === next.id && agent.regression,
+    );
+    if (regression) return setRegressionEditorId(regression.id);
     setEditor(next);
   };
   const start = (agentId: string) => {
-    if (state?.hosted && !state.keyPresent)
+    if (
+      state?.hosted &&
+      !state.keyPresent &&
+      !state.agents.find((agent) => agent.id === agentId)?.regression
+    )
       setDialog(state.prepaid ? "billing" : "openai");
     else if (!preflightRef.current) {
       preflightRef.current = agentId;
@@ -681,6 +692,15 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           {state.usage ? <UsageCard state={state} /> : null}
         </div>
       </main>
+      {regressionEditorId &&
+      state.agents.find((agent) => agent.id === regressionEditorId) ? (
+        <RegressionSettingsDialog
+          agent={state.agents.find((agent) => agent.id === regressionEditorId)!}
+          request={request}
+          refresh={refresh}
+          close={() => setRegressionEditorId(undefined)}
+        />
+      ) : null}
       {editor ? (
         <EditorDialog
           key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
@@ -1479,7 +1499,7 @@ function AgentRow({
             state.projects.find((project) => project.id === agent.projectId)
               ?.name
           }{" "}
-          · {agent.role}
+          · {agent.regression ? "Regression test" : agent.role}
         </span>
         {agent.scheduleDisabledReason ? (
           <span className="sub">
@@ -1491,7 +1511,7 @@ function AgentRow({
       <Table.Cell>
         {run ? (
           <>
-            <StatusBadge value={run.state} />
+            <StatusBadge value={run.regressionResult || run.state} />
             <span className="sub">
               {confirmed
                 ? `${confirmed} confirmed ${confirmed === 1 ? "finding" : "findings"}`
@@ -1578,14 +1598,16 @@ function AgentView({
             variant="secondary"
             onClick={() => openEditor({ type: "agent", id })}
           >
-            Edit assignment
+            {agent.regression ? "Edit test settings" : "Edit assignment"}
           </Button>
-          <Button
-            variant="secondary"
-            onClick={() => openEditor({ type: "agent", id, copy: true })}
-          >
-            Copy agent
-          </Button>
+          {!agent.regression ? (
+            <Button
+              variant="secondary"
+              onClick={() => openEditor({ type: "agent", id, copy: true })}
+            >
+              Copy agent
+            </Button>
+          ) : null}
           {state.hosted ? (
             <Button
               variant="secondary"
@@ -1626,11 +1648,13 @@ function AgentView({
               ["Role", agent.role],
               [
                 "Stop rule",
-                agent.mode === "first"
-                  ? "First confirmed bug"
-                  : agent.mode === "vanilla"
-                    ? "Vanilla agent"
-                    : "Complete scoped coverage",
+                agent.regression
+                  ? "Saved assertion"
+                  : agent.mode === "first"
+                    ? "First confirmed bug"
+                    : agent.mode === "vanilla"
+                      ? "Vanilla agent"
+                      : "Complete scoped coverage",
               ],
               [
                 "Limits",
@@ -1639,7 +1663,7 @@ function AgentView({
                   : `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
               ],
               ["Schedule", scheduleText(agent)],
-              ["Model", state.model],
+              ["Model", agent.regression ? "No model calls" : state.model],
             ]}
           />
           {agent.mode !== "vanilla" ? <h3>Scope</h3> : null}
@@ -1654,6 +1678,16 @@ function AgentView({
                 </p>
               ))
             : null}
+          {agent.regression ? (
+            <>
+              <h3>Saved assertion</h3>
+              <pre>{JSON.stringify(agent.regression.assertion, null, 2)}</pre>
+              <p>{agent.regression.steps.length} saved actions</p>
+              <Link href={`#finding/${agent.regression.findingId}`}>
+                Original finding
+              </Link>
+            </>
+          ) : null}
           <ContractGoals expectations={agent.expectations} />
         </LayerCard>
       </div>
@@ -1771,7 +1805,7 @@ function RunList({
               </span>
               <span className="sub">{run.stopReason ?? ""}</span>
             </div>
-            <StatusBadge value={run.state} />
+            <StatusBadge value={run.regressionResult || run.state} />
           </Link>
         ))}
       </div>
@@ -2587,6 +2621,9 @@ function FindingResolution({
   act: (action: () => Promise<void>) => Promise<void>;
 }) {
   if (finding.status !== "confirmed") return null;
+  const regression = state.agents.find(
+    (agent) => agent.regression?.findingId === finding.id,
+  );
   const latest = state.runs.find((run) => run.id === finding.fixRunId);
   const active = latest && !terminalRun(latest.state);
   return (
@@ -2609,6 +2646,26 @@ function FindingResolution({
       >
         Verify fix
       </Button>
+      {regression ? (
+        <Link href={`#agent/${regression.id}`}>Open regression test</Link>
+      ) : (
+        <Button
+          variant="secondary"
+          disabled={Boolean(active)}
+          onClick={() =>
+            void act(async () => {
+              const agent = await request<Agent>(
+                `/api/findings/${finding.id}/regression`,
+                "POST",
+                {},
+              );
+              navigate(`agent/${agent.id}`);
+            })
+          }
+        >
+          Save as regression test
+        </Button>
+      )}
       {finding.fixRunId ? (
         <Link href={`#run/${finding.fixRunId}`}>Latest fix check</Link>
       ) : null}
@@ -3043,24 +3100,68 @@ function RunOverview({
 }) {
   const { run, findings, coverage, resources, evidence } = detail;
   if (run.fixCheck) {
+    const comparison = run.fixResult?.comparison;
     return (
       <LayerCard className="panel">
-        <h3>Fix verification</h3>
+        <h3>
+          {run.snapshot.agent.regression
+            ? "Regression test"
+            : "Fix verification"}
+        </h3>
         {run.stopReason ? (
           <p className="run-conclusion">{run.stopReason}</p>
         ) : null}
         <p>
-          {run.state === "completed"
-            ? (run.fixResult?.status || "open").replaceAll("_", " ")
-            : "Pending"}
+          {run.snapshot.agent.regression ? (
+            <StatusBadge value={regressionOutcome(run)} />
+          ) : run.state === "completed" ? (
+            (run.fixResult?.status || "open").replaceAll("_", " ")
+          ) : (
+            "Pending"
+          )}
         </p>
         <p>Replays the saved test without model calls.</p>
         <p>
           {run.fixIndex || 0} / {run.fixCheck.steps.length} saved actions
           completed.
         </p>
-        <h3>Saved assertion</h3>
-        <pre>{JSON.stringify(run.fixCheck.assertion, null, 2)}</pre>
+        <h3>Assertion result</h3>
+        <Facts
+          items={[
+            [
+              "Field",
+              {
+                status: "Response status",
+                body: "Response body",
+                url: "URL",
+                clipboard: "Clipboard",
+              }[run.fixCheck.assertion.field],
+            ],
+            [
+              "Check",
+              {
+                equals: "Equals",
+                contains: "Contains",
+                not_contains: "Does not contain",
+              }[run.fixCheck.assertion.operator],
+            ],
+            [
+              "Expected",
+              comparison?.expected ?? String(run.fixCheck.assertion.value),
+            ],
+            [
+              "Actual",
+              comparison?.actual ??
+                (run.fixResult ? "Not recorded" : "Not evaluated"),
+            ],
+          ]}
+        />
+        {comparison?.actualTruncated ? (
+          <p>
+            Actual value shows the first 2,000 characters. The assertion checked
+            the complete value.
+          </p>
+        ) : null}
         <BackLink href={`#run/${run.fixCheck.sourceRunId}`}>
           Original finding and procedure
         </BackLink>

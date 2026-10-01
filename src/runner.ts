@@ -20,6 +20,7 @@ import {
   inScope,
   fingerprint,
   checkAssertion,
+  evaluateAssertion,
   canAssert,
   MODEL,
 } from "./domain.ts";
@@ -56,8 +57,21 @@ export class Runner {
     source: Run["source"] = scheduled ? "schedule" : "api",
   ): Promise<Run> {
     return await this.store.transaction(async () => {
-      const agent =
-          fix?.snapshot.agent || (await this.store.get("agent", agentId)),
+      const savedAgent =
+        fix?.snapshot.agent || (await this.store.get("agent", agentId));
+      if (!fix && savedAgent.regression) {
+        const project = await this.store.get("project", savedAgent.projectId);
+        ensure(
+          project.origin === savedAgent.regression.origin,
+          "The regression target origin changed. Save a new test for this target.",
+          409,
+        );
+        fix = {
+          snapshot: { agent: savedAgent, project },
+          check: savedAgent.regression,
+        };
+      }
+      const agent = fix?.snapshot.agent || savedAgent,
         project =
           fix?.snapshot.project ||
           (await this.store.get("project", agent.projectId));
@@ -1039,9 +1053,8 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       "No complete matching response was recorded. The issue remains open.",
       409,
     );
-    const status = checkAssertion(result, check.assertion)
-      ? "fixed"
-      : "still_failing";
+    const comparison = evaluateAssertion(result, check.assertion);
+    const status = comparison.passed ? "fixed" : "still_failing";
     const current = await this.store.get("run", run.id);
     if (current.state !== "verifying" || current.uncertainWrite) return;
     await this.store.update("run", run.id, {
@@ -1049,6 +1062,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         status,
         evidenceId: result.id,
         observedAt: result.createdAt,
+        comparison,
       },
       completionRequested: true,
       stopReason:

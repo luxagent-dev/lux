@@ -12,6 +12,7 @@ import {
   redact,
   evidenceText,
   checkAssertion,
+  evaluateAssertion,
   UserError,
 } from "./domain.ts";
 import { matchingFixEvidence } from "./fix-check.ts";
@@ -318,6 +319,7 @@ async function storeOperation(
           409,
         );
         result.observedAt = evidence.createdAt;
+        result.comparison = evaluateAssertion(evidence, run.fixCheck.assertion);
       }
       const sessions = [
         data.sessionId,

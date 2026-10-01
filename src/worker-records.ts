@@ -1,7 +1,11 @@
 import { MAX_RUN_SESSIONS } from "./run-limits.ts";
 import { screenshotSchema } from "./finding-report.ts";
 import { z } from "zod";
-import { assertionSchema, activityDetailsSchema } from "./domain.ts";
+import {
+  assertionSchema,
+  assertionComparisonSchema,
+  activityDetailsSchema,
+} from "./domain.ts";
 import { cleanupSchema } from "./tools.ts";
 
 const id = z.string().uuid(),
@@ -95,6 +99,7 @@ export const runPatch = z
         status: z.enum(["fixed", "still_failing"]),
         evidenceId: id,
         observedAt: z.string().datetime().optional(),
+        comparison: assertionComparisonSchema.optional(),
       })
       .strict()
       .optional(),

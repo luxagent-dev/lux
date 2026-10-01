@@ -302,6 +302,7 @@ export interface RecordBase {
 export type Project = ProjectInput & RecordBase & { findingRevision?: number };
 export type Agent = AgentInput &
   RecordBase & {
+    regression?: NonNullable<Run["fixCheck"]> & { origin: string };
     nextRunAt?: number;
     scheduleDisabledReason?: string;
     lastRunAt?: number;
@@ -377,6 +378,7 @@ export interface Run extends RecordBase {
     status: "fixed" | "still_failing";
     evidenceId: string;
     observedAt?: string;
+    comparison?: AssertionComparison;
   };
   vanillaResult?: string;
   vanillaStartedAt?: string;
@@ -505,6 +507,17 @@ export const assertionSchema = z.object({
   value: z.union([z.string().min(1).max(2000), z.number()]),
 });
 export type Assertion = z.infer<typeof assertionSchema>;
+export const assertionComparisonSchema = z
+  .object({
+    field: assertionSchema.shape.field,
+    operator: assertionSchema.shape.operator,
+    expected: z.string().max(12000),
+    actual: z.string().max(2000),
+    actualTruncated: z.boolean(),
+    passed: z.boolean(),
+  })
+  .strict();
+export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
   reportAttachments?: AttachmentSelection;
   runId: string;
@@ -774,11 +787,28 @@ export function checkAssertion(
     actual !== undefined,
     "Evidence does not contain the assertion field.",
   );
-  if (assertion.operator === "equals")
-    return String(actual) === String(assertion.value);
-  if (assertion.operator === "contains")
-    return String(actual).includes(String(assertion.value));
-  return !String(actual).includes(String(assertion.value));
+  const value = String(actual);
+  const expected = String(assertion.value);
+  return assertion.operator === "equals"
+    ? value === expected
+    : assertion.operator === "contains"
+      ? value.includes(expected)
+      : !value.includes(expected);
+}
+export function evaluateAssertion(
+  evidence: Evidence,
+  assertion: Assertion,
+): AssertionComparison {
+  const passed = checkAssertion(evidence, assertion);
+  const actual = String(redact(evidence.observation[assertion.field]));
+  return {
+    field: assertion.field,
+    operator: assertion.operator,
+    expected: String(redact(assertion.value)),
+    actual: actual.slice(0, 2000),
+    actualTruncated: actual.length > 2000,
+    passed,
+  };
 }
 
 export const continuationSchema = z

@@ -1,3 +1,11 @@
+import {
+  saveRegression,
+  regressionDetail,
+  updateRegression,
+  protectRegression,
+  regressionSettingsSchema,
+} from "./regression-tests.ts";
+import { regressionOutcome } from "./regression-result.ts";
 import { groupFinding, groupingSchema } from "./finding-history.ts";
 import { credentialSchema, runControlSchema } from "./customer-inputs.ts";
 import {
@@ -811,6 +819,40 @@ export async function hostedAPI(
   }
   const lifecycle = await customerLifecycle(request, store, path);
   if (lifecycle) return lifecycle;
+  const regressionFinding = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/regression$/,
+  )?.[1];
+  if (regressionFinding && method === "POST") {
+    z.object({})
+      .strict()
+      .parse(await jsonBody(request));
+    return send(await saveRegression(store, regressionFinding), 201);
+  }
+  if (path === "/api/regressions" && method === "GET")
+    return send(
+      (await store.list("agent")).filter((agent) => agent.regression),
+    );
+  const regressionId = path.match(/^\/api\/regressions\/([a-f0-9-]{36})$/)?.[1];
+  if (regressionId && method === "GET")
+    return send(await regressionDetail(store, regressionId));
+  if (regressionId && method === "PUT") {
+    const input = regressionSettingsSchema.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const current = await store.get("agent", regressionId);
+      requireSchedulePermission(access, current);
+      requireSchedulePermission(access, {
+        ...current,
+        ...input,
+        cronExpression: undefined,
+      });
+      await validateTestAgent(store, {
+        ...current,
+        ...input,
+        cronExpression: undefined,
+      });
+      return send(await updateRegression(store, regressionId, input));
+    });
+  }
   const fixFinding = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
   )?.[1];
@@ -860,7 +902,8 @@ export async function hostedAPI(
           'id',data->'id','agentId',data->'agentId','state',data->'state',
           'stopReason',data->'stopReason','createdAt',data->'createdAt',
           'actions',data->'actions','projectId',data#>'{snapshot,project,id}',
-          'agentName',data#>'{snapshot,agent,name}')) AS summary,
+          'agentName',data#>'{snapshot,agent,name}',
+          'regression',data#>'{snapshot,agent,regression,findingId}')) AS summary,
           data->>'updatedAt' AS updated_at,
           data->'fixCheck'->>'findingId' AS fix_finding_id,
           data->'fixResult' AS fix_result,
@@ -891,6 +934,15 @@ export async function hostedAPI(
       ...row.summary,
       updatedAt: row.updated_at,
       uncertainWrite: row.uncertain_write === "true",
+      ...(row.summary.regression
+        ? {
+            regressionResult: regressionOutcome({
+              state: row.summary.state,
+              fixResult: row.fix_result,
+              uncertainWrite: row.uncertain_write === "true",
+            }),
+          }
+        : {}),
       ...(row.fix_finding_id
         ? { fixCheck: { findingId: row.fix_finding_id } }
         : {}),
@@ -1120,7 +1172,9 @@ export async function hostedAPI(
         await validateTestAgent(store, input);
         validateAgentProject(input, project);
         if (id) {
-          requireSchedulePermission(access, await store.get("agent", id));
+          const current = await store.get("agent", id);
+          protectRegression(current, input);
+          requireSchedulePermission(access, current);
           ensure(
             !(await store.active()).some((r) => r.agentId === id),
             "Stop the current run before editing.",
@@ -1161,18 +1215,19 @@ export async function hostedAPI(
       },
     );
     const openaiKey = await openaiKeyStatus(store);
-    result.checks.unshift({
-      label: "OpenAI access",
-      status: openaiKey.configured && openaiKey.validated ? "pass" : "fail",
-      detail:
-        openaiKey.configured && openaiKey.validated
-          ? process.env.LUX_BILLING_MODE === "prepaid"
-            ? "Lux OpenAI access is ready."
-            : "The account OpenAI key is ready."
-          : process.env.LUX_BILLING_MODE === "prepaid"
-            ? "Lux OpenAI access is unavailable."
-            : "Add and validate the account OpenAI key before this run.",
-    });
+    if (!result.agent.regression)
+      result.checks.unshift({
+        label: "OpenAI access",
+        status: openaiKey.configured && openaiKey.validated ? "pass" : "fail",
+        detail:
+          openaiKey.configured && openaiKey.validated
+            ? process.env.LUX_BILLING_MODE === "prepaid"
+              ? "Lux OpenAI access is ready."
+              : "The account OpenAI key is ready."
+            : process.env.LUX_BILLING_MODE === "prepaid"
+              ? "Lux OpenAI access is unavailable."
+              : "Add and validate the account OpenAI key before this run.",
+      });
     if (process.env.LUX_BILLING_MODE === "prepaid") {
       const balance = await billingStatus(store);
       const required = prepaidReserveMicros(result.agent.maxCostCents);

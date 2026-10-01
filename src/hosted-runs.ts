@@ -268,8 +268,12 @@ export async function activeRunCount(store: PostgresStore) {
   ).rows[0]!.count as number;
 }
 
-async function reserveAllowance(store: PostgresStore, reservedMinutes: number) {
-  await accountProvider(store);
+async function reserveAllowance(
+  store: PostgresStore,
+  reservedMinutes: number,
+  replay = false,
+) {
+  if (!replay) await accountProvider(store);
   await store.query(
     "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
     [store.owner],
@@ -318,7 +322,8 @@ export async function enqueue(
   return store.transaction(async () => {
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
-    if (agent.mode === "vanilla" && !fix) {
+    const replay = Boolean(fix || agent.regression);
+    if (agent.mode === "vanilla" && !replay) {
       await store.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
       );
@@ -354,12 +359,13 @@ export async function enqueue(
     const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedMinutes,
+      replay,
     );
     const run = await reservePrepaid(
       store,
       await new Runner(store).startRun(agent.id, scheduled, fix, source),
     );
-    if (agent.mode === "vanilla" && !fix) return run;
+    if (agent.mode === "vanilla" && !replay) return run;
     const token = randomBytes(32).toString("base64url");
     const attemptId = randomUUID();
     await store.query(
