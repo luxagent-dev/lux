@@ -84,6 +84,7 @@ export async function regressionDetail(store: Storage, id: string) {
         result: regressionOutcome(run),
         reason: run.error || run.stopReason,
         evidenceId: run.fixResult?.evidenceId,
+        comparison: run.fixResult?.comparison,
         exportUrl: `/api/v1/runs/${run.id}/export`,
       })),
   };

@@ -26,7 +26,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
     new URL("../scripts/build-web.mjs", import.meta.url).pathname,
   ]);
   const directory = await mkdtemp(join(tmpdir(), "lux-regression-"));
-  let mode: "broken" | "fixed" | "blocked" = "broken";
+  let mode: "broken" | "fixed" | "long" | "blocked" = "broken";
   const cookies: (string | undefined)[] = [];
   const target = createServer((req, res) => {
     cookies.push(req.headers.cookie);
@@ -35,7 +35,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
       "set-cookie": "visit=yes; Path=/",
     });
     res.end(
-      `<html><body>${mode === "fixed" ? "Account access denied" : mode === "blocked" ? "Service unavailable" : "Private account"}</body></html>`,
+      `<html><body>${mode === "long" ? "x".repeat(2100) + "Account access denied" : mode === "fixed" ? "Account access denied" : mode === "blocked" ? "Service unavailable" : "Private account"}</body></html>`,
     );
   });
   await new Promise<void>((r) => target.listen(0, "127.0.0.1", r));
@@ -195,18 +195,88 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
       const detail = await api(`/regressions/${saved.id}`);
       const attempt = detail.runs.find((r: { id: string }) => r.id === run.id);
       assert.equal(attempt.result, expected, JSON.stringify(attempt));
+      if (expected === "blocked") assert.equal(attempt.comparison, undefined);
+      else {
+        assert.equal(attempt.comparison.field, "body");
+        assert.equal(attempt.comparison.operator, "contains");
+        assert.equal(attempt.comparison.expected, "Account access denied");
+        assert.equal(
+          attempt.comparison.actual,
+          mode === "long"
+            ? "x".repeat(2000)
+            : expected === "passed"
+              ? "Account access denied"
+              : "Private account",
+        );
+        assert.equal(attempt.comparison.passed, expected === "passed");
+        assert.equal(attempt.comparison.actualTruncated, mode === "long");
+      }
       const exported = await api(`/runs/${run.id}/export`);
       assert(
         expected === "blocked"
           ? exported.events.length > 0
           : exported.evidence.length > 0,
       );
+      assert.deepEqual(exported.run.fixResult?.comparison, attempt.comparison);
+      await page.goto(`${app.origin}/#run/${run.id}`);
+      await page.reload();
+      await page
+        .getByRole("heading", { name: "Assertion result", exact: true })
+        .waitFor();
+      const row = (label: string) =>
+        page
+          .locator("dl.facts > div")
+          .filter({
+            has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }),
+          })
+          .locator("dd");
+      assert.equal(await row("Expected").innerText(), "Account access denied");
+      assert.equal(
+        await row("Actual").innerText(),
+        expected === "blocked"
+          ? "Not evaluated"
+          : mode === "long"
+            ? "x".repeat(2000)
+            : expected === "passed"
+              ? "Account access denied"
+              : "Private account",
+      );
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForFunction(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      );
+      await page.screenshot({
+        path: `test-results/assertion-${expected}.png`,
+        fullPage: true,
+      });
+      await page.setViewportSize({ width: 1280, height: 900 });
       receipts.push({ expected, attempt, evidence: exported.evidence });
       return run;
     }
     await runTest("failed");
     mode = "fixed";
+    const passed = await runTest("passed");
+    app.store.db
+      .prepare(
+        "DELETE FROM records WHERE kind='evidence' AND json_extract(data,'$.runId')=?",
+      )
+      .run(passed.id);
+    await page.reload();
+    assert.equal(
+      await page
+        .locator("dl.facts > div")
+        .filter({ has: page.locator("dt", { hasText: /^Actual$/ }) })
+        .locator("dd")
+        .innerText(),
+      "Account access denied",
+    );
+    mode = "long";
     await runTest("passed");
+    await page
+      .getByText("Actual value shows the first 2,000 characters.", {
+        exact: false,
+      })
+      .waitFor();
     await page.goto(`${app.origin}/#agent/${saved.id}`);
     await page.reload();
     await page.getByText("Passed", { exact: true }).first().waitFor();
@@ -256,7 +326,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
     await new Promise<void>((r) => target.close(() => r()));
     await runTest("blocked");
     const detail = await api(`/regressions/${saved.id}`);
-    assert.equal(detail.runs.length, 4);
+    assert.equal(detail.runs.length, 5);
     assert.equal(detail.runs[0].result, "blocked");
     assert.equal(cookies[0], undefined);
     assert(cookies.filter((cookie) => cookie === undefined).length >= 5);

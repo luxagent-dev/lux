@@ -3100,6 +3100,7 @@ function RunOverview({
 }) {
   const { run, findings, coverage, resources, evidence } = detail;
   if (run.fixCheck) {
+    const comparison = run.fixResult?.comparison;
     return (
       <LayerCard className="panel">
         <h3>
@@ -3124,8 +3125,43 @@ function RunOverview({
           {run.fixIndex || 0} / {run.fixCheck.steps.length} saved actions
           completed.
         </p>
-        <h3>Saved assertion</h3>
-        <pre>{JSON.stringify(run.fixCheck.assertion, null, 2)}</pre>
+        <h3>Assertion result</h3>
+        <Facts
+          items={[
+            [
+              "Field",
+              {
+                status: "Response status",
+                body: "Response body",
+                url: "URL",
+                clipboard: "Clipboard",
+              }[run.fixCheck.assertion.field],
+            ],
+            [
+              "Check",
+              {
+                equals: "Equals",
+                contains: "Contains",
+                not_contains: "Does not contain",
+              }[run.fixCheck.assertion.operator],
+            ],
+            [
+              "Expected",
+              comparison?.expected ?? String(run.fixCheck.assertion.value),
+            ],
+            [
+              "Actual",
+              comparison?.actual ??
+                (run.fixResult ? "Not recorded" : "Not evaluated"),
+            ],
+          ]}
+        />
+        {comparison?.actualTruncated ? (
+          <p>
+            Actual value shows the first 2,000 characters. The assertion checked
+            the complete value.
+          </p>
+        ) : null}
         <BackLink href={`#run/${run.fixCheck.sourceRunId}`}>
           Original finding and procedure
         </BackLink>

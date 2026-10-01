@@ -20,6 +20,7 @@ import {
   inScope,
   fingerprint,
   checkAssertion,
+  evaluateAssertion,
   canAssert,
   MODEL,
 } from "./domain.ts";
@@ -1052,9 +1053,8 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       "No complete matching response was recorded. The issue remains open.",
       409,
     );
-    const status = checkAssertion(result, check.assertion)
-      ? "fixed"
-      : "still_failing";
+    const comparison = evaluateAssertion(result, check.assertion);
+    const status = comparison.passed ? "fixed" : "still_failing";
     const current = await this.store.get("run", run.id);
     if (current.state !== "verifying" || current.uncertainWrite) return;
     await this.store.update("run", run.id, {
@@ -1062,6 +1062,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         status,
         evidenceId: result.id,
         observedAt: result.createdAt,
+        comparison,
       },
       completionRequested: true,
       stopReason:

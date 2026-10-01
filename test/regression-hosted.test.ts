@@ -414,6 +414,47 @@ test(
           try {
             for (let i = 0; i < 12; i++) {
               await replay.step(run.id);
+              const current = await store.get("run", run.id);
+              if (
+                current.state === "verifying" &&
+                current.fixEvidenceId &&
+                !current.fixResult
+              ) {
+                const evidence = await store.get(
+                  "evidence",
+                  current.fixEvidenceId,
+                );
+                const result = await rpc<Run>("store", "update", [
+                  "run",
+                  run.id,
+                  {
+                    fixResult: {
+                      status:
+                        evidence.observation.status === 401
+                          ? "fixed"
+                          : "still_failing",
+                      evidenceId: evidence.id,
+                      comparison: {
+                        field: "status",
+                        operator: "equals",
+                        expected: "Forged expected",
+                        actual: "Forged actual",
+                        actualTruncated: false,
+                        passed: false,
+                      },
+                    },
+                  },
+                ]);
+                assert.equal(result.fixResult?.comparison?.expected, "401");
+                assert.equal(
+                  result.fixResult?.comparison?.actual,
+                  String(evidence.observation.status),
+                );
+                assert.equal(
+                  result.fixResult?.comparison?.passed,
+                  evidence.observation.status === 401,
+                );
+              }
               if ((await store.get("run", run.id)).state === "completed") break;
             }
             assert.equal((await store.get("run", run.id)).state, "completed");
@@ -430,6 +471,14 @@ test(
           (r: { id: string }) => r.id === run.id,
         );
         assert.equal(attempt.result, expected);
+        assert.equal(attempt.comparison.field, "status");
+        assert.equal(attempt.comparison.operator, "equals");
+        assert.equal(attempt.comparison.expected, "401");
+        assert.equal(
+          attempt.comparison.actual,
+          expected === "passed" ? "401" : "200",
+        );
+        assert.equal(attempt.comparison.passed, expected === "passed");
         if (!container) {
           await queueRunNotifications(store, await store.get("run", run.id));
           await queueRunNotifications(store, await store.get("run", run.id));
@@ -445,6 +494,7 @@ test(
             );
         }
         const exported = await (await request(`/runs/${run.id}/export`)).json();
+        assert.deepEqual(exported.run.fixResult.comparison, attempt.comparison);
         assert(exported.evidence.length > 0);
         assert.equal(exported.run.verifierSessionIds.length, 0);
         receipts.push({ expected, attempt, evidence: exported.evidence });
