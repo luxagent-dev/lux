@@ -536,7 +536,7 @@ async function services(saved: Config) {
             {
               ID: "IncompleteEvidenceUploads",
               Status: "Enabled",
-              Filter: { Prefix: "evidence/" },
+              Prefix: "evidence/",
               AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
             },
           ],
