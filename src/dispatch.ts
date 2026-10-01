@@ -214,6 +214,7 @@ async function dispatchCurrent(
         const costLimitCents =
           run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
         if (
+          machine &&
           costLimitCents &&
           ["running", "verifying", "paused", "pausing", "blocked"].includes(
             run.state,
@@ -221,7 +222,9 @@ async function dispatchCurrent(
         ) {
           const cost = await runCost(store, run);
           if (
-            cost.meteringUnknown ||
+            cost.workerAttempts.some(
+              (attempt) => attempt.estimatedMicros === null,
+            ) ||
             cost.totalEstimatedMicros >= costLimitCents * 10000
           ) {
             await store.update("run", run.id, {

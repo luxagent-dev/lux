@@ -208,6 +208,7 @@ test(
         repositoryId: 34,
         repositoryName: "example/site",
         agentId: agent.id,
+        maxRunsPerDay: 5,
       });
       await pool.query(
         "UPDATE lux_github_installations SET refresh_box=$2,expires_at=now()-interval '1 minute' WHERE owner=$1",

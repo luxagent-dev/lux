@@ -51,8 +51,9 @@ export class Fly implements WorkerHost {
       "APP_ORIGIN must use HTTPS.",
       503,
     );
-    return this.request<FlyMachine>("", "POST", {
-      name: `lux-${runId}`,
+    const name = `lux-${runId}`;
+    const body = {
+      name,
       region: process.env.FLY_REGION || "iad",
       config: {
         image: process.env.FLY_IMAGE,
@@ -68,7 +69,23 @@ export class Fly implements WorkerHost {
         auto_destroy: false,
         services: [],
       },
-    });
+    };
+    // The name is unique in Fly, so one retry cannot create a second machine.
+    for (let attemptNo = 0; attemptNo < 2; attemptNo++) {
+      try {
+        return await this.request<FlyMachine>("", "POST", body);
+      } catch (error) {
+        const existing = (await this.list().catch(() => [])).find(
+          (machine) =>
+            machine.name === name &&
+            machine.config.metadata?.lux_run === runId &&
+            machine.config.metadata.lux_attempt === attempt,
+        );
+        if (existing) return existing;
+        if (attemptNo) throw error;
+      }
+    }
+    throw new Error("Worker creation requires reconciliation.");
   }
   async destroy(machine: FlyMachine, runId: string, attempt: string) {
     ensure(

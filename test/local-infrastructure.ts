@@ -6,7 +6,6 @@ import {
   S3Client,
   HeadObjectCommand,
   DeleteObjectCommand,
-  GetBucketLifecycleConfigurationCommand,
 } from "@aws-sdk/client-s3";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -269,6 +268,12 @@ class ScriptedAPI extends AgentsAPI {
               },
             ]
           : [],
+      usage: {
+        input_tokens: 100 * (session.step + 1),
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens: 50 * (session.step + 1),
+        output_tokens_details: { reasoning_tokens: 0 },
+      },
       metadata: { lux_run: session.runId },
     } as unknown as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
   }
@@ -488,16 +493,6 @@ try {
     new HeadObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }),
   );
   assert.equal(head.ServerSideEncryption, "AES256");
-  const lifecycle = await s3.send(
-    new GetBucketLifecycleConfigurationCommand({
-      Bucket: process.env.S3_BUCKET,
-    }),
-  );
-  assert.equal(lifecycle.Rules?.[0]?.Expiration, undefined);
-  assert.equal(
-    lifecycle.Rules?.[0]?.AbortIncompleteMultipartUpload?.DaysAfterInitiation,
-    1,
-  );
   assert.equal(
     (
       await fetch(

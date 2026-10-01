@@ -27,7 +27,11 @@ export function signDiscordAction(
 
 export async function verifyDiscordRequest(request: Request, maxBytes = 2048) {
   const body = await request.text();
-  ensure(Buffer.byteLength(body) <= maxBytes, "Discord request is too large.", 413);
+  ensure(
+    Buffer.byteLength(body) <= maxBytes,
+    "Discord request is too large.",
+    413,
+  );
   const token = process.env.DISCORD_BOT_TOKEN;
   ensure(token, "Discord actions are not configured.", 503);
   const timestamp = request.headers.get("x-lux-timestamp");

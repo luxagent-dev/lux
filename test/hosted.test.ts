@@ -59,6 +59,51 @@ test("credential encryption binds ciphertext to its owner and project", () => {
   assert.throws(() => unseal(encrypted.slice(0, -4) + "AAAA", "alice:project"));
 });
 
+test("Fly retries one uncertain creation with the same machine name", async () => {
+  const previousImage = process.env.FLY_IMAGE;
+  const previousOrigin = process.env.APP_ORIGIN;
+  process.env.FLY_IMAGE = "registry.fly.io/lux-test@sha256:" + "a".repeat(64);
+  process.env.APP_ORIGIN = "https://lux.example.test";
+  const runId = randomUUID();
+  const attempt = randomUUID();
+  const machine: FlyMachine = {
+    id: "existing-machine",
+    name: `lux-${runId}`,
+    state: "started",
+    config: { metadata: { lux_run: runId, lux_attempt: attempt } },
+  };
+  class LostResponseFly extends Fly {
+    posts: string[] = [];
+    lists = 0;
+    override async request<T>(
+      _path: string,
+      method = "GET",
+      body?: unknown,
+    ): Promise<T> {
+      if (method === "POST") {
+        this.posts.push((body as { name: string }).name);
+        throw new Error(
+          this.posts.length === 1 ? "response lost" : "name exists",
+        );
+      }
+      return (this.lists++ ? [machine] : []) as T;
+    }
+  }
+  try {
+    const fly = new LostResponseFly();
+    assert.equal(
+      (await fly.create(runId, attempt, "test-token", Date.now() + 60000)).id,
+      machine.id,
+    );
+    assert.deepEqual(fly.posts, [machine.name, machine.name]);
+  } finally {
+    if (previousImage === undefined) delete process.env.FLY_IMAGE;
+    else process.env.FLY_IMAGE = previousImage;
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
+  }
+});
+
 test(
   "hosted storage, admission, worker boundaries, evidence and lifecycle",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
@@ -1036,6 +1081,14 @@ test(
         [WORKER_PROTOCOL],
       );
       assert.equal(boot.credentials.LUX_TARGET_TEST, "private-test-value");
+      assert(
+        (
+          await pool.query(
+            "SELECT machine_started_at FROM lux_reservations WHERE owner=$1 AND run_id=$2",
+            [owner, run.id],
+          )
+        ).rows[0]!.machine_started_at,
+      );
       // Use the same execution and verification code over the real HTTP broker.
       await alice.update("run", run.id, {
         snapshot: {
@@ -1058,6 +1111,13 @@ test(
           status: "idle",
           agent: { model: MODEL },
           required_actions: [],
+          usage: {
+            input_tokens: 100,
+            input_tokens_details: { cached_tokens: 20 },
+            output_tokens: 50,
+            output_tokens_details: { reasoning_tokens: 10 },
+            total_tokens: 150,
+          },
         }) as unknown as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
       fakeAPI.latestTurn = async () =>
         ({
@@ -1099,7 +1159,99 @@ test(
         ).rows[0]!.count,
         1,
       );
+      fakeAPI.latestTurn = async () =>
+        ({
+          id: "unmetered-turn",
+          status: "completed",
+          usage: null,
+        }) as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+      fakeAPI.retrieve = async (id: string) =>
+        ({
+          id,
+          status: "idle",
+          usage: {
+            input_tokens: 200,
+            input_tokens_details: { cached_tokens: 40 },
+            output_tokens: 100,
+            output_tokens_details: { reasoning_tokens: 20 },
+            total_tokens: 300,
+          },
+        }) as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
+      await runner.api.latestTurn(`test-${run.id}`);
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      assert.equal(
+        (
+          await alice.query(
+            "SELECT state FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+            [owner, run.id],
+          )
+        ).rows[0]!.state,
+        "estimated",
+      );
+      await alice.query(
+        "UPDATE lux_model_usage SET state='unknown',estimated_usd_micros=NULL WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+        [owner, run.id],
+      );
+      fakeAPI.retrieve = async (id: string) =>
+        ({ id, status: "idle", usage: null }) as Awaited<
+          ReturnType<AgentsAPI["retrieve"]>
+        >;
+      assert.equal(await runner.api.latestTurn(`test-${run.id}`), null);
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      fakeAPI.retrieve = async (id: string) =>
+        ({
+          id,
+          status: "idle",
+          usage: {
+            input_tokens: 200,
+            input_tokens_details: { cached_tokens: 40 },
+            output_tokens: 100,
+            output_tokens_details: { reasoning_tokens: 20 },
+            total_tokens: 300,
+          },
+        }) as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
+      assert.equal(
+        (await runner.api.latestTurn(`test-${run.id}`))?.id,
+        "unmetered-turn",
+      );
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      const sessionCost = (
+        await alice.query(
+          "SELECT estimated_usd_micros FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+          [owner, run.id],
+        )
+      ).rows[0]!.estimated_usd_micros;
+      fakeAPI.retrieve = retrieve;
       fakeAPI.latestTurn = latestTurn;
+      const providerResult = fakeAPI.result;
+      fakeAPI.result = async () =>
+        undefined as Awaited<ReturnType<AgentsAPI["result"]>>;
+      const pendingCall = {
+        type: "function_call",
+        turn_id: "pending-turn",
+        call_id: "pending-call",
+        name: "inspect_run",
+        arguments: {},
+      } as Parameters<AgentsAPI["result"]>[1];
+      await alice.beginCall(run.id, `explore:test-${run.id}`, "pending-call");
+      await alice.finishCall(run.id, `explore:test-${run.id}`, "pending-call", {
+        success: true,
+        output: "{}",
+      });
+      await alice.query(
+        "UPDATE lux_model_usage SET state='unknown',estimated_usd_micros=NULL WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+        [owner, run.id],
+      );
+      await runner.api.result(`test-${run.id}`, pendingCall, {
+        success: true,
+        output: "{}",
+      });
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      await alice.query(
+        "UPDATE lux_model_usage SET state='estimated',estimated_usd_micros=$3 WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+        [owner, run.id, sessionCost],
+      );
+      fakeAPI.result = providerResult;
       await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");
@@ -1189,7 +1341,7 @@ test(
       const detail = await detailResponse.json();
       assert.equal(detail.sessionsStarted, 1);
       assert.equal(detail.run.actions, 1);
-      assert.equal(detail.cost.model.estimatedMicros, 77);
+      assert.equal(detail.cost.model.estimatedMicros, 153);
       assert(
         detail.cost.modelUsage.some(
           (item: { turnId: string }) => item.turnId === "metered-turn",
@@ -1205,7 +1357,7 @@ test(
       const accountCosts = await (
         await hostedAPI(new Request(`${origin}/api/account/costs`), owner)
       ).json();
-      assert.equal(accountCosts.modelEstimatedMicros, 77);
+      assert.equal(accountCosts.modelEstimatedMicros, 153);
       assert.equal(
         Date.parse(detail.worker.expires_at),
         new Date(job.expires_at).getTime(),
