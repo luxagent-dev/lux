@@ -1,4 +1,6 @@
 import { test } from "node:test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
@@ -20,6 +22,9 @@ class NoModel extends AgentsAPI {
 }
 
 test("saved web regression: confirm, save, fail, fix, pass, recur, block and retain evidence", async () => {
+  await promisify(execFile)(process.execPath, [
+    new URL("../scripts/build-web.mjs", import.meta.url).pathname,
+  ]);
   const directory = await mkdtemp(join(tmpdir(), "lux-regression-"));
   let mode: "broken" | "fixed" | "blocked" = "broken";
   const cookies: (string | undefined)[] = [];
@@ -203,6 +208,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
     mode = "fixed";
     await runTest("passed");
     await page.goto(`${app.origin}/#agent/${saved.id}`);
+    await page.reload();
     await page.getByText("Passed", { exact: true }).first().waitFor();
     await page
       .getByRole("button", { name: "Edit test settings", exact: true })
