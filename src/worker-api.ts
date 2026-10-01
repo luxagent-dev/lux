@@ -436,7 +436,8 @@ export async function enforceCostBudget(
   const projected =
     report.totalEstimatedMicros +
     (beforeInput ? Math.max(1000, Number(peak) * 2) : 0);
-  if (!report.meteringUnknown && projected < budget * 10000) return;
+  if (projected < budget * 10000 && (!report.meteringUnknown || !beforeInput))
+    return;
   await store.transaction(async () => {
     const current = await store.get("run", run.id);
     if (
@@ -669,8 +670,25 @@ async function providerOperation(
         turn.usage,
         sessionPhase,
       );
+    if (
+      turn &&
+      ["completed", "cancelled", "failed"].includes(turn.status) &&
+      !turn.usage
+    ) {
+      const session = await api.retrieve(sessionId);
+      await recordModelUsage(
+        store,
+        run,
+        sessionAttempt,
+        sessionId,
+        "__session__",
+        session.status,
+        session.usage,
+        sessionPhase,
+      );
+    }
     await enforceCostBudget(store, run, false);
-    return turn;
+    return (await runCost(store, run)).meteringUnknown ? null : turn;
   }
   if (method === "cancel") return api.cancel(sessionId);
   if (method === "message") {

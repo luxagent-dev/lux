@@ -1099,6 +1099,63 @@ test(
         ).rows[0]!.count,
         1,
       );
+      fakeAPI.latestTurn = async () =>
+        ({
+          id: "unmetered-turn",
+          status: "completed",
+          usage: null,
+        }) as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+      fakeAPI.retrieve = async (id: string) =>
+        ({
+          id,
+          status: "idle",
+          usage: {
+            input_tokens: 200,
+            input_tokens_details: { cached_tokens: 40 },
+            output_tokens: 100,
+            output_tokens_details: { reasoning_tokens: 20 },
+            total_tokens: 300,
+          },
+        }) as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
+      await runner.api.latestTurn(`test-${run.id}`);
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      assert.equal(
+        (
+          await alice.query(
+            "SELECT state FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+            [owner, run.id],
+          )
+        ).rows[0]!.state,
+        "estimated",
+      );
+      await alice.query(
+        "UPDATE lux_model_usage SET state='unknown',estimated_usd_micros=NULL WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+        [owner, run.id],
+      );
+      fakeAPI.retrieve = async (id: string) =>
+        ({ id, status: "idle", usage: null }) as Awaited<
+          ReturnType<AgentsAPI["retrieve"]>
+        >;
+      assert.equal(await runner.api.latestTurn(`test-${run.id}`), null);
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      fakeAPI.retrieve = async (id: string) =>
+        ({
+          id,
+          status: "idle",
+          usage: {
+            input_tokens: 200,
+            input_tokens_details: { cached_tokens: 40 },
+            output_tokens: 100,
+            output_tokens_details: { reasoning_tokens: 20 },
+            total_tokens: 300,
+          },
+        }) as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
+      assert.equal(
+        (await runner.api.latestTurn(`test-${run.id}`))?.id,
+        "unmetered-turn",
+      );
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      fakeAPI.retrieve = retrieve;
       fakeAPI.latestTurn = latestTurn;
       await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
