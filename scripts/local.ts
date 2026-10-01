@@ -518,6 +518,7 @@ async function services(saved: Config) {
         throw error;
       await s3.send(new CreateBucketCommand({ Bucket: "lux-evidence" }));
     }
+    console.log("Local evidence bucket is ready.");
     await s3.send(
       new PutBucketEncryptionCommand({
         Bucket: "lux-evidence",
@@ -528,6 +529,7 @@ async function services(saved: Config) {
         },
       }),
     );
+    console.log("Local evidence encryption is ready.");
     await s3.send(
       new PutBucketLifecycleConfigurationCommand({
         Bucket: "lux-evidence",
