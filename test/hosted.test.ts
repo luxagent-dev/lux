@@ -1157,6 +1157,31 @@ test(
       assert.equal((await alice.get("run", run.id)).state, "running");
       fakeAPI.retrieve = retrieve;
       fakeAPI.latestTurn = latestTurn;
+      const providerResult = fakeAPI.result;
+      fakeAPI.result = async () =>
+        undefined as Awaited<ReturnType<AgentsAPI["result"]>>;
+      const pendingCall = {
+        type: "function_call",
+        turn_id: "pending-turn",
+        call_id: "pending-call",
+        name: "inspect_run",
+        arguments: {},
+      } as Parameters<AgentsAPI["result"]>[1];
+      await alice.beginCall(run.id, `explore:test-${run.id}`, "pending-call");
+      await alice.finishCall(run.id, `explore:test-${run.id}`, "pending-call", {
+        success: true,
+        output: "{}",
+      });
+      await alice.query(
+        "UPDATE lux_model_usage SET state='unknown',estimated_usd_micros=NULL WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+        [owner, run.id],
+      );
+      await runner.api.result(`test-${run.id}`, pendingCall, {
+        success: true,
+        output: "{}",
+      });
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      fakeAPI.result = providerResult;
       await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");

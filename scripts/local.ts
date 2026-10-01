@@ -22,7 +22,7 @@ const instance = `lux-local-${createHash("sha256").update(root).digest("hex").sl
 const configPath = resolve(directory, "config.json");
 // Release tags are resolved to local immutable image IDs before each worker starts.
 const postgresImage = "docker.io/library/postgres:17.6-bookworm";
-const storageImage = "quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z";
+const storageImage = "docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z";
 interface Config {
   instance: string;
   appPort: number;

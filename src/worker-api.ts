@@ -422,6 +422,7 @@ export async function enforceCostBudget(
   store: PostgresStore,
   run: Run,
   beforeInput = true,
+  allowUnknownModel = false,
 ) {
   const budget = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
   if (!budget) return;
@@ -436,8 +437,13 @@ export async function enforceCostBudget(
   const projected =
     report.totalEstimatedMicros +
     (beforeInput ? Math.max(1000, Number(peak) * 2) : 0);
-  if (projected < budget * 10000 && (!report.meteringUnknown || !beforeInput))
-    return;
+  const meteringUnknown =
+    report.meteringUnknown &&
+    (!allowUnknownModel ||
+      report.workerAttempts.some(
+        (attempt) => attempt.estimatedMicros === null,
+      ));
+  if (projected < budget * 10000 && (!meteringUnknown || !beforeInput)) return;
   await store.transaction(async () => {
     const current = await store.get("run", run.id);
     if (
@@ -451,13 +457,13 @@ export async function enforceCostBudget(
       ...(beforeInput && current.sessionCreating
         ? { sessionCreating: false }
         : {}),
-      stopReason: report.meteringUnknown
+      stopReason: meteringUnknown
         ? "Cost limit: usage or price is unavailable"
         : "Projected cost limit reached",
     });
     await store.event(
       run.id,
-      report.meteringUnknown
+      meteringUnknown
         ? "Cost limit stopped testing because usage or price is unavailable. Cleanup is pending."
         : "Projected cost limit reached. Testing stopped and cleanup is pending.",
     );
@@ -708,7 +714,7 @@ async function providerOperation(
       !["running", "verifying"].includes((await store.get("run", run.id)).state)
     )
       throw new SessionNotStartedError("Run is not active.", 409);
-    await enforceCostBudget(store, run);
+    await enforceCostBudget(store, run, true, true);
     const action = z
       .object({
         type: z.literal("function_call"),
