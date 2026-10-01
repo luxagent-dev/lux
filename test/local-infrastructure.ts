@@ -6,7 +6,6 @@ import {
   S3Client,
   HeadObjectCommand,
   DeleteObjectCommand,
-  GetBucketLifecycleConfigurationCommand,
 } from "@aws-sdk/client-s3";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -488,16 +487,6 @@ try {
     new HeadObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }),
   );
   assert.equal(head.ServerSideEncryption, "AES256");
-  const lifecycle = await s3.send(
-    new GetBucketLifecycleConfigurationCommand({
-      Bucket: process.env.S3_BUCKET,
-    }),
-  );
-  assert.equal(lifecycle.Rules?.[0]?.Expiration, undefined);
-  assert.equal(
-    lifecycle.Rules?.[0]?.AbortIncompleteMultipartUpload?.DaysAfterInitiation,
-    1,
-  );
   assert.equal(
     (
       await fetch(

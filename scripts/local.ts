@@ -11,7 +11,6 @@ import {
   CreateBucketCommand,
   HeadBucketCommand,
   PutBucketEncryptionCommand,
-  PutBucketLifecycleConfigurationCommand,
 } from "@aws-sdk/client-s3";
 import { podman, Podman } from "../src/podman.ts";
 import { localControlOrigin } from "../src/runtime.ts";
@@ -518,7 +517,6 @@ async function services(saved: Config) {
         throw error;
       await s3.send(new CreateBucketCommand({ Bucket: "lux-evidence" }));
     }
-    console.log("Local evidence bucket is ready.");
     await s3.send(
       new PutBucketEncryptionCommand({
         Bucket: "lux-evidence",
@@ -529,22 +527,7 @@ async function services(saved: Config) {
         },
       }),
     );
-    console.log("Local evidence encryption is ready.");
-    await s3.send(
-      new PutBucketLifecycleConfigurationCommand({
-        Bucket: "lux-evidence",
-        LifecycleConfiguration: {
-          Rules: [
-            {
-              ID: "IncompleteEvidenceUploads",
-              Status: "Enabled",
-              Prefix: "evidence/",
-              AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
-            },
-          ],
-        },
-      }),
-    );
+    // MinIO does not support the multipart-abort rule in infra/s3.yaml.
   } finally {
     s3.destroy();
   }
