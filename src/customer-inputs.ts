@@ -1,3 +1,4 @@
+import { regressionSettingsSchema } from "./regression-tests.ts";
 import { groupingSchema } from "./finding-inputs.ts";
 import { z } from "zod";
 import {
@@ -63,6 +64,8 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /runs/{id}/control": runControlSchema,
   "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": empty,
+  "POST /findings/{id}/regression": empty,
+  "PUT /regressions/{id}": regressionSettingsSchema,
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
   "POST /findings/search": findingQueueQuerySchema,

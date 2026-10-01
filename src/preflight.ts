@@ -42,6 +42,21 @@ export async function preflight(
             .map((connection) => connection.credentialEnv),
         ].filter((name): name is string => Boolean(name));
   const checks: PreflightCheck[] = [
+    ...(agent.regression
+      ? [
+          {
+            label: "Saved procedure",
+            status:
+              project.origin === agent.regression.origin
+                ? ("pass" as const)
+                : ("fail" as const),
+            detail:
+              project.origin === agent.regression.origin
+                ? `${agent.regression.steps.length} saved actions and one fixed assertion. No model calls.`
+                : "The regression target origin changed. Save a new test for this target.",
+          },
+        ]
+      : []),
     {
       label: "Projected cost limit",
       status: agent.maxCostCents && agent.maxCostCents > 0 ? "pass" : "fail",

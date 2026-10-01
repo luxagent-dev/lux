@@ -26,6 +26,7 @@ export type RunSummary = Pick<
 > & {
   projectId: string;
   agentName: string;
+  regressionResult?: "passed" | "failed" | "blocked" | "pending";
 };
 
 export type FindingSummary = Pick<

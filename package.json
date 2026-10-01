@@ -30,7 +30,8 @@
     "test:local": "node scripts/local.ts test",
     "discord": "node --env-file-if-exists=.env src/discord-bot.ts",
     "discord:configure": "node --env-file-if-exists=.env scripts/discord-configure.ts",
-    "discord:deploy": "node --env-file-if-exists=.env scripts/discord-deploy.ts"
+    "discord:deploy": "node --env-file-if-exists=.env scripts/discord-deploy.ts",
+    "test:regression": "node --test test/regression-tests.test.ts test/regression-hosted.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",

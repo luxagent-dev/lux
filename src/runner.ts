@@ -56,8 +56,21 @@ export class Runner {
     source: Run["source"] = scheduled ? "schedule" : "api",
   ): Promise<Run> {
     return await this.store.transaction(async () => {
-      const agent =
-          fix?.snapshot.agent || (await this.store.get("agent", agentId)),
+      const savedAgent =
+        fix?.snapshot.agent || (await this.store.get("agent", agentId));
+      if (!fix && savedAgent.regression) {
+        const project = await this.store.get("project", savedAgent.projectId);
+        ensure(
+          project.origin === savedAgent.regression.origin,
+          "The regression target origin changed. Save a new test for this target.",
+          409,
+        );
+        fix = {
+          snapshot: { agent: savedAgent, project },
+          check: savedAgent.regression,
+        };
+      }
+      const agent = fix?.snapshot.agent || savedAgent,
         project =
           fix?.snapshot.project ||
           (await this.store.get("project", agent.projectId));

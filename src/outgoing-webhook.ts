@@ -1,3 +1,4 @@
+import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ensure, UserError } from "./domain.ts";
@@ -493,13 +494,19 @@ export async function queueRunNotifications(store: PostgresStore, run: Run) {
   );
   const agent = agentRow.rows[0]?.data as Agent | undefined;
   if (!agent) return;
-  if (run.state === "failed")
+  if (
+    run.state === "failed" ||
+    (run.snapshot.agent.regression &&
+      ["failed", "blocked"].includes(regressionOutcome(run)))
+  )
     await queueAgentEvent(
       store,
       agent,
       "run.failed",
       run.id,
-      `Run failed: ${agent.name}. Open the run to see the error.`,
+      run.snapshot.agent.regression
+        ? `Regression ${regressionOutcome(run)}: ${agent.name}. Open the run to see the evidence.`
+        : `Run failed: ${agent.name}. Open the run to see the error.`,
       run,
     );
   if (

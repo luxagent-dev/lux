@@ -302,6 +302,7 @@ export interface RecordBase {
 export type Project = ProjectInput & RecordBase & { findingRevision?: number };
 export type Agent = AgentInput &
   RecordBase & {
+    regression?: NonNullable<Run["fixCheck"]> & { origin: string };
     nextRunAt?: number;
     scheduleDisabledReason?: string;
     lastRunAt?: number;

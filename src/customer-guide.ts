@@ -25,17 +25,36 @@ export const customerGuide = {
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues each new confirmed finding and each verified recurrence after a fix (finding.reopened) in the same database transaction as the finding update. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:
-    "Read GET /agents/{id}, then POST /agents with its assignment fields, a new name, the destination projectId, intervalMinutes:0, and no cronExpression. Use a new Idempotency-Key. Send only fields in the agent schema. The destination must belong to your account and provide the selected MCP tools. Its URL, credentials, and project notes apply to the copy. Runs and history are not copied. Review the target scope before enabling a schedule.",
+    "Read GET /agents/{id}, then POST /agents with its assignment fields, a new name, the destination projectId, intervalMinutes:0, and no cronExpression. Saved regression tests keep a fixed procedure; save another confirmed finding instead of copying them as exploration agents. Use a new Idempotency-Key. Send only fields in the agent schema. The destination must belong to your account and provide the selected MCP tools. Its URL, credentials, and project notes apply to the copy. Runs and history are not copied. Review the target scope before enabling a schedule.",
   scheduledAgents:
     "Choose intervalMinutes or a five-field cronExpression, not both. Cron uses scheduleTimeZone (IANA name, UTC by default); append x4 to a cron expression or set maxScheduledRuns:4 to stop after four admitted attempts. scheduleStartAt and scheduleEndAt are ISO times. Interval schedules use UTC scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). Cron schedules also use the monthly cap. Monthly counts reset in a new UTC month; total scheduled counts do not. Failed and stopped attempts count. Manual runs do not use scheduled counts. maxScheduledMinutes and maxScheduledCostCents limit reserved schedule capacity; the cost budget requires a per-run maxCostCents. stopOnFinding stops future scheduled runs after a confirmed finding. Overlapping and missed times are skipped, never queued for catch-up. notificationEvents selects finding.confirmed, run.failed, and schedule.completed deliveries to connected destinations. run.thread sends queued, blocked, and final run updates to connected Slack and Discord threads. Slack connections made before run threads need a reconnect. Creating or changing a scheduled agent requires both write and run permissions. A schedule can also be disabled by account or platform allowance. Check scheduleDisabledReason and nextRunAt.",
   idempotency:
-    "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
+    "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix, and findings/{id}/regression require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
   continuation:
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-240}. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped runs with confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Scope and original assignment stay unchanged. Counters and evidence remain; continuation.actionLimit and toolCallLimit are cumulative limits for the new allocation. Browser identities and temporary credentials are fresh. A new request must use the current continuation number. No schedule is enabled.",
   cost: prepaidMode()
     ? "GET /runs/{id}/cost reports model tokens and estimates. Add prepaid USD credits in the signed-in dashboard. Lux charges model use at the OpenAI rate plus 30 percent and reserves a run budget before it starts. Any unused reservation returns after Lux confirms model use. Credits remain valid until December 31, 2099. Lux pays worker costs."
     : "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the maxCostCents limit. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A cost limit is required before a hosted run starts. Lux stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
   operations: [
+    [
+      "POST",
+      "/findings/{id}/regression",
+      "write",
+      "Save the verified web procedure and assertion as a manual regression test. Body: {}. Returns an agent; use its existing preflight, runs, and DELETE endpoints. Repeated saves return the same test.",
+    ],
+    ["GET", "/regressions", "read", "List saved regression test agents."],
+    [
+      "GET",
+      "/regressions/{id}",
+      "read",
+      "Read a saved test and its result history. Passed and failed require new matching evidence and completed cleanup; incomplete work is blocked.",
+    ],
+    [
+      "PUT",
+      "/regressions/{id}",
+      "write",
+      "Set a test name, intervalMinutes, optional maxMinutes/maxCostCents, and maxScheduledRuns. A schedule requires a finite total run limit and run permission. The steps and assertion stay unchanged. Counters are not reset.",
+    ],
     [
       "GET",
       "/projects/{id}/login-credentials",

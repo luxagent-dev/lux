@@ -26,7 +26,7 @@ export async function customerRequest(
   if (
     request.method !== "POST" ||
     (!replayControl &&
-      !/^\/api\/v1\/(projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/runs|findings\/[a-f0-9-]{36}\/verify-fix)$/.test(
+      !/^\/api\/v1\/(projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/runs|findings\/[a-f0-9-]{36}\/(?:verify-fix|regression))$/.test(
         path,
       ))
   )
