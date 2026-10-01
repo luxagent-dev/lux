@@ -749,12 +749,19 @@ try {
       "sk-test-browser-openai",
     ),
   );
+  await pool.query("UPDATE lux_limits SET monthly_minutes=300 WHERE owner=$1", [
+    owner,
+  ]);
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByText("OpenAI access", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Start agent", exact: true }).click();
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
+  await pool.query("UPDATE lux_limits SET monthly_minutes=30 WHERE owner=$1", [
+    owner,
+  ]);
   await openSetting("Credentials");
   await page.getByLabel("Test username").fill("blocked@example.test");
   await page.getByLabel("Test password").fill("blocked-login-password");
@@ -779,9 +786,13 @@ try {
   await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
+  await refreshVisiblePage();
+  await page
+    .getByRole("button", { name: "Usage and limits", exact: true })
+    .click();
   assert.match(
     await page.locator(".detail-head").innerText(),
-    /0 \/ 100 actions/,
+    /0 \/ 1000 actions/,
   );
   assert.match(await page.locator("#usage-ledger").innerText(), /0 \/ 30/);
   await page.getByText("Stopping", { exact: true }).waitFor();
@@ -859,7 +870,7 @@ try {
       .isDisabled(),
   );
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await pool.query("UPDATE lux_limits SET monthly_minutes=100 WHERE owner=$1", [
+  await pool.query("UPDATE lux_limits SET monthly_minutes=300 WHERE owner=$1", [
     owner,
   ]);
   await page.reload({ waitUntil: "domcontentloaded" });
