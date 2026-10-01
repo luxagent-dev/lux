@@ -831,6 +831,10 @@ export async function workerAPI(
           row.value,
           `${store.owner}:${run.snapshot.project.id}:${row.name}`,
         );
+    await store.query(
+      "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND run_id=$2 AND attempt_id=$3",
+      [store.owner, run.id, job.attempt_id],
+    );
     value = {
       run,
       credentials,

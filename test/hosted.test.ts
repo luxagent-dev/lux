@@ -1036,6 +1036,14 @@ test(
         [WORKER_PROTOCOL],
       );
       assert.equal(boot.credentials.LUX_TARGET_TEST, "private-test-value");
+      assert(
+        (
+          await pool.query(
+            "SELECT machine_started_at FROM lux_reservations WHERE owner=$1 AND run_id=$2",
+            [owner, run.id],
+          )
+        ).rows[0]!.machine_started_at,
+      );
       // Use the same execution and verification code over the real HTTP broker.
       await alice.update("run", run.id, {
         snapshot: {
@@ -1058,6 +1066,13 @@ test(
           status: "idle",
           agent: { model: MODEL },
           required_actions: [],
+          usage: {
+            input_tokens: 100,
+            input_tokens_details: { cached_tokens: 20 },
+            output_tokens: 50,
+            output_tokens_details: { reasoning_tokens: 10 },
+            total_tokens: 150,
+          },
         }) as unknown as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
       fakeAPI.latestTurn = async () =>
         ({
@@ -1155,6 +1170,12 @@ test(
         "unmetered-turn",
       );
       assert.equal((await alice.get("run", run.id)).state, "running");
+      const sessionCost = (
+        await alice.query(
+          "SELECT estimated_usd_micros FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+          [owner, run.id],
+        )
+      ).rows[0]!.estimated_usd_micros;
       fakeAPI.retrieve = retrieve;
       fakeAPI.latestTurn = latestTurn;
       const providerResult = fakeAPI.result;
@@ -1181,6 +1202,10 @@ test(
         output: "{}",
       });
       assert.equal((await alice.get("run", run.id)).state, "running");
+      await alice.query(
+        "UPDATE lux_model_usage SET state='estimated',estimated_usd_micros=$3 WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+        [owner, run.id, sessionCost],
+      );
       fakeAPI.result = providerResult;
       await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
@@ -1271,7 +1296,7 @@ test(
       const detail = await detailResponse.json();
       assert.equal(detail.sessionsStarted, 1);
       assert.equal(detail.run.actions, 1);
-      assert.equal(detail.cost.model.estimatedMicros, 77);
+      assert.equal(detail.cost.model.estimatedMicros, 153);
       assert(
         detail.cost.modelUsage.some(
           (item: { turnId: string }) => item.turnId === "metered-turn",
@@ -1287,7 +1312,7 @@ test(
       const accountCosts = await (
         await hostedAPI(new Request(`${origin}/api/account/costs`), owner)
       ).json();
-      assert.equal(accountCosts.modelEstimatedMicros, 77);
+      assert.equal(accountCosts.modelEstimatedMicros, 153);
       assert.equal(
         Date.parse(detail.worker.expires_at),
         new Date(job.expires_at).getTime(),
