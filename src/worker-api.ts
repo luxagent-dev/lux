@@ -489,7 +489,6 @@ async function providerOperation(
     403,
   );
   if (method === "create") {
-    await enforceCostBudget(store, run);
     ensure(
       args[0] === run.id &&
         args[1] === run.sessionAttempt &&
@@ -523,6 +522,7 @@ async function providerOperation(
       });
       throw new SessionNotStartedError("Run is not active.", 409);
     }
+    await enforceCostBudget(store, run);
     await store.transaction(async () => {
       const count = (
         await store.query(
