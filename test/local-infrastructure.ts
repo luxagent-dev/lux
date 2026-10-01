@@ -268,6 +268,12 @@ class ScriptedAPI extends AgentsAPI {
               },
             ]
           : [],
+      usage: {
+        input_tokens: 100 * (session.step + 1),
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens: 50 * (session.step + 1),
+        output_tokens_details: { reasoning_tokens: 0 },
+      },
       metadata: { lux_run: session.runId },
     } as unknown as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
   }
