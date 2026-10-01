@@ -23,7 +23,7 @@ jobs:
       # The disposable runner must permit Chromium's user-namespace sandbox.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: sudo apt-get update && sudo apt-get install -y podman passt
-      - run: podman run --rm docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z --version
+      - run: podman run --rm ghcr.io/coollabsio/minio@sha256:a4938f37f1be1841b8e7b627ad0207b265345fd0d063e42d7410c78af0e63e68 --version
       - run: npm run test:local
       - if: always()
         run: npm run local:stop
