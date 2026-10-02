@@ -1,3 +1,4 @@
+import { APIConnectionTimeoutError } from "openai";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ensure, redact, traceStepSchema } from "./domain.ts";
@@ -123,6 +124,12 @@ export async function saveTrace(
   });
 }
 
+function traceReadTimeout(error: unknown): null {
+  // A bounded read can resume from the saved cursor. Storage failures still throw.
+  if (error instanceof APIConnectionTimeoutError) return null;
+  throw error;
+}
+
 export async function captureSessionTrace(
   store: Storage,
   run: Run,
@@ -170,15 +177,18 @@ export async function captureSessionTrace(
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
     if (Date.now() >= deadline) return false;
     const before = after;
-    const page = await api.client.beta.agents.sessions.items.list(
-      session.id,
-      {
-        limit: 100,
-        order: "asc",
-        ...(after ? { after } : {}),
-      },
-      { timeout: Math.max(1, deadline - Date.now()) },
-    );
+    const page = await api.client.beta.agents.sessions.items
+      .list(
+        session.id,
+        {
+          limit: 100,
+          order: "asc",
+          ...(after ? { after } : {}),
+        },
+        { timeout: Math.max(1, deadline - Date.now()) },
+      )
+      .catch(traceReadTimeout);
+    if (!page) return false;
     let blocked = false;
     for (const item of page.data) {
       if (Date.now() >= deadline) return false;
@@ -292,15 +302,18 @@ export async function captureSessionTrace(
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
     if (Date.now() >= deadline) return false;
     const before = turnAfter;
-    const page = await api.client.beta.agents.sessions.turns.list(
-      session.id,
-      {
-        limit: 100,
-        order: "asc",
-        ...(turnAfter ? { after: turnAfter } : {}),
-      },
-      { timeout: Math.max(1, deadline - Date.now()) },
-    );
+    const page = await api.client.beta.agents.sessions.turns
+      .list(
+        session.id,
+        {
+          limit: 100,
+          order: "asc",
+          ...(turnAfter ? { after: turnAfter } : {}),
+        },
+        { timeout: Math.max(1, deadline - Date.now()) },
+      )
+      .catch(traceReadTimeout);
+    if (!page) return false;
     let pending = false;
     for (const turn of page.data) {
       if (Date.now() >= deadline) return false;
