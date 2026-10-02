@@ -2766,6 +2766,7 @@ function RunView(
           ) : null}
           {run.state === "stopped" &&
           !run.fixCheck &&
+          !run.billing?.budgetIncludesMarkup &&
           detail.worker &&
           !detail.evidenceExpired ? (
             <Button

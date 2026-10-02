@@ -20,6 +20,7 @@ import {
 import type { AgentInput, UsageLedger } from "./domain.ts";
 import { accountProvider } from "./account-openai.ts";
 import { reservePrepaid } from "./prepaid.ts";
+import { requireBillingCard } from "./billing.ts";
 import { prepareFix } from "./fix-check.ts";
 import {
   nextEligibleScheduleTime,
@@ -274,9 +275,10 @@ async function reserveAllowance(
   replay = false,
 ) {
   if (!replay) await accountProvider(store);
+  const defaults = await accountLimits(store);
   await store.query(
-    "INSERT INTO lux_limits(owner) VALUES($1) ON CONFLICT DO NOTHING",
-    [store.owner],
+    "INSERT INTO lux_limits(owner,concurrent_runs,monthly_minutes) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+    [store.owner, defaults.concurrent_runs, defaults.monthly_minutes],
   );
   const limits = await accountLimits(store);
   const active = await activeRunCount(store);
@@ -321,6 +323,7 @@ export async function enqueue(
   ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
+    await requireBillingCard(store);
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     const replay = Boolean(fix || agent.regression);
     if (agent.mode === "vanilla" && !replay) {
@@ -531,6 +534,11 @@ export async function continueRun(
       return receipt.response;
     }
     const run = await store.get("run", runId);
+    ensure(
+      !run.billing?.budgetIncludesMarkup,
+      "This test has a fixed budget. Start a new run to add time or budget.",
+      409,
+    );
     ensure(
       run.state === "stopped" && !run.fixCheck,
       "Only a stopped test run can continue. Complete Stop and cleanup first.",

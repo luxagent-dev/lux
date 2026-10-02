@@ -551,7 +551,7 @@ export function agentFormCommand(
           }
         : section === "budget"
           ? {
-              maxMinutes: number("minutes", 1, 240),
+              maxMinutes: number("minutes", 1, 1440),
               maxActions: number("actions", 5, 1000),
               maxFindings: number("findings", 1, 50),
               maxCostCents: number("costCents", 1, 100000),

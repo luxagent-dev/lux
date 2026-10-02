@@ -36,6 +36,7 @@ import {
 } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
 import { previewSchedule } from "../src/schedule.ts";
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
 export interface EditorState {
@@ -152,7 +153,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
-    task: source?.task ?? "",
+    task: source?.task ?? DEFAULT_TEST.task,
     expectations: source?.expectations ?? [],
     role: source?.role ?? "Customer",
     rules,
@@ -164,11 +165,11 @@ function draftFor(editor: EditorState, state: State): Draft {
     maxFindings: String(
       source?.maxFindings ?? (editor.type === "setup" ? 3 : 5),
     ),
-    maxMinutes: String(source?.maxMinutes ?? 240),
+    maxMinutes: String(source?.maxMinutes ?? DEFAULT_TEST.maxMinutes),
     maxActions: String(source?.maxActions ?? 1000),
     maxCostDollars: source?.maxCostCents
       ? (source.maxCostCents / 100).toFixed(2)
-      : "1.00",
+      : (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
     scheduled:
       !editor.copy &&
       Boolean(source?.intervalMinutes || source?.cronExpression),
@@ -502,7 +503,7 @@ export function EditorDialog({
       };
       const agent = {
         name: draft.agentName.trim() || suggestedAgentName(draft.task),
-        task: draft.task,
+        task: draft.task.trim() || DEFAULT_TEST.task,
         expectations: draft.expectations,
         role,
         strictBrowserScope: draft.strictBrowserScope,
@@ -787,8 +788,7 @@ export function EditorDialog({
               <section className="setup-section">
                 <InputArea
                   id="f-task"
-                  label={marker("Assignment", true)}
-                  required
+                  label={marker("Assignment", false)}
                   rows={3}
                   value={draft.task}
                   onValueChange={(value) => update("task", value)}
@@ -1752,7 +1752,7 @@ function AgentOptions({
               label={marker("Time limit (minutes)", false)}
               type="number"
               min={1}
-              max={240}
+              max={1440}
               placeholder={defaults.maxMinutes}
               value={draft.maxMinutes}
               onValueChange={(value) => update("maxMinutes", value)}

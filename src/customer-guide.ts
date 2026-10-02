@@ -9,6 +9,7 @@ import {
   MODEL,
   continuationSchema,
 } from "./domain.ts";
+import { DEFAULT_TEST } from "./test-defaults.ts";
 import { scopes } from "./customer-access.ts";
 import { prepaidMode } from "./prepaid.ts";
 
@@ -19,8 +20,9 @@ export const customerGuide = {
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
+  defaults: { ...DEFAULT_TEST, intervalMinutes: 0 },
   openaiKey: prepaidMode()
-    ? "Lux provides OpenAI access for prepaid runs. Add credits in Billing and credits in the signed-in dashboard. GET /account/openai-key shows access status. Runs reserve credits before they start. Model use costs the OpenAI rate plus 30 percent."
+    ? "Lux provides OpenAI access. Add a card and prepaid credits in the signed-in dashboard before starting. GET /account/billing returns card status, available credits and the setup link. Runs reserve their total customer budget, including the 30 percent model markup. No automatic recharge."
     : "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues each new confirmed finding and each verified recurrence after a fix (finding.reopened) in the same database transaction as the finding update. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
@@ -33,7 +35,7 @@ export const customerGuide = {
   continuation:
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-240}. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped runs with confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Scope and original assignment stay unchanged. Counters and evidence remain; continuation.actionLimit and toolCallLimit are cumulative limits for the new allocation. Browser identities and temporary credentials are fresh. A new request must use the current continuation number. No schedule is enabled.",
   cost: prepaidMode()
-    ? "GET /runs/{id}/cost reports model tokens and estimates. Add prepaid USD credits in the signed-in dashboard. Lux charges model use at the OpenAI rate plus 30 percent and reserves a run budget before it starts. Any unused reservation returns after Lux confirms model use. Credits remain valid until December 31, 2099. Lux pays worker costs."
+    ? "GET /runs/{id}/cost reports model tokens and estimates. A new test defaults to one run, a total $1 customer budget and 24 hours. Lux reserves this amount from prepaid credits before starting. It stops model work at the cost limit or when usage cannot be measured. Unused credits return after usage is confirmed. Lux covers model charges above the reserved budget and pays worker costs. No automatic recharge."
     : "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the maxCostCents limit. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A cost limit is required before a hosted run starts. Lux stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
   operations: [
     [
@@ -86,6 +88,12 @@ export const customerGuide = {
       "Replay the saved failing procedure with a fresh identity. Body: {}. Requires Idempotency-Key. No new exploration. Missing inputs or unsafe resource writes return an error, not a fixed result.",
     ],
     ["GET", "/", "read", "This guide"],
+    [
+      "GET",
+      "/account/billing",
+      "read",
+      "Card status, available prepaid credits and the signed-in setup link. The user adds the card and credits in the browser.",
+    ],
     [
       "GET",
       "/account",

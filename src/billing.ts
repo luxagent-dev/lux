@@ -6,7 +6,7 @@ import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 
 const creditEnd = "2099-12-31T00:00:00.000Z";
 const amountSchema = z
-  .object({ amountCents: z.number().int().min(2000).max(50000) })
+  .object({ amountCents: z.number().int().min(100).max(50000) })
   .strict();
 
 type StripeObject = {
@@ -18,6 +18,7 @@ type StripeObject = {
   amount_total?: number;
   currency?: string;
   metadata?: { purchase_id?: string; owner?: string };
+  data?: { id: string; type: string }[];
 };
 
 async function stripe(
@@ -189,7 +190,7 @@ export async function billingStatus(store: PostgresStore) {
   }
   const account = (
     await store.query(
-      "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+      "SELECT available_usd_micros,stripe_customer_id FROM lux_prepaid_accounts WHERE owner=$1",
       [store.owner],
     )
   ).rows[0];
@@ -203,12 +204,37 @@ export async function billingStatus(store: PostgresStore) {
     enabled: true,
     currency: "usd",
     markupPercent: PREPAID_MARKUP_PERCENT,
-    minimumCents: 2000,
+    minimumCents: 100,
     maximumCents: 50000,
     creditEnd,
     availableUsdMicros: Number(account?.available_usd_micros || 0),
+    cardPresent: await hasBillingCard(account?.stripe_customer_id),
+    setupUrl: `${process.env.APP_ORIGIN}/?billing=setup`,
     purchases: pending,
   };
+}
+
+async function hasBillingCard(customerId?: string) {
+  if (!customerId) return false;
+  const result = await stripe(
+    `customers/${encodeURIComponent(customerId)}/payment_methods?type=card&limit=1`,
+  );
+  return result.data?.some((method) => method.type === "card") ?? false;
+}
+
+export async function requireBillingCard(store: PostgresStore) {
+  if (!prepaidMode()) return;
+  const account = (
+    await store.query(
+      "SELECT stripe_customer_id FROM lux_prepaid_accounts WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows[0];
+  ensure(
+    await hasBillingCard(account?.stripe_customer_id),
+    "Add a card and credits in Billing and credits before starting a run.",
+    402,
+  );
 }
 
 export async function createCheckout(store: PostgresStore, input: unknown) {
@@ -267,6 +293,8 @@ export async function createCheckout(store: PostgresStore, input: unknown) {
       "metadata[purchase_id]": id,
       "metadata[owner]": store.owner,
       "payment_intent_data[metadata][purchase_id]": id,
+      "payment_method_types[0]": "card",
+      "payment_intent_data[setup_future_usage]": "on_session",
     });
     ensure(
       process.env.LUX_STRIPE_CREDIT_PRODUCT_ID,
@@ -326,7 +354,28 @@ async function releaseCredits(store: PostgresStore, purchaseId: string) {
     "Paid checkout does not match this credit purchase.",
     503,
   );
-  const name = `Lux credits ${purchaseId}`;
+  const commit = await grantCredits(
+    account,
+    `Lux credits ${purchaseId}`,
+    purchase.amount_cents,
+    `lux-${purchaseId}`,
+  );
+  await store.query(
+    "UPDATE lux_prepaid_purchases SET state='paid',metronome_commit_id=$2,updated_at=now() WHERE id=$1",
+    [purchaseId, commit.id],
+  );
+  await store.query(
+    "UPDATE lux_prepaid_accounts SET available_usd_micros=available_usd_micros+$2,updated_at=now() WHERE owner=$1",
+    [store.owner, purchase.amount_cents * 10000],
+  );
+}
+
+async function grantCredits(
+  account: { metronome_customer_id: string; metronome_contract_id: string },
+  name: string,
+  amountCents: number,
+  uniquenessKey: string,
+) {
   const contract = await metronome("/v2/contracts/get", {
     customer_id: account.metronome_customer_id,
     contract_id: account.metronome_contract_id,
@@ -342,7 +391,7 @@ async function releaseCredits(store: PostgresStore, purchaseId: string) {
       await metronome("/v2/contracts/edit", {
         customer_id: account.metronome_customer_id,
         contract_id: account.metronome_contract_id,
-        uniqueness_key: `lux-${purchaseId}`,
+        uniqueness_key: uniquenessKey,
         add_commits: [
           {
             name,
@@ -353,7 +402,7 @@ async function releaseCredits(store: PostgresStore, purchaseId: string) {
             access_schedule: {
               schedule_items: [
                 {
-                  amount: purchase.amount_cents,
+                  amount: amountCents,
                   starting_at: now,
                   ending_before: creditEnd,
                 },
@@ -390,17 +439,34 @@ async function releaseCredits(store: PostgresStore, purchaseId: string) {
         (total: number, item: { amount: number }) =>
           total + Number(item.amount),
         0,
-      ) === purchase.amount_cents,
+      ) === amountCents,
     "Metronome credit grant does not match this purchase.",
     503,
   );
-  await store.query(
-    "UPDATE lux_prepaid_purchases SET state='paid',metronome_commit_id=$2,updated_at=now() WHERE id=$1",
-    [purchaseId, commit.id],
+  return commit;
+}
+
+export async function coverBudgetOverrun(
+  store: PostgresStore,
+  runId: string,
+  micros: number,
+) {
+  const account = (
+    await store.query(
+      "SELECT metronome_customer_id,metronome_contract_id FROM lux_prepaid_accounts WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows[0];
+  ensure(
+    account?.metronome_customer_id && account?.metronome_contract_id,
+    "Billing account is unavailable.",
+    503,
   );
-  await store.query(
-    "UPDATE lux_prepaid_accounts SET available_usd_micros=available_usd_micros+$2,updated_at=now() WHERE owner=$1",
-    [store.owner, purchase.amount_cents * 10000],
+  await grantCredits(
+    account,
+    `Lux budget overrun ${runId}`,
+    Math.ceil(micros / 10000),
+    `lux-overrun-${runId}`,
   );
 }
 

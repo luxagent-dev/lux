@@ -1325,7 +1325,7 @@ test(
         undefined,
       );
       assert.equal(ledger.reservedMinutes, 30);
-      assert.equal(ledger.remainingMinutes, 270);
+      assert.equal(ledger.remainingMinutes, 1420);
       assert.equal(ledger.activeWorkers, 1);
       assert.equal(ledger.concurrentRuns, 2);
       const account = await (
@@ -1364,7 +1364,7 @@ test(
       );
       const otherLedger = await usageLedger(bob);
       assert.equal(otherLedger.reservedMinutes, 0);
-      assert.equal(otherLedger.remainingMinutes, 300);
+      assert.equal(otherLedger.remainingMinutes, 1450);
       assert.equal(otherLedger.activeWorkers, 0);
       assert.equal(objects.size, priorObjects + 1);
       const stored = (

@@ -59,6 +59,7 @@ test(
     const contractId = "55555555-5555-4555-8555-555555555555";
     const commitId = "66666666-6666-4666-8666-666666666666";
     let paid = false;
+    let card = false;
     let commit: any;
     let edits = 0;
     const session = () => ({
@@ -67,7 +68,7 @@ test(
       status: paid ? "complete" : "open",
       payment_status: paid ? "paid" : "unpaid",
       customer: "cus_test_billing",
-      amount_total: 2000,
+      amount_total: 100,
       currency: "usd",
       metadata: { owner: "clerk:billing-test", purchase_id: purchaseId },
     });
@@ -79,6 +80,12 @@ test(
         const request = new Request(input, init);
         const path = new URL(request.url).pathname;
         const body = request.method === "POST" ? await request.text() : "";
+        if (path === "/v1/customers/cus_test_billing/payment_methods") {
+          assert.equal(new URL(request.url).searchParams.get("type"), "card");
+          return Response.json({
+            data: card ? [{ id: "pm_card", type: "card" }] : [],
+          });
+        }
         if (path === "/v1/customers" && request.url.includes("stripe.com"))
           return Response.json({ id: "cus_test_billing" });
         if (path === "/v1/customers" && request.method === "GET")
@@ -102,7 +109,13 @@ test(
           return Response.json({ data: { id: contractId } });
         }
         if (path === "/v1/checkout/sessions" && request.method === "POST") {
-          purchaseId = new URLSearchParams(body).get("metadata[purchase_id]")!;
+          const form = new URLSearchParams(body);
+          assert.equal(form.get("payment_method_types[0]"), "card");
+          assert.equal(
+            form.get("payment_intent_data[setup_future_usage]"),
+            "on_session",
+          );
+          purchaseId = form.get("metadata[purchase_id]")!;
           return Response.json(session());
         }
         if (path === "/v1/checkout/sessions/cs_test_billing")
@@ -130,11 +143,13 @@ test(
     try {
       await migrate(pool);
       const store = new PostgresStore("clerk:billing-test", pool);
-      const first = await createCheckout(store, { amountCents: 2000 });
-      const repeated = await createCheckout(store, { amountCents: 2000 });
+      const first = await createCheckout(store, { amountCents: 100 });
+      const repeated = await createCheckout(store, { amountCents: 100 });
       assert.equal(repeated.url, first.url);
       assert.equal((await billingStatus(store)).availableUsdMicros, 0);
+      assert.equal((await billingStatus(store)).cardPresent, false);
       paid = true;
+      card = true;
       delete process.env.LUX_BILLING_MODE;
       const event = Buffer.from(
         JSON.stringify({
@@ -153,8 +168,11 @@ test(
       );
       assert.equal(webhook.status, 200);
       process.env.LUX_BILLING_MODE = "prepaid";
-      assert.equal((await billingStatus(store)).availableUsdMicros, 20_000_000);
-      assert.equal((await billingStatus(store)).availableUsdMicros, 20_000_000);
+      assert.equal((await billingStatus(store)).availableUsdMicros, 1_000_000);
+      assert.equal((await billingStatus(store)).availableUsdMicros, 1_000_000);
+      assert.equal((await billingStatus(store)).cardPresent, true);
+      card = false;
+      assert.equal((await billingStatus(store)).cardPresent, false);
       assert.equal(edits, 1);
     } finally {
       await pool.end();

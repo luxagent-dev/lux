@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule.ts";
+import { DEFAULT_TEST } from "./test-defaults.ts";
 
 export const MODEL = "gpt-5.6-luna" as const;
 export class UserError extends Error {
@@ -145,8 +146,8 @@ export const contractExpectationSchema = z.object({
 });
 export type ContractExpectation = z.infer<typeof contractExpectationSchema>;
 const agentFields = {
-  name: short,
-  task: z.string().trim().min(1).max(12000),
+  name: short.default("Find any bug"),
+  task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),
   role: short.default("Customer"),
   expectations: z.array(contractExpectationSchema).max(100).default([]),
   rules: z
@@ -177,8 +178,18 @@ const agentFields = {
   mode: z.enum(["first", "coverage", "vanilla"]).default("first"),
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(1000),
-  maxMinutes: z.number().int().min(1).max(240).default(240),
-  maxCostCents: z.number().int().min(1).max(100000).default(100),
+  maxMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(1440)
+    .default(DEFAULT_TEST.maxMinutes),
+  maxCostCents: z
+    .number()
+    .int()
+    .min(1)
+    .max(100000)
+    .default(DEFAULT_TEST.maxCostCents),
   scheduleWindow: scheduleWindowSchema.prefault({}),
   intervalMinutes: z.number().int().min(0).max(10080).default(0),
   cronExpression: z.string().trim().max(100).optional(),
@@ -265,7 +276,7 @@ function validateExpectations(
   });
 }
 export const setupSchema = z
-  .object({ project: projectSchema, agent: agentDraftSchema })
+  .object({ project: projectSchema, agent: agentDraftSchema.prefault({}) })
   .strict();
 export function validateAgentProject(
   agent: Pick<AgentInput, "mcpTools">,
@@ -388,6 +399,7 @@ export interface Run extends RecordBase {
     mode: "prepaid" | "customer_key";
     modelPayer: "customer" | "lux";
     markupPercent: number;
+    budgetIncludesMarkup?: boolean;
     modelPrice: {
       version: string;
       inputMicrosPerMillion: number;

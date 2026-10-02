@@ -214,7 +214,9 @@ export async function hostedAPI(
   identity?: { userId: string; email?: string },
 ) {
   const store = sharedStore || new PostgresStore(owner),
-    path = new URL(request.url).pathname.replace(/^\/api\/v1(?=\/|$)/, "/api"),
+    path = new URL(request.url).pathname
+      .replace(/^\/api\/v1(?=\/|$)/, "/api")
+      .replace(/\/$/, ""),
     method = request.method;
   const runSource = access?.id?.startsWith("chat:slack:")
     ? "slack"
@@ -231,7 +233,8 @@ export async function hostedAPI(
   const inviteEmail = identity?.email || "";
   if (access) {
     ensure(
-      !path.startsWith("/api/account/billing"),
+      !path.startsWith("/api/account/billing") ||
+        (path === "/api/account/billing" && method === "GET"),
       "Manage billing through a signed-in browser session.",
       403,
     );
@@ -1230,7 +1233,14 @@ export async function hostedAPI(
       });
     if (process.env.LUX_BILLING_MODE === "prepaid") {
       const balance = await billingStatus(store);
-      const required = prepaidReserveMicros(result.agent.maxCostCents);
+      const required = prepaidReserveMicros(result.agent.maxCostCents, 0);
+      result.checks.push({
+        label: "Payment card",
+        status: balance.cardPresent ? "pass" : "fail",
+        detail: balance.cardPresent
+          ? "A payment card is saved."
+          : "Add a card and credits in Billing and credits before starting a run.",
+      });
       result.checks.push({
         label: "Prepaid credits",
         status:
