@@ -40,12 +40,18 @@ export async function runCleanup(store: PostgresStore, id: string) {
       [store.owner, id],
     )
   ).rows;
+  const run = worker ? undefined : await store.get("run", id);
+  const computeRemoved = worker
+    ? worker.state === "retired"
+    : run?.snapshot.agent.mode === "vanilla" &&
+      ["completed", "stopped", "failed"].includes(run.state) &&
+      !run.sessionCreating;
   return {
     worker,
     resources,
     sessions,
     cleanupComplete:
-      worker?.state === "retired" &&
+      computeRemoved &&
       sessions.every((s) => s.closed) &&
       resources.every((r) => r.state === "complete"),
   };

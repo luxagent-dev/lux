@@ -42,6 +42,7 @@ import { createTarget } from "./target.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { accountProvider } from "../src/account-openai.ts";
 import { saveTrace, traceStep, spanId } from "../src/traces.ts";
+import { runCleanup } from "../src/customer-lifecycle.ts";
 
 test("paused input uses saved time without extending active or exhausted runs", () => {
   const run = { state: "paused" as const, deadline: 50, remainingMs: 100 };
@@ -2933,6 +2934,68 @@ test(
           delete process.env.LUX_MONTHLY_MINUTES;
         else process.env.LUX_MONTHLY_MINUTES = oldGlobalLimit;
       }
+      // Sandbox cleanup must not require a browser worker. Keep deletion blocked
+      // for active runs, uncertain session creation, and open provider sessions.
+      const sandboxProject = await alice.insert(
+        "project",
+        projectSchema.parse({
+          name: "Sandbox cleanup",
+          origin: "https://sandbox-cleanup.example.test",
+        }),
+      );
+      const sandboxAgent = await alice.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: sandboxProject.id,
+          name: "Sandbox cleanup",
+          task: "Read one public page",
+          mode: "vanilla",
+        }),
+      );
+      const sandboxRun = await new Runner(alice).startRun(sandboxAgent.id);
+      assert.equal(
+        (await runCleanup(alice, sandboxRun.id)).cleanupComplete,
+        false,
+      );
+      await alice.update("run", sandboxRun.id, {
+        state: "completed",
+        sessionCreating: true,
+      });
+      assert.equal(
+        (await runCleanup(alice, sandboxRun.id)).cleanupComplete,
+        false,
+      );
+      await alice.update("run", sandboxRun.id, { sessionCreating: false });
+      await alice.query(
+        "INSERT INTO lux_sessions(session_id,run_id,owner,phase) VALUES($1,$2,$3,'explore')",
+        [`sandbox-${sandboxRun.id}`, sandboxRun.id, owner],
+      );
+      const removeSandboxAgent = () =>
+        hostedAPI(
+          new Request(`${origin}/api/agents/${sandboxAgent.id}`, {
+            method: "DELETE",
+            headers: {
+              "x-lux-csrf": csrf(owner),
+              origin: process.env.APP_ORIGIN!,
+            },
+          }),
+          owner,
+        );
+      await assert.rejects(removeSandboxAgent, /verify resource cleanup/);
+      await alice.query(
+        "UPDATE lux_sessions SET closed=true WHERE owner=$1 AND run_id=$2",
+        [owner, sandboxRun.id],
+      );
+      assert.equal(
+        (await runCleanup(alice, sandboxRun.id)).cleanupComplete,
+        true,
+      );
+      assert.equal((await removeSandboxAgent()).status, 200);
+      await assert.rejects(
+        () => alice.get("agent", sandboxAgent.id),
+        /not found/,
+      );
+      assert.equal((await alice.get("run", sandboxRun.id)).state, "completed");
     } finally {
       await runner?.executor.close();
       await target.close();
