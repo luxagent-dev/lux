@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import {
   S3Client,
@@ -30,6 +31,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { changeAllowance } from "../src/account-allowances.ts";
 
 assert.equal(process.env.LUX_RUNTIME, "local");
+process.env.LUX_MONTHLY_MINUTES = "2000";
 assert.match(
   new URL(process.env.LUX_TEST_DATABASE_URL!).pathname,
   /^\/lux_test_/,
@@ -404,12 +406,12 @@ try {
   assert(machine, "Dispatcher must create a real Podman worker.");
   const inspect = JSON.parse(await podman(["inspect", machine.id]))[0];
   const env = inspect.Config.Env as string[];
+  const workerExpiresAt = Number(
+    env.find((value) => value.startsWith("LUX_EXPIRES_AT="))!.split("=")[1],
+  );
   assert(run.deadline >= Date.now() + 1439 * 60000);
   assert(
-    Number(
-      env.find((value) => value.startsWith("LUX_EXPIRES_AT="))!.split("=")[1],
-    ) >=
-      Date.now() + 1449 * 60000,
+    workerExpiresAt >= Date.now() + 1449 * 60000,
     "A 24-hour run must not receive an earlier worker expiry.",
   );
   assert(
@@ -729,6 +731,24 @@ try {
     expired.config.metadata!.lux_attempt!,
   );
   assert.equal((await workers.list()).length, 0);
+  await writeFile(
+    "/tmp/lux-worker-24-hours.json",
+    JSON.stringify(
+      {
+        command: "npm run test:local",
+        maxMinutes: run.snapshot.agent.maxMinutes,
+        deadline: run.deadline,
+        workerExpiresAt,
+        workerImage: process.env.LUX_WORKER_IMAGE,
+        verifiedFinding: findings.some(
+          (finding) => finding.status === "confirmed",
+        ),
+        workersRemoved: true,
+      },
+      null,
+      2,
+    ),
+  );
   console.log(
     "Local infrastructure passed: real browser worker, pause/resume/stop, independent verification, negative control, target cleanup, schedules, uncertain creation recovery, encrypted private evidence, export isolation, worker expiry, and confirmed container removal.",
   );
