@@ -8,7 +8,15 @@ import type {
 import type { Records, RecordBase, Run } from "./domain.ts";
 
 type Result<T> = T | Promise<T>;
+export type TraceCursor = {
+  itemAfter?: string;
+  turnAfter?: string;
+  sessionStatus?: string;
+  turnId?: string;
+  turnStatus?: string;
+};
 export interface Storage {
+  traceCursor(runId: string, sessionId: string): Result<TraceCursor>;
   knownFindings(
     runId: string,
     query: KnownFindingsQuery,
@@ -55,6 +63,7 @@ export interface Storage {
     phase: string,
     callId: string,
     result: unknown,
+    secrets?: string[],
   ): Result<void>;
   close(): Result<void>;
   reserveAction(runId: string, cleanup: boolean): Result<void>;

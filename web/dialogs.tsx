@@ -1013,11 +1013,12 @@ export function BillingDialog({
 }) {
   const [status, setStatus] = useState<{
     enabled: boolean;
+    cardPresent: boolean;
     availableUsdMicros: number;
     creditEnd: string;
     purchases: { id: string; amount_cents: number; state: string }[];
   }>();
-  const [amount, setAmount] = useState(2000);
+  const [amount, setAmount] = useState(100);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const refresh = useCallback(() => {
@@ -1073,7 +1074,11 @@ export function BillingDialog({
               disabled={!status?.enabled || busy}
               onClick={() => void checkout()}
             >
-              {busy ? "Opening checkout…" : `Add $${amount / 100} credits`}
+              {busy
+                ? "Opening checkout…"
+                : status?.cardPresent
+                  ? `Add $${amount / 100} credits`
+                  : `Add card and $${amount / 100} credits`}
             </Button>
           </>
         }
@@ -1088,7 +1093,7 @@ export function BillingDialog({
             </p>
             <p>Choose an amount:</p>
             <div className="billing-amounts">
-              {[2000, 5000, 10000].map((cents) => (
+              {[100, 500, 2000].map((cents) => (
                 <Button
                   key={cents}
                   variant={amount === cents ? "primary" : "secondary"}
@@ -1099,10 +1104,10 @@ export function BillingDialog({
               ))}
             </div>
             <p className="hint">
-              Credits are in US dollars and remain valid until December 31,
-              2099. Each run reserves its cost limit before it starts. Unused
-              credits return after Lux confirms the run's model use.
+              Each test reserves its budget before it starts. Unused credits
+              return after Lux confirms usage.
             </p>
+            <p>No automatic recharge.</p>
             {status.purchases.some(
               (purchase) => purchase.state === "pending",
             ) ? (

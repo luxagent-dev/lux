@@ -1,0 +1,448 @@
+import { createHash, randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { ensure, redact, traceStepSchema } from "./domain.ts";
+import type { Evidence, Run, TraceStep } from "./domain.ts";
+import type { Storage } from "./storage.ts";
+import type { AgentsAPI } from "./provider.ts";
+import { redactRecord } from "./finding-report.ts";
+
+export const traceContext = new AsyncLocalStorage<TraceStep>();
+// Browser callbacks run outside the tool's async context. Capture this value
+// when each request starts, before the next tool can replace it.
+export const activeTrace = new Map<string, TraceStep>();
+export const spanId = (source: string) =>
+  createHash("sha256").update(source).digest("hex").slice(0, 16);
+export function traceStep(
+  run: Pick<Run, "id">,
+  source: string,
+  step: Omit<TraceStep, "source" | "traceId" | "spanId"> & { spanId?: string },
+): TraceStep {
+  return traceStepSchema.parse({
+    source,
+    traceId: run.id.replaceAll("-", ""),
+    spanId: spanId(source),
+    ...step,
+  });
+}
+
+// Keep text limits explicit and redact before shortening. Encrypted content and
+// inline images are not readable trace data and must not enter customer storage.
+function publicContent(value: unknown): unknown {
+  if (Array.isArray(value))
+    return value.map(publicContent).filter((item) => item !== undefined);
+  if (!value || typeof value !== "object") return value;
+  const object = value as Record<string, unknown>;
+  if (object.type === "encrypted_content" || object.type === "input_image")
+    return { type: object.type, omitted: true };
+  return Object.fromEntries(
+    Object.entries(object)
+      .filter(
+        ([key]) =>
+          !["encrypted_content", "image_url", "image_base64"].includes(key),
+      )
+      .map(([key, item]) => [key, publicContent(item)]),
+  );
+}
+export async function saveTrace(
+  store: Storage,
+  run: Run,
+  trace: TraceStep,
+  payload: unknown,
+  secrets: string[] = [],
+) {
+  const safe = redactRecord({ value: publicContent(payload) }, secrets).value;
+  if (
+    safe &&
+    typeof safe === "object" &&
+    payload &&
+    typeof payload === "object" &&
+    "usage" in payload &&
+    payload.usage &&
+    typeof payload.usage === "object"
+  ) {
+    const usage = payload.usage as Record<string, unknown>;
+    (safe as Record<string, unknown>).usage = Object.fromEntries(
+      ["input_tokens", "output_tokens", "total_tokens"]
+        .filter(
+          (key) => Number.isSafeInteger(usage[key]) && Number(usage[key]) >= 0,
+        )
+        .map((key) => [key, usage[key]]),
+    );
+  }
+  const body = JSON.stringify(safe);
+  // Bound each object and each capture operation. An oversized item stops model
+  // work with an explicit capture error; it is not silently discarded.
+  ensure(
+    body.length <= 30000 * 64,
+    "Trace item exceeds the private storage limit.",
+    413,
+  );
+  const cleanTrace = {
+    ...trace,
+    name: redact(trace.name, secrets).slice(0, 200),
+    ...(trace.preview
+      ? { preview: redact(trace.preview, secrets).slice(0, 500) }
+      : {}),
+  };
+  const parts = [];
+  for (let offset = 30000; offset < body.length; offset += 30000) {
+    const source = `${trace.source}:part:${offset / 30000}`;
+    const part = await store.insert("evidence", {
+      runId: run.id,
+      phase: run.phase,
+      kind: "trace",
+      contextId: run.id,
+      trace: traceStep(run, source, {
+        type: "evidence",
+        name: "Saved content part",
+        status: "completed",
+        timing: "observed",
+        parentId: trace.spanId,
+        fragmentOf: trace.spanId,
+      }),
+      action: { action: "Saved content part" },
+      observation: { body: body.slice(offset, offset + 30000) },
+    });
+    parts.push(part.id);
+  }
+  if (parts.length)
+    Object.assign(cleanTrace, {
+      parts,
+      payloadHash: createHash("sha256").update(body).digest("hex"),
+    });
+  return store.insert("evidence", {
+    runId: run.id,
+    phase: run.phase,
+    kind: "trace",
+    contextId: run.id,
+    trace: traceStepSchema.parse(cleanTrace),
+    action: { action: cleanTrace.name },
+    observation: {
+      body: body.slice(0, 30000),
+    },
+  });
+}
+
+export async function captureSessionTrace(
+  store: Storage,
+  run: Run,
+  api: AgentsAPI,
+  session: Awaited<ReturnType<AgentsAPI["retrieve"]>>,
+  secrets: string[] = [],
+) {
+  const cursor = await store.traceCursor(run.id, session.id);
+  const sessionSource = `session:${session.id}`;
+  const sessionSpan = spanId(sessionSource);
+  const now = Date.now();
+  const statusSource = `${sessionSource}:${session.status}:${now}`;
+  if (cursor.sessionStatus !== session.status)
+    await saveTrace(
+      store,
+      run,
+      traceStep(run, statusSource, {
+        spanId: sessionSpan,
+        parentId: spanId(`run:${run.id}`),
+        type: "session",
+        name: run.phase === "verify" ? "Verification session" : "Agent session",
+        status: session.status,
+        sessionId: session.id,
+        startedAt: session.created_at
+          ? Math.round(session.created_at * 1000)
+          : now,
+        timing: session.created_at ? "provider" : "observed",
+      }),
+      {
+        status: session.status,
+        observedAt: now,
+        model: run.model,
+        instructions: run.prompts?.[run.phase],
+        task: run.snapshot.agent.task,
+        usage: session.usage,
+      },
+      secrets,
+    );
+
+  // Each request is bounded. Later polls continue from the last saved item.
+  // Stop at an unfinished item so that a later item cannot hide its final result.
+  let after = cursor.itemAfter;
+  let complete = false;
+  const deadline = Date.now() + 8000;
+  for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
+    if (Date.now() >= deadline) return false;
+    const before = after;
+    const page = await api.client.beta.agents.sessions.items.list(
+      session.id,
+      {
+        limit: 100,
+        order: "asc",
+        ...(after ? { after } : {}),
+      },
+      { timeout: Math.max(1, deadline - Date.now()) },
+    );
+    let blocked = false;
+    for (const item of page.data) {
+      if (Date.now() >= deadline) return false;
+      const object = item as unknown as Record<string, unknown>;
+      if (
+        object.status === "in_progress" ||
+        (object.status === null && !["idle", "failed"].includes(session.status))
+      ) {
+        blocked = true;
+        break;
+      }
+      if (
+        item.type === "function_call" &&
+        run.snapshot.agent.mode !== "vanilla"
+      ) {
+        const call = await store.call(
+          run.id,
+          `${run.phase}:${session.id}`,
+          item.call_id,
+        );
+        if (
+          call?.state !== "done" &&
+          !["idle", "failed"].includes(session.status)
+        ) {
+          blocked = true;
+          break;
+        }
+        if (
+          call?.state !== "done" &&
+          item.name === "browser" &&
+          item.arguments &&
+          typeof item.arguments === "object" &&
+          "action" in item.arguments &&
+          item.arguments.action === "fill" &&
+          "value" in item.arguments &&
+          typeof item.arguments.value === "string"
+        )
+          secrets.push(item.arguments.value);
+      }
+      const id =
+        item.id ||
+        createHash("sha256").update(JSON.stringify(item)).digest("hex");
+      const source = `item:${session.id}:${id}`;
+      {
+        const role = "role" in item ? item.role : undefined;
+        const name =
+          item.type === "message"
+            ? role === "user"
+              ? "User message"
+              : "Agent message"
+            : item.type === "reasoning"
+              ? "Reasoning summary"
+              : typeof object.name === "string"
+                ? object.name
+                : item.type.replaceAll("_", " ");
+        const text =
+          "content" in item
+            ? item.content
+                .filter((part) => "text" in part)
+                .map((part) => ("text" in part ? part.text : ""))
+                .join("\n")
+            : "summary" in item
+              ? item.summary.map((part) => part.text).join("\n")
+              : "";
+        await saveTrace(
+          store,
+          run,
+          traceStep(run, source, {
+            type:
+              item.type === "message"
+                ? "message"
+                : item.type === "reasoning"
+                  ? "reasoning"
+                  : "tool",
+            name,
+            status:
+              typeof object.status === "string" ? object.status : "completed",
+            sessionId: session.id,
+            turnId: item.turn_id,
+            ...(item.id ? { itemId: item.id } : {}),
+            ...(typeof object.call_id === "string"
+              ? { callId: object.call_id }
+              : {}),
+            parentId: spanId(`turn:${session.id}:${item.turn_id}`),
+            timing: "observed",
+            preview: redact(text, secrets).slice(0, 500),
+          }),
+          item,
+          secrets,
+        );
+      }
+      if (item.id) after = item.id;
+    }
+    if (blocked) break;
+    if (!page.has_more) {
+      complete = true;
+      break;
+    }
+    ensure(
+      page.data.length > 0 &&
+        page.data.at(-1)?.id === after &&
+        before !== after,
+      "Trace page has no valid cursor.",
+      502,
+    );
+  }
+  // Turn timestamps and usage come from the provider. Pending turns get a
+  // separate immutable status record; the view selects their latest state.
+  let turnAfter = cursor.turnAfter;
+  let turnsComplete = false;
+  for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
+    if (Date.now() >= deadline) return false;
+    const before = turnAfter;
+    const page = await api.client.beta.agents.sessions.turns.list(
+      session.id,
+      {
+        limit: 100,
+        order: "asc",
+        ...(turnAfter ? { after: turnAfter } : {}),
+      },
+      { timeout: Math.max(1, deadline - Date.now()) },
+    );
+    let pending = false;
+    for (const turn of page.data) {
+      if (Date.now() >= deadline) return false;
+      const source = `turn:${session.id}:${turn.id}:${turn.status}:${Date.now()}`;
+      if (cursor.turnId !== turn.id || cursor.turnStatus !== turn.status)
+        await saveTrace(
+          store,
+          run,
+          traceStep(run, source, {
+            spanId: spanId(`turn:${session.id}:${turn.id}`),
+            parentId: sessionSpan,
+            type: "turn",
+            name: "Model turn",
+            status: turn.status,
+            sessionId: session.id,
+            turnId: turn.id,
+            startedAt: Math.round((turn.started_at || turn.created_at) * 1000),
+            ...(turn.completed_at
+              ? { endedAt: Math.round(turn.completed_at * 1000) }
+              : {}),
+            timing: "provider",
+          }),
+          turn,
+          secrets,
+        );
+      if (!["completed", "failed", "cancelled"].includes(turn.status)) {
+        pending = true;
+        break;
+      }
+      turnAfter = turn.id;
+    }
+    if (pending) {
+      break;
+    }
+    if (!page.has_more) {
+      turnsComplete = true;
+      break;
+    }
+    ensure(
+      page.data.length && turnAfter && before !== turnAfter,
+      "Trace turn page has no valid cursor.",
+      502,
+    );
+  }
+  return complete && turnsComplete;
+}
+
+export function evidenceTrace(run: Run, parent?: TraceStep) {
+  const source = `evidence:${randomUUID()}`;
+  return traceStep(run, source, {
+    type: "evidence",
+    name: "Evidence",
+    status: "completed",
+    parentId: parent?.spanId || spanId(`run:${run.id}`),
+    sessionId: parent?.sessionId,
+    turnId: parent?.turnId,
+    callId: parent?.callId,
+    timing: "observed",
+  });
+}
+
+// OTLP JSON uses hexadecimal IDs and decimal strings for nanosecond timestamps.
+// This is a download only; Lux does not create or operate an external collector.
+export function traceExport(run: Run, evidence: Evidence[]) {
+  const latest = new Map<string, Evidence>();
+  for (const item of evidence)
+    if (item.trace && !item.trace.fragmentOf)
+      latest.set(item.trace.spanId, item);
+  const root = spanId(`run:${run.id}`),
+    traceId = run.id.replaceAll("-", "");
+  const nano = (ms: number) => (BigInt(Math.round(ms)) * 1000000n).toString();
+  const spans = [
+    {
+      traceId,
+      spanId: root,
+      parentSpanId: "",
+      name: run.snapshot.agent.name,
+      kind: 1,
+      startTimeUnixNano: nano(Date.parse(run.createdAt)),
+      endTimeUnixNano: nano(
+        Date.parse(run.completedAt || run.updatedAt || run.createdAt),
+      ),
+      attributes: [{ key: "lux.run.id", value: { stringValue: run.id } }],
+      status: { code: run.state === "failed" ? 2 : 0 },
+      events: [] as {
+        timeUnixNano: string;
+        name: string;
+        attributes: { key: string; value: { stringValue: string } }[];
+      }[],
+    },
+  ];
+  for (const item of latest.values()) {
+    const step = item.trace!;
+    const start = step.startedAt || Date.parse(item.createdAt),
+      end = step.endedAt || start;
+    spans.push({
+      traceId,
+      spanId: step.spanId,
+      parentSpanId:
+        step.parentId && latest.has(step.parentId) ? step.parentId : root,
+      name: step.name,
+      kind: step.type === "turn" ? 3 : 1,
+      startTimeUnixNano: nano(start),
+      endTimeUnixNano: nano(Math.max(start, end)),
+      attributes: Object.entries({
+        "lux.phase": item.phase,
+        "lux.evidence.id": item.id,
+        "lux.timing": step.timing,
+        "lux.status": step.status,
+        "gen_ai.conversation.id": step.sessionId || "",
+        "lux.turn.id": step.turnId || "",
+        "lux.call.id": step.callId || "",
+      }).map(([key, value]) => ({ key, value: { stringValue: value } })),
+      status: {
+        code:
+          step.status === "failed"
+            ? 2
+            : ["completed", "idle"].includes(step.status)
+              ? 1
+              : 0,
+      },
+      events: item.observation.body
+        ? [
+            {
+              name: "lux.content",
+              timeUnixNano: nano(Date.parse(item.createdAt)),
+              attributes: [
+                { key: "body", value: { stringValue: item.observation.body } },
+              ],
+            },
+          ]
+        : [],
+    });
+  }
+  return {
+    resourceSpans: [
+      {
+        resource: {
+          attributes: [{ key: "service.name", value: { stringValue: "lux" } }],
+        },
+        scopeSpans: [{ scope: { name: "lux.agent", version: "1" }, spans }],
+      },
+    ],
+  };
+}

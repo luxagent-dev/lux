@@ -1012,6 +1012,121 @@ pre {
   color: var(--color-kumo-subtle);
   font-size: 12px;
 }
+
+.trace-toolbar,
+.trace-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.trace-workspace {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(280px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.trace-steps,
+.trace-inspector {
+  min-width: 0;
+}
+.trace-inspector {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 16px;
+  position: sticky;
+  top: 16px;
+  overflow-wrap: anywhere;
+}
+.trace-inspector pre {
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+.trace-inspector h4,
+.trace-inspector details {
+  margin-top: 16px;
+}
+.trace-inspector button {
+  margin: 4px 4px 4px 0;
+}
+.trace-prose {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  margin: 16px 0;
+}
+.trace-tree {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.trace-tree .trace-tree {
+  margin: 8px 0 12px 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--color-border);
+}
+.trace-tree summary {
+  margin: 4px 12px;
+  cursor: pointer;
+  color: var(--color-subtle);
+  font-size: 12px;
+}
+.trace-step-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 6px;
+}
+.trace-step-button:hover,
+.trace-step-button[aria-pressed="true"] {
+  background: var(--color-bg-selected);
+}
+.trace-step-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.trace-step-label {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.trace-step-label small {
+  display: block;
+  color: var(--color-subtle);
+  font-size: 12px;
+  max-height: 38px;
+  overflow: hidden;
+}
+.trace-duration {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.trace-time-track {
+  height: 3px;
+  margin: 0 12px 8px;
+  background: var(--color-border);
+  overflow: hidden;
+}
+.trace-time-track span {
+  display: block;
+  min-width: 2px;
+  height: 100%;
+  background: currentColor;
+  opacity: 0.5;
+}
+@media (max-width: 760px) {
+  .trace-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .trace-inspector {
+    position: static;
+  }
+}
 .evidence-table {
   border: 1px solid var(--color-kumo-line);
   border-radius: var(--lux-radius);
@@ -1535,10 +1650,10 @@ pre {
   }
   .run-layout [role="tablist"] {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 0;
     height: auto;
-    overflow: visible;
+    overflow: hidden;
   }
   .run-layout [role="tab"] {
     min-width: 0;

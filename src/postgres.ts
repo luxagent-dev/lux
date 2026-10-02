@@ -10,16 +10,17 @@ import {
   queueScheduleCompletion,
 } from "./outgoing-webhook.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
-import type { Storage } from "./storage.ts";
-import { ACTIVE, ensure, evidenceSummary } from "./domain.ts";
+import type { Storage, TraceCursor } from "./storage.ts";
+import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase } from "./domain.ts";
 import { putEvidence, readEvidence } from "./evidence-bucket.ts";
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 import { queueSlackRunThread } from "./slack-run-threads.ts";
+import { seal, digest } from "./secrets.ts";
 
 let pool: Pool | undefined;
 const validId = (id: string) =>
@@ -169,6 +170,22 @@ export class PostgresStore implements Storage {
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
   ): Promise<Records[K]> {
+    if (kind === "evidence" && "trace" in data && data.trace) {
+      if (!this.context.getStore())
+        return this.transaction(() => this.insert(kind, data));
+      const trace = traceStepSchema.parse(data.trace);
+      ensure(
+        "runId" in data &&
+          trace.traceId === String(data.runId).replaceAll("-", ""),
+        "Trace is outside this run.",
+        403,
+      );
+      const existing = await this.query(
+        "SELECT data FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'source'=$3",
+        [this.owner, data.runId, trace.source],
+      );
+      if (existing.rows[0]) return existing.rows[0].data as Records[K];
+    }
     if ("runId" in data) await this.get("run", String(data.runId));
     if ("projectId" in data) await this.get("project", String(data.projectId));
     const row = {
@@ -316,12 +333,54 @@ export class PostgresStore implements Storage {
       [this.owner, runId, phase, callId],
     );
   }
+  async traceCursor(runId: string, sessionId: string): Promise<TraceCursor> {
+    await this.get("run", runId);
+    const row = (
+      await this.query(
+        `SELECT
+      (SELECT data->'trace'->>'itemId' FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'sessionId'=$3 AND data->'trace' ? 'itemId' ORDER BY sequence DESC LIMIT 1) AS "itemAfter",
+      (SELECT data->'trace'->>'turnId' FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'sessionId'=$3 AND data->'trace'->>'type'='turn' AND data->'trace'->>'status' IN ('completed','failed','cancelled') ORDER BY sequence DESC LIMIT 1) AS "turnAfter",
+      (SELECT data->'trace'->>'status' FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'sessionId'=$3 AND data->'trace'->>'type'='session' ORDER BY sequence DESC LIMIT 1) AS "sessionStatus",
+      (SELECT data->'trace' FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'sessionId'=$3 AND data->'trace'->>'type'='turn' ORDER BY sequence DESC LIMIT 1) AS turn`,
+        [this.owner, runId, sessionId],
+      )
+    ).rows[0];
+    return {
+      itemAfter: row.itemAfter || undefined,
+      turnAfter: row.turnAfter || undefined,
+      sessionStatus: row.sessionStatus || undefined,
+      turnId: row.turn?.turnId,
+      turnStatus: row.turn?.status,
+    };
+  }
   async finishCall(
     runId: string,
     phase: string,
     callId: string,
     result: unknown,
-  ) {
+    secrets: string[] = [],
+  ): Promise<void> {
+    if (!this.context.getStore())
+      return this.transaction(() =>
+        this.finishCall(runId, phase, callId, result, secrets),
+      );
+    ensure(
+      (await this.call(runId, phase, callId))?.state === "started",
+      "Tool call is not awaiting a result.",
+      409,
+    );
+    for (const secret of new Set(secrets)) {
+      const hash = digest(secret);
+      await this.query(
+        "INSERT INTO lux_trace_secrets(owner,run_id,hash,value) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+        [
+          this.owner,
+          runId,
+          hash,
+          seal(secret, `${this.owner}:trace:${runId}:${hash}`),
+        ],
+      );
+    }
     await this.query(
       "UPDATE lux_calls SET state='done',result=$5 WHERE owner=$1 AND run_id=$2 AND phase=$3 AND call_id=$4",
       [this.owner, runId, phase, callId, JSON.stringify(result)],
@@ -335,14 +394,37 @@ export class PostgresStore implements Storage {
   private async hydrate(
     data: Records[keyof Records] & { blob?: { key: string; hash: string } },
   ) {
-    if (data.blob && "runId" in data)
-      return readEvidence(
+    if (data.blob && "runId" in data) {
+      const evidence = await readEvidence(
         this.owner,
         data.runId,
         data.id,
         data.blob.key,
         data.blob.hash,
       );
+      if (evidence.trace?.parts) {
+        let body = evidence.observation.body || "";
+        for (const id of evidence.trace.parts) {
+          const part = await this.get("evidence", id);
+          ensure(
+            part.runId === evidence.runId &&
+              part.trace?.fragmentOf === evidence.trace.spanId &&
+              !part.trace.parts,
+            "Invalid trace content reference.",
+            500,
+          );
+          body += part.observation.body || "";
+        }
+        ensure(
+          createHash("sha256").update(body).digest("hex") ===
+            evidence.trace.payloadHash,
+          "Trace content integrity check failed.",
+          500,
+        );
+        evidence.observation.body = body;
+      }
+      return evidence;
+    }
     return data;
   }
   async reserveAction(runId: string, cleanup: boolean) {

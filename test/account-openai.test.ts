@@ -122,6 +122,8 @@ test(
   "account keys isolate admission, worker calls, rotation and deletion",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
   async (t) => {
+    const traceBucket = process.env.S3_BUCKET;
+    const traceRegion = process.env.AWS_REGION;
     const url = process.env.LUX_TEST_DATABASE_URL!;
     assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
     const schema = `keys_${randomUUID().replaceAll("-", "")}`;
@@ -148,6 +150,8 @@ test(
     ])
       process.env[name] = "test";
     process.env.APP_ORIGIN = "https://lux.test";
+    process.env.S3_BUCKET = traceBucket || "lux-evidence";
+    process.env.AWS_REGION = traceRegion || "us-east-1";
     const pool = database();
     await migrate(pool);
     const alice = new PostgresStore("clerk:alice"),
@@ -173,6 +177,8 @@ test(
             { error: { message: `Rejected ${key}`, code: "invalid_api_key" } },
             { status: 401 },
           );
+        if (/\/(items|turns)(?:\?|$)/.test(request.url))
+          return Response.json({ data: [], has_more: false });
         if (request.url.endsWith(`/models/${MODEL}`))
           return Response.json({
             id: MODEL,

@@ -414,7 +414,7 @@ test(
       ]);
       await api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 300 });
       await assert.rejects(
-        api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 301 }),
+        api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 1451 }),
         /exceed your account allowance/,
       );
       await session(`/tokens/${created.id}`, "DELETE");

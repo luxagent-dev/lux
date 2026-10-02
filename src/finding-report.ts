@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { ensure, redact, activityDetailsSchema } from "./domain.ts";
+import {
+  ensure,
+  redact,
+  activityDetailsSchema,
+  traceStepSchema,
+} from "./domain.ts";
 import type { Evidence, Finding, Observation } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 
@@ -233,6 +238,14 @@ export function redactRecord<T extends object>(
   secrets: string[] = [],
 ): T {
   const clean = redact(record, secrets);
+  if ("trace" in record && record.trace) {
+    const trace = traceStepSchema.parse(record.trace);
+    (clean as Record<string, unknown>).trace = {
+      ...trace,
+      name: redact(trace.name, secrets),
+      ...(trace.preview ? { preview: redact(trace.preview, secrets) } : {}),
+    };
+  }
   if ("details" in record) {
     // Text is redacted before the runner applies storage length limits.
     const parsed = activityDetailsSchema

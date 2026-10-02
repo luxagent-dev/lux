@@ -17,7 +17,8 @@ import {
   secretVariants,
   targetOrigins,
 } from "./domain.ts";
-import type { Run, Evidence, Observation } from "./domain.ts";
+import type { Run, Evidence, Observation, TraceStep } from "./domain.ts";
+import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
 import { safeRequest } from "./network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
@@ -80,10 +81,32 @@ export class Executor {
       : [];
   }
   redact<T>(value: T) {
-    return redact(value, this.loginSecrets());
+    return redact(value, [
+      ...this.loginSecrets(),
+      ...[...this.identities.values()].flatMap((identity) => [
+        ...identity.secrets.values(),
+      ]),
+    ]);
+  }
+  traceSecrets(run: Run) {
+    return [
+      ...new Set([
+        ...(this.login?.projectId === run.snapshot.project.id
+          ? [this.login.username, this.login.password]
+          : []),
+        ...[...this.identities.entries()]
+          .filter(([key]) => key.startsWith(`${run.id}:`))
+          .flatMap(([, identity]) => [...identity.secrets.values()]),
+      ]),
+    ];
   }
   redactRecord<T extends object>(value: T) {
-    return redactRecord(value, this.loginSecrets());
+    return redactRecord(value, [
+      ...this.loginSecrets(),
+      ...[...this.identities.values()].flatMap((identity) => [
+        ...identity.secrets.values(),
+      ]),
+    ]);
   }
   private loginRequest(run: Run, url: string, method: string, body: string) {
     if (
@@ -254,6 +277,8 @@ export class Executor {
     observation: Observation,
     identity: Identity,
     cleanup = false,
+    parent: TraceStep | undefined = traceContext.getStore() ||
+      activeTrace.get(run.id),
   ): Promise<Evidence> {
     return await this.store.insert(
       "evidence",
@@ -265,6 +290,7 @@ export class Executor {
           action,
           observation,
           contextId: identity.id,
+          ...(parent ? { trace: evidenceTrace(run, parent) } : {}),
         },
         [...identity.secrets.values(), ...this.loginSecrets()],
       ),
@@ -479,6 +505,7 @@ export class Executor {
         });
       await context.routeWebSocket("**/*", (route) => route.close());
       const handleRequest = async (route: Route) => {
+        const parent = activeTrace.get(run.id);
         const request = route.request();
         try {
           const asset = [
@@ -600,6 +627,8 @@ export class Executor {
                 ...(contractChecks.length ? { contractChecks } : {}),
               },
               identity,
+              false,
+              parent,
             );
           }
           await route.fulfill({

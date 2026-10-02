@@ -11,6 +11,7 @@ import { mkdir } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
+import { freePort } from "../scripts/local.ts";
 
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
@@ -20,7 +21,8 @@ assert(
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
 const secret = randomBytes(32).toString("hex"),
-  origin = "http://localhost:3197",
+  port = await freePort(),
+  origin = `http://localhost:${port}`,
   userId = `user_${randomUUID()}`,
   owner = `clerk:${userId}`;
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
@@ -57,7 +59,7 @@ const child = spawn(
     "node_modules/next/dist/bin/next",
     "start",
     "-p",
-    "3197",
+    String(port),
     "-H",
     "localhost",
   ],
@@ -749,9 +751,10 @@ try {
       "sk-test-browser-openai",
     ),
   );
-  await pool.query("UPDATE lux_limits SET monthly_minutes=300 WHERE owner=$1", [
-    owner,
-  ]);
+  await pool.query(
+    "UPDATE lux_limits SET monthly_minutes=1450 WHERE owner=$1",
+    [owner],
+  );
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByText("OpenAI access", { exact: true }).waitFor();
@@ -870,9 +873,10 @@ try {
       .isDisabled(),
   );
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await pool.query("UPDATE lux_limits SET monthly_minutes=300 WHERE owner=$1", [
-    owner,
-  ]);
+  await pool.query(
+    "UPDATE lux_limits SET monthly_minutes=3000 WHERE owner=$1",
+    [owner],
+  );
   await page.reload({ waitUntil: "domcontentloaded" });
   await page
     .getByRole("button", { name: "Continue with more allowance", exact: true })

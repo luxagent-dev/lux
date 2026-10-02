@@ -141,6 +141,11 @@ async function storeOperation(
       phase,
       call,
       redactToolResult(args[3], secrets),
+      z
+        .array(z.string().max(4096))
+        .max(100)
+        .default([])
+        .parse(args[4] ?? undefined),
     );
   }
   if (method === "insert") {
@@ -193,6 +198,38 @@ async function storeOperation(
       );
     if (kind === "finding")
       ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
+    if (kind === "evidence" && data.trace) {
+      const trace = data.trace as Records["evidence"]["trace"];
+      ensure(
+        trace?.traceId === id.replaceAll("-", ""),
+        "Trace is outside this run.",
+        403,
+      );
+      if (trace.sessionId)
+        ensure(
+          (
+            await store.query(
+              "SELECT 1 FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
+              [store.owner, id, trace.sessionId],
+            )
+          ).rowCount,
+          "Trace session is outside this run.",
+          403,
+        );
+      for (const partId of trace.parts || []) {
+        const part = (await ownedRecord(
+          store,
+          id,
+          "evidence",
+          partId,
+        )) as Records["evidence"];
+        ensure(
+          part.trace?.fragmentOf === trace.spanId && !part.trace.parts,
+          "Invalid trace content reference.",
+          403,
+        );
+      }
+    }
     return store.insert(
       kind,
       (kind === "evidence"

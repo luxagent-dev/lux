@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { MODEL, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
+import { coverBudgetOverrun } from "./billing.ts";
 
 export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
 export const PREPAID_MARKUP_PERCENT = 30;
@@ -31,7 +32,10 @@ export function prepaidReserveMicros(
 export async function reservePrepaid(store: PostgresStore, run: Run) {
   if (runBillingMode(run) !== "prepaid" || run.fixCheck) return run;
   const budget = prepaidBudgetCents(run.snapshot.agent.maxCostCents);
-  const reserved = prepaidReserveMicros(budget, runMarkupPercent(run));
+  const reserved = prepaidReserveMicros(
+    budget,
+    run.billing?.budgetIncludesMarkup ? 0 : runMarkupPercent(run),
+  );
   const result = await store.query(
     `UPDATE lux_prepaid_accounts SET available_usd_micros=available_usd_micros-$2,
        updated_at=now()
@@ -187,6 +191,14 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
     }
     ensure(Number.isSafeInteger(charged), "Provider usage is too large.", 502);
     const reserved = Number(reservation.reserved_usd_micros);
+    const overrun = run.billing?.budgetIncludesMarkup
+      ? Math.max(0, charged - reserved)
+      : 0;
+    if (overrun) {
+      // Lux covers provider work already in flight when the budget stop occurs.
+      await coverBudgetOverrun(store, run.id, overrun);
+      charged = reserved;
+    }
     const adjustment = reserved - charged;
     const balance = Number(account.available_usd_micros);
     const covered = Math.max(-balance, adjustment);
@@ -200,7 +212,13 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
       `UPDATE lux_prepaid_reservations SET charged_usd_micros=$3,
         uncovered_usd_micros=$4,metering_unknown=$5,settled_at=now()
        WHERE owner=$1 AND run_id=$2`,
-      [store.owner, run.id, charged, Math.max(0, -adjustment - balance), false],
+      [
+        store.owner,
+        run.id,
+        charged,
+        overrun + Math.max(0, -adjustment - balance),
+        false,
+      ],
     );
   });
 }

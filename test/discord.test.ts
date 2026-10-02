@@ -126,7 +126,7 @@ test("create requires an explicit task and defaults to all target paths within a
     "DELETE",
     "OPTIONS",
   ]);
-  assert.equal(input.agent.maxMinutes, 240);
+  assert.equal(input.agent.maxMinutes, 1440);
   assert.equal(input.agent.maxActions, 1000);
   assert.equal(input.agent.maxCostCents, 100);
   assert.equal(input.agent.intervalMinutes, 0);

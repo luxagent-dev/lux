@@ -214,7 +214,9 @@ export async function hostedAPI(
   identity?: { userId: string; email?: string },
 ) {
   const store = sharedStore || new PostgresStore(owner),
-    path = new URL(request.url).pathname.replace(/^\/api\/v1(?=\/|$)/, "/api"),
+    path = new URL(request.url).pathname
+      .replace(/^\/api\/v1(?=\/|$)/, "/api")
+      .replace(/\/$/, ""),
     method = request.method;
   const runSource = access?.id?.startsWith("chat:slack:")
     ? "slack"
@@ -231,7 +233,8 @@ export async function hostedAPI(
   const inviteEmail = identity?.email || "";
   if (access) {
     ensure(
-      !path.startsWith("/api/account/billing"),
+      !path.startsWith("/api/account/billing") ||
+        (path === "/api/account/billing" && method === "GET"),
       "Manage billing through a signed-in browser session.",
       403,
     );
@@ -1230,7 +1233,14 @@ export async function hostedAPI(
       });
     if (process.env.LUX_BILLING_MODE === "prepaid") {
       const balance = await billingStatus(store);
-      const required = prepaidReserveMicros(result.agent.maxCostCents);
+      const required = prepaidReserveMicros(result.agent.maxCostCents, 0);
+      result.checks.push({
+        label: "Payment card",
+        status: balance.cardPresent ? "pass" : "fail",
+        detail: balance.cardPresent
+          ? "A payment card is saved."
+          : "Add a card and credits in Billing and credits before starting a run.",
+      });
       result.checks.push({
         label: "Prepaid credits",
         status:
@@ -1350,7 +1360,7 @@ export async function hostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
@@ -1383,6 +1393,28 @@ export async function hostedAPI(
       return send({ state, revision: JSON.stringify({ state, ...version }) });
     }
     const run = await store.get("run", id);
+    if (runMatch[2] === "trace" && method === "GET") {
+      const { traceExport } = await import("./traces.ts");
+      const summaries = (await store.forRun("evidence", id, false)).filter(
+        (item) => item.trace && !item.trace.fragmentOf,
+      );
+      const records = [];
+      for (let offset = 0; offset < summaries.length; offset += 20)
+        records.push(
+          ...(await Promise.all(
+            summaries
+              .slice(offset, offset + 20)
+              .map((item) => store.get("evidence", item.id)),
+          )),
+        );
+      return new Response(JSON.stringify(traceExport(run, records)), {
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          "Content-Disposition": `attachment; filename="lux-trace-${id}.json"`,
+        },
+      });
+    }
     if (runMatch[2] === "continue" && method === "POST")
       return send(await continueRun(store, id, await jsonBody(request)), 201);
     if (runMatch[2] === "control" && method === "POST") {

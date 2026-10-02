@@ -33,6 +33,13 @@ import { softwareSurface } from "./software-plan.ts";
 import { MODEL_PRICE } from "./costs.ts";
 import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
+import {
+  traceStep,
+  spanId,
+  saveTrace,
+  activeTrace,
+  traceContext,
+} from "./traces.ts";
 
 export class Runner {
   store: Storage;
@@ -114,6 +121,7 @@ export class Runner {
           mode: prepaid ? "prepaid" : "customer_key",
           modelPayer: prepaid && fix ? "lux" : "customer",
           markupPercent: prepaid && !fix ? PREPAID_MARKUP_PERCENT : 0,
+          budgetIncludesMarkup: prepaid,
           modelPrice: { ...MODEL_PRICE },
         },
         ...(fix
@@ -737,6 +745,24 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     if (previous?.result) result = JSON.parse(previous.result) as ToolResult;
     else {
       await this.store.beginCall(run.id, callPhase, action.call_id);
+      const source = `tool:${run.sessionId}:${action.call_id}`;
+      const trace = traceStep(run, source, {
+        type: "tool",
+        name: action.name,
+        status: "in_progress",
+        sessionId: run.sessionId,
+        turnId: action.turn_id,
+        callId: action.call_id,
+        parentId: spanId(`turn:${run.sessionId}:${action.turn_id}`),
+        startedAt: Date.now(),
+        timing: "measured",
+      });
+      await saveTrace(
+        this.store,
+        run,
+        { ...trace, source: `${source}:started` },
+        { tool: action.name, pending: true },
+      );
       await this.store.update("run", run.id, {
         toolCalls: ((await this.store.get("run", run.id)).toolCalls || 0) + 1,
       });
@@ -744,7 +770,14 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         result = {
           success: true,
           output: JSON.stringify(
-            await this.tool(run, action.name, action.arguments),
+            await traceContext.run(trace, async () => {
+              activeTrace.set(run.id, trace);
+              try {
+                return await this.tool(run, action.name, action.arguments);
+              } finally {
+                activeTrace.delete(run.id);
+              }
+            }),
           ),
         };
       } catch (error) {
@@ -755,7 +788,24 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           ),
         };
       }
-      await this.store.finishCall(run.id, callPhase, action.call_id, result);
+      await saveTrace(
+        this.store,
+        run,
+        {
+          ...trace,
+          source: `${source}:finished`,
+          status: result.success ? "completed" : "failed",
+          endedAt: Date.now(),
+        },
+        this.executor.redactRecord({ arguments: action.arguments, result }),
+      );
+      await this.store.finishCall(
+        run.id,
+        callPhase,
+        action.call_id,
+        result,
+        this.executor.traceSecrets(run),
+      );
       const activity = toolActivity(run, action.name, result);
       if (action.name === "candidate" && !result.success) {
         const attempted = schemas.candidate.safeParse(action.arguments);
@@ -847,6 +897,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       ids.map(async (id) => {
         const e = await this.store.get("evidence", id);
         ensure(e.runId === run.id, "Evidence belongs to another run.");
+        ensure(e.kind !== "trace", "Model trace text is not test evidence.");
         return e;
       }),
     );
@@ -1104,6 +1155,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         findings: await this.store.forRun("finding", run.id),
         cleanup: await this.store.forRun("resource", run.id),
         evidence: (await this.store.forRun("evidence", run.id))
+          .filter((item) => item.kind !== "trace")
           .slice(-60)
           .map(evidenceText)
           .map((e) => ({

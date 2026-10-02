@@ -11,6 +11,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule.ts";
+import { DEFAULT_TEST } from "./test-defaults.ts";
 
 export const MODEL = "gpt-5.6-luna" as const;
 export class UserError extends Error {
@@ -152,8 +153,8 @@ export const contractExpectationSchema = z.object({
 });
 export type ContractExpectation = z.infer<typeof contractExpectationSchema>;
 const agentFields = {
-  name: short,
-  task: z.string().trim().min(1).max(12000),
+  name: short.default("Find any bug"),
+  task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),
   role: short.default("Customer"),
   expectations: z.array(contractExpectationSchema).max(100).default([]),
   additionalOrigins: z
@@ -195,8 +196,18 @@ const agentFields = {
   mode: z.enum(["first", "coverage", "vanilla"]).default("first"),
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(1000),
-  maxMinutes: z.number().int().min(1).max(MAX_RUN_MINUTES).default(240),
-  maxCostCents: z.number().int().min(1).max(100000).default(100),
+  maxMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_RUN_MINUTES)
+    .default(DEFAULT_TEST.maxMinutes),
+  maxCostCents: z
+    .number()
+    .int()
+    .min(1)
+    .max(100000)
+    .default(DEFAULT_TEST.maxCostCents),
   scheduleWindow: scheduleWindowSchema.prefault({}),
   intervalMinutes: z.number().int().min(0).max(10080).default(0),
   cronExpression: z.string().trim().max(100).optional(),
@@ -289,7 +300,7 @@ function validateExpectations(
   });
 }
 export const setupSchema = z
-  .object({ project: projectSchema, agent: agentDraftSchema })
+  .object({ project: projectSchema, agent: agentDraftSchema.prefault({}) })
   .strict();
 export function validateAgentProject(
   agent: Pick<AgentInput, "mcpTools">,
@@ -412,6 +423,7 @@ export interface Run extends RecordBase {
     mode: "prepaid" | "customer_key";
     modelPayer: "customer" | "lux";
     markupPercent: number;
+    budgetIncludesMarkup?: boolean;
     modelPrice: {
       version: string;
       inputMicrosPerMillion: number;
@@ -428,6 +440,7 @@ export interface Run extends RecordBase {
   sessionId?: string;
   ignoredTurnId?: string;
   sessionRecoveryAttempted?: boolean;
+  traceError?: string;
   idleContinuation?: { actions: number; attempts: number };
   continuation?: {
     number: number;
@@ -484,7 +497,48 @@ export interface Evidence extends RecordBase {
   action: Record<string, unknown>;
   observation: Observation;
   contextId: string;
+  trace?: TraceStep;
 }
+export const traceStepSchema = z
+  .object({
+    source: z.string().min(1).max(600),
+    traceId: z.string().regex(/^[a-f0-9]{32}$/),
+    spanId: z.string().regex(/^[a-f0-9]{16}$/),
+    parentId: z
+      .string()
+      .regex(/^[a-f0-9]{16}$/)
+      .optional(),
+    type: z.enum([
+      "session",
+      "turn",
+      "message",
+      "reasoning",
+      "tool",
+      "evidence",
+      "error",
+    ]),
+    name: z.string().max(200),
+    status: z.string().max(40),
+    sessionId: z.string().max(200).optional(),
+    turnId: z.string().max(200).optional(),
+    itemId: z.string().max(200).optional(),
+    callId: z.string().max(200).optional(),
+    startedAt: z.number().int().nonnegative().optional(),
+    endedAt: z.number().int().nonnegative().optional(),
+    timing: z.enum(["measured", "provider", "observed"]),
+    preview: z.string().max(500).optional(),
+    parts: z.array(z.string().uuid()).max(63).optional(),
+    fragmentOf: z
+      .string()
+      .regex(/^[a-f0-9]{16}$/)
+      .optional(),
+    payloadHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
+  .strict();
+export type TraceStep = z.infer<typeof traceStepSchema>;
 // Image bytes stay in private storage, not in model text prompts.
 export function evidenceText(e: Evidence): Evidence {
   const { screenshot, ...observation } = e.observation;

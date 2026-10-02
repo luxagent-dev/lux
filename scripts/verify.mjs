@@ -17,6 +17,7 @@ const commands = [
   ["npm", ["run", "build"]],
   ["npm", ["run", "build:local"]],
   ["npm", ["run", "test:browser"]],
+  ["node", ["test/traces-browser.ts"]],
   ["npm", ["run", "test:hosted-browser"]],
   [
     engine,
