@@ -1,3 +1,4 @@
+import { runStartSchema } from "./domain.ts";
 import {
   saveRegression,
   regressionDetail,
@@ -33,7 +34,7 @@ import {
   installationRepositories,
   saveDeploymentRule,
 } from "./github-deployments.ts";
-import { prepaidReserveMicros } from "./prepaid.ts";
+import { prepaidReserveMicros, selectedPaymentMethod } from "./prepaid.ts";
 import {
   ensure,
   UserError,
@@ -931,7 +932,7 @@ export async function hostedAPI(
         [owner],
       ),
       usageLedger(store),
-      openaiKeyStatus(store),
+      openaiKeyStatus(store, selectedPaymentMethod()),
     ]);
     const runs = runRows.rows.map((row) => ({
       ...row.summary,
@@ -1147,8 +1148,22 @@ export async function hostedAPI(
   const agentMatch = path.match(/^\/api\/agents(?:\/([a-f0-9-]+)(\/runs)?)?$/);
   if (agentMatch) {
     const id = agentMatch[1];
-    if (id && agentMatch[2] && method === "POST")
-      return send(await enqueue(store, id, false, undefined, runSource), 201);
+    if (id && agentMatch[2] && method === "POST") {
+      const input = runStartSchema.parse(
+        request.body ? await jsonBody(request, 256) : {},
+      );
+      return send(
+        await enqueue(
+          store,
+          id,
+          false,
+          undefined,
+          runSource,
+          input.paymentMethod,
+        ),
+        201,
+      );
+    }
     if (
       (!id && method === "POST") ||
       (id && !agentMatch[2] && method === "PUT")
@@ -1206,6 +1221,10 @@ export async function hostedAPI(
   }
   const preflightMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)\/preflight$/);
   if (preflightMatch && method === "POST") {
+    const input = runStartSchema.parse(
+      request.body ? await jsonBody(request, 256) : {},
+    );
+    const paymentMethod = selectedPaymentMethod(input.paymentMethod);
     const result = await preflight(
       store,
       preflightMatch[1]!,
@@ -1217,21 +1236,21 @@ export async function hostedAPI(
         return saved.rowCount === new Set(names).size;
       },
     );
-    const openaiKey = await openaiKeyStatus(store);
+    const openaiKey = await openaiKeyStatus(store, paymentMethod);
     if (!result.agent.regression)
       result.checks.unshift({
         label: "OpenAI access",
         status: openaiKey.configured && openaiKey.validated ? "pass" : "fail",
         detail:
           openaiKey.configured && openaiKey.validated
-            ? process.env.LUX_BILLING_MODE === "prepaid"
+            ? paymentMethod === "prepaid"
               ? "Lux OpenAI access is ready."
               : "The account OpenAI key is ready."
-            : process.env.LUX_BILLING_MODE === "prepaid"
+            : paymentMethod === "prepaid"
               ? "Lux OpenAI access is unavailable."
               : "Add and validate the account OpenAI key before this run.",
       });
-    if (process.env.LUX_BILLING_MODE === "prepaid") {
+    if (paymentMethod === "prepaid") {
       const balance = await billingStatus(store);
       const required = prepaidReserveMicros(result.agent.maxCostCents, 0);
       result.checks.push({

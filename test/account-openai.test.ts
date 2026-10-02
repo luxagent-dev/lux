@@ -44,7 +44,7 @@ test("OpenAI errors never return provider messages or key values", async () => {
   }
 });
 
-test("prepaid mode uses only the Lux OpenAI key", async () => {
+test("prepaid access uses the Lux OpenAI key", async () => {
   const mode = process.env.LUX_BILLING_MODE;
   const key = process.env.OPENAI_API_KEY;
   try {
@@ -55,13 +55,7 @@ test("prepaid mode uses only the Lux OpenAI key", async () => {
       (await accountProvider(store)).client.apiKey,
       "sk-platform-test",
     );
-    assert.equal((await openaiKeyStatus(store)).configured, true);
-    await assert.rejects(
-      () => saveOpenAIKey(store, { apiKey: "sk-customer" }),
-      {
-        status: 409,
-      },
-    );
+    assert.equal((await openaiKeyStatus(store, "prepaid")).configured, true);
     delete process.env.OPENAI_API_KEY;
     await assert.rejects(() => accountProvider(store), { status: 503 });
   } finally {

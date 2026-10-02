@@ -152,6 +152,12 @@ export const contractExpectationSchema = z.object({
   }),
 });
 export type ContractExpectation = z.infer<typeof contractExpectationSchema>;
+export const paymentMethodSchema = z.enum(["prepaid", "customer_key"]);
+export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
+export const runStartSchema = z
+  .object({ paymentMethod: paymentMethodSchema.optional() })
+  .strict();
+
 const agentFields = {
   name: short.default("Find any bug"),
   task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),
@@ -420,7 +426,7 @@ export interface Run extends RecordBase {
   vanillaCheckedAt?: number;
   model?: string;
   billing?: {
-    mode: "prepaid" | "customer_key";
+    mode: PaymentMethod;
     modelPayer: "customer" | "lux";
     markupPercent: number;
     budgetIncludesMarkup?: boolean;

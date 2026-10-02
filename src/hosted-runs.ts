@@ -18,9 +18,13 @@ import {
   scopeOverlap,
   agentSchema,
 } from "./domain.ts";
-import type { AgentInput, UsageLedger } from "./domain.ts";
+import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
 import { accountProvider } from "./account-openai.ts";
-import { reservePrepaid } from "./prepaid.ts";
+import {
+  reservePrepaid,
+  selectedPaymentMethod,
+  runBillingMode,
+} from "./prepaid.ts";
 import { requireBillingCard } from "./billing.ts";
 import { prepareFix } from "./fix-check.ts";
 import {
@@ -270,8 +274,9 @@ async function reserveAllowance(
   store: PostgresStore,
   reservedMinutes: number,
   replay = false,
+  paymentMethod?: PaymentMethod,
 ) {
-  if (!replay) await accountProvider(store);
+  if (!replay) await accountProvider(store, false, undefined, paymentMethod);
   const defaults = await accountLimits(store);
   await store.query(
     "INSERT INTO lux_limits(owner,concurrent_runs,monthly_minutes) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
@@ -315,12 +320,14 @@ export async function enqueue(
   scheduled = false,
   findingId?: string,
   source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment",
+  paymentMethod?: PaymentMethod,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
-    await requireBillingCard(store);
+    const method = selectedPaymentMethod(paymentMethod);
+    if (method === "prepaid") await requireBillingCard(store);
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     agentSchema.parse(agent);
     const replay = Boolean(fix || agent.regression);
@@ -361,10 +368,17 @@ export async function enqueue(
       store,
       reservedMinutes,
       replay,
+      method,
     );
     const run = await reservePrepaid(
       store,
-      await new Runner(store).startRun(agent.id, scheduled, fix, source),
+      await new Runner(store).startRun(
+        agent.id,
+        scheduled,
+        fix,
+        source,
+        method,
+      ),
     );
     if (agent.mode === "vanilla" && !replay) return run;
     const token = randomBytes(32).toString("base64url");
@@ -636,7 +650,7 @@ export async function continueRun(
       409,
     );
     const reservedMinutes = data.additionalMinutes + 10;
-    await reserveAllowance(store, reservedMinutes);
+    await reserveAllowance(store, reservedMinutes, false, runBillingMode(run));
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)
       : null;

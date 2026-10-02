@@ -20,7 +20,7 @@ import {
   IconTriangleWarningOutline18 as WarningCircleIcon,
   IconXmarkOutline18 as XCircleIcon,
 } from "nucleo-ui-essential-outline-18";
-import type { Run } from "../src/domain.ts";
+import type { Run, PaymentMethod } from "../src/domain.ts";
 import type {
   Account,
   CustomerTest,
@@ -92,25 +92,38 @@ export function ConfirmDialog({
 
 export function PreflightDialog({
   agentId,
+  paymentChoice = false,
+  openKeySettings,
   onProgress,
   request,
   close,
 }: {
   agentId: string;
+  paymentChoice?: boolean;
+  openKeySettings: () => void;
   onProgress: (phase: RunStartPhase) => void;
   request: RequestFn;
   close: () => void;
 }) {
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("prepaid");
   const [result, setResult] = useState<Preflight>();
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     let active = true;
-    request<Preflight>(`/api/agents/${agentId}/preflight`, "POST", {})
+    setResult(undefined);
+    setError("");
+    if (paymentChoice) {
+      setOpen(true);
+      onProgress("review");
+    }
+    const input = paymentChoice ? { paymentMethod } : {};
+    request<Preflight>(`/api/agents/${agentId}/preflight`, "POST", input)
       .then(async (value) => {
         if (!active) return;
         if (
+          !paymentChoice &&
           value.ready &&
           value.checks.every((check) => check.status === "pass")
         ) {
@@ -143,13 +156,17 @@ export function PreflightDialog({
     return () => {
       active = false;
     };
-  }, [agentId, request, onProgress]);
+  }, [agentId, request, onProgress, paymentChoice, paymentMethod]);
   const start = async () => {
     setStarting(true);
     onProgress("starting");
     setError("");
     try {
-      const run = await request<Run>(`/api/agents/${agentId}/runs`, "POST", {});
+      const run = await request<Run>(
+        `/api/agents/${agentId}/runs`,
+        "POST",
+        paymentChoice ? { paymentMethod } : {},
+      );
       close();
       navigate(`run/${run.id}`);
     } catch (cause) {
@@ -194,6 +211,38 @@ export function PreflightDialog({
           </>
         }
       >
+        {paymentChoice ? (
+          <section className="setup-section">
+            <Select
+              label="Payment method"
+              aria-label="Payment method"
+              value={paymentMethod}
+              disabled={starting}
+              onValueChange={(value) => {
+                setResult(undefined);
+                setPaymentMethod(value as PaymentMethod);
+              }}
+              items={{
+                prepaid: "Lux credits",
+                customer_key: "Use my own OpenAI key",
+              }}
+            />
+            <p>
+              {paymentMethod === "prepaid"
+                ? "Lux charges your credits for model use, including a 30% markup."
+                : "OpenAI bills your account directly. Lux does not add a model markup."}
+            </p>
+            {paymentMethod === "customer_key" ? (
+              <Button
+                variant="secondary"
+                onClick={openKeySettings}
+                disabled={starting}
+              >
+                Manage OpenAI key
+              </Button>
+            ) : null}
+          </section>
+        ) : null}
         {!result && !error ? (
           <div className="loading-line">
             <Loader /> Checking the run…
@@ -234,9 +283,13 @@ export function PreflightDialog({
               </p>
               {result.reservation.maxCostCents ? (
                 <p>
-                  Projected cost limit: $
-                  {(result.reservation.maxCostCents / 100).toFixed(2)}. This
-                  estimate may exceed the limit before testing stops.
+                  {paymentChoice && paymentMethod === "prepaid"
+                    ? "Total customer limit"
+                    : "Projected cost limit"}
+                  : ${(result.reservation.maxCostCents / 100).toFixed(2)}.
+                  {paymentChoice && paymentMethod === "prepaid"
+                    ? " Lux stops when the budget is used."
+                    : " Provider usage can arrive late and exceed this estimate before testing stops."}
                 </p>
               ) : null}
             </LayerCard>
@@ -311,7 +364,7 @@ export function OpenAISettingsDialog({
       ? "OpenAI rejected the saved key or its model access. Stop runs and complete cleanup before saving a valid key."
       : status.configured
         ? `Key configured. Last validated: ${status.updatedAt ? date(status.updatedAt) : "Unknown"}.`
-        : "No key saved. Your own OpenAI key is required to start runs.";
+        : "No key saved. Add one to select your own OpenAI account for a run.";
   return (
     <Dialog.Root
       open
