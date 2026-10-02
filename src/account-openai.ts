@@ -4,8 +4,8 @@ import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
 import { seal, unseal } from "./secrets.ts";
 import { MODEL, UserError, ensure } from "./domain.ts";
-import type { Run } from "./domain.ts";
-import { runBillingMode } from "./prepaid.ts";
+import type { Run, PaymentMethod } from "./domain.ts";
+import { runBillingMode, selectedPaymentMethod } from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
 import { captureSessionTrace } from "./traces.ts";
 
@@ -54,8 +54,11 @@ export function providerError(error: unknown, modelLookup = false) {
     502,
   );
 }
-export async function openaiKeyStatus(store: PostgresStore) {
-  if (process.env.LUX_BILLING_MODE === "prepaid")
+export async function openaiKeyStatus(
+  store: PostgresStore,
+  paymentMethod: PaymentMethod = "customer_key",
+) {
+  if (paymentMethod === "prepaid")
     return {
       configured: !!process.env.OPENAI_API_KEY,
       validated: !!process.env.OPENAI_API_KEY,
@@ -79,6 +82,7 @@ export async function accountProvider(
   store: PostgresStore,
   cleanup = false,
   run?: Run,
+  paymentMethod?: PaymentMethod,
 ) {
   function traced(api: AgentsAPI) {
     if (run)
@@ -155,7 +159,7 @@ export async function accountProvider(
   if (
     run
       ? runBillingMode(run) === "prepaid"
-      : process.env.LUX_BILLING_MODE === "prepaid"
+      : selectedPaymentMethod(paymentMethod) === "prepaid"
   ) {
     ensure(
       process.env.OPENAI_API_KEY,
@@ -201,11 +205,6 @@ async function requireIdle(store: PostgresStore) {
   );
 }
 export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
-  ensure(
-    process.env.LUX_BILLING_MODE !== "prepaid",
-    "Lux manages the OpenAI key for prepaid runs.",
-    409,
-  );
   const { apiKey } = openAIKeySchema.parse(input);
   if (!/^sk-(?!admin-)[A-Za-z0-9_-]{7,}$/.test(apiKey))
     throw new OpenAIKeyError(
@@ -238,11 +237,6 @@ export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
   });
 }
 export async function deleteOpenAIKey(store: PostgresStore) {
-  ensure(
-    process.env.LUX_BILLING_MODE !== "prepaid",
-    "Lux manages the OpenAI key for prepaid runs.",
-    409,
-  );
   return store.transaction(async () => {
     await requireIdle(store);
     await store.query(

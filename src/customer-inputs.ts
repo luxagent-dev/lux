@@ -3,6 +3,7 @@ import { groupingSchema } from "./finding-inputs.ts";
 import { z } from "zod";
 import {
   agentSchema,
+  runStartSchema,
   projectSchema,
   setupSchema,
   loginCredentialsSchema,
@@ -59,8 +60,8 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /projects/{id}/login-credentials": loginCredentialsSchema,
   "POST /agents": agentSchema,
   "PUT /agents/{id}": agentSchema,
-  "POST /agents/{id}/runs": empty,
-  "POST /agents/{id}/preflight": empty,
+  "POST /agents/{id}/runs": runStartSchema,
+  "POST /agents/{id}/preflight": runStartSchema,
   "POST /runs/{id}/control": runControlSchema,
   "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": empty,

@@ -795,6 +795,17 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       {preflightAgent ? (
         <PreflightDialog
           agentId={preflightAgent}
+          paymentChoice={
+            !!state.hosted &&
+            !!state.prepaid &&
+            !state.agents.find((agent) => agent.id === preflightAgent)
+              ?.regression
+          }
+          openKeySettings={() => {
+            preflightRef.current = "";
+            setPreflightAgent("");
+            setDialog("openai");
+          }}
           onProgress={setStartPhase}
           request={request}
           close={() => {
@@ -939,18 +950,20 @@ function workspaceSettingsActions(
             icon: <ShieldCheckIcon />,
             select: () => setDialog("tokens"),
           },
-          state.prepaid
-            ? {
-                label: "Billing and credits",
-                icon: <KeyIcon />,
-                select: () => setDialog("billing"),
-              }
-            : {
-                label: "OpenAI key",
-                icon: <KeyIcon />,
-                detail: connectionText(state),
-                select: () => setDialog("openai"),
-              },
+          ...(state.prepaid
+            ? [
+                {
+                  label: "Billing and credits",
+                  icon: <KeyIcon />,
+                  select: () => setDialog("billing"),
+                },
+              ]
+            : []),
+          {
+            label: "OpenAI key",
+            icon: <KeyIcon />,
+            select: () => setDialog("openai"),
+          },
           {
             label: "Credentials",
             icon: <KeyIcon />,

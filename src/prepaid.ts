@@ -1,10 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { MODEL, ensure } from "./domain.ts";
-import type { Run } from "./domain.ts";
+import type { Run, PaymentMethod } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { coverBudgetOverrun } from "./billing.ts";
 
 export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
+export function selectedPaymentMethod(method?: PaymentMethod): PaymentMethod {
+  const selected = method ?? (prepaidMode() ? "prepaid" : "customer_key");
+  ensure(
+    selected !== "prepaid" || prepaidMode(),
+    "Lux credits are unavailable.",
+    409,
+  );
+  return selected;
+}
 export const PREPAID_MARKUP_PERCENT = 30;
 export const runBillingMode = (run: Run) =>
   run.billing?.mode || (run.prepaidBudgetCents ? "prepaid" : "customer_key");

@@ -26,12 +26,18 @@ import {
   MODEL,
   agentSchema,
 } from "./domain.ts";
-import type { Run, Evidence, Finding, Resource } from "./domain.ts";
+import type {
+  Run,
+  Evidence,
+  Finding,
+  Resource,
+  PaymentMethod,
+} from "./domain.ts";
 import { prepareFix, matchingFixEvidence } from "./fix-check.ts";
 import type { FixPreparation } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
 import { MODEL_PRICE } from "./costs.ts";
-import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
+import { selectedPaymentMethod, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
 import {
   traceStep,
@@ -64,6 +70,7 @@ export class Runner {
     scheduled = false,
     fix?: FixPreparation,
     source: Run["source"] = scheduled ? "schedule" : "api",
+    paymentMethod?: PaymentMethod,
   ): Promise<Run> {
     return await this.store.transaction(async () => {
       const savedAgent =
@@ -111,7 +118,7 @@ export class Runner {
         `This scope overlaps with ${conflict?.snapshot.agent.name}. Stop that run or narrow the assignment.`,
         409,
       );
-      const prepaid = prepaidMode();
+      const prepaid = selectedPaymentMethod(paymentMethod) === "prepaid";
       const run = await this.store.insert("run", {
         agentId,
         scheduled,
