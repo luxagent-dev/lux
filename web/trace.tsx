@@ -5,8 +5,9 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Link } from "@cloudflare/kumo/components/link";
-import { StatusBadge } from "./ui.tsx";
-import { describeEvidence, date } from "./model.ts";
+import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { describeTrace, traceContent } from "./trace-model.ts";
+import { date } from "./model.ts";
 import type { Detail, RequestFn } from "./model.ts";
 import type { Evidence } from "../src/domain.ts";
 
@@ -69,6 +70,16 @@ export function TraceView({
       return order.get(key(a))! - order.get(key(b))!;
     });
   }, [detail.evidence]);
+  const children = useMemo(() => {
+    const grouped = new Map<string, Evidence[]>();
+    for (const row of rows) {
+      if (!row.trace?.parentId) continue;
+      const siblings = grouped.get(row.trace.parentId) || [];
+      siblings.push(row);
+      grouped.set(row.trace.parentId, siblings);
+    }
+    return grouped;
+  }, [rows]);
   const filtered = rows.filter((item) => {
     if (
       failedOnly &&
@@ -77,9 +88,10 @@ export function TraceView({
       !item.observation.blocked?.length
     )
       return false;
+    const description = describeTrace(item, children.get(key(item)) || []);
     return (
       !search.trim() ||
-      `${item.trace?.name || describeEvidence(item).action} ${item.trace?.preview || ""} ${item.observation.url || ""} ${item.trace?.status || ""} ${item.phase}`
+      `${description.action} ${description.target} ${description.result} ${item.trace?.name || ""} ${item.trace?.preview || ""} ${item.observation.url || ""} ${item.trace?.status || ""} ${item.phase}`
         .toLowerCase()
         .includes(search.trim().toLowerCase())
     );
@@ -161,7 +173,11 @@ export function TraceView({
           const id = key(row),
             step = row.trace,
             hasChildren = byParent.has(id) && !ancestors.has(id);
-          const text = step?.name || describeEvidence(row).action;
+          const description = describeTrace(
+            loaded?.id === row.id ? loaded : row,
+            children.get(id) || [],
+          );
+          const text = description.action;
           return (
             <li key={id}>
               <button
@@ -172,14 +188,16 @@ export function TraceView({
               >
                 <span className="trace-step-label">
                   {text}
-                  <small>
-                    {step?.preview || row.observation.url || row.phase}
-                  </small>
+                  <small>{description.target || step?.preview}</small>
                 </span>
-                {step ? <StatusBadge value={step.status} /> : null}
-                {step?.startedAt !== undefined && step.endedAt !== undefined ? (
+                <span
+                  className={`trace-result${description.failed ? " trace-failed" : ""}`}
+                >
+                  {description.result}
+                </span>
+                {description.durationMs !== undefined ? (
                   <span className="trace-duration">
-                    {duration(step.startedAt, step.endedAt)}
+                    {duration(0, description.durationMs)}
                   </span>
                 ) : null}
               </button>
@@ -211,45 +229,26 @@ export function TraceView({
     );
   }
   const trace = loaded?.trace;
-  const related = item
-    ? rows.filter((row) => row.trace?.parentId === key(item))
-    : [];
+  const related = item ? children.get(key(item)) || [] : [];
   const usage = detail.cost?.modelUsage.find(
     (entry) =>
       trace?.type === "turn" &&
       entry.sessionId === trace.sessionId &&
       entry.turnId === trace.turnId,
   );
-  let body: unknown;
-  try {
-    body = loaded?.observation.body
-      ? JSON.parse(loaded.observation.body)
-      : undefined;
-  } catch {
-    body = loaded?.observation.body;
-  }
-  const content =
-    body && typeof body === "object"
-      ? (body as Record<string, unknown>)
-      : undefined;
-  const textParts =
-    trace?.type === "message"
-      ? content?.content
-      : trace?.type === "reasoning"
-        ? content?.summary
-        : undefined;
-  const prose = Array.isArray(textParts)
-    ? textParts
-        .flatMap((part) =>
-          part &&
-          typeof part === "object" &&
-          "text" in part &&
-          typeof part.text === "string"
-            ? [part.text]
-            : [],
-        )
-        .join("\n")
-    : "";
+  const body = traceContent(loaded?.observation.body);
+  const description = loaded ? describeTrace(loaded, related) : undefined;
+  const output = description?.output;
+  const fields =
+    output && typeof output === "object" && !Array.isArray(output)
+      ? Object.entries(output)
+          .filter(
+            ([, value]) =>
+              value === null ||
+              ["string", "number", "boolean"].includes(typeof value),
+          )
+          .filter(([name]) => !/(?:^id$|Id$|_id$)/.test(name))
+      : [];
   const findings = item
     ? detail.findings.filter(
         (finding) =>
@@ -361,62 +360,36 @@ export function TraceView({
             </p>
           ) : (
             <>
-              <div className="trace-inspector-head">
-                <h3>{trace?.name || describeEvidence(loaded).action}</h3>
-                {trace ? <StatusBadge value={trace.status} /> : null}
-              </div>
-              <p>
-                {loaded.phase} · {date(loaded.createdAt)}
+              <h3>{description!.action}</h3>
+              {description!.target ? (
+                <p className="trace-target">{description!.target}</p>
+              ) : null}
+              <p
+                className={`trace-outcome${description!.failed ? " trace-failed" : ""}`}
+              >
+                <span>{description!.result}</span>
+                {description!.durationMs !== undefined ? (
+                  <> · {duration(0, description!.durationMs)}</>
+                ) : null}
               </p>
-              {trace?.startedAt !== undefined && trace.endedAt !== undefined ? (
-                <p>
-                  Duration: {duration(trace.startedAt, trace.endedAt)} ·{" "}
-                  {trace.timing === "measured"
-                    ? "Measured by Lux"
-                    : "Reported by the provider"}
-                </p>
-              ) : trace?.timing === "observed" ? (
-                <p>
-                  The provider does not give a start or end time for this item.
-                </p>
+              {["string", "number", "boolean"].includes(typeof output) &&
+              output !== "" ? (
+                <div className="trace-prose">{String(output)}</div>
+              ) : fields.length ? (
+                <dl className="trace-output-fields">
+                  {fields.map(([name, value]) => (
+                    <div key={name}>
+                      <dt>
+                        {name.charAt(0).toUpperCase() +
+                          name.slice(1).replaceAll("_", " ")}
+                      </dt>
+                      <dd>{value === null ? "None" : String(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
               ) : null}
-              {usage ? (
-                <p>
-                  Input: {usage.tokens.input ?? "Unknown"} tokens · Output:{" "}
-                  {usage.tokens.output ?? "Unknown"} tokens ·{" "}
-                  {usage.estimatedMicros === null
-                    ? "Cost unavailable"
-                    : `Estimated cost: $${(usage.estimatedMicros / 1000000).toFixed(6)}`}
-                </p>
-              ) : null}
-              {prose ? <div className="trace-prose">{prose}</div> : null}
               {loaded.observation.bodyTruncated ? (
                 <p>The saved text reached the 30,000-character limit.</p>
-              ) : null}
-              {loaded.kind !== "trace" ? (
-                <>
-                  <h4>Inputs</h4>
-                  <pre>{JSON.stringify(loaded.action, null, 2)}</pre>
-                  <h4>Result</h4>
-                  <pre>
-                    {JSON.stringify(
-                      (({ screenshot: _screenshot, ...observation }) =>
-                        observation)(loaded.observation),
-                      null,
-                      2,
-                    )}
-                  </pre>
-                </>
-              ) : null}
-              {loaded.kind === "trace" && !prose ? (
-                <>
-                  <h4>Saved content</h4>
-                  <pre>
-                    {typeof body === "string"
-                      ? body
-                      : JSON.stringify(body, null, 2)}
-                  </pre>
-                </>
               ) : null}
               {loaded.observation.screenshot ? (
                 <Link
@@ -436,7 +409,7 @@ export function TraceView({
                       variant="secondary"
                       onClick={() => setSelected(key(row))}
                     >
-                      {row.trace?.name || "Evidence"} · {row.kind}
+                      {describeTrace(row).action} · {describeTrace(row).result}
                     </Button>
                   ))}
                 </>
@@ -451,24 +424,68 @@ export function TraceView({
                   ))}
                 </>
               ) : null}
-              <details>
-                <summary>Trace identifiers</summary>
-                <pre>
-                  {JSON.stringify(
-                    {
-                      evidenceId: loaded.id,
-                      traceId: trace?.traceId,
-                      spanId: trace?.spanId,
-                      parentId: trace?.parentId,
-                      sessionId: trace?.sessionId,
-                      turnId: trace?.turnId,
-                      callId: trace?.callId,
-                    },
-                    null,
-                    2,
-                  )}
-                </pre>
-              </details>
+              <Collapsible.Root key={loaded.id} className="trace-raw-details">
+                <Collapsible.Trigger render={<Button variant="secondary" />}>
+                  Details
+                </Collapsible.Trigger>
+                <Collapsible.Panel>
+                  <p>
+                    {loaded.phase} · {date(loaded.createdAt)}
+                  </p>
+                  {description!.durationMs !== undefined ? (
+                    <p>
+                      {trace?.timing === "measured"
+                        ? "Measured by Lux"
+                        : "Reported by the provider"}
+                    </p>
+                  ) : null}
+                  {usage ? (
+                    <p>
+                      Input: {usage.tokens.input ?? "Unknown"} tokens · Output:{" "}
+                      {usage.tokens.output ?? "Unknown"} tokens ·{" "}
+                      {usage.estimatedMicros === null
+                        ? "Cost unavailable"
+                        : `Estimated cost: $${(usage.estimatedMicros / 1000000).toFixed(6)}`}
+                    </p>
+                  ) : null}
+                  <h4>
+                    {loaded.kind === "trace"
+                      ? "Saved content"
+                      : "Inputs and result"}
+                  </h4>
+                  <pre>
+                    {JSON.stringify(
+                      loaded.kind === "trace"
+                        ? body
+                        : {
+                            inputs: loaded.action,
+                            result: (({
+                              screenshot: _screenshot,
+                              ...observation
+                            }) => observation)(loaded.observation),
+                          },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                  <h4>Identifiers</h4>
+                  <pre>
+                    {JSON.stringify(
+                      {
+                        evidenceId: loaded.id,
+                        traceId: trace?.traceId,
+                        spanId: trace?.spanId,
+                        parentId: trace?.parentId,
+                        sessionId: trace?.sessionId,
+                        turnId: trace?.turnId,
+                        callId: trace?.callId,
+                      },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </Collapsible.Panel>
+              </Collapsible.Root>
             </>
           )}
         </section>
