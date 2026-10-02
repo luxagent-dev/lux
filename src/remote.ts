@@ -34,7 +34,7 @@ export function remoteConnection(origin: string, runId: string, token: string) {
     const data = (await response.json()) as { value: T; error?: string };
     if (!response.ok)
       throw new UserError(
-        data.error || "Worker control request failed.",
+        `Worker ${operation}.${method} failed (HTTP ${response.status}). ${data.error || "Control request failed."}`,
         response.status,
       );
     return data.value;

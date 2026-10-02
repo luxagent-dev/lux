@@ -1,6 +1,6 @@
 import { remoteConnection, remoteStore, RemoteAgentsAPI } from "./remote.ts";
 import { Runner } from "./runner.ts";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { LoginCredentials } from "./domain.ts";
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
@@ -103,14 +103,19 @@ try {
           )
         )
           break;
-      } catch {
+      } catch (error) {
         const current = await store.get("run", runId);
         if (run.state !== "stopping" && current.state === "stopping") continue;
-        await store.update("run", runId, {
-          state: "blocked",
-          error:
-            "Worker operation failed. Inspect durable evidence before resuming; uncertain operations will not repeat.",
-        });
+        const message = runner.executor.redact(
+          error instanceof UserError
+            ? error.message
+            : "Worker operation failed. Review saved evidence before continuing.",
+        );
+        await store.update("run", runId, { state: "blocked", error: message });
+        await store.event(runId, `Run blocked: ${message}`);
+        // Exit so reconciliation removes compute and cancels paid model work.
+        process.exitCode = 1;
+        break;
       }
     }
     failureStage = "wait";

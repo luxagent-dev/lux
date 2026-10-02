@@ -24,7 +24,7 @@ import { Runner } from "./runner.ts";
 import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import { toolDefinitions } from "./tools.ts";
-import { APIError } from "openai";
+import { APIError, APIConnectionTimeoutError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
 import { accountProvider, providerError } from "./account-openai.ts";
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
@@ -1005,6 +1005,16 @@ export async function workerAPI(
               );
             if (error instanceof APIError) {
               const safe = providerError(error);
+              const cause =
+                error instanceof APIConnectionTimeoutError
+                  ? "timeout"
+                  : error.status
+                    ? `HTTP ${error.status}`
+                    : "connection error";
+              await store.event(
+                run.id,
+                `Provider ${input.method} failed: ${cause}.`,
+              );
               if (
                 ["openai_key_invalid", "openai_model_unavailable"].includes(
                   safe.code,

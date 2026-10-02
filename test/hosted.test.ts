@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { APIConnectionTimeoutError } from "openai";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -2775,6 +2776,38 @@ test(
           [third.id],
         )
       ).rows[0]!;
+      // A failed provider read must keep its cause without provider payloads.
+      const failedReadRetrieve = fakeAPI.retrieve.bind(fakeAPI);
+      fakeAPI.retrieve = async () => {
+        throw new APIConnectionTimeoutError();
+      };
+      await alice.update("run", third.id, { sessionId: "test-failed-read" });
+      await pool.query(
+        "INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase) VALUES($1,$2,$3,$4,'explore')",
+        ["test-failed-read", third.id, owner, thirdJob.attempt_id],
+      );
+      try {
+        const failedRpc = remoteConnection(
+          origin,
+          third.id,
+          unseal(thirdJob.token_box, third.id),
+        );
+        await assert.rejects(
+          failedRpc("provider", "retrieve", ["test-failed-read"]),
+          /provider\.retrieve.*502/,
+        );
+        assert(
+          (await alice.forRun("event", third.id)).some(
+            (event) => event.message === "Provider retrieve failed: timeout.",
+          ),
+        );
+      } finally {
+        fakeAPI.retrieve = failedReadRetrieve;
+        await alice.update("run", third.id, { sessionId: undefined });
+        await pool.query("DELETE FROM lux_sessions WHERE session_id=$1", [
+          "test-failed-read",
+        ]);
+      }
       await command(alice, third.id, "stop");
       const child = spawn(
         process.execPath,
