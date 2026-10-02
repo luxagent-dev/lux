@@ -171,11 +171,15 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.maxCostCents, 100);
   await s.save(
     "guardrails",
-    {},
+    { origins: "https://api.target.test\nhttps://login.target.test" },
     { strictBrowserScope: ["true"], requireCleanup: ["true"] },
   );
   assert.equal(s.agent.strictBrowserScope, true);
   assert.equal(s.agent.requireCleanup, true);
+  assert.deepEqual(s.agent.additionalOrigins, [
+    "https://api.target.test",
+    "https://login.target.test",
+  ]);
   await s.save(
     "rule",
     { path: "/*" },
@@ -302,6 +306,7 @@ test("Every editable agent field has a native form and preserves other fields", 
       "task",
       "role",
       "rules",
+      "additionalOrigins",
       "mcpTools",
       "mode",
       "maxFindings",

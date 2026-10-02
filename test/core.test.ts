@@ -2074,7 +2074,7 @@ test("first-bug mode keeps testing when a clean checklist has no confirmed findi
   }
 });
 
-test("first-bug mode rejects a run-wide blocker after useful checks pass", async () => {
+test("first-bug mode can report lost access after useful checks pass", async () => {
   const s = await setup();
   try {
     const evidence = await s.runner.executor.http(s.run, {
@@ -2089,14 +2089,11 @@ test("first-bug mode rejects a run-wide blocker after useful checks pass", async
       status: "passed",
       evidenceIds: [evidence.id],
     });
-    await assert.rejects(
-      s.runner.tool(s.run, "report_blocker", {
-        reason: "One candidate cannot be verified.",
-      }),
-      /continue with another authorized surface/,
-    );
-    assert.equal(s.run.state, "running");
-    assert.equal(s.run.error, undefined);
+    await s.runner.tool(s.run, "report_blocker", {
+      reason: "The account cannot sign in. No other useful testing remains.",
+    });
+    assert.equal(s.run.state, "pausing");
+    assert.match(s.run.error!, /cannot sign in/);
   } finally {
     await s.close();
   }

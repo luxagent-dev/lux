@@ -1,1 +1,1 @@
-export const WORKER_PROTOCOL = "agent-traces-v1";
+export const WORKER_PROTOCOL = "agent-traces-workflow-guards-v1";

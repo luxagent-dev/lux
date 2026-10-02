@@ -1,3 +1,4 @@
+import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { permissionLabels } from "../src/customer-permissions.ts";
 import {
   useCallback,
@@ -974,7 +975,7 @@ export function ContinueRunDialog({
             label="Additional minutes"
             type="number"
             min={1}
-            max={240}
+            max={MAX_RUN_MINUTES}
             step={1}
             required
             disabled={busy}

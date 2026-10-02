@@ -45,14 +45,16 @@ function schemaMessage(error: ErrorObject): string {
 
 export function checkOpenApiResponse(
   expectations: ContractExpectation[] | undefined,
-  origin: string,
+  origin: string | readonly string[],
   method: string,
   url: string,
   response: { status: number; headers: Record<string, string>; bytes: Buffer },
 ): ResponseContractCheck[] {
   if (!expectations?.length) return [];
   const target = new URL(url);
-  if (target.origin !== new URL(origin).origin) return [];
+  const origins = typeof origin === "string" ? [origin] : origin;
+  if (!origins.some((value) => target.origin === new URL(value).origin))
+    return [];
   const groups = new Map<string, ContractExpectation[]>();
   for (const item of expectations) {
     if (

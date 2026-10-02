@@ -202,6 +202,12 @@ try {
     .click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await choose(page.getByLabel("Run frequency"), "Hourly");
+  await page.getByRole("button", { name: /^Limit test scope/ }).click();
+  await page
+    .getByLabel("Additional approved origins")
+    .fill("https://api.example.test\nhttps://login.example.test");
+  await page.getByRole("button", { name: /^Limit test scope/ }).click();
+  await page.getByLabel("Time limit (minutes)").fill("1440");
   assert.equal(
     await page.getByLabel("Maximum scheduled runs per month").inputValue(),
     "744",
@@ -249,7 +255,7 @@ try {
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.locator("#save-editor").click();
   assert(await page.getByLabel("Time limit (minutes)").isVisible());
-  await page.getByLabel("Time limit (minutes)").fill("");
+  await page.getByLabel("Time limit (minutes)").fill("1440");
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page
     .getByRole("checkbox", { name: "Sunday", exact: true })
@@ -278,6 +284,10 @@ try {
   assert.equal(savedAgent.maxFindings, 1);
   assert.equal(savedAgent.role, "Customer");
   assert.equal(savedAgent.maxMinutes, 1440);
+  assert.deepEqual(savedAgent.additionalOrigins, [
+    "https://api.example.test",
+    "https://login.example.test",
+  ]);
   assert.equal(savedAgent.maxActions, 1000);
   assert.equal(savedAgent.rules[0]!.effect, "resource");
   assert.equal(savedAgent.rules[1]!.effect, "session");
@@ -1300,6 +1310,22 @@ try {
     `${sourceProject.name} · ${sourceProject.origin}`,
   );
   assert.equal(await page.locator("#f-task").inputValue(), source.task);
+  await page.getByRole("button", { name: /^Limit test scope/ }).click();
+  assert.equal(
+    await page.getByLabel("Additional approved origins").inputValue(),
+    source.additionalOrigins!.join("\n"),
+  );
+  await page.getByLabel("Additional approved origins").scrollIntoViewIfNeeded();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.screenshot({
+    path: "/tmp/lux-approved-origins-mobile.png",
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: /^Limit test scope/ }).click();
   await page.screenshot({
     path: "test-results/copy-agent-mobile.png",
     fullPage: true,
@@ -1347,6 +1373,7 @@ try {
   for (const key of [
     "role",
     "rules",
+    "additionalOrigins",
     "mcpTools",
     "mode",
     "maxActions",

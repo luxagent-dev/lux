@@ -15,7 +15,8 @@ import {
   redact,
   UserError,
   continuationSchema,
-  overlap,
+  scopeOverlap,
+  agentSchema,
 } from "./domain.ts";
 import type { AgentInput, UsageLedger } from "./domain.ts";
 import { accountProvider } from "./account-openai.ts";
@@ -139,11 +140,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
     const conflict = active.some(
       (run) =>
         run.agentId === agentId ||
-        (run.snapshot.project.origin === project.origin &&
-          overlap(agent, {
-            ...run.snapshot.agent,
-            projectId: agent.projectId,
-          })),
+        scopeOverlap({ agent, project }, run.snapshot),
     );
     if (
       conflict ||
@@ -325,6 +322,7 @@ export async function enqueue(
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
     await requireBillingCard(store);
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    agentSchema.parse(agent);
     const replay = Boolean(fix || agent.regression);
     if (agent.mode === "vanilla" && !replay) {
       await store.query(
@@ -432,6 +430,7 @@ export async function command(
   }
   return store.transaction(async () => {
     const run = await store.get("run", runId);
+    if (name === "resume") agentSchema.parse(run.snapshot.agent);
     ensure(
       !run.fixCheck || name !== "message",
       "A fix check cannot change its saved procedure.",
@@ -534,6 +533,7 @@ export async function continueRun(
       return receipt.response;
     }
     const run = await store.get("run", runId);
+    agentSchema.parse(run.snapshot.agent);
     ensure(
       !run.billing?.budgetIncludesMarkup,
       "This test has a fixed budget. Start a new run to add time or budget.",
@@ -630,11 +630,7 @@ export async function continueRun(
       !active.some(
         (other) =>
           other.agentId === run.agentId ||
-          (other.snapshot.project.origin === run.snapshot.project.origin &&
-            overlap(run.snapshot.agent, {
-              ...other.snapshot.agent,
-              projectId: run.snapshot.agent.projectId,
-            })),
+          scopeOverlap(run.snapshot, other.snapshot),
       ),
       "An unfinished run overlaps this assignment. Stop it before continuing.",
       409,

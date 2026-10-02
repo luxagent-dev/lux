@@ -1,9 +1,11 @@
 import type { Storage } from "./storage.ts";
-import { overlap } from "./domain.ts";
+import { scopeOverlap } from "./domain.ts";
 import type { Project } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { activeLuxTest } from "./self-test.ts";
+import { loginScopeError, usesLogin } from "./scope.ts";
+import { LOGIN_CREDENTIAL } from "./login-credentials.ts";
 
 export interface PreflightCheck {
   label: string;
@@ -20,16 +22,15 @@ export async function preflight(
   const project = await store.get("project", agent.projectId);
   const active = await store.active();
   const selfTestActive = activeLuxTest(active);
-  const conflict = active.find(
-    (run) =>
-      run.snapshot.project.origin === project.origin &&
-      overlap(agent, { ...run.snapshot.agent, projectId: agent.projectId }),
+  const conflict = active.find((run) =>
+    scopeOverlap({ agent, project }, run.snapshot),
   );
   const credentialNames =
     agent.mode === "vanilla"
       ? []
       : [
           project.credentialEnv,
+          ...(usesLogin(agent.task) ? [LOGIN_CREDENTIAL] : []),
           ...(agent.software?.credentials.map((item) =>
             softwareSecretName(item.variable),
           ) ?? []),
@@ -42,6 +43,18 @@ export async function preflight(
             .map((connection) => connection.credentialEnv),
         ].filter((name): name is string => Boolean(name));
   const checks: PreflightCheck[] = [
+    ...(usesLogin(agent.task) && agent.mode !== "vanilla"
+      ? [
+          {
+            label: "Login scope",
+            status: loginScopeError(agent)
+              ? ("fail" as const)
+              : ("pass" as const),
+            detail:
+              loginScopeError(agent) || "The scope permits login submission.",
+          },
+        ]
+      : []),
     ...(agent.regression
       ? [
           {

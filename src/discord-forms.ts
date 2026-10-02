@@ -1,3 +1,4 @@
+import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import { createHash } from "node:crypto";
 import {
   LabelBuilder,
@@ -32,7 +33,7 @@ export function formVersion(agent: Agent, section: FormSection) {
   const keys = {
     basics: ["name", "role", "task"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
-    guardrails: ["strictBrowserScope", "requireCleanup"],
+    guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
     rule: ["rules"],
     schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
     timing: [
@@ -153,6 +154,14 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
       );
   } else if (section === "guardrails") {
     modal.setTitle("Optional guardrails").addLabelComponents(
+      discordField(
+        "origins",
+        "Additional approved origins",
+        (agent.additionalOrigins ?? []).join("\n"),
+        4000,
+        false,
+        "One URL per line. These sites can receive the test credentials.",
+      ),
       select(
         "strictBrowserScope",
         "Restrict page dependencies to test scope",
@@ -178,7 +187,7 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         "minutes",
         "Maximum minutes (scoped runs)",
         String(agent.maxMinutes),
-        3,
+        4,
       ),
       discordField(
         "actions",
@@ -471,7 +480,7 @@ export function parseFormSave(argument: string, agent: Agent) {
   const keys = {
     basics: ["name", "role", "task"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
-    guardrails: ["strictBrowserScope", "requireCleanup"],
+    guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
     schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
     timing: [
       "intervalMinutes",
@@ -543,6 +552,10 @@ export function agentFormCommand(
         }
       : section === "guardrails"
         ? {
+            additionalOrigins: (get("origins") ?? "")
+              .split(/\r?\n/)
+              .map((value) => value.trim())
+              .filter(Boolean),
             strictBrowserScope:
               z.enum(["true", "false"]).parse(one("strictBrowserScope")) ===
               "true",
@@ -551,7 +564,7 @@ export function agentFormCommand(
           }
         : section === "budget"
           ? {
-              maxMinutes: number("minutes", 1, 1440),
+              maxMinutes: number("minutes", 1, MAX_RUN_MINUTES),
               maxActions: number("actions", 5, 1000),
               maxFindings: number("findings", 1, 50),
               maxCostCents: number("costCents", 1, 100000),

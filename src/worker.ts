@@ -4,6 +4,7 @@ import { ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { LoginCredentials } from "./domain.ts";
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
+import { MAX_WORKER_MINUTES } from "./run-limits.ts";
 
 const runId = process.env.LUX_RUN_ID,
   origin = process.env.APP_ORIGIN,
@@ -17,7 +18,7 @@ ensure(
 // This timer is independent of the agent, network calls, and pause state.
 setTimeout(
   () => process.exit(1),
-  Math.min(hardEnd - Date.now(), 250 * 60000),
+  Math.min(hardEnd - Date.now(), MAX_WORKER_MINUTES * 60000),
 ).unref();
 const rpc = remoteConnection(origin, runId, token),
   store = remoteStore(rpc),

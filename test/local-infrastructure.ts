@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import {
   S3Client,
@@ -27,8 +28,10 @@ import { createTarget } from "./target.ts";
 import { saveLogin } from "../src/login-credentials.ts";
 import { until } from "../scripts/local.ts";
 import { migrate } from "../scripts/migrate.ts";
+import { changeAllowance } from "../src/account-allowances.ts";
 
 assert.equal(process.env.LUX_RUNTIME, "local");
+process.env.LUX_MONTHLY_MINUTES = "2000";
 assert.match(
   new URL(process.env.LUX_TEST_DATABASE_URL!).pathname,
   /^\/lux_test_/,
@@ -48,7 +51,7 @@ for (const key of [
   process.env[key] = "local-test";
 const pool = database();
 await migrate(pool);
-const owner = `local-test:${randomUUID()}`,
+const owner = `clerk:user_local_${randomUUID().replaceAll("-", "")}`,
   store = new PostgresStore(owner);
 const workers = new Podman();
 const testLogin = {
@@ -346,6 +349,12 @@ const s3 = new S3Client({
   forcePathStyle: true,
 });
 try {
+  await changeAllowance(store, "local-test", {
+    concurrentRuns: 2,
+    monthlyMinutes: 2000,
+    reason: "Verify the 24-hour worker expiry.",
+    applyToUserLimits: true,
+  });
   await pool.query(
     "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
     [owner, seal("sk-local-test-only", `${owner}:openai`)],
@@ -365,7 +374,7 @@ try {
       name: "Login",
       projectId: project.id,
       task: "Invalid credentials must return HTTP 401.",
-      maxMinutes: 3,
+      maxMinutes: 1440,
       maxActions: 30,
       rules: [
         { path: "/api/test-login", methods: ["POST"], effect: "session" },
@@ -385,6 +394,7 @@ try {
   );
   await saveLogin(store, project.id, testLogin);
   const run = await enqueue(store, agent.id);
+  await store.update("agent", agent.id, { maxMinutes: 3 });
   await assert.rejects(
     () => enqueue(store, agent.id),
     /overlap|unfinished|active/i,
@@ -397,6 +407,14 @@ try {
   assert(machine, "Dispatcher must create a real Podman worker.");
   const inspect = JSON.parse(await podman(["inspect", machine.id]))[0];
   const env = inspect.Config.Env as string[];
+  const workerExpiresAt = Number(
+    env.find((value) => value.startsWith("LUX_EXPIRES_AT="))!.split("=")[1],
+  );
+  assert(run.deadline >= Date.now() + 1439 * 60000);
+  assert(
+    workerExpiresAt >= Date.now() + 1449 * 60000,
+    "A 24-hour run must not receive an earlier worker expiry.",
+  );
   assert(
     !env.some((value) =>
       /^(OPENAI_API_KEY|DATABASE_URL|AWS_SECRET_ACCESS_KEY|FLY_API_TOKEN)=/.test(
@@ -533,6 +551,7 @@ try {
     agentSchema.parse({
       ...agent,
       name: "Continue after cleanup",
+      maxMinutes: 3,
       projectId: continuationProject.id,
       maxActions: 5,
     }),
@@ -712,6 +731,24 @@ try {
     expired.config.metadata!.lux_attempt!,
   );
   assert.equal((await workers.list()).length, 0);
+  await writeFile(
+    "/tmp/lux-worker-24-hours.json",
+    JSON.stringify(
+      {
+        command: "npm run test:local",
+        maxMinutes: run.snapshot.agent.maxMinutes,
+        deadline: run.deadline,
+        workerExpiresAt,
+        workerImage: process.env.LUX_WORKER_IMAGE,
+        verifiedFinding: findings.some(
+          (finding) => finding.status === "confirmed",
+        ),
+        workersRemoved: true,
+      },
+      null,
+      2,
+    ),
+  );
   console.log(
     "Local infrastructure passed: real browser worker, pause/resume/stop, independent verification, negative control, target cleanup, schedules, uncertain creation recovery, encrypted private evidence, export isolation, worker expiry, and confirmed container removal.",
   );

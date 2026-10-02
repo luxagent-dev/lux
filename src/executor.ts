@@ -4,12 +4,19 @@ import {
   redactEvidence,
   redactRecord,
 } from "./finding-report.ts";
-import type { Browser, BrowserContext, Page, Route } from "playwright";
+import type { Browser, BrowserContext, Page, Route, Dialog } from "playwright";
 import { CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ensure, inScope, matches, redact, secretVariants } from "./domain.ts";
+import {
+  ensure,
+  inScope,
+  matches,
+  redact,
+  secretVariants,
+  targetOrigins,
+} from "./domain.ts";
 import type { Run, Evidence, Observation, TraceStep } from "./domain.ts";
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
 import { safeRequest } from "./network.ts";
@@ -37,6 +44,8 @@ interface Identity {
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
   pending: Set<Promise<void>>;
+  dialogs: Map<Page, Dialog>;
+  dialogReady?: () => void;
 }
 export class Executor {
   store: Storage;
@@ -106,17 +115,14 @@ export class Executor {
         body.includes(value),
       )
     )
-      return;
+      return false;
     ensure(
       method === "POST" &&
-        run.snapshot.agent.rules.some(
-          (rule) =>
-            rule.effect === "session" &&
-            rule.methods.includes("POST") &&
-            matches(new URL(url).pathname, rule.path),
-        ),
-      "Send saved login credentials only to an authorized POST session path.",
+        this.login.projectId === run.snapshot.project.id &&
+        targetOrigins(run.snapshot).includes(new URL(url).origin),
+      "Send saved login credentials by POST to an approved origin.",
     );
+    return true;
   }
   constructor(store: Storage) {
     this.store = store;
@@ -138,6 +144,7 @@ export class Executor {
         assets: new Map(),
         assetBytes: 0,
         pending: new Set(),
+        dialogs: new Map(),
       };
       this.identities.set(key, identity);
     }
@@ -185,6 +192,7 @@ export class Executor {
     cleanup = false,
     background = false,
     countAction = true,
+    body = "",
   ) {
     if (countAction) await this.store.reserveAction(run.id, cleanup);
     const current = await this.currentRun(run.id, countAction);
@@ -235,17 +243,20 @@ export class Executor {
           !u.password),
       `Outside scope: ${method} ${u.origin}${u.pathname}`,
     );
+    const login = this.loginRequest(run, u.href, method, body);
     if (
       !cleanup &&
       run.snapshot.agent.requireCleanup !== false &&
       !["GET", "HEAD", "OPTIONS"].includes(method)
     ) {
-      const sessionWrite = run.snapshot.agent.rules.some(
-        (r) =>
-          r.effect === "session" &&
-          r.methods.includes(method as (typeof r.methods)[number]) &&
-          matches(u.pathname, r.path),
-      );
+      const sessionWrite =
+        login ||
+        run.snapshot.agent.rules.some(
+          (r) =>
+            r.effect === "session" &&
+            r.methods.includes(method as (typeof r.methods)[number]) &&
+            matches(u.pathname, r.path),
+        );
       ensure(
         sessionWrite ||
           (await this.store.forRun("resource", run.id)).some(
@@ -305,11 +316,12 @@ export class Executor {
       body?: string;
       identity: string;
       headers?: Record<string, string>;
+      useCredentials?: boolean;
     },
     cleanup = false,
   ): Promise<Evidence> {
     const identity = this.identity(run, args.identity);
-    const url = await this.guard(run, args.url, args.method, cleanup);
+    const url = new URL(args.url, run.snapshot.project.origin).href;
     const headers: Record<string, string> = Object.fromEntries(
       Object.entries({
         accept: "application/json",
@@ -318,14 +330,33 @@ export class Executor {
     );
     for (const key of Object.keys(headers)) {
       ensure(
-        !/^(host|cookie|authorization|proxy-authorization|connection|transfer-encoding|content-length)$/i.test(
+        !/^(host|proxy-authorization|connection|transfer-encoding|content-length)$/i.test(
           key,
         ),
-        "Use the project credential or the identity session for authentication.",
+        "Transport headers cannot be changed.",
       );
       headers[key] = this.resolve(headers[key]!, identity, run);
+      if (key === "authorization" || key === "cookie") {
+        const values =
+          key === "authorization"
+            ? [headers[key]!, headers[key]!.replace(/^\S+\s+/, "")]
+            : [
+                headers[key]!,
+                ...headers[key]!.split(";").map((cookie) =>
+                  cookie.slice(cookie.indexOf("=") + 1).trim(),
+                ),
+              ];
+        values
+          .filter(Boolean)
+          .forEach((value, index) =>
+            identity.secrets.set(
+              `header-${key}-${index}-${identity.secrets.size}`,
+              value,
+            ),
+          );
+      }
     }
-    if (identity.context)
+    if (args.useCredentials !== false && identity.context)
       for (const cookie of await identity.context.cookies(url)) {
         await identity.jar.setCookie(
           `${cookie.name}=${cookie.value}; Domain=${cookie.domain}; Path=${cookie.path}${cookie.secure ? "; Secure" : ""}${cookie.httpOnly ? "; HttpOnly" : ""}`,
@@ -333,9 +364,18 @@ export class Executor {
         );
       }
     const cookie = await identity.jar.getCookieString(url);
-    if (cookie) headers.cookie = cookie;
+    if (
+      args.useCredentials !== false &&
+      cookie &&
+      !Object.hasOwn(headers, "cookie")
+    )
+      headers.cookie = cookie;
     const env = run.snapshot.project.credentialEnv;
-    if (env) {
+    if (
+      args.useCredentials !== false &&
+      env &&
+      !Object.hasOwn(headers, "authorization")
+    ) {
       ensure(process.env[env], "Project credential is missing.");
       headers.authorization = `Bearer ${process.env[env]}`;
     }
@@ -390,7 +430,7 @@ export class Executor {
       resolvedBody = args.body
         ? this.resolve(args.body, identity, run)
         : undefined;
-    this.loginRequest(run, url, args.method, resolvedBody || "");
+    await this.guard(run, url, args.method, cleanup, false, true, resolvedBody);
     const response = await safeRequest(url, {
       method: args.method,
       headers,
@@ -407,7 +447,7 @@ export class Executor {
       ? []
       : checkOpenApiResponse(
           run.snapshot.agent.expectations,
-          run.snapshot.project.origin,
+          targetOrigins(run.snapshot),
           args.method,
           url,
           response,
@@ -449,9 +489,20 @@ export class Executor {
         viewport: { width: 1280, height: 720 },
       });
       identity.context = context;
-      await context.grantPermissions(["clipboard-read", "clipboard-write"], {
-        origin: run.snapshot.project.origin,
+      context.on("dialog", (dialog) => {
+        const page = dialog.page();
+        if (!page) {
+          void dialog.dismiss();
+          return;
+        }
+        identity.dialogs.set(page, dialog);
+        identity.page = page;
+        identity.dialogReady?.();
       });
+      for (const origin of targetOrigins(run.snapshot))
+        await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+          origin,
+        });
       await context.routeWebSocket("**/*", (route) => route.close());
       const handleRequest = async (route: Route) => {
         const parent = activeTrace.get(run.id);
@@ -484,9 +535,12 @@ export class Executor {
             false,
             background,
             false,
+            request.postData() || "",
           );
           const headers = await request.allHeaders();
-          const external = new URL(url).origin !== run.snapshot.project.origin;
+          const external = !targetOrigins(run.snapshot).includes(
+            new URL(url).origin,
+          );
           if (external) {
             const outgoing = request.url() + (request.postData() || "");
             ensure(
@@ -497,12 +551,6 @@ export class Executor {
             );
             stripDependencyCredentials(headers);
           }
-          this.loginRequest(
-            run,
-            url,
-            request.method(),
-            request.postData() || "",
-          );
           for (const key of ["host", "connection", "content-length"])
             delete headers[key];
           const cached =
@@ -562,7 +610,7 @@ export class Executor {
             const body = response.bytes.toString("utf8");
             const contractChecks = checkOpenApiResponse(
               run.snapshot.agent.expectations,
-              run.snapshot.project.origin,
+              targetOrigins(run.snapshot),
               request.method(),
               url,
               response,
@@ -605,9 +653,13 @@ export class Executor {
       });
       const page = await context.newPage();
       identity.page = page;
-      const cookies = await identity.jar.getCookies(
-        run.snapshot.project.origin,
-      );
+      const cookies = (
+        await Promise.all(
+          targetOrigins(run.snapshot).map((origin) =>
+            identity.jar.getCookies(origin),
+          ),
+        )
+      ).flat();
       await context.addCookies(
         cookies.map((cookie) => ({
           name: cookie.key,
@@ -627,14 +679,22 @@ export class Executor {
         }
         popup.setDefaultTimeout(8000);
         popup.setDefaultNavigationTimeout(30000);
-        popup.on("dialog", (dialog) => void dialog.dismiss());
         identity.page = popup;
       });
-      page.on("dialog", (dialog) => void dialog.dismiss());
       page.setDefaultTimeout(8000);
       page.setDefaultNavigationTimeout(30000);
     }
     return { page: identity.page, identity };
+  }
+  private async interact(identity: Identity, action: () => Promise<unknown>) {
+    const opened = new Promise<void>((resolve) => {
+      identity.dialogReady = resolve;
+    });
+    try {
+      await Promise.race([action(), opened]);
+    } finally {
+      delete identity.dialogReady;
+    }
   }
   async browserAction(
     run: Run,
@@ -651,14 +711,40 @@ export class Executor {
   ): Promise<Evidence> {
     let { page, identity } = await this.page(run, args.identity);
     identity.blocked = [];
+    ensure(
+      !identity.dialogs.has(page) ||
+        [
+          "inspect",
+          "accept_dialog",
+          "dismiss_dialog",
+          "tab",
+          "close_tab",
+        ].includes(args.action),
+      "Accept or dismiss the open dialog before another page action.",
+    );
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
       const url = await this.guard(run, args.url, "GET");
-      await page.goto(url, { waitUntil: "domcontentloaded" });
+      await this.interact(identity, () =>
+        page.goto(url, { waitUntil: "domcontentloaded" }),
+      );
     } else {
       // UI inspection and tab recovery do not send a request. Routes enforce network scope.
       await this.store.reserveAction(run.id, false);
-      if (args.action === "tab") {
+      if (["accept_dialog", "dismiss_dialog"].includes(args.action)) {
+        const dialog = identity.dialogs.get(page);
+        ensure(dialog, "No browser dialog is open.");
+        const value =
+          args.value === undefined
+            ? undefined
+            : this.resolve(args.value, identity, run);
+        identity.dialogs.delete(page);
+        await this.interact(identity, () =>
+          args.action === "accept_dialog"
+            ? dialog.accept(value)
+            : dialog.dismiss(),
+        );
+      } else if (args.action === "tab") {
         const pages = identity.context!.pages();
         const index = Number(args.value);
         ensure(
@@ -687,27 +773,34 @@ export class Executor {
           !args.value.startsWith("{{")
         )
           identity.secrets.set("typed-password", args.value);
-        await page
-          .locator(args.selector)
-          .fill(this.resolve(args.value, identity, run, true));
+        await this.interact(identity, () =>
+          page
+            .locator(args.selector!)
+            .fill(this.resolve(args.value!, identity, run, true)),
+        );
       } else if (args.action === "click") {
         ensure(args.selector, "Click needs a selector.");
         const linkOpensTab = await page
           .locator(args.selector)
           .evaluate((el) => el.closest("a")?.target === "_blank");
         if (linkOpensTab) {
-          const [popup] = await Promise.all([
-            page.waitForEvent("popup"),
-            page.locator(args.selector).click(),
-          ]);
-          identity.page = popup;
-        } else await page.locator(args.selector).click();
+          await this.interact(identity, async () => {
+            const [popup] = await Promise.all([
+              page.waitForEvent("popup"),
+              page.locator(args.selector!).click(),
+            ]);
+            identity.page = popup;
+          });
+        } else
+          await this.interact(identity, () =>
+            page.locator(args.selector!).click(),
+          );
       } else if (args.action === "press") {
         ensure(
           args.key && args.key.length <= 100,
           "A browser key or shortcut is required.",
         );
-        await page.keyboard.press(args.key);
+        await this.interact(identity, () => page.keyboard.press(args.key!));
       } else if (args.action === "hover") {
         ensure(args.selector, "Hover needs a selector.");
         await page.locator(args.selector).hover();
@@ -716,7 +809,9 @@ export class Executor {
           args.selector && args.value !== undefined,
           "Select needs a selector and value.",
         );
-        await page.locator(args.selector).selectOption(args.value);
+        await this.interact(identity, () =>
+          page.locator(args.selector!).selectOption(args.value!),
+        );
       } else if (args.action === "resize") {
         ensure(
           Number.isInteger(args.width) &&
@@ -736,7 +831,9 @@ export class Executor {
           await page.locator(args.selector).scrollIntoViewIfNeeded();
         else await page.mouse.wheel(0, args.value === "up" ? -600 : 600);
       } else if (args.action === "reload")
-        await page.reload({ waitUntil: "domcontentloaded" });
+        await this.interact(identity, () =>
+          page.reload({ waitUntil: "domcontentloaded" }),
+        );
       else
         ensure(
           ["inspect", "accessibility", "screenshot", "clipboard"].includes(
@@ -747,8 +844,28 @@ export class Executor {
     }
     if (identity.page !== page) {
       page = identity.page!;
-      await page.waitForLoadState("domcontentloaded");
+      if (!identity.dialogs.has(page))
+        await this.interact(identity, () =>
+          page.waitForLoadState("domcontentloaded"),
+        );
     }
+    const dialog = identity.dialogs.get(page);
+    if (dialog)
+      return this.evidence(
+        run,
+        "browser",
+        args,
+        {
+          url: page.url(),
+          dialog: {
+            type: dialog.type(),
+            message: dialog.message(),
+            defaultValue: dialog.defaultValue(),
+          },
+          blocked: identity.blocked,
+        },
+        identity,
+      );
     if (args.action === "screenshot")
       ensure(
         (await this.store.countScreenshots(run.id)) < 10,

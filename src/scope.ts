@@ -52,3 +52,20 @@ export function isDefaultScope(rules: z.infer<typeof ruleSchema>[]): boolean {
     HTTP_METHODS.every((method) => rule.methods.includes(method))
   );
 }
+
+export function usesLogin(task: string): boolean {
+  return /\{\{login:(username|password)\}\}/.test(task);
+}
+
+export function loginScopeError(agent: {
+  task: string;
+  mode: string;
+  rules: z.infer<typeof ruleSchema>[];
+}): string | undefined {
+  if (
+    agent.mode !== "vanilla" &&
+    usesLogin(agent.task) &&
+    !agent.rules.some((rule) => rule.methods.includes("POST"))
+  )
+    return "Allow a POST path for login.";
+}

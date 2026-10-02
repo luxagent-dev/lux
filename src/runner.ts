@@ -16,13 +16,15 @@ import { schemas, toolDefinitions } from "./tools.ts";
 import {
   evidenceText,
   ensure,
-  overlap,
+  scopeOverlap,
+  sameEndpoint,
   inScope,
   fingerprint,
   checkAssertion,
   evaluateAssertion,
   canPropose,
   MODEL,
+  agentSchema,
 } from "./domain.ts";
 import type { Run, Evidence, Finding, Resource } from "./domain.ts";
 import { prepareFix, matchingFixEvidence } from "./fix-check.ts";
@@ -66,6 +68,7 @@ export class Runner {
     return await this.store.transaction(async () => {
       const savedAgent =
         fix?.snapshot.agent || (await this.store.get("agent", agentId));
+      agentSchema.parse(savedAgent);
       if (!fix && savedAgent.regression) {
         const project = await this.store.get("project", savedAgent.projectId);
         ensure(
@@ -100,10 +103,8 @@ export class Runner {
         "This agent already has an unfinished run.",
         409,
       );
-      const conflict = active.find(
-        (r) =>
-          r.snapshot.project.origin === project.origin &&
-          overlap(agent, { ...r.snapshot.agent, projectId: agent.projectId }),
+      const conflict = active.find((r) =>
+        scopeOverlap({ agent, project }, r.snapshot),
       );
       ensure(
         !conflict,
@@ -232,6 +233,7 @@ export class Runner {
         "Pause requested. New test actions are blocked.",
       );
     } else if (command === "resume") {
+      agentSchema.parse(run.snapshot.agent);
       ensure(
         ["paused", "blocked"].includes(run.state),
         "Only a paused or blocked run can resume.",
@@ -331,7 +333,7 @@ Report only defects that require a correction to the tested product. Explain the
 The final user-facing output must contain only confirmed defects backed by saved evidence and independent reproduction. Do not present candidates, unresolved suspicions, blocked coverage, or tool errors as findings. Keep diagnostic details in activity and evidence. If nothing is confirmed, say "No confirmed defects found"; do not claim the product is bug-free or that blocked work passed. Never replace verification with a confidence percentage.
 If requireCleanup is enabled, register cleanup before resource writes. Otherwise, ordinary scoped interactions can run without a cleanup plan; still register cleanup for disposable records you create. Prefer test identifiers that make deletion and absence checks possible before creation. If a HTTP result creates an ID, provide cleanup templates using {{response.id}}. When requireCleanup is enabled, browser resource writes require prior registration with known identifiers. Never expose credentials. Use {{secret:password}} for generated passwords; the tool resolves it privately. Credentials and browser sessions do not survive server restart: establish a fresh identity after recovery.
 Record individual blocked checks and keep testing other useful surfaces. Call report_blocker only when no useful authorized testing can continue because of missing access, scope, expectations, or setup. At completion use finish; text alone does not mark a run complete.
-If a test login is configured, use {{login:username}} and {{login:password}} as complete browser fill values or JSON/form POST field values. These references resolve only in the worker; never request or print their values. They are not API bearer tokens. Login still requires an authorized session write path. Do not delete the supplied account or change its password.
+If a test login is configured, use {{login:username}} and {{login:password}} as complete browser fill values or JSON/form POST field values. These references resolve only in the worker; never request or print their values. They are not API bearer tokens. A scoped password POST to an approved target origin is a login operation and does not require resource cleanup registration. Do not delete the supplied account or change its password.
 ${run.phase === "verify" ? "You are the verifier. Review the candidate skeptically. Reproduce with a fresh identity using only the same authorized scope. Verify the expected behavior has a valid basis and the violation requires a product correction. Rule out test setup errors, tool restrictions, and expected validation before confirming. For confirmation, supply actual and steps based only on your independent reproduction. Correct candidate errors, include relevant tested versions, and state if repeated attempts differ. Your explanation must cite the reproduced failure and its concrete impact. Call verdict. If safe reproduction is impossible, return unresolved." : "You are the explorer. Submit one candidate at a time. The application performs verification separately."}
 Project: ${JSON.stringify(this.executor.redact(run.snapshot.project))}
 Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
@@ -489,11 +491,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         const conflict = (await this.store.active()).some(
           (run) =>
             run.agentId === agent.id ||
-            (run.snapshot.project.origin === project.origin &&
-              overlap(agent, {
-                ...run.snapshot.agent,
-                projectId: agent.projectId,
-              })),
+            scopeOverlap({ agent, project }, run.snapshot),
         );
         if (
           conflict ||
@@ -912,8 +910,11 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         e.observation.url &&
         (finding.surface.startsWith("command://")
           ? e.observation.url === finding.surface
-          : new URL(e.observation.url, run.snapshot.project.origin).pathname ===
-            new URL(finding.surface, run.snapshot.project.origin).pathname) &&
+          : sameEndpoint(
+              e.observation.url,
+              finding.surface,
+              run.snapshot.project.origin,
+            )) &&
         (!finding.method || e.action.method === finding.method) &&
         !checkAssertion(e, finding.assertion),
     );
@@ -1302,9 +1303,11 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           e.observation.url &&
           (args.surface.startsWith("command://")
             ? e.observation.url === args.surface
-            : new URL(String(e.observation.url), run.snapshot.project.origin)
-                .pathname ===
-              new URL(args.surface, run.snapshot.project.origin).pathname),
+            : sameEndpoint(
+                String(e.observation.url),
+                args.surface,
+                run.snapshot.project.origin,
+              )),
       );
       const usable = atSurface.filter((e) => canPropose(e, args.assertion));
       const failures = usable.filter((e) => !checkAssertion(e, args.assertion));
@@ -1407,18 +1410,6 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
     if (name === "report_blocker") {
       const args = schemas.report_blocker.parse(raw);
-      if (
-        run.snapshot.agent.mode === "first" &&
-        !(await this.store.forRun("finding", run.id)).some(
-          (finding) => finding.status === "confirmed",
-        ) &&
-        (await this.store.forRun("coverage", run.id)).some(
-          (check) => check.status === "passed",
-        )
-      )
-        throw new Error(
-          "This first-bug run has completed useful checks and still has no confirmed bug. Record this check as blocked and continue with another authorized surface until a bug is confirmed or the run limit is reached.",
-        );
       await this.store.update("run", run.id, {
         state: "pausing",
         error: args.reason,
