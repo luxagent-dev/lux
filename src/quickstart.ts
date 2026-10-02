@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { accountProvider, providerError } from "./account-openai.ts";
-import { MODEL, ensure, projectSchema } from "./domain.ts";
+import { MODEL, ensure, projectSchema, agentDraftSchema } from "./domain.ts";
+import { DEFAULT_TEST } from "./test-defaults.ts";
 import { safeRequest } from "./network.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { softwarePlanSchema } from "./software-plan.ts";
+import { requireBillingCard } from "./billing.ts";
 
 export const quickstartInput = z
   .object({
@@ -92,6 +94,14 @@ async function pinnedVersion(name: string, requested: string) {
 
 export async function planQuickstart(store: PostgresStore, input: unknown) {
   const { prompt } = quickstartInput.parse(input);
+  await requireBillingCard(store);
+  if (/^https?:\/\/\S+$/.test(prompt)) {
+    const project = projectSchema.parse({
+      origin: prompt,
+      references: [prompt],
+    });
+    return { prompt, project, agent: agentDraftSchema.parse({}) };
+  }
   const references = referenceUrls(prompt);
   const sources = await Promise.all(
     references.slice(0, 2).map(async (url) => ({
@@ -251,9 +261,9 @@ export async function planQuickstart(store: PostgresStore, input: unknown) {
       software,
       mode: "first",
       maxFindings: 1,
-      maxMinutes: 240,
+      maxMinutes: DEFAULT_TEST.maxMinutes,
       maxActions: 1000,
-      maxCostCents: 100,
+      maxCostCents: DEFAULT_TEST.maxCostCents,
       intervalMinutes: 0,
     },
   };

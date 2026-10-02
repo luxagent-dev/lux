@@ -116,8 +116,8 @@ export function QuickStart({
             required
             rows={3}
             maxLength={11_500}
-            placeholder="Find a bug in Stripe Directory https://docs.stripe.com/directory"
-            description="Give Lux a URL, documentation, or other context. Lux will show the test plan before it starts."
+            placeholder="https://example.com"
+            description="Default: find any bug, up to $1, within 24 hours."
           />
           <Button type="submit" className="primary-action" disabled={working}>
             {working ? "Preparing test…" : "Prepare test"}
@@ -186,7 +186,8 @@ export function QuickStart({
               <p>
                 <strong>Projected cost limit:</strong> $
                 {(proposal.agent.maxCostCents / 100).toFixed(2)}. This run stops
-                after the first confirmed bug.
+                after the first confirmed bug or{" "}
+                {proposal.agent.maxMinutes / 60} hours.
               </p>
               {proposal.agent.software ? (
                 <>

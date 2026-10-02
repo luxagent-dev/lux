@@ -75,6 +75,11 @@ try {
     await page.getByText("API key configured", { exact: true }).isHidden(),
   );
   await page.locator("#new-agent").click();
+  assert.equal(await page.locator("#f-task").inputValue(), "Find any bug.");
+  await page.screenshot({
+    path: "/tmp/lux-default-start-desktop.png",
+    animations: "disabled",
+  });
   assert.equal(
     await page
       .locator("#save-run-editor")
@@ -272,7 +277,7 @@ try {
   const savedAgent = app.store.list("agent")[0]!;
   assert.equal(savedAgent.maxFindings, 1);
   assert.equal(savedAgent.role, "Customer");
-  assert.equal(savedAgent.maxMinutes, 240);
+  assert.equal(savedAgent.maxMinutes, 1440);
   assert.equal(savedAgent.maxActions, 1000);
   assert.equal(savedAgent.rules[0]!.effect, "resource");
   assert.equal(savedAgent.rules[1]!.effect, "session");
@@ -1715,6 +1720,39 @@ try {
     ),
   );
   await pollingPage.close();
+  const billingPage = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+  });
+  await billingPage.route("**/api/account/billing", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        cardPresent: false,
+        availableUsdMicros: 0,
+        creditEnd: "2099-12-31T00:00:00.000Z",
+        purchases: [],
+      },
+    }),
+  );
+  await billingPage.goto(`${app.origin}/?billing=setup`);
+  await billingPage
+    .getByRole("button", { name: "Add card and $1 credits", exact: true })
+    .waitFor();
+  await billingPage
+    .getByText("No automatic recharge.", { exact: true })
+    .waitFor();
+  await billingPage.screenshot({
+    path: "/tmp/lux-card-start-mobile.png",
+    animations: "disabled",
+  });
+  assert(
+    await billingPage
+      .locator("#billing-dialog")
+      .evaluate(
+        (element) => element.getBoundingClientRect().right <= innerWidth,
+      ),
+  );
+  await billingPage.close();
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",

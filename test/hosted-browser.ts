@@ -751,9 +751,10 @@ try {
       "sk-test-browser-openai",
     ),
   );
-  await pool.query("UPDATE lux_limits SET monthly_minutes=300 WHERE owner=$1", [
-    owner,
-  ]);
+  await pool.query(
+    "UPDATE lux_limits SET monthly_minutes=1450 WHERE owner=$1",
+    [owner],
+  );
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByText("OpenAI access", { exact: true }).waitFor();
@@ -872,9 +873,10 @@ try {
       .isDisabled(),
   );
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await pool.query("UPDATE lux_limits SET monthly_minutes=300 WHERE owner=$1", [
-    owner,
-  ]);
+  await pool.query(
+    "UPDATE lux_limits SET monthly_minutes=3000 WHERE owner=$1",
+    [owner],
+  );
   await page.reload({ waitUntil: "domcontentloaded" });
   await page
     .getByRole("button", { name: "Continue with more allowance", exact: true })

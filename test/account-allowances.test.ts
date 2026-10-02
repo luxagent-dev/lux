@@ -81,7 +81,7 @@ test(
             "utf8",
           ),
         );
-      assert.equal((await accountLimits(store)).monthly_minutes, 300);
+      assert.equal((await accountLimits(store)).monthly_minutes, 1450);
       const operator = "clerk:user_operator_test";
       const request = (
         path: string,
@@ -144,13 +144,13 @@ test(
       assert.equal(
         (await accountLimits(new PostgresStore("clerk:user_other", pool)))
           .monthly_minutes,
-        300,
+        1450,
       );
       const audit = (await pool.query("SELECT * FROM lux_allowance_audit"))
         .rows;
       assert.equal(audit.length, 1);
       assert.equal(audit[0].actor, operator);
-      assert.equal(audit[0].previous_value.allowed_monthly_minutes, 300);
+      assert.equal(audit[0].previous_value.allowed_monthly_minutes, 1450);
       assert.equal(audit[0].new_value.allowed_monthly_minutes, 3000);
       for (const monthlyMinutes of [200, 2500])
         assert.equal(

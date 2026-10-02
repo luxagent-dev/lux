@@ -120,6 +120,7 @@ export class Runner {
           mode: prepaid ? "prepaid" : "customer_key",
           modelPayer: prepaid && fix ? "lux" : "customer",
           markupPercent: prepaid && !fix ? PREPAID_MARKUP_PERCENT : 0,
+          budgetIncludesMarkup: prepaid,
           modelPrice: { ...MODEL_PRICE },
         },
         ...(fix
