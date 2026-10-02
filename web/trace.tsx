@@ -188,7 +188,7 @@ export function TraceView({
               >
                 <span className="trace-step-label">
                   {text}
-                  <small>{description.target || step?.preview}</small>
+                  <small>{description.target || description.preview}</small>
                 </span>
                 <span
                   className={`trace-result${description.failed ? " trace-failed" : ""}`}
@@ -354,7 +354,7 @@ export function TraceView({
             </>
           ) : !item ? (
             <p>No trace data yet.</p>
-          ) : !loaded ? (
+          ) : !loaded || loaded.id !== item.id ? (
             <p>
               <Loader /> Loading trace details…
             </p>

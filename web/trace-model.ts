@@ -14,6 +14,21 @@ export function traceContent(value: unknown): unknown {
     return value;
   }
 }
+// A preview can end inside a JSON object. Show a complete instruction when it
+// is present. Keep the remaining context in the saved content disclosure.
+function previewText(value = "") {
+  if (!/^\s*[\[{]/.test(value)) return value;
+  const instruction = text(object(traceContent(value)).instruction);
+  if (instruction) return instruction;
+  const match = value.match(/"instruction"\s*:\s*("(?:[^"\\]|\\.)*")/);
+  if (!match?.[1]) return "";
+  try {
+    return text(JSON.parse(match[1]));
+  } catch {
+    return "";
+  }
+}
+
 const state = (value: string) => {
   const label = value.replaceAll("_", " ");
   return label.charAt(0).toUpperCase() + label.slice(1);
@@ -95,9 +110,10 @@ export function describeTrace(item: Evidence, related: Evidence[] = []) {
         .filter(Boolean)
         .join("\n")
     : "";
-  const output =
-    prose ||
-    (evidence
+  const message = prose ? traceContent(prose) : undefined;
+  const output = prose
+    ? text(object(message).instruction) || message
+    : evidence
       ? traceContent(evidence.observation.body)
       : result.output !== undefined ||
           command ||
@@ -105,10 +121,11 @@ export function describeTrace(item: Evidence, related: Evidence[] = []) {
         ? value
         : step?.type === "session"
           ? body.task
-          : undefined);
+          : undefined;
   return {
     action,
     target: target || "",
+    preview: previewText(step?.preview),
     result: error
       ? error
       : typeof exitCode === "number"

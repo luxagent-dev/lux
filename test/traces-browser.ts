@@ -199,6 +199,35 @@ try {
       },
     },
   );
+  const instruction = JSON.stringify({
+    instruction: "Read the saved findings before testing.",
+    knownFindings: {
+      findings: [
+        {
+          id: "context-id-for-details",
+          title: "Known navigation issue",
+          notes: "x".repeat(600),
+        },
+      ],
+    },
+  });
+  await saveTrace(
+    app.store,
+    run,
+    traceStep(run, "item:context-message", {
+      parentId: turn,
+      type: "message",
+      name: "User message",
+      status: "completed",
+      timing: "observed",
+      preview: instruction.slice(0, 500),
+    }),
+    {
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text: instruction }],
+    },
+  );
   const page = await browser.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -212,7 +241,24 @@ try {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const inspector = page.getByRole("region", { name: "Trace details" });
+    const context = page.getByRole("button", { name: /^User message/ });
+    await context.click();
+    await inspector
+      .getByText("Read the saved findings before testing.", { exact: true })
+      .waitFor();
+    assert(!(await context.innerText()).includes("knownFindings"));
+    assert.equal(
+      await inspector.getByText(/context-id-for-details/).count(),
+      0,
+    );
+    await inspector
+      .getByRole("button", { name: "Details", exact: true })
+      .click();
+    await inspector.getByText(/context-id-for-details/).waitFor();
     await page.getByRole("button", { name: /^Call external tool/ }).click();
+    await inspector
+      .getByRole("heading", { name: "Tool result", exact: true })
+      .waitFor();
     await inspector.getByText("Completed", { exact: true }).waitFor();
     assert.equal(await inspector.locator("pre:visible").count(), 0);
     await inspector
