@@ -394,6 +394,7 @@ try {
   );
   await saveLogin(store, project.id, testLogin);
   const run = await enqueue(store, agent.id);
+  await store.update("agent", agent.id, { maxMinutes: 3 });
   await assert.rejects(
     () => enqueue(store, agent.id),
     /overlap|unfinished|active/i,
@@ -461,7 +462,6 @@ try {
     "Worker did not complete the verified finding.",
   );
   const findings = await store.forRun("finding", run.id);
-  await store.update("agent", agent.id, { maxMinutes: 3 });
   assert.equal(findings.filter((f) => f.status === "confirmed").length, 1);
   assert.equal(
     (await store.forRun("coverage", run.id)).find((row) => row.key === "login")!
