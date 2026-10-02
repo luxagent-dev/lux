@@ -114,6 +114,15 @@ test(
           paymentMethod: "fallback",
         }).success,
       );
+      await store.query(
+        "INSERT INTO lux_prepaid_accounts(owner,stripe_customer_id,metronome_customer_id,metronome_contract_id,available_usd_micros) VALUES($1,'cus_payment',$2,$3,0)",
+        [store.owner, randomUUID(), randomUUID()],
+      );
+      await assert.rejects(
+        () => api(runPath, { paymentMethod: "customer_key" }),
+        /Add a card/,
+      );
+      card = true;
       await assert.rejects(
         () => api(runPath, { paymentMethod: "customer_key" }),
         { code: "openai_key_required" },
@@ -133,8 +142,7 @@ test(
       ).json();
       assert(
         !ownCheck.checks.some(
-          (x: { label: string }) =>
-            x.label === "Prepaid credits" || x.label === "Payment card",
+          (x: { label: string }) => x.label === "Prepaid credits",
         ),
       );
       const own = await (
@@ -165,9 +173,10 @@ test(
         own.id,
       ]);
       await store.query(
-        "INSERT INTO lux_prepaid_accounts(owner,stripe_customer_id,metronome_customer_id,metronome_contract_id,available_usd_micros) VALUES($1,'cus_payment',$2,$3,1000000)",
-        [store.owner, randomUUID(), randomUUID()],
+        "UPDATE lux_prepaid_accounts SET available_usd_micros=1000000 WHERE owner=$1",
+        [store.owner],
       );
+      card = false;
       await assert.rejects(() => api(runPath), /Add a card/);
       card = true;
       const credits = await (await api(runPath)).json();

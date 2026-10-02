@@ -1250,9 +1250,8 @@ export async function hostedAPI(
               ? "Lux OpenAI access is unavailable."
               : "Add and validate the account OpenAI key before this run.",
       });
-    if (paymentMethod === "prepaid") {
+    if (process.env.LUX_BILLING_MODE === "prepaid") {
       const balance = await billingStatus(store);
-      const required = prepaidReserveMicros(result.agent.maxCostCents, 0);
       result.checks.push({
         label: "Payment card",
         status: balance.cardPresent ? "pass" : "fail",
@@ -1260,15 +1259,18 @@ export async function hostedAPI(
           ? "A payment card is saved."
           : "Add a card and credits in Billing and credits before starting a run.",
       });
-      result.checks.push({
-        label: "Prepaid credits",
-        status:
-          typeof balance.availableUsdMicros === "number" &&
-          balance.availableUsdMicros >= required
-            ? "pass"
-            : "fail",
-        detail: `This run reserves $${(required / 1000000).toFixed(2)} of prepaid credits. Add credits in Billing and credits if the balance is low.`,
-      });
+      if (paymentMethod === "prepaid") {
+        const required = prepaidReserveMicros(result.agent.maxCostCents, 0);
+        result.checks.push({
+          label: "Prepaid credits",
+          status:
+            typeof balance.availableUsdMicros === "number" &&
+            balance.availableUsdMicros >= required
+              ? "pass"
+              : "fail",
+          detail: `This run reserves $${(required / 1000000).toFixed(2)} of prepaid credits. Add credits in Billing and credits if the balance is low.`,
+        });
+      }
     }
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);

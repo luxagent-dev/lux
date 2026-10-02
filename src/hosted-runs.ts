@@ -327,7 +327,7 @@ export async function enqueue(
   return store.transaction(async () => {
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
     const method = selectedPaymentMethod(paymentMethod);
-    if (method === "prepaid") await requireBillingCard(store);
+    await requireBillingCard(store);
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     agentSchema.parse(agent);
     const replay = Boolean(fix || agent.regression);
