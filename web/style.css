@@ -1013,8 +1013,7 @@ pre {
   font-size: 12px;
 }
 
-.trace-toolbar,
-.trace-inspector-head {
+.trace-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1056,6 +1055,8 @@ pre {
   white-space: pre-wrap;
   line-height: 1.6;
   margin: 16px 0;
+  max-height: 420px;
+  overflow: auto;
 }
 .trace-tree {
   list-style: none;
@@ -1094,6 +1095,43 @@ pre {
   min-width: 0;
   flex: 1;
   overflow-wrap: anywhere;
+}
+.trace-result {
+  max-width: 40%;
+  font-size: 12px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.trace-failed {
+  color: var(--color-kumo-danger);
+}
+.trace-outcome {
+  margin: 12px 0;
+  font-weight: 500;
+}
+.trace-target {
+  color: var(--color-subtle);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.trace-output-fields {
+  margin: 16px 0;
+}
+.trace-output-fields > div {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr);
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.trace-output-fields dt {
+  color: var(--color-subtle);
+}
+.trace-output-fields dd {
+  margin: 0;
+}
+.trace-raw-details {
+  margin-top: 16px;
 }
 .trace-step-label small {
   display: block;
