@@ -7,6 +7,7 @@ import { MODEL, UserError, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { runBillingMode } from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
+import { captureSessionTrace } from "./traces.ts";
 
 export class OpenAIKeyError extends UserError {
   code: string;
@@ -79,6 +80,78 @@ export async function accountProvider(
   cleanup = false,
   run?: Run,
 ) {
+  function traced(api: AgentsAPI) {
+    if (run)
+      api.observe = async (session, final) => {
+        try {
+          const owned = (
+            await store.query(
+              "SELECT phase FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
+              [store.owner, run.id, session.id],
+            )
+          ).rows[0];
+          ensure(owned, "Trace session is outside this run.", 403);
+          const credentials = (
+            await store.query(
+              "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
+              [store.owner, run.snapshot.project.id],
+            )
+          ).rows;
+          const secrets = credentials.flatMap((row) => {
+            const value = unseal(
+              row.value,
+              `${store.owner}:${run.snapshot.project.id}:${row.name}`,
+            );
+            try {
+              const parsed = JSON.parse(value);
+              return [
+                value,
+                ...Object.values(parsed).filter(
+                  (item): item is string => typeof item === "string",
+                ),
+              ];
+            } catch {
+              return [value];
+            }
+          });
+          for (const row of (
+            await store.query(
+              "SELECT hash,value FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",
+              [store.owner, run.id],
+            )
+          ).rows)
+            secrets.push(
+              unseal(row.value, `${store.owner}:trace:${run.id}:${row.hash}`),
+            );
+          const complete = await captureSessionTrace(
+            store,
+            { ...run, phase: owned.phase || run.phase },
+            api,
+            session,
+            secrets,
+          );
+          if (final)
+            ensure(
+              complete,
+              "Trace capture is still in progress. Session cleanup will try again.",
+              409,
+            );
+          if ((await store.get("run", run.id)).traceError)
+            await store.update("run", run.id, { traceError: undefined });
+        } catch (error) {
+          // Cancel paid model work even when trace storage or reads fail. Keep
+          // the session open so cleanup can retry capture without data loss.
+          if (!["idle", "failed"].includes(session.status))
+            await api.cancel(session.id).catch(() => {});
+          const message =
+            "Trace capture needs another attempt. Model cancellation was requested; session cleanup is pending.";
+          if ((await store.get("run", run.id)).traceError !== message)
+            await store.update("run", run.id, { traceError: message });
+          throw error;
+        }
+      };
+    return api;
+  }
   if (
     run
       ? runBillingMode(run) === "prepaid"
@@ -89,7 +162,9 @@ export async function accountProvider(
       "OpenAI service key is unavailable.",
       503,
     );
-    return new AgentsAPI(process.env.OPENAI_API_KEY, cleanup ? 10000 : 30000);
+    return traced(
+      new AgentsAPI(process.env.OPENAI_API_KEY, cleanup ? 10000 : 30000),
+    );
   }
   const row = (
     await store.query(
@@ -103,9 +178,11 @@ export async function accountProvider(
       "Save your own OpenAI key in account settings before starting a run.",
       409,
     );
-  return new AgentsAPI(
-    unseal(row.value, `${store.owner}:openai`),
-    cleanup ? 10000 : 30000,
+  return traced(
+    new AgentsAPI(
+      unseal(row.value, `${store.owner}:openai`),
+      cleanup ? 10000 : 30000,
+    ),
   );
 }
 async function requireIdle(store: PostgresStore) {

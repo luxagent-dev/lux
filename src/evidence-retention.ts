@@ -67,6 +67,10 @@ export async function deleteExpiredEvidence(limit = 5) {
         );
         if (!remaining.rowCount) {
           await store.query(
+            "DELETE FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",
+            [row.owner, row.run_id],
+          );
+          await store.query(
             "DELETE FROM lux_calls WHERE owner=$1 AND run_id=$2 AND state='done'",
             [row.owner, row.run_id],
           );
@@ -93,12 +97,17 @@ export async function deleteExpiredEvidence(limit = 5) {
          AND e.kind='evidence' AND e.data->>'runId'=r.id::text)
        AND (EXISTS (SELECT 1 FROM lux_calls c WHERE c.owner=r.owner
          AND c.run_id=r.id AND c.state='done')
+         OR EXISTS (SELECT 1 FROM lux_trace_secrets s WHERE s.owner=r.owner AND s.run_id=r.id)
          OR EXISTS (SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id
            AND q.state IN ('done','rejected')))
      ORDER BY r.sequence LIMIT $1`,
     [limit],
   );
   for (const row of replay.rows) {
+    await new PostgresStore(row.owner).query(
+      "DELETE FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",
+      [row.owner, row.id],
+    );
     const store = new PostgresStore(row.owner);
     try {
       await store.transaction(async () => {

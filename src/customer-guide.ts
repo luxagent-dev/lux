@@ -248,6 +248,12 @@ export const customerGuide = {
       "Full recorded evidence; may contain sensitive target data",
     ],
     [
+      "GET",
+      "/runs/{id}/trace",
+      "read",
+      "Download the saved agent trace as OpenTelemetry OTLP JSON",
+    ],
+    [
       "POST",
       "/runs/{id}/control",
       "run",

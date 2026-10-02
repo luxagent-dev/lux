@@ -5,6 +5,7 @@ import {
   assertionSchema,
   assertionComparisonSchema,
   activityDetailsSchema,
+  traceStepSchema,
 } from "./domain.ts";
 import { cleanupSchema } from "./tools.ts";
 
@@ -23,7 +24,14 @@ export const workerRecords = {
     .object({
       runId: id,
       phase: z.enum(["explore", "verify", "cleanup"]),
-      kind: z.enum(["http", "browser", "browser_network", "mcp", "computer"]),
+      kind: z.enum([
+        "http",
+        "browser",
+        "browser_network",
+        "mcp",
+        "computer",
+        "trace",
+      ]),
       action: z.record(z.string(), z.unknown()),
       observation: z
         .object({
@@ -35,6 +43,7 @@ export const workerRecords = {
         })
         .passthrough(),
       contextId: id,
+      trace: traceStepSchema.optional(),
     })
     .strict(),
   finding: z

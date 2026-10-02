@@ -6,11 +6,12 @@ import type {
 import { runLimits } from "../src/run-limits.ts";
 // Isolated workflow tests use a disposable SQLite directory.
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { ACTIVE, ensure, evidenceSummary } from "../src/domain.ts";
 import type { Records, RecordBase } from "../src/domain.ts";
+import type { TraceCursor } from "../src/storage.ts";
 
 export class Store {
   db: DatabaseSync;
@@ -85,12 +86,45 @@ export class Store {
       .prepare("SELECT data FROM records WHERE kind=? AND id=?")
       .get(kind, id);
     ensure(row, `${kind} not found.`, 404);
-    return JSON.parse(String(row.data)) as Records[K];
+    const record = JSON.parse(String(row.data)) as Records[K];
+    if (kind === "evidence") {
+      const evidence = record as Records["evidence"];
+      if (evidence.trace?.parts) {
+        for (const id of evidence.trace.parts) {
+          const part = this.get("evidence", id);
+          ensure(
+            part.runId === evidence.runId &&
+              part.trace?.fragmentOf === evidence.trace.spanId &&
+              !part.trace.parts,
+            "Invalid trace content reference.",
+          );
+          evidence.observation.body =
+            (evidence.observation.body || "") + (part.observation.body || "");
+        }
+        ensure(
+          createHash("sha256")
+            .update(evidence.observation.body || "")
+            .digest("hex") === evidence.trace.payloadHash,
+          "Trace content integrity check failed.",
+        );
+      }
+    }
+    return record;
   }
   insert<K extends keyof Records>(
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
   ): Records[K] {
+    if (kind === "evidence" && "trace" in data && data.trace) {
+      const evidence = data as unknown as Omit<
+        Records["evidence"],
+        keyof RecordBase
+      >;
+      const existing = this.forRun("evidence", evidence.runId).find(
+        (item) => item.trace?.source === evidence.trace!.source,
+      );
+      if (existing) return existing as Records[K];
+    }
     const row = {
       ...data,
       id: randomUUID(),
@@ -148,6 +182,12 @@ export class Store {
       .all(kind, runId)
       .map((row) => {
         const data = JSON.parse(String(row.data)) as Records[K];
+        if (
+          kind === "evidence" &&
+          hydrate &&
+          (data as Records["evidence"]).trace?.parts
+        )
+          return this.get(kind, data.id);
         return kind === "evidence" && !hydrate
           ? (evidenceSummary(data as Records["evidence"]) as Records[K])
           : data;
@@ -218,6 +258,24 @@ export class Store {
     this.db
       .prepare("INSERT INTO calls VALUES(?,?,?,?,NULL)")
       .run(runId, phase, callId, "started");
+  }
+  traceCursor(runId: string, sessionId: string): TraceCursor {
+    const steps = this.forRun("evidence", runId, false).flatMap((item) =>
+      item.trace?.sessionId === sessionId ? [item.trace] : [],
+    );
+    const turns = steps.filter((step) => step.type === "turn");
+    return {
+      itemAfter: steps.filter((step) => step.itemId).at(-1)?.itemId,
+      turnAfter: turns
+        .filter((step) =>
+          ["completed", "failed", "cancelled"].includes(step.status),
+        )
+        .at(-1)?.turnId,
+      sessionStatus: steps.filter((step) => step.type === "session").at(-1)
+        ?.status,
+      turnId: turns.at(-1)?.turnId,
+      turnStatus: turns.at(-1)?.status,
+    };
   }
   finishCall(runId: string, phase: string, callId: string, result: unknown) {
     this.db

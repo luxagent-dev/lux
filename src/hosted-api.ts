@@ -1350,7 +1350,7 @@ export async function hostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
@@ -1383,6 +1383,28 @@ export async function hostedAPI(
       return send({ state, revision: JSON.stringify({ state, ...version }) });
     }
     const run = await store.get("run", id);
+    if (runMatch[2] === "trace" && method === "GET") {
+      const { traceExport } = await import("./traces.ts");
+      const summaries = (await store.forRun("evidence", id, false)).filter(
+        (item) => item.trace && !item.trace.fragmentOf,
+      );
+      const records = [];
+      for (let offset = 0; offset < summaries.length; offset += 20)
+        records.push(
+          ...(await Promise.all(
+            summaries
+              .slice(offset, offset + 20)
+              .map((item) => store.get("evidence", item.id)),
+          )),
+        );
+      return new Response(JSON.stringify(traceExport(run, records)), {
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          "Content-Disposition": `attachment; filename="lux-trace-${id}.json"`,
+        },
+      });
+    }
     if (runMatch[2] === "continue" && method === "POST")
       return send(await continueRun(store, id, await jsonBody(request)), 201);
     if (runMatch[2] === "control" && method === "POST") {

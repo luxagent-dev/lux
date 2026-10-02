@@ -1,1 +1,1 @@
-export const WORKER_PROTOCOL = "finding-history-v1";
+export const WORKER_PROTOCOL = "agent-traces-v1";

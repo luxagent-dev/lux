@@ -45,6 +45,7 @@ import {
 } from "nucleo-ui-essential-outline-18";
 import { regressionOutcome } from "../src/regression-result.ts";
 import { RegressionSettingsDialog } from "./regression-tests.tsx";
+import { TraceView } from "./trace.tsx";
 import { runLimits } from "../src/run-limits.ts";
 import { scheduledRunLimit } from "../src/schedule.ts";
 import type {
@@ -2845,6 +2846,7 @@ function RunView(
             variant="underline"
             tabs={[
               { value: "overview", label: "Overview" },
+              { value: "trace", label: "Trace" },
               { value: "activity", label: "Activity" },
               { value: "evidence", label: "Evidence" },
               { value: "details", label: "Details" },
@@ -2853,6 +2855,9 @@ function RunView(
             onValueChange={setRunTab}
           />
           <div className="tab-panel">
+            {runTab === "trace" ? (
+              <TraceView detail={detail} request={request} />
+            ) : null}
             {runTab === "overview" ? (
               <RunOverview detail={detail} request={request} />
             ) : null}
@@ -3650,6 +3655,7 @@ function RunEvidenceView({
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const records = detail.evidence.filter((item) => {
+    if (item.kind === "trace") return false;
     if (filter === "linked" && !linkedIds.has(item.id)) return false;
     if (filter === "browser" && item.kind !== "browser") return false;
     if (

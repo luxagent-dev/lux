@@ -481,7 +481,7 @@ export async function createLux(
             await store.get("evidence", evidenceMatch[1]!),
           );
         const runMatch = path.match(
-          /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|revision))?$/,
+          /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|revision|trace))?$/,
         );
         if (runMatch) {
           const id = runMatch[1]!,
@@ -519,6 +519,14 @@ export async function createLux(
             );
           }
           if (request.method === "GET") {
+            if (runMatch[2] === "trace") {
+              const { traceExport } = await import("../src/traces.ts");
+              return send(
+                response,
+                200,
+                traceExport(run, await store.forRun("evidence", id)),
+              );
+            }
             if (runMatch[2] === "export")
               response.setHeader(
                 "Content-Disposition",

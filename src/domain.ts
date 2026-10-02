@@ -404,6 +404,7 @@ export interface Run extends RecordBase {
   sessionId?: string;
   ignoredTurnId?: string;
   sessionRecoveryAttempted?: boolean;
+  traceError?: string;
   idleContinuation?: { actions: number; attempts: number };
   continuation?: {
     number: number;
@@ -460,7 +461,48 @@ export interface Evidence extends RecordBase {
   action: Record<string, unknown>;
   observation: Observation;
   contextId: string;
+  trace?: TraceStep;
 }
+export const traceStepSchema = z
+  .object({
+    source: z.string().min(1).max(600),
+    traceId: z.string().regex(/^[a-f0-9]{32}$/),
+    spanId: z.string().regex(/^[a-f0-9]{16}$/),
+    parentId: z
+      .string()
+      .regex(/^[a-f0-9]{16}$/)
+      .optional(),
+    type: z.enum([
+      "session",
+      "turn",
+      "message",
+      "reasoning",
+      "tool",
+      "evidence",
+      "error",
+    ]),
+    name: z.string().max(200),
+    status: z.string().max(40),
+    sessionId: z.string().max(200).optional(),
+    turnId: z.string().max(200).optional(),
+    itemId: z.string().max(200).optional(),
+    callId: z.string().max(200).optional(),
+    startedAt: z.number().int().nonnegative().optional(),
+    endedAt: z.number().int().nonnegative().optional(),
+    timing: z.enum(["measured", "provider", "observed"]),
+    preview: z.string().max(500).optional(),
+    parts: z.array(z.string().uuid()).max(63).optional(),
+    fragmentOf: z
+      .string()
+      .regex(/^[a-f0-9]{16}$/)
+      .optional(),
+    payloadHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
+  .strict();
+export type TraceStep = z.infer<typeof traceStepSchema>;
 // Image bytes stay in private storage, not in model text prompts.
 export function evidenceText(e: Evidence): Evidence {
   const { screenshot, ...observation } = e.observation;
