@@ -241,6 +241,32 @@ try {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const inspector = page.getByRole("region", { name: "Trace details" });
+    await page.getByRole("button", { name: /^Agent message/ }).click();
+    await inspector
+      .getByText("I will check the sign-in page.", { exact: true })
+      .waitFor();
+    assert.equal(
+      await inspector.getByText("Completed", { exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await inspector.evaluate((el) => getComputedStyle(el).borderTopWidth),
+      "0px",
+    );
+    assert(
+      await page.locator(".trace-steps").getByLabel("Search trace").isVisible(),
+    );
+    assert.equal(
+      await inspector
+        .locator(".trace-inspector-heading")
+        .getByRole("button", { name: "Details", exact: true })
+        .count(),
+      1,
+    );
+    await page.screenshot({
+      path: `${artifacts}/trace-message-${width}.png`,
+      fullPage: true,
+    });
     const context = page.getByRole("button", { name: /^User message/ });
     await context.click();
     await inspector
@@ -438,6 +464,9 @@ try {
           "Compact URL with full link address",
           "Secondary result status",
           "Linked records under Details",
+          "Compact message without a status card",
+          "Search beside the step list",
+          "Details in the selected-step heading",
           "Desktop and mobile",
           "OTLP download",
           "No browser errors",

@@ -193,11 +193,13 @@ export function TraceView({
                     {compactTarget(description.target) || description.preview}
                   </small>
                 </span>
-                <span
-                  className={`trace-result${description.failed ? " trace-failed" : ""}`}
-                >
-                  {description.result}
-                </span>
+                {description.result ? (
+                  <span
+                    className={`trace-result${description.failed ? " trace-failed" : ""}`}
+                  >
+                    {description.result}
+                  </span>
+                ) : null}
                 {description.durationMs !== undefined ? (
                   <span className="trace-duration">
                     {duration(0, description.durationMs)}
@@ -266,9 +268,7 @@ export function TraceView({
       ) : null}
       <div className="trace-toolbar">
         <p role="status">{label}</p>
-        <Link href={`/api/runs/${detail.run.id}/trace`}>
-          Download OpenTelemetry trace
-        </Link>
+        <Link href={`/api/runs/${detail.run.id}/trace`}>Export trace</Link>
       </div>
       {!rows.some((row) => row.kind === "trace") ? (
         <p>
@@ -279,46 +279,47 @@ export function TraceView({
       {detail.evidenceExpired ? (
         <p>Trace content has expired under the account retention setting.</p>
       ) : null}
-      <div className="evidence-toolbar">
-        <div
-          className="evidence-filters"
-          role="group"
-          aria-label="Trace filter"
-        >
-          <button
-            type="button"
-            aria-pressed={!failedOnly}
-            onClick={() => {
-              setFailedOnly(false);
-              setPage(1);
-            }}
-          >
-            All steps
-          </button>
-          <button
-            type="button"
-            aria-pressed={failedOnly}
-            onClick={() => {
-              setFailedOnly(true);
-              setPage(1);
-            }}
-          >
-            Failed steps
-          </button>
-        </div>
-        <Input
-          type="search"
-          aria-label="Search trace"
-          placeholder="Search trace"
-          value={search}
-          onValueChange={(value) => {
-            setSearch(value);
-            setPage(1);
-          }}
-        />
-      </div>
       <div className="trace-workspace">
         <div className="trace-steps">
+          <div className="evidence-toolbar">
+            <div
+              className="evidence-filters"
+              role="group"
+              aria-label="Trace filter"
+            >
+              <button
+                type="button"
+                aria-pressed={!failedOnly}
+                onClick={() => {
+                  setFailedOnly(false);
+                  setPage(1);
+                }}
+              >
+                All steps
+              </button>
+              <button
+                type="button"
+                aria-pressed={failedOnly}
+                onClick={() => {
+                  setFailedOnly(true);
+                  setPage(1);
+                }}
+              >
+                Failed steps
+              </button>
+            </div>
+            <Input
+              type="search"
+              aria-label="Search trace"
+              placeholder="Search trace"
+              value={search}
+              onValueChange={(value) => {
+                setSearch(value);
+                setPage(1);
+              }}
+            />
+          </div>
+
           {filtered.length ? (
             tree("")
           ) : (
@@ -362,8 +363,15 @@ export function TraceView({
               <Loader /> Loading trace details…
             </p>
           ) : (
-            <>
-              <h3>{description!.action}</h3>
+            <Collapsible.Root key={loaded.id}>
+              <header className="trace-inspector-heading">
+                <h3>{description!.action}</h3>
+                <Collapsible.Trigger
+                  render={<Button variant="ghost" size="sm" />}
+                >
+                  Details
+                </Collapsible.Trigger>
+              </header>
               {description!.target ? (
                 <p className="trace-target">
                   {/^https?:\/\//i.test(description!.target) ? (
@@ -380,14 +388,16 @@ export function TraceView({
                   )}
                 </p>
               ) : null}
-              <p
-                className={`trace-outcome${description!.failed ? " trace-failed" : ""}`}
-              >
-                <span>{description!.result}</span>
-                {description!.durationMs !== undefined ? (
-                  <> · {duration(0, description!.durationMs)}</>
-                ) : null}
-              </p>
+              {description!.result || description!.durationMs !== undefined ? (
+                <p
+                  className={`trace-outcome${description!.failed ? " trace-failed" : ""}`}
+                >
+                  <span>{description!.result}</span>
+                  {description!.durationMs !== undefined ? (
+                    <> · {duration(0, description!.durationMs)}</>
+                  ) : null}
+                </p>
+              ) : null}
               {["string", "number", "boolean"].includes(typeof output) &&
               output !== "" ? (
                 <div className="trace-prose">{String(output)}</div>
@@ -426,84 +436,79 @@ export function TraceView({
                   ))}
                 </>
               ) : null}
-              <Collapsible.Root key={loaded.id} className="trace-raw-details">
-                <Collapsible.Trigger render={<Button variant="secondary" />}>
-                  Details
-                </Collapsible.Trigger>
-                <Collapsible.Panel>
-                  {related.length ? (
-                    <>
-                      <h4>Linked evidence and provider records</h4>
-                      {related.map((row) => (
-                        <Button
-                          key={row.id}
-                          variant="secondary"
-                          onClick={() => setSelected(key(row))}
-                        >
-                          {describeTrace(row).action} ·{" "}
-                          {describeTrace(row).result}
-                        </Button>
-                      ))}
-                    </>
-                  ) : null}
+              <Collapsible.Panel className="trace-raw-details">
+                {related.length ? (
+                  <>
+                    <h4>Linked evidence and provider records</h4>
+                    {related.map((row) => (
+                      <Button
+                        key={row.id}
+                        variant="secondary"
+                        onClick={() => setSelected(key(row))}
+                      >
+                        {describeTrace(row).action} ·{" "}
+                        {describeTrace(row).result}
+                      </Button>
+                    ))}
+                  </>
+                ) : null}
+                <p>
+                  {loaded.phase} · {date(loaded.createdAt)}
+                </p>
+                {description!.durationMs !== undefined ? (
                   <p>
-                    {loaded.phase} · {date(loaded.createdAt)}
+                    {trace?.timing === "measured"
+                      ? "Measured by Lux"
+                      : "Reported by the provider"}
                   </p>
-                  {description!.durationMs !== undefined ? (
-                    <p>
-                      {trace?.timing === "measured"
-                        ? "Measured by Lux"
-                        : "Reported by the provider"}
-                    </p>
-                  ) : null}
-                  {usage ? (
-                    <p>
-                      Input: {usage.tokens.input ?? "Unknown"} tokens · Output:{" "}
-                      {usage.tokens.output ?? "Unknown"} tokens ·{" "}
-                      {usage.estimatedMicros === null
-                        ? "Cost unavailable"
-                        : `Estimated cost: $${(usage.estimatedMicros / 1000000).toFixed(6)}`}
-                    </p>
-                  ) : null}
-                  <h4>
-                    {loaded.kind === "trace"
-                      ? "Saved content"
-                      : "Inputs and result"}
-                  </h4>
-                  <pre>
-                    {JSON.stringify(
-                      loaded.kind === "trace"
-                        ? body
-                        : {
-                            inputs: loaded.action,
-                            result: (({
-                              screenshot: _screenshot,
-                              ...observation
-                            }) => observation)(loaded.observation),
-                          },
-                      null,
-                      2,
-                    )}
-                  </pre>
-                  <h4>Identifiers</h4>
-                  <pre>
-                    {JSON.stringify(
-                      {
-                        evidenceId: loaded.id,
-                        traceId: trace?.traceId,
-                        spanId: trace?.spanId,
-                        parentId: trace?.parentId,
-                        sessionId: trace?.sessionId,
-                        turnId: trace?.turnId,
-                        callId: trace?.callId,
-                      },
-                      null,
-                      2,
-                    )}
-                  </pre>
-                </Collapsible.Panel>
-              </Collapsible.Root>
-            </>
+                ) : null}
+                {usage ? (
+                  <p>
+                    Input: {usage.tokens.input ?? "Unknown"} tokens · Output:{" "}
+                    {usage.tokens.output ?? "Unknown"} tokens ·{" "}
+                    {usage.estimatedMicros === null
+                      ? "Cost unavailable"
+                      : `Estimated cost: $${(usage.estimatedMicros / 1000000).toFixed(6)}`}
+                  </p>
+                ) : null}
+                <h4>
+                  {loaded.kind === "trace"
+                    ? "Saved content"
+                    : "Inputs and result"}
+                </h4>
+                <pre>
+                  {JSON.stringify(
+                    loaded.kind === "trace"
+                      ? body
+                      : {
+                          inputs: loaded.action,
+                          result: (({
+                            screenshot: _screenshot,
+                            ...observation
+                          }) => observation)(loaded.observation),
+                        },
+                    null,
+                    2,
+                  )}
+                </pre>
+                <h4>Identifiers</h4>
+                <pre>
+                  {JSON.stringify(
+                    {
+                      evidenceId: loaded.id,
+                      traceId: trace?.traceId,
+                      spanId: trace?.spanId,
+                      parentId: trace?.parentId,
+                      sessionId: trace?.sessionId,
+                      turnId: trace?.turnId,
+                      callId: trace?.callId,
+                    },
+                    null,
+                    2,
+                  )}
+                </pre>
+              </Collapsible.Panel>
+            </Collapsible.Root>
           )}
         </section>
       </div>
