@@ -16,6 +16,7 @@ const duration = (start: number, end: number) =>
     ? `${Math.max(0, end - start)} ms`
     : `${((end - start) / 1000).toFixed(1)} s`;
 const key = (item: Evidence) => item.trace?.spanId || item.id;
+const compactTarget = (value: string) => value.replace(/^https?:\/\//i, "");
 
 export function TraceView({
   detail,
@@ -188,7 +189,9 @@ export function TraceView({
               >
                 <span className="trace-step-label">
                   {text}
-                  <small>{description.target || description.preview}</small>
+                  <small>
+                    {compactTarget(description.target) || description.preview}
+                  </small>
                 </span>
                 <span
                   className={`trace-result${description.failed ? " trace-failed" : ""}`}
@@ -362,7 +365,20 @@ export function TraceView({
             <>
               <h3>{description!.action}</h3>
               {description!.target ? (
-                <p className="trace-target">{description!.target}</p>
+                <p className="trace-target">
+                  {/^https?:\/\//i.test(description!.target) ? (
+                    <Link
+                      href={description!.target}
+                      title={description!.target}
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      {compactTarget(description!.target)}
+                    </Link>
+                  ) : (
+                    description!.target
+                  )}
+                </p>
               ) : null}
               <p
                 className={`trace-outcome${description!.failed ? " trace-failed" : ""}`}
@@ -400,20 +416,6 @@ export function TraceView({
                   View private screenshot
                 </Link>
               ) : null}
-              {related.length ? (
-                <>
-                  <h4>Linked evidence and provider records</h4>
-                  {related.map((row) => (
-                    <Button
-                      key={row.id}
-                      variant="secondary"
-                      onClick={() => setSelected(key(row))}
-                    >
-                      {describeTrace(row).action} · {describeTrace(row).result}
-                    </Button>
-                  ))}
-                </>
-              ) : null}
               {findings.length ? (
                 <>
                   <h4>Findings</h4>
@@ -429,6 +431,21 @@ export function TraceView({
                   Details
                 </Collapsible.Trigger>
                 <Collapsible.Panel>
+                  {related.length ? (
+                    <>
+                      <h4>Linked evidence and provider records</h4>
+                      {related.map((row) => (
+                        <Button
+                          key={row.id}
+                          variant="secondary"
+                          onClick={() => setSelected(key(row))}
+                        >
+                          {describeTrace(row).action} ·{" "}
+                          {describeTrace(row).result}
+                        </Button>
+                      ))}
+                    </>
+                  ) : null}
                   <p>
                     {loaded.phase} · {date(loaded.createdAt)}
                   </p>

@@ -322,6 +322,38 @@ try {
       .getByRole("region", { name: "Trace details" })
       .getByText("Page recorded", { exact: true })
       .waitFor();
+    assert.match(
+      await inspector.locator(".trace-prose").innerText(),
+      /Email\n+Password\n+Sign in/,
+    );
+    const targetLink = inspector.getByRole("link", {
+      name: `${new URL(target.origin).host}/login`,
+      exact: true,
+    });
+    assert.equal(
+      await targetLink.getAttribute("href"),
+      `${target.origin}/login`,
+    );
+    const outcomeStyle = await inspector
+      .locator(".trace-outcome")
+      .evaluate((el) => ({
+        size: getComputedStyle(el).fontSize,
+        weight: getComputedStyle(el).fontWeight,
+      }));
+    assert.deepEqual(outcomeStyle, { size: "12px", weight: "400" });
+    assert.equal(
+      await inspector
+        .getByText("Linked evidence and provider records", { exact: true })
+        .count(),
+      0,
+    );
+    await page.screenshot({
+      path: `${artifacts}/trace-open-page-${width}.png`,
+      fullPage: true,
+    });
+    await inspector
+      .getByRole("button", { name: "Details", exact: true })
+      .click();
     const linked = page
       .getByRole("region", { name: "Trace details" })
       .getByRole("button", { name: /GET|Open page/ });
@@ -402,6 +434,10 @@ try {
           "Failed step filter",
           "Search",
           "Linked evidence",
+          "Page labels on separate lines",
+          "Compact URL with full link address",
+          "Secondary result status",
+          "Linked records under Details",
           "Desktop and mobile",
           "OTLP download",
           "No browser errors",

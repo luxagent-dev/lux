@@ -1107,12 +1107,19 @@ pre {
 }
 .trace-outcome {
   margin: 12px 0;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 400;
+}
+.trace-outcome:not(.trace-failed) {
+  color: var(--color-subtle);
 }
 .trace-target {
   color: var(--color-subtle);
   font-size: 12px;
   margin-top: 4px;
+}
+.trace-target a {
+  color: inherit;
 }
 .trace-output-fields {
   margin: 16px 0;
