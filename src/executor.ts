@@ -19,6 +19,7 @@ import type { LoginCredentials } from "./domain.ts";
 import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
 import { softwareSurface } from "./software-plan.ts";
+import { isDefaultScope } from "./scope.ts";
 
 export function stripDependencyCredentials(headers: Record<string, string>) {
   delete headers.authorization;
@@ -86,12 +87,14 @@ export class Executor {
       return;
     ensure(
       method === "POST" &&
-        run.snapshot.agent.rules.some(
-          (rule) =>
-            rule.effect === "session" &&
-            rule.methods.includes("POST") &&
-            matches(new URL(url).pathname, rule.path),
-        ),
+        ((!run.snapshot.agent.requireCleanup &&
+          isDefaultScope(run.snapshot.agent.rules)) ||
+          run.snapshot.agent.rules.some(
+            (rule) =>
+              rule.effect === "session" &&
+              rule.methods.includes("POST") &&
+              matches(new URL(url).pathname, rule.path),
+          )),
       "Send saved login credentials only to an authorized POST session path.",
     );
   }

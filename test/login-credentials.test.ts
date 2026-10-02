@@ -2,16 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import {
   agentSchema,
+  agentDraftSchema,
   projectSchema,
   redact,
   activityDetailsSchema,
 } from "../src/domain.ts";
+import { preflight } from "../src/preflight.ts";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
@@ -267,6 +269,9 @@ test(
   },
 );
 
+// Failure cases: default scope blocks login; restricted assignments omit POST
+// session scope; drafts bypass validation; saved records bypass admission;
+// preflight ignores missing login credentials; cleanup restrictions are lost.
 test("saved login resolves only in login fields, keeps sessions, and redacts evidence", async (t) => {
   const directory = await mkdtemp("/tmp/lux-login-test-");
   const store = new Store(directory);
@@ -338,6 +343,51 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     store.update("run", run.id, { state: "running" });
     run.state = "running";
     runner.executor.login = { projectId: project.id, ...login };
+    const loginTask = "Sign in with {{login:username}} and {{login:password}}.";
+    for (const rules of [
+      [{ path: "/*", methods: ["GET", "POST"] }],
+      [{ path: "/*", methods: ["GET"], effect: "session" }],
+    ]) {
+      for (const schema of [agentSchema, agentDraftSchema])
+        assert.throws(
+          () => schema.parse({ ...agent, task: loginTask, rules }),
+          /POST session rule/,
+        );
+    }
+    const unrestricted = agentSchema.parse({
+      ...agent,
+      task: loginTask,
+      rules: [],
+    });
+    assert.throws(
+      () => agentSchema.parse({ ...unrestricted, requireCleanup: true }),
+      /POST session rule/,
+    );
+    store.update("agent", agent.id, unrestricted);
+    const readiness = await preflight(
+      store,
+      agent.id,
+      async (_project, names) => !names.includes("login"),
+    );
+    assert.equal(readiness.ready, false);
+    assert.equal(
+      readiness.checks.find((c) => c.label === "Credentials")?.status,
+      "fail",
+    );
+    const invalid = { ...unrestricted, rules: agent.rules.slice(0, 1) };
+    store.update("agent", agent.id, invalid);
+    const scopeReadiness = await preflight(store, agent.id, async () => true);
+    assert.equal(scopeReadiness.ready, false);
+    assert.equal(
+      scopeReadiness.checks.find((c) => c.label === "Login scope")?.status,
+      "fail",
+    );
+    const beforeRuns = store.list("run").length;
+    await assert.rejects(() => runner.startRun(agent.id), /POST session rule/);
+    assert.equal(store.list("run").length, beforeRuns);
+    store.update("agent", agent.id, agent);
+    const originalRules = run.snapshot.agent.rules;
+    run.snapshot.agent.rules = unrestricted.rules;
     const identity = runner.executor.identity(run, "http");
     assert.notEqual(
       runner.executor.resolve("{{secret:login-0}}", identity, run),
@@ -406,6 +456,25 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     await browser("navigate", { url: origin + "/session" });
     const session = await browser("inspect");
     assert(session.observation.body?.includes("Authenticated"));
+    await writeFile(
+      "/tmp/lux-login-scope-contract.json",
+      JSON.stringify(
+        {
+          command:
+            "node --test --test-name-pattern='saved login resolves' test/login-credentials.test.ts",
+          scope: unrestricted.rules,
+          login: "Saved credential references; synthetic account only",
+          browserResult: session.observation.body,
+          httpLoginStatus: 200,
+          restrictedScopeRejected: true,
+          missingCredentialsRejected: true,
+          invalidSavedAgentRejected: true,
+        },
+        null,
+        2,
+      ),
+    );
+    run.snapshot.agent.rules = originalRules;
     const page = runner.executor.identity(run, "browser").page!;
     await page.setContent(
       `<p>${login.password.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</p>`,

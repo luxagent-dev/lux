@@ -16,6 +16,7 @@ import {
   UserError,
   continuationSchema,
   overlap,
+  agentSchema,
 } from "./domain.ts";
 import type { AgentInput, UsageLedger } from "./domain.ts";
 import { accountProvider } from "./account-openai.ts";
@@ -322,6 +323,7 @@ export async function enqueue(
   return store.transaction(async () => {
     const fix = findingId ? await prepareFix(store, findingId) : undefined;
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    agentSchema.parse(agent);
     const replay = Boolean(fix || agent.regression);
     if (agent.mode === "vanilla" && !replay) {
       await store.query(
@@ -429,6 +431,7 @@ export async function command(
   }
   return store.transaction(async () => {
     const run = await store.get("run", runId);
+    if (name === "resume") agentSchema.parse(run.snapshot.agent);
     ensure(
       !run.fixCheck || name !== "message",
       "A fix check cannot change its saved procedure.",
@@ -531,6 +534,7 @@ export async function continueRun(
       return receipt.response;
     }
     const run = await store.get("run", runId);
+    agentSchema.parse(run.snapshot.agent);
     ensure(
       run.state === "stopped" && !run.fixCheck,
       "Only a stopped test run can continue. Complete Stop and cleanup first.",

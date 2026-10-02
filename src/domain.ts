@@ -1,4 +1,9 @@
-import { HTTP_METHODS, defaultScope, ruleSchema } from "./scope.ts";
+import {
+  HTTP_METHODS,
+  defaultScope,
+  ruleSchema,
+  loginScopeError,
+} from "./scope.ts";
 export { ruleSchema } from "./scope.ts";
 import type { AttachmentSelection } from "./finding-report.ts";
 import { z } from "zod";
@@ -216,6 +221,9 @@ export const agentSchema = z
   .refine(hasTestSurface, "Add a test path or MCP tool.")
   .superRefine((agent, ctx) => {
     validateExpectations(agent, ctx);
+    const loginError = loginScopeError(agent);
+    if (loginError)
+      ctx.addIssue({ code: "custom", path: ["rules"], message: loginError });
     try {
       validateSchedule(agent);
     } catch (error) {
@@ -227,6 +235,9 @@ export const agentDraftSchema = z
   .refine(hasTestSurface, "Add a test path or MCP tool.")
   .superRefine((agent, ctx) => {
     validateExpectations(agent, ctx);
+    const loginError = loginScopeError(agent);
+    if (loginError)
+      ctx.addIssue({ code: "custom", path: ["rules"], message: loginError });
     try {
       validateSchedule(agent);
     } catch (error) {

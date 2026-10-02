@@ -4,6 +4,8 @@ import type { Project } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { activeLuxTest } from "./self-test.ts";
+import { loginScopeError, usesLogin } from "./scope.ts";
+import { LOGIN_CREDENTIAL } from "./login-credentials.ts";
 
 export interface PreflightCheck {
   label: string;
@@ -30,6 +32,7 @@ export async function preflight(
       ? []
       : [
           project.credentialEnv,
+          ...(usesLogin(agent.task) ? [LOGIN_CREDENTIAL] : []),
           ...(agent.software?.credentials.map((item) =>
             softwareSecretName(item.variable),
           ) ?? []),
@@ -42,6 +45,18 @@ export async function preflight(
             .map((connection) => connection.credentialEnv),
         ].filter((name): name is string => Boolean(name));
   const checks: PreflightCheck[] = [
+    ...(usesLogin(agent.task) && agent.mode !== "vanilla"
+      ? [
+          {
+            label: "Login scope",
+            status: loginScopeError(agent)
+              ? ("fail" as const)
+              : ("pass" as const),
+            detail:
+              loginScopeError(agent) || "The scope permits login submission.",
+          },
+        ]
+      : []),
     ...(agent.regression
       ? [
           {
