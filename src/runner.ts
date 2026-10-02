@@ -21,7 +21,7 @@ import {
   fingerprint,
   checkAssertion,
   evaluateAssertion,
-  canAssert,
+  canPropose,
   MODEL,
 } from "./domain.ts";
 import type { Run, Evidence, Finding, Resource } from "./domain.ts";
@@ -758,9 +758,15 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         };
       }
       await this.store.finishCall(run.id, callPhase, action.call_id, result);
-      const event = this.executor.redactRecord(
-        toolActivity(run, action.name, result),
-      );
+      const activity = toolActivity(run, action.name, result);
+      if (action.name === "candidate" && !result.success) {
+        const attempted = schemas.candidate.safeParse(action.arguments);
+        if (attempted.success) {
+          activity.message = `Finding proposal rejected: ${attempted.data.title}`;
+          activity.details!.evidenceIds = attempted.data.evidenceIds;
+        }
+      }
+      const event = this.executor.redactRecord(activity);
       // Redact before shortening so a partial credential cannot escape redaction.
       if (event.message.length > 300)
         event.message = event.message.slice(0, 299) + "…";
@@ -851,7 +857,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     const evidence = await this.evidenceFor(run, finding.evidenceIds);
     return evidence.filter(
       (e) =>
-        canAssert(e, finding.assertion) &&
+        canPropose(e, finding.assertion) &&
         e.observation.url &&
         (finding.surface.startsWith("command://")
           ? e.observation.url === finding.surface
@@ -1239,21 +1245,25 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
               ),
         "Finding is outside the test scope.",
       );
-      const failures = evidence.filter(
+      const atSurface = evidence.filter(
         (e) =>
-          canAssert(e, args.assertion) &&
           e.observation.url &&
           (args.surface.startsWith("command://")
             ? e.observation.url === args.surface
             : new URL(String(e.observation.url), run.snapshot.project.origin)
                 .pathname ===
-              new URL(args.surface, run.snapshot.project.origin).pathname) &&
-          !checkAssertion(e, args.assertion),
+              new URL(args.surface, run.snapshot.project.origin).pathname),
       );
+      const usable = atSurface.filter((e) => canPropose(e, args.assertion));
+      const failures = usable.filter((e) => !checkAssertion(e, args.assertion));
       const failure = failures[0];
       ensure(
         failure,
-        "Observed evidence at this surface does not violate the expected assertion.",
+        !atSurface.length
+          ? "Selected evidence is from a different page. Use evidence from the finding page."
+          : !usable.length
+            ? "Selected evidence cannot support this assertion. Check the field, blocked or shortened results, and redacted page text. Inspect the relevant section if the page is redacted."
+            : "Observed evidence at this surface does not violate the expected assertion.",
       );
       await this.requireRecordedCoverage(run, failures);
       const method =

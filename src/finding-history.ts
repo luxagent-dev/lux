@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   canAssert,
+  canPropose,
   checkAssertion,
   ensure,
   inScope,
@@ -242,7 +243,7 @@ export async function finalizeFinding(
     const originalFailures = original.filter(
       (e) =>
         atSurface(e.observation.url) &&
-        canAssert(e, finding.assertion) &&
+        canPropose(e, finding.assertion) &&
         (!finding.method || e.action.method === finding.method) &&
         !checkAssertion(e, finding.assertion),
     );
