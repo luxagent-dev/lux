@@ -19,7 +19,6 @@ import type { LoginCredentials } from "./domain.ts";
 import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
 import { softwareSurface } from "./software-plan.ts";
-import { isDefaultScope } from "./scope.ts";
 
 export function stripDependencyCredentials(headers: Record<string, string>) {
   delete headers.authorization;
@@ -84,19 +83,14 @@ export class Executor {
         body.includes(value),
       )
     )
-      return;
+      return false;
     ensure(
       method === "POST" &&
-        ((!run.snapshot.agent.requireCleanup &&
-          isDefaultScope(run.snapshot.agent.rules)) ||
-          run.snapshot.agent.rules.some(
-            (rule) =>
-              rule.effect === "session" &&
-              rule.methods.includes("POST") &&
-              matches(new URL(url).pathname, rule.path),
-          )),
-      "Send saved login credentials only to an authorized POST session path.",
+        this.login.projectId === run.snapshot.project.id &&
+        new URL(url).origin === run.snapshot.project.origin,
+      "Send saved login credentials by POST to the project origin.",
     );
+    return true;
   }
   constructor(store: Storage) {
     this.store = store;
@@ -165,6 +159,7 @@ export class Executor {
     cleanup = false,
     background = false,
     countAction = true,
+    body = "",
   ) {
     if (countAction) await this.store.reserveAction(run.id, cleanup);
     const current = await this.currentRun(run.id, countAction);
@@ -215,17 +210,20 @@ export class Executor {
           !u.password),
       `Outside scope: ${method} ${u.origin}${u.pathname}`,
     );
+    const login = this.loginRequest(run, u.href, method, body);
     if (
       !cleanup &&
       run.snapshot.agent.requireCleanup !== false &&
       !["GET", "HEAD", "OPTIONS"].includes(method)
     ) {
-      const sessionWrite = run.snapshot.agent.rules.some(
-        (r) =>
-          r.effect === "session" &&
-          r.methods.includes(method as (typeof r.methods)[number]) &&
-          matches(u.pathname, r.path),
-      );
+      const sessionWrite =
+        login ||
+        run.snapshot.agent.rules.some(
+          (r) =>
+            r.effect === "session" &&
+            r.methods.includes(method as (typeof r.methods)[number]) &&
+            matches(u.pathname, r.path),
+        );
       ensure(
         sessionWrite ||
           (await this.store.forRun("resource", run.id)).some(
@@ -286,7 +284,7 @@ export class Executor {
     cleanup = false,
   ): Promise<Evidence> {
     const identity = this.identity(run, args.identity);
-    const url = await this.guard(run, args.url, args.method, cleanup);
+    const url = new URL(args.url, run.snapshot.project.origin).href;
     const headers: Record<string, string> = Object.fromEntries(
       Object.entries({
         accept: "application/json",
@@ -367,7 +365,7 @@ export class Executor {
       resolvedBody = args.body
         ? this.resolve(args.body, identity, run)
         : undefined;
-    this.loginRequest(run, url, args.method, resolvedBody || "");
+    await this.guard(run, url, args.method, cleanup, false, true, resolvedBody);
     const response = await safeRequest(url, {
       method: args.method,
       headers,
@@ -460,6 +458,7 @@ export class Executor {
             false,
             background,
             false,
+            request.postData() || "",
           );
           const headers = await request.allHeaders();
           const external = new URL(url).origin !== run.snapshot.project.origin;
@@ -473,12 +472,6 @@ export class Executor {
             );
             stripDependencyCredentials(headers);
           }
-          this.loginRequest(
-            run,
-            url,
-            request.method(),
-            request.postData() || "",
-          );
           for (const key of ["host", "connection", "content-length"])
             delete headers[key];
           const cached =

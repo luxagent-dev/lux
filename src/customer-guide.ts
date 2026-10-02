@@ -65,7 +65,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/login-credentials",
       "credentials",
-      "Save or replace encrypted {username,password}. Stop project runs and wait for worker cleanup first. Use {{login:username}} and {{login:password}} in browser fill or JSON/form POST fields; login needs session scope. Does not configure a bearer token.",
+      "Save or replace encrypted {username,password}. Stop project runs and wait for worker cleanup first. Use {{login:username}} and {{login:password}} in browser fill or JSON/form POST fields on the project origin. Does not configure a bearer token.",
     ],
     [
       "DELETE",

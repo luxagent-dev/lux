@@ -60,16 +60,12 @@ export function usesLogin(task: string): boolean {
 export function loginScopeError(agent: {
   task: string;
   mode: string;
-  requireCleanup: boolean;
   rules: z.infer<typeof ruleSchema>[];
 }): string | undefined {
   if (
     agent.mode !== "vanilla" &&
     usesLogin(agent.task) &&
-    !(!agent.requireCleanup && isDefaultScope(agent.rules)) &&
-    !agent.rules.some(
-      (rule) => rule.effect === "session" && rule.methods.includes("POST"),
-    )
+    !agent.rules.some((rule) => rule.methods.includes("POST"))
   )
-    return "Add a POST session rule for the login path.";
+    return "Allow a POST path for login.";
 }

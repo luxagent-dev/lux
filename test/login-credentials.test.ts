@@ -269,9 +269,9 @@ test(
   },
 );
 
-// Failure cases: default scope blocks login; restricted assignments omit POST
-// session scope; drafts bypass validation; saved records bypass admission;
-// preflight ignores missing login credentials; cleanup restrictions are lost.
+// Failure cases: resource rules or required cleanup block password submission;
+// read-only login tasks bypass validation; preflight ignores saved credentials;
+// passwords leave the project origin; resource writes bypass required cleanup.
 test("saved login resolves only in login fields, keeps sessions, and redacts evidence", async (t) => {
   const directory = await mkdtemp("/tmp/lux-login-test-");
   const store = new Store(directory);
@@ -345,24 +345,28 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     runner.executor.login = { projectId: project.id, ...login };
     const loginTask = "Sign in with {{login:username}} and {{login:password}}.";
     for (const rules of [
-      [{ path: "/*", methods: ["GET", "POST"] }],
+      [{ path: "/*", methods: ["GET"] }],
       [{ path: "/*", methods: ["GET"], effect: "session" }],
     ]) {
       for (const schema of [agentSchema, agentDraftSchema])
         assert.throws(
           () => schema.parse({ ...agent, task: loginTask, rules }),
-          /POST session rule/,
+          /POST/,
         );
     }
     const unrestricted = agentSchema.parse({
       ...agent,
       task: loginTask,
       rules: [],
+      requireCleanup: true,
     });
-    assert.throws(
-      () => agentSchema.parse({ ...unrestricted, requireCleanup: true }),
-      /POST session rule/,
-    );
+    const loginOnly = agentSchema.parse({
+      ...unrestricted,
+      rules: [
+        { path: "/*", methods: ["GET"] },
+        { path: "/login", methods: ["POST"] },
+      ],
+    });
     store.update("agent", agent.id, unrestricted);
     const readiness = await preflight(
       store,
@@ -383,11 +387,12 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
       "fail",
     );
     const beforeRuns = store.list("run").length;
-    await assert.rejects(() => runner.startRun(agent.id), /POST session rule/);
+    await assert.rejects(() => runner.startRun(agent.id), /POST/);
     assert.equal(store.list("run").length, beforeRuns);
     store.update("agent", agent.id, agent);
     const originalRules = run.snapshot.agent.rules;
     run.snapshot.agent.rules = unrestricted.rules;
+    run.snapshot.agent.requireCleanup = true;
     const identity = runner.executor.identity(run, "http");
     assert.notEqual(
       runner.executor.resolve("{{secret:login-0}}", identity, run),
@@ -411,32 +416,57 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
         ),
       /No login/,
     );
-    for (const form of [false, true]) {
-      const body = {
-        username: "{{login:username}}",
-        password: "{{login:password}}",
-      };
-      const evidence = await runner.executor.http(run, {
-        identity: "http",
-        url: origin + "/login",
-        method: "POST",
-        headers: {
-          "Content-Type": form
-            ? "application/x-www-form-urlencoded"
-            : "application/json",
-        },
-        body: form
-          ? new URLSearchParams(body).toString()
-          : JSON.stringify(body),
-      });
-      assert.equal(evidence.observation.status, 200);
-      assert.equal(
-        evidence.action.body,
-        form ? new URLSearchParams(body).toString() : JSON.stringify(body),
-      );
-      assert(!JSON.stringify(evidence).includes(login.password));
-      assert(evidence.observation.body?.includes("[redacted]"));
+    for (const rules of [unrestricted.rules, loginOnly.rules]) {
+      run.snapshot.agent.rules = rules;
+      for (const form of [false, true]) {
+        const body = {
+          username: "{{login:username}}",
+          password: "{{login:password}}",
+        };
+        const evidence = await runner.executor.http(run, {
+          identity: "http",
+          url: origin + "/login",
+          method: "POST",
+          headers: {
+            "Content-Type": form
+              ? "application/x-www-form-urlencoded"
+              : "application/json",
+          },
+          body: form
+            ? new URLSearchParams(body).toString()
+            : JSON.stringify(body),
+        });
+        assert.equal(evidence.observation.status, 200);
+        assert.equal(
+          evidence.action.body,
+          form ? new URLSearchParams(body).toString() : JSON.stringify(body),
+        );
+        assert(!JSON.stringify(evidence).includes(login.password));
+        assert(evidence.observation.body?.includes("[redacted]"));
+      }
     }
+    const beforeWrite = requests.length;
+    await assert.rejects(
+      () =>
+        runner.executor.http(run, {
+          identity: "http",
+          url: origin + "/login",
+          method: "POST",
+          body: "{}",
+        }),
+      /Register disposable resource cleanup/,
+    );
+    await assert.rejects(
+      () =>
+        runner.executor.http(run, {
+          identity: "http",
+          url: origin.replace("127.0.0.1", "localhost") + "/login",
+          method: "POST",
+          body: JSON.stringify({ password: "{{login:password}}" }),
+        }),
+      /Outside scope|project origin/,
+    );
+    assert.equal(requests.length, beforeWrite);
     const browser = (action: string, args = {}) =>
       runner.executor.browserAction(run, {
         identity: "browser",
@@ -463,6 +493,8 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
           command:
             "node --test --test-name-pattern='saved login resolves' test/login-credentials.test.ts",
           scope: unrestricted.rules,
+          browserScope: loginOnly.rules,
+          requireCleanup: true,
           login: "Saved credential references; synthetic account only",
           browserResult: session.observation.body,
           httpLoginStatus: 200,
@@ -475,6 +507,7 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
       ),
     );
     run.snapshot.agent.rules = originalRules;
+    run.snapshot.agent.requireCleanup = false;
     const page = runner.executor.identity(run, "browser").page!;
     await page.setContent(
       `<p>${login.password.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</p>`,
@@ -596,40 +629,37 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     runner.executor.login.username = originalUsername;
     const requestsBefore = requests.length;
     store.update("run", run.id, { state: "cleaning" });
-    await assert.rejects(
-      () =>
-        runner.executor.http(
-          {
-            ...run,
-            snapshot: {
-              ...run.snapshot,
-              agent: {
-                ...run.snapshot.agent,
-                rules: [
-                  {
-                    path: "/*",
-                    methods: ["GET", "POST"],
-                    purpose: "test",
-                    effect: "resource",
-                  },
-                ],
+    const cleanupLogin = await runner.executor.http(
+      {
+        ...run,
+        snapshot: {
+          ...run.snapshot,
+          agent: {
+            ...run.snapshot.agent,
+            rules: [
+              {
+                path: "/*",
+                methods: ["GET", "POST"],
+                purpose: "test",
+                effect: "resource",
               },
-            },
+            ],
           },
-          {
-            identity: "http",
-            url: origin + "/login",
-            method: "POST",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({
-              password: "{{login:password}}",
-            }).toString(),
-          },
-          true,
-        ),
-      /authorized POST session path/,
+        },
+      },
+      {
+        identity: "http",
+        url: origin + "/login",
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          password: "{{login:password}}",
+        }).toString(),
+      },
+      true,
     );
-    assert.equal(requests.length, requestsBefore);
+    assert.equal(cleanupLogin.observation.status, 401);
+    assert.equal(requests.length, requestsBefore + 1);
     store.update("run", run.id, { state: "running" });
     await assert.rejects(
       () =>
