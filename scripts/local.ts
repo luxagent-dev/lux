@@ -34,7 +34,7 @@ interface Config {
   cron: string;
   storageKey: string;
 }
-async function freePort() {
+export async function freePort() {
   const server = createServer();
   await new Promise<void>((done, fail) => {
     server.once("error", fail);

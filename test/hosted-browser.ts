@@ -11,6 +11,7 @@ import { mkdir } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
+import { freePort } from "../scripts/local.ts";
 
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
@@ -20,7 +21,8 @@ assert(
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
 const secret = randomBytes(32).toString("hex"),
-  origin = "http://localhost:3197",
+  port = await freePort(),
+  origin = `http://localhost:${port}`,
   userId = `user_${randomUUID()}`,
   owner = `clerk:${userId}`;
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
@@ -57,7 +59,7 @@ const child = spawn(
     "node_modules/next/dist/bin/next",
     "start",
     "-p",
-    "3197",
+    String(port),
     "-H",
     "localhost",
   ],

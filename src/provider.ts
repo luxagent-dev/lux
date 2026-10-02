@@ -11,6 +11,7 @@ export type ToolResult =
   { success: true; output: string } | { success: false; error: string };
 export class AgentsAPI {
   client: OpenAI;
+  observe?: (session: AgentSession, final: boolean) => Promise<void>;
   constructor(key?: string, timeout = 30000) {
     this.client = new OpenAI({
       apiKey: key || "missing",
@@ -90,7 +91,9 @@ export class AgentsAPI {
       .join("\n");
   }
   async retrieve(id: string) {
-    return this.client.beta.agents.sessions.retrieve(id);
+    const session = await this.client.beta.agents.sessions.retrieve(id);
+    await this.observe?.(session, false);
+    return session;
   }
   async latestTurn(id: string) {
     const started = Date.now();
@@ -157,6 +160,11 @@ export class AgentsAPI {
     });
   }
   async delete(id: string) {
+    if (this.observe)
+      await this.observe(
+        await this.client.beta.agents.sessions.retrieve(id),
+        true,
+      );
     return this.client.beta.agents.sessions.delete(id);
   }
   async closeSession(id: string) {

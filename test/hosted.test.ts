@@ -40,6 +40,8 @@ import {
 import type { safeRequest } from "../src/network.ts";
 import { createTarget } from "./target.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
+import { accountProvider } from "../src/account-openai.ts";
+import { saveTrace, traceStep, spanId } from "../src/traces.ts";
 
 test("paused input uses saved time without extending active or exhausted runs", () => {
   const run = { state: "paused" as const, deadline: 50, remainingMs: 100 };
@@ -385,6 +387,12 @@ test(
     await pool.query(
       await readFile(
         new URL("../migrations/024_slack_mentions.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      await readFile(
+        new URL("../migrations/025_agent_traces.sql", import.meta.url),
         "utf8",
       ),
     );
@@ -985,6 +993,60 @@ test(
       await alice.update("agent", agent.id, { intervalMinutes: 0 });
       assert.equal(starts.filter((s) => s.status === "fulfilled").length, 1);
       const run = (await alice.list("run"))[0]!;
+      // Trace payloads use the real private object store and owner-scoped API.
+      const trace = await saveTrace(
+        alice,
+        run,
+        traceStep(run, "test:private-trace", {
+          type: "message",
+          name: "Agent message",
+          status: "completed",
+          timing: "observed",
+          parentId: spanId(`run:${run.id}`),
+        }),
+        { content: "Trace proof private-trace-secret" },
+        ["private-trace-secret"],
+      );
+      const savedTrace = await alice.get("evidence", trace.id);
+      assert(savedTrace.observation.body?.includes("Trace proof [redacted]"));
+      assert(
+        !JSON.stringify(
+          (await alice.forRun("evidence", run.id, false)).find(
+            (item) => item.id === trace.id,
+          ),
+        ).includes("Trace proof"),
+      );
+      await assert.rejects(() => bob.get("evidence", trace.id), /not found/);
+      assert.equal(
+        (
+          await saveTrace(alice, run, savedTrace.trace!, {
+            content: "duplicate",
+          })
+        ).id,
+        trace.id,
+      );
+      const traceResponse = await hostedAPI(
+        new Request(`${origin}/api/v1/runs/${run.id}/trace`),
+        owner,
+        { id: "trace-proof", owner, scopes: ["read"] },
+      );
+      assert.equal(traceResponse.status, 200);
+      const traceDocument = await traceResponse.json();
+      assert(
+        traceDocument.resourceSpans[0].scopeSpans[0].spans.some(
+          (span: { spanId: string }) =>
+            span.spanId === savedTrace.trace?.spanId,
+        ),
+      );
+      assert(!JSON.stringify(traceDocument).includes("private-trace-secret"));
+      await assert.rejects(
+        () =>
+          hostedAPI(
+            new Request(`${origin}/api/runs/${run.id}/trace`),
+            bob.owner,
+          ),
+        /not found/,
+      );
       const counted = new PostgresStore(owner, pool);
       const query = counted.query.bind(counted);
       let queries = 0;
@@ -1098,6 +1160,84 @@ test(
       });
       runner = new Runner(remote, new RemoteAgentsAPI(rpc));
       await runner.step(run.id);
+      // A password typed during a real worker call must also be removed from
+      // later provider messages. The broker saves it encrypted until retention.
+      const traceSecret = "typed-trace-private";
+      const traceSession = `test-${run.id}`;
+      await remote.beginCall(
+        run.id,
+        `explore:${traceSession}`,
+        "trace-private-call",
+      );
+      await remote.finishCall(
+        run.id,
+        `explore:${traceSession}`,
+        "trace-private-call",
+        { success: true, output: "{}" },
+        [traceSecret],
+      );
+      const encryptedTraceSecrets = await alice.query(
+        "SELECT value FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",
+        [owner, run.id],
+      );
+      assert.equal(encryptedTraceSecrets.rowCount, 1);
+      assert(!encryptedTraceSecrets.rows[0].value.includes(traceSecret));
+      const tracingAPI = await accountProvider(
+        alice,
+        true,
+        await alice.get("run", run.id),
+      );
+      tracingAPI.client = tracingAPI.client.withOptions({
+        fetch: async (input, init) => {
+          const request = new Request(input, init);
+          assert.equal(
+            request.headers.get("authorization"),
+            "Bearer sk-test-alice-openai",
+          );
+          if (request.url.includes("/items"))
+            return Response.json({
+              data: [
+                {
+                  id: "typed-message",
+                  turn_id: "typed-turn",
+                  type: "message",
+                  role: "assistant",
+                  status: "completed",
+                  content: [
+                    { type: "output_text", text: `I entered ${traceSecret}.` },
+                  ],
+                },
+              ],
+              has_more: false,
+            });
+          if (request.url.includes("/turns"))
+            return Response.json({
+              data: [
+                {
+                  id: "typed-turn",
+                  status: "completed",
+                  created_at: Date.now() / 1000,
+                  completed_at: Date.now() / 1000,
+                },
+              ],
+              has_more: false,
+            });
+          return Response.json({
+            id: traceSession,
+            status: "idle",
+            created_at: Date.now() / 1000,
+          });
+        },
+      });
+      await tracingAPI.retrieve(traceSession);
+      const typedMessage = (await alice.forRun("evidence", run.id, false)).find(
+        (item) => item.trace?.itemId === "typed-message",
+      )!;
+      assert(
+        (
+          await alice.get("evidence", typedMessage.id)
+        ).observation.body?.includes("I entered [redacted]."),
+      );
       assert.equal(await runner.api.latestTurn(`test-${run.id}`), null);
       await assert.rejects(
         () => runner!.api.latestTurn("another-session"),

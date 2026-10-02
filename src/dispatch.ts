@@ -327,6 +327,7 @@ async function dispatchCurrent(
                   ownerSession.phase || run.phase,
                 );
               stopped = ["idle", "failed"].includes(session.status);
+              if (stopped) await api.observe?.(session, true);
             } catch (error) {
               stopped = error instanceof APIError && error.status === 404;
             }
