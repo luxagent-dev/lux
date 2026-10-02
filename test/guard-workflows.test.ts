@@ -64,7 +64,7 @@ test("approved hosts, authentication tests, and dialogs retain run guards", asyn
       }
     });
     await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
+      server.listen(0, api ? "::" : "127.0.0.1", resolve),
     );
     const port = (server.address() as { port: number }).port;
     return {
