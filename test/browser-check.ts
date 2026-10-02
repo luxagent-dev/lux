@@ -1673,6 +1673,7 @@ try {
   });
   await pollingPage.goto(`${app.origin}/#agents`);
   await pollingPage.getByRole("button", { name: "Settings" }).waitFor();
+  await pollingPage.waitForLoadState("networkidle");
   const nextPoll = pollingPage.waitForResponse((response) =>
     response.url().includes("/api/state?revision="),
   );
