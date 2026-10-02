@@ -20,6 +20,7 @@ import {
   MODEL,
   evidenceSummary,
   canAssert,
+  canPropose,
   checkAssertion,
 } from "../src/domain.ts";
 import { defaultScope, HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
@@ -769,6 +770,130 @@ test("confirmation rejects fabricated evidence, valid behavior, and reused conte
     });
     assert.equal(s.store.get("finding", f.id).status, "confirmed");
     assert.notEqual(e.contextId, fresh.contextId);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a partly redacted page can start review, but confirmation needs clear new evidence", async () => {
+  const s = await setup();
+  try {
+    const page = (
+      phase: "explore" | "verify",
+      body: string,
+      contextId: string,
+    ) =>
+      s.store.insert("evidence", {
+        runId: s.run.id,
+        phase,
+        kind: "browser",
+        action: { action: "inspect", identity: contextId },
+        observation: {
+          url: s.target.origin + "/login",
+          body,
+          bodyTruncated: false,
+          blocked: [],
+        },
+        contextId,
+      });
+    const original = page(
+      "explore",
+      "Account [redacted]\nActive tokens\nToken Expires Action",
+      "explorer-page",
+    );
+    const expected = {
+      field: "body" as const,
+      operator: "contains" as const,
+      value: "Scopes",
+    };
+    assert(canPropose(original, expected));
+    assert(!canAssert(original, expected));
+    assert(
+      canAssert(original, {
+        field: "body",
+        operator: "not_contains",
+        value: "Token",
+      }),
+    );
+    assert(
+      !canAssert(original, {
+        field: "body",
+        operator: "not_contains",
+        value: "[redacted]",
+      }),
+    );
+    assert(!canPropose(page("explore", "[redacted]", "empty-page"), expected));
+    assert(
+      !canPropose(
+        {
+          ...original,
+          observation: { ...original.observation, bodyTruncated: true },
+        },
+        expected,
+      ),
+    );
+    await recordCoverage(s, [original]);
+    const proposal = {
+      title: "Token scopes are missing on a narrow screen",
+      severity: "medium",
+      surface: "/login",
+      expected: "Active tokens show their scopes.",
+      basis:
+        "The token page promises scoped access and needs to show each token's scope.",
+      actual: "The token table shows only the token, expiry, and action.",
+      steps: "Open the token page at a narrow width and inspect the table.",
+      evidenceIds: [original.id],
+      assertion: expected,
+    };
+    await s.runner.execute(s.run, {
+      type: "function_call",
+      turn_id: "rejected-proposal",
+      call_id: "rejected-proposal",
+      name: "candidate",
+      arguments: {
+        ...proposal,
+        assertion: { ...expected, value: "Token" },
+      },
+    });
+    const rejected = s.store.forRun("event", s.run.id).at(-1)!;
+    assert.equal(rejected.details!.outcome, "failed");
+    assert.match(rejected.message, /Token scopes are missing/);
+    assert.deepEqual(rejected.details!.evidenceIds, [original.id]);
+    const finding = (await s.runner.tool(s.run, "candidate", proposal)) as {
+      id: string;
+    };
+    s.store.update("run", s.run.id, {
+      phase: "verify",
+      state: "verifying",
+      sessionId: "verifier",
+    });
+    const broad = page(
+      "verify",
+      "Account [redacted]\nActive tokens\nToken Expires Action",
+      "verifier-page",
+    );
+    const verdict = {
+      decision: "confirmed",
+      explanation: "The token table still omits scopes in a separate session.",
+      actual: "The token table shows no scopes.",
+      steps: "Open the token page at a narrow width in a new session.",
+    };
+    await assert.rejects(
+      s.runner.tool(s.run, "verdict", { ...verdict, evidenceIds: [broad.id] }),
+      /new matching evidence/,
+    );
+    const scoped = page(
+      "verify",
+      "Active tokens\nToken Expires Action",
+      "verifier-page",
+    );
+    await s.runner.tool(s.run, "verdict", {
+      ...verdict,
+      evidenceIds: [scoped.id],
+      knownFindingsRevision: (await s.store.knownFindings(s.run.id, {}))
+        .revision,
+    });
+    assert.equal(s.store.get("finding", finding.id).status, "confirmed");
   } finally {
     await s.close();
   }

@@ -735,12 +735,29 @@ export function fingerprint(
     .digest("hex");
 }
 export function canAssert(evidence: Evidence, assertion: Assertion): boolean {
+  const observed = evidence.observation[assertion.field];
   return (
-    evidence.observation[assertion.field] !== undefined &&
+    observed !== undefined &&
     !evidence.observation.blocked?.length &&
     (assertion.field !== "body" || !evidence.observation.bodyTruncated) &&
     (!["body", "clipboard"].includes(assertion.field) ||
-      !String(evidence.observation[assertion.field]).includes("[redacted]"))
+      !String(observed).includes("[redacted]") ||
+      (assertion.operator === "not_contains" &&
+        !String(assertion.value).includes("[redacted]") &&
+        String(observed).includes(String(assertion.value))))
+  );
+}
+export function canPropose(evidence: Evidence, assertion: Assertion): boolean {
+  if (canAssert(evidence, assertion)) return true;
+  const body = evidence.observation.body;
+  return (
+    assertion.field === "body" &&
+    assertion.operator === "contains" &&
+    typeof body === "string" &&
+    body.includes("[redacted]") &&
+    body.replaceAll("[redacted]", "").trim().length > 0 &&
+    !evidence.observation.bodyTruncated &&
+    !evidence.observation.blocked?.length
   );
 }
 export function secretVariants(values: string[]) {

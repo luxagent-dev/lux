@@ -153,7 +153,7 @@ test("approved hosts, authentication tests, and dialogs retain run guards", asyn
     };
     await assert.rejects(
       () => app.runner.tool(run, "candidate", candidate),
-      /does not violate/,
+      /different page|does not violate/,
     );
     await app.runner.tool(run, "coverage", {
       key: "invalid-token",
