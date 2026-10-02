@@ -16,6 +16,7 @@ import {
   IconTrashOutline18 as TrashIcon,
 } from "nucleo-ui-essential-outline-18";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
+import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import type {
   Agent,
   ContractExpectation,
@@ -68,6 +69,7 @@ type Draft = {
   rules: ScopeRow[];
   strictBrowserScope: boolean;
   requireCleanup: boolean;
+  additionalOrigins: string;
   mcpTools: string;
   software?: SoftwarePlan;
   mode: "first" | "coverage" | "vanilla";
@@ -143,6 +145,7 @@ function draftFor(editor: EditorState, state: State): Draft {
   );
   return {
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
+    additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
     projectOrigin: "",
     projectName: "",
     projectNotes: "",
@@ -507,6 +510,10 @@ export function EditorDialog({
         role,
         strictBrowserScope: draft.strictBrowserScope,
         requireCleanup: draft.requireCleanup,
+        additionalOrigins: draft.additionalOrigins
+          .split(/\r?\n/)
+          .map((value) => value.trim())
+          .filter(Boolean),
         rules: draft.rules.map(({ method, path, purpose, effect }) => ({
           methods: [method],
           path,
@@ -988,6 +995,16 @@ export function EditorDialog({
                         className="options-panel"
                         keepMounted
                       >
+                        <InputArea
+                          id="f-additionalOrigins"
+                          label="Additional approved origins"
+                          rows={3}
+                          value={draft.additionalOrigins}
+                          onValueChange={(value) =>
+                            update("additionalOrigins", value)
+                          }
+                          description="One URL per line. These sites can receive the test credentials."
+                        />
                         <Checkbox
                           label="Apply these limits to images, scripts, and other page requests"
                           checked={draft.strictBrowserScope}
@@ -1752,7 +1769,7 @@ function AgentOptions({
               label={marker("Time limit (minutes)", false)}
               type="number"
               min={1}
-              max={240}
+              max={MAX_RUN_MINUTES}
               placeholder={defaults.maxMinutes}
               value={draft.maxMinutes}
               onValueChange={(value) => update("maxMinutes", value)}

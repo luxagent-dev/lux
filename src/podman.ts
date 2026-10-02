@@ -1,3 +1,4 @@
+import { MAX_WORKER_MINUTES } from "./run-limits.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { ensure } from "./domain.ts";
@@ -92,7 +93,10 @@ export class Podman implements WorkerHost {
       "Invalid worker identity.",
     );
     const seconds = Math.ceil((expiresAt - Date.now()) / 1000);
-    ensure(seconds > 0 && seconds <= 250 * 60, "Invalid worker expiry.");
+    ensure(
+      seconds > 0 && seconds <= MAX_WORKER_MINUTES * 60,
+      "Invalid worker expiry.",
+    );
     const image = process.env.LUX_WORKER_IMAGE;
     ensure(
       image && /^(sha256:)?[a-f0-9]{64}$/.test(image),

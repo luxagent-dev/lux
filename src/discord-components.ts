@@ -1,3 +1,4 @@
+import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -554,5 +555,5 @@ export function modalCommand(customId: string, get: (id: string) => string) {
   ensure(action === "form-edit", "Unknown Lux form.");
   const number = (id: string, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(get(id));
-  return `configure ${target} ${JSON.stringify({ name: get("name"), task: get("task"), maxMinutes: number("minutes", 1, 240), maxActions: number("actions", 5, 1000), maxFindings: number("findings", 1, 50) })}`;
+  return `configure ${target} ${JSON.stringify({ name: get("name"), task: get("task"), maxMinutes: number("minutes", 1, MAX_RUN_MINUTES), maxActions: number("actions", 5, 1000), maxFindings: number("findings", 1, 50) })}`;
 }

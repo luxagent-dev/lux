@@ -1,5 +1,5 @@
 import type { Storage } from "./storage.ts";
-import { overlap } from "./domain.ts";
+import { scopeOverlap } from "./domain.ts";
 import type { Project } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { softwareSecretName } from "./software-plan.ts";
@@ -22,10 +22,8 @@ export async function preflight(
   const project = await store.get("project", agent.projectId);
   const active = await store.active();
   const selfTestActive = activeLuxTest(active);
-  const conflict = active.find(
-    (run) =>
-      run.snapshot.project.origin === project.origin &&
-      overlap(agent, { ...run.snapshot.agent, projectId: agent.projectId }),
+  const conflict = active.find((run) =>
+    scopeOverlap({ agent, project }, run.snapshot),
   );
   const credentialNames =
     agent.mode === "vanilla"

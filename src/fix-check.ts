@@ -4,6 +4,7 @@ import {
   ensure,
   inScope,
   matches,
+  sameEndpoint,
 } from "./domain.ts";
 import type { Evidence, Finding, Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
@@ -131,9 +132,11 @@ export async function prepareFix(
       (String(e.observation.url).startsWith("mcp:") ||
       String(e.observation.url).startsWith("command://")
         ? e.observation.url === finding.surface
-        : new URL(String(e.observation.url), source.snapshot.project.origin)
-            .pathname ===
-          new URL(finding.surface, source.snapshot.project.origin).pathname) &&
+        : sameEndpoint(
+            String(e.observation.url),
+            finding.surface,
+            source.snapshot.project.origin,
+          )) &&
       canAssert(e, finding.assertion) &&
       (!finding.method || e.action.method === finding.method) &&
       !checkAssertion(e, finding.assertion),

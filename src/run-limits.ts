@@ -1,6 +1,8 @@
 import type { Run } from "./domain.ts";
 
 export const MAX_RUN_SESSIONS = 100;
+export const MAX_RUN_MINUTES = 1440;
+export const MAX_WORKER_MINUTES = MAX_RUN_MINUTES + 10;
 
 export function runLimits(run: Run) {
   return (

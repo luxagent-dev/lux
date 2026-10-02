@@ -29,7 +29,7 @@ test("continuation rejects invalid allowances", () => {
   for (const patch of [
     { additionalActions: 0 },
     { additionalActions: 1001 },
-    { additionalMinutes: 241 },
+    { additionalMinutes: 1441 },
     { additionalMinutes: 1.5 },
     { expectedContinuation: -1 },
     { scope: "/*" },

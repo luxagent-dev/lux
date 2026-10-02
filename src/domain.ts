@@ -4,6 +4,7 @@ import {
   ruleSchema,
   loginScopeError,
 } from "./scope.ts";
+import { MAX_RUN_MINUTES } from "./run-limits.ts";
 export { ruleSchema } from "./scope.ts";
 import type { AttachmentSelection } from "./finding-report.ts";
 import { z } from "zod";
@@ -51,9 +52,10 @@ const httpUrl = z
       ["http:", "https:"].includes(u.protocol) && !u.username && !u.password
     );
   }, "Use HTTP or HTTPS without credentials.");
+const originUrl = httpUrl.transform((u) => new URL(u).origin);
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
-  origin: httpUrl.transform((u) => new URL(u).origin),
+  origin: originUrl,
   notes: z.string().max(20000).default(""),
   references: z.array(httpUrl).max(5).default([]),
   allowLocal: z.boolean().default(false),
@@ -154,13 +156,24 @@ const agentFields = {
   task: z.string().trim().min(1).max(12000),
   role: short.default("Customer"),
   expectations: z.array(contractExpectationSchema).max(100).default([]),
+  additionalOrigins: z
+    .array(originUrl)
+    .max(10)
+    .refine(
+      (origins) => new Set(origins).size === origins.length,
+      "Use each approved origin once.",
+    )
+    .optional()
+    .describe(
+      "Additional app, API, or login origins approved for this agent. These origins can receive target credentials. Path and method rules apply to each origin.",
+    ),
   rules: z
     .array(ruleSchema)
     .max(100)
     .default([])
     .transform((rules) => (rules.length ? rules : defaultScope()))
     .describe(
-      "Optional. Omit or send an empty array to allow all paths and HTTP methods on the project origin. Custom rules replace this default. Cleanup registration and strict browser request scope are optional.",
+      "Optional. Omit or send an empty array to allow all paths and HTTP methods on the project origin and additionalOrigins. Custom rules replace this default. Cleanup registration and strict browser request scope are optional.",
     ),
   strictBrowserScope: z
     .boolean()
@@ -182,7 +195,7 @@ const agentFields = {
   mode: z.enum(["first", "coverage", "vanilla"]).default("first"),
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(1000),
-  maxMinutes: z.number().int().min(1).max(240).default(240),
+  maxMinutes: z.number().int().min(1).max(MAX_RUN_MINUTES).default(240),
   maxCostCents: z.number().int().min(1).max(100000).default(100),
   scheduleWindow: scheduleWindowSchema.prefault({}),
   intervalMinutes: z.number().int().min(0).max(10080).default(0),
@@ -646,7 +659,7 @@ export function inScope(
 ): boolean {
   const u = new URL(url, snapshot.project.origin);
   return (
-    u.origin === snapshot.project.origin &&
+    targetOrigins(snapshot).includes(u.origin) &&
     !u.username &&
     !u.password &&
     !/%2f|%5c|%2e/i.test(u.pathname) &&
@@ -656,6 +669,24 @@ export function inScope(
         r.methods.includes(method as (typeof r.methods)[number]) &&
         matches(u.pathname, r.path),
     )
+  );
+}
+export function targetOrigins(snapshot: Snapshot): string[] {
+  return [snapshot.project.origin, ...(snapshot.agent.additionalOrigins ?? [])];
+}
+export function sameEndpoint(
+  left: string,
+  right: string,
+  origin: string,
+): boolean {
+  const a = new URL(left, origin),
+    b = new URL(right, origin);
+  return a.origin === b.origin && a.pathname === b.pathname;
+}
+export function scopeOverlap(a: Snapshot, b: Snapshot): boolean {
+  return (
+    targetOrigins(a).some((origin) => targetOrigins(b).includes(origin)) &&
+    overlap(a.agent, { ...b.agent, projectId: a.agent.projectId })
   );
 }
 export function overlap(a: AgentInput, b: AgentInput): boolean {
@@ -827,6 +858,6 @@ export const continuationSchema = z
     requestId: z.string().uuid(),
     expectedContinuation: z.number().int().min(0).max(1000000),
     additionalActions: z.number().int().min(1).max(1000),
-    additionalMinutes: z.number().int().min(1).max(240),
+    additionalMinutes: z.number().int().min(1).max(MAX_RUN_MINUTES),
   })
   .strict();

@@ -232,7 +232,7 @@ test("configuration and control cannot bypass existing validation", async () => 
   for (const cmd of [
     `configure ${agentId} {"projectId":"other"}`,
     `configure ${agentId} {"unexpected":true}`,
-    `configure ${agentId} {"maxMinutes":999}`,
+    `configure ${agentId} {"maxMinutes":1441}`,
     `start not-a-uuid`,
     `stop ${runId} extra`,
     `message ${runId}`,

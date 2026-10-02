@@ -27,6 +27,7 @@ import { createTarget } from "./target.ts";
 import { saveLogin } from "../src/login-credentials.ts";
 import { until } from "../scripts/local.ts";
 import { migrate } from "../scripts/migrate.ts";
+import { changeAllowance } from "../src/account-allowances.ts";
 
 assert.equal(process.env.LUX_RUNTIME, "local");
 assert.match(
@@ -48,7 +49,7 @@ for (const key of [
   process.env[key] = "local-test";
 const pool = database();
 await migrate(pool);
-const owner = `local-test:${randomUUID()}`,
+const owner = `clerk:user_local_${randomUUID().replaceAll("-", "")}`,
   store = new PostgresStore(owner);
 const workers = new Podman();
 const testLogin = {
@@ -346,6 +347,12 @@ const s3 = new S3Client({
   forcePathStyle: true,
 });
 try {
+  await changeAllowance(store, "local-test", {
+    concurrentRuns: 2,
+    monthlyMinutes: 2000,
+    reason: "Verify the 24-hour worker expiry.",
+    applyToUserLimits: true,
+  });
   await pool.query(
     "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
     [owner, seal("sk-local-test-only", `${owner}:openai`)],
@@ -365,7 +372,7 @@ try {
       name: "Login",
       projectId: project.id,
       task: "Invalid credentials must return HTTP 401.",
-      maxMinutes: 3,
+      maxMinutes: 1440,
       maxActions: 30,
       rules: [
         { path: "/api/test-login", methods: ["POST"], effect: "session" },
@@ -397,6 +404,14 @@ try {
   assert(machine, "Dispatcher must create a real Podman worker.");
   const inspect = JSON.parse(await podman(["inspect", machine.id]))[0];
   const env = inspect.Config.Env as string[];
+  assert(run.deadline >= Date.now() + 1439 * 60000);
+  assert(
+    Number(
+      env.find((value) => value.startsWith("LUX_EXPIRES_AT="))!.split("=")[1],
+    ) >=
+      Date.now() + 1449 * 60000,
+    "A 24-hour run must not receive an earlier worker expiry.",
+  );
   assert(
     !env.some((value) =>
       /^(OPENAI_API_KEY|DATABASE_URL|AWS_SECRET_ACCESS_KEY|FLY_API_TOKEN)=/.test(
@@ -444,6 +459,7 @@ try {
     "Worker did not complete the verified finding.",
   );
   const findings = await store.forRun("finding", run.id);
+  await store.update("agent", agent.id, { maxMinutes: 3 });
   assert.equal(findings.filter((f) => f.status === "confirmed").length, 1);
   assert.equal(
     (await store.forRun("coverage", run.id)).find((row) => row.key === "login")!
@@ -533,6 +549,7 @@ try {
     agentSchema.parse({
       ...agent,
       name: "Continue after cleanup",
+      maxMinutes: 3,
       projectId: continuationProject.id,
       maxActions: 5,
     }),
