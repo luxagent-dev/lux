@@ -1575,6 +1575,10 @@ test(
       };
       const recoveryResult = fakeAPI.result;
       fakeAPI.result = async () => {};
+      const aliasTrace = evidenceTrace(current);
+      delete aliasTrace.sessionId;
+      delete aliasTrace.turnId;
+      delete aliasTrace.callId;
       const aliasedEvidence = await remote.insert("evidence", {
         runId: run.id,
         phase: "explore",
@@ -1582,7 +1586,7 @@ test(
         contextId: observed.contextId,
         action: observed.action,
         observation: observed.observation,
-        trace: evidenceTrace(current),
+        trace: aliasTrace,
       });
       const alias = aliasedEvidence.trace!.source.slice("evidence:".length);
       await runner.execute(current, {
