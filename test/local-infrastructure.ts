@@ -261,6 +261,25 @@ class ScriptedAPI extends AgentsAPI {
         sequence.length,
         ["browser", { action: "navigate", url: "/login" }],
         [
+          "coverage",
+          {
+            key: "copied-source",
+            description: "Read the login page",
+            status: "passed",
+            evidenceIds: [page?.trace?.source.slice("evidence:".length)],
+          },
+        ],
+        [
+          "coverage",
+          {
+            key: "invalid-source",
+            description: "Retry an invalid reference",
+            status: "passed",
+            evidenceIds: [randomUUID()],
+          },
+        ],
+        ["inspect_run", {}],
+        [
           "report_finding",
           {
             title: "Login result needs review",
@@ -803,13 +822,25 @@ try {
   assert.equal(reportFindings.length, 1);
   assert.equal(reportFindings[0]!.status, "suspected");
   assert.equal(reportFindings[0]!.assertion, undefined);
-  assert.equal((await store.forRun("coverage", reportRun.id)).length, 0);
+  const savedCoverage = await store.forRun("coverage", reportRun.id);
+  assert.equal(savedCoverage.length, 1);
+  const pageEvidence = (await store.forRun("evidence", reportRun.id)).find(
+    (e) => e.kind === "browser",
+  )!;
+  assert.deepEqual(savedCoverage[0]!.evidenceIds, [pageEvidence.id]);
   const reportEvents = await store.forRun("event", reportRun.id);
   assert(
     reportEvents.some(
       (event) =>
         event.message.startsWith("Finding proposal rejected:") &&
         event.details?.evidenceIds.length === 0,
+    ),
+  );
+  assert(
+    reportEvents.some(
+      (e) =>
+        e.message.startsWith("Test plan update failed:") &&
+        e.details?.evidenceIds.length === 0,
     ),
   );
   await dispatch(workers, api, false);
@@ -824,6 +855,8 @@ try {
       findingStatus: "suspected",
       badReferenceRecovered: true,
       sourceAliasResolved: true,
+      coverageAliasResolved: true,
+      failedCoverageRecovered: true,
       coverageRequired: false,
       workersRemoved: true,
     }) + "\n",

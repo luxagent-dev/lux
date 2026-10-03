@@ -1248,7 +1248,8 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     if (name === "coverage") {
       ensure(run.phase === "explore", "Only the explorer can change coverage.");
       const args = schemas.coverage.parse(raw);
-      await this.evidenceFor(run, args.evidenceIds);
+      const evidence = await this.evidenceFor(run, args.evidenceIds);
+      args.evidenceIds = [...new Set(evidence.map((item) => item.id))];
       ensure(
         !["passed", "bug"].includes(args.status) || args.evidenceIds.length,
         "Terminal coverage needs evidence.",
