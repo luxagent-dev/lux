@@ -1,11 +1,15 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import {
+  IconInboxArrowDownOutline18 as DownloadIcon,
+  IconCircleInfoOutline18 as InfoIcon,
+} from "nucleo-ui-essential-outline-18";
 import { describeTrace, traceContent } from "./trace-model.ts";
 import { date } from "./model.ts";
 import type { Detail, RequestFn } from "./model.ts";
@@ -268,7 +272,19 @@ export function TraceView({
       ) : null}
       <div className="trace-toolbar">
         <p role="status">{label}</p>
-        <Link href={`/api/runs/${detail.run.id}/trace`}>Export trace</Link>
+        <LinkButton
+          href={`/api/runs/${detail.run.id}/trace`}
+          download={`lux-trace-${detail.run.id}.json`}
+          variant="ghost"
+          size="sm"
+          shape="square"
+          className="trace-icon-action"
+          aria-label="Export trace"
+          title="Export trace"
+          icon={<DownloadIcon size={16} strokeWidth={1} aria-hidden="true" />}
+        >
+          <span className="trace-touch-label">Export trace</span>
+        </LinkButton>
       </div>
       {!rows.some((row) => row.kind === "trace") ? (
         <p>
@@ -367,9 +383,25 @@ export function TraceView({
               <header className="trace-inspector-heading">
                 <h3>{description!.action}</h3>
                 <Collapsible.Trigger
-                  render={<Button variant="ghost" size="sm" />}
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      shape="square"
+                      className="trace-icon-action"
+                      aria-label="Details"
+                      title="Details"
+                      icon={
+                        <InfoIcon
+                          size={16}
+                          strokeWidth={1}
+                          aria-hidden="true"
+                        />
+                      }
+                    />
+                  }
                 >
-                  Details
+                  <span className="trace-touch-label">Details</span>
                 </Collapsible.Trigger>
               </header>
               {description!.target ? (
