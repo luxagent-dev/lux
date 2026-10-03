@@ -282,7 +282,7 @@ class ScriptedAPI extends AgentsAPI {
         [
           "report_finding",
           {
-            title: "Login result needs review",
+            title: "Invalid source test report",
             surface: "login",
             expected: "The login rejects invalid input",
             actual: "The page permits the test operation",
@@ -339,9 +339,11 @@ class ScriptedAPI extends AgentsAPI {
   ) {
     assertPrivate(result);
     const run = await store.get("run", sessions.get(id)!.runId);
+    const input = _action.arguments as { key?: string; title?: string };
     if (
       run.snapshot.agent.name === "Report recovery" &&
-      sessions.get(id)!.step === 1
+      (input.key === "invalid-source" ||
+        input.title === "Invalid source test report")
     ) {
       assert(!result.success);
       assert.match(result.error, /inspect_run/);

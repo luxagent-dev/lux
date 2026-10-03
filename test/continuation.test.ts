@@ -403,7 +403,10 @@ test(
         ).rowCount,
         0,
       );
-      await store.update("run", run.id, { state: "stopped" });
+      await store.update("run", run.id, {
+        state: "blocked",
+        error: "A known activity link failed",
+      });
       await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
         run.id,
       ]);
@@ -439,6 +442,11 @@ test(
       ]);
       assert.equal(result.filter((r) => r.status === "fulfilled").length, 1);
       const verifying = await store.get("run", run.id);
+      assert.equal(verifying.error, undefined);
+      assert.equal(
+        verifying.snapshot.agent.maxCostCents,
+        run.snapshot.agent.maxCostCents,
+      );
       assert.equal(verifying.phase, "verify");
       assert.equal(verifying.candidateId, candidate.id);
       const verificationInput = JSON.parse(

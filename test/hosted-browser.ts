@@ -7,7 +7,7 @@ import {
   sign,
   createHmac,
 } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
@@ -854,7 +854,7 @@ try {
   await cleanupCard.getByText(/Cleanup complete/).waitFor();
   const continuedId = records.rows[0]!.data.id;
   await pool.query(
-    "UPDATE lux_records SET data=data || '{\"state\":\"stopped\"}'::jsonb WHERE owner=$1 AND kind='run' AND id=$2",
+    "UPDATE lux_records SET data=data || '{\"state\":\"blocked\"}'::jsonb WHERE owner=$1 AND kind='run' AND id=$2",
     [owner, continuedId],
   );
   await pool.query(
@@ -896,6 +896,18 @@ try {
   assert.equal(continuedBody.id, continuedId);
   assert.equal(continuedBody.continuation.actionLimit, 20);
   assert.deepEqual(continuedBody.snapshot, records.rows[0]!.data.snapshot);
+  await writeFile(
+    "/tmp/lux-blocked-continuation-browser.json",
+    JSON.stringify({
+      passed: true,
+      runId: continuedId,
+      priorState: "blocked",
+      priorWorker: "retired",
+      sameAssignment: true,
+      costBudgetCents: continuedBody.snapshot.agent.maxCostCents,
+      actionLimit: continuedBody.continuation.actionLimit,
+    }) + "\n",
+  );
   await page.locator("#continue-run-dialog").waitFor({ state: "hidden" });
 
   await openSetting("Add project");

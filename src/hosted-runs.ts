@@ -554,8 +554,8 @@ export async function continueRun(
       409,
     );
     ensure(
-      run.state === "stopped" && !run.fixCheck,
-      "Only a stopped test run can continue. Complete Stop and cleanup first.",
+      ["stopped", "blocked"].includes(run.state) && !run.fixCheck,
+      "Only a stopped or blocked test run can continue after cleanup.",
       409,
     );
     ensure(
