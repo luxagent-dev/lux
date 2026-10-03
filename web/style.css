@@ -1020,10 +1020,38 @@ pre {
   gap: 12px;
   flex-wrap: wrap;
 }
+.trace-toolbar a,
+.trace-toolbar p {
+  color: var(--color-subtle);
+  font-size: 12px;
+}
+.trace-icon-action {
+  width: 32px;
+  height: 32px;
+  gap: 0;
+  cursor: pointer;
+}
+.trace-touch-label {
+  display: none;
+}
+@media (hover: none) {
+  .trace-icon-action {
+    width: auto;
+    min-width: 44px;
+    height: 44px;
+    padding: 0 8px;
+    gap: 8px;
+  }
+  .trace-touch-label {
+    display: inline;
+    font-size: 12px;
+  }
+}
 .trace-workspace {
   display: grid;
   grid-template-columns: minmax(260px, 1fr) minmax(280px, 1fr);
-  gap: 16px;
+  gap: 24px;
+  margin-top: 16px;
   align-items: start;
 }
 .trace-steps,
@@ -1031,12 +1059,28 @@ pre {
   min-width: 0;
 }
 .trace-inspector {
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  padding: 16px;
+  padding: 0 16px;
   position: sticky;
   top: 16px;
   overflow-wrap: anywhere;
+}
+.trace-steps .evidence-toolbar {
+  margin-bottom: 16px;
+}
+.trace-inspector-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.trace-inspector-heading h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.trace-inspector .trace-inspector-heading button {
+  margin: 0;
+  color: var(--color-subtle);
 }
 .trace-inspector pre {
   max-height: 420px;
@@ -1054,7 +1098,7 @@ pre {
 .trace-prose {
   white-space: pre-wrap;
   line-height: 1.6;
-  margin: 16px 0;
+  margin: 8px 0 16px;
   max-height: 420px;
   overflow: auto;
 }
@@ -1107,12 +1151,19 @@ pre {
 }
 .trace-outcome {
   margin: 12px 0;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 400;
+}
+.trace-outcome:not(.trace-failed) {
+  color: var(--color-subtle);
 }
 .trace-target {
   color: var(--color-subtle);
   font-size: 12px;
   margin-top: 4px;
+}
+.trace-target a {
+  color: inherit;
 }
 .trace-output-fields {
   margin: 16px 0;
@@ -1163,6 +1214,7 @@ pre {
   }
   .trace-inspector {
     position: static;
+    padding: 0;
   }
 }
 .evidence-table {
