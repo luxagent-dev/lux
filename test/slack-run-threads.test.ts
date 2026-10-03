@@ -5,7 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { database, PostgresStore } from "../src/postgres.ts";
 import {
   saveConnectedWebhook,
-  queueConfirmedFinding,
+  queueReportedFinding,
 } from "../src/outgoing-webhook.ts";
 import { deliverSlackRunThreads } from "../src/slack-run-threads.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
@@ -161,7 +161,7 @@ test(
         }),
       ],
     );
-    await queueConfirmedFinding(store, { id: findingId, status: "confirmed" });
+    await queueReportedFinding(store, { id: findingId, status: "confirmed" });
     assert.equal(
       (
         await store.query(

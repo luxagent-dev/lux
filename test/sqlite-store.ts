@@ -133,6 +133,18 @@ export class Store {
     this.db
       .prepare("INSERT INTO records VALUES (?,?,?)")
       .run(kind, row.id, JSON.stringify(row));
+    if (
+      kind === "finding" &&
+      (row as Records["finding"]).status === "suspected"
+    ) {
+      const project = this.get(
+        "project",
+        (row as Records["finding"]).projectId,
+      );
+      this.update("project", project.id, {
+        findingRevision: (project.findingRevision || 0) + 1,
+      });
+    }
     return row;
   }
   update<K extends keyof Records>(

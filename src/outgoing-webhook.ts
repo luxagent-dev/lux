@@ -415,17 +415,25 @@ export async function setWebhookMention(store: PostgresStore, input: unknown) {
   });
 }
 
-export async function queueConfirmedFinding(
+export async function queueReportedFinding(
   store: PostgresStore,
   finding: Pick<Finding, "id" | "status"> &
     Pick<Partial<Finding>, "regressionOf">,
 ) {
-  if (finding.status !== "confirmed" && !finding.regressionOf) return;
+  if (
+    !["confirmed", "suspected"].includes(finding.status) &&
+    !finding.regressionOf
+  )
+    return;
   const saved = await store.get("finding", finding.id);
   const run = await store.get("run", saved.runId);
   if (
     run.snapshot.agent.notificationEvents &&
-    !run.snapshot.agent.notificationEvents.includes("finding.confirmed")
+    !run.snapshot.agent.notificationEvents.includes(
+      finding.status === "suspected"
+        ? "finding.suspected"
+        : "finding.confirmed",
+    )
   )
     return;
   await store.query(
@@ -513,7 +521,7 @@ export async function queueRunNotifications(store: PostgresStore, run: Run) {
     run.scheduled &&
     ["completed", "stopped", "failed"].includes(run.state) &&
     agent.scheduleDisabledReason &&
-    /^(Total scheduled run limit|Schedule end|Schedule time budget|Schedule cost budget|Stopped after a confirmed bug)/.test(
+    /^(Total scheduled run limit|Schedule end|Schedule time budget|Schedule cost budget|Stopped after a confirmed bug|Stopped after an issue report)/.test(
       agent.scheduleDisabledReason,
     )
   )
@@ -547,7 +555,11 @@ function eventPayload(delivery: DeliveryRow, finding: Finding, run: Run) {
   ensure(origin, "APP_ORIGIN is required.", 503);
   return {
     id: delivery.id,
-    type: finding.regressionOf ? "finding.reopened" : "finding.confirmed",
+    type: finding.regressionOf
+      ? "finding.reopened"
+      : finding.status === "suspected"
+        ? "finding.suspected"
+        : "finding.confirmed",
     createdAt: new Date(delivery.created_at).toISOString(),
     finding: {
       id: finding.duplicateOf || finding.id,
@@ -555,6 +567,7 @@ function eventPayload(delivery: DeliveryRow, finding: Finding, run: Run) {
       url: `${origin.replace(/\/$/, "")}/#finding/${finding.duplicateOf || finding.id}`,
       title: finding.title,
       severity: finding.severity,
+      status: finding.status,
       surface: finding.surface,
       expected: finding.expected,
       basis: finding.basis,
@@ -621,7 +634,9 @@ export function chatAlert(
   const title = finding
     ? event.type === "finding.reopened"
       ? "Bug returned"
-      : "Confirmed bug"
+      : event.type === "finding.suspected"
+        ? "Suspected issue"
+        : "Confirmed bug"
     : event.type === "run.failed"
       ? "Run failed"
       : event.type === "schedule.completed"
@@ -636,6 +651,7 @@ export function chatAlert(
     title;
   const canVerify =
     !!finding &&
+    event.type !== "finding.suspected" &&
     row.oauth_managed &&
     (row.kind === "discord" ||
       (row.kind === "slack" &&
@@ -903,9 +919,9 @@ export async function deliverPendingWebhooks(
       if (delivery.finding_id) {
         const finding = await store.get("finding", delivery.finding_id);
         ensure(
-          finding.status === "confirmed" ||
+          ["confirmed", "suspected"].includes(finding.status) ||
             (finding.status === "duplicate" && finding.regressionOf),
-          "Finding is not confirmed.",
+          "Finding has no reportable status.",
         );
         const run = await store.get("run", finding.runId);
         event = eventPayload(delivery, finding, run);

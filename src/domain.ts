@@ -228,13 +228,14 @@ const agentFields = {
     .array(
       z.enum([
         "finding.confirmed",
+        "finding.suspected",
         "run.failed",
         "schedule.completed",
         "run.thread",
       ]),
     )
-    .max(4)
-    .default(["finding.confirmed"]),
+    .max(5)
+    .default(["finding.confirmed", "finding.suspected"]),
 };
 const hasTestSurface = (agent: {
   mode: "first" | "coverage" | "vanilla";

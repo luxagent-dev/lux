@@ -38,6 +38,7 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
     url: `https://luxagent.dev/#finding/${findingId}`,
     title: "Bad <@everyone> *login*",
     severity: "high" as const,
+    status: "confirmed" as const,
     surface: "/login",
     expected: "Access denied",
     basis: "Policy",

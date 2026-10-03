@@ -131,6 +131,7 @@ test("browser exploration recovers bad reports and saves a suspected issue witho
       "suspected",
     );
     const history = await store.knownFindings(run.id, {});
+    assert.equal(history.revision, 1);
     assert.equal(
       history.findings.find((item) => item.id === finding.id)?.status,
       "suspected",

@@ -259,6 +259,7 @@ test("Every editable agent field has a native form and preserves other fields", 
     {},
     {
       "finding.confirmed": ["true"],
+      "finding.suspected": ["true"],
       "run.failed": ["true"],
       "schedule.completed": ["true"],
       "run.thread": ["true"],
@@ -266,6 +267,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   );
   assert.deepEqual(s.agent.notificationEvents, [
     "finding.confirmed",
+    "finding.suspected",
     "run.failed",
     "schedule.completed",
     "run.thread",
