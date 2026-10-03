@@ -135,7 +135,11 @@ export function describeTrace(item: Evidence, related: Evidence[] = []) {
           : description?.result === "Action recorded" &&
               evidence?.kind === "browser"
             ? "Page recorded"
-            : description?.result || state(step?.status || "recorded"),
+            : description?.result ||
+              (step?.status === "completed" &&
+              (step.type === "message" || step.type === "reasoning")
+                ? ""
+                : state(step?.status || "recorded")),
     failed,
     output:
       typeof output === "string" &&

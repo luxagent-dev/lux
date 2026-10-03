@@ -240,7 +240,59 @@ try {
     .waitFor();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
+    const exportControl = page.getByRole("link", {
+      name: "Export trace",
+      exact: true,
+    });
+    assert.equal(await exportControl.locator("svg").count(), 1);
+    assert.equal(await exportControl.innerText(), "");
+    await exportControl.hover();
+    await page
+      .locator(".kumo-tooltip-popup")
+      .filter({ hasText: "Export trace" })
+      .waitFor();
+    await page.mouse.move(0, 0);
     const inspector = page.getByRole("region", { name: "Trace details" });
+    await page.getByRole("button", { name: /^Agent message/ }).click();
+    await inspector
+      .getByText("I will check the sign-in page.", { exact: true })
+      .waitFor();
+    const detailsControl = inspector.getByRole("button", {
+      name: "Details",
+      exact: true,
+    });
+    assert.equal(await detailsControl.locator("svg").count(), 1);
+    assert.equal(await detailsControl.innerText(), "");
+    await detailsControl.focus();
+    await detailsControl.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await page
+      .locator(".kumo-tooltip-popup")
+      .filter({ hasText: "Details" })
+      .waitFor();
+    await detailsControl.press("Escape");
+    assert.equal(
+      await inspector.getByText("Completed", { exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await inspector.evaluate((el) => getComputedStyle(el).borderTopWidth),
+      "0px",
+    );
+    assert(
+      await page.locator(".trace-steps").getByLabel("Search trace").isVisible(),
+    );
+    assert.equal(
+      await inspector
+        .locator(".trace-inspector-heading")
+        .getByRole("button", { name: "Details", exact: true })
+        .count(),
+      1,
+    );
+    await page.screenshot({
+      path: `${artifacts}/trace-message-${width}.png`,
+      fullPage: true,
+    });
     const context = page.getByRole("button", { name: /^User message/ });
     await context.click();
     await inspector
@@ -322,6 +374,38 @@ try {
       .getByRole("region", { name: "Trace details" })
       .getByText("Page recorded", { exact: true })
       .waitFor();
+    assert.match(
+      await inspector.locator(".trace-prose").innerText(),
+      /Email\n+Password\n+Sign in/,
+    );
+    const targetLink = inspector.getByRole("link", {
+      name: `${new URL(target.origin).host}/login`,
+      exact: true,
+    });
+    assert.equal(
+      await targetLink.getAttribute("href"),
+      `${target.origin}/login`,
+    );
+    const outcomeStyle = await inspector
+      .locator(".trace-outcome")
+      .evaluate((el) => ({
+        size: getComputedStyle(el).fontSize,
+        weight: getComputedStyle(el).fontWeight,
+      }));
+    assert.deepEqual(outcomeStyle, { size: "12px", weight: "400" });
+    assert.equal(
+      await inspector
+        .getByText("Linked evidence and provider records", { exact: true })
+        .count(),
+      0,
+    );
+    await page.screenshot({
+      path: `${artifacts}/trace-open-page-${width}.png`,
+      fullPage: true,
+    });
+    await inspector
+      .getByRole("button", { name: "Details", exact: true })
+      .click();
     const linked = page
       .getByRole("region", { name: "Trace details" })
       .getByRole("button", { name: /GET|Open page/ });
@@ -361,6 +445,40 @@ try {
     state: "completed",
     stopReason: "Agent finished task",
   });
+  const touch = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  await touch.goto(`${app.origin}/#run/${run.id}`);
+  await touch.getByRole("tab", { name: "Trace", exact: true }).tap();
+  const touchExport = touch.getByRole("link", {
+    name: "Export trace",
+    exact: true,
+  });
+  await touchExport.locator(".trace-touch-label").waitFor({ state: "visible" });
+  const touchDetails = touch
+    .getByRole("region", { name: "Trace details" })
+    .getByRole("button", { name: "Details", exact: true });
+  await touchDetails
+    .locator(".trace-touch-label")
+    .waitFor({ state: "visible" });
+  await touchDetails.tap();
+  await touch.locator(".trace-inspector pre").first().waitFor();
+  await touchDetails.tap();
+  const downloading = touch.waitForEvent("download");
+  await touchExport.tap();
+  const downloaded = await downloading;
+  await downloaded.saveAs(`${artifacts}/touch-export.json`);
+  assert(
+    JSON.parse(await readFile(`${artifacts}/touch-export.json`, "utf8"))
+      .resourceSpans.length,
+  );
+  await touch.screenshot({
+    path: `${artifacts}/trace-touch.png`,
+    fullPage: true,
+  });
+  await touch.close();
   const detail = await (
     await page.request.get(`${app.origin}/api/runs/${run.id}`)
   ).json();
@@ -402,6 +520,15 @@ try {
           "Failed step filter",
           "Search",
           "Linked evidence",
+          "Page labels on separate lines",
+          "Compact URL with full link address",
+          "Secondary result status",
+          "Linked records under Details",
+          "Compact message without a status card",
+          "Search beside the step list",
+          "Details in the selected-step heading",
+          "Nucleo action icons with hover and focus tooltips",
+          "Visible touch labels and working touch export",
           "Desktop and mobile",
           "OTLP download",
           "No browser errors",
@@ -419,7 +546,8 @@ try {
     `${artifacts}/index.html`,
     (await readFile("web/index.html", "utf8"))
       .replace("Lux · Agents", "Lux · Trace preview")
-      .replace("/app.js", "/preview.js"),
+      .replace("/style.css", `/style.css?v=${run.id}`)
+      .replace("/app.js", `/preview.js?v=${run.id}`),
   );
   await mkdir(`${artifacts}/api/runs/${run.id}`, { recursive: true });
   await writeFile(
