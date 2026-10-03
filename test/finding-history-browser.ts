@@ -25,6 +25,20 @@ try {
   );
   const run = await app.runner.startRun(agent.id);
   app.store.update("run", run.id, { state: "completed" });
+  const suspected = app.store.insert("finding", {
+    projectId: project.id,
+    runId: run.id,
+    title: "Saved document loses text",
+    severity: "medium",
+    surface: "/editor/one",
+    expected: "The saved text stays after reload",
+    actual: "The second paragraph is missing",
+    basis: "Observed user workflow; not independently verified",
+    steps: "Enter two paragraphs, save, and reload",
+    evidenceIds: [],
+    status: "suspected",
+    fingerprint: "suspected-fixture",
+  });
   const original = app.store.insert("finding", {
     projectId: project.id,
     runId: run.id,
@@ -59,8 +73,38 @@ try {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${app.origin}/#findings`);
-  await page.getByText("1 findings", { exact: true }).waitFor();
-  assert.equal(await page.locator(".finding-list-row").count(), 1);
+  await page.getByText("2 findings", { exact: true }).waitFor();
+  assert.equal(await page.locator(".finding-list-row").count(), 2);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 960 });
+    await page.goto(`${app.origin}/#run/${run.id}`);
+    await page
+      .getByRole("link", { name: suspected.title, exact: true })
+      .waitFor();
+    await page
+      .locator(".finding-summary")
+      .filter({ hasText: suspected.title })
+      .getByText("Suspected", { exact: true })
+      .waitFor();
+    await page
+      .getByRole("link", { name: suspected.title, exact: true })
+      .click();
+    await page.getByText(suspected.expected, { exact: true }).waitFor();
+    await page.getByText(suspected.actual, { exact: true }).waitFor();
+    await page.getByText(suspected.steps, { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      ),
+      false,
+    );
+  }
+  const savedReport = await page.request.get(
+    `${app.origin}/api/findings/${suspected.id}/report`,
+  );
+  assert.equal((await savedReport.json()).finding.status, "suspected");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto(`${app.origin}/#findings`);
   await page.getByText(/2 observations/).waitFor();
   await page.goto(`${app.origin}/#finding/${original.id}`);
   await page

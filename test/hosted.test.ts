@@ -35,7 +35,7 @@ import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
 import {
   deliverPendingWebhooks,
   queueCostAlert,
-  queueConfirmedFinding,
+  queueReportedFinding,
   sendTestWebhook,
 } from "../src/outgoing-webhook.ts";
 import type { safeRequest } from "../src/network.ts";
@@ -1555,6 +1555,42 @@ test(
           },
         }),
       );
+      // A model can copy an evidence source ID instead of its saved record ID.
+      // Its rejected proposal must not make the activity write fail with 403.
+      const rejectedCall = {
+        type: "function_call" as const,
+        call_id: "invalid-report-evidence",
+        turn_id: "explore-recovery",
+        name: "candidate",
+        arguments: {
+          title: "Invalid login succeeds",
+          severity: "medium",
+          surface: "login",
+          expected: "HTTP 401",
+          basis: "Invalid credentials must be rejected.",
+          actual: "HTTP 200",
+          steps: "Send invalid credentials",
+          evidenceIds: [randomUUID()],
+          assertion: { field: "status", operator: "equals", value: 401 },
+        },
+      };
+      const recoveryResult = fakeAPI.result;
+      fakeAPI.result = async () => {};
+      await runner.execute(current, rejectedCall);
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      const rejectedActivity = (await alice.forRun("event", run.id)).find(
+        (event) => event.message.startsWith("Finding proposal rejected:"),
+      );
+      assert(rejectedActivity);
+      assert.deepEqual(rejectedActivity.details?.evidenceIds, []);
+      await runner.execute(current, {
+        ...rejectedCall,
+        call_id: "inspect-after-rejected-report",
+        name: "inspect_run",
+        arguments: {},
+      });
+      fakeAPI.result = recoveryResult;
+      assert.equal((await alice.get("run", run.id)).state, "running");
       const receiptId = randomUUID(),
         receiptBody = JSON.stringify({
           runId: run.id,
@@ -1974,8 +2010,8 @@ test(
         duplicateReason: "Same independently reproduced failure after a fix",
         regressionOf: finding.id,
       });
-      await queueConfirmedFinding(alice, returnedBug);
-      await queueConfirmedFinding(alice, returnedBug);
+      await queueReportedFinding(alice, returnedBug);
+      await queueReportedFinding(alice, returnedBug);
       assert.equal(await deliverPendingWebhooks(), 1);
       const reopenedPayload = JSON.parse(webhookRequests.at(-1)!.body);
       assert.equal(reopenedPayload.type, "finding.reopened");
@@ -2190,7 +2226,7 @@ test(
           );
           await hostedAPI(mentionRequest(mentionId), owner);
         }
-        await queueConfirmedFinding(alice, confirmedFinding);
+        await queueReportedFinding(alice, confirmedFinding);
         assert.equal(
           (
             await pool.query(
@@ -2269,6 +2305,68 @@ test(
             `Bearer ${provider.input.token}`,
           );
         }
+
+        // A suspected report must notify once, keep its status, update history,
+        // and stop a requested schedule without a verification assertion.
+        await alice.update("agent", agent.id, {
+          stopOnFinding: true,
+          intervalMinutes: 60,
+        });
+        const revisionBefore =
+          (await alice.get("project", project.id)).findingRevision || 0;
+        const suspected = await alice.insert("finding", {
+          runId: run.id,
+          projectId: project.id,
+          title: "Suspected editor issue",
+          severity: "medium",
+          surface: finding.surface,
+          expected: "Saved content remains after reload",
+          basis: "Ordinary user expectation; not independently verified",
+          actual: "Saved content is absent",
+          steps: "Save and reload the document",
+          evidenceIds: finding.evidenceIds,
+          fingerprint: "suspected-" + provider.input.kind,
+          status: "suspected",
+        });
+        assert.equal(
+          (await alice.get("project", project.id)).findingRevision,
+          revisionBefore + 1,
+        );
+        assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
+        await queueReportedFinding(alice, suspected);
+        let suspectedBody = "";
+        assert.equal(
+          await deliverPendingWebhooks(
+            1,
+            Date.now() + 10000,
+            async (_url, options) => {
+              suspectedBody = String(options.body);
+              return {
+                status: 204,
+                headers: {},
+                bytes: Buffer.alloc(0),
+                cookies: [],
+              };
+            },
+          ),
+          1,
+        );
+        assert.match(suspectedBody, /Suspected|suspected/);
+        assert.doesNotMatch(suspectedBody, /Confirmed bug|finding.confirmed/);
+        if (provider.input.kind === "github") {
+          const payload = JSON.parse(suspectedBody);
+          assert.equal(payload.event_type, "lux_finding_suspected");
+          assert.equal(payload.client_payload.finding.status, "suspected");
+        }
+        assert.equal(
+          (
+            await pool.query(
+              "SELECT count(*)::int AS count FROM lux_webhook_deliveries WHERE owner=$1 AND finding_id=$2",
+              [owner, suspected.id],
+            )
+          ).rows[0].count,
+          1,
+        );
       }
       await hostedAPI(webhookRequest("DELETE"), owner);
       await hostedAPI(webhookRequest("PUT", providerCases[0]!.input), owner);
@@ -2317,7 +2415,7 @@ test(
           ["slack", "U012AB3CD"],
         ],
       );
-      await queueConfirmedFinding(alice, confirmedFinding);
+      await queueReportedFinding(alice, confirmedFinding);
       const queued = await pool.query(
         `SELECT d.id,w.kind FROM lux_webhook_deliveries d
          JOIN lux_webhooks w ON w.id=d.webhook_id
@@ -2374,7 +2472,7 @@ test(
         }),
         owner,
       );
-      await queueConfirmedFinding(alice, confirmedFinding);
+      await queueReportedFinding(alice, confirmedFinding);
       let firstDeliveryId = "";
       assert.equal(
         await deliverPendingWebhooks(
@@ -2429,7 +2527,7 @@ test(
         }),
         owner,
       );
-      await queueConfirmedFinding(alice, confirmedFinding);
+      await queueReportedFinding(alice, confirmedFinding);
       await deliverPendingWebhooks(1, Date.now() + 10000, async () => ({
         status: 400,
         headers: {},
@@ -2453,7 +2551,7 @@ test(
         }),
         owner,
       );
-      await queueConfirmedFinding(alice, confirmedFinding);
+      await queueReportedFinding(alice, confirmedFinding);
       let boundedAttempts = 0;
       for (let attempt = 0; attempt < 5; attempt++) {
         await pool.query(
@@ -2496,7 +2594,7 @@ test(
           [owner],
         )
       ).rows[0]!.count;
-      await queueConfirmedFinding(alice, confirmedFinding);
+      await queueReportedFinding(alice, confirmedFinding);
       assert.equal(
         (
           await pool.query(

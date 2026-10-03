@@ -254,6 +254,39 @@ class ScriptedAPI extends AgentsAPI {
             },
           ],
         ];
+    if (run.snapshot.agent.name === "Report recovery") {
+      const page = evidence.find((e) => e.kind === "browser");
+      sequence.splice(
+        0,
+        sequence.length,
+        ["browser", { action: "navigate", url: "/login" }],
+        [
+          "report_finding",
+          {
+            title: "Login result needs review",
+            surface: "login",
+            expected: "The login rejects invalid input",
+            actual: "The page permits the test operation",
+            steps: "Open the login page and test invalid input",
+            evidenceIds: [randomUUID()],
+          },
+        ],
+        ["browser", { action: "inspect" }],
+        [
+          "report_finding",
+          {
+            title: "Login result needs review",
+            surface: "login",
+            expected: "The login rejects invalid input",
+            actual: "The page permits the test operation",
+            steps: "Open the login page and test invalid input",
+            evidenceIds: [
+              page?.trace?.source?.replace("evidence:", "") || page?.id,
+            ],
+          },
+        ],
+      );
+    }
     const step = sequence[session.step];
     return {
       id,
@@ -286,6 +319,17 @@ class ScriptedAPI extends AgentsAPI {
     result: ToolResult,
   ) {
     assertPrivate(result);
+    const run = await store.get("run", sessions.get(id)!.runId);
+    if (
+      run.snapshot.agent.name === "Report recovery" &&
+      sessions.get(id)!.step === 1
+    ) {
+      assert(!result.success);
+      assert.match(result.error, /inspect_run/);
+      assert.equal(run.state, "running");
+      sessions.get(id)!.step++;
+      return;
+    }
     if (!result.success) errors.push(result.error);
     assert(result.success, JSON.stringify(result));
     sessions.get(id)!.step++;
@@ -731,6 +775,59 @@ try {
     expired.config.metadata!.lux_attempt!,
   );
   assert.equal((await workers.list()).length, 0);
+  heldRun = "";
+  const reportAgent = await store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Report recovery",
+      task: "Try the login and report a suspected issue",
+      maxMinutes: 3,
+      maxCostCents: 100,
+      stopOnFinding: true,
+    }),
+  );
+  const reportRun = await enqueue(store, reportAgent.id);
+  await store.update("agent", agent.id, { intervalMinutes: 0 });
+  await dispatch(workers, api);
+  await until(
+    async () => {
+      const current = await store.get("run", reportRun.id);
+      if (current.state === "blocked") throw new Error(current.error);
+      return current.state === "completed";
+    },
+    45000,
+    "The report recovery worker did not finish.",
+  );
+  const reportFindings = await store.forRun("finding", reportRun.id);
+  assert.equal(reportFindings.length, 1);
+  assert.equal(reportFindings[0]!.status, "suspected");
+  assert.equal(reportFindings[0]!.assertion, undefined);
+  assert.equal((await store.forRun("coverage", reportRun.id)).length, 0);
+  const reportEvents = await store.forRun("event", reportRun.id);
+  assert(
+    reportEvents.some(
+      (event) =>
+        event.message.startsWith("Finding proposal rejected:") &&
+        event.details?.evidenceIds.length === 0,
+    ),
+  );
+  await dispatch(workers, api, false);
+  assert.equal((await workers.list()).length, 0);
+  await writeFile(
+    "/tmp/lux-report-worker-recovery.json",
+    JSON.stringify({
+      passed: true,
+      runId: reportRun.id,
+      workerImage: process.env.LUX_WORKER_IMAGE,
+      status: "completed",
+      findingStatus: "suspected",
+      badReferenceRecovered: true,
+      sourceAliasResolved: true,
+      coverageRequired: false,
+      workersRemoved: true,
+    }) + "\n",
+  );
   await writeFile(
     "/tmp/lux-worker-24-hours.json",
     JSON.stringify(

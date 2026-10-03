@@ -315,6 +315,18 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
   assert.match(text, /still need verification/);
   assert.match(text, /Confirmed bug/);
   assert(!text.includes("Not confirmed"));
+  report.findings = [
+    {
+      id: "suspected",
+      status: "suspected",
+      title: "Saved text disappears",
+      severity: "medium",
+    },
+  ] as RunReport["findings"];
+  const suspectedText = reportText(report, "https://lux.test");
+  assert.match(suspectedText, /1 suspected issue/);
+  assert.match(suspectedText, /Saved text disappears/);
+  assert(!suspectedText.includes("No confirmed bugs"));
   report.run.fixCheck = { findingId: "finding" } as NonNullable<
     RunReport["run"]["fixCheck"]
   >;

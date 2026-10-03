@@ -87,6 +87,17 @@ export const schemas = {
     evidenceIds: z.array(z.string().uuid()).min(1).max(10),
     assertion: assertionSchema,
   }),
+  report_finding: z.object({
+    title: line,
+    severity: z.enum(["low", "medium", "high", "critical"]).default("medium"),
+    surface: line.optional(),
+    expected: line,
+    basis: line.optional(),
+    actual: line,
+    steps: line,
+    evidenceIds: z.array(z.string().uuid()).min(1).max(10),
+    assertion: assertionSchema.optional(),
+  }),
   verdict: verdictSchema,
   finish: z.object({ summary: line, discoveryComplete: z.boolean() }),
   report_blocker: z.object({ reason: line }),
@@ -110,6 +121,8 @@ const descriptions: Record<ToolName, string> = {
     "Record one distinct journey or boundary. Attach evidence for every tested surface, including negative controls. Passed rows need evidence. Keep suspected defects planned with their failing evidence; Lux sets bug only after verification. Record blockers honestly.",
   candidate:
     "Submit a possible defect. First link the failing evidence to a coverage row and record results for other tested surfaces. Explain the expected behavior and its source in basis: assignment, project notes, visible product promises, documented contracts, or an applicable public standard. The verifier must check this basis independently. assertion describes EXPECTED behavior and must evaluate false on observed evidence. A partly redacted page can start review, but confirmation needs a fresh, unredacted view of the relevant section; use browser inspect with selector. surface must be in the TEST scope. Verification is a separate session.",
+  report_finding:
+    "Report an observed issue that appears to work incorrectly. Give expected and actual behavior, steps, and saved evidence IDs. Lux saves it as suspected, without an independent verification requirement or coverage checklist. The page is taken from the evidence if surface is omitted or names an area such as editor. Use candidate instead only when independent confirmation is needed. A bad reference returns an error; use inspect_run to get saved IDs and continue testing.",
   verdict:
     "Verifier only: confirm, reject, or leave unresolved. A confirmed verdict must include actual and steps based only on the independent reproduction; these replace the candidate text in the final report. Correct any candidate error, include relevant tested versions, and state when behavior changes across attempts. Compare known findings by affected operation, conditions, expected behavior and actual failure. Similar titles, URLs or assertions alone do not prove a duplicate. For a matching defect supply duplicateOf, duplicateReason and knownFindingsRevision; otherwise confirm a distinct bug with the revision. If reviewRequired is returned, compare the new history and resubmit using saved evidence. Confirmation needs a new failing execution from a separate identity context. Do not repeat harmful actions; leave unresolved when a safe replay is unavailable.",
   finish:
@@ -129,7 +142,9 @@ export function toolDefinitions(
         (name !== "computer" || software) &&
         (phase === "explore"
           ? name !== "verdict"
-          : !["candidate", "coverage", "finish"].includes(name)),
+          : !["candidate", "report_finding", "coverage", "finish"].includes(
+              name,
+            )),
     )
     .map((name) => {
       const parameters = z.toJSONSchema(schemas[name], {

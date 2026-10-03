@@ -142,6 +142,7 @@ export function findingReportFields(finding: Finding) {
     basis: finding.basis,
     actual: finding.actual,
     steps: finding.steps,
+    evidenceIds: finding.evidenceIds,
     verification: finding.verification,
   });
 }

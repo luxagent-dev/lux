@@ -11,6 +11,7 @@ const labels: Record<string, string> = {
   known_findings: "Known bug review",
   register_cleanup: "Cleanup registration",
   candidate: "Finding submitted for verification",
+  report_finding: "Suspected issue report",
   verdict: "Finding verification",
   finish: "Completion request",
   report_blocker: "Blocker reported",
@@ -53,8 +54,11 @@ export function toolActivity(
       message =
         "Bug history changed. Compare the latest reports before publishing.";
       details.description = output.instruction;
-    } else if (["candidate", "verdict"].includes(tool) && output) {
-      message = `${tool === "candidate" ? "Finding awaiting verification" : `Finding ${output.status}`}: ${output.title}`;
+    } else if (
+      ["candidate", "report_finding", "verdict"].includes(tool) &&
+      output
+    ) {
+      message = `${tool === "report_finding" ? "Suspected issue reported" : tool === "candidate" ? "Finding awaiting verification" : `Finding ${output.status}`}: ${output.title}`;
       details.description =
         output.verification ||
         "This finding has not yet been independently verified.";

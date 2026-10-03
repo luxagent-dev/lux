@@ -184,7 +184,8 @@ async function storeOperation(
       );
     if (kind === "finding")
       ensure(
-        data.status === "candidate" &&
+        ["candidate", "suspected"].includes(String(data.status)) &&
+          (data.status === "suspected" || Boolean(data.assertion)) &&
           ![
             "duplicateOf",
             "duplicateReason",
@@ -194,10 +195,18 @@ async function storeOperation(
             "comparisonRetries",
             "verification",
           ].some((key) => key in data),
-        "New findings need verification.",
+        "New findings must be suspected reports or candidates for verification.",
       );
-    if (kind === "finding")
+    if (kind === "finding") {
       ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
+      for (const evidenceId of data.evidenceIds as string[]) {
+        const evidence = await ownedRecord(store, id, "evidence", evidenceId);
+        ensure(
+          "kind" in evidence && evidence.kind !== "trace",
+          "Model trace text is not test evidence.",
+        );
+      }
+    }
     if (kind === "evidence" && data.trace) {
       const trace = data.trace as Records["evidence"]["trace"];
       ensure(

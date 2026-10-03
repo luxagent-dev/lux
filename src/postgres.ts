@@ -5,7 +5,7 @@ import {
 } from "./finding-history.ts";
 import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
 import {
-  queueConfirmedFinding,
+  queueReportedFinding,
   queueRunNotifications,
   queueScheduleCompletion,
 } from "./outgoing-webhook.ts";
@@ -75,26 +75,35 @@ export class PostgresStore implements Storage {
     return this.transaction(async () => {
       const result = await finalizeFinding(this, runId, verdict);
       if (!("reviewRequired" in result)) {
-        await queueConfirmedFinding(this, result);
-        if (result.status === "confirmed" || result.regressionOf) {
-          const run = await this.get("run", runId);
-          const agent = await this.get("agent", run.agentId);
-          if (
-            agent.stopOnFinding &&
-            (agent.intervalMinutes || agent.cronExpression)
-          ) {
-            const stopped = await this.update("agent", agent.id, {
-              intervalMinutes: 0,
-              cronExpression: undefined,
-              nextRunAt: undefined,
-              scheduleDisabledReason: "Stopped after a confirmed bug.",
-            });
-            if (!run.scheduled) await queueScheduleCompletion(this, stopped);
-          }
-        }
+        await this.reportFinding(result);
       }
       return result;
     });
+  }
+  private async reportFinding(finding: Records["finding"]) {
+    await queueReportedFinding(this, finding);
+    if (
+      !["confirmed", "suspected"].includes(finding.status) &&
+      !finding.regressionOf
+    )
+      return;
+    const run = await this.get("run", finding.runId);
+    const agent = await this.get("agent", run.agentId);
+    if (
+      agent.stopOnFinding &&
+      (agent.intervalMinutes || agent.cronExpression)
+    ) {
+      const stopped = await this.update("agent", agent.id, {
+        intervalMinutes: 0,
+        cronExpression: undefined,
+        nextRunAt: undefined,
+        scheduleDisabledReason:
+          finding.status === "suspected"
+            ? "Stopped after an issue report."
+            : "Stopped after a confirmed bug.",
+      });
+      if (!run.scheduled) await queueScheduleCompletion(this, stopped);
+    }
   }
   async searchFindingRoots(
     projectId: string,
@@ -102,7 +111,7 @@ export class PostgresStore implements Storage {
   ) {
     const rows = await this.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
-       AND data->>'projectId'=$2 AND data->>'status'='confirmed'
+       AND data->>'projectId'=$2 AND data->>'status' IN ('confirmed','suspected')
        AND NOT (data ? 'duplicateOf') AND ($6::text IS NULL OR id::text=$6)
        ORDER BY CASE WHEN data->>'fingerprint'=$7 THEN 1 ELSE 0 END DESC,
        CASE WHEN data->>'surface'=$3 THEN 1 ELSE 0 END DESC,
@@ -170,6 +179,13 @@ export class PostgresStore implements Storage {
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
   ): Promise<Records[K]> {
+    if (
+      kind === "finding" &&
+      "status" in data &&
+      data.status === "suspected" &&
+      !this.context.getStore()
+    )
+      return this.transaction(() => this.insert(kind, data));
     if (kind === "evidence" && "trace" in data && data.trace) {
       if (!this.context.getStore())
         return this.transaction(() => this.insert(kind, data));
@@ -209,6 +225,14 @@ export class PostgresStore implements Storage {
     if (kind === "run") {
       await queueDiscordRunThread(this, row as Records["run"], true);
       await queueSlackRunThread(this, row as Records["run"], true);
+    }
+    if (
+      kind === "finding" &&
+      (row as Records["finding"]).status === "suspected"
+    ) {
+      const finding = row as Records["finding"];
+      await bumpFindingRevision(this, finding.projectId);
+      await this.reportFinding(finding);
     }
     return row;
   }

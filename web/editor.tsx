@@ -110,7 +110,7 @@ const methodItems = Object.fromEntries(methods.map((value) => [value, value]));
 const purposeItems = { test: "Test", support: "Support" };
 const effectItems = { resource: "Resource", session: "Session" };
 const modeItems = {
-  first: "First confirmed bug",
+  first: "First issue report",
   coverage: "Complete scoped coverage",
   vanilla: "Vanilla agent",
 };
@@ -204,7 +204,10 @@ function draftFor(editor: EditorState, state: State): Draft {
       : (source?.scheduledCostCapacityCents ??
         (source?.scheduledRunsTotal ?? 0) * (source?.maxCostCents ?? 0)),
     stopOnFinding: source?.stopOnFinding ?? false,
-    notificationEvents: source?.notificationEvents ?? ["finding.confirmed"],
+    notificationEvents: source?.notificationEvents ?? [
+      "finding.confirmed",
+      "finding.suspected",
+    ],
     scheduleDays: source?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6],
     scheduleStart: source?.scheduleWindow?.start ?? "00:00",
     scheduleEnd:
@@ -1067,6 +1070,10 @@ export function EditorDialog({
                     value="finding.confirmed"
                     label="Confirmed bugs"
                   />
+                  <Checkbox.Item
+                    value="finding.suspected"
+                    label="Suspected issues"
+                  />
                   <Checkbox.Item value="run.failed" label="Failed runs" />
                   <Checkbox.Item value="run.thread" label="Run threads" />
                   <Checkbox.Item
@@ -1656,7 +1663,7 @@ function ScheduleSettings({
               update("stopOnFinding", values.includes("finding"))
             }
           >
-            <Checkbox.Item value="finding" label="Stop after a confirmed bug" />
+            <Checkbox.Item value="finding" label="Stop after an issue report" />
           </Checkbox.Group>
           <SchedulePreview draft={draft} />
           <p className="hint">

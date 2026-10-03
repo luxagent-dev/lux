@@ -26,6 +26,7 @@ export {
 export type { KnownFindingsQuery, FindingVerdict } from "./finding-inputs.ts";
 export type FindingHistory = { findings: Finding[]; runs: Run[] };
 export interface KnownFinding {
+  status: Finding["status"];
   id: string;
   title: string;
   surface: string;
@@ -123,6 +124,7 @@ export async function readKnownFindings(
     return [
       {
         id: root.id,
+        status: root.status,
         title: f.title.slice(0, limit),
         surface: f.surface.slice(0, limit),
         expected: f.expected.slice(0, limit),
@@ -213,6 +215,8 @@ export async function finalizeFinding(
   let regressionOf: string | undefined;
   let verifiedReport: Pick<Finding, "actual" | "steps"> | undefined;
   if (args.decision === "confirmed") {
+    ensure(finding.assertion, "Confirmation needs a saved assertion.");
+    const assertion = finding.assertion;
     ensure(
       args.actual && args.steps,
       "Confirmation requires the independently verified actual result and reproduction steps.",
@@ -243,9 +247,9 @@ export async function finalizeFinding(
     const originalFailures = original.filter(
       (e) =>
         atSurface(e.observation.url) &&
-        canPropose(e, finding.assertion) &&
+        canPropose(e, assertion) &&
         (!finding.method || e.action.method === finding.method) &&
-        !checkAssertion(e, finding.assertion),
+        !checkAssertion(e, assertion),
     );
     ensure(
       originalFailures.length,
@@ -254,7 +258,7 @@ export async function finalizeFinding(
     const failures = evidence.filter(
       (e) =>
         atSurface(e.observation.url) &&
-        canAssert(e, finding.assertion) &&
+        canAssert(e, assertion) &&
         (!finding.method || e.action.method === finding.method) &&
         e.phase === "verify" &&
         !original.some((o) => o.contextId === e.contextId) &&
@@ -264,7 +268,7 @@ export async function finalizeFinding(
             (["http", "browser_network"].includes(o.kind) &&
               ["http", "browser_network"].includes(e.kind)),
         ) &&
-        !checkAssertion(e, finding.assertion),
+        !checkAssertion(e, assertion),
     );
     ensure(
       failures.length,

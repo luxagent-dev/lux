@@ -197,9 +197,8 @@ test(
         }),
       ],
     );
-    const { queueConfirmedFinding } =
-      await import("../src/outgoing-webhook.ts");
-    await queueConfirmedFinding(store, { id: findingId, status: "confirmed" });
+    const { queueReportedFinding } = await import("../src/outgoing-webhook.ts");
+    await queueReportedFinding(store, { id: findingId, status: "confirmed" });
     assert.equal(
       (
         await store.query(

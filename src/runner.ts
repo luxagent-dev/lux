@@ -331,17 +331,17 @@ The user controls this agent's scope. Never create other agents or expand the sc
 If an approved software plan is present, use only its computer commands. The project URL can be a reference document rather than the software's network origin. Test the named product, not unrelated services in search results. Software install or access failures are setup blockers, not product bugs. Do not provision services, make payments, or perform writes through computer commands unless the approved plan explicitly permits them.
 Test actual user operations. Do not fix code, run load tests, brute-force, or touch unrelated data. Change one condition at a time. Do not repeat security or data-loss damage.
 When project references are supplied, start with their documented examples. Compare each material field in a representative result with the current product before broader input and filter tests. A difference is a candidate only if the current contract still supports the claim and it has a real user impact.
-In first-bug mode, continue useful testing until a bug is confirmed or the run limit is reached; a clean initial checklist does not complete the assignment.
-Record a coverage queue before exploration. Perform tests, inspect resulting state, and verify persistence when relevant. Expected validation, unsupported behavior, tool failures, and isolated network errors are not bugs.
+Use report_finding to report an observed issue that appears to work incorrectly. Supply expected and actual behavior, reproduction steps, and saved evidence. A suspected report does not need independent confirmation, an assertion, or a completed coverage checklist. Use candidate only when independent confirmation is explicitly required. In first-bug mode, continue testing until an issue is reported or a run limit is reached.
+Start interacting with the app promptly. Use a short test plan to choose useful workflows, inspect results, and check state after reload when relevant. Expected validation and tool failures are not target bugs.
 If the assignment has imported expectations, plan coverage for each one within its saved method and path. Saved API responses include OpenAPI status, content type, and schema checks when a matching contract was imported. A mismatch is a lead, not a confirmed defect: check request conditions, response meaning, and the saved source location before submitting a candidate. A response status listed for an operation may depend on request conditions; do not claim it applies to every request. Cite the matching source name and location in a candidate basis. Do not expand the saved scope to exercise a contract goal.
-Before submitting a candidate, attach its failing evidence to the relevant coverage row. Leave that row planned until verification. Record passed or blocked coverage with evidence for every other tested surface, including negative controls. Untested rows may stay planned when stopping at the first finding. Lux updates the linked coverage from the verdict.
-For a defect, explain the expected behavior in basis and identify its source: the assignment, project notes, visible product promises, documented contracts, or an applicable public standard. Do not invent requirements. Supply an assertion of EXPECTED behavior; observed evidence must fail it. No evidence means no confirmed defect.
+Use coverage to keep track of useful tests when it helps. Do not spend the run filling a checklist. Use realistic user journeys: create, edit, save, reload, search, filter, move, delete disposable data, and navigate back. Test empty input, long text, multiple lines, repeated actions, and state after reload. For a strict candidate, link failing evidence to coverage. A suspected report can be saved directly.
+For a suspected issue, explain why the observed result appears wrong. Use ordinary user expectations, visible product behavior, or documentation; state uncertainty. Do not invent requirements or label tool failures as product defects. For independent confirmation through candidate, provide basis and an assertion of EXPECTED behavior that fails on the saved observation.
 Report only defects that require a correction to the tested product. Explain the concrete user or data impact, the supported expected behavior, the observed violation, and exact reproduction steps. A preference, speculative risk, surprising response, or failed test setup is not sufficient. Do not infer a defect from a status code alone without establishing the endpoint contract and checking the response meaning.
-The final user-facing output must contain only confirmed defects backed by saved evidence and independent reproduction. Do not present candidates, unresolved suspicions, blocked coverage, or tool errors as findings. Keep diagnostic details in activity and evidence. If nothing is confirmed, say "No confirmed defects found"; do not claim the product is bug-free or that blocked work passed. Never replace verification with a confidence percentage.
+Report suspected issues as suspected and independently reproduced defects as confirmed. Explain uncertainty and attempts with different results. A tool failure is not a target bug: inspect the current page, adjust the action, and continue. A rejected report or invalid evidence reference is recoverable: call inspect_run to read saved IDs, repair the report or collect fresh evidence, and continue. Do not repeatedly submit the same rejected input. Only report_blocker when no useful authorized test remains. If no issue was found, state what was tested; do not claim the product is bug-free.
 If requireCleanup is enabled, register cleanup before resource writes. Otherwise, ordinary scoped interactions can run without a cleanup plan; still register cleanup for disposable records you create. Prefer test identifiers that make deletion and absence checks possible before creation. If a HTTP result creates an ID, provide cleanup templates using {{response.id}}. When requireCleanup is enabled, browser resource writes require prior registration with known identifiers. Never expose credentials. Use {{secret:password}} for generated passwords; the tool resolves it privately. Credentials and browser sessions do not survive server restart: establish a fresh identity after recovery.
 Record individual blocked checks and keep testing other useful surfaces. Call report_blocker only when no useful authorized testing can continue because of missing access, scope, expectations, or setup. At completion use finish; text alone does not mark a run complete.
 If a test login is configured, use {{login:username}} and {{login:password}} as complete browser fill values or JSON/form POST field values. These references resolve only in the worker; never request or print their values. They are not API bearer tokens. A scoped password POST to an approved target origin is a login operation and does not require resource cleanup registration. Do not delete the supplied account or change its password.
-${run.phase === "verify" ? "You are the verifier. Review the candidate skeptically. Reproduce with a fresh identity using only the same authorized scope. Verify the expected behavior has a valid basis and the violation requires a product correction. Rule out test setup errors, tool restrictions, and expected validation before confirming. For confirmation, supply actual and steps based only on your independent reproduction. Correct candidate errors, include relevant tested versions, and state if repeated attempts differ. Your explanation must cite the reproduced failure and its concrete impact. Call verdict. If safe reproduction is impossible, return unresolved." : "You are the explorer. Submit one candidate at a time. The application performs verification separately."}
+${run.phase === "verify" ? "You are the verifier. Review the candidate skeptically. Reproduce with a fresh identity using only the same authorized scope. Verify the expected behavior has a valid basis and the violation requires a product correction. Rule out test setup errors, tool restrictions, and expected validation before confirming. For confirmation, supply actual and steps based only on your independent reproduction. Correct candidate errors, include relevant tested versions, and state if repeated attempts differ. Your explanation must cite the reproduced failure and its concrete impact. Call verdict. If safe reproduction is impossible, return unresolved." : "You are the explorer. Test useful workflows and use report_finding for suspected issues. Use candidate only if the assignment requires independent confirmation. Continue after a rejected report or uncertain review within the remaining limits."}
 Project: ${JSON.stringify(this.executor.redact(run.snapshot.project))}
 Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
   }
@@ -814,11 +814,23 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         this.executor.traceSecrets(run),
       );
       const activity = toolActivity(run, action.name, result);
-      if (action.name === "candidate" && !result.success) {
-        const attempted = schemas.candidate.safeParse(action.arguments);
+      if (
+        ["candidate", "report_finding"].includes(action.name) &&
+        !result.success
+      ) {
+        const attempted = (
+          action.name === "candidate"
+            ? schemas.candidate
+            : schemas.report_finding
+        ).safeParse(action.arguments);
         if (attempted.success) {
           activity.message = `Finding proposal rejected: ${attempted.data.title}`;
-          activity.details!.evidenceIds = attempted.data.evidenceIds;
+          // Invalid references caused the tool failure. Never link them into
+          // activity: the hosted store must keep its run ownership boundary.
+          const saved = await this.store.forRun("evidence", run.id, false);
+          activity.details!.evidenceIds = saved
+            .filter((e) => attempted.data.evidenceIds.includes(e.id))
+            .map((e) => e.id);
         }
       }
       const event = this.executor.redactRecord(activity);
@@ -871,12 +883,6 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
                 ? "First confirmed finding"
                 : "Finding limit reached",
           });
-        } else if (finding.status === "unresolved") {
-          await this.store.update("run", run.id, {
-            state: "blocked",
-            error:
-              "Finding needs additional evidence or a clearer expectation.",
-          });
         } else {
           ensure(current.explorerSessionId, "Explorer session is missing.");
           await this.message(
@@ -900,20 +906,31 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
   }
   async evidenceFor(run: Run, ids: string[]): Promise<Evidence[]> {
+    const saved = await this.store.forRun("evidence", run.id, false);
     return Promise.all(
       ids.map(async (id) => {
-        const e = await this.store.get("evidence", id);
-        ensure(e.runId === run.id, "Evidence belongs to another run.");
+        const record = saved.find(
+          (e) =>
+            e.id === id ||
+            (e.kind !== "trace" && e.trace?.source === `evidence:${id}`),
+        );
+        ensure(
+          record,
+          "Evidence reference is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing.",
+        );
+        const e = await this.store.get("evidence", record.id);
         ensure(e.kind !== "trace", "Model trace text is not test evidence.");
         return e;
       }),
     );
   }
   async findingFailures(run: Run, finding: Finding) {
+    if (!finding.assertion) return [];
+    const assertion = finding.assertion;
     const evidence = await this.evidenceFor(run, finding.evidenceIds);
     return evidence.filter(
       (e) =>
-        canPropose(e, finding.assertion) &&
+        canPropose(e, assertion) &&
         e.observation.url &&
         (finding.surface.startsWith("command://")
           ? e.observation.url === finding.surface
@@ -923,7 +940,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
               run.snapshot.project.origin,
             )) &&
         (!finding.method || e.action.method === finding.method) &&
-        !checkAssertion(e, finding.assertion),
+        !checkAssertion(e, assertion),
     );
   }
   async updateFindingCoverage(run: Run, finding: Finding) {
@@ -1260,13 +1277,47 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         ? await this.store.update("coverage", existing.id, args)
         : await this.store.insert("coverage", { ...args, runId: run.id });
     }
-    if (name === "candidate") {
+    if (name === "candidate" || name === "report_finding") {
       ensure(
         run.phase === "explore" && !run.candidateId,
         "Only one candidate can be verified at a time.",
       );
-      let args = schemas.candidate.parse(raw);
+      const reportOnly = name === "report_finding";
+      const input = reportOnly
+        ? schemas.report_finding.parse(raw)
+        : schemas.candidate.parse(raw);
+      let args = {
+        ...input,
+        surface: input.surface || "",
+        basis: input.basis || "Agent expectation; not independently verified.",
+      };
       const evidence = await this.evidenceFor(run, args.evidenceIds);
+      args.evidenceIds = [...new Set(evidence.map((e) => e.id))];
+      // Area labels are useful to people, but are not endpoint addresses.
+      // Derive the address from recorded observations, not an invented path.
+      if (
+        !args.surface ||
+        !/^(\/|https?:\/\/|mcp:|command:\/\/)/.test(args.surface)
+      ) {
+        const observed = evidence.filter(
+          (e) =>
+            !args.assertion ||
+            (canPropose(e, args.assertion) &&
+              !checkAssertion(e, args.assertion)),
+        );
+        const urls = [
+          ...new Set(
+            observed
+              .map((e) => e.observation.url)
+              .filter((url): url is string => Boolean(url)),
+          ),
+        ];
+        ensure(
+          reportOnly ? urls.length > 0 : urls.length === 1,
+          "Select evidence from the issue page, or supply its URL. Use inspect_run to read saved evidence and continue testing.",
+        );
+        args.surface = (reportOnly ? urls.at(-1) : urls[0])!;
+      }
       const commandSurfaces = [
         ...new Set(
           evidence
@@ -1316,8 +1367,15 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
                 run.snapshot.project.origin,
               )),
       );
-      const usable = atSurface.filter((e) => canPropose(e, args.assertion));
-      const failures = usable.filter((e) => !checkAssertion(e, args.assertion));
+      const assertion = args.assertion;
+      const usable = atSurface.filter((e) =>
+        reportOnly
+          ? e.phase === "explore" && !e.observation.blocked?.length
+          : assertion && canPropose(e, assertion),
+      );
+      const failures = usable.filter(
+        (e) => reportOnly || (assertion && !checkAssertion(e, assertion)),
+      );
       const failure = failures[0];
       ensure(
         failure,
@@ -1327,7 +1385,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
             ? "Selected evidence cannot support this assertion. Check the field, blocked or shortened results, and redacted page text. Inspect the relevant section if the page is redacted."
             : "Observed evidence at this surface does not violate the expected assertion.",
       );
-      await this.requireRecordedCoverage(run, failures);
+      if (!reportOnly) await this.requireRecordedCoverage(run, failures);
       const method =
         typeof failure.action.method === "string"
           ? failure.action.method
@@ -1337,7 +1395,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         method,
         runId: run.id,
         projectId: run.snapshot.project.id,
-        status: "candidate",
+        status: reportOnly ? "suspected" : "candidate",
         fingerprint: fingerprint(
           { ...args, method },
           run.snapshot.project.id,
@@ -1345,8 +1403,19 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         ),
       });
       await this.store.update("run", run.id, {
-        candidateId: finding.id,
+        ...(!reportOnly ? { candidateId: finding.id } : {}),
         cleanPasses: 0,
+        ...(reportOnly &&
+        (run.snapshot.agent.mode === "first" ||
+          run.snapshot.agent.stopOnFinding ||
+          (await this.store.forRun("finding", run.id)).filter((f) =>
+            ["suspected", "confirmed"].includes(f.status),
+          ).length >= run.snapshot.agent.maxFindings)
+          ? {
+              completionRequested: true,
+              stopReason: "Suspected issue reported",
+            }
+          : {}),
       });
       return finding;
     }

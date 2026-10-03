@@ -186,8 +186,8 @@ export function QuickStart({
               <p>
                 <strong>Projected cost limit:</strong> $
                 {(proposal.agent.maxCostCents / 100).toFixed(2)}. This run stops
-                after the first confirmed bug or{" "}
-                {proposal.agent.maxMinutes / 60} hours.
+                after the first issue report or {proposal.agent.maxMinutes / 60}{" "}
+                hours.
               </p>
               {proposal.agent.software ? (
                 <>

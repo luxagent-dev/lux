@@ -379,6 +379,7 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
       ...(
         [
           "finding.confirmed",
+          "finding.suspected",
           "run.failed",
           "schedule.completed",
           "run.thread",
@@ -388,20 +389,25 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
           event,
           event === "finding.confirmed"
             ? "Confirmed bugs"
-            : event === "run.failed"
-              ? "Failed runs"
-              : event === "run.thread"
-                ? "Run threads"
-                : "Schedule completion",
+            : event === "finding.suspected"
+              ? "Suspected issues"
+              : event === "run.failed"
+                ? "Failed runs"
+                : event === "run.thread"
+                  ? "Run threads"
+                  : "Schedule completion",
           [
             ["true", "Send"],
             ["false", "Do not send"],
           ],
           [
             String(
-              (agent.notificationEvents ?? ["finding.confirmed"]).includes(
-                event,
-              ),
+              (
+                agent.notificationEvents ?? [
+                  "finding.confirmed",
+                  "finding.suspected",
+                ]
+              ).includes(event),
             ),
           ],
         ),
@@ -616,6 +622,7 @@ export function agentFormCommand(
                         notificationEvents: (
                           [
                             "finding.confirmed",
+                            "finding.suspected",
                             "run.failed",
                             "schedule.completed",
                             "run.thread",

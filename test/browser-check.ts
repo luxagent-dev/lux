@@ -94,7 +94,7 @@ try {
   await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
   assert(await findingLimit.isVisible());
   await findingLimit.fill("7");
-  await choose(page.getByLabel("Stop rule"), "First confirmed bug");
+  await choose(page.getByLabel("Stop rule"), "First issue report");
   assert(await findingLimit.isHidden());
   await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
   assert.equal(await findingLimit.inputValue(), "7");
@@ -103,7 +103,7 @@ try {
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
   await page.getByLabel("Projected cost limit (USD)").fill("0.25");
-  await choose(page.getByLabel("Stop rule"), "First confirmed bug");
+  await choose(page.getByLabel("Stop rule"), "First issue report");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Login and session behavior");
@@ -218,7 +218,7 @@ try {
   await page.getByLabel("Stop after this many scheduled runs").fill("4");
   await page.getByText("Next planned runs:", { exact: false }).waitFor();
   await page
-    .getByRole("checkbox", { name: "Stop after a confirmed bug" })
+    .getByRole("checkbox", { name: "Stop after an issue report" })
     .check();
   await page.getByRole("checkbox", { name: "Failed runs" }).check();
   await page.getByRole("checkbox", { name: "Schedule completion" }).check();
@@ -228,7 +228,7 @@ try {
     animations: "disabled",
   });
   await page
-    .getByRole("checkbox", { name: "Stop after a confirmed bug" })
+    .getByRole("checkbox", { name: "Stop after an issue report" })
     .uncheck();
   await page.getByRole("checkbox", { name: "Failed runs" }).uncheck();
   await page.getByRole("checkbox", { name: "Schedule completion" }).uncheck();
@@ -343,7 +343,7 @@ try {
   await page.getByRole("button", { name: /^Agent options/ }).click();
   assert(await findingLimit.isVisible());
   assert.equal(await findingLimit.inputValue(), "7");
-  await choose(page.getByLabel("Stop rule"), "First confirmed bug");
+  await choose(page.getByLabel("Stop rule"), "First issue report");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 1);

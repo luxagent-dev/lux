@@ -86,6 +86,7 @@ export type RunReport = {
 export function reportText(report: RunReport, origin: string) {
   const { run, findings, coverage, resources, worker } = report;
   const confirmed = findings.filter((f) => f.status === "confirmed");
+  const suspected = findings.filter((f) => f.status === "suspected");
   const unresolved = findings.filter((f) =>
     ["candidate", "unresolved"].includes(f.status),
   );
@@ -102,7 +103,23 @@ export function reportText(report: RunReport, origin: string) {
                 `• ${f.severity}: ${safeText(f.title).slice(0, 100)} (${f.id})`,
             )
             .join("\n")}`
-        : "No confirmed bugs found in the recorded tests.",
+        : suspected.length
+          ? `${suspected.length} suspected issue(s):\n${suspected
+              .slice(0, 5)
+              .map(
+                (f) =>
+                  `• ${f.severity}: ${safeText(f.title).slice(0, 100)} (${f.id})`,
+              )
+              .join("\n")}`
+          : "No confirmed bugs found in the recorded tests.",
+    ...(confirmed.length && suspected.length
+      ? [
+          `${suspected.length} suspected issue(s): ${suspected
+            .slice(0, 5)
+            .map((f) => safeText(f.title).slice(0, 100))
+            .join("; ")}`,
+        ]
+      : []),
     ...(confirmed.length > 5
       ? [
           `Showing 5 of ${confirmed.length} bugs. All findings are in the full results.`,

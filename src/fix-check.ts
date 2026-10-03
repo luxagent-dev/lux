@@ -102,6 +102,8 @@ export async function prepareFix(
     history.findings.find((f) => f.id === resolved.latestOccurrenceId) ||
     original;
   const source = await store.get("run", finding.runId);
+  ensure(finding.assertion, "A fix check needs a saved assertion.");
+  const assertion = finding.assertion;
   ensure(
     ["completed", "stopped"].includes(source.state),
     "Finish the original run and cleanup first.",
@@ -137,9 +139,9 @@ export async function prepareFix(
             finding.surface,
             source.snapshot.project.origin,
           )) &&
-      canAssert(e, finding.assertion) &&
+      canAssert(e, assertion) &&
       (!finding.method || e.action.method === finding.method) &&
-      !checkAssertion(e, finding.assertion),
+      !checkAssertion(e, assertion),
   );
   ensure(
     targets.length,
@@ -312,7 +314,7 @@ function prepareProcedure(
     check: {
       findingId: finding.id,
       sourceRunId: source.id,
-      assertion: finding.assertion,
+      assertion: finding.assertion!,
       sourceContext: target.contextId,
       target: {
         kind: target.kind,
