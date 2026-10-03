@@ -164,14 +164,18 @@ async function storeOperation(
       const evidenceIds = [...new Set(event.details?.evidenceIds || [])];
       if (evidenceIds.length) {
         const linked = await store.query(
-          "SELECT count(*)::int AS count FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2 AND id=ANY($3::uuid[])",
+          "SELECT id FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2 AND id=ANY($3::uuid[])",
           [store.owner, id, evidenceIds],
         );
-        ensure(
-          linked.rows[0].count === evidenceIds.length,
-          "Evidence is outside this run.",
-          403,
-        );
+        // Activity links are optional metadata. Keep the run ownership boundary,
+        // but never stop testing because an activity link cannot be resolved.
+        const owned = new Set(linked.rows.map((row) => row.id as string));
+        data.details = {
+          ...event.details,
+          evidenceIds: evidenceIds.filter((evidenceId) =>
+            owned.has(evidenceId),
+          ),
+        };
       }
     }
     if (

@@ -2778,7 +2778,7 @@ function RunView(
               </Button>
             </>
           ) : null}
-          {run.state === "stopped" &&
+          {["stopped", "blocked"].includes(run.state) &&
           !run.fixCheck &&
           !run.billing?.budgetIncludesMarkup &&
           detail.worker &&
@@ -2791,7 +2791,8 @@ function RunView(
               Continue with more allowance
             </Button>
           ) : null}
-          {run.state === "stopped" && detail.evidenceExpired ? (
+          {["stopped", "blocked"].includes(run.state) &&
+          detail.evidenceExpired ? (
             <p className="hint">Evidence expired. Start a new run.</p>
           ) : null}
           {canPause ? (

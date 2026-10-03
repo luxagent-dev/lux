@@ -42,7 +42,7 @@ import type { safeRequest } from "../src/network.ts";
 import { createTarget } from "./target.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { accountProvider } from "../src/account-openai.ts";
-import { saveTrace, traceStep, spanId } from "../src/traces.ts";
+import { saveTrace, traceStep, spanId, evidenceTrace } from "../src/traces.ts";
 import { runCleanup } from "../src/customer-lifecycle.ts";
 
 test("paused input uses saved time without extending active or exhausted runs", () => {
@@ -1543,18 +1543,17 @@ test(
         (await remote.get("event", detailedEvent.id)).details,
         detailedEvent.details,
       );
-      await assert.rejects(async () =>
-        remote.insert("event", {
-          runId: run.id,
-          message: "Invalid evidence link",
-          details: {
-            tool: "browser",
-            phase: "explore",
-            outcome: "recorded",
-            evidenceIds: [randomUUID()],
-          },
-        }),
-      );
+      const safeActivity = await remote.insert("event", {
+        runId: run.id,
+        message: "Invalid evidence links are omitted",
+        details: {
+          tool: "browser",
+          phase: "explore",
+          outcome: "recorded",
+          evidenceIds: [observed.id, randomUUID()],
+        },
+      });
+      assert.deepEqual(safeActivity.details?.evidenceIds, [observed.id]);
       // A model can copy an evidence source ID instead of its saved record ID.
       // Its rejected proposal must not make the activity write fail with 403.
       const rejectedCall = {
@@ -1576,6 +1575,47 @@ test(
       };
       const recoveryResult = fakeAPI.result;
       fakeAPI.result = async () => {};
+      const aliasTrace = evidenceTrace(current);
+      delete aliasTrace.sessionId;
+      delete aliasTrace.turnId;
+      delete aliasTrace.callId;
+      const aliasedEvidence = await remote.insert("evidence", {
+        runId: run.id,
+        phase: "explore",
+        kind: "http",
+        contextId: observed.contextId,
+        action: observed.action,
+        observation: observed.observation,
+        trace: aliasTrace,
+      });
+      const alias = aliasedEvidence.trace!.source.slice("evidence:".length);
+      await runner.execute(current, {
+        ...rejectedCall,
+        call_id: "coverage-copied-source",
+        name: "coverage",
+        arguments: {
+          key: "source-id",
+          description: "Read invalid login response",
+          status: "passed",
+          evidenceIds: [alias],
+        },
+      });
+      const copiedCoverage = (await alice.forRun("coverage", run.id)).find(
+        (row) => row.key === "source-id",
+      );
+      assert.deepEqual(copiedCoverage?.evidenceIds, [aliasedEvidence.id]);
+      await runner.execute(current, {
+        ...rejectedCall,
+        call_id: "coverage-invalid-source",
+        name: "coverage",
+        arguments: {
+          key: "bad-id",
+          description: "Repair an invalid reference",
+          status: "passed",
+          evidenceIds: [randomUUID()],
+        },
+      });
+      assert.equal((await alice.get("run", run.id)).state, "running");
       await runner.execute(current, rejectedCall);
       assert.equal((await alice.get("run", run.id)).state, "running");
       const rejectedActivity = (await alice.forRun("event", run.id)).find(

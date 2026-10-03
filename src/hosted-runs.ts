@@ -554,8 +554,8 @@ export async function continueRun(
       409,
     );
     ensure(
-      run.state === "stopped" && !run.fixCheck,
-      "Only a stopped test run can continue. Complete Stop and cleanup first.",
+      ["stopped", "blocked"].includes(run.state) && !run.fixCheck,
+      "Only a stopped or blocked test run can continue after cleanup.",
       409,
     );
     ensure(
@@ -634,7 +634,7 @@ export async function continueRun(
         "Disposable tests allow at most 40 total actions and 10 minutes per allocation.",
         409,
       );
-    const active = await store.active();
+    const active = (await store.active()).filter((other) => other.id !== runId);
     ensure(
       !activeLuxTest(active),
       "A Lux test run is active. Wait for it to end before continuing another run.",
