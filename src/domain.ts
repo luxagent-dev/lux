@@ -614,8 +614,14 @@ export interface Finding extends RecordBase {
   actual: string;
   steps: string;
   evidenceIds: string[];
-  assertion: Assertion;
-  status: "candidate" | "confirmed" | "rejected" | "unresolved" | "duplicate";
+  assertion?: Assertion;
+  status:
+    | "suspected"
+    | "candidate"
+    | "confirmed"
+    | "rejected"
+    | "unresolved"
+    | "duplicate";
   fingerprint: string;
   method?: string;
   verification?: string;
@@ -670,6 +676,7 @@ export const activityDetailsSchema = z
       "computer",
       "register_cleanup",
       "candidate",
+      "report_finding",
       "verdict",
       "finish",
       "report_blocker",
@@ -787,9 +794,9 @@ export function fingerprint(
         role.toLowerCase(),
         finding.surface,
         finding.method,
-        finding.assertion.field,
-        finding.assertion.operator,
-        finding.assertion.value,
+        finding.assertion?.field,
+        finding.assertion?.operator,
+        finding.assertion?.value ?? finding.expected,
       ]),
     )
     .digest("hex");

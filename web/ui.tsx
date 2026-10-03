@@ -15,7 +15,16 @@ const badgeVariant = (value: string) => {
     return "success" as const;
   if (["failed", "critical", "high", "open"].includes(value))
     return "error" as const;
-  if (["warning", "medium", "blocked", "paused", "unresolved"].includes(value))
+  if (
+    [
+      "warning",
+      "medium",
+      "blocked",
+      "paused",
+      "unresolved",
+      "suspected",
+    ].includes(value)
+  )
     return "warning" as const;
   if (["running", "verifying", "queued", "info"].includes(value))
     return "info" as const;

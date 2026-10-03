@@ -51,7 +51,7 @@ export class Store {
       .filter(
         (f) =>
           f.projectId === projectId &&
-          f.status === "confirmed" &&
+          ["confirmed", "suspected"].includes(f.status) &&
           !f.duplicateOf &&
           (!input.findingId || f.id === input.findingId),
       )

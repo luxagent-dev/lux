@@ -322,6 +322,8 @@ export function renderDiscord(
     const { run, report } = view;
     const ended = finishedRun(run);
     const bugs = report?.findings.filter((f) => f.status === "confirmed") || [];
+    const suspected =
+      report?.findings.filter((f) => f.status === "suspected") || [];
     card.addTextDisplayComponents(
       text(
         `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
@@ -346,7 +348,12 @@ export function renderDiscord(
               ? `**Fix check:** ${run.fixResult?.status === "fixed" ? "Fixed. Saved assertions passed." : run.fixResult?.status === "still_failing" ? "The recorded bug is still present." : "No final verdict yet."}`
               : bugs.length
                 ? `**${bugs.length} confirmed bug${bugs.length === 1 ? "" : "s"}**`
-                : "No confirmed bugs found in the recorded tests.",
+                : suspected.length
+                  ? `**${suspected.length} suspected issue${suspected.length === 1 ? "" : "s"}**\n${suspected
+                      .slice(0, 5)
+                      .map((f) => clean(f.title, 150))
+                      .join("\n")}`
+                  : "No confirmed bugs found in the recorded tests.",
             `${coverage.filter((c) => c.status === "passed").length} checks passed · ${coverage.filter((c) => c.status === "bug").length} bug · ${coverage.filter((c) => c.status === "blocked").length} blocked · ${coverage.filter((c) => c.status === "planned").length} untested`,
             `${report.findings.filter((f) => ["candidate", "unresolved"].includes(f.status)).length} findings still need verification.`,
             `**Cleanup:** ${resources.filter((r) => r.state !== "complete").length} resources outstanding · Worker ${worker?.state || "unknown"}`,

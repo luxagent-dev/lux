@@ -102,7 +102,7 @@ export class PostgresStore implements Storage {
   ) {
     const rows = await this.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
-       AND data->>'projectId'=$2 AND data->>'status'='confirmed'
+       AND data->>'projectId'=$2 AND data->>'status' IN ('confirmed','suspected')
        AND NOT (data ? 'duplicateOf') AND ($6::text IS NULL OR id::text=$6)
        ORDER BY CASE WHEN data->>'fingerprint'=$7 THEN 1 ELSE 0 END DESC,
        CASE WHEN data->>'surface'=$3 THEN 1 ELSE 0 END DESC,

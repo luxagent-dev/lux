@@ -1555,6 +1555,42 @@ test(
           },
         }),
       );
+      // A model can copy an evidence source ID instead of its saved record ID.
+      // Its rejected proposal must not make the activity write fail with 403.
+      const rejectedCall = {
+        type: "function_call" as const,
+        call_id: "invalid-report-evidence",
+        turn_id: "explore-recovery",
+        name: "candidate",
+        arguments: {
+          title: "Invalid login succeeds",
+          severity: "medium",
+          surface: "login",
+          expected: "HTTP 401",
+          basis: "Invalid credentials must be rejected.",
+          actual: "HTTP 200",
+          steps: "Send invalid credentials",
+          evidenceIds: [randomUUID()],
+          assertion: { field: "status", operator: "equals", value: 401 },
+        },
+      };
+      const recoveryResult = fakeAPI.result;
+      fakeAPI.result = async () => {};
+      await runner.execute(current, rejectedCall);
+      assert.equal((await alice.get("run", run.id)).state, "running");
+      const rejectedActivity = (await alice.forRun("event", run.id)).find(
+        (event) => event.message.startsWith("Finding proposal rejected:"),
+      );
+      assert(rejectedActivity);
+      assert.deepEqual(rejectedActivity.details?.evidenceIds, []);
+      await runner.execute(current, {
+        ...rejectedCall,
+        call_id: "inspect-after-rejected-report",
+        name: "inspect_run",
+        arguments: {},
+      });
+      fakeAPI.result = recoveryResult;
+      assert.equal((await alice.get("run", run.id)).state, "running");
       const receiptId = randomUUID(),
         receiptBody = JSON.stringify({
           runId: run.id,

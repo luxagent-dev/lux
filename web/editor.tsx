@@ -110,7 +110,7 @@ const methodItems = Object.fromEntries(methods.map((value) => [value, value]));
 const purposeItems = { test: "Test", support: "Support" };
 const effectItems = { resource: "Resource", session: "Session" };
 const modeItems = {
-  first: "First confirmed bug",
+  first: "First issue report",
   coverage: "Complete scoped coverage",
   vanilla: "Vanilla agent",
 };
@@ -1656,7 +1656,7 @@ function ScheduleSettings({
               update("stopOnFinding", values.includes("finding"))
             }
           >
-            <Checkbox.Item value="finding" label="Stop after a confirmed bug" />
+            <Checkbox.Item value="finding" label="Stop after an issue report" />
           </Checkbox.Group>
           <SchedulePreview draft={draft} />
           <p className="hint">

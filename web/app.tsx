@@ -1665,7 +1665,7 @@ function AgentView({
                 agent.regression
                   ? "Saved assertion"
                   : agent.mode === "first"
-                    ? "First confirmed bug"
+                    ? "First issue report"
                     : agent.mode === "vanilla"
                       ? "Vanilla agent"
                       : "Complete scoped coverage",
@@ -3198,6 +3198,9 @@ function RunOverview({
   const confirmed = findings.filter(
     (finding) => finding.status === "confirmed",
   );
+  const suspected = findings.filter(
+    (finding) => finding.status === "suspected",
+  );
   const pending = findings.filter((finding) =>
     ["candidate", "unresolved"].includes(finding.status),
   );
@@ -3220,9 +3223,15 @@ function RunOverview({
       (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
-      {terminalRun(run.state) && !confirmed.length && !run.stopReason ? (
+      {terminalRun(run.state) &&
+      !confirmed.length &&
+      !suspected.length &&
+      !run.stopReason ? (
         <p>No confirmed findings.</p>
       ) : null}
+      {suspected.map((finding) => (
+        <FindingSummaryCard key={finding.id} finding={finding} />
+      ))}
       {pending.length ? (
         <p>
           {pending.length}{" "}
@@ -3461,6 +3470,9 @@ function FindingSummaryCard({ finding }: { finding: Finding }) {
           <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
         </h3>
         <StatusBadge value={finding.severity} />
+        {finding.status === "suspected" ? (
+          <StatusBadge value="suspected" />
+        ) : null}
       </div>
       <p>{finding.actual}</p>
     </section>

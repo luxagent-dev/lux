@@ -58,8 +58,9 @@ export const workerRecords = {
       actual: line,
       steps: line,
       evidenceIds: ids,
-      assertion: assertionSchema,
+      assertion: assertionSchema.optional(),
       status: z.enum([
+        "suspected",
         "candidate",
         "confirmed",
         "rejected",
