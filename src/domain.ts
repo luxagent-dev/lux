@@ -586,6 +586,21 @@ export function evidenceSummary(e: Evidence): Evidence {
     },
   };
 }
+// Page observations must remain available when a page makes many background requests.
+export function recentTestEvidence(
+  evidence: readonly Evidence[],
+  actions = 30,
+  network = 10,
+): Evidence[] {
+  const direct = evidence.filter(
+    (e) => e.kind !== "trace" && e.kind !== "browser_network",
+  );
+  const background = evidence.filter((e) => e.kind === "browser_network");
+  return [
+    ...(actions > 0 ? direct.slice(-actions) : []),
+    ...(network > 0 ? background.slice(-network) : []),
+  ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
 export const assertionSchema = z.object({
   field: z.enum(["status", "body", "url", "clipboard"]),
   operator: z.enum(["equals", "contains", "not_contains"]),
