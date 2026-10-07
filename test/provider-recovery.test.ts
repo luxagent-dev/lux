@@ -15,6 +15,68 @@ import { AgentsAPI } from "../src/provider.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { captureSessionTrace } from "../src/traces.ts";
 
+// Failure cases: temporary reads end testing, retries create paid sessions,
+// quota errors repeat, or an unavailable provider causes an unlimited loop.
+test(
+  "provider HTTP reads recover within a fixed retry count; writes run once",
+  { timeout: 15000 },
+  async () => {
+    const calls: Record<string, number> = {};
+    const server = createServer((req, res) => {
+      const key = `${req.method} ${req.url}`;
+      calls[key] = (calls[key] || 0) + 1;
+      res.setHeader("content-type", "application/json");
+      if (req.url?.endsWith("/recover") && calls[key] === 3) {
+        res.end(
+          JSON.stringify({
+            id: "recover",
+            status: "idle",
+            required_actions: [],
+          }),
+        );
+        return;
+      }
+      res.statusCode = req.url?.endsWith("/quota") ? 429 : 500;
+      res.end(
+        JSON.stringify({
+          error: {
+            message: "Test provider failure",
+            type: "server_error",
+            code:
+              res.statusCode === 429 ? "insufficient_quota" : "server_error",
+          },
+        }),
+      );
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    assert(address && typeof address === "object");
+    const api = new AgentsAPI("test-only");
+    api.client = api.client.withOptions({
+      baseURL: `http://127.0.0.1:${address.port}`,
+    });
+    try {
+      assert.equal((await api.retrieve("recover")).id, "recover");
+      await assert.rejects(api.retrieve("unavailable"));
+      await assert.rejects(api.retrieve("quota"));
+      await assert.rejects(api.create("Test", [], "Test", "test-run"));
+      assert.equal(calls["GET /agents/sessions/recover"], 3);
+      assert.equal(calls["GET /agents/sessions/unavailable"], 3);
+      assert.equal(calls["GET /agents/sessions/quota"], 1);
+      assert.equal(calls["POST /agents/sessions"], 1);
+      await writeFile(
+        join(tmpdir(), "lux-provider-read-retries.json"),
+        JSON.stringify({ passed: true, calls }) + "\n",
+      );
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
+
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "lux-provider-recovery-"));
   const store = new Store(directory);
