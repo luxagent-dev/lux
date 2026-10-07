@@ -128,6 +128,9 @@ test(
         run.id,
         pendingRequest,
       ]);
+      // A lost control response is not an unknown product write. Actual tool
+      // writes and model creation must still prevent a new worker allocation.
+      await store.beginCall(run.id, "explore:old-session", "unfinished-write");
       await assert.rejects(
         continueRun(store, run.id, {
           requestId: randomUUID(),
@@ -135,11 +138,13 @@ test(
           additionalActions: 20,
           additionalMinutes: 5,
         }),
-        /worker request has an unknown result/,
+        /tool call has an unknown result/,
       );
-      await store.query(
-        "DELETE FROM lux_rpc WHERE run_id=$1 AND request_id=$2",
-        [run.id, pendingRequest],
+      await store.finishCall(
+        run.id,
+        "explore:old-session",
+        "unfinished-write",
+        { success: false, error: "No operation performed" },
       );
       const coverage = await store.insert("coverage", {
         runId: run.id,
@@ -285,6 +290,16 @@ test(
       assert.deepEqual(await store.get("coverage", coverage.id), coverage);
       assert.equal(continued.sessionId, undefined);
       assert.equal(continued.continuation?.number, 1);
+      assert.equal(
+        (
+          await store.query(
+            "SELECT state FROM lux_rpc WHERE run_id=$1 AND request_id=$2",
+            [run.id, pendingRequest],
+          )
+        ).rows[0].state,
+        "started",
+        "Keep the lost control response for audit; never replay it.",
+      );
       assert.equal(runLimits(continued).actionLimit, 1020);
       assert.equal(runLimits(continued).toolCallLimit, 4080);
       const input = JSON.parse(await new Runner(store).sessionInput(continued));
@@ -401,7 +416,8 @@ test(
             [run.id],
           )
         ).rowCount,
-        0,
+        1,
+        "The old transport receipt remains; all new rejected operations have known results.",
       );
       await store.update("run", run.id, {
         state: "blocked",
