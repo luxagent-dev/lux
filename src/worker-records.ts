@@ -1,4 +1,4 @@
-import { MAX_RUN_SESSIONS } from "./run-limits.ts";
+import { MAX_RUN_SESSIONS, MAX_RUN_MINUTES } from "./run-limits.ts";
 import { screenshotSchema } from "./finding-report.ts";
 import { z } from "zod";
 import {
@@ -145,7 +145,12 @@ export const runPatch = z
       .optional(),
     candidateId: id.nullish(),
     deadline: z.number().int().positive().optional(),
-    remainingMs: z.number().int().min(0).max(14400000).optional(),
+    remainingMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_RUN_MINUTES * 60000)
+      .optional(),
     stopReason: line.nullish(),
     error: line.nullish(),
     cleanPasses: z.number().int().min(0).max(1000).optional(),

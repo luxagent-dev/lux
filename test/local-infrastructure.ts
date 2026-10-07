@@ -347,6 +347,17 @@ class ScriptedAPI extends AgentsAPI {
     ) {
       assert(!result.success);
       assert.match(result.error, /inspect_run/);
+      const savedPage = (await store.forRun("evidence", run.id)).find(
+        (e) => e.kind === "browser",
+      )!;
+      assert(
+        result.error.includes(savedPage.id),
+        "The rejected reference must return a usable saved ID.",
+      );
+      assert(
+        result.error.length < 4000,
+        "Repair information must stay bounded.",
+      );
       assert.equal(run.state, "running");
       sessions.get(id)!.step++;
       return;
@@ -513,6 +524,11 @@ try {
     "Worker did not pause.",
   );
   const pausedActions = (await store.get("run", run.id)).actions;
+  const pausedTime = (await store.get("run", run.id)).remainingMs!;
+  assert(
+    pausedTime > 1430 * 60000,
+    "The real worker must accept a paused 24-hour allocation.",
+  );
   await new Promise((done) => setTimeout(done, 2500));
   assert.equal((await store.get("run", run.id)).actions, pausedActions);
   await command(store, run.id, "resume");
@@ -871,6 +887,7 @@ try {
         maxMinutes: run.snapshot.agent.maxMinutes,
         deadline: run.deadline,
         workerExpiresAt,
+        pausedRemainingMs: pausedTime,
         workerImage: process.env.LUX_WORKER_IMAGE,
         verifiedFinding: findings.some(
           (finding) => finding.status === "confirmed",

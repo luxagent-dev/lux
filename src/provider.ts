@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { APIError } from "openai";
 import type {
   AgentSession,
   AgentToolParam,
@@ -22,6 +23,30 @@ export class AgentsAPI {
       project: null,
       logLevel: "off",
     });
+  }
+  async read<T>(
+    operation: (options: { timeout: number; maxRetries: number }) => Promise<T>,
+    timeout = this.client.timeout,
+  ): Promise<T> {
+    const deadline = Date.now() + timeout;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await operation({
+          timeout: Math.max(1, Math.min(8000, deadline - Date.now())),
+          maxRetries: 0,
+        });
+      } catch (error) {
+        const delay = 250 * 2 ** attempt;
+        if (
+          !(error instanceof APIError) ||
+          (error.status !== undefined && error.status < 500) ||
+          attempt >= 2 ||
+          Date.now() + delay >= deadline
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
   }
   async create(
     instructions: string,
@@ -91,24 +116,36 @@ export class AgentsAPI {
       .join("\n");
   }
   async retrieve(id: string) {
-    const session = await this.client.beta.agents.sessions.retrieve(id);
+    const session = await this.read((options) =>
+      this.client.beta.agents.sessions.retrieve(id, options),
+    );
     await this.observe?.(session, false);
     return session;
   }
   async latestTurn(id: string) {
     const started = Date.now();
-    const page = await this.client.beta.agents.sessions.turns.list(id, {
-      limit: 1,
-      order: "desc",
-    });
+    const page = await this.read((options) =>
+      this.client.beta.agents.sessions.turns.list(
+        id,
+        {
+          limit: 1,
+          order: "desc",
+        },
+        options,
+      ),
+    );
     const turn = page.data[0];
     if (!turn) return null;
     let inactiveToolTurn = false;
     if (turn.status === "completed") {
-      const items = await this.client.beta.agents.sessions.items.list(
-        id,
-        { limit: 100, order: "desc" },
-        { timeout: Math.max(1, this.client.timeout - (Date.now() - started)) },
+      const items = await this.read(
+        (options) =>
+          this.client.beta.agents.sessions.items.list(
+            id,
+            { limit: 100, order: "desc" },
+            options,
+          ),
+        Math.max(1, this.client.timeout - (Date.now() - started)),
       );
       const outputs = items.data.filter(
         (item) =>

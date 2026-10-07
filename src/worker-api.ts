@@ -1018,6 +1018,17 @@ export async function workerAPI(
               );
             if (error instanceof APIError) {
               const safe = providerError(error);
+              // A rejected read has no uncertain write. Keep its receipt so
+              // continuation does not mistake it for an unfinished operation.
+              if (
+                ["retrieve", "latestTurn", "findAttempt"].includes(input.method)
+              )
+                await recordRejectedRequest(
+                  store,
+                  run.id,
+                  input.requestId,
+                  safe,
+                );
               const cause =
                 error instanceof APIConnectionTimeoutError
                   ? "timeout"

@@ -916,7 +916,16 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         );
         ensure(
           record,
-          "Evidence reference is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing.",
+          `Evidence reference ${id} is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing. Recent saved test evidence: ${JSON.stringify(
+            saved
+              .filter((e) => e.kind !== "trace")
+              .slice(-6)
+              .map((e) => ({
+                id: e.id,
+                url: e.observation.url?.slice(0, 200),
+                kind: e.kind,
+              })),
+          )}`,
         );
         const e = await this.store.get("evidence", record.id);
         ensure(e.kind !== "trace", "Model trace text is not test evidence.");

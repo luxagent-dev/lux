@@ -1145,6 +1145,14 @@ test(
         [WORKER_PROTOCOL],
       );
       assert.equal(boot.credentials.LUX_TARGET_TEST, "private-test-value");
+      // The worker must use the same time limit as the agent configuration.
+      await remote.update("run", run.id, { remainingMs: 1440 * 60000 });
+      assert.equal((await alice.get("run", run.id)).remainingMs, 1440 * 60000);
+      await assert.rejects(
+        async () =>
+          remote.update("run", run.id, { remainingMs: 1440 * 60000 + 1 }),
+        /remainingMs/,
+      );
       assert(
         (
           await pool.query(
@@ -2938,6 +2946,16 @@ test(
           (await alice.forRun("event", third.id)).some(
             (event) => event.message === "Provider retrieve failed: timeout.",
           ),
+        );
+        assert.equal(
+          (
+            await pool.query(
+              "SELECT count(*)::int AS count FROM lux_rpc WHERE run_id=$1 AND state='started'",
+              [third.id],
+            )
+          ).rows[0].count,
+          0,
+          "A failed provider read has no unknown write result.",
         );
       } finally {
         fakeAPI.retrieve = failedReadRetrieve;
