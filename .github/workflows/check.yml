@@ -23,6 +23,9 @@ jobs:
       # The disposable runner must permit Chromium's user-namespace sandbox.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: sudo apt-get update && sudo apt-get install -y podman passt
+      - run: scripts/ci-clean-local.sh
       - run: npm run test:local
       - if: always()
         run: npm run local:stop
+      - if: always()
+        run: scripts/ci-clean-local.sh
