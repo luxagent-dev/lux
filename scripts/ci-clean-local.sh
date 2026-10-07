@@ -11,11 +11,13 @@ if [[ "$(pwd -P)" != "$(realpath "$GITHUB_WORKSPACE")" ]]; then
   exit 1
 fi
 instance="$(node -e 'const {createHash}=require("node:crypto"); process.stdout.write("lux-local-"+createHash("sha256").update(process.cwd()).digest("hex").slice(0,16))')"
-mapfile -t containers < <(podman ps -aq --filter "label=lux_instance=$instance")
-if (( ${#containers[@]} )); then
+container_ids="$(podman ps -aq --filter "label=lux_instance=$instance")"
+if [[ -n "$container_ids" ]]; then
+  mapfile -t containers <<< "$container_ids"
   podman rm --force "${containers[@]}"
 fi
-mapfile -t volumes < <(podman volume ls -q --filter "label=lux_instance=$instance")
-if (( ${#volumes[@]} )); then
+volume_names="$(podman volume ls -q --filter "label=lux_instance=$instance")"
+if [[ -n "$volume_names" ]]; then
+  mapfile -t volumes <<< "$volume_names"
   podman volume rm "${volumes[@]}"
 fi
