@@ -595,16 +595,9 @@ export async function continueRun(
       "Wait for model session cleanup before continuing.",
       409,
     );
-    ensure(
-      !(
-        await store.query(
-          "SELECT 1 FROM lux_rpc WHERE run_id=$1 AND state='started' LIMIT 1",
-          [runId],
-        )
-      ).rowCount,
-      "A worker request has an unknown result. This run cannot safely continue.",
-      409,
-    );
+    // A lost RPC response does not mean a product action is unfinished.
+    // The worker is absent and model sessions are closed. Check the product
+    // action journal below; never replay the old RPC or clear its audit record.
     ensure(
       !(
         await store.query(

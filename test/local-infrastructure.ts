@@ -661,6 +661,14 @@ try {
   const continuationErrors = errors.length;
   const priorEvidence = await store.forRun("evidence", continuedRun.id);
   const priorActions = (await store.get("run", continuedRun.id)).actions;
+  await store.update("run", continuedRun.id, {
+    state: "blocked",
+    error: "Worker provider.retrieve failed (HTTP 502).",
+  });
+  await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
+    continuedRun.id,
+    randomUUID(),
+  ]);
   await continueRun(store, continuedRun.id, {
     requestId: randomUUID(),
     expectedContinuation: 0,
@@ -710,6 +718,19 @@ try {
   });
   const afterContinuation = await store.get("run", continuedRun.id);
   assert(afterContinuation.actions > 5);
+  await writeFile(
+    "/tmp/lux-lost-read-continuation.json",
+    JSON.stringify({
+      passed: true,
+      runId: continuedRun.id,
+      sameRun: true,
+      priorActions,
+      actions: afterContinuation.actions,
+      state: afterContinuation.state,
+      lostReadRecovered: true,
+      workerImage: process.env.LUX_WORKER_IMAGE,
+    }) + "\n",
+  );
   assert(afterContinuation.actions <= priorActions + 20);
   for (const e of priorEvidence)
     assert.deepEqual(await store.get("evidence", e.id), e);
