@@ -41,10 +41,14 @@ export async function createTarget(
       json(200, { authenticated: true, echo: login.password });
       return;
     }
-    if (path === "/login") {
+    if (path === "/api/page-status") {
+      json(200, { ready: true });
+      return;
+    }
+    if (path === "/login" || path === "/noisy-login") {
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end(
-        `<!doctype html><html lang="en"><head><title>Test account</title><style>form{display:grid;gap:8px;max-width:320px}</style></head><body><h1>Sign in</h1><form id="login"><label for="email">Email</label><input id="email" name="email" type="email" required><label for="password">Password</label><input id="password" name="password" type="password" required><button type="submit">Sign in</button></form><p id="result" role="status"></p><script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:document.querySelector('#email').value,password:document.querySelector('#password').value})});document.querySelector('#result').textContent='Invalid credentials (HTTP '+r.status+')';};</script></body></html>`,
+        `<!doctype html><html lang="en"><head><title>Test account</title><style>form{display:grid;gap:8px;max-width:320px}</style></head><body><h1>Sign in</h1><form id="login"><label for="email">Email</label><input id="email" name="email" type="email" required><label for="password">Password</label><input id="password" name="password" type="password" required><button type="submit">Sign in</button></form><p id="result" role="status"></p><script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:document.querySelector('#email').value,password:document.querySelector('#password').value})});document.querySelector('#result').textContent='Invalid credentials (HTTP '+r.status+')';};${path === "/noisy-login" ? "setTimeout(async()=>{for(let i=0;i<75;i++)await fetch('/api/page-status?n='+i)},500);" : ""}</script></body></html>`,
       );
       return;
     }

@@ -15,6 +15,8 @@ import type { PendingAction, ToolResult } from "./provider.ts";
 import { schemas, toolDefinitions } from "./tools.ts";
 import {
   evidenceText,
+  evidenceSummary,
+  recentTestEvidence,
   ensure,
   scopeOverlap,
   sameEndpoint,
@@ -917,14 +919,12 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         ensure(
           record,
           `Evidence reference ${id} is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing. Recent saved test evidence: ${JSON.stringify(
-            saved
-              .filter((e) => e.kind !== "trace")
-              .slice(-6)
-              .map((e) => ({
-                id: e.id,
-                url: e.observation.url?.slice(0, 200),
-                kind: e.kind,
-              })),
+            recentTestEvidence(saved, 6, 2).map((e) => ({
+              id: e.id,
+              url: e.observation.url?.slice(0, 200),
+              kind: e.kind,
+              createdAt: e.createdAt,
+            })),
           )}`,
         );
         const e = await this.store.get("evidence", record.id);
@@ -1179,7 +1179,16 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         run.id,
         schemas.known_findings.parse(raw),
       );
-    if (name === "inspect_run")
+    if (name === "inspect_run") {
+      const { evidenceIds } = schemas.inspect_run.parse(raw);
+      const saved = await this.store.forRun("evidence", run.id, false);
+      const selected = evidenceIds
+        ? await this.evidenceFor(run, evidenceIds)
+        : await Promise.all(
+            recentTestEvidence(saved).map((e) =>
+              this.store.get("evidence", e.id),
+            ),
+          );
       return {
         candidate: run.candidateId
           ? await this.store.get("finding", run.candidateId)
@@ -1187,22 +1196,32 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         coverage: await this.store.forRun("coverage", run.id),
         findings: await this.store.forRun("finding", run.id),
         cleanup: await this.store.forRun("resource", run.id),
-        evidence: (await this.store.forRun("evidence", run.id))
-          .filter((item) => item.kind !== "trace")
-          .slice(-60)
-          .map(evidenceText)
-          .map((e) => ({
-            id: e.id,
-            kind: e.kind,
-            phase: e.phase,
-            contextId: e.contextId,
-            action: e.action,
-            observation: {
-              ...e.observation,
-              body: e.observation.body?.slice(0, 1500),
-            },
-          })),
+        evidenceSelection: {
+          savedRecords: saved.filter((e) => e.kind !== "trace").length,
+          returnedRecords: selected.length,
+        },
+        evidence: selected.map((e) =>
+          evidenceIds
+            ? evidenceText(e)
+            : {
+                id: e.id,
+                kind: e.kind,
+                phase: e.phase,
+                contextId: e.contextId,
+                createdAt: e.createdAt,
+                action: evidenceSummary(e).action,
+                observation: {
+                  ...evidenceSummary(e).observation,
+                  body: e.observation.body?.slice(0, 1500),
+                  bodyTruncated: Boolean(
+                    e.observation.bodyTruncated ||
+                    (e.observation.body?.length ?? 0) > 1500,
+                  ),
+                },
+              },
+        ),
       };
+    }
     if (name === "http_request") {
       const args = schemas.http_request.parse(raw);
       const resource = args.cleanup

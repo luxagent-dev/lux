@@ -256,10 +256,22 @@ class ScriptedAPI extends AgentsAPI {
         ];
     if (run.snapshot.agent.name === "Report recovery") {
       const page = evidence.find((e) => e.kind === "browser");
+      // Failure cases: background traffic hides the page, summaries return all
+      // controls, copied IDs fail, or a requested record loads unrelated data.
+      // Use real browser traffic through the container, worker API and storage.
+      if (session.step === 1)
+        await until(
+          async () =>
+            (await store.forRun("evidence", run.id, false)).filter(
+              (e) => e.kind === "browser_network",
+            ).length >= 75,
+          30000,
+          "The background page requests were not saved.",
+        );
       sequence.splice(
         0,
         sequence.length,
-        ["browser", { action: "navigate", url: "/login" }],
+        ["browser", { action: "navigate", url: "/noisy-login" }],
         [
           "coverage",
           {
@@ -279,6 +291,7 @@ class ScriptedAPI extends AgentsAPI {
           },
         ],
         ["inspect_run", {}],
+        ["inspect_run", { evidenceIds: [page?.id] }],
         [
           "report_finding",
           {
@@ -340,6 +353,46 @@ class ScriptedAPI extends AgentsAPI {
     assertPrivate(result);
     const run = await store.get("run", sessions.get(id)!.runId);
     const input = _action.arguments as { key?: string; title?: string };
+    if (
+      run.snapshot.agent.name === "Report recovery" &&
+      _action.name === "inspect_run"
+    ) {
+      assert(result.success);
+      const output = JSON.parse(result.output) as {
+        evidence: {
+          id: string;
+          kind: string;
+          createdAt: string;
+          observation: { body?: string; controls?: unknown[] };
+        }[];
+      };
+      const page = (await store.forRun("evidence", run.id)).find(
+        (e) => e.kind === "browser",
+      )!;
+      assert(
+        output.evidence.some((e) => e.id === page.id),
+        "Network records must not hide the saved page.",
+      );
+      assert(output.evidence.every((e) => typeof e.createdAt === "string"));
+      if (!("evidenceIds" in (_action.arguments as object))) {
+        assert(output.evidence.length <= 40);
+        assert(
+          output.evidence.filter((e) => e.kind === "browser_network").length <=
+            10,
+        );
+        assert(
+          output.evidence.every((e) => e.observation.controls === undefined),
+        );
+        assert(JSON.stringify(output).length < 20000);
+      } else {
+        assert.deepEqual(
+          output.evidence.map((e) => e.id),
+          [page.id],
+        );
+        assert.match(output.evidence[0]!.observation.body!, /Sign in/);
+        assert(output.evidence[0]!.observation.controls!.length > 0);
+      }
+    }
     if (
       run.snapshot.agent.name === "Report recovery" &&
       (input.key === "invalid-source" ||
@@ -896,6 +949,10 @@ try {
       sourceAliasResolved: true,
       coverageAliasResolved: true,
       failedCoverageRecovered: true,
+      backgroundRequests: 75,
+      pageRetainedAfterNetworkTraffic: true,
+      compactInspection: true,
+      selectedEvidenceLoaded: true,
       coverageRequired: false,
       workersRemoved: true,
     }) + "\n",
