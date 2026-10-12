@@ -1,4 +1,5 @@
 import type { TokenUsage } from "openai/resources/beta/agents/agents";
+import { runCostLimit } from "./run-limits.ts";
 import { MODEL, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { localRuntime } from "./runtime.ts";
@@ -303,7 +304,7 @@ export async function runCost(store: PostgresStore, run: Run) {
         ) * 1500
       : 0;
   const active = !["completed", "stopped", "failed"].includes(run.state);
-  const budgetCents = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
+  const budgetCents = runCostLimit(run);
   return {
     currency: "USD" as const,
     status:

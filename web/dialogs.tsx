@@ -1,4 +1,8 @@
-import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
+import {
+  MAX_RUN_MINUTES,
+  runCostLimit,
+  hasCompleteRunCost,
+} from "../src/run-limits.ts";
 import { permissionLabels } from "../src/customer-permissions.ts";
 import {
   useCallback,
@@ -23,6 +27,7 @@ import {
 import type { Run, PaymentMethod } from "../src/domain.ts";
 import type {
   Account,
+  CostReport,
   CustomerTest,
   Preflight,
   RequestFn,
@@ -936,12 +941,14 @@ export function WorkspaceDialog({
 
 export function ContinueRunDialog({
   run,
+  cost,
   remainingMinutes,
   request,
   close,
   done,
 }: {
   run: Run;
+  cost?: CostReport;
   remainingMinutes?: number;
   request: RequestFn;
   close: () => void;
@@ -949,6 +956,9 @@ export function ContinueRunDialog({
 }) {
   const [actions, setActions] = useState("500");
   const [minutes, setMinutes] = useState("20");
+  const [limit, setLimit] = useState(() =>
+    (runCostLimit(run) / 100).toFixed(2),
+  );
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -964,6 +974,7 @@ export function ContinueRunDialog({
         expectedContinuation: run.continuation?.number || 0,
         additionalActions: Number(actions),
         additionalMinutes: Number(minutes),
+        maxCostCents: Math.round(Number(limit) * 100),
       });
       await done();
       close();
@@ -999,6 +1010,7 @@ export function ContinueRunDialog({
               form="continue-run-form"
               disabled={
                 busy ||
+                !hasCompleteRunCost(cost) ||
                 (remainingMinutes !== undefined && reserved > remainingMinutes)
               }
             >
@@ -1044,6 +1056,26 @@ export function ContinueRunDialog({
             {remainingMinutes !== undefined
               ? `${remainingMinutes} account minutes remain.`
               : "Account and platform limits are checked before starting."}
+          </p>
+          <Input
+            id="continue-cost"
+            label="Total spending limit ($)"
+            type="number"
+            min={runCostLimit(run) / 100}
+            max={1000}
+            step={0.01}
+            required
+            disabled={busy}
+            value={limit}
+            onValueChange={(value) => {
+              setLimit(value);
+              setRequestId(crypto.randomUUID());
+            }}
+          />
+          <p>
+            Recorded cost estimate: $
+            {((cost?.totalEstimatedMicros ?? 0) / 1000000).toFixed(4)}. The
+            total limit includes this amount.
           </p>
           <p>
             Browser background requests also use actions. Model charges use your

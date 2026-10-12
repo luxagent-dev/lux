@@ -4,12 +4,42 @@ export const MAX_RUN_SESSIONS = 100;
 export const MAX_RUN_MINUTES = 1440;
 export const MAX_WORKER_MINUTES = MAX_RUN_MINUTES + 10;
 
-export function runLimits(run: Run) {
+export function hasFixedRunBudget(run: Run) {
+  return Boolean(
+    run.prepaidBudgetCents ||
+    run.billing?.budgetIncludesMarkup ||
+    run.billing?.mode === "prepaid",
+  );
+}
+
+export function runCostLimit(run: Run) {
   return (
-    run.continuation || {
+    run.prepaidBudgetCents ||
+    run.continuation?.maxCostCents ||
+    run.snapshot.agent.maxCostCents
+  );
+}
+
+export function hasCompleteRunCost(cost?: {
+  meteringUnknown: boolean;
+  modelUsage: { state: string }[];
+  workerAttempts: { chargedMinutes: number | null }[];
+}) {
+  return Boolean(
+    cost &&
+    !cost.meteringUnknown &&
+    cost.modelUsage.every((row) => row.state !== "pending") &&
+    cost.workerAttempts.every((row) => row.chargedMinutes !== null),
+  );
+}
+
+export function runLimits(run: Run) {
+  return {
+    ...(run.continuation || {
       actionLimit: run.snapshot.agent.maxActions,
       toolCallLimit: run.snapshot.agent.maxActions * 4,
       minutes: run.snapshot.agent.maxMinutes,
-    }
-  );
+    }),
+    maxCostCents: runCostLimit(run),
+  };
 }

@@ -455,6 +455,7 @@ export interface Run extends RecordBase {
     actionLimit: number;
     toolCallLimit: number;
     minutes: number;
+    maxCostCents?: number;
   };
   explorerSessionId?: string;
   verifierSessionIds: string[];
@@ -959,5 +960,6 @@ export const continuationSchema = z
     expectedContinuation: z.number().int().min(0).max(1000000),
     additionalActions: z.number().int().min(1).max(1000),
     additionalMinutes: z.number().int().min(1).max(MAX_RUN_MINUTES),
+    maxCostCents: agentSchema.shape.maxCostCents.unwrap().optional(),
   })
   .strict();
