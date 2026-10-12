@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 
@@ -87,15 +88,21 @@ const url = output
   .split(/\s+/)
   .findLast((value) => /^https:\/\/lux-[a-z0-9-]+\.vercel\.app$/.test(value));
 assert(url, "No deployment URL was returned.");
-const receipt = { sha, image, url, checkRunId: checked.id, promoted: false };
-await writeFile(
-  "release-receipt.json",
-  JSON.stringify(receipt, null, 2) + "\n",
-);
+const receipt = {
+  sha,
+  image,
+  url,
+  checkRunId: checked.id,
+  promoted: false,
+  canonicalVerified: false,
+};
+const saveReceipt = () =>
+  writeFile("release-receipt.json", JSON.stringify(receipt, null, 2) + "\n");
+await saveReceipt();
 // The CLI summary omits metadata. Check the full deployment before promotion.
-const deploymentDetails = async () => {
+const vercelGet = async (path) => {
   const response = await fetch(
-    `https://api.vercel.com/v13/deployments/${new URL(url).hostname}?teamId=${encodeURIComponent(process.env.VERCEL_ORG_ID)}`,
+    `https://api.vercel.com${path}?teamId=${encodeURIComponent(process.env.VERCEL_ORG_ID)}`,
     {
       headers: { authorization: `Bearer ${process.env.VERCEL_TOKEN}` },
       signal: AbortSignal.timeout(30000),
@@ -104,32 +111,42 @@ const deploymentDetails = async () => {
   assert(response.ok, `Deployment verification failed (${response.status}).`);
   return response.json();
 };
-let detail = await deploymentDetails();
+const detail = await vercelGet(`/v13/deployments/${new URL(url).hostname}`);
 assert.equal(detail.readyState, "READY");
 assert.equal(detail.meta.luxSourceSha, sha);
 assert.equal(detail.meta.luxWorkerImage, image);
 // Staged production builds cannot take traffic after a newer commit arrives.
 current();
 run("vercel", ["promote", url, "--yes", ...auth]);
-detail = await deploymentDetails();
-assert(detail.alias.includes("luxagent.dev"));
+Object.assign(receipt, { deploymentId: detail.id, promoted: true });
+await saveReceipt();
+let alias;
+const expiresAt = Date.now() + 60000;
+do {
+  current();
+  alias = await vercelGet("/v4/aliases/luxagent.dev");
+  assert.equal(alias.alias, "luxagent.dev");
+  assert.equal(alias.projectId, process.env.VERCEL_PROJECT_ID);
+  if (alias.deploymentId === detail.id) break;
+  await setTimeout(2000);
+} while (Date.now() < expiresAt);
+assert.equal(
+  alias.deploymentId,
+  detail.id,
+  "The canonical domain does not serve this deployment.",
+);
+current();
 const response = await fetch("https://luxagent.dev", {
   signal: AbortSignal.timeout(30000),
 });
 assert.equal(response.status, 200);
-await writeFile(
-  "release-receipt.json",
-  JSON.stringify(
-    {
-      ...receipt,
-      deploymentId: detail.id,
-      promoted: true,
-      canonicalURL: "https://luxagent.dev",
-    },
-    null,
-    2,
-  ) + "\n",
-);
+Object.assign(receipt, {
+  canonicalURL: "https://luxagent.dev",
+  canonicalProjectId: alias.projectId,
+  canonicalDeploymentId: alias.deploymentId,
+  canonicalVerified: true,
+});
+await saveReceipt();
 console.log(
   JSON.stringify({
     sha,
