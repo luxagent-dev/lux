@@ -1,5 +1,5 @@
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
-import { MAX_RUN_SESSIONS, runLimits } from "./run-limits.ts";
+import { MAX_RUN_SESSIONS, runLimits, runCostLimit } from "./run-limits.ts";
 import {
   redactEvidence,
   redactRecord,
@@ -476,7 +476,7 @@ export async function enforceCostBudget(
   beforeInput = true,
   allowUnknownModel = false,
 ) {
-  const budget = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
+  const budget = runCostLimit(run);
   if (!budget) return;
   const report = await runCost(store, run);
   const peak = (

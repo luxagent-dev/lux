@@ -1,4 +1,11 @@
-import { cloneElement, useId, type ReactElement, type ReactNode } from "react";
+import {
+  cloneElement,
+  useEffect,
+  useState,
+  useId,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -8,6 +15,11 @@ import {
   IconXmarkOutline18 as XIcon,
   IconHalfDottedCirclePlayOutline18 as PlayIcon,
 } from "nucleo-ui-essential-outline-18";
+
+const inertBackground = new WeakMap<
+  Element,
+  { count: number; previous: boolean }
+>();
 
 export function ControlTooltip({
   label,
@@ -104,9 +116,73 @@ export function DialogFrame({
   onClose: () => void;
   wide?: boolean;
 }) {
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!frame) return;
+    const background = [
+      ...new Set([
+        ...document.body.children,
+        ...document.querySelectorAll(
+          "[data-base-ui-inert], [data-base-ui-focus-guard]",
+        ),
+      ]),
+    ].filter(
+      (element) =>
+        !element.contains(frame) &&
+        !frame.contains(element) &&
+        element.getAttribute("role") !== "presentation",
+    );
+    for (const element of background) {
+      const state = inertBackground.get(element) || {
+        count: 0,
+        previous: element.hasAttribute("inert"),
+      };
+      state.count++;
+      inertBackground.set(element, state);
+      element.setAttribute("inert", "");
+    }
+    return () => {
+      for (const element of background) {
+        const state = inertBackground.get(element)!;
+        if (--state.count === 0) {
+          if (!state.previous) element.removeAttribute("inert");
+          inertBackground.delete(element);
+        }
+      }
+    };
+  }, [frame]);
   return (
     <Dialog size={wide ? "xl" : "lg"} className="lux-dialog">
-      <div id={id} className="dialog-frame">
+      <div
+        ref={setFrame}
+        id={id}
+        className="dialog-frame"
+        onKeyDown={(event) => {
+          if (
+            event.key !== "Tab" ||
+            event.defaultPrevented ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey
+          )
+            return;
+          const controls = [
+            ...event.currentTarget.querySelectorAll<HTMLElement>(
+              "button, input, select, textarea, a[href], [tabindex]",
+            ),
+          ].filter(
+            (element) =>
+              element.tabIndex >= 0 &&
+              !element.matches(":disabled") &&
+              element.checkVisibility(),
+          );
+          const edge = event.shiftKey ? controls[0] : controls.at(-1);
+          if (edge && document.activeElement === edge) {
+            event.preventDefault();
+            (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+          }
+        }}
+      >
         <div className="dialog-heading">
           <div>
             <Dialog.Title>{title}</Dialog.Title>
@@ -114,14 +190,16 @@ export function DialogFrame({
               <Dialog.Description>{description}</Dialog.Description>
             ) : null}
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            shape="square"
-            icon={<XIcon />}
-            aria-label={`Close ${title}`}
-            onClick={onClose}
-          />
+          <ControlTooltip label={`Close ${title}`}>
+            <Button
+              type="button"
+              variant="ghost"
+              shape="square"
+              icon={<XIcon />}
+              aria-label={`Close ${title}`}
+              onClick={onClose}
+            />
+          </ControlTooltip>
         </div>
         <div className="dialog-body">{children}</div>
         {footer ? <div className="dialog-footer">{footer}</div> : null}

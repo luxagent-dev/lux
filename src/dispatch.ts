@@ -1,4 +1,4 @@
-import { runLimits } from "./run-limits.ts";
+import { runLimits, runCostLimit } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore } from "./postgres.ts";
@@ -211,8 +211,7 @@ async function dispatchCurrent(
              WHERE owner=$1 AND attempt_id=$2`,
             [job.owner, job.attempt_id, machine.id],
           );
-        const costLimitCents =
-          run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
+        const costLimitCents = runCostLimit(run);
         if (
           machine &&
           costLimitCents &&

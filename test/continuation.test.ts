@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { enqueue, continueRun, usageLedger } from "../src/hosted-runs.ts";
-import { hostedAPI } from "../src/hosted-api.ts";
+import { hostedAPI, failure } from "../src/hosted-api.ts";
+import { createLux } from "./local-server.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { workerAPI } from "../src/worker-api.ts";
 import { seal, unseal } from "../src/secrets.ts";
 import {
@@ -13,7 +17,9 @@ import {
   projectSchema,
   continuationSchema,
 } from "../src/domain.ts";
-import { runLimits } from "../src/run-limits.ts";
+import { runLimits, runCostLimit } from "../src/run-limits.ts";
+import { recordModelUsage, runCost } from "../src/costs.ts";
+import { enforceCostBudget } from "../src/worker-api.ts";
 import { settleReservation } from "../src/account-allowances.ts";
 import { Runner } from "../src/runner.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
@@ -32,9 +38,26 @@ test("continuation rejects invalid allowances", () => {
     { additionalMinutes: 1441 },
     { additionalMinutes: 1.5 },
     { expectedContinuation: -1 },
+    { maxCostCents: 0 },
+    { maxCostCents: 100001 },
+    { maxCostCents: 1.5 },
     { scope: "/*" },
   ])
     assert.throws(() => continuationSchema.parse({ ...body, ...patch }));
+});
+
+test("continuation accepts an approved total ceiling without adding a default", () => {
+  const body = {
+    requestId: randomUUID(),
+    expectedContinuation: 0,
+    additionalActions: 10,
+    additionalMinutes: 5,
+  };
+  assert.equal(continuationSchema.parse(body).maxCostCents, undefined);
+  assert.equal(
+    continuationSchema.parse({ ...body, maxCostCents: 200 }).maxCostCents,
+    200,
+  );
 });
 
 test(
@@ -59,10 +82,12 @@ test(
       "FLY_APP",
       "FLY_API_TOKEN",
       "FLY_IMAGE",
-      "S3_BUCKET",
-      "AWS_REGION",
     ])
       process.env[key] = "test";
+    assert(
+      process.env.S3_BUCKET && process.env.AWS_REGION,
+      "Configure the test evidence bucket and region.",
+    );
     process.env.APP_ORIGIN = "https://lux.test";
     process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
     const pool = database();
@@ -123,6 +148,37 @@ test(
         "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES('old-session',$1,$2,true)",
         [run.id, store.owner],
       );
+      // Failure cases: unknown usage or price permits spending, a new ceiling
+      // resets prior costs, retries reserve twice, or saved evidence is lost.
+      await store.query(
+        "UPDATE lux_reservations SET machine_started_at=now()-interval '2 minutes',machine_stopped_at=now(),worker_estimated_usd_micros=1029 WHERE run_id=$1",
+        [run.id],
+      );
+      await recordModelUsage(
+        store,
+        run,
+        oldJob.attempt_id,
+        "old-session",
+        "__session__",
+        "idle",
+        {
+          input_tokens: 6000000,
+          input_tokens_details: { cached_tokens: 0 },
+          output_tokens: 0,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 6000000,
+        },
+      );
+      async function retireCurrentAttempt() {
+        await store.query(
+          "UPDATE lux_jobs SET state='retired',started_at=COALESCE(started_at,now()),compute_stopped_at=now() WHERE run_id=$1",
+          [run.id],
+        );
+        await store.query(
+          "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()),machine_stopped_at=now() WHERE run_id=$1 AND settled_at IS NULL",
+          [run.id],
+        );
+      }
       const pendingRequest = randomUUID();
       await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
         run.id,
@@ -158,6 +214,7 @@ test(
         expectedContinuation: 0,
         additionalActions: 20,
         additionalMinutes: 5,
+        maxCostCents: 200,
       };
       const initialUsage = await usageLedger(store);
       async function unchanged() {
@@ -213,6 +270,85 @@ test(
         /Resource cleanup/,
       );
       await store.update("resource", resource.id, { state: "complete" });
+      const priorCost = await runCost(store, await store.get("run", run.id));
+      assert.equal(priorCost.meteringUnknown, false);
+      assert(
+        priorCost.totalEstimatedMicros >
+          run.snapshot.agent.maxCostCents * 10000,
+      );
+      for (const state of ["unknown", "pending"]) {
+        await store.query(
+          "UPDATE lux_model_usage SET state=$2 WHERE run_id=$1",
+          [run.id, state],
+        );
+        await assert.rejects(
+          continueRun(store, run.id, body),
+          /cost.*not complete/i,
+        );
+        await unchanged();
+      }
+      await store.query(
+        "UPDATE lux_model_usage SET state='estimated' WHERE run_id=$1",
+        [run.id],
+      );
+      await assert.rejects(
+        continueRun(store, run.id, { ...body, maxCostCents: 100 }),
+        /above recorded cost/i,
+      );
+      await assert.rejects(
+        continueRun(store, run.id, { ...body, maxCostCents: 90 }),
+        /cannot be lower/i,
+      );
+      await store.query(
+        "UPDATE lux_reservations SET worker_estimated_usd_micros=NULL,worker_nanos_per_second=NULL WHERE run_id=$1",
+        [run.id],
+      );
+      await assert.rejects(
+        continueRun(store, run.id, body),
+        /cost.*not complete/i,
+      );
+      await store.query(
+        "UPDATE lux_reservations SET worker_estimated_usd_micros=1029,worker_nanos_per_second=8570 WHERE run_id=$1",
+        [run.id],
+      );
+      await unchanged();
+      await store.update("run", run.id, { prepaidBudgetCents: 100 });
+      await assert.rejects(continueRun(store, run.id, body), /fixed budget/i);
+      await store.update("run", run.id, { prepaidBudgetCents: undefined });
+      await store.update("run", run.id, {
+        billing: {
+          ...run.billing!,
+          mode: "prepaid",
+          budgetIncludesMarkup: false,
+        },
+      });
+      await assert.rejects(continueRun(store, run.id, body), /fixed budget/i);
+      await store.update("run", run.id, { billing: run.billing });
+      await unchanged();
+      const savedEvidence = await store.insert("evidence", {
+        runId: run.id,
+        phase: "explore",
+        kind: "http",
+        contextId: "saved-identity",
+        action: { method: "GET", url: project.origin },
+        observation: { status: 500, body: "Controlled failure" },
+      });
+      const savedFinding = await store.insert("finding", {
+        runId: run.id,
+        projectId: project.id,
+        title: "Saved finding",
+        surface: "/",
+        method: "GET",
+        severity: "medium",
+        expected: "HTTP 200",
+        actual: "HTTP 500",
+        basis: "Controlled test",
+        steps: "Read the page",
+        evidenceIds: [savedEvidence.id],
+        assertion: { field: "status", operator: "equals", value: 200 },
+        status: "confirmed",
+        fingerprint: "saved-cost-finding",
+      });
       await store.query(
         "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
         [store.owner, initialUsage.usedMinutes + 14],
@@ -266,12 +402,288 @@ test(
           body: JSON.stringify(body),
         });
       const access = { owner: store.owner, scopes: ["run"] } as never;
+      if (process.env.LUX_CONTINUATION_BROWSER === "1") {
+        const { chromium } = await import("playwright");
+        const directory = await mkdtemp(
+          join(tmpdir(), "lux-cost-continuation-"),
+        );
+        const app = await createLux({ directory, worker: false, port: 0 });
+        const browser = await chromium.launch();
+        const lint = process.env.LUX_LINTAPPLE_PLAYWRIGHT
+          ? await import(process.env.LUX_LINTAPPLE_PLAYWRIGHT)
+          : null;
+        const reports: object[] = [];
+        await mkdir("test-results/continuation-cost", { recursive: true });
+        try {
+          const page = await browser.newPage();
+          page.setDefaultTimeout(10000);
+          await page.route(`**/api/runs/${run.id}{,/**}`, async (route) => {
+            const incoming = route.request();
+            if (
+              incoming.method() === "POST" &&
+              incoming.url().endsWith("/continue")
+            )
+              body.requestId = incoming.postDataJSON().requestId;
+            let response: Response;
+            try {
+              response = await hostedAPI(
+                new Request(incoming.url(), {
+                  method: incoming.method(),
+                  headers: incoming.headers(),
+                  ...(incoming.postData() ? { body: incoming.postData() } : {}),
+                }),
+                store.owner,
+                {
+                  id: "browser-test",
+                  owner: store.owner,
+                  scopes: ["read", "run"],
+                },
+              );
+            } catch (error) {
+              response = failure(error);
+            }
+            await route.fulfill({
+              status: response.status,
+              headers: Object.fromEntries(response.headers),
+              body: await response.text(),
+            });
+          });
+          const audit = async (state: string) => {
+            await page.evaluate(async () => {
+              await Promise.all(
+                document
+                  .getAnimations()
+                  .filter(
+                    (animation) =>
+                      animation.effect?.getComputedTiming().iterations !==
+                      Infinity,
+                  )
+                  .map((animation) => animation.finished.catch(() => {})),
+              );
+            });
+            const paragraphContrast = await page
+              .locator(".dialog-frame p")
+              .evaluateAll((paragraphs) =>
+                paragraphs.map((paragraph) => {
+                  const rgb = (value: string) => {
+                    const canvas = document.createElement("canvas");
+                    canvas.width = canvas.height = 1;
+                    const context = canvas.getContext("2d")!;
+                    context.fillStyle = value;
+                    context.fillRect(0, 0, 1, 1);
+                    return [...context.getImageData(0, 0, 1, 1).data].map(
+                      (channel, index) =>
+                        index === 3 ? channel / 255 : channel,
+                    );
+                  };
+                  const luminance = (channels: number[]) =>
+                    channels
+                      .slice(0, 3)
+                      .map((channel) => {
+                        const value = channel / 255;
+                        return value <= 0.04045
+                          ? value / 12.92
+                          : ((value + 0.055) / 1.055) ** 2.4;
+                      })
+                      .reduce(
+                        (sum, value, index) =>
+                          sum + value * [0.2126, 0.7152, 0.0722][index]!,
+                        0,
+                      );
+                  const dialog = paragraph.closest('[role="dialog"]')!;
+                  const foreground = rgb(getComputedStyle(paragraph).color);
+                  const background = rgb(
+                    getComputedStyle(dialog).backgroundColor,
+                  );
+                  const lighter = Math.max(
+                    luminance(foreground),
+                    luminance(background),
+                  );
+                  const darker = Math.min(
+                    luminance(foreground),
+                    luminance(background),
+                  );
+                  return {
+                    text: paragraph.textContent,
+                    foreground,
+                    background,
+                    ratio: (lighter + 0.05) / (darker + 0.05),
+                  };
+                }),
+              );
+            for (const contrast of paragraphContrast) {
+              assert(
+                contrast.background.length === 3 ||
+                  contrast.background[3] === 1,
+                "The dialog background must be opaque.",
+              );
+              assert(
+                contrast.foreground.length === 3 ||
+                  contrast.foreground[3] === 1,
+                "Dialog text must be opaque.",
+              );
+              assert(
+                contrast.ratio >= 4.5,
+                `Dialog text contrast is ${contrast.ratio}:1.`,
+              );
+            }
+            await writeFile(
+              `test-results/continuation-cost/contrast-${state}.json`,
+              JSON.stringify(paragraphContrast, null, 2),
+            );
+            await page.screenshot({
+              path: `test-results/continuation-cost/${state}.png`,
+              fullPage: true,
+            });
+            if (lint) {
+              try {
+                await lint.expectUI(page, {
+                  attach: async (
+                    _name: string,
+                    attachment: { body: string },
+                  ) => {
+                    reports.push(JSON.parse(attachment.body));
+                    await writeFile(
+                      `test-results/continuation-cost/lint-${state}.json`,
+                      attachment.body,
+                    );
+                  },
+                });
+              } catch (error) {
+                if (
+                  !(error instanceof Error) ||
+                  error.name !== "AssertionError"
+                )
+                  throw error;
+              }
+            }
+          };
+          for (const width of [390, 1440]) {
+            await page.setViewportSize({
+              width,
+              height: width === 390 ? 844 : 900,
+            });
+            await store.query(
+              "UPDATE lux_model_usage SET state='pending' WHERE run_id=$1",
+              [run.id],
+            );
+            await page.goto(`${app.origin}/#run/${run.id}`);
+            await page.reload();
+            const open = page.getByRole("button", {
+              name: "Continue with more allowance",
+              exact: true,
+            });
+            await open.waitFor();
+            assert(await open.isDisabled());
+            await audit(`${width}-unknown-cost`);
+            await store.query(
+              "UPDATE lux_model_usage SET state='estimated' WHERE run_id=$1",
+              [run.id],
+            );
+            await page.reload();
+            await open.click();
+            const costInput = page.getByLabel("Total spending limit ($)", {
+              exact: true,
+            });
+            assert.equal(await costInput.inputValue(), "1.00");
+            assert(
+              await page
+                .locator("#root")
+                .evaluate((el) => el.hasAttribute("inert")),
+              "Background controls must be inert while the dialog is open.",
+            );
+            await costInput.focus();
+            for (let step = 0; step < 12; step++) {
+              await page.keyboard.press("Tab");
+              assert(
+                await page
+                  .getByRole("dialog", {
+                    name: "Continue with more allowance",
+                    exact: true,
+                  })
+                  .evaluate((el) => el.contains(document.activeElement)),
+                await page.evaluate(
+                  () =>
+                    `Tab left the dialog: ${document.activeElement?.tagName}, focus=${document.hasFocus()}`,
+                ),
+              );
+            }
+            await page
+              .getByLabel("Additional actions", { exact: true })
+              .fill("20");
+            await page
+              .getByLabel("Additional minutes", { exact: true })
+              .fill("5");
+            await page
+              .getByText(
+                /Browser sign-in and temporary credentials must be established again/,
+              )
+              .waitFor();
+            await audit(`${width}-dialog`);
+            await page
+              .getByRole("button", { name: "Continue run", exact: true })
+              .click();
+            await page
+              .getByText(
+                "Set a total cost limit above recorded cost before continuing.",
+                { exact: true },
+              )
+              .waitFor();
+            assert.equal((await store.get("run", run.id)).state, "stopped");
+            await audit(`${width}-ceiling-error`);
+            await costInput.fill("2.00");
+            if (width === 390)
+              await page
+                .getByRole("button", { name: "Cancel", exact: true })
+                .click();
+            else {
+              await page
+                .getByRole("button", { name: "Continue run", exact: true })
+                .click();
+              await page
+                .locator("#continue-run-dialog")
+                .waitFor({ state: "hidden" });
+              await page
+                .getByText("Projected cost limit: $2.00", { exact: true })
+                .waitFor();
+              await audit(`${width}-continued`);
+            }
+          }
+          await writeFile(
+            "test-results/continuation-cost/browser.json",
+            JSON.stringify(
+              {
+                passed: true,
+                widths: [390, 1440],
+                states: [
+                  "unknown cost",
+                  "dialog",
+                  "ceiling error",
+                  "continued",
+                ],
+                lintPassed: !reports.length,
+                lintReports: reports,
+              },
+              null,
+              2,
+            ),
+          );
+        } finally {
+          await browser.close();
+          await app.close();
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
       const [a, b] = await Promise.all([
         hostedAPI(request(), store.owner, access),
         hostedAPI(request(), store.owner, access),
       ]);
       assert.equal(a.status, 201);
       assert.deepEqual(await a.json(), await b.json());
+      assert(
+        process.env.S3_BUCKET && process.env.AWS_REGION,
+        "Configure the test evidence bucket and region.",
+      );
       process.env.APP_ORIGIN = "https://lux.test";
       const replay = await callCustomerTool(
         "lux_post_runs_by_id_continue",
@@ -287,6 +699,26 @@ test(
       assert.equal(continued.id, run.id);
       assert.equal(continued.actions, 1000);
       assert.deepEqual(continued.snapshot, run.snapshot);
+      assert.equal(runCostLimit(continued), 200);
+      assert.equal(runLimits(continued).maxCostCents, 200);
+      assert.deepEqual(
+        await store.get("finding", savedFinding.id),
+        savedFinding,
+      );
+      assert.deepEqual(
+        await store.get("evidence", savedEvidence.id),
+        savedEvidence,
+      );
+      const continuedCost = await runCost(store, continued);
+      assert.equal(continuedCost.budgetMicros, 2000000);
+      assert.equal(
+        continuedCost.model.estimatedMicros,
+        priorCost.model.estimatedMicros,
+      );
+      assert.equal(
+        continuedCost.totalEstimatedMicros,
+        priorCost.totalEstimatedMicros,
+      );
       assert.deepEqual(await store.get("coverage", coverage.id), coverage);
       assert.equal(continued.sessionId, undefined);
       assert.equal(continued.continuation?.number, 1);
@@ -304,6 +736,7 @@ test(
       assert.equal(runLimits(continued).toolCallLimit, 4080);
       const input = JSON.parse(await new Runner(store).sessionInput(continued));
       assert.equal(input.coverage[0].id, coverage.id);
+      assert.equal(input.allowance.maxCostCents, 200);
       assert.match(input.instruction, /fresh identity/);
       const job = (
         await store.query("SELECT * FROM lux_jobs WHERE run_id=$1", [run.id])
@@ -369,6 +802,12 @@ test(
         200,
       );
       await store.update("run", run.id, { state: "running" });
+      await enforceCostBudget(store, await store.get("run", run.id));
+      assert.equal(
+        (await store.get("run", run.id)).state,
+        "running",
+        "The new ceiling, rather than the exhausted original ceiling, governs input",
+      );
       await Promise.all(
         Array.from({ length: 20 }, () => store.reserveAction(run.id, false)),
       );
@@ -423,9 +862,7 @@ test(
         state: "blocked",
         error: "A known activity link failed",
       });
-      await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
-        run.id,
-      ]);
+      await retireCurrentAttempt();
       await assert.rejects(
         continueRun(store, run.id, { ...body, requestId: randomUUID() }),
         /already continued/,
@@ -500,10 +937,7 @@ test(
           );
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
-        await store.query(
-          "UPDATE lux_jobs SET state='retired' WHERE run_id=$1",
-          [run.id],
-        );
+        await retireCurrentAttempt();
         await continueRun(store, run.id, {
           ...body,
           requestId: randomUUID(),
@@ -512,6 +946,27 @@ test(
       });
       await delayedHeartbeat;
       assert.equal((await store.get("run", run.id)).continuation?.number, 3);
+      await mkdir("test-results/continuation-cost", { recursive: true });
+      await writeFile(
+        "test-results/continuation-cost/acceptance.json",
+        JSON.stringify(
+          {
+            passed: true,
+            request: body,
+            priorCost,
+            continuedCost,
+            continued,
+            mcp: replay,
+            savedEvidence,
+            savedFinding,
+            reservationBefore: before,
+            reservationAfter: await usageLedger(store),
+            freshIdentityInstruction: input.instruction,
+          },
+          null,
+          2,
+        ),
+      );
     } finally {
       await pool.end();
       await admin.query(`DROP SCHEMA ${schema} CASCADE`);

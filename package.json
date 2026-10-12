@@ -32,7 +32,7 @@
     "discord:configure": "node --env-file-if-exists=.env scripts/discord-configure.ts",
     "discord:deploy": "node --env-file-if-exists=.env scripts/discord-deploy.ts",
     "test:regression": "node --test test/regression-tests.test.ts test/regression-hosted.test.ts",
-    "lint:ui": "npm exec --yes --package=lintapple@0.1.17 -- lintapple http://localhost:3100"
+    "lint:ui": "npm exec --yes --package=lintapple@0.1.17 -- lintapple http://127.0.0.1:3100"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",

@@ -1,4 +1,10 @@
-import { runLimits } from "./run-limits.ts";
+import {
+  runLimits,
+  runCostLimit,
+  hasCompleteRunCost,
+  hasFixedRunBudget,
+} from "./run-limits.ts";
+import { runCost, workerPrice } from "./costs.ts";
 import { evidenceExpired } from "./evidence-retention.ts";
 import {
   accountLimits,
@@ -549,7 +555,7 @@ export async function continueRun(
     const run = await store.get("run", runId);
     agentSchema.parse(run.snapshot.agent);
     ensure(
-      !run.billing?.budgetIncludesMarkup,
+      !hasFixedRunBudget(run),
       "This test has a fixed budget. Start a new run to add time or budget.",
       409,
     );
@@ -615,6 +621,28 @@ export async function continueRun(
       "Resource cleanup must be verified before continuing.",
       409,
     );
+    const cost = await runCost(store, run);
+    ensure(
+      hasCompleteRunCost(cost),
+      "Run cost is not complete. Wait for confirmed usage and worker costs before continuing.",
+      409,
+    );
+    ensure(
+      workerPrice(),
+      "Worker price is unavailable. This run cannot safely continue.",
+      409,
+    );
+    const maxCostCents = data.maxCostCents ?? runCostLimit(run);
+    ensure(
+      maxCostCents >= runCostLimit(run),
+      "The total cost limit cannot be lower than the current limit.",
+      409,
+    );
+    ensure(
+      maxCostCents * 10000 > cost.totalEstimatedMicros,
+      "Set a total cost limit above recorded cost before continuing.",
+      409,
+    );
     await store.get("agent", run.agentId);
     await store.get("project", run.snapshot.project.id);
     const service = hostedServiceCheck();
@@ -653,6 +681,7 @@ export async function continueRun(
       actionLimit: run.actions + data.additionalActions,
       toolCallLimit: (run.toolCalls || 0) + data.additionalActions * 4,
       minutes: data.additionalMinutes,
+      maxCostCents,
     };
     const updated = await store.update("run", runId, {
       continuation,
@@ -691,7 +720,7 @@ export async function continueRun(
     );
     await store.event(
       runId,
-      `Continuation ${continuation.number} requested by the account owner: ${data.additionalActions} additional actions, ${data.additionalMinutes} minutes, ${reservedMinutes} minutes reserved including cleanup. Prior worker: ${job.machine_id || "none"}; prior allocation: ${JSON.stringify(runLimits(run))}; prior stop: ${run.stopReason || "stopped"}. Browser sign-in and temporary credentials must be established again.`,
+      `Continuation ${continuation.number} requested by the account owner: ${data.additionalActions} additional actions, ${data.additionalMinutes} minutes, ${reservedMinutes} minutes reserved including cleanup. Total cost limit: ${maxCostCents} cents, including ${(cost.totalEstimatedMicros / 1000000).toFixed(4)} USD already recorded. Prior worker: ${job.machine_id || "none"}; prior allocation: ${JSON.stringify(runLimits(run))}; prior stop: ${run.stopReason || "stopped"}. Browser sign-in and temporary credentials must be established again.`,
     );
     await store.query(
       "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,201,$4)",

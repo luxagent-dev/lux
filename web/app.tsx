@@ -46,7 +46,11 @@ import {
 import { regressionOutcome } from "../src/regression-result.ts";
 import { RegressionSettingsDialog } from "./regression-tests.tsx";
 import { TraceView } from "./trace.tsx";
-import { runLimits } from "../src/run-limits.ts";
+import {
+  runLimits,
+  hasCompleteRunCost,
+  hasFixedRunBudget,
+} from "../src/run-limits.ts";
 import { scheduledRunLimit } from "../src/schedule.ts";
 import type {
   Activity,
@@ -2787,12 +2791,20 @@ function RunView(
           ) : null}
           {["stopped", "blocked"].includes(run.state) &&
           !run.fixCheck &&
-          !run.billing?.budgetIncludesMarkup &&
+          !hasFixedRunBudget(run) &&
           detail.worker &&
           !detail.evidenceExpired ? (
             <Button
               variant="secondary"
-              disabled={detail.worker.state !== "retired"}
+              disabled={
+                detail.worker.state !== "retired" ||
+                !hasCompleteRunCost(detail.cost) ||
+                run.uncertainWrite ||
+                run.sessionCreating ||
+                detail.resources.some(
+                  (resource) => resource.state !== "complete",
+                )
+              }
               onClick={() => setShowContinue(true)}
             >
               Continue with more allowance
@@ -2841,6 +2853,7 @@ function RunView(
         <ContinueRunDialog
           key={run.id}
           run={run}
+          cost={detail.cost}
           remainingMinutes={state.usage?.remainingMinutes}
           request={request}
           close={() => setShowContinue(false)}
