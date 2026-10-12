@@ -507,27 +507,46 @@ async function services(saved: Config) {
       60000,
       "Evidence storage did not start.",
     );
-    try {
-      await s3.send(new HeadBucketCommand({ Bucket: "lux-evidence" }));
-    } catch (error) {
-      if (
-        (error as { $metadata?: { httpStatusCode?: number } }).$metadata
-          ?.httpStatusCode !== 404
-      )
-        throw error;
-      await s3.send(new CreateBucketCommand({ Bucket: "lux-evidence" }));
-    }
-    await s3.send(
-      new PutBucketEncryptionCommand({
-        Bucket: "lux-evidence",
-        ServerSideEncryptionConfiguration: {
-          Rules: [
-            { ApplyServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } },
-          ],
-        },
-      }),
+    // Readiness can precede authenticated bucket access during startup.
+    await until(
+      async () => {
+        try {
+          await s3.send(new HeadBucketCommand({ Bucket: "lux-evidence" }));
+        } catch (error) {
+          if (
+            (error as { $metadata?: { httpStatusCode?: number } }).$metadata
+              ?.httpStatusCode !== 404
+          )
+            throw error;
+          await s3.send(new CreateBucketCommand({ Bucket: "lux-evidence" }));
+        }
+        await s3.send(
+          new PutBucketEncryptionCommand({
+            Bucket: "lux-evidence",
+            ServerSideEncryptionConfiguration: {
+              Rules: [
+                {
+                  ApplyServerSideEncryptionByDefault: {
+                    SSEAlgorithm: "AES256",
+                  },
+                },
+              ],
+            },
+          }),
+        );
+        return true;
+      },
+      60000,
+      "Evidence bucket setup did not finish.",
     );
     // MinIO does not support the multipart-abort rule in infra/s3.yaml.
+  } catch (error) {
+    console.error("Evidence storage setup failed.", {
+      code: error instanceof Error ? error.name : "Unknown",
+      status: (error as { $metadata?: { httpStatusCode?: number } }).$metadata
+        ?.httpStatusCode,
+    });
+    throw error;
   } finally {
     s3.destroy();
   }
