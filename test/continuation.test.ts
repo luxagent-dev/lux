@@ -647,6 +647,8 @@ test(
                 .getByText("Projected cost limit: $2.00", { exact: true })
                 .waitFor();
               await audit(`${width}-continued`);
+              await page.setViewportSize({ width: 390, height: 844 });
+              await audit("390-continued");
             }
           }
           await writeFile(
