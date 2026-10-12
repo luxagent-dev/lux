@@ -12,6 +12,8 @@ import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { settleReservation } from "../src/account-allowances.ts";
 
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
@@ -861,6 +863,20 @@ try {
     "UPDATE lux_jobs SET state='retired' WHERE owner=$1 AND run_id=$2",
     [owner, continuedId],
   );
+  const retiredJob = (
+    await pool.query(
+      "SELECT attempt_id FROM lux_jobs WHERE owner=$1 AND run_id=$2",
+      [owner, continuedId],
+    )
+  ).rows[0]!;
+  await settleReservation(
+    new PostgresStore(owner, pool),
+    continuedId,
+    retiredJob.attempt_id,
+  );
+  await pool.query("UPDATE lux_limits SET monthly_minutes=10 WHERE owner=$1", [
+    owner,
+  ]);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page
     .getByRole("button", { name: "Continue with more allowance", exact: true })

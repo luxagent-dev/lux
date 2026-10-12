@@ -92,15 +92,26 @@ await writeFile(
   "release-receipt.json",
   JSON.stringify(receipt, null, 2) + "\n",
 );
-// Staged production builds cannot take traffic after a newer commit arrives.
-current();
-run("vercel", ["promote", url, "--yes", ...auth]);
-const detail = JSON.parse(
-  run("vercel", ["inspect", url, "--format=json", ...auth]),
-);
+// The CLI summary omits metadata. Check the full deployment before promotion.
+const deploymentDetails = async () => {
+  const response = await fetch(
+    `https://api.vercel.com/v13/deployments/${new URL(url).hostname}?teamId=${encodeURIComponent(process.env.VERCEL_ORG_ID)}`,
+    {
+      headers: { authorization: `Bearer ${process.env.VERCEL_TOKEN}` },
+      signal: AbortSignal.timeout(30000),
+    },
+  );
+  assert(response.ok, `Deployment verification failed (${response.status}).`);
+  return response.json();
+};
+let detail = await deploymentDetails();
 assert.equal(detail.readyState, "READY");
 assert.equal(detail.meta.luxSourceSha, sha);
 assert.equal(detail.meta.luxWorkerImage, image);
+// Staged production builds cannot take traffic after a newer commit arrives.
+current();
+run("vercel", ["promote", url, "--yes", ...auth]);
+detail = await deploymentDetails();
 assert(detail.alias.includes("luxagent.dev"));
 const response = await fetch("https://luxagent.dev", {
   signal: AbortSignal.timeout(30000),

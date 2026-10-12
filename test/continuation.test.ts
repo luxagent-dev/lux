@@ -82,10 +82,12 @@ test(
       "FLY_APP",
       "FLY_API_TOKEN",
       "FLY_IMAGE",
-      "S3_BUCKET",
-      "AWS_REGION",
     ])
       process.env[key] = "test";
+    assert(
+      process.env.S3_BUCKET && process.env.AWS_REGION,
+      "Configure the test evidence bucket and region.",
+    );
     process.env.APP_ORIGIN = "https://lux.test";
     process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
     const pool = database();
@@ -447,6 +449,88 @@ test(
             });
           });
           const audit = async (state: string) => {
+            await page.evaluate(async () => {
+              await Promise.all(
+                document
+                  .getAnimations()
+                  .filter(
+                    (animation) =>
+                      animation.effect?.getComputedTiming().iterations !==
+                      Infinity,
+                  )
+                  .map((animation) => animation.finished.catch(() => {})),
+              );
+            });
+            const paragraphContrast = await page
+              .locator(".dialog-frame p")
+              .evaluateAll((paragraphs) =>
+                paragraphs.map((paragraph) => {
+                  const rgb = (value: string) => {
+                    const canvas = document.createElement("canvas");
+                    canvas.width = canvas.height = 1;
+                    const context = canvas.getContext("2d")!;
+                    context.fillStyle = value;
+                    context.fillRect(0, 0, 1, 1);
+                    return [...context.getImageData(0, 0, 1, 1).data].map(
+                      (channel, index) =>
+                        index === 3 ? channel / 255 : channel,
+                    );
+                  };
+                  const luminance = (channels: number[]) =>
+                    channels
+                      .slice(0, 3)
+                      .map((channel) => {
+                        const value = channel / 255;
+                        return value <= 0.04045
+                          ? value / 12.92
+                          : ((value + 0.055) / 1.055) ** 2.4;
+                      })
+                      .reduce(
+                        (sum, value, index) =>
+                          sum + value * [0.2126, 0.7152, 0.0722][index]!,
+                        0,
+                      );
+                  const dialog = paragraph.closest('[role="dialog"]')!;
+                  const foreground = rgb(getComputedStyle(paragraph).color);
+                  const background = rgb(
+                    getComputedStyle(dialog).backgroundColor,
+                  );
+                  const lighter = Math.max(
+                    luminance(foreground),
+                    luminance(background),
+                  );
+                  const darker = Math.min(
+                    luminance(foreground),
+                    luminance(background),
+                  );
+                  return {
+                    text: paragraph.textContent,
+                    foreground,
+                    background,
+                    ratio: (lighter + 0.05) / (darker + 0.05),
+                  };
+                }),
+              );
+            for (const contrast of paragraphContrast) {
+              assert(
+                contrast.background.length === 3 ||
+                  contrast.background[3] === 1,
+                "The dialog background must be opaque.",
+              );
+              assert(
+                contrast.foreground.length === 3 ||
+                  contrast.foreground[3] === 1,
+                "Dialog text must be opaque.",
+              );
+              assert(
+                contrast.ratio >= 4.5,
+                `Dialog text contrast is ${contrast.ratio}:1.`,
+              );
+            }
+            await writeFile(
+              `test-results/continuation-cost/contrast-${state}.json`,
+              JSON.stringify(paragraphContrast, null, 2),
+            );
             await page.screenshot({
               path: `test-results/continuation-cost/${state}.png`,
               fullPage: true,
@@ -502,6 +586,28 @@ test(
               exact: true,
             });
             assert.equal(await costInput.inputValue(), "1.00");
+            assert(
+              await page
+                .locator("#root")
+                .evaluate((el) => el.hasAttribute("inert")),
+              "Background controls must be inert while the dialog is open.",
+            );
+            await costInput.focus();
+            for (let step = 0; step < 12; step++) {
+              await page.keyboard.press("Tab");
+              assert(
+                await page
+                  .getByRole("dialog", {
+                    name: "Continue with more allowance",
+                    exact: true,
+                  })
+                  .evaluate((el) => el.contains(document.activeElement)),
+                await page.evaluate(
+                  () =>
+                    `Tab left the dialog: ${document.activeElement?.tagName}, focus=${document.hasFocus()}`,
+                ),
+              );
+            }
             await page
               .getByLabel("Additional actions", { exact: true })
               .fill("20");
@@ -574,6 +680,10 @@ test(
       ]);
       assert.equal(a.status, 201);
       assert.deepEqual(await a.json(), await b.json());
+      assert(
+        process.env.S3_BUCKET && process.env.AWS_REGION,
+        "Configure the test evidence bucket and region.",
+      );
       process.env.APP_ORIGIN = "https://lux.test";
       const replay = await callCustomerTool(
         "lux_post_runs_by_id_continue",

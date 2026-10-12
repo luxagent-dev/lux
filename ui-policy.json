@@ -1,0 +1,60 @@
+{
+  "fonts": [
+    "system-ui",
+    "-apple-system",
+    "BlinkMacSystemFont",
+    "SF Pro Text",
+    "SF Pro Display"
+  ],
+  "fontSizes": [12, 13, 14, 16, 18, 24],
+  "typeRules": [
+    {
+      "selector": ".app-brand-label",
+      "sizes": [16]
+    },
+    {
+      "selector": ".metric-label",
+      "sizes": [12]
+    },
+    {
+      "selector": ".cost-summary h3, .run-cost-card h3, .chat-destination h3",
+      "sizes": [16]
+    },
+    {
+      "selector": ".trace-inspector-heading h3",
+      "sizes": [13]
+    },
+    {
+      "selector": ".mobile-menu-panel h2",
+      "sizes": [14]
+    },
+    {
+      "selector": ".setup-section h3",
+      "sizes": [16]
+    },
+    {
+      "selector": "h1",
+      "sizes": [24]
+    },
+    {
+      "selector": "h2",
+      "sizes": [18]
+    },
+    {
+      "selector": "h3",
+      "sizes": [14]
+    },
+    {
+      "selector": "button small, [role=button] small",
+      "sizes": [12]
+    },
+    {
+      "selector": "button, [role=button]",
+      "sizes": [12, 13]
+    },
+    {
+      "selector": "input, textarea, select, [role=combobox]",
+      "sizes": [13]
+    }
+  ]
+}
