@@ -29,3 +29,14 @@ jobs:
         run: npm run local:stop
       - if: always()
         run: scripts/ci-clean-local.sh
+      - name: Save acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: acceptance-${{ github.sha }}
+          path: |
+            test-results/provider-billing/acceptance.json
+            test-results/continuation-cost/acceptance.json
+            test-results/agent-traces/receipt.json
+          if-no-files-found: warn
+          retention-days: 14

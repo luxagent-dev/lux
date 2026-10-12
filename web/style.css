@@ -10,8 +10,8 @@
     "SF Pro Text", "SF Pro Display", -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
   --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 13px;
+  --text-sm: 14px;
+  --text-base: 14px;
   --text-lg: 16px;
   --text-xl: 18px;
   --text-2xl: 24px;
@@ -64,12 +64,15 @@ body,
 #root {
   min-height: 100%;
 }
+html {
+  background: var(--color-kumo-canvas);
+}
 body {
   margin: 0;
   background: var(--color-kumo-canvas);
   color: var(--color-kumo-default);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
 }
 button,
@@ -95,14 +98,14 @@ h1 {
 h2 {
   margin-bottom: 4px;
   color: var(--color-kumo-contrast);
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 500;
   letter-spacing: -0.015em;
 }
 h3 {
   margin-bottom: 10px;
   color: var(--color-kumo-contrast);
-  font-size: 14px;
+  font-size: 18px;
   font-weight: 500;
 }
 p {
@@ -184,7 +187,7 @@ pre {
   gap: 12px;
   padding-inline: 10px;
   overflow: hidden;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
 }
 .lux-sidebar [data-sidebar="footer"] > [data-sidebar="trigger"]::after {
@@ -285,7 +288,7 @@ pre {
   align-items: center;
   gap: 8px;
   color: var(--color-kumo-subtle);
-  font-size: 13px;
+  font-size: 14px;
 }
 .breadcrumb strong {
   overflow: hidden;
@@ -336,7 +339,7 @@ pre {
 }
 .mobile-menu-panel h2 {
   margin: 4px 12px 8px;
-  font-size: 14px;
+  font-size: 20px;
   font-weight: 500;
 }
 .mobile-menu-row {
@@ -383,6 +386,7 @@ pre {
   left: 4px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
 .mobile-menu-bar button {
   display: flex;
@@ -397,7 +401,7 @@ pre {
   background: transparent;
   color: var(--color-kumo-subtle);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 14px;
 }
 .mobile-menu-bar button[aria-current="page"],
 .mobile-menu-bar button[aria-expanded="true"] {
@@ -432,7 +436,7 @@ pre {
 .page-top p {
   margin: 0;
   color: var(--color-kumo-subtle);
-  font-size: 13px;
+  font-size: 14px;
 }
 .quickstart-card {
   max-width: 760px;
@@ -571,7 +575,7 @@ pre {
 .cost-summary h3,
 .run-cost-card h3 {
   margin: 0 0 8px;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 500;
 }
 .cost-reconciliations {
@@ -1075,7 +1079,7 @@ pre {
 }
 .trace-inspector-heading h3 {
   margin: 0;
-  font-size: 13px;
+  font-size: 18px;
   font-weight: 500;
 }
 .trace-inspector .trace-inspector-heading button {
@@ -1244,7 +1248,7 @@ pre {
 }
 .evidence-summary-row .scope {
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 14px;
 }
 .evidence-url {
   min-width: 0;
@@ -1382,7 +1386,7 @@ pre {
   border-bottom: 0;
 }
 .event time {
-  color: var(--color-kumo-subtle);
+  color: var(--text-color-kumo-subtle);
   font-size: 12px;
 }
 .event-content {
@@ -1489,7 +1493,7 @@ pre {
 }
 .chat-destination h3 {
   margin: 0 0 4px;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 500;
 }
 .chat-destination p {
@@ -1529,7 +1533,7 @@ pre {
 }
 .chat-advanced summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
 }
 .chat-advanced form {
   margin-top: 16px;
@@ -1545,7 +1549,7 @@ pre {
 }
 .setup-section h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 18px;
 }
 .setup-section > p {
   margin: -9px 0 0;
@@ -1741,7 +1745,7 @@ pre {
   .run-layout [role="tablist"] {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 0;
+    gap: 8px;
     height: auto;
     overflow: hidden;
   }
@@ -1874,7 +1878,7 @@ button,
 input,
 textarea,
 [role="combobox"] {
-  font-size: 13px;
+  font-size: 14px;
 }
 .row-link {
   text-decoration: none;
@@ -1904,7 +1908,7 @@ textarea,
 [data-kumo-component="Collapsible"][data-kumo-part="default-trigger"] {
   width: 100%;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 14px;
 }
 [data-kumo-part="default-trigger"] small {
   margin-left: 8px;
@@ -2064,7 +2068,7 @@ textarea,
   min-height: 36px;
   gap: 10px;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 400;
 }
 .settings-menu [role="menuitem"]:not(:has(svg)) {
@@ -2149,4 +2153,38 @@ textarea,
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 1rem;
+}
+
+.control-tooltip {
+  position: relative;
+  display: inline-flex;
+}
+.control-tooltip > [role="tooltip"] {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 100;
+  width: max-content;
+  max-width: 240px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 6px;
+  background: var(--color-kumo-base);
+  color: var(--text-color-kumo-default);
+  font-size: 12px;
+  display: none;
+  pointer-events: none;
+}
+.control-tooltip:hover > [role="tooltip"],
+.control-tooltip:focus-within > [role="tooltip"] {
+  display: block;
+}
+
+.table-card .control-tooltip > [role="tooltip"] {
+  left: auto;
+  right: 0;
+}
+
+.toolbar input[aria-hidden="true"] {
+  display: none;
 }

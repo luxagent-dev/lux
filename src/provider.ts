@@ -3,8 +3,15 @@ import { APIError } from "openai";
 import type {
   AgentSession,
   AgentToolParam,
+  SessionTurnError,
 } from "openai/resources/beta/agents/agents";
-import { MODEL } from "./domain.ts";
+import { MODEL, redact } from "./domain.ts";
+
+export function providerTurnError(error?: SessionTurnError | null) {
+  return error
+    ? redact(`OpenAI ${error.code}: ${error.message}`)
+    : "OpenAI agent session failed.";
+}
 
 export type PendingAction =
   AgentSession.SessionRequiredActionResourceFunctionCall;
@@ -165,7 +172,18 @@ export class AgentsAPI {
             item.error.includes("The managed agent session has no active turn"),
         );
     }
-    return { ...turn, inactiveToolTurn };
+    return {
+      ...turn,
+      ...(turn.error
+        ? {
+            error: {
+              ...turn.error,
+              message: redact(turn.error.message, [this.client.apiKey ?? ""]),
+            },
+          }
+        : {}),
+      inactiveToolTurn,
+    };
   }
   async result(id: string, action: PendingAction, result: ToolResult) {
     return this.client.beta.agents.sessions.events.create(id, {

@@ -33,7 +33,7 @@ try {
       const style = getComputedStyle(element);
       return [style.fontSize, style.backgroundColor];
     }),
-    ["13px", "rgb(17, 17, 19)"],
+    ["14px", "rgb(17, 17, 19)"],
   );
   await page.getByRole("heading", { name: "No agents" }).waitFor();
   const brand = page.getByRole("button", { name: "Lux home", exact: true });

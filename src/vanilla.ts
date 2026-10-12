@@ -4,7 +4,8 @@ import { PostgresStore, database } from "./postgres.ts";
 import { accountProvider } from "./account-openai.ts";
 import { readLogin } from "./login-credentials.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
-import { ensure } from "./domain.ts";
+import { ensure, redact } from "./domain.ts";
+import { providerTurnError } from "./provider.ts";
 import type { Run } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
 
@@ -172,8 +173,9 @@ async function step(store: PostgresStore, run: Run) {
     session.status,
     session.usage,
   );
-  const turn =
-    session.status === "idle" ? await api.latestTurn(run.sessionId) : null;
+  const turn = ["idle", "failed"].includes(session.status)
+    ? await api.latestTurn(run.sessionId)
+    : null;
   if (turn)
     await recordModelUsage(
       store,
@@ -184,6 +186,19 @@ async function step(store: PostgresStore, run: Run) {
       turn.status,
       turn.usage,
     );
+  if (session.status === "failed" || turn?.status === "failed") {
+    const error = redact(
+      providerTurnError(turn?.error),
+      Object.values((await readLogin(store, run.snapshot.project.id)) || {}),
+    );
+    await store.update("run", run.id, {
+      state: "stopping",
+      error,
+      stopReason: "Agent session failed",
+    });
+    await store.event(run.id, error);
+    return;
+  }
   const cost = await runCost(store, run);
   const budget = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
   if (
@@ -195,13 +210,6 @@ async function step(store: PostgresStore, run: Run) {
       stopReason: cost.meteringUnknown
         ? "Cost usage is unavailable"
         : "Projected cost limit reached",
-    });
-    return;
-  }
-  if (session.status === "failed") {
-    await store.update("run", run.id, {
-      state: "stopping",
-      stopReason: "Agent session failed",
     });
     return;
   }

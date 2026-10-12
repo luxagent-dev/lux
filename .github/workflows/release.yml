@@ -1,0 +1,42 @@
+name: Production release
+on:
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
+permissions:
+  contents: read
+concurrency:
+  group: lux-production
+  cancel-in-progress: true
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+      GH_TOKEN: ${{ github.token }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      FLY_APP: ${{ secrets.FLY_APP }}
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y podman
+      - run: npm install --global vercel@63.1.2
+      - name: Release the checked web and worker source
+        run: node scripts/release.mjs
+      - name: Save the release receipt
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: production-release-${{ github.event.workflow_run.head_sha }}
+          path: release-receipt.json
+          if-no-files-found: warn
+          retention-days: 30

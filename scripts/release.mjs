@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+
+// Only a successful main push check can start a production release.
+assert.equal(process.env.GITHUB_ACTIONS, "true");
+const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
+const checked = event.workflow_run;
+const sha = process.env.RELEASE_SHA;
+assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+assert.equal(checked.name, "Check");
+assert.equal(checked.conclusion, "success");
+assert.equal(checked.event, "push");
+assert.equal(checked.head_branch, "main");
+assert.equal(checked.head_repository.full_name, "gholtzap/lux");
+assert.equal(checked.head_sha, sha);
+assert.match(sha, /^[a-f0-9]{40}$/);
+const run = (command, args, input) =>
+  execFileSync(command, args, {
+    input,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "inherit"],
+    timeout: 20 * 60 * 1000,
+  }).trim();
+assert.equal(run("git", ["rev-parse", "HEAD"]), sha);
+const current = () =>
+  assert.equal(
+    run("gh", [
+      "api",
+      "repos/gholtzap/lux/git/ref/heads/main",
+      "--jq",
+      ".object.sha",
+    ]),
+    sha,
+    "A newer main commit replaced this release.",
+  );
+current();
+const app = process.env.FLY_APP;
+assert.match(app, /^lux-[a-z0-9-]+$/);
+for (const key of [
+  "FLY_API_TOKEN",
+  "VERCEL_TOKEN",
+  "VERCEL_ORG_ID",
+  "VERCEL_PROJECT_ID",
+])
+  assert(process.env[key], `Missing ${key}.`);
+const tag = `registry.fly.io/${app}:main-${sha}`;
+run(
+  "podman",
+  ["login", "registry.fly.io", "--username", "x", "--password-stdin"],
+  process.env.FLY_API_TOKEN,
+);
+try {
+  run("podman", [
+    "build",
+    "--label",
+    `org.opencontainers.image.revision=${sha}`,
+    "-f",
+    "Dockerfile.worker",
+    "-t",
+    tag,
+    ".",
+  ]);
+  run("podman", ["push", "--digestfile", "/tmp/lux-release-digest", tag]);
+} finally {
+  run("podman", ["logout", "registry.fly.io"]);
+}
+const digest = (await readFile("/tmp/lux-release-digest", "utf8")).trim();
+assert.match(digest, /^sha256:[a-f0-9]{64}$/);
+const image = `registry.fly.io/${app}@${digest}`;
+current();
+const auth = ["--token", process.env.VERCEL_TOKEN];
+const output = run("vercel", [
+  "deploy",
+  "--prod",
+  "--skip-domain",
+  "--yes",
+  "--env",
+  `FLY_IMAGE=${image}`,
+  "--meta",
+  `luxSourceSha=${sha}`,
+  "--meta",
+  `luxWorkerImage=${image}`,
+  ...auth,
+]);
+const url = output
+  .split(/\s+/)
+  .findLast((value) => /^https:\/\/lux-[a-z0-9-]+\.vercel\.app$/.test(value));
+assert(url, "No deployment URL was returned.");
+const receipt = { sha, image, url, checkRunId: checked.id, promoted: false };
+await writeFile(
+  "release-receipt.json",
+  JSON.stringify(receipt, null, 2) + "\n",
+);
+// Staged production builds cannot take traffic after a newer commit arrives.
+current();
+run("vercel", ["promote", url, "--yes", ...auth]);
+const detail = JSON.parse(
+  run("vercel", ["inspect", url, "--format=json", ...auth]),
+);
+assert.equal(detail.readyState, "READY");
+assert.equal(detail.meta.luxSourceSha, sha);
+assert.equal(detail.meta.luxWorkerImage, image);
+assert(detail.alias.includes("luxagent.dev"));
+const response = await fetch("https://luxagent.dev", {
+  signal: AbortSignal.timeout(30000),
+});
+assert.equal(response.status, 200);
+await writeFile(
+  "release-receipt.json",
+  JSON.stringify(
+    {
+      ...receipt,
+      deploymentId: detail.id,
+      promoted: true,
+      canonicalURL: "https://luxagent.dev",
+    },
+    null,
+    2,
+  ) + "\n",
+);
+console.log(
+  JSON.stringify({
+    sha,
+    image,
+    deploymentId: detail.id,
+    canonicalURL: "https://luxagent.dev",
+  }),
+);

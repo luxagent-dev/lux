@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import type { Storage } from "./storage.ts";
 import { Executor } from "./executor.ts";
-import { AgentsAPI } from "./provider.ts";
+import { AgentsAPI, providerTurnError } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import { schemas, toolDefinitions } from "./tools.ts";
 import {
@@ -26,6 +26,7 @@ import {
   evaluateAssertion,
   canPropose,
   MODEL,
+  UserError,
   agentSchema,
 } from "./domain.ts";
 import type {
@@ -654,8 +655,8 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
     const session = await this.api.retrieve(run.sessionId);
     ensure(session.agent.model === run.model, "Unexpected model in session.");
-    ensure(session.status !== "failed", "The agent session failed.");
     for (const action of session.required_actions) {
+      if (session.status === "failed") break;
       run = await this.store.get("run", runId);
       if (
         !["running", "verifying"].includes(run.state) ||
@@ -666,18 +667,31 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       ensure(action.type === "function_call", "Unexpected environment action.");
       await this.execute(run, action);
     }
-    if (session.status === "idle") {
+    if (session.status === "idle" || session.status === "failed") {
       const turn = await this.api.latestTurn(session.id);
       const current = await this.store.get("run", runId);
       if (
-        !turn ||
-        turn.id === current.ignoredTurnId ||
-        !["completed", "cancelled", "failed"].includes(turn.status) ||
+        (session.status !== "failed" &&
+          (!turn ||
+            turn.id === current.ignoredTurnId ||
+            !["completed", "cancelled", "failed"].includes(turn.status))) ||
         !["running", "verifying"].includes(current.state) ||
         current.sessionId !== session.id ||
         current.completionRequested
       )
         return;
+      if (session.status === "failed" || turn?.status === "failed") {
+        const error = this.executor.redact(providerTurnError(turn?.error));
+        await this.store.update("run", runId, {
+          state: "blocked",
+          error,
+          remainingMs: Math.max(0, current.deadline - Date.now()),
+        });
+        await this.store.event(runId, `Run blocked: ${error}`);
+        // The worker exits on a known failure so reconciliation removes compute.
+        throw new UserError(error, 409);
+      }
+      if (!turn) return;
       if (
         turn.inactiveToolTurn &&
         !current.sessionRecoveryAttempted &&

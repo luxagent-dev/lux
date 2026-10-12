@@ -237,11 +237,16 @@ test(
     });
     await store.update("run", blocked.id, {
       state: "blocked",
-      error: "Worker lost contact.",
+      error: "OpenAI usage_limit_exceeded: Provider billing limit reached.",
     });
     assert.equal(await deliverDiscordRunThreads(1, send), 1);
     const blockedThread = messages.get(messages.get(channel)![0]!.id)!;
     assert.match(blockedThread[0]!.content, /Blocked:/);
+    assert.match(
+      blockedThread[0]!.content,
+      /usage_limit_exceeded: Provider billing limit reached/,
+    );
+    assert(!blockedThread[0]!.content.includes("about $0.00"));
     await store.update("run", blocked.id, {
       state: "failed",
       error: "Worker could not recover.",
