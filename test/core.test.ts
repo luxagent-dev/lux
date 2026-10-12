@@ -1756,6 +1756,45 @@ test("lost identity cannot turn an unauthenticated absence response into cleanup
   }
 });
 
+// Failure cases: missing usage hides the cause, a failed session hides its turn,
+// secrets escape, a billing rejection sends new input, or run limits change.
+test("failed provider turns keep their cause without usage or new input", async () => {
+  for (const status of ["idle", "failed"] as const) {
+    const s = await setup();
+    try {
+      s.api.retrieve = async (id) =>
+        ({
+          id,
+          agent: { model: MODEL },
+          status,
+          required_actions: [],
+          usage: null,
+        }) as unknown as Awaited<ReturnType<AgentsAPI["retrieve"]>>;
+      s.api.latestTurn = async () =>
+        ({
+          id: "billing-rejected",
+          status: "failed",
+          usage: null,
+          error: {
+            code: "usage_limit_exceeded",
+            message: "Billing limit reached. Bearer private-provider-key",
+          },
+        }) as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+      s.api.message = async () =>
+        assert.fail("A failed turn must not send more input");
+      const deadline = s.run.deadline;
+      await assert.rejects(s.runner.step(s.run.id), /usage_limit_exceeded/);
+      assert.equal(s.run.state, "blocked");
+      assert.match(s.run.error!, /usage_limit_exceeded: Billing limit reached/);
+      assert(!s.run.error!.includes("private-provider-key"));
+      assert.equal(s.run.actions, 0);
+      assert.equal(s.run.deadline, deadline);
+    } finally {
+      await s.close();
+    }
+  }
+});
+
 test("recover undelivered tool calls once without resetting run limits", async () => {
   const s = await setup();
   try {

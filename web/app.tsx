@@ -90,6 +90,7 @@ import {
 } from "./model.ts";
 import {
   EmptyState,
+  ControlTooltip,
   StatusBadge,
   RunButton,
   type RunStartPhase,
@@ -913,7 +914,9 @@ function WorkspaceSidebar({
         <Sidebar.Menu>
           <Sidebar.MenuItem>{children}</Sidebar.MenuItem>
         </Sidebar.Menu>
-        <Sidebar.Trigger />
+        <ControlTooltip label="Toggle sidebar">
+          <Sidebar.Trigger />
+        </ControlTooltip>
       </Sidebar.Footer>
     </Sidebar>
   );
@@ -1539,14 +1542,16 @@ function AgentRow({
       <Table.Cell>
         <div className="actions">
           {active ? (
-            <Button
-              variant="secondary"
-              shape="square"
-              icon={<ListChecksIcon />}
-              aria-label="Open run"
-              title="Open run"
-              onClick={() => navigate(`run/${run.id}`)}
-            />
+            <ControlTooltip label="Open run">
+              <Button
+                variant="secondary"
+                shape="square"
+                icon={<ListChecksIcon />}
+                aria-label="Open run"
+                title="Open run"
+                onClick={() => navigate(`run/${run.id}`)}
+              />
+            </ControlTooltip>
           ) : (
             <RunButton
               compact
@@ -1555,14 +1560,16 @@ function AgentRow({
               onClick={() => start(agent.id)}
             />
           )}
-          <Button
-            variant="ghost"
-            shape="square"
-            icon={<EditIcon />}
-            title={`Edit ${agent.name}`}
-            aria-label={`Edit ${agent.name}`}
-            onClick={() => openEditor({ type: "agent", id: agent.id })}
-          ></Button>
+          <ControlTooltip label={`Edit ${agent.name}`}>
+            <Button
+              variant="ghost"
+              shape="square"
+              icon={<EditIcon />}
+              title={`Edit ${agent.name}`}
+              aria-label={`Edit ${agent.name}`}
+              onClick={() => openEditor({ type: "agent", id: agent.id })}
+            />
+          </ControlTooltip>
         </div>
       </Table.Cell>
     </Table.Row>
@@ -2903,12 +2910,16 @@ function RunCostCard({ cost }: { cost: CostReport }) {
     <section className="run-cost-card" aria-label="Run cost">
       <div>
         <h3>Run cost estimate</h3>
-        <strong>{dollars(cost.totalEstimatedMicros)}</strong>
+        <strong>
+          {cost.meteringUnknown || cost.status === "incomplete"
+            ? "Unknown"
+            : dollars(cost.totalEstimatedMicros)}
+        </strong>
         <p>
-          {cost.status === "pending"
-            ? "Run or billing data is still pending."
-            : cost.status === "incomplete"
-              ? "Some usage is missing. The final cost is unknown."
+          {cost.meteringUnknown || cost.status === "incomplete"
+            ? "Some usage is missing. The final cost is unknown."
+            : cost.status === "pending"
+              ? "Run or billing data is still pending."
               : "This is not an invoice charge."}
         </p>
       </div>
@@ -3494,7 +3505,11 @@ function RunProgress({
   const active =
     !terminalRun(detail.run.state) && detail.run.state !== "paused";
   return (
-    <LayerCard className="run-progress" aria-label="Latest activity">
+    <LayerCard
+      className="run-progress"
+      role="region"
+      aria-label="Latest activity"
+    >
       <h3>{active ? <Loader /> : null} Latest activity</h3>
       <div aria-live="polite" aria-atomic="true">
         {latest ? (

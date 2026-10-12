@@ -223,10 +223,15 @@ test(
     });
     await store.update("run", blocked.id, {
       state: "blocked",
-      error: "Worker lost contact.",
+      error: "OpenAI usage_limit_exceeded: Provider billing limit reached.",
     });
     assert.equal(await deliverSlackRunThreads(1, send), 1);
     assert.match(messages.at(-1)!.text, /Blocked:/);
+    assert.match(
+      messages.at(-1)!.text,
+      /usage_limit_exceeded: Provider billing limit reached/,
+    );
+    assert(!messages.at(-1)!.text.includes("about $0.00"));
     await store.update("run", blocked.id, {
       state: "failed",
       error: "Worker could not recover.",

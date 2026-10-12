@@ -1,5 +1,15 @@
 {
   "framework": "nextjs",
   "buildCommand": "npm run deploy:build",
-  "crons": [{ "path": "/api/cron", "schedule": "* * * * *" }]
+  "crons": [
+    {
+      "path": "/api/cron",
+      "schedule": "* * * * *"
+    }
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "main": false
+    }
+  }
 }

@@ -118,6 +118,7 @@ export async function accountProvider(
               return [value];
             }
           });
+          if (api.client.apiKey) secrets.push(api.client.apiKey);
           for (const row of (
             await store.query(
               "SELECT hash,value FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",

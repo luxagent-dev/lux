@@ -1348,6 +1348,36 @@ test(
         >;
       assert.equal(await runner.api.latestTurn(`test-${run.id}`), null);
       assert.equal((await alice.get("run", run.id)).state, "running");
+      // A known failure must not wait for a usage fallback or become zero cost.
+      fakeAPI.latestTurn = async () =>
+        ({
+          id: "billing-rejected-turn",
+          status: "failed",
+          usage: null,
+          error: {
+            code: "usage_limit_exceeded",
+            message: "Provider billing limit reached.",
+          },
+        }) as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+      fakeAPI.retrieve = async () =>
+        assert.fail("Failed turns must return before usage fallback");
+      const rejected = await runner.api.latestTurn(`test-${run.id}`);
+      assert.equal(rejected?.error?.code, "usage_limit_exceeded");
+      assert.equal(
+        (
+          await alice.query(
+            "SELECT state,estimated_usd_micros FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id='billing-rejected-turn'",
+            [owner, run.id],
+          )
+        ).rows[0]!.state,
+        "unknown",
+      );
+      fakeAPI.latestTurn = async () =>
+        ({
+          id: "unmetered-turn",
+          status: "completed",
+          usage: null,
+        }) as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
       fakeAPI.retrieve = async (id: string) =>
         ({
           id,

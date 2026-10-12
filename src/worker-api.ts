@@ -728,6 +728,8 @@ async function providerOperation(
         turn.usage,
         sessionPhase,
       );
+    // A known failure must reach the runner even when its cost is unknown.
+    if (turn?.status === "failed") return turn;
     if (
       turn &&
       ["completed", "cancelled", "failed"].includes(turn.status) &&

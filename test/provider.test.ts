@@ -1,6 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AgentsAPI } from "../src/provider.ts";
+import { AgentsAPI, providerTurnError } from "../src/provider.ts";
+
+// Failure cases: no error object, an empty message, or credentials in a cause.
+test("provider turn errors keep the category and redact credentials", () => {
+  assert.equal(providerTurnError(null), "OpenAI agent session failed.");
+  assert.equal(
+    providerTurnError({
+      code: "usage_limit_exceeded",
+      message: "Billing limit reached. Bearer private-key",
+    }),
+    "OpenAI usage_limit_exceeded: Billing limit reached. Bearer [redacted]",
+  );
+});
 
 const transportError =
   'HTTP 424: {"detail":{"developer_message":"The managed agent session has no active turn"}}';

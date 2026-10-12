@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { cloneElement, useId, type ReactElement, type ReactNode } from "react";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -8,6 +8,24 @@ import {
   IconXmarkOutline18 as XIcon,
   IconHalfDottedCirclePlayOutline18 as PlayIcon,
 } from "nucleo-ui-essential-outline-18";
+
+export function ControlTooltip({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactElement<{ "data-ui-tooltip"?: string }>;
+}) {
+  const id = useId();
+  return (
+    <span className="control-tooltip">
+      {cloneElement(children, { "data-ui-tooltip": id })}
+      <span id={id} role="tooltip">
+        {label}
+      </span>
+    </span>
+  );
+}
 
 // UI copy: name the object, state, or action. Add help for a constraint or consequence.
 const badgeVariant = (value: string) => {
@@ -140,15 +158,17 @@ export function RunButton({
           : children;
   if (compact && !phase)
     return (
-      <Button
-        variant="secondary"
-        shape="square"
-        icon={<PlayIcon />}
-        disabled={Boolean(progress)}
-        aria-label={label}
-        title={label}
-        onClick={onClick}
-      />
+      <ControlTooltip label={label}>
+        <Button
+          variant="secondary"
+          shape="square"
+          icon={<PlayIcon />}
+          disabled={Boolean(progress)}
+          aria-label={label}
+          title={label}
+          onClick={onClick}
+        />
+      </ControlTooltip>
     );
   return (
     <Button
