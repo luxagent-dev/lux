@@ -1,0 +1,272 @@
+import { execFile } from "node:child_process";
+import { ensure } from "./domain.ts";
+import type { Run } from "./domain.ts";
+import type { Storage } from "./storage.ts";
+import type { PostgresStore } from "./postgres.ts";
+import { github, userAccessToken } from "./github-deployments.ts";
+import { localRuntime } from "./runtime.ts";
+import {
+  repairPayloadSchema,
+  repairFilePath,
+  repairSubmissionSchema,
+} from "./repair-plan.ts";
+import type { RepairSettings, RepairResult } from "./repair-plan.ts";
+export type RepairGithub = (
+  path: string,
+  method?: string,
+  body?: unknown,
+) => Promise<any>;
+export async function repairGithub(
+  store: PostgresStore,
+  settings: RepairSettings,
+): Promise<RepairGithub> {
+  if (settings.installationId) {
+    const token = await userAccessToken(store, settings.installationId);
+    let permitted = false;
+    for (let page = 1; page <= 10; page++) {
+      const value = await github<{
+        installations: { id: number; permissions?: Record<string, string> }[];
+      }>(`/user/installations?per_page=100&page=${page}`, token);
+      const installation = value.installations.find(
+        (item) => item.id === settings.installationId,
+      );
+      if (installation) {
+        permitted =
+          installation.permissions?.contents === "write" &&
+          installation.permissions?.pull_requests === "write";
+        break;
+      }
+      if (value.installations.length < 100) break;
+    }
+    ensure(
+      permitted,
+      "The connected GitHub app needs Contents and Pull requests write access for Hexmix.",
+      409,
+    );
+    return (path, method = "GET", body) =>
+      github(path, token, {
+        method,
+        ...(body
+          ? {
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            }
+          : {}),
+      });
+  }
+  ensure(
+    localRuntime() && process.env.LUX_REPAIR_GH_CLI === "1",
+    "Connect GitHub with repository contents and pull request write access before enabling fixes.",
+    409,
+  );
+  return async (path, method = "GET", body) => {
+    const args = ["api", path, "--method", method];
+    if (body) args.push("--input", "-");
+    return new Promise((accept, reject) => {
+      const child = execFile(
+        "gh",
+        args,
+        { timeout: 12000, maxBuffer: 3_000_000 },
+        (error, out) =>
+          error
+            ? reject(new Error("GitHub could not complete the repair request."))
+            : accept(JSON.parse(out || "{}")),
+      );
+      if (body) child.stdin!.end(JSON.stringify(body));
+    });
+  };
+}
+export async function validateRepairRepository(api: RepairGithub) {
+  const repo = await api("/repos/gholtzap/hexmix");
+  ensure(
+    repo.full_name?.toLowerCase() === "gholtzap/hexmix" &&
+      !repo.private &&
+      repo.default_branch === "main" &&
+      repo.permissions?.push,
+    "Hexmix must be public, use main, and permit branch writes.",
+    409,
+  );
+  return repo;
+}
+export async function publishRepair(
+  store: Storage,
+  run: Run,
+  raw: unknown,
+  api: RepairGithub,
+): Promise<RepairResult> {
+  ensure(
+    Buffer.byteLength(JSON.stringify(raw)) < 3_500_000,
+    "Repair upload is too large.",
+  );
+  const payload = repairPayloadSchema.parse(raw);
+  repairSubmissionSchema.parse({
+    summary: payload.summary,
+    description: payload.description,
+    kind: payload.kind,
+    focus: payload.focus,
+  });
+  ensure(run.repair, "This is not a repair run.");
+  const plan = run.repair;
+  const baseline = payload.checks.findLast((c) => c.name === "before");
+  ensure(
+    baseline &&
+      baseline.code !== 0 &&
+      /AssertionError|assertion|expect\(/i.test(baseline.output),
+    "A failing baseline assertion is required.",
+  );
+  for (const name of ["after", "test", "typecheck", "lint:ui"])
+    ensure(
+      payload.checks.findLast((c) => c.name === name)?.code === 0,
+      `${name} must pass before publication.`,
+    );
+  ensure(
+    new Set(payload.files.map((f) => f.path)).size === payload.files.length,
+    "Duplicate source files.",
+  );
+  for (const file of payload.files) {
+    repairFilePath(file.path);
+    ensure(
+      Buffer.from(file.content, "base64").length <= 200000,
+      "Source file is too large.",
+    );
+  }
+  ensure(
+    payload.files.some((f) => f.path === "scripts/lux-regression.mts") &&
+      (plan.pullNumber ||
+        payload.files.some((f) => f.path !== "scripts/lux-regression.mts")),
+    "Both a fix and its regression check are required.",
+  );
+  ensure(
+    plan.repository === "gholtzap/hexmix" &&
+      /^lux\/fix-[a-f0-9-]{36}$/.test(plan.branch),
+    "Invalid repair branch.",
+  );
+  const ext = payload.kind === "image" ? "png" : "mp4";
+  for (const phase of ["before", "after"] as const) {
+    const media = payload.media[phase];
+    ensure(
+      media.path === `recordings/lux/${run.id}/${phase}.${ext}`,
+      "Evidence path is outside this run.",
+    );
+    const bytes = Buffer.from(media.content, "base64");
+    ensure(
+      bytes.length > 100 && bytes.length < 8_000_000,
+      "Invalid evidence size.",
+    );
+    ensure(
+      payload.kind === "image"
+        ? bytes
+            .subarray(0, 8)
+            .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        : bytes.subarray(4, 8).toString() === "ftyp",
+      "Invalid evidence format.",
+    );
+  }
+  const claimed = await store.transaction(async () => {
+    const current = await store.get("run", run.id);
+    if (current.repairResult) return current.repairResult;
+    ensure(
+      ["running", "verifying"].includes(current.state) &&
+        Date.now() < current.deadline,
+      "Repair is no longer active.",
+      409,
+    );
+    ensure(
+      !current.repairPublishing,
+      "A prior publication has an unknown result. Inspect the Lux branch before another attempt.",
+      409,
+    );
+    await store.update("run", run.id, { repairPublishing: true });
+    return null;
+  });
+  if (claimed) return claimed;
+  const prefix = "/repos/gholtzap/hexmix";
+  const base = await api(prefix + "/git/ref/heads/main");
+  ensure(
+    base.object.sha === plan.baseSha,
+    "Main changed. Review and restart this fix on the latest base.",
+    409,
+  );
+  if (plan.pullNumber) {
+    const pr = await api(prefix + `/pulls/${plan.pullNumber}`);
+    ensure(
+      pr.state === "open" &&
+        pr.head.ref === plan.branch &&
+        pr.head.sha === plan.startSha &&
+        pr.base.ref === "main",
+      "The reviewed PR changed. Reload before updating it.",
+      409,
+    );
+  }
+  const parent = await api(prefix + `/git/commits/${plan.startSha}`);
+  const entries = [];
+  for (const file of [
+    ...payload.files,
+    payload.media.before,
+    payload.media.after,
+  ]) {
+    const blob = await api(prefix + "/git/blobs", "POST", {
+      content: file.content,
+      encoding: "base64",
+    });
+    entries.push({
+      path: file.path,
+      mode: file.mode,
+      type: "blob",
+      sha: blob.sha,
+    });
+  }
+  const tree = await api(prefix + "/git/trees", "POST", {
+    base_tree: parent.tree.sha,
+    tree: entries,
+  });
+  const commit = await api(prefix + "/git/commits", "POST", {
+    message: plan.title,
+    tree: tree.sha,
+    parents: [plan.startSha],
+  });
+  await api(
+    prefix + (plan.pullNumber ? `/git/refs/heads/${plan.branch}` : "/git/refs"),
+    plan.pullNumber ? "PATCH" : "POST",
+    plan.pullNumber
+      ? { sha: commit.sha, force: false }
+      : { ref: `refs/heads/${plan.branch}`, sha: commit.sha },
+  );
+  const mediaUrl = (phase: "before" | "after") =>
+    `https://raw.githubusercontent.com/gholtzap/hexmix/${commit.sha}/${payload.media[phase].path}`;
+  const manifest = {
+    commit: commit.sha,
+    kind: payload.kind,
+    before: mediaUrl("before"),
+    after: mediaUrl("after"),
+    ...(payload.focus ? { focus: payload.focus } : {}),
+    summary: payload.summary,
+    steps: [plan.steps],
+  };
+  const body = `${payload.description}\n\nThe same regression failed before the fix and passed after it. Repository tests, type checks, and the UI check passed in the isolated repair worker. These are local checks, not deployment proof.\n\n[Before](${mediaUrl("before")}) · [After](${mediaUrl("after")})\n\nLux finding: ${plan.findingId}\n\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
+  const pr = await api(
+    prefix + (plan.pullNumber ? `/pulls/${plan.pullNumber}` : "/pulls"),
+    plan.pullNumber ? "PATCH" : "POST",
+    {
+      title: plan.title,
+      body,
+      ...(plan.pullNumber
+        ? {}
+        : { head: plan.branch, base: "main", draft: true }),
+    },
+  );
+  ensure(
+    pr.head.sha === commit.sha,
+    "Published PR head does not match the checked fix.",
+    409,
+  );
+  const result: RepairResult = {
+    number: pr.number,
+    url: pr.html_url,
+    commit: commit.sha,
+    state: pr.draft ? "draft" : "review",
+  };
+  await store.update("run", run.id, { repairResult: result });
+  await store.event(run.id, `Draft PR #${pr.number} is available for review.`);
+  return result;
+}

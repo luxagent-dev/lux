@@ -31,13 +31,33 @@ export const customerGuide = {
   scheduledAgents:
     "Choose intervalMinutes or a five-field cronExpression, not both. Cron uses scheduleTimeZone (IANA name, UTC by default); append x4 to a cron expression or set maxScheduledRuns:4 to stop after four admitted attempts. scheduleStartAt and scheduleEndAt are ISO times. Interval schedules use UTC scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). Cron schedules also use the monthly cap. Monthly counts reset in a new UTC month; total scheduled counts do not. Failed and stopped attempts count. Manual runs do not use scheduled counts. maxScheduledMinutes and maxScheduledCostCents limit reserved schedule capacity; the cost budget requires a per-run maxCostCents. stopOnFinding stops future scheduled runs after a confirmed finding or suspected issue report. Overlapping and missed times are skipped, never queued for catch-up. notificationEvents selects finding.confirmed, finding.suspected, run.failed, and schedule.completed deliveries to connected destinations. run.thread sends queued, blocked, and final run updates to connected Slack and Discord threads. Slack connections made before run threads need a reconnect. Creating or changing a scheduled agent requires both write and run permissions. A schedule can also be disabled by account or platform allowance. Check scheduleDisabledReason and nextRunAt.",
   idempotency:
-    "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix, and findings/{id}/regression require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
+    "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix, findings/{id}/regression, and findings/{id}/repair require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
   continuation:
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-1440, maxCostCents?:1-100000}. maxCostCents is the approved total spending limit, including recorded spending, not an additional budget. Omit it to keep the current limit. It cannot decrease and must exceed recorded cost. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped or blocked runs with known cost, confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Fixed prepaid budgets cannot continue. Scope, assignment, counters, findings, evidence and recorded spending stay unchanged. The response contains continuation.maxCostCents; GET /runs/{id}/cost returns the effective budgetMicros. Browser identities and target sign-in are fresh. A new request must use the current continuation number. No schedule is enabled.",
   cost: prepaidMode()
     ? "GET /runs/{id}/cost reports model tokens and estimates. A new test defaults to one run, a total $1 customer budget and 24 hours. Lux reserves this amount from prepaid credits before starting. It stops model work at the cost limit or when usage cannot be measured. Unused credits return after usage is confirmed. Lux covers model charges above the reserved budget and pays worker costs. No automatic recharge."
     : "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the maxCostCents limit. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A cost limit is required before a hosted run starts. Lux stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
+  repairs:
+    "Enable Hexmix draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
   operations: [
+    [
+      "GET",
+      "/projects/{id}/repairs",
+      "read",
+      "Read Hexmix fix settings, attempts, exact PR commits, and review links.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/repairs",
+      "credentials",
+      "Enable or disable Hexmix draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). At most three automatic attempts per project per day. Repository is gholtzap/hexmix.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/repair",
+      "run",
+      "Start a bounded draft fix for a confirmed bug after cleanup. Body: {} for the first attempt; {retry:true} for a closed failed attempt with no uncertain publication; {feedback,sha} to update the same PR. No merge is performed.",
+    ],
     [
       "POST",
       "/findings/{id}/regression",

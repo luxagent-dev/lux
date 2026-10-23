@@ -1,3 +1,4 @@
+import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { regressionSettingsSchema } from "./regression-tests.ts";
 import { groupingSchema } from "./finding-inputs.ts";
 import { z } from "zod";
@@ -65,6 +66,8 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /runs/{id}/control": runControlSchema,
   "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": empty,
+  "POST /findings/{id}/repair": repairRequestSchema,
+  "PUT /projects/{id}/repairs": repairSettingsSchema,
   "POST /findings/{id}/regression": empty,
   "PUT /regressions/{id}": regressionSettingsSchema,
   "PUT /findings/{id}/group": groupingSchema,

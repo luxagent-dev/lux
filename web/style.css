@@ -2185,15 +2185,64 @@ textarea,
   right: 0;
 }
 
-.toolbar input[aria-hidden="true"] {
+.toolbar input[aria-hidden="true"],
+.repair-panel input[aria-hidden="true"],
+.finding-queue-detail input[aria-hidden="true"] {
   display: none;
 }
 
-.dialog-frame button > .contents {
+.dialog-frame button > .contents,
+.repair-panel button > .contents,
+.finding-queue-detail button > .contents {
   display: inline-flex;
 }
 
 .lux-dialog[data-starting-style],
 .lux-dialog[data-ending-style] {
   scale: 1;
+}
+
+.repair-panel {
+  margin-bottom: 16px;
+}
+.repair-settings {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0;
+}
+.repair-limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.repair-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+}
+@media (max-width: 600px) {
+  .repair-limits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.repair-account {
+  display: grid;
+  gap: 8px;
+  font-weight: 500;
+}
+.repair-account select {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 0 12px;
+  color: var(--color-kumo-default);
+  background: var(--color-kumo-control);
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 8px;
+}
+
+.reproduction-steps {
+  white-space: pre-line;
 }

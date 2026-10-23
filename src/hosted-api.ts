@@ -1,3 +1,6 @@
+import { repairStatus } from "./repair.ts";
+import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
+import { repairGithub, validateRepairRepository } from "./repair-github.ts";
 import { runStartSchema } from "./domain.ts";
 import {
   saveRegression,
@@ -856,6 +859,46 @@ export async function hostedAPI(
       });
       return send(await updateRegression(store, regressionId, input));
     });
+  }
+  const repairProject = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/repairs$/,
+  )?.[1];
+  if (repairProject && method === "GET")
+    return send(await repairStatus(store, repairProject));
+  if (repairProject && method === "PUT") {
+    const project = await store.get("project", repairProject);
+    const settings = repairSettingsSchema.parse(await jsonBody(request));
+    if (settings.enabled)
+      await validateRepairRepository(await repairGithub(store, settings));
+    await store.update("project", project.id, {
+      repairSettings: settings,
+      repairEnabledAt: settings.enabled
+        ? project.repairSettings?.enabled && project.repairEnabledAt
+          ? project.repairEnabledAt
+          : new Date().toISOString()
+        : undefined,
+    });
+    return send(await repairStatus(store, repairProject));
+  }
+  const createRepair = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/repair$/,
+  )?.[1];
+  if (createRepair && method === "POST") {
+    const input = repairRequestSchema.parse(await jsonBody(request));
+    const finding = await store.get("finding", createRepair);
+    const source = await store.get("run", finding.runId);
+    return send(
+      await enqueue(
+        store,
+        source.agentId,
+        false,
+        undefined,
+        runSource,
+        undefined,
+        { findingId: finding.id, ...input },
+      ),
+      201,
+    );
   }
   const fixFinding = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,

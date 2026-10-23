@@ -1,3 +1,7 @@
+import {
+  enqueueAutomaticRepairs,
+  enqueueRepairFeedback,
+} from "./repair-dispatch.ts";
 import { runLimits, runCostLimit } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
@@ -104,6 +108,21 @@ async function dispatchCurrent(
       await enqueueScheduled(store, row.id);
     } catch {
       // A database failure leaves this schedule due for the next dispatch.
+    }
+  }
+  if (startWork) {
+    const owners = await pool.query(
+      "SELECT DISTINCT owner FROM lux_records WHERE kind='project' AND data->'repairSettings'->>'enabled'='true' LIMIT 10",
+    );
+    for (const row of owners.rows) {
+      if (Date.now() - started > 10000) break;
+      try {
+        const repairStore = new PostgresStore(row.owner);
+        await enqueueAutomaticRepairs(repairStore);
+        await enqueueRepairFeedback(repairStore);
+      } catch {
+        console.error("Automatic fix admission needs review.");
+      }
     }
   }
   const jobs = await pool.query(

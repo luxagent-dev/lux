@@ -1,5 +1,7 @@
 "use client";
 
+import { Repairs } from "./repairs.tsx";
+
 import {
   Fragment,
   useCallback,
@@ -1657,6 +1659,7 @@ function AgentView({
           title={`Schedule disabled: ${agent.scheduleDisabledReason}`}
         />
       ) : null}
+      <Repairs projectId={agent.projectId} request={request} />
       <div className="detail-grid">
         <LayerCard className="panel">
           <h3>Runs</h3>
@@ -1695,9 +1698,9 @@ function AgentView({
           {agent.mode !== "vanilla"
             ? agent.rules.map((rule, index) => (
                 <p key={`${rule.path}-${index}`}>
-                  <span className="scope">
+                  <code className="scope">
                     {rule.methods.join(", ")} {rule.path}
-                  </span>
+                  </code>
                   <br />
                   {rule.purpose} · {rule.effect}
                 </p>
@@ -2382,6 +2385,14 @@ function FindingView({
             }}
           />
         ) : null}
+        {canVerify && finding.status === "confirmed" ? (
+          <Repairs
+            projectId={finding.projectId}
+            findingId={finding.id}
+            request={request}
+            onChange={() => void refresh(true)}
+          />
+        ) : null}
         {canVerify ? (
           <FindingResolution
             finding={finding}
@@ -2467,7 +2478,9 @@ function FindingView({
         </section>
         <section>
           <h3>Steps to reproduce</h3>
-          <p className="scope">{finding.steps || "Not recorded."}</p>
+          <p className="reproduction-steps">
+            {finding.steps || "Not recorded."}
+          </p>
         </section>
         <section>
           <h3>Verification</h3>

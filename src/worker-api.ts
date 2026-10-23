@@ -1,3 +1,4 @@
+import { repairGithub, publishRepair } from "./repair-github.ts";
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
 import { MAX_RUN_SESSIONS, runLimits, runCostLimit } from "./run-limits.ts";
 import {
@@ -49,7 +50,7 @@ const requestSchema = z
     runId: z.string().uuid(),
     requestId: z.string().uuid(),
     method: z.string().max(50),
-    args: z.array(z.unknown()).max(5),
+    args: z.array(z.unknown()).max(8),
   })
   .strict();
 const kindSchema = z.enum([
@@ -281,6 +282,9 @@ async function storeOperation(
         "projectId",
         "snapshot",
         "fixCheck",
+        "repair",
+        "repairResult",
+        "repairPublishing",
         "prompts",
         "model",
         "agentId",
@@ -607,11 +611,7 @@ async function providerOperation(
     const session = await api
       .create(
         new Runner(store).instructions(run),
-        toolDefinitions(
-          run.phase,
-          run.snapshot.agent.mcpTools.length > 0,
-          run.snapshot.agent.software,
-        ),
+        new Runner(store).tools(run),
         input,
         run.id,
         run.sessionAttempt,
@@ -802,7 +802,9 @@ export async function workerAPI(
   operation: string,
   api?: AgentsAPI,
 ) {
-  const input = requestSchema.parse(await jsonBody(request, 256000));
+  const input = requestSchema.parse(
+    await jsonBody(request, operation === "repair" ? 3_500_000 : 256000),
+  );
   const token =
     request.headers.get("authorization")?.replace(/^Bearer /, "") || "";
   const job = (
@@ -845,7 +847,14 @@ export async function workerAPI(
       await store.event(run.id, error);
       throw new UserError(error, 409);
     }
-    const login = await readLogin(store, run.snapshot.project.id);
+    ensure(
+      !run.repair || input.args.includes("repair-v1"),
+      "This worker image does not support repository fixes.",
+      409,
+    );
+    const login = run.repair
+      ? undefined
+      : await readLogin(store, run.snapshot.project.id);
     ensure(
       !login || input.args.includes("login-credentials-v1"),
       "This worker image does not support login credentials.",
@@ -872,13 +881,15 @@ export async function workerAPI(
       "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
       [store.owner, run.snapshot.project.id],
     );
-    const allowed = [
-      run.snapshot.project.credentialEnv,
-      ...run.snapshot.project.mcps.map((c) => c.credentialEnv),
-      ...(run.snapshot.agent.software?.credentials.map((item) =>
-        softwareSecretName(item.variable),
-      ) ?? []),
-    ];
+    const allowed = run.repair
+      ? []
+      : [
+          run.snapshot.project.credentialEnv,
+          ...run.snapshot.project.mcps.map((c) => c.credentialEnv),
+          ...(run.snapshot.agent.software?.credentials.map((item) =>
+            softwareSecretName(item.variable),
+          ) ?? []),
+        ];
     for (const row of rows.rows)
       if (allowed.includes(row.name))
         credentials[row.name] = unseal(
@@ -936,7 +947,7 @@ export async function workerAPI(
     });
   } else {
     ensure(
-      ["store", "provider"].includes(operation),
+      ["store", "provider", "repair"].includes(operation),
       "Unknown operation.",
       404,
     );
@@ -968,92 +979,114 @@ export async function workerAPI(
       ]);
     });
     value =
-      operation === "store"
-        ? await store
-            .transaction(async () =>
-              storeOperation(
-                store,
-                await store.get("run", run.id),
-                input.method,
-                input.args,
-                [
-                  "event",
-                  "insert",
-                  "update",
-                  "finishCall",
-                  "finalizeFinding",
-                ].includes(input.method)
-                  ? Object.values(
-                      (await readLogin(store, run.snapshot.project.id)) || {},
-                    )
-                  : [],
-              ),
-            )
-            .catch(async (error) => {
-              // Validation failures rolled back the store transaction; their outcome is known.
-              if (error instanceof UserError || error instanceof z.ZodError)
+      operation === "repair"
+        ? await (async () => {
+            ensure(
+              run.repair && input.method === "publish",
+              "Invalid repair operation.",
+              403,
+            );
+            const project = await store.get("project", run.snapshot.project.id);
+            ensure(
+              project.repairSettings?.enabled,
+              "Repository fixes are disabled.",
+              409,
+            );
+            return publishRepair(
+              store,
+              run,
+              input.args[0],
+              await repairGithub(store, project.repairSettings),
+            );
+          })()
+        : operation === "store"
+          ? await store
+              .transaction(async () =>
+                storeOperation(
+                  store,
+                  await store.get("run", run.id),
+                  input.method,
+                  input.args,
+                  [
+                    "event",
+                    "insert",
+                    "update",
+                    "finishCall",
+                    "finalizeFinding",
+                  ].includes(input.method)
+                    ? Object.values(
+                        (await readLogin(store, run.snapshot.project.id)) || {},
+                      )
+                    : [],
+                ),
+              )
+              .catch(async (error) => {
+                // Validation failures rolled back the store transaction; their outcome is known.
+                if (error instanceof UserError || error instanceof z.ZodError)
+                  await recordRejectedRequest(
+                    store,
+                    run.id,
+                    input.requestId,
+                    error,
+                  );
+                throw error;
+              })
+          : await providerOperation(
+              store,
+              run,
+              job.attempt_id,
+              input.method,
+              input.args,
+              api || (await accountProvider(store, false, run)),
+            ).catch(async (error) => {
+              if (
+                error instanceof SessionNotStartedError ||
+                error instanceof CostLimitError
+              )
                 await recordRejectedRequest(
                   store,
                   run.id,
                   input.requestId,
                   error,
                 );
-              throw error;
-            })
-        : await providerOperation(
-            store,
-            run,
-            job.attempt_id,
-            input.method,
-            input.args,
-            api || (await accountProvider(store, false, run)),
-          ).catch(async (error) => {
-            if (
-              error instanceof SessionNotStartedError ||
-              error instanceof CostLimitError
-            )
-              await recordRejectedRequest(
-                store,
-                run.id,
-                input.requestId,
-                error,
-              );
-            if (error instanceof APIError) {
-              const safe = providerError(error);
-              // A rejected read has no uncertain write. Keep its receipt so
-              // continuation does not mistake it for an unfinished operation.
-              if (
-                ["retrieve", "latestTurn", "findAttempt"].includes(input.method)
-              )
-                await recordRejectedRequest(
-                  store,
-                  run.id,
-                  input.requestId,
-                  safe,
-                );
-              const cause =
-                error instanceof APIConnectionTimeoutError
-                  ? "timeout"
-                  : error.status
-                    ? `HTTP ${error.status}`
-                    : "connection error";
-              await store.event(
-                run.id,
-                `Provider ${input.method} failed: ${cause}.`,
-              );
-              if (
-                ["openai_key_invalid", "openai_model_unavailable"].includes(
-                  safe.code,
+              if (error instanceof APIError) {
+                const safe = providerError(error);
+                // A rejected read has no uncertain write. Keep its receipt so
+                // continuation does not mistake it for an unfinished operation.
+                if (
+                  ["retrieve", "latestTurn", "findAttempt"].includes(
+                    input.method,
+                  )
                 )
-              )
-                await store.query(
-                  "UPDATE lux_openai_keys SET validated=false WHERE owner=$1",
-                  [store.owner],
+                  await recordRejectedRequest(
+                    store,
+                    run.id,
+                    input.requestId,
+                    safe,
+                  );
+                const cause =
+                  error instanceof APIConnectionTimeoutError
+                    ? "timeout"
+                    : error.status
+                      ? `HTTP ${error.status}`
+                      : "connection error";
+                await store.event(
+                  run.id,
+                  `Provider ${input.method} failed: ${cause}.`,
                 );
-              throw safe;
-            }
-            throw error;
-          });
+                if (
+                  ["openai_key_invalid", "openai_model_unavailable"].includes(
+                    safe.code,
+                  )
+                )
+                  await store.query(
+                    "UPDATE lux_openai_keys SET validated=false WHERE owner=$1",
+                    [store.owner],
+                  );
+                throw safe;
+              }
+              throw error;
+            });
     await store.query(
       "UPDATE lux_rpc SET state='done',response=$3 WHERE run_id=$1 AND request_id=$2",
       [

@@ -1,3 +1,8 @@
+import type {
+  RepairPlan,
+  RepairResult,
+  RepairSettings,
+} from "./repair-plan.ts";
 import {
   HTTP_METHODS,
   defaultScope,
@@ -341,7 +346,12 @@ export interface RecordBase {
   createdAt: string;
   updatedAt?: string;
 }
-export type Project = ProjectInput & RecordBase & { findingRevision?: number };
+export type Project = ProjectInput &
+  RecordBase & {
+    findingRevision?: number;
+    repairSettings?: RepairSettings;
+    repairEnabledAt?: string;
+  };
 export type Agent = AgentInput &
   RecordBase & {
     regression?: NonNullable<Run["fixCheck"]> & { origin: string };
@@ -392,6 +402,10 @@ export const ACTIVE: RunState[] = [
   "blocked",
 ];
 export interface Run extends RecordBase {
+  repair?: RepairPlan;
+  repairResult?: RepairResult;
+  repairPublishing?: boolean;
+  repairFeedbackAttemptedId?: number;
   agentId: string;
   source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment";
   scheduled?: boolean;
@@ -620,6 +634,7 @@ export const assertionComparisonSchema = z
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
+  repairAutoAttemptedAt?: string;
   reportAttachments?: AttachmentSelection;
   runId: string;
   projectId: string;

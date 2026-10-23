@@ -1,3 +1,5 @@
+import { prepareRepair } from "./repair.ts";
+import type { RepairRequest } from "./repair.ts";
 import {
   runLimits,
   runCostLimit,
@@ -327,16 +329,21 @@ export async function enqueue(
   findingId?: string,
   source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment",
   paymentMethod?: PaymentMethod,
+  repairRequest?: RepairRequest,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
-    const fix = findingId ? await prepareFix(store, findingId) : undefined;
+    const fix = repairRequest
+      ? await prepareRepair(store, repairRequest)
+      : findingId
+        ? await prepareFix(store, findingId)
+        : undefined;
     const method = selectedPaymentMethod(paymentMethod);
     await requireBillingCard(store);
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     agentSchema.parse(agent);
-    const replay = Boolean(fix || agent.regression);
+    const replay = Boolean((fix && "check" in fix) || agent.regression);
     if (agent.mode === "vanilla" && !replay) {
       await store.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
