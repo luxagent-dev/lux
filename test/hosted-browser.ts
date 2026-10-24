@@ -326,12 +326,16 @@ try {
     else data.usage.activeWorkers = data.usage.concurrentRuns;
     await route.fulfill({ response, json: data });
   });
+  const minutesResponse = page.waitForResponse("**/api/state");
   await refreshVisiblePage();
+  await (await minutesResponse).finished();
   assert.equal(await page.locator("#usage-warning").count(), 0);
   limitCase = "slots";
+  const slotsResponse = page.waitForResponse("**/api/state");
   await refreshVisiblePage();
+  await (await slotsResponse).finished();
   assert.equal(await page.locator("#usage-warning").count(), 0);
-  await page.unroute("**/api/state");
+  await page.unrouteAll({ behavior: "wait" });
   await refreshVisiblePage();
   await page.locator("#usage-warning").waitFor({ state: "hidden" });
   await openSetting("Usage and billing");
@@ -344,6 +348,9 @@ try {
   );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute("role") === "menu",
+  );
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("End");
   await page.waitForFunction(
@@ -367,13 +374,13 @@ try {
   );
   assert.equal(
     await page
-      .getByLabel("Monthly minutes", { exact: true })
+      .getByRole("spinbutton", { name: "Monthly minutes", exact: true })
       .getAttribute("max"),
     "3000",
   );
   for (const minutes of [2500, 2900]) {
     await page
-      .getByLabel("Monthly minutes", { exact: true })
+      .getByRole("spinbutton", { name: "Monthly minutes", exact: true })
       .fill(String(minutes));
     const saved = page.waitForResponse(
       (r) => r.url().endsWith("/api/account") && r.request().method() === "PUT",
@@ -420,6 +427,7 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2,900"),
   );
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
   await openSetting("Connections");
   assert.equal(await page.locator(".chat-destination").count(), 4);
   await page.getByRole("heading", { name: "Run after deployment" }).waitFor();
@@ -797,7 +805,12 @@ try {
       .getAttribute("aria-valuemax"),
     "30",
   );
-  await page.getByText("30 minutes reserved", { exact: true }).waitFor();
+  assert.equal(
+    await page
+      .getByRole("meter", { name: "Monthly minutes", exact: true })
+      .getAttribute("aria-valuenow"),
+    "30",
+  );
   assert.equal(
     await page
       .locator(".metric")
@@ -806,7 +819,7 @@ try {
       .innerText(),
     "0",
   );
-  await page.goto(stoppingRunUrl);
+  await page.goto(stoppingRunUrl, { waitUntil: "domcontentloaded" });
   await page.getByText("Stopping", { exact: true }).waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(
