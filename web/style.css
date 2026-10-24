@@ -2166,7 +2166,8 @@ textarea,
   left: 0;
   z-index: 100;
   width: max-content;
-  max-width: 240px;
+  max-width: min(240px, calc(100vw - 16px));
+  overflow-wrap: anywhere;
   padding: 6px 8px;
   border: 1px solid var(--color-kumo-line);
   border-radius: 6px;
@@ -2189,8 +2190,8 @@ textarea,
   display: none;
 }
 
-.control-tooltip:hover > [role="tooltip"],
-.control-tooltip:focus-within > [role="tooltip"] {
+.control-tooltip:not([data-dismissed]):hover > [role="tooltip"],
+.control-tooltip:not([data-dismissed]):focus-within > [role="tooltip"] {
   display: block;
 }
 
@@ -2293,6 +2294,7 @@ textarea,
 }
 .review-source h1 {
   margin: 0;
+  font-size: 18px;
 }
 .review-source-trigger {
   min-width: 0;
@@ -2388,21 +2390,94 @@ textarea,
   background: var(--review-surface);
 }
 .review-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
   flex: 1;
-  min-width: 200px;
+  min-width: 0;
 }
 .review-heading h2 {
-  margin: 0 0 8px;
-  font-size: 18px;
+  margin: 0;
+  font-size: inherit;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 .review-heading a {
   font-size: 12px;
 }
+.review-title {
+  flex: 1;
+  max-width: 52ch;
+  font-size: 16px;
+  font-weight: 500;
+}
+.review-reference {
+  flex: 0 1 auto;
+  max-width: min(28ch, 35%);
+  font-size: 12px;
+}
+.truncated-text {
+  min-width: 0;
+}
+.truncated-text-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.truncated-text-full {
+  display: none;
+  position: absolute;
+  z-index: 40;
+  top: -8px;
+  left: -8px;
+  width: max-content;
+  max-width: calc(100% + 16px);
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--review-surface);
+  box-shadow:
+    0 0 0 1px var(--review-border),
+    0 4px 12px #0002;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.review-reference .truncated-text-full {
+  right: -8px;
+  left: auto;
+}
+.truncated-text:not([data-dismissed]):is(:hover, :focus-within)
+  .truncated-text-full {
+  display: block;
+}
+.review-heading:has(
+    .truncated-text:not([data-dismissed]):is(:hover, :focus-within)
+  )
+  .truncated-text-label {
+  opacity: 0;
+  pointer-events: none;
+}
 .review-header-controls {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.review-comparison-controls:empty {
+  display: none;
+}
+.review-workspace .review-header-controls .comparison-heading {
+  gap: 8px;
+}
+.review-more-menu {
+  min-width: 224px;
+  max-width: calc(100vw - 16px);
+  font-size: 13px;
+}
+.review-more-menu [role="menuitem"] {
+  min-height: 36px;
+  font-size: 13px;
   gap: 8px;
 }
 .review-workspace button svg,
@@ -2546,6 +2621,15 @@ textarea,
   flex-wrap: wrap;
   align-items: center;
   gap: 16px;
+}
+.review-workspace
+  .comparison-player
+  .comparison-heading
+  .control-tooltip
+  > [role="tooltip"],
+.review-workspace .review-header-controls .control-tooltip > [role="tooltip"] {
+  bottom: auto;
+  top: calc(100% + 8px);
 }
 .review-workspace .comparison-body {
   display: flex;
@@ -2743,23 +2827,44 @@ textarea,
   .review-source {
     gap: 8px;
   }
-  .review-source h1 {
-    font-size: 24px;
-  }
   .review-session {
     height: auto;
     min-height: 0;
   }
   .review-header {
-    padding: 16px;
+    position: relative;
+    padding: 12px;
     gap: 8px;
   }
   .review-heading {
+    position: static;
     min-width: 0;
     flex-basis: calc(100% - 60px);
   }
   .review-header-controls {
     width: 100%;
+    justify-content: space-between;
+  }
+  .review-heading .truncated-text-full {
+    top: calc(100% + 8px);
+    left: 8px;
+    max-width: calc(100% - 16px);
+  }
+  .review-reference .truncated-text-full {
+    right: 8px;
+    left: auto;
+  }
+  .review-workspace .review-header-controls .comparison-view [role="tablist"] {
+    height: 44px;
+    gap: 8px;
+  }
+  .review-workspace .review-header-controls .comparison-view [role="tab"] {
+    margin-block: 0;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  .review-more-menu [role="menuitem"] {
+    min-height: 44px;
   }
   .review-main {
     padding: 16px 8px;
