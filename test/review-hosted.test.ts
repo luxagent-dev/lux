@@ -127,7 +127,19 @@ test(
         "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,42,'owner',1,$2)",
         [owner, seal("private-review-token", `${owner}:42:github:access`)],
       );
-      const input = { installationId: 42, repository: "owner/repo" };
+      const settings = await (await call("/reviews")).json();
+      assert.equal(settings.installations[0].installation_id, 42);
+      const installationId = settings.installations[0].installation_id;
+      const repositories = await call("/reviews/repositories", "POST", {
+        installationId,
+        page: 1,
+      });
+      assert.equal(repositories.status, 200);
+      assert.equal(
+        (await repositories.json()).repositories[0].full_name,
+        "owner/repo",
+      );
+      const input = { installationId, repository: "owner/repo" };
       const list = await call("/reviews/search", "POST", input);
       assert.equal(list.status, 200);
       const feed = await list.json();
