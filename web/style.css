@@ -320,7 +320,7 @@ pre {
 }
 .mobile-menu-shell[data-view="settings"] {
   height: min(
-    calc(164px + var(--settings-count) * 44px),
+    calc(164px + var(--settings-count) * 52px),
     calc(100dvh - 32px - env(safe-area-inset-bottom))
   );
   border-radius: 24px;
@@ -355,6 +355,9 @@ pre {
   color: var(--color-kumo-contrast);
   text-align: left;
   cursor: pointer;
+}
+.mobile-menu-row + .mobile-menu-row {
+  margin-top: 8px;
 }
 .mobile-menu-row svg {
   width: 18px;
@@ -504,7 +507,6 @@ pre {
   padding-left: 35px;
 }
 
-.usage-card,
 .table-card,
 .list-card,
 .panel,
@@ -513,13 +515,6 @@ pre {
   border: 1px solid var(--color-kumo-line);
   box-shadow: none;
   border-radius: 6px;
-}
-.usage-card {
-  margin-top: 16px;
-  padding: 12px 0;
-  border: 0;
-  border-bottom: 1px solid var(--color-kumo-line);
-  border-radius: 0;
 }
 .card-heading,
 .list-heading {
@@ -535,18 +530,6 @@ pre {
   margin: 0;
   color: var(--color-kumo-subtle);
   font-size: 12px;
-}
-.usage-grid {
-  gap: 0;
-}
-.usage-grid > * {
-  min-width: 0;
-  padding: 4px 18px;
-  border-left: 1px solid var(--color-kumo-line);
-}
-.usage-grid > :first-child {
-  padding-left: 0;
-  border-left: 0;
 }
 .metric-label {
   display: block;
@@ -1705,10 +1688,6 @@ pre {
   .detail-grid {
     grid-template-columns: 1fr;
   }
-  .usage-grid > * {
-    padding: 10px;
-    border: 0;
-  }
 }
 
 @media (max-width: 900px) {
@@ -1723,13 +1702,6 @@ pre {
   }
   .mobile-menu-shell {
     pointer-events: auto;
-  }
-  .usage-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px 12px;
-  }
-  .usage-grid > * {
-    padding: 0;
   }
   .metric strong {
     font-size: 18px;
@@ -2944,4 +2916,146 @@ textarea,
 .review-source-search > input {
   min-width: 0;
   flex: 1;
+}
+
+.usage-page {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.usage-page-heading,
+.usage-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.usage-page-heading {
+  justify-content: space-between;
+}
+.usage-page-heading > p {
+  margin: 0;
+  font-size: 16px;
+}
+.usage-overview {
+  gap: 24px;
+}
+.usage-overview > section {
+  min-width: 0;
+}
+.usage-meter > div:first-child {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.usage-meter > div:first-child > :last-child {
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.usage-track {
+  height: 4px;
+}
+.usage-disclosure {
+  border-top: 1px solid var(--color-kumo-line);
+  padding-top: 16px;
+}
+.usage-estimate-total {
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-detail-panel {
+  display: grid;
+  gap: 16px;
+  padding: 16px 0;
+}
+.usage-detail-panel h2,
+.usage-detail-panel h3,
+.usage-detail-panel p {
+  margin: 0;
+}
+.usage-detail-panel table {
+  width: 100%;
+}
+.usage-detail-panel td,
+.usage-detail-panel th {
+  overflow-wrap: anywhere;
+}
+.usage-detail-panel td:last-child,
+.usage-detail-panel th:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.usage-detail-panel td small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-color-kumo-subtle);
+}
+.usage-alert-form,
+.usage-history,
+.usage-load-error {
+  display: grid;
+  gap: 16px;
+}
+.usage-alert-form {
+  max-width: 480px;
+}
+.usage-alert-form > button,
+.usage-load-error > button {
+  justify-self: start;
+}
+.usage-history {
+  padding-top: 16px;
+}
+.usage-history dl {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.usage-history dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.usage-history dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.usage-history ul {
+  margin: 0;
+  padding-left: 20px;
+}
+@media (max-width: 760px) {
+  .usage-overview {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .usage-page .metric strong {
+    font-size: 24px;
+  }
+}
+/* Kumo's hidden meter marker uses clip-path; it needs no overflow box. */
+.usage-meter > [role="presentation"] {
+  overflow: visible !important;
+}
+.cost-sources td:nth-child(2),
+.cost-sources th:nth-child(2) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.billing-amounts button[aria-pressed="true"] {
+  outline: 1px solid var(--text-color-kumo-default);
+  outline-offset: 2px;
+}
+#preflight-dialog .dialog-body,
+#preflight-dialog .dialog-heading,
+#preflight-dialog p {
+  background: var(--color-kumo-elevated);
+}
+#preflight-dialog .setup-section {
+  gap: 8px;
+}
+#preflight-dialog .setup-section > p {
+  margin: 0;
 }

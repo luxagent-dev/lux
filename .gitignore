@@ -20,3 +20,5 @@ next-env.d.ts
 /artifacts/repair/
 
 /artifacts/reviews/
+
+/artifacts/usage/

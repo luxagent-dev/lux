@@ -1,5 +1,6 @@
 "use client";
 
+import { UsagePage } from "./usage.tsx";
 import { Reviews } from "./reviews.tsx";
 
 import { Repairs } from "./repairs.tsx";
@@ -21,12 +22,10 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Empty } from "@cloudflare/kumo/components/empty";
-import { Grid } from "@cloudflare/kumo/components/grid";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Loader, SkeletonLine } from "@cloudflare/kumo/components/loader";
-import { Meter } from "@cloudflare/kumo/components/meter";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
@@ -81,6 +80,7 @@ import {
   confirmedFindingCounts,
   describeEvidence,
   date,
+  dollars,
   navigate,
   routeFromHash,
   terminalRun,
@@ -102,6 +102,7 @@ import {
   ControlTooltip,
   StatusBadge,
   RunButton,
+  useInertBackground,
   type RunStartPhase,
   type RunStartProgress,
 } from "./ui.tsx";
@@ -126,9 +127,6 @@ type DialogName =
   | "integrations"
   | "deployment"
   | "connections";
-
-// Allow the 30-second state poll time to finish its cost request.
-const COST_REFRESH_MIN_AGE = 25000;
 
 export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
@@ -157,6 +155,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     if (url.searchParams.has("billing")) {
       setDialog("billing");
       url.searchParams.delete("billing");
+      url.hash = "usage";
       window.history.replaceState(null, "", url);
     }
   }, []);
@@ -168,8 +167,6 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const loading = useRef<Promise<void> | undefined>(undefined);
-  const costsLoading = useRef<Promise<void> | undefined>(undefined);
-  const costsUpdatedAt = useRef(0);
   const stateRevision = useRef<string | undefined>(undefined);
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
@@ -195,32 +192,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     [state?.csrf],
   );
 
-  const refreshCosts = useCallback(
-    (minAgeMs = 0) => {
-      if (costsLoading.current) return costsLoading.current;
-      if (Date.now() - costsUpdatedAt.current < minAgeMs)
-        return Promise.resolve();
-      const pending = request<NonNullable<State["costs"]>>("/api/account/costs")
-        .then((costs) => {
-          costsUpdatedAt.current = Date.now();
-          setState((current) => (current ? { ...current, costs } : current));
-        })
-        .finally(() => {
-          costsLoading.current = undefined;
-        });
-      costsLoading.current = pending;
-      return pending;
-    },
-    [request],
-  );
-
   const refresh = useCallback(
-    (
-      forceQueueFinding = false,
-      stateOnly = false,
-      ifChanged = false,
-      recentCosts = false,
-    ) => {
+    (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
         try {
@@ -234,7 +207,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           );
           if (!("unchanged" in next)) {
             stateRevision.current = next.revision;
-            setState((current) => ({ ...next, costs: current?.costs }));
+            setState(next);
           }
           if (stateOnly) return;
           if (route.name === "finding") {
@@ -268,9 +241,6 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               setDetail(undefined);
             }
           }
-          void refreshCosts(
-            ifChanged || recentCosts ? COST_REFRESH_MIN_AGE : 0,
-          ).catch(() => undefined);
         } catch (cause) {
           setNotice(
             cause instanceof Error ? cause.message : "Cannot reach Lux.",
@@ -282,7 +252,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
         if (loading.current === next) loading.current = undefined;
       });
     },
-    [request, route, refreshCosts],
+    [request, route],
   );
 
   useEffect(() => {
@@ -376,7 +346,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   }, []);
 
   useEffect(() => {
-    void refresh(false, false, false, true);
+    void refresh(false, false, false);
   }, [refresh]);
 
   useEffect(() => {
@@ -387,12 +357,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     const interval = window.setInterval(poll, 30000);
     const visible = () => {
       if (document.visibilityState === "visible" && !loading.current)
-        void refresh(
-          false,
-          !["finding", "run"].includes(route.name),
-          false,
-          true,
-        );
+        void refresh(false, !["finding", "run"].includes(route.name), false);
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
@@ -400,14 +365,6 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       document.removeEventListener("visibilitychange", visible);
     };
   }, [refresh, route.name]);
-
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible")
-        void refreshCosts(COST_REFRESH_MIN_AGE).catch(() => undefined);
-    }, 60000);
-    return () => window.clearInterval(interval);
-  }, [refreshCosts]);
 
   useEffect(() => {
     if (
@@ -544,7 +501,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           ? "agents"
           : route.name;
   const page = pageCopy(route, state, detail);
-  const canCreate = !["run", "agent", "finding", "reviews"].includes(
+  const canCreate = !["run", "agent", "finding", "reviews", "usage"].includes(
     route.name,
   );
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
@@ -565,7 +522,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       <main
         className={`app-main${route.name === "reviews" ? " review-page" : ""}`}
       >
-        {!canCreate ? (
+        {["run", "finding", "agent"].includes(route.name) ? (
           <header className="app-header">
             {route.name === "run" ? (
               <BackLink href="#runs">All runs</BackLink>
@@ -577,15 +534,6 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           </header>
         ) : null}
         <div className="page-shell">
-          {state.costs &&
-          state.costs.alert.thresholdCents !== null &&
-          state.costs.alert.alertedMonth ===
-            `${state.costs.monthly.month}-01` ? (
-            <Banner
-              variant="alert"
-              title={`Estimated ${state.costs.monthly.month} use reached your $${(state.costs.alert.thresholdCents / 100).toFixed(2)} alert threshold.`}
-            />
-          ) : null}
           {notice.message ? (
             <Banner
               id="notice"
@@ -614,20 +562,12 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               ) : null}
             </section>
           )}
-          {state.usage &&
-          !["run", "finding"].includes(route.name) &&
-          (state.usage.remainingMinutes <= 0 ||
-            state.usage.activeWorkers >= state.usage.concurrentRuns) ? (
-            <p id="usage-warning" role="status">
-              {state.usage.remainingMinutes <= 0
-                ? "Your monthly limit is used or reserved. New runs cannot start."
-                : "All run slots are in use. New runs must wait for a slot."}
-            </p>
-          ) : null}
           {route.name === "agents" ? (
             <QuickStart request={request} refresh={refresh} start={start} />
           ) : null}
-          {!["run", "agent", "finding", "reviews"].includes(route.name) ? (
+          {!["run", "agent", "finding", "reviews", "usage"].includes(
+            route.name,
+          ) ? (
             <div className="toolbar">
               <div className="search-field">
                 <MagnifyingGlassIcon />
@@ -660,60 +600,71 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             </div>
           ) : null}
           <div id="content">
-            <WorkspaceView
-              route={route}
-              state={state}
-              detail={detail}
-              queueFinding={queueFinding}
-              search={search}
-              projectFilter={projectFilter}
-              setProjectFilter={setProjectFilter}
-              runPage={runPage}
-              setRunPage={setRunPage}
-              runTab={runTab}
-              setRunTab={setRunTab}
-              request={request}
-              act={act}
-              refresh={refresh}
-              openEditor={openEditor}
-              start={start}
-              startProgress={
-                preflightAgent
-                  ? { agentId: preflightAgent, phase: startPhase }
-                  : undefined
-              }
-              notify={notify}
-              confirmChoice={confirmChoice}
-              openDeploymentConnection={(id) => {
-                void request<{
-                  configured: boolean;
-                  installations: { installation_id: number }[];
-                }>("/api/deployments/github")
-                  .then((settings) => {
-                    if (settings.configured && !settings.installations.length) {
-                      window.location.assign(
-                        `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
-                      );
-                    } else {
-                      setDeploymentAgentId(id);
-                      setDialog("deployment");
-                    }
-                  })
-                  .catch((cause) =>
-                    setNotice(
-                      cause instanceof Error
-                        ? cause.message
-                        : "Could not load GitHub deployments.",
-                    ),
-                  );
-              }}
-              resumeLinearFindingId={resumeLinearFindingId}
-              clearResumeLinearFinding={() =>
-                setResumeLinearFindingId(undefined)
-              }
-            />
+            {route.name === "usage" ? (
+              <UsagePage
+                state={state}
+                request={request}
+                manageCredits={() => setDialog("billing")}
+                manageLimits={() => setDialog("workspace")}
+              />
+            ) : (
+              <WorkspaceView
+                route={route}
+                state={state}
+                detail={detail}
+                queueFinding={queueFinding}
+                search={search}
+                projectFilter={projectFilter}
+                setProjectFilter={setProjectFilter}
+                runPage={runPage}
+                setRunPage={setRunPage}
+                runTab={runTab}
+                setRunTab={setRunTab}
+                request={request}
+                act={act}
+                refresh={refresh}
+                openEditor={openEditor}
+                start={start}
+                startProgress={
+                  preflightAgent
+                    ? { agentId: preflightAgent, phase: startPhase }
+                    : undefined
+                }
+                notify={notify}
+                confirmChoice={confirmChoice}
+                openDeploymentConnection={(id) => {
+                  void request<{
+                    configured: boolean;
+                    installations: { installation_id: number }[];
+                  }>("/api/deployments/github")
+                    .then((settings) => {
+                      if (
+                        settings.configured &&
+                        !settings.installations.length
+                      ) {
+                        window.location.assign(
+                          `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+                        );
+                      } else {
+                        setDeploymentAgentId(id);
+                        setDialog("deployment");
+                      }
+                    })
+                    .catch((cause) =>
+                      setNotice(
+                        cause instanceof Error
+                          ? cause.message
+                          : "Could not load GitHub deployments.",
+                      ),
+                    );
+                }}
+                resumeLinearFindingId={resumeLinearFindingId}
+                clearResumeLinearFinding={() =>
+                  setResumeLinearFindingId(undefined)
+                }
+              />
+            )}
           </div>
-          {state.usage ? <UsageCard state={state} /> : null}
         </div>
       </main>
       {regressionEditorId &&
@@ -853,6 +804,7 @@ function pageCopy(route: Route, state: State, detail?: Detail) {
         "Finding",
     };
   if (route.name === "reviews") return { title: "Review queue" };
+  if (route.name === "usage") return { title: "Usage and billing" };
   if (route.name === "findings")
     return {
       title: "Findings",
@@ -967,6 +919,11 @@ function workspaceSettingsActions(
 ): SettingsAction[] {
   return [
     {
+      label: "Usage and billing",
+      icon: <ListChecksIcon />,
+      select: () => navigate("usage"),
+    },
+    {
       label: "Workspace",
       icon: <GearIcon />,
       select: () => setDialog("workspace"),
@@ -983,15 +940,6 @@ function workspaceSettingsActions(
             icon: <ShieldCheckIcon />,
             select: () => setDialog("tokens"),
           },
-          ...(state.prepaid
-            ? [
-                {
-                  label: "Billing and credits",
-                  icon: <KeyIcon />,
-                  select: () => setDialog("billing"),
-                },
-              ]
-            : []),
           {
             label: "OpenAI key",
             icon: <KeyIcon />,
@@ -1157,6 +1105,8 @@ function WorkspaceSettings({
   accountAction?: ReactElement;
 }) {
   const { isMobile, setOpenMobile } = useSidebar();
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  useInertBackground(menu);
   const select = (action: SettingsAction) => {
     if (isMobile) setOpenMobile(false);
     action.select();
@@ -1175,28 +1125,32 @@ function WorkspaceSettings({
         }
       />
       <DropdownMenu.Content side="top" align="start" className="settings-menu">
-        {actions.map((action) => (
-          <Fragment key={action.label}>
-            {action.separator ? <DropdownMenu.Separator /> : null}
-            <DropdownMenu.Item
-              icon={action.icon}
-              onClick={() => select(action)}
-            >
-              <span>
-                {action.label}
-                {action.detail ? (
-                  <small className="settings-key-status">{action.detail}</small>
-                ) : null}
-              </span>
-            </DropdownMenu.Item>
-          </Fragment>
-        ))}
-        {accountAction ? (
-          <>
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item render={accountAction} />
-          </>
-        ) : null}
+        <DropdownMenu.Group ref={setMenu}>
+          {actions.map((action) => (
+            <Fragment key={action.label}>
+              {action.separator ? <DropdownMenu.Separator /> : null}
+              <DropdownMenu.Item
+                icon={action.icon}
+                onClick={() => select(action)}
+              >
+                <span>
+                  {action.label}
+                  {action.detail ? (
+                    <small className="settings-key-status">
+                      {action.detail}
+                    </small>
+                  ) : null}
+                </span>
+              </DropdownMenu.Item>
+            </Fragment>
+          ))}
+          {accountAction ? (
+            <>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item render={accountAction} />
+            </>
+          ) : null}
+        </DropdownMenu.Group>
       </DropdownMenu.Content>
     </DropdownMenu>
   );
@@ -1206,163 +1160,6 @@ function connectionText(state: State) {
   if (state.hosted && !state.ready) return "Lux is temporarily unavailable";
   if (state.keyPresent) return "API key configured";
   return state.hosted ? "Add your OpenAI key to start runs" : "API key missing";
-}
-
-function dollars(micros: number) {
-  return `$${(micros / 1000000).toFixed(micros < 1000000 ? 4 : 2)}`;
-}
-
-function UsageCard({ state }: { state: State }) {
-  const usage = state.usage!;
-  const used = usage.monthlyMinutes - usage.remainingMinutes;
-  return (
-    <Collapsible.Root id="usage-ledger" className="usage-card">
-      <Collapsible.DefaultTrigger>Usage and limits</Collapsible.DefaultTrigger>
-      <Collapsible.DefaultPanel id="usage-content" className="options-panel">
-        <p>{usage.month}</p>
-        {state.costs ? (
-          <section className="cost-summary">
-            <h3>Cost estimates</h3>
-            <p>
-              {state.costs.monthly.month}:{" "}
-              {dollars(
-                state.costs.monthly.modelEstimatedMicros +
-                  state.costs.monthly.workerEstimatedMicros +
-                  state.costs.monthly.sandboxEstimatedMicros,
-              )}{" "}
-              estimated use
-              {state.costs.alert.thresholdCents !== null
-                ? ` of your $${(state.costs.alert.thresholdCents / 100).toFixed(2)} alert threshold.`
-                : ". Set an alert in Workspace."}
-            </p>
-            <Grid variant="4up" className="usage-grid">
-              <Metric
-                label={
-                  state.prepaid
-                    ? "Model use, paid from credits"
-                    : "OpenAI, paid by you"
-                }
-                value={dollars(state.costs.modelEstimatedMicros)}
-              />
-              <Metric
-                label="Workers, paid by Lux"
-                value={dollars(state.costs.workerEstimatedMicros)}
-              />
-            </Grid>
-            <p className="hint">
-              These are estimates across recorded runs, not invoice charges.
-              {state.costs.unknownSessions || state.costs.unknownAttempts
-                ? ` ${state.costs.unknownSessions} model sessions and ${state.costs.unknownAttempts} worker attempts lack a complete estimate.`
-                : ""}
-              {state.costs.pendingSessions
-                ? ` ${state.costs.pendingSessions} model sessions have pending usage.`
-                : ""}
-              {state.costs.pendingAttempts
-                ? ` ${state.costs.pendingAttempts} worker estimates are still changing.`
-                : ""}
-            </p>
-            {state.costs.bySource.sources.length ? (
-              <div className="cost-sources">
-                <h3>Use by source in {state.costs.bySource.month}</h3>
-                {state.costs.bySource.sources.map((item) => (
-                  <p key={item.source}>
-                    {(
-                      {
-                        web: "Web",
-                        api: "API",
-                        slack: "Slack",
-                        discord: "Discord",
-                        schedule: "Schedule",
-                        deployment: "Deployment",
-                        unattributed: "Runs without a source",
-                      } as Record<string, string>
-                    )[item.source] || item.source}
-                    :{" "}
-                    {dollars(
-                      item.modelEstimatedMicros +
-                        item.workerEstimatedMicros +
-                        item.sandboxEstimatedMicros,
-                    )}{" "}
-                    estimated across {item.runs}{" "}
-                    {item.runs === 1 ? "run" : "runs"}.
-                  </p>
-                ))}
-              </div>
-            ) : null}
-            {state.costs.reconciliations.length ? (
-              <div className="cost-reconciliations">
-                <h3>Provider bill records</h3>
-                {state.costs.reconciliations.map((item) => (
-                  <p
-                    key={`${item.provider}-${item.period_start}-${item.scope}`}
-                  >
-                    {item.provider === "fly" ? "Fly" : "OpenAI"} · {item.scope}{" "}
-                    · {item.period_start} to {item.period_end}:{" "}
-                    {dollars(item.actual_usd_micros)}
-                    {item.period_estimated_usd_micros !== null
-                      ? ` billed; ${dollars(item.period_estimated_usd_micros)} estimated for recorded workers; ${dollars(Math.abs(item.unallocated_usd_micros || 0))} ${item.unallocated_usd_micros && item.unallocated_usd_micros < 0 ? "above" : "below"} the bill`
-                      : " billed"}
-                    {` · Source: ${item.source}`}
-                  </p>
-                ))}
-                <p className="hint">
-                  Bill records cover a provider scope and period, not a single
-                  run.
-                </p>
-              </div>
-            ) : null}
-          </section>
-        ) : null}
-        <Grid variant="4up" className="usage-grid">
-          <Metric label="Used minutes" value={String(usage.usedMinutes)} />
-          <Metric
-            label="Reserved minutes"
-            value={String(usage.reservedMinutes)}
-          />
-          <Metric
-            label="Remaining monthly minutes"
-            value={`${usage.remainingMinutes} / ${usage.monthlyMinutes}`}
-          />
-          <Metric
-            label="Active workers"
-            value={`${usage.activeWorkers} / ${usage.concurrentRuns}`}
-          />
-        </Grid>
-        <Meter
-          label="Monthly use and reservations"
-          value={used}
-          max={usage.monthlyMinutes}
-          customValue={`${used} / ${usage.monthlyMinutes}`}
-        />
-        <p className="hint">
-          Each run reserves its time limit plus 10 minutes. After confirmed
-          worker removal, Lux counts elapsed worker time rounded up to a minute
-          and releases unused minutes. Older runs without end-time records
-          retain their original reservations as used minutes. Minutes are not a
-          bill or a dollar estimate. Workers being started or removed count as
-          active. Queued runs also use a run slot.
-        </p>
-      </Collapsible.DefaultPanel>
-    </Collapsible.Root>
-  );
-}
-
-function Metric({
-  label,
-  value,
-  children,
-}: {
-  label: string;
-  value: string;
-  children?: ReactNode;
-}) {
-  return (
-    <section className="metric">
-      <h3 className="metric-label">{label}</h3>
-      <strong>{value}</strong>
-      {children ? <p>{children}</p> : null}
-    </section>
-  );
 }
 
 function WorkspaceView(props: {

@@ -327,26 +327,20 @@ try {
     await route.fulfill({ response, json: data });
   });
   await refreshVisiblePage();
-  await page
-    .locator("#usage-warning")
-    .filter({ hasText: "monthly limit is used or reserved" })
-    .waitFor();
+  assert.equal(await page.locator("#usage-warning").count(), 0);
   limitCase = "slots";
   await refreshVisiblePage();
-  await page
-    .locator("#usage-warning")
-    .filter({ hasText: "All run slots are in use" })
-    .waitFor();
+  assert.equal(await page.locator("#usage-warning").count(), 0);
   await page.unroute("**/api/state");
   await refreshVisiblePage();
   await page.locator("#usage-warning").waitFor({ state: "hidden" });
-  assert(await page.locator("#usage-content").isHidden());
+  await openSetting("Usage and billing");
   await page
-    .getByRole("button", { name: "Usage and limits", exact: true })
-    .click();
+    .getByRole("heading", { name: "Usage and billing", exact: true })
+    .waitFor();
   assert.match(
     await page.locator("#usage-ledger").innerText(),
-    /Remaining monthly minutes/,
+    /Available minutes/,
   );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
@@ -424,7 +418,7 @@ try {
     .getByRole("button", { name: "Close Workspace", exact: true })
     .click();
   await page.waitForFunction(() =>
-    document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2900"),
+    document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2,900"),
   );
   await openSetting("Connections");
   assert.equal(await page.locator(".chat-destination").count(), 4);
@@ -667,9 +661,7 @@ try {
   await page.unroute("**/api/integrations/notifications/slack/start?*");
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await page.locator("#new-agent").waitFor();
-  await page
-    .getByRole("button", { name: "Usage and limits", exact: true })
-    .click();
+  assert.equal(await page.locator("#usage-ledger").count(), 0);
   await page.locator("#new-agent").click();
   await page.getByLabel("Agent name").fill("Hosted login");
   await page
@@ -792,14 +784,29 @@ try {
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   await refreshVisiblePage();
-  await page
-    .getByRole("button", { name: "Usage and limits", exact: true })
-    .click();
   assert.match(
     await page.locator(".detail-head").innerText(),
     /0 \/ 1000 actions/,
   );
-  assert.match(await page.locator("#usage-ledger").innerText(), /0 \/ 30/);
+  const stoppingRunUrl = page.url();
+  await openSetting("Usage and billing");
+  await page.locator("#usage-ledger").waitFor();
+  assert.equal(
+    await page
+      .getByRole("meter", { name: "Monthly minutes", exact: true })
+      .getAttribute("aria-valuemax"),
+    "30",
+  );
+  await page.getByText("30 minutes reserved", { exact: true }).waitFor();
+  assert.equal(
+    await page
+      .locator(".metric")
+      .filter({ hasText: "Available minutes" })
+      .locator("strong")
+      .innerText(),
+    "0",
+  );
+  await page.goto(stoppingRunUrl);
   await page.getByText("Stopping", { exact: true }).waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(

@@ -742,16 +742,15 @@ try {
       },
     }),
   );
-  await page.reload();
-  await page.getByRole("button", { name: "Usage and limits" }).click();
+  const returnToRun = page.url();
+  await page.goto(app.origin + "/#usage");
+  await page.locator("[data-usage-ready]").waitFor();
+  await page.getByRole("button", { name: /^Cost estimates/ }).click();
   assert((await page.locator(".cost-summary").innerText()).includes("$0.0248"));
-  assert(
-    (await page.locator(".cost-sources").innerText()).includes(
-      "Slack: $0.0310",
-    ),
-  );
+  assert((await page.locator(".cost-sources").innerText()).includes("$0.0310"));
   await page.unroute("**/api/state");
   await page.unroute("**/api/account/costs");
+  await page.goto(returnToRun);
   const cleanupCard = page.locator(".cleanup-disclosure");
   assert.equal(await cleanupCard.count(), 0);
   const resource = app.store.insert("resource", {
@@ -991,18 +990,18 @@ try {
       response.url().endsWith("/api/account/costs"),
     );
   const firstCost = costResponse();
-  await costPage.goto(`${app.origin}/#finding/${reportFinding.id}`);
+  await costPage.goto(`${app.origin}/#usage`);
   await firstCost;
   assert.equal(costRequests, 1);
   const secondCost = costResponse();
-  await costPage.clock.runFor(31000);
+  await costPage.clock.runFor(61000);
   await secondCost;
   assert.equal(costRequests, 2);
   const thirdCost = costResponse();
   const thirdState = costPage.waitForResponse((response) =>
     response.url().includes("/api/state"),
   );
-  await costPage.clock.runFor(31000);
+  await costPage.clock.runFor(61000);
   await thirdCost;
   await thirdState;
   await costPage.clock.runFor(1000);
@@ -1016,6 +1015,15 @@ try {
   await costPage.clock.runFor(60000);
   await fallbackCost;
   assert.equal(costRequests, 4, "Costs must refresh when state polling fails.");
+  failState = false;
+  await costPage.goto(`${app.origin}/#finding/${reportFinding.id}`);
+  const previousCostRequests = costRequests;
+  await costPage.clock.runFor(61000);
+  assert.equal(
+    costRequests,
+    previousCostRequests,
+    "Work screens must not poll account costs.",
+  );
   await costPage.close();
   await page.reload();
   await page.getByRole("button", { name: /^Checks \(/ }).waitFor();
