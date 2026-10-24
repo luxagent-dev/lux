@@ -21,8 +21,24 @@ try {
   const errors: string[] = [];
   const refreshVisiblePage = () =>
     page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const waitForMotion = () =>
+    page.waitForFunction(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      return document
+        .getAnimations()
+        .filter((animation) =>
+          Number.isFinite(
+            Number(animation.effect?.getComputedTiming().iterations),
+          ),
+        )
+        .every((animation) => animation.playState === "finished");
+    });
   const choose = async (control: Locator, option: string) => {
+    await waitForMotion();
     await control.click();
+    await waitForMotion();
     await page.getByRole("option", { name: option, exact: true }).click();
   };
   page.on("pageerror", (e) => errors.push(e.message));
@@ -114,6 +130,8 @@ try {
   assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
   assert.equal(await page.getByLabel("Request path").count(), 0);
   await scopeToggle.click();
+  // Wait for the opening panel to stop moving the button.
+  await waitForMotion();
   await page.getByRole("button", { name: "Add scope rule" }).click();
   assert(await page.locator("#scope-error").isHidden());
   await page.getByLabel("Request path").fill("");
