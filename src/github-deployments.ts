@@ -347,7 +347,10 @@ export async function deploymentSettings(store: PostgresStore) {
   ]);
   return {
     configured: configured(),
-    installations: installations.rows,
+    installations: installations.rows.map((item) => ({
+      ...item,
+      installation_id: id.parse(item.installation_id),
+    })),
     rules: rules.rows,
   };
 }
