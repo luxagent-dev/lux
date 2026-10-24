@@ -68,12 +68,70 @@ try {
     await page.locator('link[rel="icon"]').getAttribute("href"),
     "/logo.png",
   );
+  const checkSidebarTooltip = async (state: string) => {
+    const trigger = page.getByRole("button", {
+      name: state === "collapsed" ? "Expand sidebar" : "Collapse sidebar",
+      exact: true,
+    });
+    await page.getByRole("heading", { name: "Agents", exact: true }).click();
+    await waitForMotion();
+    await page.keyboard.press("Tab");
+    await trigger.focus();
+    const tooltip = page.getByRole("tooltip", {
+      name: "Toggle sidebar",
+      exact: true,
+    });
+    await tooltip.waitFor({ state: "visible" });
+    await waitForMotion();
+    assert.deepEqual(
+      await tooltip.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const clipped: string[] = [];
+        for (
+          let parent = element.parentElement;
+          parent;
+          parent = parent.parentElement
+        ) {
+          const style = getComputedStyle(parent);
+          const bounds = parent.getBoundingClientRect();
+          if (
+            (/hidden|clip|auto|scroll/.test(style.overflowX) &&
+              (box.left < bounds.left || box.right > bounds.right)) ||
+            (/hidden|clip|auto|scroll/.test(style.overflowY) &&
+              (box.top < bounds.top || box.bottom > bounds.bottom))
+          )
+            clipped.push(parent.tagName);
+        }
+        if (
+          box.left < 0 ||
+          box.right > innerWidth ||
+          box.top < 0 ||
+          box.bottom > innerHeight
+        )
+          clipped.push("viewport");
+        return clipped;
+      }),
+      [],
+      `Sidebar tooltip is clipped when ${state}`,
+    );
+    await mkdir("artifacts/repair/ui", { recursive: true });
+    await page.screenshot({
+      path: `artifacts/repair/ui/sidebar-tooltip-${state}.png`,
+    });
+    await page.mouse.move(500, 100);
+    await page.getByRole("heading", { name: "Agents", exact: true }).click();
+    await trigger.hover();
+    await tooltip.waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await tooltip.waitFor({ state: "hidden" });
+  };
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
     .click();
   assert(await brand.isVisible());
   assert(await brand.locator(".app-brand-label").isHidden());
   assert(await brand.locator("img").isVisible());
+  await checkSidebarTooltip("collapsed");
   await page.screenshot({
     path: "/tmp/lux-logo-collapsed.png",
     animations: "disabled",
@@ -82,6 +140,7 @@ try {
     .getByRole("button", { name: "Expand sidebar", exact: true })
     .click();
   await brand.locator(".app-brand-label").waitFor({ state: "visible" });
+  await checkSidebarTooltip("expanded");
   await page.screenshot({
     path: "/tmp/lux-logo-expanded.png",
     animations: "disabled",

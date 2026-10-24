@@ -32,6 +32,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import { Table } from "@cloudflare/kumo/components/table";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
+import { Tooltip } from "@base-ui/react/tooltip";
 import {
   IconBugOutline18 as BugIcon,
   IconChevronLeftOutline18 as CaretLeftIcon,
@@ -919,9 +920,31 @@ function WorkspaceSidebar({
         <Sidebar.Menu>
           <Sidebar.MenuItem>{children}</Sidebar.MenuItem>
         </Sidebar.Menu>
-        <ControlTooltip label="Toggle sidebar">
-          <Sidebar.Trigger />
-        </ControlTooltip>
+        <span className="control-tooltip">
+          <Tooltip.Root>
+            <Tooltip.Trigger
+              delay={0}
+              render={
+                <Sidebar.Trigger data-ui-tooltip="sidebar-toggle-tooltip" />
+              }
+            />
+            <Tooltip.Portal keepMounted>
+              <Tooltip.Positioner
+                className="sidebar-tooltip-layer"
+                side="right"
+                sideOffset={8}
+              >
+                <Tooltip.Popup
+                  id="sidebar-toggle-tooltip"
+                  role="tooltip"
+                  className="sidebar-tooltip"
+                >
+                  Toggle sidebar
+                </Tooltip.Popup>
+              </Tooltip.Positioner>
+            </Tooltip.Portal>
+          </Tooltip.Root>
+        </span>
       </Sidebar.Footer>
     </Sidebar>
   );
