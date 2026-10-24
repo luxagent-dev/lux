@@ -593,25 +593,27 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               title={notice.message}
             />
           ) : null}
-          <section className="page-top">
-            <div>
-              <h1>{page.title}</h1>
-            </div>
-            {canCreate ? (
-              <Button
-                id="new-agent"
-                className="primary-action"
-                icon={<PlusIcon />}
-                onClick={() =>
-                  openEditor({
-                    type: state.projects.length ? "agent" : "setup",
-                  })
-                }
-              >
-                Create agent
-              </Button>
-            ) : null}
-          </section>
+          {route.name !== "reviews" && (
+            <section className="page-top">
+              <div>
+                <h1>{page.title}</h1>
+              </div>
+              {canCreate ? (
+                <Button
+                  id="new-agent"
+                  className="primary-action"
+                  icon={<PlusIcon />}
+                  onClick={() =>
+                    openEditor({
+                      type: state.projects.length ? "agent" : "setup",
+                    })
+                  }
+                >
+                  Create agent
+                </Button>
+              ) : null}
+            </section>
+          )}
           {state.usage &&
           !["run", "finding"].includes(route.name) &&
           (state.usage.remainingMinutes <= 0 ||
