@@ -236,11 +236,7 @@ export function Repairs({
               <a href={latest.result.url} target="_blank" rel="noreferrer">
                 PR #{latest.result.number}
               </a>
-              {status?.reviewUrl ? (
-                <a href={status.reviewUrl} target="_blank" rel="noreferrer">
-                  Review fix
-                </a>
-              ) : null}
+              <a href="#reviews">Review fix</a>
             </>
           ) : null}
           {latest.error ? (

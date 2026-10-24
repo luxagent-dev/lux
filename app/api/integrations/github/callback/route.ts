@@ -2,7 +2,10 @@ import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
 import { ensure } from "../../../../../src/domain";
-import { finishInstallation } from "../../../../../src/github-deployments";
+import {
+  finishInstallation,
+  githubReturnDestination,
+} from "../../../../../src/github-deployments";
 import { failure } from "../../../../../src/hosted-api";
 import { PostgresStore } from "../../../../../src/postgres";
 import { requireCurrentSchema } from "../../../../../src/schema";
@@ -27,12 +30,19 @@ export async function GET(request: NextRequest) {
       request.nextUrl.searchParams.get("state"),
       request.nextUrl.searchParams.get("code"),
     );
-    const destination = new URL(appOrigin());
-    destination.searchParams.set("github", "connected");
-    if (agentId) destination.searchParams.set("agentId", agentId);
-    destination.hash = agentId ? `agent/${agentId}` : "agents";
+    const destination = githubReturnDestination(
+      agentId,
+      request.cookies.get("lux_github_return")?.value,
+    );
     const response = NextResponse.redirect(destination);
     response.cookies.set("lux_github_install", "", {
+      httpOnly: true,
+      secure: new URL(appOrigin()).protocol === "https:",
+      sameSite: "lax",
+      path: "/api/integrations/github",
+      maxAge: 0,
+    });
+    response.cookies.set("lux_github_return", "", {
       httpOnly: true,
       secure: new URL(appOrigin()).protocol === "https:",
       sameSite: "lax",

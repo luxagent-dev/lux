@@ -3,7 +3,7 @@ import { ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { github, userAccessToken } from "./github-deployments.ts";
+import { github, githubClient, userAccessToken } from "./github-deployments.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   repairPayloadSchema,
@@ -43,16 +43,7 @@ export async function repairGithub(
       "The connected GitHub app needs Contents and Pull requests write access for Hexmix.",
       409,
     );
-    return (path, method = "GET", body) =>
-      github(path, token, {
-        method,
-        ...(body
-          ? {
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(body),
-            }
-          : {}),
-      });
+    return githubClient(token);
   }
   ensure(
     localRuntime() && process.env.LUX_REPAIR_GH_CLI === "1",

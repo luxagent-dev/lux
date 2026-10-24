@@ -332,3 +332,19 @@ test("GitHub webhooks require a valid signature and successful production status
   });
   assert.equal(statements.length, 1);
 });
+
+test("repository connection returns to the review queue without changing agent setup returns", async () => {
+  const { githubReturnDestination } =
+    await import("../src/github-deployments.ts");
+  process.env.APP_ORIGIN = "https://luxagent.dev";
+  assert.equal(
+    githubReturnDestination(undefined, "reviews").href,
+    "https://luxagent.dev/#reviews",
+  );
+  assert.equal(
+    githubReturnDestination(undefined, "https://evil.example").hash,
+    "#agents",
+  );
+  const id = randomUUID();
+  assert.equal(githubReturnDestination(id, "reviews").hash, `#agent/${id}`);
+});

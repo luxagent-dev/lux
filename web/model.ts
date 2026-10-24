@@ -299,14 +299,15 @@ export type RequestFn = <T>(
 ) => Promise<T>;
 
 export type Route =
-  | { name: "agents" | "runs" | "findings" }
+  | { name: "agents" | "runs" | "findings" | "reviews" }
   | { name: "agent" | "run" | "finding"; id: string };
 
 export const routeFromHash = (hash: string): Route => {
   const [name, id] = hash.replace(/^#/, "").split("/");
   if ((name === "agent" || name === "run" || name === "finding") && id)
     return { name, id };
-  if (name === "runs" || name === "findings") return { name };
+  if (name === "runs" || name === "findings" || name === "reviews")
+    return { name };
   return { name: "agents" };
 };
 

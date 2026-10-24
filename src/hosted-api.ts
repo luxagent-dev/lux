@@ -1,3 +1,15 @@
+import {
+  reviewGithub,
+  listReviews,
+  decideReview,
+  hostedReviewMedia,
+  reviewMedia,
+} from "./reviews.ts";
+import {
+  reviewDecisionSchema,
+  reviewSearchSchema,
+  reviewRepositoriesSchema,
+} from "./review-inputs.ts";
 import { repairStatus } from "./repair.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
@@ -433,6 +445,48 @@ export async function hostedAPI(
     return send(await billingStatus(store));
   if (path === "/api/account/billing/checkout" && method === "POST")
     return send(await createCheckout(store, await jsonBody(request, 256)));
+  if (path === "/api/reviews/media" && method === "GET")
+    return reviewMedia(store, request);
+  if (path === "/api/reviews" && method === "GET") {
+    const value = await deploymentSettings(store);
+    return send({
+      configured: value.configured,
+      installations: value.installations,
+    });
+  }
+  if (path === "/api/reviews/repositories" && method === "POST") {
+    const input = reviewRepositoriesSchema.parse(await jsonBody(request, 1024));
+    return send(
+      await installationRepositories(store, input.installationId, input.page),
+    );
+  }
+  if (path === "/api/reviews/search" && method === "POST") {
+    const input = reviewSearchSchema.parse(await jsonBody(request, 1024));
+    const { api } = await reviewGithub(store, {
+      installationId: input.installationId,
+      repository: input.repository,
+    });
+    return send(
+      hostedReviewMedia(
+        await listReviews(api, input),
+        input.installationId,
+        access ? "/api/v1" : "/api",
+      ),
+    );
+  }
+  if (path === "/api/reviews/decision" && method === "POST") {
+    const input = reviewDecisionSchema.parse(await jsonBody(request, 4096));
+    return store.transaction(async () => {
+      await store.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        `review:${input.repository}:${input.number}`,
+      ]);
+      const { api } = await reviewGithub(store, {
+        installationId: input.installationId,
+        repository: input.repository,
+      });
+      return send(await decideReview(api, input));
+    });
+  }
   if (path.startsWith("/api/deployments/github")) {
     ensure(!access, "Manage GitHub deployments in Lux settings.", 403);
     const url = new URL(request.url);

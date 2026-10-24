@@ -39,7 +39,33 @@ export const customerGuide = {
     : "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the maxCostCents limit. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A cost limit is required before a hosted run starts. Lux stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
   repairs:
     "Enable Hexmix draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
+  reviewQueue:
+    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page} returns open PRs and exact-commit visual evidence. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub. Automatic fixes remain the Hexmix pilot.",
   operations: [
+    [
+      "GET",
+      "/reviews",
+      "read",
+      "List GitHub installations connected to this Lux account",
+    ],
+    [
+      "POST",
+      "/reviews/repositories",
+      "read",
+      "List repositories in a connected installation",
+    ],
+    [
+      "POST",
+      "/reviews/search",
+      "read",
+      "Read open pull requests and exact-commit evidence",
+    ],
+    [
+      "POST",
+      "/reviews/decision",
+      "review",
+      "Request changes, close, or merge the exact reviewed PR commit",
+    ],
     [
       "GET",
       "/projects/{id}/repairs",

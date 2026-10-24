@@ -74,6 +74,17 @@ export async function github<T>(
     },
     signal: AbortSignal.timeout(12000),
   });
+  if (
+    !response.ok &&
+    init?.method === "PUT" &&
+    /\/pulls\/\d+\/merge$/.test(path) &&
+    [403, 405, 409, 422].includes(response.status)
+  )
+    ensure(
+      false,
+      "GitHub blocked the merge. Check repository access, required reviews, branch rules, or the merge queue on GitHub.",
+      409,
+    );
   ensure(
     response.ok,
     response.status === 404
@@ -84,6 +95,24 @@ export async function github<T>(
     response.status === 404 || response.status === 401 ? 409 : 502,
   );
   return response.json() as Promise<T>;
+}
+
+export type GithubRequest = (
+  path: string,
+  method?: string,
+  body?: unknown,
+) => Promise<any>;
+export function githubClient(token: string): GithubRequest {
+  return (path, method = "GET", body) =>
+    github(path, token, {
+      method,
+      ...(body
+        ? {
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        : {}),
+    });
 }
 
 const userToken = z.object({
@@ -623,4 +652,19 @@ export async function receiveGithubWebhook(
       }
     });
   }
+}
+
+export function githubReturnDestination(
+  agentId: string | undefined,
+  returnTo: string | undefined,
+) {
+  const destination = new URL(appOrigin());
+  if (!agentId && returnTo === "reviews") {
+    destination.hash = "reviews";
+    return destination;
+  }
+  destination.searchParams.set("github", "connected");
+  if (agentId) destination.searchParams.set("agentId", agentId);
+  destination.hash = agentId ? `agent/${agentId}` : "agents";
+  return destination;
 }

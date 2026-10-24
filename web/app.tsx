@@ -1,5 +1,7 @@
 "use client";
 
+import { Reviews } from "./reviews.tsx";
+
 import { Repairs } from "./repairs.tsx";
 
 import {
@@ -107,6 +109,13 @@ import { AgentConnectionDialog } from "./agent-connection.tsx";
 import { QuickStart } from "./quickstart.tsx";
 import { LinearFindingDialog } from "./linear.tsx";
 import { FindingQueueSettingsDialog } from "./finding-queue-settings.tsx";
+
+const navigationItems = [
+  { path: "agents", label: "Agents", icon: RobotIcon },
+  { path: "runs", label: "Runs", icon: ListChecksIcon },
+  { path: "findings", label: "Findings", icon: BugIcon },
+  { path: "reviews", label: "Review queue", icon: ClipboardTextIcon },
+] as const;
 
 type DialogName =
   | "workspace"
@@ -534,7 +543,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           ? "agents"
           : route.name;
   const page = pageCopy(route, state, detail);
-  const canCreate = !["run", "agent", "finding"].includes(route.name);
+  const canCreate = !["run", "agent", "finding", "reviews"].includes(
+    route.name,
+  );
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
   return (
     <Sidebar.Provider
@@ -550,7 +561,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
         actions={settings}
         accountAction={accountAction}
       />
-      <main className="app-main">
+      <main
+        className={`app-main${route.name === "reviews" ? " review-page" : ""}`}
+      >
         {!canCreate ? (
           <header className="app-header">
             {route.name === "run" ? (
@@ -611,7 +624,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           {route.name === "agents" ? (
             <QuickStart request={request} refresh={refresh} start={start} />
           ) : null}
-          {!["run", "agent", "finding"].includes(route.name) ? (
+          {!["run", "agent", "finding", "reviews"].includes(route.name) ? (
             <div className="toolbar">
               <div className="search-field">
                 <MagnifyingGlassIcon />
@@ -836,6 +849,7 @@ function pageCopy(route: Route, state: State, detail?: Detail) {
         state.findings.find((finding) => finding.id === route.id)?.title ??
         "Finding",
     };
+  if (route.name === "reviews") return { title: "Review queue" };
   if (route.name === "findings")
     return {
       title: "Findings",
@@ -886,33 +900,18 @@ function WorkspaceSidebar({
       <Sidebar.Content>
         <Sidebar.Group>
           <Sidebar.Menu>
-            <Sidebar.MenuButton
-              id="agents-nav"
-              icon={RobotIcon}
-              active={section === "agents"}
-              tooltip="Agents"
-              onClick={() => go("agents")}
-            >
-              Agents
-            </Sidebar.MenuButton>
-            <Sidebar.MenuButton
-              id="runs-nav"
-              icon={ListChecksIcon}
-              active={section === "runs"}
-              tooltip="Runs"
-              onClick={() => go("runs")}
-            >
-              Runs
-            </Sidebar.MenuButton>
-            <Sidebar.MenuButton
-              id="findings-nav"
-              icon={BugIcon}
-              active={section === "findings"}
-              tooltip="Findings"
-              onClick={() => go("findings")}
-            >
-              Findings
-            </Sidebar.MenuButton>
+            {navigationItems.map((item) => (
+              <Sidebar.MenuButton
+                key={item.path}
+                id={`${item.path}-nav`}
+                icon={item.icon}
+                active={section === item.path}
+                tooltip={item.label}
+                onClick={() => go(item.path)}
+              >
+                {item.label}
+              </Sidebar.MenuButton>
+            ))}
           </Sidebar.Menu>
         </Sidebar.Group>
       </Sidebar.Content>
@@ -1037,6 +1036,7 @@ function MobileNavigation({
         style={
           {
             "--settings-count": actions.length + Number(Boolean(accountAction)),
+            "--navigation-count": navigationItems.length + 1,
           } as React.CSSProperties
         }
       >
@@ -1076,27 +1076,17 @@ function MobileNavigation({
             </>
           ) : (
             <>
-              <button
-                className="mobile-menu-row"
-                type="button"
-                onClick={() => go("agents")}
-              >
-                <RobotIcon /> Agents
-              </button>
-              <button
-                className="mobile-menu-row"
-                type="button"
-                onClick={() => go("runs")}
-              >
-                <ListChecksIcon /> Runs
-              </button>
-              <button
-                className="mobile-menu-row"
-                type="button"
-                onClick={() => go("findings")}
-              >
-                <BugIcon /> Findings
-              </button>
+              {navigationItems.map((item) => (
+                <button
+                  className="mobile-menu-row"
+                  key={item.path}
+                  type="button"
+                  onClick={() => go(item.path)}
+                >
+                  <item.icon />
+                  {item.label}
+                </button>
+              ))}
               <button
                 className="mobile-menu-row"
                 type="button"
@@ -1108,21 +1098,15 @@ function MobileNavigation({
           )}
         </div>
         <div className="mobile-menu-bar">
-          {(
-            [
-              ["agents", "Agents", RobotIcon],
-              ["runs", "Runs", ListChecksIcon],
-              ["findings", "Findings", BugIcon],
-            ] as const
-          ).map(([path, label, Icon]) => (
+          {navigationItems.slice(0, 3).map((item) => (
             <button
-              key={path}
+              key={item.path}
               type="button"
-              aria-current={section === path ? "page" : undefined}
-              onClick={() => go(path)}
+              aria-current={section === item.path ? "page" : undefined}
+              onClick={() => go(item.path)}
             >
-              <Icon />
-              <span>{label}</span>
+              <item.icon />
+              <span>{item.label}</span>
             </button>
           ))}
           <button
@@ -1385,6 +1369,8 @@ function WorkspaceView(props: {
   resumeLinearFindingId?: string;
   clearResumeLinearFinding: () => void;
 }) {
+  if (props.route.name === "reviews")
+    return <Reviews request={props.request} />;
   if (props.route.name === "run")
     return props.detail ? (
       <RunView key={props.detail.run.id} {...props} detail={props.detail} />
