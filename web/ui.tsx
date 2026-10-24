@@ -1,6 +1,8 @@
 import {
   cloneElement,
   useEffect,
+  useLayoutEffect,
+  useRef,
   useState,
   useId,
   type ReactElement,
@@ -22,6 +24,44 @@ const inertBackground = new WeakMap<
   { count: number; previous: boolean }
 >();
 
+export function TruncatedText({
+  text,
+  className,
+  children,
+}: {
+  text: string;
+  className: string;
+  children: ReactElement<{ children?: ReactNode }>;
+}) {
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    const dismiss = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setDismissed(true);
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, []);
+  return (
+    <div
+      className={`truncated-text ${className}`}
+      data-dismissed={dismissed || undefined}
+      onMouseEnter={() => setDismissed(false)}
+      onFocus={() => setDismissed(false)}
+    >
+      {cloneElement(children, {
+        children: (
+          <>
+            <span className="truncated-text-label">{text}</span>
+            <span className="truncated-text-full" aria-hidden="true">
+              {text}
+            </span>
+          </>
+        ),
+      })}
+    </div>
+  );
+}
+
 export function ControlTooltip({
   label,
   children,
@@ -30,10 +70,70 @@ export function ControlTooltip({
   children: ReactElement<{ "data-ui-tooltip"?: string }>;
 }) {
   const id = useId();
+  const tooltip = useRef<HTMLSpanElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const visible = (hovered || focused) && !dismissed;
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const position = () => {
+      const element = tooltip.current;
+      if (!element) return;
+      Object.assign(element.style, {
+        left: "",
+        right: "",
+        top: "",
+        bottom: "",
+      });
+      const rect = element.getBoundingClientRect();
+      const x = Math.max(
+        8 - rect.left,
+        Math.min(0, window.innerWidth - 8 - rect.right),
+      );
+      const y = Math.max(
+        8 - rect.top,
+        Math.min(0, window.innerHeight - 8 - rect.bottom),
+      );
+      const left = element.offsetLeft + x;
+      const top = element.offsetTop + y;
+      Object.assign(element.style, {
+        left: `${left}px`,
+        right: "auto",
+        top: `${top}px`,
+        bottom: "auto",
+      });
+    };
+    const dismiss = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setDismissed(true);
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    document.addEventListener("keydown", dismiss);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+      document.removeEventListener("keydown", dismiss);
+    };
+  }, [visible, label]);
   return (
-    <span className="control-tooltip">
+    <span
+      className="control-tooltip"
+      data-dismissed={dismissed || undefined}
+      onMouseEnter={() => {
+        setHovered(true);
+        setDismissed(false);
+      }}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => {
+        setFocused(true);
+        setDismissed(false);
+      }}
+      onBlur={() => setFocused(false)}
+    >
       {cloneElement(children, { "data-ui-tooltip": id })}
-      <span id={id} role="tooltip">
+      <span ref={tooltip} id={id} role="tooltip">
         {label}
       </span>
     </span>

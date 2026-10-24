@@ -1,0 +1,22 @@
+{
+  "tooltips": [
+    {
+      "trigger": "button[aria-label='Description']",
+      "tooltip": ".control-tooltip:has(> button[aria-label='Description']) > [role='tooltip']"
+    },
+    {
+      "trigger": "button[aria-label='More review actions']",
+      "tooltip": ".control-tooltip:has(> button[aria-label='More review actions']) > [role='tooltip']"
+    }
+  ],
+  "states": [
+    {
+      "name": "More review actions open",
+      "action": "click",
+      "selector": "button[aria-label='More review actions']",
+      "ready": {
+        "selector": "[role='menu']"
+      }
+    }
+  ]
+}

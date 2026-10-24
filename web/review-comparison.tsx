@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
@@ -23,6 +24,7 @@ type Props = {
   onNotice: (message: string) => void;
   leadingActions: React.ReactNode;
   trailingActions: React.ReactNode;
+  controlsContainer?: HTMLElement | null;
 };
 
 export function ComparisonViewer({
@@ -30,6 +32,7 @@ export function ComparisonViewer({
   onNotice,
   leadingActions,
   trailingActions,
+  controlsContainer,
 }: Props) {
   const before = React.useRef<HTMLVideoElement>(null);
   const after = React.useRef<HTMLVideoElement>(null);
@@ -165,6 +168,40 @@ export function ComparisonViewer({
     }
   }
 
+  const controls = (
+    <div className="comparison-heading">
+      <ControlTooltip label="Description">
+        <Button
+          ref={descriptionTrigger}
+          variant="ghost"
+          shape="square"
+          aria-label="Description"
+          aria-expanded={descriptionOpen}
+          aria-controls={descriptionId}
+          data-ui-tooltip="description-tooltip"
+          onClick={() => {
+            if (descriptionOpen) closeDescription();
+            else {
+              pause();
+              setDescriptionOpen(true);
+            }
+          }}
+        >
+          <PanelLeft />
+        </Button>
+      </ControlTooltip>
+      <Tabs
+        value={view}
+        onValueChange={selectView}
+        className="comparison-view"
+        tabs={[
+          { value: "before", label: "Before" },
+          { value: "after", label: "After" },
+          { value: "both", label: "Both" },
+        ]}
+      />
+    </div>
+  );
   return (
     <section
       className="comparison-player"
@@ -181,38 +218,9 @@ export function ComparisonViewer({
       }}
       aria-label={image ? "Image comparison" : "Recording comparison"}
     >
-      <div className="comparison-heading">
-        <ControlTooltip label="Description">
-          <Button
-            ref={descriptionTrigger}
-            variant="ghost"
-            shape="square"
-            aria-label="Description"
-            aria-expanded={descriptionOpen}
-            aria-controls={descriptionId}
-            data-ui-tooltip="description-tooltip"
-            onClick={() => {
-              if (descriptionOpen) closeDescription();
-              else {
-                pause();
-                setDescriptionOpen(true);
-              }
-            }}
-          >
-            <PanelLeft />
-          </Button>
-        </ControlTooltip>
-        <Tabs
-          value={view}
-          onValueChange={selectView}
-          className="comparison-view"
-          tabs={[
-            { value: "before", label: "Before" },
-            { value: "after", label: "After" },
-            { value: "both", label: "Both" },
-          ]}
-        />
-      </div>
+      {controlsContainer && !fullscreen
+        ? createPortal(controls, controlsContainer)
+        : controls}
       <div className="comparison-body">
         {descriptionOpen && (
           <aside

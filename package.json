@@ -33,6 +33,7 @@
     "discord:deploy": "node --env-file-if-exists=.env scripts/discord-deploy.ts",
     "test:regression": "node --test test/regression-tests.test.ts test/regression-hosted.test.ts",
     "lint:ui": "npm exec --yes --package=lintapple@0.1.17 -- lintapple \"${LUX_UI_URL:-http://127.0.0.1:3100}\"",
+    "lint:ui:reviews": "LUX_UI_URL=\"${LUX_UI_URL:-http://127.0.0.1:3100/#reviews}\" npm run --silent lint:ui -- --ready '[data-review-ready]' --interactions test/review-tooltip-interactions.json",
     "test:repair": "node --test test/repair.test.ts test/repair-hosted.test.ts && node test/repair-browser.ts && node test/review-browser.ts"
   },
   "dependencies": {
