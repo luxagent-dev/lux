@@ -5,6 +5,7 @@ import {
   useId,
   type ReactElement,
   type ReactNode,
+  type KeyboardEvent,
 } from "react";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -99,24 +100,7 @@ export function EmptyState({
   );
 }
 
-export function DialogFrame({
-  id,
-  title,
-  description,
-  children,
-  footer,
-  onClose,
-  wide = false,
-}: {
-  id: string;
-  title: string;
-  description?: ReactNode;
-  children: ReactNode;
-  footer?: ReactNode;
-  onClose: () => void;
-  wide?: boolean;
-}) {
-  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+export function useInertBackground(frame: HTMLElement | null) {
   useEffect(() => {
     if (!frame) return;
     const background = [
@@ -151,37 +135,60 @@ export function DialogFrame({
       }
     };
   }, [frame]);
+}
+
+export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
+  if (
+    event.key !== "Tab" ||
+    event.defaultPrevented ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey
+  )
+    return;
+  const controls = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(
+      "button, input, select, textarea, a[href], [tabindex]",
+    ),
+  ].filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.matches(":disabled") &&
+      element.checkVisibility(),
+  );
+  const edge = event.shiftKey ? controls[0] : controls.at(-1);
+  if (edge && document.activeElement === edge) {
+    event.preventDefault();
+    (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+  }
+}
+
+export function DialogFrame({
+  id,
+  title,
+  description,
+  children,
+  footer,
+  onClose,
+  wide = false,
+}: {
+  id: string;
+  title: string;
+  description?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  onClose: () => void;
+  wide?: boolean;
+}) {
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  useInertBackground(frame);
   return (
     <Dialog size={wide ? "xl" : "lg"} className="lux-dialog">
       <div
         ref={setFrame}
         id={id}
         className="dialog-frame"
-        onKeyDown={(event) => {
-          if (
-            event.key !== "Tab" ||
-            event.defaultPrevented ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.altKey
-          )
-            return;
-          const controls = [
-            ...event.currentTarget.querySelectorAll<HTMLElement>(
-              "button, input, select, textarea, a[href], [tabindex]",
-            ),
-          ].filter(
-            (element) =>
-              element.tabIndex >= 0 &&
-              !element.matches(":disabled") &&
-              element.checkVisibility(),
-          );
-          const edge = event.shiftKey ? controls[0] : controls.at(-1);
-          if (edge && document.activeElement === edge) {
-            event.preventDefault();
-            (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
-          }
-        }}
+        onKeyDown={containTabFocus}
       >
         <div className="dialog-heading">
           <div>

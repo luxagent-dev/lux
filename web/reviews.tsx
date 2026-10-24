@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Popover } from "@cloudflare/kumo/components/popover";
 import { Input } from "@cloudflare/kumo/components/input";
-import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import {
+  ControlTooltip,
+  DialogFrame,
+  useInertBackground,
+  containTabFocus,
+} from "./ui.tsx";
 import { ComparisonViewer } from "./review-comparison.tsx";
 import type { RequestFn } from "./model.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
 import {
+  IconChevronDownOutline18 as ChevronDown,
   IconChevronLeftOutline18 as Previous,
   IconChevronRightOutline18 as Next,
   IconUnorderedListOutline18 as QueueIcon,
@@ -33,6 +40,10 @@ export function Reviews({ request }: { request: RequestFn }) {
   const [installation, setInstallation] = useState(0);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [repository, setRepository] = useState("");
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [sourceMenu, setSourceMenu] = useState<HTMLDivElement | null>(null);
+  useInertBackground(sourceMenu);
+  const [query, setQuery] = useState("");
   const [page, setPage] = useState(1),
     [more, setMore] = useState(false),
     [busy, setBusy] = useState(false),
@@ -109,65 +120,155 @@ export function Reviews({ request }: { request: RequestFn }) {
       setBusy(false);
     }
   }
+  const shortName = repository.split("/").pop() || "Choose repository";
+  const repositoryLabel =
+    repositories.filter((item) => item.full_name.split("/").pop() === shortName)
+      .length > 1
+      ? repository
+      : shortName;
+  const filtered = repositories.filter((item) =>
+    item.full_name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const accounts = [
+    ...new Set(filtered.map((item) => item.full_name.split("/")[0]!)),
+  ];
   return (
     <section className="review-workspace" aria-label="Pull request reviews">
-      <div className="review-source">
+      <header className="review-source">
+        <h1>Review queue</h1>
         {connection?.installations.length ? (
-          <>
-            <label>
-              GitHub account
-              <select
-                aria-label="GitHub account"
-                value={installation}
-                disabled={busy}
-                onChange={(e) => setInstallation(Number(e.target.value))}
+          <Popover
+            modal
+            open={sourceOpen}
+            onOpenChange={(open) => {
+              setSourceOpen(open);
+              if (!open) setQuery("");
+            }}
+          >
+            <Popover.Trigger
+              render={
+                <Button
+                  variant="secondary"
+                  className="review-source-trigger"
+                  aria-label={`Choose repository: ${repository || (busy ? "Loading repositories…" : "Choose repository")}`}
+                  title={repository || undefined}
+                />
+              }
+            >
+              <span className="review-source-label">
+                {repository
+                  ? repositoryLabel
+                  : busy
+                    ? "Loading repositories…"
+                    : "Choose repository"}
+              </span>
+              <ChevronDown aria-hidden="true" />
+            </Popover.Trigger>
+            <Popover.Content align="end" className="review-source-menu">
+              <div
+                className="review-source-menu-content"
+                ref={setSourceMenu}
+                onKeyDown={containTabFocus}
               >
-                {connection.installations.map((item) => (
-                  <option
-                    key={item.installation_id}
-                    value={item.installation_id}
-                  >
-                    {item.account_login}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Repository
-              <select
-                aria-label="Repository"
-                value={repository}
-                disabled={busy || !repositories.length}
-                onChange={(e) => setRepository(e.target.value)}
-              >
-                {repositories.length ? (
-                  repositories.map((item) => (
-                    <option key={item.id} value={item.full_name}>
-                      {item.full_name}
-                    </option>
-                  ))
-                ) : (
-                  <option value="">
-                    {busy
-                      ? "Loading repositories…"
-                      : "No repositories selected"}
-                  </option>
+                <Popover.Title hidden>Choose repository</Popover.Title>
+                <div className="review-source-search">
+                  <Input
+                    aria-label="Search repositories"
+                    placeholder="Search repositories…"
+                    type="search"
+                    value={query}
+                    onValueChange={setQuery}
+                  />
+                  <ControlTooltip label="Close repository menu">
+                    <Popover.Close
+                      render={
+                        <Button
+                          variant="ghost"
+                          shape="square"
+                          aria-label="Close repository menu"
+                        />
+                      }
+                    >
+                      <Close aria-hidden="true" />
+                    </Popover.Close>
+                  </ControlTooltip>
+                </div>
+                {connection.installations.length > 1 && (
+                  <label>
+                    GitHub account
+                    <select
+                      aria-label="GitHub account"
+                      value={installation}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setInstallation(Number(e.target.value));
+                        setQuery("");
+                      }}
+                    >
+                      {connection.installations.map((item) => (
+                        <option
+                          key={item.installation_id}
+                          value={item.installation_id}
+                        >
+                          {item.account_login}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
-              </select>
-            </label>
-            {more && (
-              <Button
-                variant="secondary"
-                disabled={busy}
-                onClick={() => void nextRepositories()}
-              >
-                More repositories
-              </Button>
-            )}
-            <a href="/api/integrations/github/start?returnTo=reviews">
-              Manage GitHub access
-            </a>
-          </>
+                <div className="review-source-results">
+                  {accounts.map((account) => (
+                    <section key={account} aria-label={account}>
+                      <h3>{account}</h3>
+                      {filtered
+                        .filter((item) =>
+                          item.full_name.startsWith(account + "/"),
+                        )
+                        .map((item) => (
+                          <Button
+                            key={item.id}
+                            variant="ghost"
+                            aria-label={item.full_name}
+                            aria-pressed={item.full_name === repository}
+                            onClick={() => {
+                              setRepository(item.full_name);
+                              setSourceOpen(false);
+                              setQuery("");
+                            }}
+                          >
+                            <span>{item.full_name.split("/").pop()}</span>
+                            {item.full_name === repository && (
+                              <Check aria-hidden="true" />
+                            )}
+                          </Button>
+                        ))}
+                    </section>
+                  ))}
+                  {!filtered.length && (
+                    <p role="status">
+                      {busy
+                        ? "Loading repositories…"
+                        : repositories.length
+                          ? "No repositories match your search."
+                          : "No repositories selected."}
+                    </p>
+                  )}
+                  {more && (
+                    <Button
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void nextRepositories()}
+                    >
+                      More repositories
+                    </Button>
+                  )}
+                </div>
+                <a href="/api/integrations/github/start?returnTo=reviews">
+                  Manage GitHub access
+                </a>
+              </div>
+            </Popover.Content>
+          </Popover>
         ) : connection ? (
           <div className="review-empty">
             <h2>Connect a repository</h2>
@@ -185,7 +286,7 @@ export function Reviews({ request }: { request: RequestFn }) {
         ) : !error ? (
           <p>Loading GitHub connections…</p>
         ) : null}
-      </div>
+      </header>
       {error && (
         <p role="alert" className="form-error">
           {error}

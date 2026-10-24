@@ -208,7 +208,14 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(15000);
       const audit = async (state: string) => {
-        if (state !== "mobile-navigation") {
+        if (state.startsWith("repository-")) {
+          await page
+            .getByRole("searchbox", {
+              name: "Search repositories",
+              exact: true,
+            })
+            .click();
+        } else if (state !== "mobile-navigation") {
           const modal = page.getByRole("dialog");
           await (
             (await modal.count())
@@ -277,7 +284,77 @@ try {
         })
         .waitFor();
       await page.locator('img[alt^="After fix"]').waitFor();
+      const repositoryButton = page.getByRole("button", {
+        name: /^Choose repository:/,
+      });
+      assert.equal(await repositoryButton.innerText(), "hexmix");
+      assert.equal(
+        await page.getByRole("link", { name: "Manage GitHub access" }).count(),
+        0,
+      );
+      await repositoryButton.click();
+      await page
+        .getByRole("searchbox", { name: "Search repositories", exact: true })
+        .fill("missing-repository");
+      await page
+        .getByText("No repositories match your search.", { exact: true })
+        .waitFor();
+      await audit("repository-search-empty");
+      await page
+        .getByRole("searchbox", { name: "Search repositories", exact: true })
+        .fill("hex");
+      await audit("repository-menu");
+      await page
+        .getByRole("searchbox", { name: "Search repositories", exact: true })
+        .focus();
+      await page.keyboard.press("Shift+Tab");
+      assert(
+        await page
+          .getByRole("dialog", { name: "Choose repository", exact: true })
+          .evaluate((el) => el.contains(document.activeElement)),
+      );
+      await page.keyboard.press("Tab");
+      assert(
+        await page
+          .getByRole("searchbox", { name: "Search repositories", exact: true })
+          .evaluate((el) => el === document.activeElement),
+      );
+
+      assert.equal(
+        await page
+          .getByRole("link", { name: "Manage GitHub access" })
+          .getAttribute("href"),
+        "/api/integrations/github/start?returnTo=reviews",
+      );
+      await page
+        .getByRole("button", { name: "gholtzap/hexmix", exact: true })
+        .click();
+      await page
+        .getByRole("searchbox", { name: "Search repositories", exact: true })
+        .waitFor({ state: "hidden" });
+      await repositoryButton.click();
+      assert.equal(
+        await page
+          .getByRole("searchbox", { name: "Search repositories", exact: true })
+          .inputValue(),
+        "",
+      );
+      await page.keyboard.press("Escape");
+      await page
+        .getByRole("searchbox", { name: "Search repositories", exact: true })
+        .waitFor({ state: "hidden" });
       await audit("image-collapsed");
+      if (process.argv.includes("--source-only")) {
+        connected = false;
+        await page.reload();
+        await page
+          .getByRole("heading", { name: "Connect a repository" })
+          .waitFor();
+        await audit("disconnected");
+        await context.close();
+        continue;
+      }
+
       await page
         .getByRole("button", { name: "Show change outlines", exact: true })
         .click();
