@@ -127,7 +127,11 @@ test(
         "UPDATE lux_prepaid_accounts SET available_usd_micros=1000000 WHERE owner=$1",
         [owner],
       );
+      const enqueueStartedAt = Date.now();
       const run = await enqueue(store, saved.agent.id);
+      const enqueueFinishedAt = Date.now();
+      assert(run.deadline >= enqueueStartedAt + 86_400_000);
+      assert(run.deadline <= enqueueFinishedAt + 86_400_000);
       await assert.rejects(
         continueRun(store, run.id, {
           requestId: randomUUID(),
@@ -137,7 +141,6 @@ test(
         }),
         /new run/i,
       );
-      assert.equal(run.deadline - Date.parse(run.createdAt), 86_400_000);
       assert.equal(
         Number(
           (
