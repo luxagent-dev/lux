@@ -42,7 +42,9 @@ try {
     "login-credentials-v1",
     "continue-run-v1",
     "software-computer-v1",
+    "repair-v1",
   ]);
+  runner.publishRepair = (run, payload) => rpc("repair", "publish", [payload]);
   if (boot.login)
     runner.executor.login = {
       projectId: boot.run.snapshot.project.id,
@@ -132,4 +134,5 @@ try {
   process.exitCode = 1;
 } finally {
   await runner.executor.close();
+  await runner.closeRepair(runId);
 }

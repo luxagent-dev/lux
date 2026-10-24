@@ -1,0 +1,150 @@
+import { ensure } from "./domain.ts";
+import type { Run, Snapshot } from "./domain.ts";
+import type { Storage } from "./storage.ts";
+import type { PostgresStore } from "./postgres.ts";
+import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import type { RepairGithub } from "./repair-github.ts";
+import { repairSettingsSchema } from "./repair-plan.ts";
+import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
+export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
+export type RepairRequest = RepairRequestInput & { findingId: string };
+export async function prepareRepair(
+  store: Storage,
+  input: RepairRequest,
+  injected?: RepairGithub,
+): Promise<RepairPreparation> {
+  const finding = await store.get("finding", input.findingId);
+  ensure(
+    finding.status === "confirmed" && !finding.duplicateOf,
+    "Only a confirmed, distinct bug can produce a fix.",
+    409,
+  );
+  const source = await store.get("run", finding.runId);
+  ensure(
+    ["completed", "stopped"].includes(source.state) && !source.uncertainWrite,
+    "Finish the source run and reconcile its writes first.",
+    409,
+  );
+  ensure(
+    !(await store.forRun("resource", source.id)).some(
+      (r) => r.state !== "complete",
+    ),
+    "Finish source cleanup before fixing code.",
+    409,
+  );
+  const project = await store.get("project", finding.projectId);
+  const settings = repairSettingsSchema.parse(project.repairSettings);
+  ensure(settings.enabled, "Enable Hexmix fixes for this project first.", 409);
+  const previous = (await store.list("run"))
+    .filter((r) => r.repair?.findingId === finding.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  ensure(
+    !previous || input.feedback || input.retry,
+    "This finding already has a fix attempt. Open that attempt before starting another.",
+    409,
+  );
+  if (previous && input.retry) {
+    ensure(
+      !previous.repairResult &&
+        !previous.repairPublishing &&
+        ["completed", "stopped", "failed", "blocked"].includes(
+          previous.state,
+        ) &&
+        previous.repair!.revision < 3,
+      "This attempt cannot be retried automatically. Reconcile any publication first.",
+      409,
+    );
+  }
+  if (previous && !input.retry) {
+    ensure(
+      previous.repairResult && previous.repair!.revision < 3,
+      "A fix permits at most three reviewed versions.",
+      409,
+    );
+    ensure(
+      input.sha === previous.repairResult.commit,
+      "The reviewed commit changed. Reload the fix.",
+      409,
+    );
+    ensure(
+      ["completed", "stopped", "failed", "blocked"].includes(previous.state),
+      "Wait for the current fix attempt to end.",
+      409,
+    );
+  }
+  const api =
+    injected || (await repairGithub(store as PostgresStore, settings));
+  await validateRepairRepository(api);
+  const base = await api("/repos/gholtzap/hexmix/git/ref/heads/main");
+  if (previous?.repairResult)
+    ensure(
+      previous.repair!.baseSha === base.object.sha,
+      "Main changed. Review the current base before another fix version.",
+      409,
+    );
+  if (previous?.repairResult) {
+    const pr = await api(
+      `/repos/gholtzap/hexmix/pulls/${previous.repairResult.number}`,
+    );
+    ensure(
+      pr.state === "open" &&
+        pr.head.sha === previous.repairResult.commit &&
+        pr.head.ref === previous.repair!.branch &&
+        pr.base.ref === "main",
+      "The reviewed PR changed. Reload it before another attempt.",
+      409,
+    );
+  }
+  const snapshot: Snapshot = {
+    project,
+    agent: {
+      ...source.snapshot.agent,
+      mode: "first",
+      intervalMinutes: 0,
+      cronExpression: undefined,
+      regression: undefined,
+      software: undefined,
+      mcpTools: [],
+      maxMinutes: settings.maxMinutes,
+      maxCostCents: settings.maxCostCents,
+      maxActions: 60,
+      task: `Fix only this confirmed bug: ${finding.title}`,
+    },
+  };
+  return {
+    snapshot,
+    repair: {
+      findingId: finding.id,
+      repository: settings.repository,
+      baseSha: base.object.sha,
+      startSha: previous?.repairResult?.commit || base.object.sha,
+      branch: previous?.repair?.branch || `lux/fix-${finding.id}`,
+      title: finding.title.slice(0, 200),
+      expected: finding.expected,
+      actual: finding.actual,
+      steps: finding.steps,
+      feedback: input.feedback,
+      pullNumber: previous?.repairResult?.number,
+      revision: (previous?.repair?.revision || 0) + 1,
+    },
+  };
+}
+export async function repairStatus(store: Storage, projectId: string) {
+  const project = await store.get("project", projectId);
+  const runs = (await store.list("run")).filter(
+    (r) => r.repair && r.snapshot.project.id === projectId,
+  );
+  return {
+    settings:
+      project.repairSettings || repairSettingsSchema.parse({ enabled: false }),
+    attempts: runs.map((r) => ({
+      id: r.id,
+      state: r.state,
+      error: r.error,
+      publicationPending: r.repairPublishing && !r.repairResult,
+      repair: r.repair,
+      result: r.repairResult,
+    })),
+    reviewUrl: process.env.LUX_REVIEW_QUEUE_URL || null,
+  };
+}

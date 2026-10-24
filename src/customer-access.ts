@@ -64,9 +64,14 @@ export function requiredScope(
     return "cleanup";
   if (/\/account\/(?:openai-key|webhook(?:\/(?:test|mention))?)$/.test(path))
     return "credentials";
+  if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
   if (/\/(?:login-)?credentials$/.test(path)) return "credentials";
   if (method === "DELETE" || /\/cleanup$/.test(path)) return "cleanup";
-  if (/\/runs$|\/control$|\/verify-fix$|\/preflight$|\/continue$/.test(path))
+  if (
+    /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$/.test(
+      path,
+    )
+  )
     return "run";
   return "write";
 }

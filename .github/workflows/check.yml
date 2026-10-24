@@ -22,7 +22,7 @@ jobs:
       - run: npx playwright install --with-deps --only-shell chromium
       # The Linux runner must permit Chromium's user-namespace sandbox.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: sudo apt-get update && sudo apt-get install -y podman passt
+      - run: sudo apt-get update && sudo apt-get install -y podman passt ffmpeg
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
       - if: always()
@@ -38,5 +38,8 @@ jobs:
             test-results/provider-billing/acceptance.json
             test-results/continuation-cost/acceptance.json
             test-results/agent-traces/receipt.json
+            artifacts/repair/ui/
+            artifacts/repair/lintapple-*.json
+            artifacts/repair/api-report.json
           if-no-files-found: warn
           retention-days: 14

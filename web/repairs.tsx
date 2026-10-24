@@ -1,0 +1,260 @@
+import { useEffect, useState } from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Input } from "@cloudflare/kumo/components/input";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import type { RequestFn } from "./model.ts";
+import type {
+  RepairSettings,
+  RepairPlan,
+  RepairResult,
+} from "../src/repair-plan.ts";
+import { StatusBadge } from "./ui.tsx";
+type Status = {
+  settings: RepairSettings;
+  reviewUrl: string | null;
+  attempts: {
+    id: string;
+    state: string;
+    error?: string;
+    publicationPending?: boolean;
+    repair: RepairPlan;
+    result?: RepairResult;
+  }[];
+};
+export function Repairs({
+  projectId,
+  findingId,
+  request,
+  onChange,
+}: {
+  projectId: string;
+  findingId?: string;
+  request: RequestFn;
+  onChange?: () => void;
+}) {
+  const [status, setStatus] = useState<Status>();
+  const [settings, setSettings] = useState<RepairSettings>();
+  const [installations, setInstallations] = useState<
+    { installation_id: number; account_login: string }[]
+  >([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    const value = await request<Status>(`/api/projects/${projectId}/repairs`);
+    setStatus(value);
+    setSettings(value.settings);
+  };
+  useEffect(() => {
+    let current = true;
+    setStatus(undefined);
+    setSettings(undefined);
+    void request<Status>(`/api/projects/${projectId}/repairs`)
+      .then((value) => {
+        if (current) {
+          setStatus(value);
+          setSettings(value.settings);
+        }
+      })
+      .catch((cause) => {
+        if (current) setError(cause.message);
+      });
+    void request<{ installations: typeof installations }>(
+      "/api/deployments/github",
+    )
+      .then((value) => {
+        if (current) setInstallations(value.installations);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [projectId, request]);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      await load();
+      onChange?.();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not update fixes.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const attempts =
+    status?.attempts.filter(
+      (a) => !findingId || a.repair.findingId === findingId,
+    ) || [];
+  const latest = attempts[0];
+  return (
+    <LayerCard className="panel repair-panel">
+      <h3>Hexmix fixes</h3>
+      {status ? (
+        <Button
+          variant="secondary"
+          disabled={busy}
+          onClick={() => void act(async () => {})}
+        >
+          Refresh fixes
+        </Button>
+      ) : null}
+      {settings ? (
+        <form
+          className="repair-settings"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act(() =>
+              request(`/api/projects/${projectId}/repairs`, "PUT", {
+                ...settings,
+                installationId:
+                  settings.installationId || installations[0]?.installation_id,
+              }),
+            );
+          }}
+        >
+          <Checkbox
+            label="Create draft PRs for new confirmed bugs"
+            checked={settings.enabled}
+            onCheckedChange={(value) =>
+              setSettings({ ...settings, enabled: value === true })
+            }
+            disabled={busy}
+          />
+          {installations.length ? (
+            <label className="repair-account">
+              GitHub account
+              <select
+                value={String(
+                  settings.installationId ||
+                    installations[0]?.installation_id ||
+                    "",
+                )}
+                onChange={(event) =>
+                  setSettings({
+                    ...settings,
+                    installationId: Number(event.target.value),
+                  })
+                }
+              >
+                {installations.map((item) => (
+                  <option
+                    key={item.installation_id}
+                    value={String(item.installation_id)}
+                  >
+                    {item.account_login}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <div className="repair-limits">
+            <Input
+              label="Minutes per fix"
+              type="number"
+              min={1}
+              max={20}
+              value={settings.maxMinutes}
+              onChange={(event) =>
+                setSettings({
+                  ...settings,
+                  maxMinutes: Number(event.target.value),
+                })
+              }
+            />
+            <Input
+              label="Cost limit per fix (cents)"
+              type="number"
+              min={1}
+              max={500}
+              value={settings.maxCostCents}
+              onChange={(event) =>
+                setSettings({
+                  ...settings,
+                  maxCostCents: Number(event.target.value),
+                })
+              }
+            />
+          </div>
+          <p className="hint">
+            gholtzap/hexmix · Up to 3 automatic fixes per day. You control
+            merges.
+          </p>
+          <div className="actions">
+            <Button type="submit" variant="secondary" disabled={busy}>
+              Save fix settings
+            </Button>
+            {!installations.length ? (
+              <a href="/api/integrations/github/start">Connect GitHub</a>
+            ) : null}
+          </div>
+        </form>
+      ) : !error ? (
+        <p>Loading fix settings…</p>
+      ) : null}
+      {findingId && settings?.enabled && !latest ? (
+        <Button
+          disabled={busy}
+          onClick={() =>
+            void act(() =>
+              request(`/api/findings/${findingId}/repair`, "POST", {}),
+            )
+          }
+        >
+          Create draft fix
+        </Button>
+      ) : null}
+      {latest ? (
+        <div className="repair-result">
+          <StatusBadge value={latest.result?.state || latest.state} />
+          <a href={`#run/${latest.id}`}>View fix run</a>
+          {findingId &&
+          !latest.result &&
+          !latest.publicationPending &&
+          ["completed", "stopped", "failed", "blocked"].includes(
+            latest.state,
+          ) &&
+          latest.repair.revision < 3 ? (
+            <Button
+              disabled={busy}
+              onClick={() =>
+                void act(() =>
+                  request(`/api/findings/${findingId}/repair`, "POST", {
+                    retry: true,
+                  }),
+                )
+              }
+            >
+              Retry fix
+            </Button>
+          ) : null}
+          {latest.result ? (
+            <>
+              <a href={latest.result.url} target="_blank" rel="noreferrer">
+                PR #{latest.result.number}
+              </a>
+              {status?.reviewUrl ? (
+                <a href={status.reviewUrl} target="_blank" rel="noreferrer">
+                  Review fix
+                </a>
+              ) : null}
+            </>
+          ) : null}
+          {latest.error ? (
+            <p role="alert" className="form-error">
+              {latest.error}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </LayerCard>
+  );
+}

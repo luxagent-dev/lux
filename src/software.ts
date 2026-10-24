@@ -8,7 +8,7 @@ import { allowedSoftwareCommand, softwareSecretName } from "./software-plan.ts";
 
 const MAX_OUTPUT = 30_000;
 
-async function execute(
+export async function execute(
   file: string,
   args: string[],
   cwd: string,

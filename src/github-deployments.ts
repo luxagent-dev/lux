@@ -59,7 +59,7 @@ function githubJwt() {
   return `${body}.${signature}`;
 }
 
-async function github<T>(
+export async function github<T>(
   path: string,
   token: string,
   init?: RequestInit,
@@ -114,7 +114,10 @@ async function exchangeUserToken(body: Record<string, string>) {
   return token.data;
 }
 
-async function userAccessToken(store: PostgresStore, installationId: number) {
+export async function userAccessToken(
+  store: PostgresStore,
+  installationId: number,
+) {
   return store.transaction(async () => {
     const row = (
       await store.query(
