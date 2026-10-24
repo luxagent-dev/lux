@@ -10,6 +10,14 @@ import { createLux } from "./local-server.ts";
 import { listReviews, decideReview } from "../src/reviews.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-reviews-"));
 const output = "artifacts/reviews/ui";
+const headingOnly = process.argv.includes("--heading-only");
+const tooltipsOnly = process.argv.includes("--tooltips-only");
+const recordFindings = process.argv.includes("--record-findings");
+const longTitle =
+  "Keep the latest theme when an earlier paste loads slowly, even when several downloads finish in a different order";
+const headingRepository = headingOnly
+  ? "an-organization-with-a-very-long-account-name/hexmix"
+  : "gholtzap/hexmix";
 await mkdir(output, { recursive: true });
 const app = await createLux({ directory, port: 0, worker: false });
 const sha = "a".repeat(40),
@@ -80,7 +88,7 @@ execFileSync("ffmpeg", [
 const api = async (path: string, method = "GET", body?: any): Promise<any> => {
   calls.push({ path, method, body });
   if (path === "/user") return { login: "human" };
-  if (path === "/repos/gholtzap/hexmix")
+  if (path === `/repos/${headingRepository}`)
     return {
       default_branch: "main",
       permissions: { push: true },
@@ -145,7 +153,7 @@ app.server.on("request", async (req, res) => {
         };
       else if (url.pathname.endsWith("/repositories"))
         result = {
-          repositories: [{ id: 1, full_name: "gholtzap/hexmix" }],
+          repositories: [{ id: 1, full_name: headingRepository }],
           hasMore: false,
         };
       else if (url.pathname.endsWith("/search")) {
@@ -196,6 +204,7 @@ try {
   for (const width of process.argv.includes("--desktop") ? [1440] : [390, 1440])
     for (const theme of ["light", "dark"] as const) {
       reset();
+      if (headingOnly) pulls[0].title = longTitle;
       empty = false;
       fail = false;
       connected = true;
@@ -207,23 +216,32 @@ try {
       });
       const page = await context.newPage();
       page.setDefaultTimeout(15000);
-      const audit = async (state: string) => {
-        if (state.startsWith("repository-")) {
-          await page
-            .getByRole("searchbox", {
-              name: "Search repositories",
-              exact: true,
-            })
-            .click();
-        } else if (state !== "mobile-navigation") {
-          const modal = page.getByRole("dialog");
-          await (
-            (await modal.count())
-              ? modal.getByRole("heading").first()
-              : page.getByRole("heading", { level: 1 })
-          ).click();
+      const headerAction = async (name: string) => {
+        await page
+          .getByRole("button", { name: "More review actions", exact: true })
+          .click();
+        await page.getByRole("menuitem", { name, exact: true }).click();
+        await page.getByRole("menu").waitFor({ state: "hidden" });
+      };
+      const audit = async (state: string, preserveReveal = false) => {
+        if (!preserveReveal) {
+          if (state.startsWith("repository-")) {
+            await page
+              .getByRole("searchbox", {
+                name: "Search repositories",
+                exact: true,
+              })
+              .click();
+          } else if (state !== "mobile-navigation") {
+            const modal = page.getByRole("dialog");
+            await (
+              (await modal.count())
+                ? modal.getByRole("heading").first()
+                : page.getByRole("heading", { level: 1 })
+            ).click();
+          }
+          await page.mouse.move(0, 0);
         }
-        await page.mouse.move(0, 0);
         await page.waitForFunction(async () => {
           await new Promise((r) =>
             requestAnimationFrame(() => requestAnimationFrame(r)),
@@ -261,11 +279,12 @@ try {
           path: `${output}/${width}-${theme}-${state}.png`,
           fullPage: true,
         });
-        assert.deepEqual(
-          report.findings,
-          [],
-          `${width} ${state}: ${JSON.stringify(report.findings)}`,
-        );
+        if (!headingOnly && !tooltipsOnly && !recordFindings)
+          assert.deepEqual(
+            report.findings,
+            [],
+            `${width} ${state}: ${JSON.stringify(report.findings)}`,
+          );
       };
       await page.goto(app.origin + "/#agents");
       await page
@@ -280,13 +299,177 @@ try {
         .click();
       await page
         .getByRole("heading", {
-          name: "Separate removal from saved-palette actions",
+          name: headingOnly
+            ? longTitle
+            : "Separate removal from saved-palette actions",
         })
         .waitFor();
       await page.locator('img[alt^="After fix"]').waitFor();
+      if (tooltipsOnly) {
+        for (const name of ["Description", "More review actions"]) {
+          const button = page.getByRole("button", { name, exact: true });
+          const tooltip = page
+            .locator(".control-tooltip")
+            .filter({ has: button })
+            .getByRole("tooltip");
+          for (const action of ["hover", "focus"] as const) {
+            await page.mouse.move(0, 0);
+            await button.blur();
+            await button[action]();
+            await tooltip.waitFor({ state: "visible" });
+            await audit(
+              `${name.toLowerCase().replaceAll(" ", "-")}-${action}`,
+              true,
+            );
+            const bounds = await tooltip.boundingBox();
+            assert(bounds);
+            assert(
+              bounds.x >= 0 && bounds.x + bounds.width <= width,
+              `${name} leaves the viewport: ${JSON.stringify(bounds)}`,
+            );
+            assert(
+              await page.evaluate(
+                () =>
+                  document.documentElement.scrollWidth <= window.innerWidth + 1,
+              ),
+              "The tooltip causes horizontal page overflow",
+            );
+            await page.keyboard.press("Escape");
+            await tooltip.waitFor({ state: "hidden" });
+          }
+          await button.blur();
+        }
+        await context.close();
+        continue;
+      }
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Review help", exact: true })
+          .count(),
+        0,
+      );
+      if (headingOnly) {
+        const title = page.locator(".review-title h2");
+        const reference = page.locator(".review-reference a");
+        const titleBox = await title.boundingBox();
+        const referenceBox = await reference.boundingBox();
+        assert(titleBox && referenceBox);
+        assert(
+          Math.abs(
+            titleBox.y +
+              titleBox.height / 2 -
+              (referenceBox.y + referenceBox.height / 2),
+          ) < 2,
+        );
+        assert(titleBox.x + titleBox.width <= referenceBox.x);
+        for (const item of [title, reference]) {
+          const label = item.locator(".truncated-text-label");
+          assert(await label.evaluate((el) => el.scrollWidth > el.clientWidth));
+          const initial = await page.locator(".review-header").boundingBox();
+          await item.hover();
+          const full = item.locator(".truncated-text-full");
+          await full.waitFor({ state: "visible" });
+          assert.equal(await full.innerText(), await label.innerText());
+          const expanded = await full.boundingBox();
+          const controls = await page
+            .locator(".review-header-controls")
+            .boundingBox();
+          assert(expanded && controls);
+          if (width > 760) assert(expanded.x + expanded.width <= controls.x);
+          else assert(expanded.y >= controls.y + controls.height);
+          const colors = await full.evaluate((el) => ({
+            text: getComputedStyle(el).color,
+            label: getComputedStyle(
+              el.parentElement!.querySelector(".truncated-text-label")!,
+            ).color,
+            background: getComputedStyle(el).backgroundColor,
+            header: getComputedStyle(el.closest(".review-header")!)
+              .backgroundColor,
+          }));
+          assert.equal(colors.text, colors.label);
+          assert.equal(colors.background, colors.header);
+          assert.deepEqual(
+            await page.locator(".review-header").boundingBox(),
+            initial,
+          );
+          await audit(
+            item === title ? "heading-title-hover" : "heading-reference-hover",
+            true,
+          );
+          await page.keyboard.press("Escape");
+          await full.waitFor({ state: "hidden" });
+          await page.mouse.move(0, 0);
+          await item.focus();
+          await full.waitFor({ state: "visible" });
+          await audit(
+            item === title ? "heading-title-focus" : "heading-reference-focus",
+            true,
+          );
+          await page.keyboard.press("Escape");
+          await full.waitFor({ state: "hidden" });
+          await item.blur();
+        }
+        assert.equal(
+          await reference.getAttribute("href"),
+          `https://github.com/${headingRepository}/pull/1`,
+        );
+        await audit("heading-collapsed");
+        await context.close();
+        continue;
+      }
       const repositoryButton = page.getByRole("button", {
         name: /^Choose repository:/,
       });
+      assert(
+        await page
+          .getByRole("button", { name: "Description", exact: true })
+          .evaluate((el) => !!el.closest(".review-header")),
+      );
+      assert(
+        await page
+          .getByRole("tab", { name: "After", exact: true })
+          .evaluate((el) => !!el.closest(".review-header")),
+      );
+      const more = page.getByRole("button", {
+        name: "More review actions",
+        exact: true,
+      });
+      const primaryControls = await Promise.all([
+        page
+          .getByRole("button", { name: "Description", exact: true })
+          .boundingBox(),
+        page.getByRole("tab", { name: "After", exact: true }).boundingBox(),
+        more.boundingBox(),
+      ]);
+      assert(
+        primaryControls.every(
+          (box) =>
+            box &&
+            Math.abs(
+              box.y +
+                box.height / 2 -
+                (primaryControls[0]!.y + primaryControls[0]!.height / 2),
+            ) < 3,
+        ),
+        "Primary review controls must share one row",
+      );
+      await more.click();
+      assert.equal(
+        await page
+          .getByRole("menuitem", { name: "Previous review", exact: true })
+          .getAttribute("aria-disabled"),
+        "true",
+      );
+      await audit("more-menu", true);
+      const menuBounds = await page.getByRole("menu").boundingBox();
+      assert(
+        menuBounds &&
+          menuBounds.x >= 0 &&
+          menuBounds.x + menuBounds.width <= width,
+      );
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "hidden" });
+      assert(await more.evaluate((el) => document.activeElement === el));
       assert.equal(await repositoryButton.innerText(), "hexmix");
       assert.equal(
         await page.getByRole("link", { name: "Manage GitHub access" }).count(),
@@ -368,13 +551,9 @@ try {
       assert.equal(await page.locator(".change-outline:visible").count(), 2);
       await page.getByRole("tab", { name: "After", exact: true }).click();
       const download = page.waitForEvent("download");
-      await page
-        .getByRole("button", { name: "Download before evidence", exact: true })
-        .click();
+      await headerAction("Download before evidence");
       assert.equal((await download).suggestedFilename(), "pr-1-before.png");
-      await page
-        .getByRole("button", { name: "Copy pull request link", exact: true })
-        .click();
+      await headerAction("Copy pull request link");
       assert.equal(
         await page.evaluate(() => navigator.clipboard.readText()),
         "https://github.com/gholtzap/hexmix/pull/1",
@@ -469,6 +648,12 @@ try {
         .getByRole("button", { name: "Fullscreen", exact: true })
         .click();
       await page.waitForFunction(() => !!document.fullscreenElement);
+      await page.waitForFunction(
+        () =>
+          !!document.fullscreenElement?.querySelector(
+            ".comparison-heading [role=tab]",
+          ),
+      );
       await page
         .getByRole("button", { name: "Exit fullscreen", exact: true })
         .click();
@@ -499,18 +684,14 @@ try {
             c.body.body.includes("Keep the active palette selected."),
         ),
       );
-      await page
-        .getByRole("button", { name: "Next review", exact: true })
-        .click();
+      await headerAction("Next review");
       assert(
         await page
           .getByRole("button", { name: "Merge to main", exact: true })
           .isDisabled(),
       );
       await audit("draft");
-      await page
-        .getByRole("button", { name: "Next review", exact: true })
-        .click();
+      await headerAction("Next review");
       await page
         .getByRole("button", { name: "Merge to main", exact: true })
         .click();
@@ -532,23 +713,12 @@ try {
       await page
         .getByText("Closed pull request #1.", { exact: true })
         .waitFor();
-      await page
-        .getByRole("button", { name: "Review history", exact: true })
-        .click();
+      await headerAction("Review history");
       await audit("history");
       await page
         .getByRole("button", { name: "Close Review history", exact: true })
         .click();
-      await page
-        .getByRole("button", { name: "Review help", exact: true })
-        .click();
-      await audit("help");
-      await page
-        .getByRole("button", { name: "Close Review help", exact: true })
-        .click();
-      await page
-        .getByRole("button", { name: "Pull request details", exact: true })
-        .click();
+      await headerAction("Pull request details");
       await audit("details");
       await page
         .getByRole("button", {
@@ -568,9 +738,7 @@ try {
       const current = pulls.find((p) => p.number === 3)!;
       const savedBody = current.body;
       current.body = "";
-      await page
-        .getByRole("button", { name: "Refresh queue", exact: true })
-        .click();
+      await headerAction("Refresh queue");
       await page
         .getByRole("heading", {
           name: "Comparison evidence is missing",
@@ -580,9 +748,7 @@ try {
       await audit("missing-evidence");
       current.body = savedBody;
       mediaFailed = true;
-      await page
-        .getByRole("button", { name: "Refresh queue", exact: true })
-        .click();
+      await headerAction("Refresh queue");
       await page
         .getByRole("alert")
         .filter({ hasText: "could not load" })
@@ -591,9 +757,7 @@ try {
       await audit("media-error");
       mediaFailed = false;
       fail = true;
-      await page
-        .getByRole("button", { name: "Refresh queue", exact: true })
-        .click();
+      await headerAction("Refresh queue");
       await page
         .getByRole("heading", { name: "Could not load GitHub" })
         .waitFor();
@@ -619,28 +783,41 @@ try {
   empty = false;
   fail = false;
   reset();
-  const result = await promisify(execFile)(
-    "npm",
-    [
-      "run",
-      "--silent",
-      "lint:ui",
-      "--",
-      "--ready",
-      "[data-review-ready]",
-      "--json",
-    ],
-    {
-      env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
-      timeout: 60000,
-      maxBuffer: 2e6,
-    },
-  );
-  await writeFile("artifacts/reviews/lintapple.json", result.stdout);
+  if (!headingOnly && !tooltipsOnly && !recordFindings) {
+    const result = await promisify(execFile)(
+      "npm",
+      [
+        "run",
+        "--silent",
+        "lint:ui",
+        "--",
+        "--ready",
+        "[data-review-ready]",
+        "--interactions",
+        "test/review-tooltip-interactions.json",
+        "--json",
+      ],
+      {
+        env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
+        timeout: 60000,
+        maxBuffer: 2e6,
+      },
+    );
+    await writeFile("artifacts/reviews/lintapple.json", result.stdout);
+  }
 } finally {
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
   await browser.close();
   await app.close();
   await rm(directory, { recursive: true, force: true });
 }
-console.log(`Passed ${reports.length} review UI states.`);
+const findings = reports.reduce(
+  (total, report) => total + report.findings.length,
+  0,
+);
+if ((headingOnly || tooltipsOnly || recordFindings) && findings) {
+  console.log(
+    `${tooltipsOnly ? "Tooltip" : headingOnly ? "Heading" : "Review"} interactions passed; ${findings} UI findings across ${reports.length} states.`,
+  );
+  process.exitCode = 1;
+} else console.log(`Passed ${reports.length} review UI states.`);

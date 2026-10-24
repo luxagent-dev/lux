@@ -2,9 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Popover } from "@cloudflare/kumo/components/popover";
+import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { Input } from "@cloudflare/kumo/components/input";
 import {
   ControlTooltip,
+  TruncatedText,
   DialogFrame,
   useInertBackground,
   containTabFocus,
@@ -26,7 +29,6 @@ import {
   IconFiles2Outline18 as Copy,
   IconAlarmClockOutline18 as History,
   IconXmarkOutline18 as Close,
-  IconLifeRingOutline18 as Help,
   IconDesktopArrowDownOutline18 as Download,
 } from "nucleo-ui-essential-outline-18";
 
@@ -328,6 +330,13 @@ function ReviewSession({
     [page, setPage] = useState(1),
     [mobile, setMobile] = useState(false);
   const [queueRoot, setQueueRoot] = useState<HTMLDivElement | null>(null);
+  const [comparisonControls, setComparisonControls] =
+    useState<HTMLDivElement | null>(null);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const [moreMenu, setMoreMenu] = useState<HTMLDivElement | null>(null);
+  useInertBackground(
+    moreMenu?.querySelector<HTMLElement>('[role="menu"]') ?? null,
+  );
   const root = useRef<HTMLDivElement>(null),
     trigger = useRef<HTMLButtonElement>(null),
     lock = useRef(false),
@@ -623,62 +632,107 @@ function ReviewSession({
           </Button>
         </ControlTooltip>
         <div className="review-heading">
-          <h2>{bug?.title || "Review queue"}</h2>
+          <TruncatedText
+            className="review-title"
+            text={bug?.title || "Review queue"}
+          >
+            <h2 tabIndex={0} />
+          </TruncatedText>
           {bug && (
-            <a href={bug.url} target="_blank" rel="noreferrer">
-              {repository} · PR #{bug.id}
-              {bug.draft ? " · Draft" : ""}
-            </a>
+            <TruncatedText
+              className="review-reference"
+              text={`${repository} · PR #${bug.id}${bug.draft ? " · Draft" : ""}`}
+            >
+              <a href={bug.url} target="_blank" rel="noreferrer" />
+            </TruncatedText>
           )}
         </div>
         <nav className="review-header-controls" aria-label="Review navigation">
-          {icon(
-            "Previous review",
-            <Previous />,
-            () => select(bugs[index - 1]!.id),
-            unavailable || index <= 0,
-          )}
-          {icon(
-            "Next review",
-            <Next />,
-            () => select(bugs[index + 1]!.id),
-            unavailable || index >= bugs.length - 1,
-          )}
-          <ControlTooltip label="Pull request details">
-            <Button
-              variant="ghost"
-              shape="square"
-              aria-label="Pull request details"
-              aria-expanded={detailsOpen}
-              disabled={!bug}
-              onClick={() => setDetailsOpen((value) => !value)}
+          <div
+            className="review-comparison-controls"
+            ref={setComparisonControls}
+          />
+          <DropdownMenu>
+            <ControlTooltip label="More review actions">
+              <DropdownMenu.Trigger
+                render={
+                  <Button
+                    ref={moreTrigger}
+                    variant="ghost"
+                    shape="square"
+                    aria-label="More review actions"
+                  />
+                }
+              >
+                <DotsThreeIcon size={18} weight="bold" />
+              </DropdownMenu.Trigger>
+            </ControlTooltip>
+            <DropdownMenu.Content
+              ref={setMoreMenu}
+              align="end"
+              className="review-more-menu"
             >
-              <Info />
-            </Button>
-          </ControlTooltip>
-          {icon("Refresh queue", <Refresh />, () => void load(), loading)}
-          {icon("Review history", <History />, () => open("history"))}
-          {icon(
-            "Copy pull request link",
-            <Copy />,
-            () => void copyLink(),
-            !bug,
-          )}
-          {icon("Review help", <Help />, () => open("help"))}
-          {bug?.evidence && !bug.evidence.examples && (
-            <>
-              {icon(
-                "Download before evidence",
-                <Download />,
-                () => void download("before"),
+              <DropdownMenu.Item
+                icon={<Previous />}
+                disabled={unavailable || index <= 0}
+                onClick={() => select(bugs[index - 1]!.id)}
+              >
+                Previous review
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                icon={<Next />}
+                disabled={unavailable || index >= bugs.length - 1}
+                onClick={() => select(bugs[index + 1]!.id)}
+              >
+                Next review
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                icon={<Info />}
+                disabled={!bug}
+                onClick={() => setDetailsOpen((value) => !value)}
+              >
+                Pull request details
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                icon={<History />}
+                onClick={() => open("history")}
+              >
+                Review history
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                icon={<Copy />}
+                disabled={!bug}
+                onClick={() => void copyLink()}
+              >
+                Copy pull request link
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                icon={<Refresh />}
+                disabled={loading}
+                onClick={() => void load()}
+              >
+                Refresh queue
+              </DropdownMenu.Item>
+              {bug?.evidence && !bug.evidence.examples && (
+                <>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Item
+                    icon={<Download />}
+                    onClick={() => void download("before")}
+                  >
+                    Download before evidence
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    icon={<Download />}
+                    onClick={() => void download("after")}
+                  >
+                    Download after evidence
+                  </DropdownMenu.Item>
+                </>
               )}
-              {icon(
-                "Download after evidence",
-                <Download />,
-                () => void download("after"),
-              )}
-            </>
-          )}
+            </DropdownMenu.Content>
+          </DropdownMenu>
         </nav>
       </header>
       <div className="review-body">
@@ -709,11 +763,7 @@ function ReviewSession({
                 <h3>Pull request details</h3>
                 {icon("Close Pull request details", <Close />, () => {
                   setDetailsOpen(false);
-                  root.current
-                    ?.querySelector<HTMLButtonElement>(
-                      'button[aria-label="Pull request details"]',
-                    )
-                    ?.focus();
+                  moreTrigger.current?.focus();
                 })}
               </div>
               <div className="review-details">
@@ -770,6 +820,7 @@ function ReviewSession({
               onNotice={setNotice}
               leadingActions={leading}
               trailingActions={trailing}
+              controlsContainer={comparisonControls}
             />
           )}
           {(!bug?.evidence || loading || !!error) && (
@@ -821,9 +872,7 @@ function ReviewSession({
                     ? "Request changes"
                     : dialog === "details"
                       ? "Pull request details"
-                      : dialog === "history"
-                        ? "Review history"
-                        : "Review help"
+                      : "Review history"
             }
             onClose={() => {
               if (!busy) setDialog("");
@@ -836,12 +885,6 @@ function ReviewSession({
                 ) : (
                   <p>No review decisions in this session.</p>
                 )}
-              </div>
-            ) : dialog === "help" ? (
-              <div className="review-details">
-                <p>Outlines mark the changed area.</p>
-                <p>Request changes posts a PR comment.</p>
-                <p>Mark drafts ready on GitHub to merge.</p>
               </div>
             ) : (
               <form
