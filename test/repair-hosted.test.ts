@@ -330,7 +330,7 @@ test(
         {
           id: 81,
           user: { login: "gholtzap" },
-          body: `Changes requested for commit ${commit}:\n\nKeep the selected color on reload too.`,
+          body: `Changes requested for commit ${commit}:\n\nKeep the selected color on reload too.\n\n<!-- lux-review:${"b".repeat(64)} -->`,
         },
       ];
       await enqueueRepairFeedback(store);
@@ -339,7 +339,10 @@ test(
       assert.equal(updated[0]!.repair!.pullNumber, 123);
       assert.equal(updated[0]!.repair!.startSha, commit);
       assert.equal(updated[0]!.repair!.revision, 2);
-      assert.match(updated[0]!.repair!.feedback!, /reload/);
+      assert.equal(
+        updated[0]!.repair!.feedback,
+        "Keep the selected color on reload too.",
+      );
       await enqueueRepairFeedback(store);
       assert.equal((await store.list("run")).filter((r) => r.repair).length, 2);
       await mkdir("artifacts/repair", { recursive: true });

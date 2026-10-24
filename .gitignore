@@ -18,3 +18,5 @@ next-env.d.ts
 .lux-discord/
 
 /artifacts/repair/
+
+/artifacts/reviews/

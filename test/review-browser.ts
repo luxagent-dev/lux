@@ -1,0 +1,569 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve, dirname } from "node:path";
+import { realpathSync } from "node:fs";
+import { execFileSync, execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { chromium } from "playwright";
+import { createLux } from "./local-server.ts";
+import { listReviews, decideReview } from "../src/reviews.ts";
+const directory = await mkdtemp(join(tmpdir(), "lux-reviews-"));
+const output = "artifacts/reviews/ui";
+await mkdir(output, { recursive: true });
+const app = await createLux({ directory, port: 0, worker: false });
+const sha = "a".repeat(40),
+  calls: any[] = [];
+let empty = false,
+  fail = false,
+  connected = true,
+  mediaFailed = false;
+const focus = {
+  before: { x: 10, y: 10, width: 25, height: 30 },
+  after: { x: 10, y: 10, width: 25, height: 30 },
+};
+let pulls: any[] = [];
+const reset = () => {
+  pulls = Array.from({ length: 20 }, (_, i) => ({
+    number: i + 1,
+    title: i
+      ? "Keep the latest selected palette " + (i + 1)
+      : "Separate removal from saved-palette actions",
+    state: "open",
+    draft: i === 2,
+    head: { sha },
+    base: { ref: "main", repo: { full_name: "gholtzap/hexmix" } },
+    user: { login: "lux" },
+    body:
+      "```patch-review\n" +
+      JSON.stringify({
+        commit: sha,
+        kind: i === 1 ? "video" : "image",
+        before:
+          "https://media.example.test/before." + (i === 1 ? "mp4" : "png"),
+        after: "https://media.example.test/after." + (i === 1 ? "mp4" : "png"),
+        summary:
+          "Choose a saved palette. Removal has its own action so it is harder to select by mistake.",
+        steps: ["Open saved palettes", "Open the palette actions"],
+        ...(i === 1 ? {} : { focus }),
+      }) +
+      "\n```",
+  }));
+};
+reset();
+execFileSync("ffmpeg", [
+  "-hide_banner",
+  "-loglevel",
+  "error",
+  "-f",
+  "lavfi",
+  "-i",
+  "color=c=0x28485a:s=640x400:d=2",
+  "-pix_fmt",
+  "yuv420p",
+  "-y",
+  join(directory, "clip.mp4"),
+]);
+execFileSync("ffmpeg", [
+  "-hide_banner",
+  "-loglevel",
+  "error",
+  "-f",
+  "lavfi",
+  "-i",
+  "color=c=0x28485a:s=640x400",
+  "-frames:v",
+  "1",
+  "-y",
+  join(directory, "image.png"),
+]);
+const api = async (path: string, method = "GET", body?: any): Promise<any> => {
+  calls.push({ path, method, body });
+  if (path === "/user") return { login: "human" };
+  if (path === "/repos/gholtzap/hexmix")
+    return {
+      default_branch: "main",
+      permissions: { push: true },
+      allow_squash_merge: true,
+    };
+  if (path.includes("/pulls?"))
+    return empty ? [] : pulls.filter((p) => p.state === "open");
+  if (path.endsWith("/check-runs?per_page=100"))
+    return {
+      total_count: 1,
+      check_runs: [{ status: "completed", conclusion: "success" }],
+    };
+  if (path.endsWith("/status?per_page=100"))
+    return { total_count: 0, state: "pending" };
+  if (path.endsWith("/comments?per_page=100")) return [];
+  const number = Number(path.match(/\/(?:pulls|issues)\/(\d+)/)?.[1]);
+  const pr = pulls.find((p) => p.number === number);
+  if (method === "GET" && pr) return pr;
+  if (path.endsWith("/merge")) {
+    pr.state = "closed";
+    return { merged: true };
+  }
+  if (method === "PATCH") {
+    pr.state = "closed";
+    return pr;
+  }
+  if (path.endsWith("/comments")) return {};
+  throw new Error("Unexpected request " + path);
+};
+const original = app.server.listeners("request")[0] as any;
+app.server.removeAllListeners("request");
+app.server.on("request", async (req, res) => {
+  const url = new URL(req.url || "/", app.origin);
+  if (url.pathname.startsWith("/review-fixture/")) {
+    res.removeHeader("Content-Security-Policy");
+    const video = url.pathname.endsWith(".mp4");
+    if (mediaFailed) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": video ? "video/mp4" : "image/png" });
+    res.end(await readFile(join(directory, video ? "clip.mp4" : "image.png")));
+    return;
+  }
+  if (url.pathname.startsWith("/api/reviews")) {
+    try {
+      let body: any = {};
+      if (req.method === "POST") {
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        body = JSON.parse(Buffer.concat(chunks).toString());
+      }
+      if (fail) throw new Error("Reconnect GitHub in Settings.");
+      let result: any;
+      if (url.pathname === "/api/reviews")
+        result = {
+          configured: true,
+          installations: connected
+            ? [{ installation_id: 42, account_login: "gholtzap" }]
+            : [],
+        };
+      else if (url.pathname.endsWith("/repositories"))
+        result = {
+          repositories: [{ id: 1, full_name: "gholtzap/hexmix" }],
+          hasMore: false,
+        };
+      else if (url.pathname.endsWith("/search")) {
+        result = await listReviews(api, body);
+        result.bugs = result.bugs.map((b: any) => ({
+          ...b,
+          evidence: b.evidence
+            ? {
+                ...b.evidence,
+                before:
+                  app.origin +
+                  "/review-fixture/before." +
+                  (b.evidence.kind === "video" ? "mp4" : "png") +
+                  (mediaFailed ? "?failed=1" : ""),
+                after:
+                  app.origin +
+                  "/review-fixture/after." +
+                  (b.evidence.kind === "video" ? "mp4" : "png") +
+                  (mediaFailed ? "?failed=1" : ""),
+              }
+            : null,
+        }));
+      } else result = await decideReview(api, body);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(result));
+    } catch (e) {
+      res.writeHead(409, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: (e as Error).message }));
+    }
+    return;
+  }
+  return original(req, res);
+});
+const lintBin = execFileSync(
+  "npm",
+  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
+  { encoding: "utf8" },
+).trim();
+const { checkPage } = await import(
+  resolve(dirname(realpathSync(lintBin)), "../src/index.js")
+);
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const reports: any[] = [];
+try {
+  for (const width of process.argv.includes("--desktop") ? [1440] : [390, 1440])
+    for (const theme of ["light", "dark"] as const) {
+      reset();
+      empty = false;
+      fail = false;
+      connected = true;
+      mediaFailed = false;
+      const context = await browser.newContext({
+        viewport: { width, height: 1000 },
+        colorScheme: theme,
+        permissions: ["clipboard-read", "clipboard-write"],
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      const audit = async (state: string) => {
+        if (state !== "mobile-navigation") {
+          const modal = page.getByRole("dialog");
+          await (
+            (await modal.count())
+              ? modal.getByRole("heading").first()
+              : page.getByRole("heading", { level: 1 })
+          ).click();
+        }
+        await page.mouse.move(0, 0);
+        await page.waitForFunction(async () => {
+          await new Promise((r) =>
+            requestAnimationFrame(() => requestAnimationFrame(r)),
+          );
+          return document
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .every((a) => a.playState === "finished");
+        });
+        let report = await checkPage(page, policy);
+        if (
+          report.findings.length &&
+          report.findings.every(
+            (finding: any) => finding.status === "unresolved",
+          )
+        ) {
+          await writeFile(
+            `${output}/${width}-${theme}-${state}-initial.json`,
+            JSON.stringify(report, null, 2),
+          );
+          await page.waitForFunction(async () => {
+            await new Promise((r) =>
+              requestAnimationFrame(() => requestAnimationFrame(r)),
+            );
+            return true;
+          });
+          report = await checkPage(page, policy);
+        }
+        reports.push({ width, theme, state, ...report });
+        await writeFile(
+          `${output}/${width}-${theme}-${state}.json`,
+          JSON.stringify(report, null, 2),
+        );
+        await page.screenshot({
+          path: `${output}/${width}-${theme}-${state}.png`,
+          fullPage: true,
+        });
+        assert.deepEqual(
+          report.findings,
+          [],
+          `${width} ${state}: ${JSON.stringify(report.findings)}`,
+        );
+      };
+      await page.goto(app.origin + "/#agents");
+      await page
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
+      if (width === 390) {
+        await page.getByRole("button", { name: "More", exact: true }).click();
+        await audit("mobile-navigation");
+      }
+      await page
+        .getByRole("button", { name: "Review queue", exact: true })
+        .click();
+      await page
+        .getByRole("heading", {
+          name: "Separate removal from saved-palette actions",
+        })
+        .waitFor();
+      await page.locator('img[alt^="After fix"]').waitFor();
+      await audit("image-collapsed");
+      await page
+        .getByRole("button", { name: "Show change outlines", exact: true })
+        .click();
+      assert.equal(await page.locator(".change-outline:visible").count(), 0);
+      await page
+        .getByRole("button", { name: "Show change outlines", exact: true })
+        .click();
+      await page.getByRole("tab", { name: "Before", exact: true }).click();
+      await page.getByRole("tab", { name: "Both", exact: true }).click();
+      await audit("both-images");
+      assert.equal(await page.locator(".change-outline:visible").count(), 2);
+      await page.getByRole("tab", { name: "After", exact: true }).click();
+      const download = page.waitForEvent("download");
+      await page
+        .getByRole("button", { name: "Download before evidence", exact: true })
+        .click();
+      assert.equal((await download).suggestedFilename(), "pr-1-before.png");
+      await page
+        .getByRole("button", { name: "Copy pull request link", exact: true })
+        .click();
+      assert.equal(
+        await page.evaluate(() => navigator.clipboard.readText()),
+        "https://github.com/gholtzap/hexmix/pull/1",
+      );
+      await page
+        .getByRole("button", { name: "Toggle review queue", exact: true })
+        .click();
+      await page.locator(".review-queue-entry").first().waitFor();
+      assert.equal(await page.locator(".review-queue-entry").count(), 20);
+      await audit("queue-expanded");
+      await page.locator(".review-queue-entry").last().focus();
+      await page.waitForFunction(
+        () =>
+          ![...document.querySelectorAll(".review-queue-entry")]
+            .at(-1)
+            ?.classList.contains("queue-offscreen"),
+      );
+      await audit("queue-scrolled");
+      await page.locator(".review-queue-entry").nth(1).click();
+      if (width > 760)
+        await page
+          .getByRole("button", { name: "Close queue", exact: true })
+          .click();
+      await page
+        .getByRole("button", { name: "Play video", exact: true })
+        .waitFor();
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll("video")]
+          .filter((v) => v.getAttribute("aria-label"))
+          .every((v) => v.duration > 0),
+      );
+      await audit("video-collapsed");
+      await page.getByRole("tab", { name: "Both", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Play both videos", exact: true })
+        .click();
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll("video")]
+          .filter((v) => v.getAttribute("aria-label"))
+          .every((v) => !v.paused),
+      );
+      await page
+        .getByRole("button", { name: "Pause both videos", exact: true })
+        .click();
+      await audit("both-videos");
+      await page.getByRole("slider").press("End");
+      await page.getByRole("slider").press("Home");
+      await page
+        .getByRole("button", { name: "Sync timelines", exact: true })
+        .click();
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll("video[aria-label]")].every(
+          (v) => (v as HTMLVideoElement).controls,
+        ),
+      );
+      await audit("unlinked-videos");
+      await page
+        .getByRole("button", { name: "Sync timelines", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Playback settings", exact: true })
+        .click();
+      await audit("playback-menu");
+      await page
+        .getByRole("combobox", { name: "Playback speed" })
+        .selectOption("1.5");
+      await page.getByRole("checkbox", { name: "Mute", exact: true }).check();
+      await page
+        .getByRole("checkbox", { name: "Loop playback", exact: true })
+        .check();
+      await page
+        .getByRole("button", { name: "Forward 10 seconds", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Back 10 seconds", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Close Playback settings", exact: true })
+        .click();
+      assert(
+        await page
+          .locator("video[aria-label]")
+          .evaluateAll((videos) =>
+            videos.every(
+              (v) =>
+                (v as HTMLVideoElement).playbackRate === 1.5 &&
+                (v as HTMLVideoElement).muted,
+            ),
+          ),
+      );
+      await page
+        .getByRole("button", { name: "Fullscreen", exact: true })
+        .click();
+      await page.waitForFunction(() => !!document.fullscreenElement);
+      await page
+        .getByRole("button", { name: "Exit fullscreen", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Description", exact: true })
+        .click();
+      await audit("description");
+      await page
+        .getByRole("button", { name: "Close description", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Request changes", exact: true })
+        .click();
+      await page
+        .getByLabel("What should change?")
+        .fill("Keep the active palette selected.");
+      await audit("changes-dialog");
+      await page
+        .getByRole("button", { name: "Send request", exact: true })
+        .click();
+      await page
+        .getByText("Posted change request on pull request #2.", { exact: true })
+        .waitFor();
+      assert(
+        calls.some(
+          (c) =>
+            c.path.endsWith("/comments") &&
+            c.body.body.includes("Keep the active palette selected."),
+        ),
+      );
+      await page
+        .getByRole("button", { name: "Next review", exact: true })
+        .click();
+      assert(
+        await page
+          .getByRole("button", { name: "Merge to main", exact: true })
+          .isDisabled(),
+      );
+      await audit("draft");
+      await page
+        .getByRole("button", { name: "Next review", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Merge to main", exact: true })
+        .click();
+      await audit("merge-dialog");
+      await page
+        .getByRole("button", { name: "Merge to main", exact: true })
+        .click();
+      await page
+        .getByText("Merged pull request #4 to main.", { exact: true })
+        .waitFor();
+      assert(
+        calls.some((c) => c.path.endsWith("/merge") && c.body.sha === sha),
+      );
+      await page.getByRole("button", { name: "Close PR", exact: true }).click();
+      await audit("close-dialog");
+      await page
+        .getByRole("button", { name: "Close pull request", exact: true })
+        .click();
+      await page
+        .getByText("Closed pull request #1.", { exact: true })
+        .waitFor();
+      await page
+        .getByRole("button", { name: "Review history", exact: true })
+        .click();
+      await audit("history");
+      await page
+        .getByRole("button", { name: "Close Review history", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Review help", exact: true })
+        .click();
+      await audit("help");
+      await page
+        .getByRole("button", { name: "Close Review help", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Pull request details", exact: true })
+        .click();
+      await audit("details");
+      await page
+        .getByRole("button", {
+          name: "Close Pull request details",
+          exact: true,
+        })
+        .click();
+      await page
+        .getByRole("button", { name: "Move to back", exact: true })
+        .click();
+      await page
+        .getByRole("heading", {
+          name: "Keep the latest selected palette 3",
+          exact: true,
+        })
+        .waitFor();
+      const current = pulls.find((p) => p.number === 3)!;
+      const savedBody = current.body;
+      current.body = "";
+      await page
+        .getByRole("button", { name: "Refresh queue", exact: true })
+        .click();
+      await page
+        .getByRole("heading", {
+          name: "Comparison evidence is missing",
+          exact: true,
+        })
+        .waitFor();
+      await audit("missing-evidence");
+      current.body = savedBody;
+      mediaFailed = true;
+      await page
+        .getByRole("button", { name: "Refresh queue", exact: true })
+        .click();
+      await page
+        .getByRole("alert")
+        .filter({ hasText: "could not load" })
+        .first()
+        .waitFor();
+      await audit("media-error");
+      mediaFailed = false;
+      fail = true;
+      await page
+        .getByRole("button", { name: "Refresh queue", exact: true })
+        .click();
+      await page
+        .getByRole("heading", { name: "Could not load GitHub" })
+        .waitFor();
+      await audit("load-error");
+      fail = false;
+      empty = true;
+      await page
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+      await page
+        .getByRole("heading", { name: "Nothing waiting for review" })
+        .waitFor();
+      await audit("empty");
+      connected = false;
+      await page.reload();
+      await page
+        .getByRole("heading", { name: "Connect a repository" })
+        .waitFor();
+      await audit("disconnected");
+      await context.close();
+    }
+  connected = true;
+  empty = false;
+  fail = false;
+  reset();
+  const result = await promisify(execFile)(
+    "npm",
+    [
+      "run",
+      "--silent",
+      "lint:ui",
+      "--",
+      "--ready",
+      "[data-review-ready]",
+      "--json",
+    ],
+    {
+      env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
+      timeout: 60000,
+      maxBuffer: 2e6,
+    },
+  );
+  await writeFile("artifacts/reviews/lintapple.json", result.stdout);
+} finally {
+  await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}
+console.log(`Passed ${reports.length} review UI states.`);

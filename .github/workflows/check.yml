@@ -38,6 +38,7 @@ jobs:
             test-results/provider-billing/acceptance.json
             test-results/continuation-cost/acceptance.json
             test-results/agent-traces/receipt.json
+            artifacts/reviews/
             artifacts/repair/ui/
             artifacts/repair/lintapple-*.json
             artifacts/repair/api-report.json

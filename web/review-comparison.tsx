@@ -1,0 +1,558 @@
+import * as React from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
+import { Tabs } from "@cloudflare/kumo/components/tabs";
+import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import {
+  IconCheckOutline18 as Check,
+  IconLinkOutline18 as Link2,
+  IconWindowExpandBottomRightOutline18 as Maximize,
+  IconAspectRatioSquare2Outline18 as Minimize,
+  IconSlidersOutline18 as MoreHorizontal,
+  IconHalfDottedCirclePlayOutline18 as Play,
+  IconCircleInfoOutline18 as PanelLeft,
+  IconXmarkOutline18 as X,
+  IconCrosshairsOutline18 as SquareDashed,
+  IconLinkOutline18 as Unlink2,
+} from "nucleo-ui-essential-outline-18";
+import type { Review } from "../src/reviews.ts";
+import { timeLabel } from "./review-model.ts";
+type Props = {
+  review: Review;
+  onNotice: (message: string) => void;
+  leadingActions: React.ReactNode;
+  trailingActions: React.ReactNode;
+};
+
+export function ComparisonViewer({
+  review,
+  onNotice,
+  leadingActions,
+  trailingActions,
+}: Props) {
+  const before = React.useRef<HTMLVideoElement>(null);
+  const after = React.useRef<HTMLVideoElement>(null);
+  const player = React.useRef<HTMLElement>(null);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [synced, setSynced] = React.useState(true);
+  const [playing, setPlaying] = React.useState(false);
+  const [time, setTime] = React.useState(0);
+  const [durations, setDurations] = React.useState([0, 0]);
+  const [errors, setErrors] = React.useState([false, false]);
+  const [rate, setRate] = React.useState(1);
+  const [muted, setMuted] = React.useState(false);
+  const [loop, setLoop] = React.useState(false);
+  const [fullscreen, setFullscreen] = React.useState(false);
+  const [outlined, setOutlined] = React.useState(true);
+  const [imageSizes, setImageSizes] = React.useState([0, 0]);
+  const [descriptionOpen, setDescriptionOpen] = React.useState(false);
+  const descriptionId = React.useId();
+  const descriptionPanel = React.useRef<HTMLElement>(null);
+  const descriptionTrigger = React.useRef<HTMLButtonElement>(null);
+  const [view, setView] = React.useState<"before" | "after" | "both">("after");
+  const image = review.evidence?.kind === "image";
+  const both = view === "both";
+  const linked = both && synced;
+  const indices = both ? [0, 1] : [view === "before" ? 0 : 1];
+  const duration = Math.min(...indices.map((index) => durations[index] || 0));
+  const ready = indices.every(
+    (index) =>
+      !errors[index] &&
+      (image ? (imageSizes[index] || 0) > 0 : (durations[index] || 0) > 0),
+  );
+  const playLabel = `${playing ? "Pause" : "Play"} ${both ? "both videos" : "video"}`;
+  const positionLabel = `${both ? "Both videos" : view === "before" ? "Before video" : "After video"} playback position`;
+
+  React.useEffect(() => {
+    const update = () =>
+      setFullscreen(document.fullscreenElement === player.current);
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+
+  React.useEffect(() => {
+    if (descriptionOpen) descriptionPanel.current?.focus();
+  }, [descriptionOpen]);
+
+  function closeDescription() {
+    setDescriptionOpen(false);
+    descriptionTrigger.current?.focus();
+  }
+  function allMedia() {
+    return [before.current, after.current].filter(
+      (item): item is HTMLVideoElement => Boolean(item),
+    );
+  }
+  function media() {
+    return [before.current, after.current].filter(
+      (item, index): item is HTMLVideoElement =>
+        Boolean(item) && indices.includes(index),
+    );
+  }
+  function current() {
+    return view === "after" ? after.current : before.current;
+  }
+  function pause() {
+    allMedia().forEach((item) => item.pause());
+    setPlaying(false);
+  }
+  function selectView(next: string) {
+    if (!next || next === view) return;
+    const position = current()?.readyState ? current()!.currentTime : time;
+    pause();
+    allMedia().forEach((item) => {
+      if (Number.isFinite(item.duration))
+        item.currentTime = Math.min(position, item.duration);
+    });
+    const nextIndices = next === "both" ? [0, 1] : [next === "before" ? 0 : 1];
+    setTime(
+      Math.min(
+        position,
+        ...nextIndices.map((index) => durations[index] || 0 || Infinity),
+      ),
+    );
+    setView(next as typeof view);
+  }
+  function seek(value: number) {
+    media().forEach((item) => {
+      if (Number.isFinite(item.duration))
+        item.currentTime = Math.max(0, Math.min(value, item.duration));
+    });
+    setTime(current()?.currentTime || 0);
+  }
+  async function play() {
+    if (!ready) return;
+    if (
+      media().some((item) => item.ended) ||
+      (current()?.currentTime || 0) >= duration
+    )
+      seek(0);
+    if (linked && before.current && after.current)
+      after.current.currentTime = Math.min(
+        before.current.currentTime,
+        duration,
+      );
+    try {
+      await Promise.all(media().map((item) => item.play()));
+    } catch {
+      pause();
+      onNotice("The recordings could not play. Try again.");
+    }
+  }
+  function togglePlay() {
+    if (media().some((item) => !item.paused)) pause();
+    else void play();
+  }
+  function toggleSync() {
+    if (!synced && before.current && after.current && ready) {
+      seek(Math.min(before.current.currentTime, duration));
+      if (before.current.paused) after.current.pause();
+      else
+        after.current.play().catch(() => {
+          pause();
+          onNotice("Press Play to resume both videos.");
+        });
+    }
+    setSynced((value) => !value);
+  }
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await player.current?.requestFullscreen();
+    } catch {
+      onNotice("Fullscreen is unavailable in this browser.");
+    }
+  }
+
+  return (
+    <section
+      className="comparison-player"
+      ref={player}
+      onKeyDown={(event) => {
+        if (
+          event.key === "Escape" &&
+          descriptionOpen &&
+          !event.defaultPrevented
+        ) {
+          event.preventDefault();
+          closeDescription();
+        }
+      }}
+      aria-label={image ? "Image comparison" : "Recording comparison"}
+    >
+      <div className="comparison-heading">
+        <ControlTooltip label="Description">
+          <Button
+            ref={descriptionTrigger}
+            variant="ghost"
+            shape="square"
+            aria-label="Description"
+            aria-expanded={descriptionOpen}
+            aria-controls={descriptionId}
+            data-ui-tooltip="description-tooltip"
+            onClick={() => {
+              if (descriptionOpen) closeDescription();
+              else {
+                pause();
+                setDescriptionOpen(true);
+              }
+            }}
+          >
+            <PanelLeft />
+          </Button>
+        </ControlTooltip>
+        <Tabs
+          value={view}
+          onValueChange={selectView}
+          className="comparison-view"
+          tabs={[
+            { value: "before", label: "Before" },
+            { value: "after", label: "After" },
+            { value: "both", label: "Both" },
+          ]}
+        />
+      </div>
+      <div className="comparison-body">
+        {descriptionOpen && (
+          <aside
+            className="description-panel"
+            id={descriptionId}
+            aria-label="Description"
+            ref={descriptionPanel}
+            tabIndex={-1}
+          >
+            <div className="sheet-heading">
+              <h2>Description</h2>
+              <ControlTooltip label="Close description">
+                <Button
+                  variant="ghost"
+                  shape="square"
+                  aria-label="Close description"
+                  data-ui-tooltip="close-description-tooltip"
+                  onClick={closeDescription}
+                >
+                  <X />
+                </Button>
+              </ControlTooltip>
+            </div>
+            <div className="description-content">
+              {review.evidence?.examples?.length ? (
+                review.evidence.examples.map((example, index, examples) => (
+                  <section key={`${index}-${example.src}`}>
+                    {examples.length > 1 && <h3>Example {index + 1}</h3>}
+                    <p className="example-description">{example.description}</p>
+                    <a
+                      href={example.src}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open{" "}
+                      {examples.length > 1
+                        ? `example ${index + 1} `
+                        : "example "}
+                      {example.kind === "image" ? "image" : "recording"}
+                    </a>
+                  </section>
+                ))
+              ) : (
+                <>
+                  <p>{review.evidence?.summary}</p>
+                  {Boolean(review.evidence?.steps.length) && (
+                    <ol>
+                      {review.evidence!.steps.map((step, index) => (
+                        <li key={index}>{step}</li>
+                      ))}
+                    </ol>
+                  )}
+                </>
+              )}
+            </div>
+          </aside>
+        )}
+        <div className="recordings" data-view={view}>
+          {(["before", "after"] as const).map((phase, index) => (
+            <figure
+              className="recording-panel"
+              key={phase}
+              hidden={!indices.includes(index)}
+            >
+              <figcaption hidden={!both}>
+                {phase === "before" ? "Before fix" : "After fix"}
+              </figcaption>
+              <div
+                className={`recording-surface${image ? " image-surface" : ""}`}
+                style={
+                  image
+                    ? ({
+                        "--image-ratio": imageSizes[index] || 0 || 1.6,
+                      } as React.CSSProperties)
+                    : undefined
+                }
+              >
+                {review.evidence?.kind === "image" ? (
+                  <div className="image-evidence" hidden={errors[index]}>
+                    <img
+                      src={review.evidence[phase]}
+                      alt={`${phase === "before" ? "Before fix" : "After fix"}: ${review.title}`}
+                      onLoad={(event) => {
+                        const item = event.currentTarget;
+                        setImageSizes((values) =>
+                          values.map((old, i) =>
+                            i === index
+                              ? item.naturalWidth / item.naturalHeight
+                              : old,
+                          ),
+                        );
+                      }}
+                      onError={() =>
+                        setErrors((values) =>
+                          values.map((old, i) => (i === index ? true : old)),
+                        )
+                      }
+                    />
+                    {outlined &&
+                      (imageSizes[index] || 0) > 0 &&
+                      !errors[index] && (
+                        <span
+                          className="change-outline"
+                          aria-hidden="true"
+                          style={{
+                            left: `${review.evidence.focus![phase].x}%`,
+                            top: `${review.evidence.focus![phase].y}%`,
+                            width: `${review.evidence.focus![phase].width}%`,
+                            height: `${review.evidence.focus![phase].height}%`,
+                          }}
+                        />
+                      )}
+                  </div>
+                ) : (
+                  <video
+                    ref={phase === "before" ? before : after}
+                    src={review.evidence![phase]}
+                    aria-label={`${phase === "before" ? "Before fix" : "After fix"} recording`}
+                    playsInline
+                    preload="auto"
+                    controls={both && !synced}
+                    loop={!linked && loop}
+                    muted={(phase === "after" && linked) || muted}
+                    onLoadedMetadata={(event) => {
+                      const item = event.currentTarget;
+                      item.playbackRate = rate;
+                      const value = Number.isFinite(item.duration)
+                        ? item.duration
+                        : 0;
+                      if (value > 0) item.currentTime = Math.min(time, value);
+                      setDurations((values) =>
+                        values.map((old, i) => (i === index ? value : old)),
+                      );
+                    }}
+                    onTimeUpdate={(event) => {
+                      if (index !== (view === "after" ? 1 : 0)) return;
+                      const item = event.currentTarget;
+                      setTime(item.currentTime);
+                      if (
+                        linked &&
+                        after.current &&
+                        !item.paused &&
+                        !after.current.seeking &&
+                        Math.abs(after.current.currentTime - item.currentTime) >
+                          0.25
+                      )
+                        after.current.currentTime = Math.min(
+                          item.currentTime,
+                          after.current.duration || 0,
+                        );
+                    }}
+                    onPlay={() => setPlaying(true)}
+                    onPause={() =>
+                      setPlaying(media().some((item) => !item.paused))
+                    }
+                    onEnded={() => {
+                      if (linked) {
+                        pause();
+                        if (loop) {
+                          seek(0);
+                          void play();
+                        }
+                      } else setPlaying(media().some((item) => !item.paused));
+                    }}
+                    onError={() => {
+                      if (indices.includes(index)) pause();
+                      setErrors((values) =>
+                        values.map((old, i) => (i === index ? true : old)),
+                      );
+                    }}
+                  />
+                )}
+                {errors[index] && (
+                  <p className="recording-error" role="alert">
+                    This {image ? "image" : "recording"} could not load.{" "}
+                    <a
+                      href={review.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open pull request
+                    </a>
+                  </p>
+                )}
+              </div>
+            </figure>
+          ))}
+        </div>
+      </div>
+      <footer className="review-actions" aria-label="Review actions">
+        {leadingActions}
+        <div
+          className={`comparison-toolbar${image ? " image-toolbar" : ""}`}
+          role="group"
+          aria-label={image ? "Image controls" : "Playback controls"}
+        >
+          {image ? (
+            <ControlTooltip
+              label={outlined ? "Hide change outlines" : "Show change outlines"}
+            >
+              <Button
+                variant="ghost"
+                shape="square"
+                aria-label="Show change outlines"
+                data-ui-tooltip="outline-tooltip"
+                aria-pressed={outlined}
+                disabled={!ready}
+                onClick={() => setOutlined((value) => !value)}
+              >
+                <SquareDashed />
+              </Button>
+            </ControlTooltip>
+          ) : (
+            <>
+              <ControlTooltip label={playLabel}>
+                <Button
+                  variant="ghost"
+                  shape="square"
+                  aria-label={playLabel}
+                  data-ui-tooltip="play-tooltip"
+                  disabled={!ready}
+                  onClick={togglePlay}
+                >
+                  {playing ? "Pause" : <Play />}
+                </Button>
+              </ControlTooltip>
+              <span className="playback-time">
+                {timeLabel(time)} / {timeLabel(duration)}
+              </span>
+              <input
+                type="range"
+                className="comparison-seek"
+                aria-label={positionLabel}
+                aria-valuetext={`${timeLabel(time)} of ${timeLabel(duration)}`}
+                min={0}
+                max={duration || 1}
+                step={0.01}
+                value={Math.min(time, duration || 1)}
+                disabled={!ready}
+                onChange={(event) => seek(Number(event.target.value))}
+              />
+              {both && (
+                <ControlTooltip
+                  label={synced ? "Unlink timelines" : "Sync timelines"}
+                >
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    aria-label="Sync timelines"
+                    data-ui-tooltip="sync-tooltip"
+                    aria-pressed={synced}
+                    disabled={!ready}
+                    onClick={toggleSync}
+                  >
+                    {synced ? <Link2 /> : <Unlink2 />}
+                  </Button>
+                </ControlTooltip>
+              )}
+              <ControlTooltip label="Playback settings">
+                <Button
+                  variant="ghost"
+                  shape="square"
+                  aria-label="Playback settings"
+                  disabled={!ready}
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <MoreHorizontal />
+                </Button>
+              </ControlTooltip>
+              <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+                <DialogFrame
+                  id="review-playback-dialog"
+                  title="Playback settings"
+                  onClose={() => setSettingsOpen(false)}
+                >
+                  <div className="review-details">
+                    <label className="review-speed">
+                      Playback speed
+                      <select
+                        aria-label="Playback speed"
+                        value={rate}
+                        onChange={(e) => {
+                          const value = Number(e.target.value);
+                          setRate(value);
+                          allMedia().forEach((item) => {
+                            item.playbackRate = value;
+                          });
+                        }}
+                      >
+                        {[0.5, 1, 1.5, 2].map((value) => (
+                          <option key={value} value={value}>
+                            {value.toFixed(1)}x
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <Checkbox
+                      label="Mute"
+                      checked={muted}
+                      onCheckedChange={(value) => setMuted(value === true)}
+                    />
+                    <Checkbox
+                      label="Loop playback"
+                      checked={loop}
+                      onCheckedChange={(value) => setLoop(value === true)}
+                    />
+                    <div className="actions">
+                      <Button
+                        variant="secondary"
+                        onClick={() => seek((current()?.currentTime || 0) - 10)}
+                      >
+                        Back 10 seconds
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        onClick={() => seek((current()?.currentTime || 0) + 10)}
+                      >
+                        Forward 10 seconds
+                      </Button>
+                    </div>
+                  </div>
+                </DialogFrame>
+              </Dialog.Root>
+            </>
+          )}
+          <ControlTooltip label={fullscreen ? "Exit fullscreen" : "Fullscreen"}>
+            <Button
+              variant="ghost"
+              shape="square"
+              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+              data-ui-tooltip="fullscreen-tooltip"
+              disabled={!ready}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? <Minimize /> : <Maximize />}
+            </Button>
+          </ControlTooltip>
+        </div>
+        {trailingActions}
+      </footer>
+    </section>
+  );
+}

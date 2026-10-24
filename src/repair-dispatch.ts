@@ -1,3 +1,4 @@
+import { reviewFeedback } from "./review-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
 export async function enqueueAutomaticRepairs(store: PostgresStore) {
@@ -92,8 +93,8 @@ export async function enqueueRepairFeedback(store: PostgresStore) {
     );
     if (!["admin", "maintain", "write"].includes(permission.permission))
       continue;
-    const feedback = comment.body.split("\n\n").slice(1).join("\n\n").trim();
-    if (!feedback || feedback.length > 2000) continue;
+    const feedback = reviewFeedback(comment.body, run.repairResult.commit);
+    if (!feedback) continue;
     await store.update("run", run.id, {
       repairFeedbackAttemptedId: comment.id,
     });

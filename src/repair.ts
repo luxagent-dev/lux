@@ -145,6 +145,6 @@ export async function repairStatus(store: Storage, projectId: string) {
       repair: r.repair,
       result: r.repairResult,
     })),
-    reviewUrl: process.env.LUX_REVIEW_QUEUE_URL || null,
+    reviewUrl: "#reviews",
   };
 }

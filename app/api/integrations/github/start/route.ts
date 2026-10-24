@@ -23,6 +23,19 @@ export async function GET(request: NextRequest) {
       path: "/api/integrations/github",
       maxAge: 600,
     });
+    response.cookies.set(
+      "lux_github_return",
+      request.nextUrl.searchParams.get("returnTo") === "reviews"
+        ? "reviews"
+        : "",
+      {
+        httpOnly: true,
+        secure: new URL(appOrigin()).protocol === "https:",
+        sameSite: "lax",
+        path: "/api/integrations/github",
+        maxAge: 600,
+      },
+    );
     return response;
   } catch (error) {
     return failure(error);

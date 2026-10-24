@@ -65,7 +65,7 @@ app.server.on("request", async (req, res) => {
       JSON.stringify({
         settings,
         attempts,
-        reviewUrl: "http://localhost:4173",
+        reviewUrl: "#reviews",
       }),
     );
     return;
@@ -180,7 +180,7 @@ try {
         await page
           .getByRole("link", { name: "Review fix" })
           .getAttribute("href"),
-        "http://localhost:4173",
+        "#reviews",
       );
       await audit("draft");
       attempts = [];

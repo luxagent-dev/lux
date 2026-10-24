@@ -1,3 +1,8 @@
+import {
+  reviewDecisionSchema,
+  reviewSearchSchema,
+  reviewRepositoriesSchema,
+} from "./review-inputs.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { regressionSettingsSchema } from "./regression-tests.ts";
 import { groupingSchema } from "./finding-inputs.ts";
@@ -44,6 +49,9 @@ export const runControlSchema = z
   .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /reviews/search": reviewSearchSchema,
+  "POST /reviews/repositories": reviewRepositoriesSchema,
+  "POST /reviews/decision": reviewDecisionSchema,
   "PUT /account/cost-alert": z
     .object({
       thresholdCents: z.number().int().min(1).max(100000000).nullable(),
