@@ -221,6 +221,9 @@ export function PreflightDialog({
             <Select
               label="Payment method"
               aria-label="Payment method"
+              inputRef={(input) =>
+                input?.setAttribute("aria-label", "Payment method")
+              }
               value={paymentMethod}
               disabled={starting}
               onValueChange={(value) => {
@@ -277,6 +280,14 @@ export function PreflightDialog({
                 );
               })}
             </div>
+            {result.checks.some(
+              (check) =>
+                check.label === "Account allowance" && check.status === "fail",
+            ) && (
+              <a href="#usage" onClick={close}>
+                View usage and billing
+              </a>
+            )}
             <LayerCard className="reservation">
               <strong>Reserved usage</strong>
               <p>
@@ -621,24 +632,17 @@ export function WorkspaceDialog({
   const [concurrent, setConcurrent] = useState("");
   const [minutes, setMinutes] = useState("");
   const [retentionDays, setRetentionDays] = useState("30");
-  const [costThreshold, setCostThreshold] = useState("");
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     if (!state.hosted) return;
-    const [nextAccount, nextTests, alert] = await Promise.all([
+    const [nextAccount, nextTests] = await Promise.all([
       request<Account>("/api/account"),
       request<CustomerTest[]>("/api/tests"),
-      request<{ thresholdCents: number | null }>("/api/account/cost-alert"),
     ]);
     setAccount(nextAccount);
     setConcurrent(String(nextAccount.limits.concurrent_runs));
     setMinutes(String(nextAccount.limits.monthly_minutes));
     setRetentionDays(String(nextAccount.evidenceRetention.days));
-    setCostThreshold(
-      alert.thresholdCents === null
-        ? ""
-        : (alert.thresholdCents / 100).toFixed(2),
-    );
     setTests(nextTests);
   }, [request, state.hosted]);
   useEffect(() => {
@@ -679,22 +683,6 @@ export function WorkspaceDialog({
         cause instanceof Error
           ? cause.message
           : "Could not save evidence retention.",
-      );
-    }
-  };
-  const saveCostAlert = async (event: FormEvent) => {
-    event.preventDefault();
-    setError("");
-    try {
-      const thresholdCents =
-        costThreshold === "" ? null : Math.round(Number(costThreshold) * 100);
-      await request("/api/account/cost-alert", "PUT", { thresholdCents });
-      await load();
-      await refresh();
-      notify("Cost alert saved.");
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not save cost alert.",
       );
     }
   };
@@ -811,28 +799,6 @@ export function WorkspaceDialog({
               />
             </div>
             <Button type="submit">Save retention</Button>
-          </form>
-        ) : null}
-        {state.hosted ? (
-          <form onSubmit={(event) => void saveCostAlert(event)}>
-            <h3>Monthly cost alert</h3>
-            <Input
-              id="account-cost-alert"
-              label="Alert threshold (USD)"
-              type="number"
-              min="0.01"
-              max="1000000"
-              step="0.01"
-              value={costThreshold}
-              onValueChange={setCostThreshold}
-            />
-            <p className="hint">
-              Leave this blank to turn off the alert. Estimates include model
-              and worker use for runs started in the UTC month. Connected
-              destinations receive one alert each month. This alert does not
-              stop runs.
-            </p>
-            <Button type="submit">Save cost alert</Button>
           </form>
         ) : null}
         <section className="workspace-projects">
@@ -1148,7 +1114,7 @@ export function BillingDialog({
       <DialogFrame
         id="billing-dialog"
         title="Billing and credits"
-        description="Add credits before you start a run. Lux charges model use at the OpenAI price plus 30%."
+        description="Model use costs the OpenAI price plus 30%."
         onClose={close}
         footer={
           <>
@@ -1173,7 +1139,7 @@ export function BillingDialog({
             <p>
               Available credits:{" "}
               <strong>
-                ${(status.availableUsdMicros / 1000000).toFixed(2)}
+                {`$${(status.availableUsdMicros / 1000000).toFixed(2)}`}
               </strong>
             </p>
             <p>Choose an amount:</p>
@@ -1181,16 +1147,16 @@ export function BillingDialog({
               {[100, 500, 2000].map((cents) => (
                 <Button
                   key={cents}
-                  variant={amount === cents ? "primary" : "secondary"}
+                  variant="secondary"
+                  aria-pressed={amount === cents}
                   onClick={() => setAmount(cents)}
                 >
-                  ${cents / 100}
+                  {`$${cents / 100}`}
                 </Button>
               ))}
             </div>
             <p className="hint">
-              Each test reserves its budget before it starts. Unused credits
-              return after Lux confirms usage.
+              Lux returns unused credits after it confirms usage.
             </p>
             <p>No automatic recharge.</p>
             {status.purchases.some(
