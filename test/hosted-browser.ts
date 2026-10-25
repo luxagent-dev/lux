@@ -130,6 +130,15 @@ try {
   await anonymous.getByRole("link", { name: "Create an agent" }).waitFor();
   for (const width of [1440, 390]) {
     await anonymous.setViewportSize({ width, height: 900 });
+    const reviewPath = "/reviews/gholtzap/hexmix/pull/2";
+    await anonymous.goto(origin + reviewPath, {
+      waitUntil: "domcontentloaded",
+    });
+    assert.equal(new URL(anonymous.url()).pathname, "/sign-in");
+    assert.equal(
+      new URL(anonymous.url()).searchParams.get("redirect_url"),
+      reviewPath,
+    );
     for (const path of ["/sign-in", "/sign-up", "/sign-in/factor-one"]) {
       await anonymous.goto(`${origin}${path}`, {
         waitUntil: "domcontentloaded",

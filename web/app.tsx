@@ -82,7 +82,7 @@ import {
   date,
   dollars,
   navigate,
-  routeFromHash,
+  routeFromLocation,
   terminalRun,
   weekDays,
   type Detail,
@@ -335,14 +335,28 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       );
     }
     const syncRoute = () => {
-      setRoute(routeFromHash(window.location.hash));
+      if (
+        window.location.hash &&
+        window.location.pathname.startsWith("/reviews")
+      )
+        window.history.replaceState(
+          null,
+          "",
+          "/" + window.location.search + window.location.hash,
+        );
+      setRoute(routeFromLocation(window.location));
       setRunPage(1);
       setRunTab("overview");
     };
-    if (!window.location.hash) window.location.hash = "agents";
+    if (!window.location.hash && window.location.pathname === "/")
+      window.location.hash = "agents";
     syncRoute();
     window.addEventListener("hashchange", syncRoute);
-    return () => window.removeEventListener("hashchange", syncRoute);
+    window.addEventListener("popstate", syncRoute);
+    return () => {
+      window.removeEventListener("hashchange", syncRoute);
+      window.removeEventListener("popstate", syncRoute);
+    };
   }, []);
 
   useEffect(() => {
@@ -1192,7 +1206,7 @@ function WorkspaceView(props: {
   clearResumeLinearFinding: () => void;
 }) {
   if (props.route.name === "reviews")
-    return <Reviews request={props.request} />;
+    return <Reviews request={props.request} location={props.route} />;
   if (props.route.name === "run")
     return props.detail ? (
       <RunView key={props.detail.run.id} {...props} detail={props.detail} />

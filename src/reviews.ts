@@ -114,10 +114,22 @@ export async function listReviews(
   const pulls = await api(
     `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&per_page=100&page=${input.page}`,
   );
+  const hasMore = pulls.length === 100;
+  if (input.number && !pulls.some((pr: any) => pr.number === input.number)) {
+    const pr = await api(`${root}/pulls/${input.number}`);
+    ensure(
+      pr.state === "open" &&
+        pr.base.ref === repo.default_branch &&
+        pr.base.repo.full_name.toLowerCase() === input.repository.toLowerCase(),
+      "This pull request is not in this review queue.",
+      404,
+    );
+    pulls.unshift(pr);
+  }
   return {
     repository: input.repository,
     targetBranch: repo.default_branch,
-    hasMore: pulls.length === 100,
+    hasMore,
     bugs: pulls.map((pr: any) => ({
       id: String(pr.number),
       title: pr.title,

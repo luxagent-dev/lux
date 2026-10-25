@@ -1,6 +1,33 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reviewEvidence, listReviews, decideReview } from "../src/reviews.ts";
+import { reviewLocation, reviewPath } from "../src/review-route.ts";
+
+// URL failures: invalid paths/numbers, titles in links, and PRs outside page one or the queue.
+test("review URLs identify repositories and PR numbers", () => {
+  assert.deepEqual(reviewLocation("/reviews/gholtzap/hexmix/pull/2"), {
+    repository: "gholtzap/hexmix",
+    number: "2",
+  });
+  assert.deepEqual(reviewLocation("/reviews"), {});
+  assert.deepEqual(reviewLocation("/reviews/owner/repo"), {
+    repository: "owner/repo",
+  });
+  assert.equal(
+    reviewPath("gholtzap/hexmix", "2"),
+    "/reviews/gholtzap/hexmix/pull/2",
+  );
+  for (const path of [
+    "/reviews/a/b/pull/0",
+    "/reviews/a/b/pull/-1",
+    "/reviews/a/b/pull/1.5",
+    "/reviews/a/b/pull/9007199254740992",
+    "/reviews/a/b/pull/title",
+    "/reviews/a/b/pull/2/extra",
+    "/reviews/a%2Fb/c/pull/2",
+  ])
+    assert.equal(reviewLocation(path), undefined);
+});
 
 // Failures: stale evidence, unsafe URLs, wrong repository/base/head, draft merges,
 // missing/pending/failed/paginated checks, repeated comments, and changed retries.
@@ -97,6 +124,33 @@ test("list reviews returns the selected repository and its actual default branch
   assert.equal(result.targetBranch, "main");
   assert.equal(result.bugs[0]?.sha, sha);
   assert(result.bugs[0]?.evidence);
+});
+test("a direct review loads a PR outside the first page without changing pagination", async () => {
+  const f = fixture();
+  const api = async (path: string, method?: string, value?: any) =>
+    path.includes("/pulls?")
+      ? Array.from({ length: 100 }, (_, i) => ({ ...f.pr, number: i + 100 }))
+      : f.api(path, method, value);
+  const result = await listReviews(api, { ...input, number: 7 });
+  assert(result.bugs.some((pr) => pr.id === "7"));
+  assert.equal(result.hasMore, true);
+  for (const change of [
+    { state: "closed" },
+    { base: { ref: "other", repo: { full_name: "owner/repo" } } },
+    { base: { ref: "main", repo: { full_name: "other/repo" } } },
+  ]) {
+    Object.assign(f.pr, {
+      state: "open",
+      base: { ref: "main", repo: { full_name: "owner/repo" } },
+    });
+    Object.assign(f.pr, change);
+    await assert.rejects(
+      listReviews(api, { ...input, number: 7 }),
+      /not in this review queue/,
+    );
+  }
+  for (const number of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+    await assert.rejects(listReviews(api, { ...input, number }));
 });
 test("merge checks the exact reviewed commit and does not bypass GitHub rules", async () => {
   const f = fixture();
