@@ -2640,6 +2640,8 @@ textarea,
   display: none;
 }
 .review-workspace figcaption {
+  position: relative;
+  background: var(--review-bg);
   font-size: 13px;
 }
 .review-workspace .recording-surface {

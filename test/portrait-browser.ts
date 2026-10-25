@@ -35,6 +35,7 @@ const { checkPage } = await import(
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const reports: unknown[] = [];
+const findings: unknown[] = [];
 try {
   browser = await chromium.launch(
     process.platform === "darwin" ? { channel: "chrome" } : {},
@@ -59,7 +60,13 @@ try {
           path: `${output}/${width}-${colorScheme}-${name}.png`,
           fullPage: true,
         });
-        assert.deepEqual(report.findings, [], JSON.stringify(report.findings));
+        if (report.findings.length)
+          findings.push({
+            width,
+            colorScheme,
+            name,
+            findings: report.findings,
+          });
       };
       await page.goto(app.origin + "/#reviews");
       await page.locator('[data-recording-ready="true"]').waitFor();
@@ -172,6 +179,7 @@ try {
         .click();
       await context.close();
     }
+  assert.deepEqual(findings, [], JSON.stringify(findings));
   console.log("Passed 28 portrait comparison UI states.");
 } finally {
   await browser?.close();
