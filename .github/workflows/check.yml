@@ -22,7 +22,13 @@ jobs:
       - run: npx playwright install --with-deps --only-shell chromium
       # The Linux runner must permit Chromium's user-namespace sandbox.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: sudo apt-get update && sudo apt-get install -y podman passt ffmpeg
+      - name: Install worker and video tools
+        run: |
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+          fi
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt ffmpeg
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
       - if: always()
