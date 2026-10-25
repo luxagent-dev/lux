@@ -19,6 +19,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { reviewLocation } from "../src/review-route.ts";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -603,7 +604,7 @@ export async function createLux(
         "/app.js": ["dist/web/app.js", "text/javascript"],
         "/logo.png": ["public/logo.png", "image/png"],
       };
-      const file = files[path];
+      const file = files[reviewLocation(path) ? "/" : path];
       ensure(file, "Not found.", 404);
       const contents = await readFile(resolve(root, file[0]));
       response.writeHead(200, {

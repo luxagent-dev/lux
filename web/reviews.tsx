@@ -13,7 +13,8 @@ import {
   containTabFocus,
 } from "./ui.tsx";
 import { ComparisonViewer } from "./review-comparison.tsx";
-import type { RequestFn } from "./model.ts";
+import { navigate, type RequestFn } from "./model.ts";
+import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
 import {
   IconChevronDownOutline18 as ChevronDown,
@@ -38,11 +39,28 @@ type Connection = {
   installations: { installation_id: number; account_login: string }[];
 };
 type Repository = { id: number; full_name: string };
-export function Reviews({ request }: { request: RequestFn }) {
+export function Reviews({
+  request,
+  location,
+}: {
+  request: RequestFn;
+  location: ReviewLocation;
+}) {
   const [connection, setConnection] = useState<Connection>();
-  const [installation, setInstallation] = useState(0);
+  const [chosenInstallation, setInstallation] = useState(0);
   const [repositories, setRepositories] = useState<Repository[]>([]);
-  const [repository, setRepository] = useState("");
+  const [chosenRepository, setRepository] = useState("");
+  const repository = location.repository || chosenRepository;
+  const owner = location.repository?.split("/")[0];
+  const installation = owner
+    ? connection?.installations.find(
+        (item) => item.account_login.toLowerCase() === owner.toLowerCase(),
+      )?.installation_id || 0
+    : chosenInstallation;
+  const routeError =
+    connection && owner && !installation
+      ? `Connect GitHub access for ${owner}.`
+      : "";
   const [sourceOpen, setSourceOpen] = useState(false);
   const [sourceMenu, setSourceMenu] = useState<HTMLDivElement | null>(null);
   useInertBackground(sourceMenu);
@@ -205,6 +223,7 @@ export function Reviews({ request }: { request: RequestFn }) {
                       disabled={busy}
                       onChange={(e) => {
                         setInstallation(Number(e.target.value));
+                        navigate(reviewPath());
                         setQuery("");
                       }}
                     >
@@ -234,7 +253,7 @@ export function Reviews({ request }: { request: RequestFn }) {
                             aria-label={item.full_name}
                             aria-pressed={item.full_name === repository}
                             onClick={() => {
-                              setRepository(item.full_name);
+                              navigate(reviewPath(item.full_name));
                               setSourceOpen(false);
                               setQuery("");
                             }}
@@ -299,16 +318,17 @@ export function Reviews({ request }: { request: RequestFn }) {
           <p>Loading GitHub connections…</p>
         ) : null}
       </header>
-      {error && (
+      {(error || routeError) && (
         <p role="alert" className="form-error">
-          {error}
+          {error || routeError}
         </p>
       )}
-      {repository && (
+      {repository && installation > 0 && (
         <ReviewSession
           key={`${installation}:${repository}`}
           installationId={installation}
           repository={repository}
+          number={location.number}
           request={request}
         />
       )}
@@ -318,15 +338,16 @@ export function Reviews({ request }: { request: RequestFn }) {
 function ReviewSession({
   installationId,
   repository,
+  number,
   request,
 }: {
   installationId: number;
   repository: string;
+  number?: string;
   request: RequestFn;
 }) {
   const [feed, setFeed] = useState<ReviewFeed>(),
-    [bugs, setBugs] = useState<Review[]>([]),
-    [currentId, setCurrentId] = useState<string>();
+    [bugs, setBugs] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [queueOpen, setQueueOpen] = useState(false),
@@ -353,8 +374,9 @@ function ReviewSession({
     order = useRef<string[]>([]),
     revision = useRef(0),
     receipt = useRef("");
-  const bug = bugs.find((item) => item.id === currentId),
-    index = bugs.findIndex((item) => item.id === currentId);
+  const selectedId = number || bugs[0]?.id;
+  const bug = bugs.find((item) => item.id === selectedId),
+    index = bugs.findIndex((item) => item.id === selectedId);
   useEffect(() => {
     const query = matchMedia("(max-width: 760px)");
     const update = () => setMobile(query.matches);
@@ -363,12 +385,16 @@ function ReviewSession({
     return () => query.removeEventListener("change", update);
   }, []);
   useEffect(() => {
-    void load();
+    root.current?.querySelectorAll("video").forEach((v) => v.pause());
+    if (number && bugs.some((item) => item.id === number)) {
+      setLoading(false);
+      setError("");
+    } else void load(1, number);
     return () => {
       revision.current++;
       root.current?.querySelectorAll("video").forEach((v) => v.pause());
     };
-  }, [request]);
+  }, [request, number]);
   useEffect(() => {
     const list = queueRoot;
     const scroll = mobile ? list?.closest(".dialog-body") : list;
@@ -391,7 +417,10 @@ function ReviewSession({
       .forEach((item) => observer.observe(item));
     return () => observer.disconnect();
   }, [queueOpen, mobile, bugs, queueRoot]);
-  async function load(nextPage = 1) {
+  async function load(
+    nextPage = 1,
+    requestedNumber = bug ? undefined : number,
+  ) {
     const version = ++revision.current;
     setLoading(true);
     setError("");
@@ -400,32 +429,29 @@ function ReviewSession({
         installationId,
         repository,
         page: nextPage,
+        ...(requestedNumber ? { number: Number(requestedNumber) } : {}),
       });
       if (version !== revision.current) return;
       setFeed(value);
       setPage(nextPage);
-      setBugs((old) => {
-        const next =
-          nextPage === 1
-            ? value.bugs
-            : [
-                ...old,
-                ...value.bugs.filter((b) => !old.some((o) => o.id === b.id)),
-              ];
-        next.sort(
-          (a, b) =>
-            (order.current.indexOf(a.id) < 0
-              ? 1e6
-              : order.current.indexOf(a.id)) -
-            (order.current.indexOf(b.id) < 0
-              ? 1e6
-              : order.current.indexOf(b.id)),
-        );
-        setCurrentId((id) =>
-          next.some((b) => b.id === id) ? id : next[0]?.id,
-        );
-        return next;
-      });
+      const next =
+        nextPage === 1
+          ? value.bugs
+          : [
+              ...bugs,
+              ...value.bugs.filter((b) => !bugs.some((o) => o.id === b.id)),
+            ];
+      next.sort(
+        (a, b) =>
+          (order.current.indexOf(a.id) < 0
+            ? 1e6
+            : order.current.indexOf(a.id)) -
+          (order.current.indexOf(b.id) < 0 ? 1e6 : order.current.indexOf(b.id)),
+      );
+      const preferred = requestedNumber || selectedId;
+      const selected = next.find((item) => item.id === preferred) || next[0];
+      setBugs(next);
+      navigate(reviewPath(repository, selected?.id), true);
     } catch (e) {
       if (version === revision.current) setError((e as Error).message);
     } finally {
@@ -434,7 +460,7 @@ function ReviewSession({
   }
   function select(id: string) {
     root.current?.querySelectorAll("video").forEach((v) => v.pause());
-    setCurrentId(id);
+    navigate(reviewPath(repository, id));
     if (mobile) setQueueOpen(false);
   }
   function open(next: string) {
@@ -584,7 +610,7 @@ function ReviewSession({
               variant="ghost"
               className="review-queue-entry"
               aria-label={`${i + 1} ${item.title} PR #${item.id} · ${item.author || ""}${item.draft ? " · Draft" : ""}`}
-              aria-current={item.id === currentId ? "true" : undefined}
+              aria-current={item.id === selectedId ? "true" : undefined}
               onClick={() => select(item.id)}
             >
               <span className="queue-number">{i + 1} </span>

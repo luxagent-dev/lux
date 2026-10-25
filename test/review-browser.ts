@@ -23,6 +23,7 @@ const app = await createLux({ directory, port: 0, worker: false });
 const sha = "a".repeat(40),
   calls: any[] = [];
 let empty = false,
+  offPage = false,
   fail = false,
   connected = true,
   mediaFailed = false;
@@ -95,7 +96,9 @@ const api = async (path: string, method = "GET", body?: any): Promise<any> => {
       allow_squash_merge: true,
     };
   if (path.includes("/pulls?"))
-    return empty ? [] : pulls.filter((p) => p.state === "open");
+    return empty
+      ? []
+      : pulls.filter((p) => p.state === "open" && (!offPage || p.number !== 2));
   if (path.endsWith("/check-runs?per_page=100"))
     return {
       total_count: 1,
@@ -286,6 +289,80 @@ try {
             `${width} ${state}: ${JSON.stringify(report.findings)}`,
           );
       };
+      if (!headingOnly && !tooltipsOnly) {
+        const reviewUrl = (number: number) =>
+          `${app.origin}/reviews/${headingRepository}/pull/${number}`;
+        offPage = true;
+        await page.goto(reviewUrl(2));
+        await page
+          .getByRole("heading", {
+            name: "Keep the latest selected palette 2",
+            exact: true,
+          })
+          .waitFor();
+        assert.equal(page.url(), reviewUrl(2));
+        await audit("direct-review");
+        await headerAction("Next review");
+        await page.waitForURL(reviewUrl(1));
+        await page.goBack();
+        await page
+          .getByRole("heading", {
+            name: "Keep the latest selected palette 2",
+            exact: true,
+          })
+          .waitFor();
+        await page.goForward();
+        await page
+          .getByRole("heading", {
+            name: "Separate removal from saved-palette actions",
+            exact: true,
+          })
+          .waitFor();
+        await page.reload();
+        await page
+          .getByRole("heading", {
+            name: "Separate removal from saved-palette actions",
+            exact: true,
+          })
+          .waitFor();
+        assert.equal(page.url(), reviewUrl(1));
+        await audit("restored-review");
+        await page.getByRole("button", { name: "Agents", exact: true }).click();
+        await page
+          .getByRole("heading", { name: "Agents", exact: true })
+          .waitFor();
+        assert.equal(new URL(page.url()).pathname, "/");
+        await page.goBack();
+        await page
+          .getByRole("heading", {
+            name: "Separate removal from saved-palette actions",
+            exact: true,
+          })
+          .waitFor();
+        assert.equal(page.url(), reviewUrl(1));
+        await page.goto(reviewUrl(9999));
+        await page
+          .getByRole("heading", { name: "Could not load GitHub", exact: true })
+          .waitFor();
+        assert.equal(page.url(), reviewUrl(9999));
+        await audit("missing-direct-review");
+        await page.goto(`${app.origin}/reviews/other-owner/other-repo/pull/2`);
+        await page
+          .getByRole("alert")
+          .filter({ hasText: "Connect GitHub access for other-owner." })
+          .waitFor();
+        assert.equal(
+          await page
+            .getByRole("heading", {
+              name: "Keep the latest selected palette 2",
+              exact: true,
+            })
+            .count(),
+          0,
+        );
+        await audit("missing-review-access");
+        offPage = false;
+      }
       await page.goto(app.origin + "/#agents");
       await page
         .getByRole("heading", { name: "Agents", exact: true })

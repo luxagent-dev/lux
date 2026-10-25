@@ -10,6 +10,7 @@ export const reviewRepositoriesSchema = reviewRepositorySchema
   .extend({ page: z.number().int().min(1).max(100).default(1) });
 export const reviewSearchSchema = reviewRepositorySchema.extend({
   page: z.number().int().min(1).max(100).default(1),
+  number: z.number().int().positive().safe().optional(),
 });
 export const reviewDecisionSchema = reviewRepositorySchema
   .extend({

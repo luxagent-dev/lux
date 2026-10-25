@@ -1,3 +1,4 @@
+import { reviewLocation, type ReviewLocation } from "../src/review-route.ts";
 import type {
   Agent,
   Project,
@@ -298,7 +299,8 @@ export type RequestFn = <T>(
 ) => Promise<T>;
 
 export type Route =
-  | { name: "agents" | "runs" | "findings" | "reviews" | "usage" }
+  | { name: "agents" | "runs" | "findings" | "usage" }
+  | ({ name: "reviews" } & ReviewLocation)
   | { name: "agent" | "run" | "finding"; id: string };
 
 export const routeFromHash = (hash: string): Route => {
@@ -315,8 +317,28 @@ export const routeFromHash = (hash: string): Route => {
   return { name: "agents" };
 };
 
-export const navigate = (route: string) => {
-  window.location.hash = route;
+export const routeFromLocation = (
+  location: Pick<Location, "pathname" | "hash">,
+): Route => {
+  const review = reviewLocation(location.pathname);
+  return !location.hash && review
+    ? { name: "reviews", ...review }
+    : routeFromHash(location.hash);
+};
+
+export const navigate = (route: string, replace = false) => {
+  if (!route.startsWith("/") && route !== "reviews") {
+    window.location.hash = route;
+    return;
+  }
+  const url = route === "reviews" ? "/reviews" : route;
+  if (
+    window.location.pathname + window.location.search + window.location.hash ===
+    url
+  )
+    return;
+  window.history[replace ? "replaceState" : "pushState"](null, "", url);
+  window.dispatchEvent(new PopStateEvent("popstate"));
 };
 
 export const date = (value: string) =>
