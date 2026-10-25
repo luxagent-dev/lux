@@ -327,11 +327,11 @@ export const routeFromLocation = (
 };
 
 export const navigate = (route: string, replace = false) => {
-  const url = route.startsWith("/")
-    ? route
-    : route === "reviews"
-      ? "/reviews"
-      : `/#${route}`;
+  if (!route.startsWith("/") && route !== "reviews") {
+    window.location.hash = route;
+    return;
+  }
+  const url = route === "reviews" ? "/reviews" : route;
   if (
     window.location.pathname + window.location.search + window.location.hash ===
     url

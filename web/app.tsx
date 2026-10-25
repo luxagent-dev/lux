@@ -350,12 +350,15 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     };
     if (!window.location.hash && window.location.pathname === "/")
       window.location.hash = "agents";
+    const syncPathRoute = () => {
+      if (!window.location.hash) syncRoute();
+    };
     syncRoute();
     window.addEventListener("hashchange", syncRoute);
-    window.addEventListener("popstate", syncRoute);
+    window.addEventListener("popstate", syncPathRoute);
     return () => {
       window.removeEventListener("hashchange", syncRoute);
-      window.removeEventListener("popstate", syncRoute);
+      window.removeEventListener("popstate", syncPathRoute);
     };
   }, []);
 
