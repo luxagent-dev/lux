@@ -4,10 +4,20 @@ import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
+import { Popover } from "@cloudflare/kumo/components/popover";
+import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
-import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import {
+  ControlTooltip,
+  DialogFrame,
+  useInertBackground,
+  containTabFocus,
+} from "./ui.tsx";
 import {
   IconCheckOutline18 as Check,
+  IconPlusOutline18 as Plus,
+  IconMagnifierOutline18 as Magnifier,
+  IconMinusOutline18 as Minus,
   IconLinkOutline18 as Link2,
   IconWindowExpandBottomRightOutline18 as Maximize,
   IconAspectRatioSquare2Outline18 as Minimize,
@@ -39,6 +49,14 @@ export function ComparisonViewer({
   const after = React.useRef<HTMLVideoElement>(null);
   const player = React.useRef<HTMLElement>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [viewMenu, setViewMenu] = React.useState<HTMLDivElement | null>(null);
+  const [momentMenu, setMomentMenu] = React.useState<HTMLDivElement | null>(
+    null,
+  );
+  useInertBackground(viewMenu);
+  useInertBackground(
+    momentMenu?.querySelector<HTMLElement>('[role="menu"]') ?? null,
+  );
   const [synced, setSynced] = React.useState(true);
   const [playing, setPlaying] = React.useState(false);
   const [time, setTime] = React.useState(0);
@@ -47,7 +65,16 @@ export function ComparisonViewer({
   const [rate, setRate] = React.useState(1);
   const [muted, setMuted] = React.useState(false);
   const [loop, setLoop] = React.useState(false);
-  const [fullscreen, setFullscreen] = React.useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = React.useState(false);
+  const [expanded, setExpanded] = React.useState(false);
+  const fullscreen = nativeFullscreen || expanded;
+  const restoreFocus = React.useRef<HTMLElement | null>(null);
+  useInertBackground(expanded ? player.current : null);
+  React.useEffect(() => {
+    if (!expanded) return;
+    player.current?.focus();
+    return () => restoreFocus.current?.focus();
+  }, [expanded]);
   const [outlined, setOutlined] = React.useState(true);
   const [imageSizes, setImageSizes] = React.useState([0, 0]);
   const [descriptionOpen, setDescriptionOpen] = React.useState(false);
@@ -56,10 +83,56 @@ export function ComparisonViewer({
   const descriptionTrigger = React.useRef<HTMLButtonElement>(null);
   const [view, setView] = React.useState<"before" | "after" | "both">("after");
   const image = review.evidence?.kind === "image";
+  const [videoSizes, setVideoSizes] = React.useState([1.6, 1.6]);
+  const [focused, setFocused] = React.useState(Boolean(review.evidence?.focus));
+  const [zoom, setZoom] = React.useState(1);
+  const [pan, setPan] = React.useState({ x: 0, y: 0 });
+  const dragged = React.useRef(false);
+  const drag = React.useRef<{ x: number; y: number; pan: typeof pan } | null>(
+    null,
+  );
+  const portrait = !image && videoSizes.some((ratio) => ratio < 1);
+  function resetView() {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }
+  function zoomBy(step: number) {
+    setZoom((value) => Math.max(1, Math.min(3, value + step)));
+  }
+  function videoWindow(index: number, phase: "before" | "after") {
+    const box = (focused && review.evidence?.focus?.[phase]) || {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+    };
+    const width = box.width / zoom,
+      height = box.height / zoom;
+    const x = Math.max(
+      0,
+      Math.min(100 - width, box.x + box.width * (0.5 + pan.x) - width / 2),
+    );
+    const y = Math.max(
+      0,
+      Math.min(100 - height, box.y + box.height * (0.5 + pan.y) - height / 2),
+    );
+    return {
+      ratio: ((videoSizes[index] || 1.6) * box.width) / box.height,
+      style: {
+        width: `${10000 / width}%`,
+        height: `${10000 / height}%`,
+        left: `${(-x * 100) / width}%`,
+        top: `${(-y * 100) / height}%`,
+      },
+    };
+  }
+
   const both = view === "both";
   const linked = both && synced;
   const indices = both ? [0, 1] : [view === "before" ? 0 : 1];
   const duration = Math.min(...indices.map((index) => durations[index] || 0));
+  const moments =
+    review.evidence?.moments?.filter((moment) => moment.time <= duration) || [];
   const ready = indices.every(
     (index) =>
       !errors[index] &&
@@ -70,7 +143,7 @@ export function ComparisonViewer({
 
   React.useEffect(() => {
     const update = () =>
-      setFullscreen(document.fullscreenElement === player.current);
+      setNativeFullscreen(document.fullscreenElement === player.current);
     document.addEventListener("fullscreenchange", update);
     return () => document.removeEventListener("fullscreenchange", update);
   }, []);
@@ -161,11 +234,16 @@ export function ComparisonViewer({
     setSynced((value) => !value);
   }
   async function toggleFullscreen() {
+    if (expanded) {
+      setExpanded(false);
+      return;
+    }
+    restoreFocus.current = document.activeElement as HTMLElement;
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await player.current?.requestFullscreen();
     } catch {
-      onNotice("Fullscreen is unavailable in this browser.");
+      setExpanded(true);
     }
   }
 
@@ -201,13 +279,121 @@ export function ComparisonViewer({
           { value: "both", label: "Both" },
         ]}
       />
+      {!image && (
+        <Popover modal>
+          <ControlTooltip label="Recording view">
+            <Popover.Trigger
+              render={
+                <Button
+                  variant="ghost"
+                  shape="square"
+                  aria-label="Recording view"
+                >
+                  <Magnifier />
+                </Button>
+              }
+            />
+          </ControlTooltip>
+          <Popover.Content
+            container={fullscreen ? player.current : undefined}
+            side="bottom"
+            align="end"
+            className="recording-zoom-popover"
+          >
+            <div ref={setViewMenu} onKeyDown={containTabFocus}>
+              <Popover.Title>Recording view</Popover.Title>
+              <div
+                className="recording-view-controls"
+                role="group"
+                aria-label="Zoom controls"
+              >
+                {review.evidence?.focus && (
+                  <ControlTooltip
+                    label={focused ? "Show full recording" : "Show change area"}
+                  >
+                    <Button
+                      variant="ghost"
+                      shape="square"
+                      aria-label={
+                        focused ? "Show full recording" : "Show change area"
+                      }
+                      aria-pressed={focused}
+                      onClick={() => {
+                        setFocused((value) => !value);
+                        resetView();
+                      }}
+                    >
+                      <SquareDashed />
+                    </Button>
+                  </ControlTooltip>
+                )}
+                <ControlTooltip label="Zoom out">
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    aria-label="Zoom out"
+                    disabled={zoom <= 1 || !ready}
+                    onClick={() => zoomBy(-0.5)}
+                  >
+                    <Minus />
+                  </Button>
+                </ControlTooltip>
+                <output aria-label="Recording zoom">
+                  {Math.round(zoom * 100)}%
+                </output>
+                <ControlTooltip label="Zoom in">
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    aria-label="Zoom in"
+                    disabled={zoom >= 3 || !ready}
+                    onClick={() => zoomBy(0.5)}
+                  >
+                    <Plus />
+                  </Button>
+                </ControlTooltip>
+                <ControlTooltip label="Reset view">
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    aria-label="Reset view"
+                    disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
+                    onClick={resetView}
+                  >
+                    <Minimize />
+                  </Button>
+                </ControlTooltip>
+              </div>
+            </div>
+          </Popover.Content>
+        </Popover>
+      )}
     </div>
   );
   return (
     <section
       className="comparison-player"
+      data-expanded={expanded}
+      role={expanded ? "dialog" : undefined}
+      aria-modal={expanded || undefined}
+      tabIndex={expanded ? -1 : undefined}
+      data-portrait={portrait}
+      data-focused={focused}
+      data-zoom={zoom}
+      data-recording-ready={ready || undefined}
       ref={player}
       onKeyDown={(event) => {
+        if (expanded) containTabFocus(event);
+        if (
+          expanded &&
+          event.key === "Escape" &&
+          !descriptionOpen &&
+          !event.defaultPrevented
+        ) {
+          event.preventDefault();
+          setExpanded(false);
+          return;
+        }
         if (
           event.key === "Escape" &&
           descriptionOpen &&
@@ -336,63 +522,177 @@ export function ComparisonViewer({
                       )}
                   </div>
                 ) : (
-                  <video
-                    ref={phase === "before" ? before : after}
-                    src={review.evidence![phase]}
-                    aria-label={`${phase === "before" ? "Before fix" : "After fix"} recording`}
-                    playsInline
-                    preload="auto"
-                    controls={both && !synced}
-                    loop={!linked && loop}
-                    muted={(phase === "after" && linked) || muted}
-                    onLoadedMetadata={(event) => {
-                      const item = event.currentTarget;
-                      item.playbackRate = rate;
-                      const value = Number.isFinite(item.duration)
-                        ? item.duration
-                        : 0;
-                      if (value > 0) item.currentTime = Math.min(time, value);
-                      setDurations((values) =>
-                        values.map((old, i) => (i === index ? value : old)),
-                      );
-                    }}
-                    onTimeUpdate={(event) => {
-                      if (index !== (view === "after" ? 1 : 0)) return;
-                      const item = event.currentTarget;
-                      setTime(item.currentTime);
-                      if (
-                        linked &&
-                        after.current &&
-                        !item.paused &&
-                        !after.current.seeking &&
-                        Math.abs(after.current.currentTime - item.currentTime) >
-                          0.25
-                      )
-                        after.current.currentTime = Math.min(
-                          item.currentTime,
-                          after.current.duration || 0,
-                        );
-                    }}
-                    onPlay={() => setPlaying(true)}
-                    onPause={() =>
-                      setPlaying(media().some((item) => !item.paused))
-                    }
-                    onEnded={() => {
-                      if (linked) {
-                        pause();
-                        if (loop) {
-                          seek(0);
-                          void play();
+                  <div className="video-viewport">
+                    <div
+                      className="video-window"
+                      role="group"
+                      aria-label={`${phase === "before" ? "Before" : "After"} recording viewport`}
+                      tabIndex={0}
+                      data-pannable={focused || zoom > 1}
+                      style={
+                        {
+                          "--video-ratio": videoWindow(index, phase).ratio,
+                        } as React.CSSProperties
+                      }
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === " " || event.key === "Enter") {
+                          event.preventDefault();
+                          if (!event.repeat) togglePlay();
+                          return;
                         }
-                      } else setPlaying(media().some((item) => !item.paused));
-                    }}
-                    onError={() => {
-                      if (indices.includes(index)) pause();
-                      setErrors((values) =>
-                        values.map((old, i) => (i === index ? true : old)),
-                      );
-                    }}
-                  />
+                        const delta = {
+                          ArrowLeft: [-0.05, 0],
+                          ArrowRight: [0.05, 0],
+                          ArrowUp: [0, -0.05],
+                          ArrowDown: [0, 0.05],
+                        }[event.key];
+                        if (event.key === "Home") {
+                          event.preventDefault();
+                          resetView();
+                        }
+                        if (delta && (focused || zoom > 1)) {
+                          event.preventDefault();
+                          setPan((value) => ({
+                            x: Math.max(-1, Math.min(1, value.x + delta[0]!)),
+                            y: Math.max(-1, Math.min(1, value.y + delta[1]!)),
+                          }));
+                        }
+                      }}
+                      onPointerDown={(event) => {
+                        dragged.current = false;
+                        if (
+                          (!focused && zoom === 1) ||
+                          event.button !== 0 ||
+                          (both && !synced)
+                        )
+                          return;
+                        drag.current = {
+                          x: event.clientX,
+                          y: event.clientY,
+                          pan,
+                        };
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                      }}
+                      onPointerMove={(event) => {
+                        if (!drag.current) return;
+                        const bounds =
+                          event.currentTarget.getBoundingClientRect();
+                        const start = drag.current;
+                        if (
+                          Math.hypot(
+                            event.clientX - start.x,
+                            event.clientY - start.y,
+                          ) > 5
+                        )
+                          dragged.current = true;
+                        if (!dragged.current) return;
+                        setPan({
+                          x: Math.max(
+                            -1,
+                            Math.min(
+                              1,
+                              start.pan.x -
+                                (event.clientX - start.x) / bounds.width / zoom,
+                            ),
+                          ),
+                          y: Math.max(
+                            -1,
+                            Math.min(
+                              1,
+                              start.pan.y -
+                                (event.clientY - start.y) /
+                                  bounds.height /
+                                  zoom,
+                            ),
+                          ),
+                        });
+                      }}
+                      onPointerUp={() => {
+                        drag.current = null;
+                      }}
+                      onPointerCancel={() => {
+                        dragged.current = true;
+                        drag.current = null;
+                      }}
+                      onLostPointerCapture={() => {
+                        drag.current = null;
+                      }}
+                      onClick={() => {
+                        if (!dragged.current && !(both && !synced))
+                          togglePlay();
+                      }}
+                    >
+                      <video
+                        style={videoWindow(index, phase).style}
+                        ref={phase === "before" ? before : after}
+                        src={review.evidence![phase]}
+                        aria-label={`${phase === "before" ? "Before fix" : "After fix"} recording`}
+                        playsInline
+                        preload="auto"
+                        controls={both && !synced}
+                        loop={!linked && loop}
+                        muted={(phase === "after" && linked) || muted}
+                        onLoadedMetadata={(event) => {
+                          const item = event.currentTarget;
+                          item.playbackRate = rate;
+                          const value = Number.isFinite(item.duration)
+                            ? item.duration
+                            : 0;
+                          if (value > 0)
+                            item.currentTime = Math.min(time, value);
+                          setVideoSizes((values) =>
+                            values.map((old, i) =>
+                              i === index
+                                ? item.videoWidth / item.videoHeight || 1.6
+                                : old,
+                            ),
+                          );
+                          setDurations((values) =>
+                            values.map((old, i) => (i === index ? value : old)),
+                          );
+                        }}
+                        onTimeUpdate={(event) => {
+                          if (index !== (view === "after" ? 1 : 0)) return;
+                          const item = event.currentTarget;
+                          setTime(item.currentTime);
+                          if (
+                            linked &&
+                            after.current &&
+                            !item.paused &&
+                            !after.current.seeking &&
+                            Math.abs(
+                              after.current.currentTime - item.currentTime,
+                            ) > 0.25
+                          )
+                            after.current.currentTime = Math.min(
+                              item.currentTime,
+                              after.current.duration || 0,
+                            );
+                        }}
+                        onPlay={() => setPlaying(true)}
+                        onPause={() =>
+                          setPlaying(media().some((item) => !item.paused))
+                        }
+                        onEnded={() => {
+                          if (linked) {
+                            pause();
+                            if (loop) {
+                              seek(0);
+                              void play();
+                            }
+                          } else
+                            setPlaying(media().some((item) => !item.paused));
+                        }}
+                        onError={() => {
+                          if (indices.includes(index)) pause();
+                          setErrors((values) =>
+                            values.map((old, i) => (i === index ? true : old)),
+                          );
+                        }}
+                      />
+                    </div>
+                  </div>
                 )}
                 {errors[index] && (
                   <p className="recording-error" role="alert">
@@ -458,6 +758,7 @@ export function ComparisonViewer({
               <input
                 type="range"
                 className="comparison-seek"
+                list={descriptionId + "-moments"}
                 aria-label={positionLabel}
                 aria-valuetext={`${timeLabel(time)} of ${timeLabel(duration)}`}
                 min={0}
@@ -467,6 +768,52 @@ export function ComparisonViewer({
                 disabled={!ready}
                 onChange={(event) => seek(Number(event.target.value))}
               />
+              {moments.length > 0 && (
+                <>
+                  <datalist id={descriptionId + "-moments"}>
+                    {moments.map((moment, i) => (
+                      <option
+                        key={i}
+                        value={moment.time}
+                        label={moment.label}
+                      />
+                    ))}
+                  </datalist>
+                  <DropdownMenu>
+                    <ControlTooltip label="Jump to change">
+                      <DropdownMenu.Trigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            shape="square"
+                            aria-label="Jump to change"
+                          >
+                            <SquareDashed />
+                          </Button>
+                        }
+                      />
+                    </ControlTooltip>
+                    <DropdownMenu.Content
+                      ref={setMomentMenu}
+                      side="top"
+                      align="end"
+                      container={fullscreen ? player.current : undefined}
+                    >
+                      {moments.map((moment, i) => (
+                        <DropdownMenu.Item
+                          key={i}
+                          onClick={() => {
+                            pause();
+                            seek(moment.time);
+                          }}
+                        >
+                          {timeLabel(moment.time)} · {moment.label}
+                        </DropdownMenu.Item>
+                      ))}
+                    </DropdownMenu.Content>
+                  </DropdownMenu>
+                </>
+              )}
               {both && (
                 <ControlTooltip
                   label={synced ? "Unlink timelines" : "Sync timelines"}
@@ -498,6 +845,7 @@ export function ComparisonViewer({
               <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
                 <DialogFrame
                   id="review-playback-dialog"
+                  container={fullscreen ? player.current : undefined}
                   title="Playback settings"
                   onClose={() => setSettingsOpen(false)}
                 >

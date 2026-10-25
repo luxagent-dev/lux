@@ -117,6 +117,27 @@ test("review evidence is bound to the current commit and rejects unsafe media", 
     null,
   );
 });
+// Failures: non-finite/out-of-range times, empty labels, and unbounded marker lists.
+test("video evidence retains bounded change markers and its focus region", () => {
+  const parse = (moments: unknown) =>
+    reviewEvidence(
+      "```patch-review\n" +
+        JSON.stringify({ ...evidence, kind: "video", moments }) +
+        "\n```",
+      sha,
+    );
+  assert.deepEqual(parse([{ time: 6.3, label: "Open Trash" }])?.moments, [
+    { time: 6.3, label: "Open Trash" },
+  ]);
+  assert(parse([])?.focus);
+  for (const moments of [
+    [{ time: -1, label: "Trash" }],
+    [{ time: 90000, label: "Trash" }],
+    [{ time: 2, label: "" }],
+    Array.from({ length: 9 }, () => ({ time: 1, label: "Trash" })),
+  ])
+    assert.equal(parse(moments), null);
+});
 test("list reviews returns the selected repository and its actual default branch", async () => {
   const f = fixture();
   const result = await listReviews(f.api, input);

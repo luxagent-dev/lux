@@ -41,6 +41,15 @@ const evidenceSchema = z
     summary: z.string().max(6000).default(""),
     steps: z.array(z.string().max(6000)).max(8).default([]),
     focus: z.object({ before: box, after: box }).optional(),
+    moments: z
+      .array(
+        z.object({
+          time: z.number().min(0).max(86400),
+          label: z.string().trim().min(1).max(80),
+        }),
+      )
+      .max(8)
+      .optional(),
     examples: z
       .array(
         z.object({
