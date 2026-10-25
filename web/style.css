@@ -2789,6 +2789,7 @@ textarea,
 }
 .review-workspace .playback-time {
   position: relative;
+  background: var(--review-bg);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
