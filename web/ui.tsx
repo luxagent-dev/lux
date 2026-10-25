@@ -203,9 +203,16 @@ export function EmptyState({
 export function useInertBackground(frame: HTMLElement | null) {
   useEffect(() => {
     if (!frame) return;
+    const siblings: Element[] = [];
+    for (
+      let parent = frame.parentElement;
+      parent;
+      parent = parent.parentElement
+    )
+      siblings.push(...parent.children);
     const background = [
       ...new Set([
-        ...document.body.children,
+        ...siblings,
         ...document.querySelectorAll(
           "[data-base-ui-inert], [data-base-ui-focus-guard]",
         ),
@@ -271,6 +278,7 @@ export function DialogFrame({
   footer,
   onClose,
   wide = false,
+  container,
 }: {
   id: string;
   title: string;
@@ -279,11 +287,16 @@ export function DialogFrame({
   footer?: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  container?: HTMLElement | null;
 }) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   useInertBackground(frame);
   return (
-    <Dialog size={wide ? "xl" : "lg"} className="lux-dialog">
+    <Dialog
+      size={wide ? "xl" : "lg"}
+      className="lux-dialog"
+      container={container}
+    >
       <div
         ref={setFrame}
         id={id}

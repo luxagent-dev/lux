@@ -2659,6 +2659,71 @@ textarea,
   min-height: 0;
   object-fit: contain;
 }
+/* Keep the video region proportional while both recordings share one view. */
+.review-workspace .video-viewport {
+  grid-area: 1/1;
+  container-type: size;
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+}
+.review-workspace .video-window {
+  position: relative;
+  overflow: hidden;
+  width: min(100cqw, calc(100cqh * var(--video-ratio)));
+  aspect-ratio: var(--video-ratio);
+  place-self: center;
+  outline-offset: -2px;
+}
+.review-workspace .video-window video {
+  position: absolute;
+  max-width: none;
+  object-fit: fill;
+}
+.review-workspace .video-window[data-pannable="true"] {
+  cursor: grab;
+  touch-action: none;
+}
+.review-workspace .video-window[data-pannable="true"]:active {
+  cursor: grabbing;
+}
+.recording-view-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.recording-view-controls output {
+  min-width: 36px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.review-session:has(.comparison-player[data-portrait="true"]) {
+  height: auto;
+}
+.review-workspace .comparison-player[data-portrait="true"] .recordings {
+  min-height: clamp(380px, calc(100dvh - 260px), 900px);
+}
+.review-workspace .comparison-player:fullscreen {
+  width: 100dvw;
+  height: 100dvh;
+}
+.review-workspace .comparison-player:fullscreen .recordings {
+  min-height: 0;
+}
+@media (max-width: 760px) {
+  .review-workspace .comparison-player[data-portrait="true"] .recordings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-workspace
+    .comparison-player[data-portrait="true"]
+    .recording-surface {
+    min-height: 420px;
+  }
+  .recording-view-controls {
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+}
 .review-workspace .recording-error {
   grid-area: 1/1;
   align-self: center;
@@ -3172,4 +3237,56 @@ textarea,
 }
 #preflight-dialog .setup-section > p {
   margin: 0;
+}
+
+.review-workspace .comparison-player[data-expanded="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100dvw;
+  height: 100dvh;
+  padding: 24px;
+  background: var(--review-bg);
+  overflow: auto;
+}
+.review-workspace .comparison-player[data-expanded="true"] .secondary-actions,
+.review-workspace .comparison-player[data-expanded="true"] .primary-actions {
+  display: none;
+}
+.review-workspace .comparison-player[data-expanded="true"] .comparison-toolbar {
+  grid-column: 1/-1;
+}
+.review-workspace .comparison-player[data-expanded="true"] .recordings {
+  min-height: 0;
+}
+
+.recording-zoom-popover {
+  padding: 16px;
+  max-width: calc(100vw - 16px);
+}
+.recording-zoom-popover h2 {
+  font-size: 18px;
+  margin: 0 0 16px;
+}
+.recording-zoom-popover .control-tooltip > [role="tooltip"] {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+.recording-zoom-popover button {
+  min-width: 36px;
+  min-height: 36px;
+}
+.recording-zoom-popover svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1px;
+}
+@media (max-width: 760px) {
+  .review-workspace .comparison-player[data-portrait="true"] .recordings {
+    min-height: 420px;
+  }
+  .recording-zoom-popover button {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
