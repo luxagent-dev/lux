@@ -97,6 +97,12 @@ try {
         "1.5",
       );
       await page.keyboard.press("Escape");
+      await page
+        .getByRole("dialog", { name: "Recording view", exact: true })
+        .waitFor({ state: "hidden" });
+      const initialPositions = await page
+        .locator("video")
+        .evaluateAll((videos) => videos.map((video) => video.style.left));
       const bounds = (await windows.first().boundingBox())!;
       await page.mouse.move(
         bounds.x + bounds.width / 2,
@@ -109,6 +115,12 @@ try {
         { steps: 4 },
       );
       await page.mouse.up();
+      assert.notDeepEqual(
+        await page
+          .locator("video")
+          .evaluateAll((videos) => videos.map((video) => video.style.left)),
+        initialPositions,
+      );
       assert(
         await page
           .locator("video")
