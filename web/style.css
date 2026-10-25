@@ -2669,6 +2669,7 @@ textarea,
 }
 .review-workspace .video-window {
   position: relative;
+  isolation: isolate;
   overflow: hidden;
   width: min(100cqw, calc(100cqh * var(--video-ratio)));
   aspect-ratio: var(--video-ratio);
@@ -2787,7 +2788,7 @@ textarea,
   justify-content: center;
 }
 .review-workspace .playback-time {
-  background: var(--review-bg);
+  position: relative;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
