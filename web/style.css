@@ -2787,6 +2787,7 @@ textarea,
   justify-content: center;
 }
 .review-workspace .playback-time {
+  background: var(--review-bg);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
