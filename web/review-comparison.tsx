@@ -49,6 +49,14 @@ export function ComparisonViewer({
   const after = React.useRef<HTMLVideoElement>(null);
   const player = React.useRef<HTMLElement>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [viewMenu, setViewMenu] = React.useState<HTMLDivElement | null>(null);
+  const [momentMenu, setMomentMenu] = React.useState<HTMLDivElement | null>(
+    null,
+  );
+  useInertBackground(viewMenu);
+  useInertBackground(
+    momentMenu?.querySelector<HTMLElement>('[role="menu"]') ?? null,
+  );
   const [synced, setSynced] = React.useState(true);
   const [playing, setPlaying] = React.useState(false);
   const [time, setTime] = React.useState(0);
@@ -272,7 +280,7 @@ export function ComparisonViewer({
         ]}
       />
       {!image && (
-        <Popover>
+        <Popover modal>
           <ControlTooltip label="Recording view">
             <Popover.Trigger
               render={
@@ -292,68 +300,70 @@ export function ComparisonViewer({
             align="end"
             className="recording-zoom-popover"
           >
-            <Popover.Title>Recording view</Popover.Title>
-            <div
-              className="recording-view-controls"
-              role="group"
-              aria-label="Zoom controls"
-            >
-              {review.evidence?.focus && (
-                <ControlTooltip
-                  label={focused ? "Show full recording" : "Show change area"}
-                >
+            <div ref={setViewMenu} onKeyDown={containTabFocus}>
+              <Popover.Title>Recording view</Popover.Title>
+              <div
+                className="recording-view-controls"
+                role="group"
+                aria-label="Zoom controls"
+              >
+                {review.evidence?.focus && (
+                  <ControlTooltip
+                    label={focused ? "Show full recording" : "Show change area"}
+                  >
+                    <Button
+                      variant="ghost"
+                      shape="square"
+                      aria-label={
+                        focused ? "Show full recording" : "Show change area"
+                      }
+                      aria-pressed={focused}
+                      onClick={() => {
+                        setFocused((value) => !value);
+                        resetView();
+                      }}
+                    >
+                      <SquareDashed />
+                    </Button>
+                  </ControlTooltip>
+                )}
+                <ControlTooltip label="Zoom out">
                   <Button
                     variant="ghost"
                     shape="square"
-                    aria-label={
-                      focused ? "Show full recording" : "Show change area"
-                    }
-                    aria-pressed={focused}
-                    onClick={() => {
-                      setFocused((value) => !value);
-                      resetView();
-                    }}
+                    aria-label="Zoom out"
+                    disabled={zoom <= 1 || !ready}
+                    onClick={() => zoomBy(-0.5)}
                   >
-                    <SquareDashed />
+                    <Minus />
                   </Button>
                 </ControlTooltip>
-              )}
-              <ControlTooltip label="Zoom out">
-                <Button
-                  variant="ghost"
-                  shape="square"
-                  aria-label="Zoom out"
-                  disabled={zoom <= 1 || !ready}
-                  onClick={() => zoomBy(-0.5)}
-                >
-                  <Minus />
-                </Button>
-              </ControlTooltip>
-              <output aria-label="Recording zoom">
-                {Math.round(zoom * 100)}%
-              </output>
-              <ControlTooltip label="Zoom in">
-                <Button
-                  variant="ghost"
-                  shape="square"
-                  aria-label="Zoom in"
-                  disabled={zoom >= 3 || !ready}
-                  onClick={() => zoomBy(0.5)}
-                >
-                  <Plus />
-                </Button>
-              </ControlTooltip>
-              <ControlTooltip label="Reset view">
-                <Button
-                  variant="ghost"
-                  shape="square"
-                  aria-label="Reset view"
-                  disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
-                  onClick={resetView}
-                >
-                  <Minimize />
-                </Button>
-              </ControlTooltip>
+                <output aria-label="Recording zoom">
+                  {Math.round(zoom * 100)}%
+                </output>
+                <ControlTooltip label="Zoom in">
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    aria-label="Zoom in"
+                    disabled={zoom >= 3 || !ready}
+                    onClick={() => zoomBy(0.5)}
+                  >
+                    <Plus />
+                  </Button>
+                </ControlTooltip>
+                <ControlTooltip label="Reset view">
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    aria-label="Reset view"
+                    disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
+                    onClick={resetView}
+                  >
+                    <Minimize />
+                  </Button>
+                </ControlTooltip>
+              </div>
             </div>
           </Popover.Content>
         </Popover>
@@ -784,6 +794,7 @@ export function ComparisonViewer({
                       />
                     </ControlTooltip>
                     <DropdownMenu.Content
+                      ref={setMomentMenu}
                       side="top"
                       align="end"
                       container={fullscreen ? player.current : undefined}

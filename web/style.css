@@ -2594,6 +2594,8 @@ textarea,
   gap: 16px;
 }
 .review-workspace .comparison-heading {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2641,6 +2643,7 @@ textarea,
 }
 .review-workspace figcaption {
   position: relative;
+  z-index: 1;
   background: var(--review-bg);
   font-size: 13px;
 }
