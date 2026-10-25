@@ -1,5 +1,6 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
@@ -444,7 +445,11 @@ export function ComparisonViewer({
                   disabled={!ready}
                   onClick={togglePlay}
                 >
-                  {playing ? "Pause" : <Play />}
+                  {playing ? (
+                    <PauseIcon size={18} aria-hidden="true" />
+                  ) : (
+                    <Play />
+                  )}
                 </Button>
               </ControlTooltip>
               <span className="playback-time">

@@ -2337,12 +2337,17 @@ textarea,
 .review-source-results p {
   margin: 0;
 }
-.review-source-menu-content > a {
+.review-source-actions {
   display: flex;
-  align-items: center;
-  min-height: 36px;
+  justify-content: flex-end;
   border-top: 1px solid var(--color-kumo-line);
   padding-top: 8px;
+}
+.review-source-actions .control-tooltip > [role="tooltip"] {
+  top: calc(100% + 8px);
+  bottom: auto;
+  left: auto;
+  right: 0;
 }
 .review-session {
   display: flex;
@@ -2798,6 +2803,10 @@ textarea,
   }
   .review-source {
     gap: 8px;
+  }
+  .review-source-actions a {
+    min-width: 44px;
+    min-height: 44px;
   }
   .review-session {
     height: auto;

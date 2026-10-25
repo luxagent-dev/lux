@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Popover } from "@cloudflare/kumo/components/popover";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
@@ -30,6 +30,7 @@ import {
   IconAlarmClockOutline18 as History,
   IconXmarkOutline18 as Close,
   IconDesktopArrowDownOutline18 as Download,
+  IconGear2Outline18 as Gear,
 } from "nucleo-ui-essential-outline-18";
 
 type Connection = {
@@ -265,9 +266,18 @@ export function Reviews({ request }: { request: RequestFn }) {
                     </Button>
                   )}
                 </div>
-                <a href="/api/integrations/github/start?returnTo=reviews">
-                  Manage GitHub access
-                </a>
+                <div className="review-source-actions">
+                  <ControlTooltip label="Manage GitHub access">
+                    <LinkButton
+                      variant="ghost"
+                      shape="square"
+                      href="/api/integrations/github/start?returnTo=reviews"
+                      aria-label="Manage GitHub access"
+                    >
+                      <Gear aria-hidden="true" />
+                    </LinkButton>
+                  </ControlTooltip>
+                </div>
               </div>
             </Popover.Content>
           </Popover>
