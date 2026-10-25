@@ -327,8 +327,6 @@ try {
           .waitFor();
         assert.equal(page.url(), reviewUrl(1));
         await audit("restored-review");
-        if (width === 390)
-          await page.getByRole("button", { name: "More", exact: true }).click();
         await page.getByRole("button", { name: "Agents", exact: true }).click();
         await page
           .getByRole("heading", { name: "Agents", exact: true })
