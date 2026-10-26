@@ -786,17 +786,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       {preflightAgent ? (
         <PreflightDialog
           agentId={preflightAgent}
-          paymentChoice={
-            !!state.hosted &&
-            !!state.prepaid &&
-            !state.agents.find((agent) => agent.id === preflightAgent)
-              ?.regression
-          }
-          openKeySettings={() => {
-            preflightRef.current = "";
-            setPreflightAgent("");
-            setDialog("openai");
-          }}
+          prepaid={!!state.hosted && !!state.prepaid}
           onProgress={setStartPhase}
           request={request}
           close={() => {
@@ -2760,18 +2750,22 @@ function RunCostCard({ cost }: { cost: CostReport }) {
   return (
     <section className="run-cost-card" aria-label="Run cost">
       <div>
-        <h3>Run cost estimate</h3>
+        <h3>{cost.prepaid?.settledAt ? "Run charge" : "Run cost estimate"}</h3>
         <strong>
-          {cost.meteringUnknown || cost.status === "incomplete"
-            ? "Unknown"
-            : dollars(cost.totalEstimatedMicros)}
+          {cost.prepaid?.settledAt
+            ? dollars(cost.prepaid.chargedMicros || 0)
+            : cost.meteringUnknown || cost.status === "incomplete"
+              ? "Unknown"
+              : dollars(cost.totalEstimatedMicros)}
         </strong>
         <p>
-          {cost.meteringUnknown || cost.status === "incomplete"
-            ? "Some usage is missing. The final cost is unknown."
-            : cost.status === "pending"
-              ? "Run or billing data is still pending."
-              : "This is not an invoice charge."}
+          {cost.prepaid?.settledAt
+            ? "Paid from prepaid credits."
+            : cost.meteringUnknown || cost.status === "incomplete"
+              ? "Some usage is missing. The final cost is unknown."
+              : cost.status === "pending"
+                ? "Run or billing data is still pending."
+                : "This is not an invoice charge."}
         </p>
       </div>
       <div>
@@ -2783,7 +2777,10 @@ function RunCostCard({ cost }: { cost: CostReport }) {
               : "OpenAI, paid by you"}
           : {dollars(cost.model.estimatedMicros)}
         </p>
-        <p>Worker, paid by Lux: {dollars(cost.worker.estimatedMicros)}</p>
+        <p>
+          Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}:{" "}
+          {dollars(cost.worker.estimatedMicros)}
+        </p>
         {cost.sandbox?.estimatedMicros ? (
           <p>
             Hosted sandbox, paid by{" "}

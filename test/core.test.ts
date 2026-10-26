@@ -1151,6 +1151,27 @@ test("coverage completion requires fresh evidence in a second pass", async () =>
       }),
       /fresh evidence/,
     );
+    const second = await s.runner.executor.http(s.run, {
+      url: "/api/correct/login",
+      method: "POST",
+      body: "{}",
+      identity: "a",
+    });
+    await s.runner.tool(s.run, "coverage", {
+      key: "invalid-login",
+      description: "The second check also returned 401 for invalid credentials",
+      status: "passed",
+      evidenceIds: [second.id],
+    });
+    await s.runner.tool(s.run, "finish", {
+      summary: "Pass two with fresh evidence",
+      discoveryComplete: true,
+    });
+    assert.equal(
+      s.store.get("run", s.run.id).completionRequested,
+      true,
+      "Updating the result description for the same journey must not restart discovery",
+    );
   } finally {
     await s.close();
   }

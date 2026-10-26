@@ -49,7 +49,11 @@ import {
   installationRepositories,
   saveDeploymentRule,
 } from "./github-deployments.ts";
-import { prepaidReserveMicros, selectedPaymentMethod } from "./prepaid.ts";
+import {
+  prepaidReserveMicros,
+  selectedPaymentMethod,
+  fundedRunMinutes,
+} from "./prepaid.ts";
 import {
   ensure,
   UserError,
@@ -1348,13 +1352,24 @@ export async function hostedAPI(
               : "Add and validate the account OpenAI key before this run.",
       });
     if (process.env.LUX_BILLING_MODE === "prepaid") {
+      result.checks.push({
+        label: "Bounded usage",
+        status: result.agent.mode === "vanilla" ? "fail" : "pass",
+        detail:
+          result.agent.mode === "vanilla"
+            ? "Prepaid credits require bounded browser, API, or software tools."
+            : "Model requests have explicit input and output limits.",
+      });
       const balance = await billingStatus(store);
       result.checks.push({
         label: "Payment card",
-        status: balance.cardPresent ? "pass" : "fail",
-        detail: balance.cardPresent
-          ? "A payment card is saved."
-          : "Add a card and credits in Billing and credits before starting a run.",
+        status:
+          balance.cardPresent && !balance.paymentBlocked ? "pass" : "fail",
+        detail: balance.paymentBlocked
+          ? "Payment needs review. Contact Lux before starting another run."
+          : balance.cardPresent
+            ? "A payment card is saved."
+            : "Add a card and credits in Billing and credits before starting a run.",
       });
       if (paymentMethod === "prepaid") {
         const required = prepaidReserveMicros(result.agent.maxCostCents, 0);
@@ -1366,6 +1381,26 @@ export async function hostedAPI(
               ? "pass"
               : "fail",
           detail: `This run reserves $${(required / 1000000).toFixed(2)} of prepaid credits. Add credits in Billing and credits if the balance is low.`,
+        });
+      }
+    }
+    if (paymentMethod === "prepaid" && result.agent.mode !== "vanilla") {
+      try {
+        result.agent = {
+          ...result.agent,
+          maxMinutes: fundedRunMinutes(
+            result.agent.maxMinutes,
+            result.agent.maxCostCents,
+          ),
+        };
+      } catch (error) {
+        result.checks.push({
+          label: "Funded worker time",
+          status: "fail",
+          detail:
+            error instanceof Error
+              ? error.message
+              : "Increase the prepaid budget.",
         });
       }
     }

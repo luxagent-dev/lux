@@ -100,31 +100,36 @@ const saveReceipt = () =>
   writeFile("release-receipt.json", JSON.stringify(receipt, null, 2) + "\n");
 await saveReceipt();
 // The CLI summary omits metadata. Check the full deployment before promotion.
-const vercelGet = async (path) => {
+const vercelRequest = async (path, method = "GET") => {
   const response = await fetch(
     `https://api.vercel.com${path}?teamId=${encodeURIComponent(process.env.VERCEL_ORG_ID)}`,
     {
+      method,
       headers: { authorization: `Bearer ${process.env.VERCEL_TOKEN}` },
       signal: AbortSignal.timeout(30000),
     },
   );
   assert(response.ok, `Deployment verification failed (${response.status}).`);
-  return response.json();
+  const body = await response.text();
+  return body ? JSON.parse(body) : null;
 };
-const detail = await vercelGet(`/v13/deployments/${new URL(url).hostname}`);
+const detail = await vercelRequest(`/v13/deployments/${new URL(url).hostname}`);
 assert.equal(detail.readyState, "READY");
 assert.equal(detail.meta.luxSourceSha, sha);
 assert.equal(detail.meta.luxWorkerImage, image);
 // Staged production builds cannot take traffic after a newer commit arrives.
 current();
-run("vercel", ["promote", url, "--yes", ...auth]);
+await vercelRequest(
+  `/v10/projects/${encodeURIComponent(process.env.VERCEL_PROJECT_ID)}/promote/${encodeURIComponent(detail.id)}`,
+  "POST",
+);
 Object.assign(receipt, { deploymentId: detail.id, promoted: true });
 await saveReceipt();
 let alias;
 const expiresAt = Date.now() + 60000;
 do {
   current();
-  alias = await vercelGet("/v4/aliases/luxagent.dev");
+  alias = await vercelRequest("/v4/aliases/luxagent.dev");
   assert.equal(alias.alias, "luxagent.dev");
   assert.equal(alias.projectId, process.env.VERCEL_PROJECT_ID);
   if (alias.deploymentId === detail.id) break;

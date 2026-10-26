@@ -707,6 +707,8 @@ export class Executor {
       key?: string;
       width?: number;
       height?: number;
+      state?: "visible" | "hidden" | "attached" | "detached";
+      timeoutMs?: number;
     },
   ): Promise<Evidence> {
     let { page, identity } = await this.page(run, args.identity);
@@ -830,6 +832,20 @@ export class Executor {
         if (args.selector)
           await page.locator(args.selector).scrollIntoViewIfNeeded();
         else await page.mouse.wheel(0, args.value === "up" ? -600 : 600);
+      } else if (args.action === "wait") {
+        ensure(
+          args.selector,
+          "Wait needs a selector for the expected page state.",
+        );
+        const timeout = args.timeoutMs ?? 8000;
+        ensure(
+          Number.isInteger(timeout) && timeout >= 1 && timeout <= 10000,
+          "Wait timeout must be 1–10000 milliseconds.",
+        );
+        await page.locator(args.selector).waitFor({
+          state: args.state ?? "visible",
+          timeout: Math.max(1, Math.min(timeout, run.deadline - Date.now())),
+        });
       } else if (args.action === "reload")
         await this.interact(identity, () =>
           page.reload({ waitUntil: "domcontentloaded" }),
@@ -883,12 +899,10 @@ export class Executor {
                 timeout: 5000,
                 animations: "disabled",
                 mask: [
-                  ...this.loginSecrets().map((value) =>
+                  ...secretVariants(this.traceSecrets(run)).map((value) =>
                     page.getByText(value, { exact: false }),
                   ),
-                  page.locator(
-                    "input,textarea,select,[contenteditable],[data-private]",
-                  ),
+                  page.locator("input,textarea,select,[data-private]"),
                 ],
               })
             ).toString("base64"),

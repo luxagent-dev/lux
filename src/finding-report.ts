@@ -4,6 +4,7 @@ import {
   redact,
   activityDetailsSchema,
   traceStepSchema,
+  evidenceText,
 } from "./domain.ts";
 import type { Evidence, Finding, Observation } from "./domain.ts";
 import type { Storage } from "./storage.ts";
@@ -17,6 +18,25 @@ export const screenshotSchema = z
       .regex(/^\/9j\/[A-Za-z0-9+/]*={0,2}$/),
   })
   .strict();
+export const toolImageIdsSchema = z.array(z.string().uuid()).max(5);
+
+export function modelToolResult(output: unknown) {
+  const imageEvidenceIds: string[] = [];
+  const text = JSON.stringify(output, (_key, value) => {
+    if (value?.observation?.screenshot) {
+      screenshotSchema.parse(value.observation.screenshot);
+      if (imageEvidenceIds.length < 5)
+        imageEvidenceIds.push(z.string().uuid().parse(value.id));
+      return evidenceText(value);
+    }
+    return value;
+  });
+  return {
+    success: true as const,
+    output: text,
+    ...(imageEvidenceIds.length ? { imageEvidenceIds } : {}),
+  };
+}
 export const attachmentSelectionSchema = z
   .object({
     attachments: z
@@ -381,7 +401,13 @@ export function redactToolResult(result: unknown, secrets: string[]) {
         );
     return clean;
   };
-  return { success: true, output: JSON.stringify(records(output)) };
+  return {
+    success: true,
+    output: JSON.stringify(records(output)),
+    ...("imageEvidenceIds" in result && result.imageEvidenceIds !== undefined
+      ? { imageEvidenceIds: toolImageIdsSchema.parse(result.imageEvidenceIds) }
+      : {}),
+  };
 }
 
 // Redact text, but preserve validated image bytes. Text replacement corrupts JPEG data.
