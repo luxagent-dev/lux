@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Review } from "../src/reviews.ts";
 import { createLux } from "./local-server.ts";
 
 // Local evidence preview only: no GitHub writes or agent runs.
@@ -7,6 +8,7 @@ export async function portraitPreview(
   directory: string,
   media: string,
   port = 0,
+  reviews?: Review[],
 ) {
   const app = await createLux({ directory, port, worker: false });
   const original = app.server.listeners("request")[0] as any;
@@ -51,6 +53,12 @@ export async function portraitPreview(
       res.end(data.subarray(start, end + 1));
       return;
     }
+    if (url.pathname === "/portrait/example.png") {
+      const data = await readFile(join(media, "example.png"));
+      res.writeHead(200, { "content-type": "image/png" });
+      res.end(data);
+      return;
+    }
     if (!url.pathname.startsWith("/api/reviews")) return original(req, res);
     let result: unknown;
     if (url.pathname === "/api/reviews")
@@ -68,7 +76,7 @@ export async function portraitPreview(
         repository: "gholtzap/hexmix",
         targetBranch: "main",
         hasMore: false,
-        bugs: [
+        bugs: reviews ?? [
           {
             id: "87",
             title:

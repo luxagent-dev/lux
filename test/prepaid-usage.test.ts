@@ -59,6 +59,7 @@ test(
     t.mock.method(S3Client.prototype, "send", async () => ({}));
     let requests = 0;
     let deliveredEvents = 0;
+    let verifyCancelledResult = false;
     let loseResponse = false;
     let returnTool = false;
     let opaqueReasoning = false;
@@ -86,6 +87,22 @@ test(
         }
         assert.equal(new URL(req.url).pathname, "/v1/responses");
         const body = await req.json();
+        if (verifyCancelledResult) {
+          const call = body.input.find(
+            (item: any) => item.type === "function_call",
+          );
+          const result = body.input.find(
+            (item: any) =>
+              item.type === "function_call_output" &&
+              item.call_id === call.call_id,
+          );
+          assert(
+            result,
+            "Resume must resolve the cancelled tool call before new input.",
+          );
+          assert.equal(JSON.parse(result.output).success, false);
+          verifyCancelledResult = false;
+        }
         for (const item of body.input) {
           if (
             item.type !== "function_call_output" ||
@@ -285,6 +302,28 @@ test(
       });
       assert.equal(imageSeen, true);
       assert.equal((await cleanAPI.retrieve(finished.id)).status, "idle");
+      returnTool = true;
+      const paused = await cleanAPI.create(
+        "Read only",
+        readTools,
+        "Read once",
+        clean.id,
+        randomUUID(),
+      );
+      const beforeCancel = requests;
+      await cleanAPI.cancel(paused.id);
+      assert.equal(
+        requests,
+        beforeCancel,
+        "Cancellation must not request model work.",
+      );
+      verifyCancelledResult = true;
+      await cleanAPI.message(
+        paused.id,
+        "Resume; inspect saved evidence before any action.",
+      );
+      assert.equal(verifyCancelledResult, false);
+      await cleanAPI.delete(paused.id);
       holdResponse = true;
       const inFlight = cleanAPI.message(finished.id, "Read once more");
       await requestStarted;
@@ -336,7 +375,7 @@ test(
       assert.deepEqual(first, second);
       assert.equal(
         Number(first.charged_usd_micros),
-        Math.ceil(420 * 1.3) + Math.ceil(515 * 1.3),
+        Math.ceil(700 * 1.3) + Math.ceil(515 * 1.3),
       );
       assert.equal(Number(first.uncovered_usd_micros), 0);
       const cost = await runCost(store, await store.get("run", clean.id));
@@ -432,6 +471,7 @@ test(
               "synthetic vendor responses; real PostgreSQL and production billing code",
             requests,
             uncertainReservationRetained: true,
+            cancelledToolsResumable: true,
             opaqueReasoningRequests: opaqueRequests,
             blockedRunSettled: true,
             metronomeEventsDelivered: deliveredEvents,

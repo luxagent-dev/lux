@@ -489,6 +489,18 @@ export class FundedAPI extends AgentsAPI {
       409,
     );
     const saved = await this.load(id);
+    for (const call of saved.session.required_actions) {
+      if (call.type !== "function_call") continue;
+      saved.input.push({
+        type: "function_call_output",
+        call_id: call.call_id,
+        output: JSON.stringify({
+          success: false,
+          error:
+            "Model work was cancelled. Inspect saved evidence before repeating an action.",
+        }),
+      });
+    }
     saved.session.status = "idle";
     saved.session.required_actions = [];
     await this.save(id, saved);

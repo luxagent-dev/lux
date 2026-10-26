@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { APIConnectionTimeoutError } from "openai";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -1471,6 +1471,63 @@ test(
         [owner, run.id, sessionCost],
       );
       fakeAPI.result = providerResult;
+      let blockedModelResults = 0;
+      fakeAPI.result = async () => {
+        blockedModelResults++;
+        throw new Error("Paused tools must not start another model turn.");
+      };
+      const blockerAction = {
+        type: "function_call",
+        turn_id: "blocker-turn",
+        call_id: randomUUID(),
+        name: "report_blocker",
+        arguments: {
+          reason: "Controlled setup blocker; no useful test remains.",
+        },
+      } as Parameters<AgentsAPI["result"]>[1];
+      await runner.execute(await remote.get("run", run.id), blockerAction);
+      assert.equal((await remote.get("run", run.id)).state, "pausing");
+      await runner.api.result(`test-${run.id}`, blockerAction, {
+        success: true,
+        output: "Only the durable result may be acknowledged.",
+      });
+      await assert.rejects(
+        () =>
+          runner!.api.result(
+            `test-${run.id}`,
+            { ...blockerAction, call_id: randomUUID() },
+            { success: true, output: "{}" },
+          ),
+        /Tool result is not durable/,
+      );
+      await runner.step(run.id);
+      assert.equal((await remote.get("run", run.id)).state, "paused");
+      assert.equal(blockedModelResults, 0);
+      await runner.control(run.id, "resume");
+      assert.equal((await remote.get("run", run.id)).state, "running");
+      fakeAPI.result = providerResult;
+      // Restore the synthetic usage record after the pause read.
+      await alice.query(
+        "UPDATE lux_model_usage SET state='estimated',estimated_usd_micros=$3 WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
+        [owner, run.id, sessionCost],
+      );
+      await mkdir("test-results/browser-verification", { recursive: true });
+      await writeFile(
+        "test-results/browser-verification/blocker-handoff.json",
+        JSON.stringify(
+          {
+            passed: true,
+            paused: true,
+            resumed: true,
+            durableResultRequired: true,
+            extraModelTurns: blockedModelResults,
+          },
+          null,
+          2,
+        ),
+      );
+      // Let the worker RPC rate window renew between workflows.
+      await new Promise((resolve) => setTimeout(resolve, 10100));
       await remote.update("run", run.id, { ignoredTurnId: "old-turn" });
       assert.equal((await remote.get("run", run.id)).ignoredTurnId, "old-turn");
       assert.equal((await alice.get("run", run.id)).state, "running");

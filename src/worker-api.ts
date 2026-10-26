@@ -764,11 +764,6 @@ async function providerOperation(
     return api.message(sessionId, text.parse(args[1]));
   }
   if (method === "result") {
-    if (
-      !["running", "verifying"].includes((await store.get("run", run.id)).state)
-    )
-      throw new SessionNotStartedError("Run is not active.", 409);
-    await enforceCostBudget(store, run, true, true);
     const action = z
       .object({
         type: z.literal("function_call"),
@@ -789,6 +784,17 @@ async function providerOperation(
       "Tool result is not durable.",
       409,
     );
+    const current = await store.get("run", run.id);
+    // An operator can pause or stop after the worker saves the result.
+    if (
+      ["pausing", "paused", "stopping", "cleaning", "blocked"].includes(
+        current.state,
+      )
+    )
+      return { object: "list", data: [] };
+    if (!["running", "verifying"].includes(current.state))
+      throw new SessionNotStartedError("Run is not active.", 409);
+    await enforceCostBudget(store, current, true, true);
     api.readImage = async (id) => {
       const evidence = await ownedRecord(store, run.id, "evidence", id);
       ensure("observation" in evidence, "Image evidence is unavailable.");
