@@ -33,14 +33,61 @@ import type { Review } from "../src/reviews.ts";
 import { timeLabel } from "./review-model.ts";
 type Props = {
   review: Review;
+  descriptionOpen: boolean;
+  onDescriptionOpenChange: (open: boolean) => void;
   onNotice: (message: string) => void;
   leadingActions: React.ReactNode;
   trailingActions: React.ReactNode;
   controlsContainer?: HTMLElement | null;
 };
 
+function DescriptionImage({
+  src,
+  label,
+  container,
+}: {
+  src: string;
+  label: string;
+  container?: HTMLElement | null;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const id = React.useId();
+  if (failed)
+    return (
+      <a href={src} target="_blank" rel="noreferrer">
+        Open {label.toLowerCase()}
+      </a>
+    );
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <ControlTooltip label={`Expand image: ${label.toLowerCase()}`}>
+        <Button
+          variant="secondary"
+          className="description-image"
+          aria-label={`Expand image: ${label.toLowerCase()}`}
+          onClick={() => setOpen(true)}
+        >
+          <img src={src} alt={label} onError={() => setFailed(true)} />
+        </Button>
+      </ControlTooltip>
+      <DialogFrame
+        id={`review-image-${id}`}
+        title={label}
+        wide
+        container={container}
+        onClose={() => setOpen(false)}
+      >
+        <img className="expanded-evidence-image" src={src} alt={label} />
+      </DialogFrame>
+    </Dialog.Root>
+  );
+}
+
 export function ComparisonViewer({
   review,
+  descriptionOpen,
+  onDescriptionOpenChange: setDescriptionOpen,
   onNotice,
   leadingActions,
   trailingActions,
@@ -78,7 +125,6 @@ export function ComparisonViewer({
   }, [expanded]);
   const [outlined, setOutlined] = React.useState(true);
   const [imageSizes, setImageSizes] = React.useState([0, 0]);
-  const [descriptionOpen, setDescriptionOpen] = React.useState(false);
   const descriptionId = React.useId();
   const descriptionPanel = React.useRef<HTMLElement>(null);
   const descriptionTrigger = React.useRef<HTMLButtonElement>(null);
@@ -438,17 +484,17 @@ export function ComparisonViewer({
                   <section key={`${index}-${example.src}`}>
                     {examples.length > 1 && <h3>Example {index + 1}</h3>}
                     <ReviewMarkdown>{example.description}</ReviewMarkdown>
-                    <a
-                      href={example.src}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Open{" "}
-                      {examples.length > 1
-                        ? `example ${index + 1} `
-                        : "example "}
-                      {example.kind === "image" ? "image" : "recording"}
-                    </a>
+                    {example.kind === "image" && (
+                      <DescriptionImage
+                        src={example.src}
+                        label={
+                          examples.length > 1
+                            ? `Example ${index + 1} image`
+                            : "Example image"
+                        }
+                        container={fullscreen ? player.current : undefined}
+                      />
+                    )}
                   </section>
                 ))
               ) : (

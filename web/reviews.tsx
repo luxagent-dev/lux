@@ -354,6 +354,7 @@ function ReviewSession({
     [queueOpen, setQueueOpen] = useState(false),
     [dialog, setDialog] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
   const [feedback, setFeedback] = useState(""),
     [busy, setBusy] = useState(false),
     [submitError, setSubmitError] = useState(""),
@@ -854,6 +855,8 @@ function ReviewSession({
             <ComparisonViewer
               key={`${bug.id}:${bug.sha}`}
               review={bug}
+              descriptionOpen={descriptionOpen}
+              onDescriptionOpenChange={setDescriptionOpen}
               onNotice={setNotice}
               leadingActions={leading}
               trailingActions={trailing}
