@@ -45,9 +45,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps --only-shell chromium
-      # The Linux runner must permit Chromium's user-namespace sandbox.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install worker and video tools
         run: |
           if [ -f /etc/apt/apt-mirrors.txt ]; then
@@ -55,6 +52,9 @@ jobs:
           fi
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt ffmpeg
+      - run: npx playwright install --with-deps --only-shell chromium
+      # The Linux runner must permit Chromium's user-namespace sandbox.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
       - name: Install the production deploy tool
