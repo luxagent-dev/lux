@@ -128,10 +128,20 @@ test(
         [owner],
       );
       const enqueueStartedAt = Date.now();
-      const run = await enqueue(store, saved.agent.id);
+      let run = await enqueue(store, saved.agent.id);
+      // Preserve the existing customer cap for runs created before all-usage pricing.
+      run = await store.update("run", run.id, {
+        billing: { ...run.billing!, usageVersion: undefined },
+      });
       const enqueueFinishedAt = Date.now();
-      assert(run.deadline >= enqueueStartedAt + 86_400_000);
-      assert(run.deadline <= enqueueFinishedAt + 86_400_000);
+      assert(
+        run.deadline >=
+          enqueueStartedAt + run.snapshot.agent.maxMinutes * 60000,
+      );
+      assert(
+        run.deadline <=
+          enqueueFinishedAt + run.snapshot.agent.maxMinutes * 60000,
+      );
       await assert.rejects(
         continueRun(store, run.id, {
           requestId: randomUUID(),

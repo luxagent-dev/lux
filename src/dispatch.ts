@@ -346,6 +346,8 @@ async function dispatchCurrent(
                 );
               stopped = ["idle", "failed"].includes(session.status);
               if (stopped) await api.observe?.(session, true);
+              if (stopped && run.billing?.usageVersion === 2)
+                await api.delete(id);
             } catch (error) {
               stopped = error instanceof APIError && error.status === 404;
             }

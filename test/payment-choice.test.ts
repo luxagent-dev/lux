@@ -120,12 +120,12 @@ test(
       );
       await assert.rejects(
         () => api(runPath, { paymentMethod: "customer_key" }),
-        /Add a card/,
+        /prepaid|credits/i,
       );
       card = true;
       await assert.rejects(
         () => api(runPath, { paymentMethod: "customer_key" }),
-        { code: "openai_key_required" },
+        /prepaid|credits/i,
       );
       await api(
         "/account/openai-key",
@@ -137,41 +137,14 @@ test(
       ).json();
       assert.equal(status.validated, true);
       assert(!JSON.stringify(status).includes("sk-customer"));
-      const ownCheck = await (
-        await api(checkPath, { paymentMethod: "customer_key" })
-      ).json();
-      assert(
-        !ownCheck.checks.some(
-          (x: { label: string }) => x.label === "Prepaid credits",
-        ),
-      );
-      const own = await (
-        await api(runPath, { paymentMethod: "customer_key" })
-      ).json();
-      assert.equal(own.billing.mode, "customer_key");
-      assert.equal(own.billing.markupPercent, 0);
-      assert.equal(own.snapshot.agent.maxCostCents, 100);
-      assert.equal(
-        (await accountProvider(store, false, own)).client.apiKey,
-        "sk-customer-payment-test",
-      );
-      assert.equal(
-        (
-          await store.query(
-            "SELECT 1 FROM lux_prepaid_reservations WHERE run_id=$1",
-            [own.id],
-          )
-        ).rowCount,
-        0,
+      await assert.rejects(
+        () => api(checkPath, { paymentMethod: "customer_key" }),
+        /prepaid|credits/i,
       );
       await assert.rejects(
-        () => api("/account/openai-key", {}, "DELETE"),
-        /Stop all runs/,
+        () => api(runPath, { paymentMethod: "customer_key" }),
+        /prepaid|credits/i,
       );
-      await store.update("run", own.id, { state: "stopped" });
-      await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
-        own.id,
-      ]);
       await store.query(
         "UPDATE lux_prepaid_accounts SET available_usd_micros=1000000 WHERE owner=$1",
         [store.owner],
@@ -207,22 +180,18 @@ test(
         ).status,
         "fail",
       );
-      assert.equal(
-        (await accountProvider(store, false, own)).client.apiKey,
-        "sk-customer-payment-test",
+      await assert.rejects(
+        () => api(runPath, { paymentMethod: "customer_key" }),
+        /prepaid|credits/i,
       );
-      const ownAgain = await (
-        await api(runPath, { paymentMethod: "customer_key" })
-      ).json();
-      assert.equal(ownAgain.billing.mode, "customer_key");
       await writeFile(
         "/tmp/lux-payment-choice-e2e.json",
         JSON.stringify(
           {
             passed: true,
-            ownRun: own.id,
+            ownKeyRejected: true,
             creditRun: credits.id,
-            ownAtZeroCredits: ownAgain.id,
+            ownKeyAtZeroCreditsRejected: true,
             creditReservationMicros: 1000000,
             automaticFallback: false,
           },

@@ -19,6 +19,13 @@ export async function deploy(environment = process.env.VERCEL_ENV) {
     });
     if (code) process.exit(code);
   }
+  if (
+    environment === "production" &&
+    process.env.LUX_BILLING_MODE === "prepaid"
+  ) {
+    const { configureBilling } = await import("./configure-billing.ts");
+    await configureBilling();
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
