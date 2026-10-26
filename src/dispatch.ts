@@ -496,11 +496,12 @@ async function dispatchCurrent(
   for (const row of deleted.rows)
     await eraseDeletedAccountKey(new PostgresStore(row.owner));
   {
+    // Paid work can end while a blocked run still needs customer review.
     const billing = await pool.query(
       `SELECT r.owner,r.run_id FROM lux_prepaid_reservations r
        JOIN lux_records x ON x.owner=r.owner AND x.id=r.run_id AND x.kind='run'
        WHERE r.settled_at IS NULL
-         AND x.data->>'state' IN ('completed','stopped','failed')
+         AND x.data->>'state' IN ('completed','stopped','failed','blocked')
          AND COALESCE((x.data->>'sessionCreating')::boolean,false)=false
          AND NOT EXISTS (SELECT 1 FROM lux_jobs j WHERE j.run_id=r.run_id AND j.state<>'retired')
          AND NOT EXISTS (SELECT 1 FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.run_id AND NOT s.closed)
