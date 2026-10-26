@@ -143,6 +143,62 @@ try {
           .getByRole("button", { name: "Description", exact: true })
           .evaluate((el) => el === document.activeElement),
       );
+      await page
+        .getByRole("button", { name: "Jump to change", exact: true })
+        .click();
+      await page.getByRole("menuitem", { name: /Select Favorites/ }).click();
+      await page
+        .getByRole("button", { name: "Play video", exact: true })
+        .click();
+      for (const view of ["Before", "Both", "After"]) {
+        await page.getByRole("tab", { name: view, exact: true }).click();
+        await page.waitForFunction(
+          (view) => {
+            const videos = [...document.querySelectorAll("video")];
+            return videos.every(
+              (video, index) =>
+                video.paused ===
+                !(view === "Both" || index === (view === "Before" ? 0 : 1)),
+            );
+          },
+          view,
+          { timeout: 1500 },
+        );
+        const position = await page
+          .locator("video")
+          .nth(view === "After" ? 1 : 0)
+          .evaluate((video) => (video as HTMLVideoElement).currentTime);
+        assert(
+          position >= 3.6 && position < 6,
+          "Keep the playback position while switching views",
+        );
+      }
+      await page
+        .getByRole("button", { name: "Pause video", exact: true })
+        .click();
+      const pausedPosition = await page
+        .locator("video")
+        .last()
+        .evaluate((video) => (video as HTMLVideoElement).currentTime);
+      await page.getByRole("tab", { name: "Before", exact: true }).click();
+      assert(
+        await page
+          .locator("video")
+          .evaluateAll((videos) =>
+            videos.every((video) => (video as HTMLVideoElement).paused),
+          ),
+      );
+      assert(
+        Math.abs(
+          (await page
+            .locator("video")
+            .first()
+            .evaluate((video) => (video as HTMLVideoElement).currentTime)) -
+            pausedPosition,
+        ) < 0.1,
+      );
+      await audit("playback-view-switches");
+      await page.getByRole("tab", { name: "After", exact: true }).click();
       if (width === 320) {
         await context.close();
         continue;

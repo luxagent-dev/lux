@@ -208,10 +208,10 @@ export function ComparisonViewer({
       (item): item is HTMLVideoElement => Boolean(item),
     );
   }
-  function media() {
+  function media(selected = indices) {
     return [before.current, after.current].filter(
       (item, index): item is HTMLVideoElement =>
-        Boolean(item) && indices.includes(index),
+        Boolean(item) && selected.includes(index),
     );
   }
   function current() {
@@ -224,6 +224,7 @@ export function ComparisonViewer({
   function selectView(next: string) {
     if (!next || next === view) return;
     const position = current()?.readyState ? current()!.currentTime : time;
+    const resume = media().some((item) => !item.paused);
     pause();
     allMedia().forEach((item) => {
       if (Number.isFinite(item.duration))
@@ -237,6 +238,7 @@ export function ComparisonViewer({
       ),
     );
     setView(next as typeof view);
+    if (resume) void startPlayback(media(nextIndices));
   }
   function seek(value: number) {
     media().forEach((item) => {
@@ -257,8 +259,11 @@ export function ComparisonViewer({
         before.current.currentTime,
         duration,
       );
+    await startPlayback(media());
+  }
+  async function startPlayback(items: HTMLVideoElement[]) {
     try {
-      await Promise.all(media().map((item) => item.play()));
+      await Promise.all(items.map((item) => item.play()));
     } catch {
       pause();
       onNotice("The recordings could not play. Try again.");
