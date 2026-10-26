@@ -1,3 +1,5 @@
+import type { PostgresStore } from "./postgres.ts";
+import { unseal } from "./secrets.ts";
 import { APIConnectionTimeoutError } from "openai";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -458,4 +460,46 @@ export function traceExport(run: Run, evidence: Evidence[]) {
       },
     ],
   };
+}
+
+export async function modelTraceSecrets(
+  store: PostgresStore,
+  run: Run,
+  key?: string | null,
+) {
+  const credentials = (
+    await store.query(
+      "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
+      [store.owner, run.snapshot.project.id],
+    )
+  ).rows;
+  const secrets = credentials.flatMap((row) => {
+    const value = unseal(
+      row.value,
+      `${store.owner}:${run.snapshot.project.id}:${row.name}`,
+    );
+    try {
+      const parsed = JSON.parse(value);
+      return [
+        value,
+        ...Object.values(parsed).filter(
+          (item): item is string => typeof item === "string",
+        ),
+      ];
+    } catch {
+      return [value];
+    }
+  });
+  if (key) secrets.push(key);
+  for (const row of (
+    await store.query(
+      "SELECT hash,value FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",
+      [store.owner, run.id],
+    )
+  ).rows)
+    secrets.push(
+      unseal(row.value, `${store.owner}:trace:${run.id}:${row.hash}`),
+    );
+
+  return secrets;
 }

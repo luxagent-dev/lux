@@ -45,6 +45,15 @@ export function modelEstimate(
   return { input, cached, output, reasoning, micros };
 }
 
+export function workerCharge(
+  run: Pick<Run, "billing"> | undefined,
+  micros: number,
+) {
+  return run?.billing?.usageVersion === 2
+    ? Math.ceil((micros * (100 + run.billing.markupPercent)) / 100)
+    : micros;
+}
+
 export function workerPrice() {
   if (localRuntime())
     return {
@@ -305,10 +314,46 @@ export async function runCost(store: PostgresStore, run: Run) {
       : 0;
   const active = !["completed", "stopped", "failed"].includes(run.state);
   const budgetCents = runCostLimit(run);
+  let prepaid;
+  let fundedUnknown = false;
+  if (run.billing?.usageVersion === 2) {
+    const reservation = (
+      await store.query(
+        "SELECT reserved_usd_micros,charged_usd_micros,uncovered_usd_micros,metering_unknown,settled_at FROM lux_prepaid_reservations WHERE owner=$1 AND run_id=$2",
+        [store.owner, run.id],
+      )
+    ).rows[0];
+    const requests = (
+      await store.query(
+        "SELECT id,ceiling_micros,actual_micros,state,response_id FROM lux_funded_requests WHERE owner=$1 AND run_id=$2 ORDER BY created_at,id",
+        [store.owner, run.id],
+      )
+    ).rows;
+    fundedUnknown = requests.some((row) => row.state === "pending");
+    prepaid = {
+      reservedMicros: Number(reservation?.reserved_usd_micros || 0),
+      chargedMicros:
+        reservation?.charged_usd_micros === null || !reservation
+          ? null
+          : Number(reservation.charged_usd_micros),
+      uncoveredMicros: Number(reservation?.uncovered_usd_micros || 0),
+      settledAt: reservation?.settled_at || null,
+      requests: requests.map((row) => ({
+        ...row,
+        ceiling_micros: Number(row.ceiling_micros),
+        actual_micros:
+          row.actual_micros === null ? null : Number(row.actual_micros),
+      })),
+    };
+  }
   return {
     currency: "USD" as const,
+    ...(prepaid ? { prepaid } : {}),
     status:
-      active || pendingModel || workerRows.rows.some((row) => !row.settled_at)
+      active ||
+      pendingModel ||
+      fundedUnknown ||
+      workerRows.rows.some((row) => !row.settled_at)
         ? ("pending" as const)
         : unknownModel || unknownWorker
           ? ("incomplete" as const)
@@ -322,8 +367,11 @@ export async function runCost(store: PostgresStore, run: Run) {
           : ("customer" as const)),
     },
     worker: {
-      estimatedMicros: workerMicros,
-      payer: "lux" as const,
+      estimatedMicros: workerCharge(run, workerMicros),
+      payer:
+        run.billing?.usageVersion === 2
+          ? ("customer" as const)
+          : ("lux" as const),
       chargedMinutes: workerMinutes,
     },
     sandbox: {
@@ -333,7 +381,8 @@ export async function runCost(store: PostgresStore, run: Run) {
           ? ("lux" as const)
           : ("customer" as const),
     },
-    totalEstimatedMicros: ratedModelMicros + workerMicros + sandboxMicros,
+    totalEstimatedMicros:
+      ratedModelMicros + workerCharge(run, workerMicros) + sandboxMicros,
     markupPercent,
     tokens: {
       input: inputTokens,
@@ -365,11 +414,16 @@ export async function runCost(store: PostgresStore, run: Run) {
     workerAttempts,
     unknown: [
       ...(unknownModel ? ["Some model usage is unavailable."] : []),
+      ...(fundedUnknown
+        ? [
+            "Provider work has an uncertain result. Reserved credits remain held.",
+          ]
+        : []),
       ...(unknownWorker ? ["Worker price or runtime is unavailable."] : []),
       "Provider bills do not identify individual Lux runs.",
       "Model prices can differ for cache writes and long-context calls.",
     ],
-    meteringUnknown: unknownModel || unknownWorker,
+    meteringUnknown: unknownModel || unknownWorker || fundedUnknown,
     budgetMicros: budgetCents ? budgetCents * 10000 : null,
   };
 }
@@ -481,7 +535,8 @@ export async function runSourceCosts(store: PostgresStore) {
   }
   for (const row of workerRows.rows) {
     if (!byRun.has(row.run_id)) continue;
-    entryFor(row.run_id)!.workerEstimatedMicros +=
+    entryFor(row.run_id)!.workerEstimatedMicros += workerCharge(
+      byRun.get(row.run_id),
       row.worker_estimated_usd_micros === null
         ? workerEstimate(
             row.machine_started_at,
@@ -491,7 +546,8 @@ export async function runSourceCosts(store: PostgresStore) {
               ? null
               : Number(row.worker_nanos_per_second),
           ) || 0
-        : Number(row.worker_estimated_usd_micros);
+        : Number(row.worker_estimated_usd_micros),
+    );
   }
   for (const row of sessionRows.rows) {
     const run = byRun.get(row.run_id);
@@ -522,9 +578,9 @@ export async function accountCost(store: PostgresStore) {
   const [model, workers, reconciliations] = await Promise.all([
     accountModelEstimate(store),
     store.query(
-      `SELECT worker_app,machine_started_at,machine_stopped_at,settled_at,
-        worker_nanos_per_second,worker_estimated_usd_micros
-       FROM lux_reservations WHERE owner=$1`,
+      `SELECT w.worker_app,w.machine_started_at,w.machine_stopped_at,w.settled_at,
+        w.worker_nanos_per_second,w.worker_estimated_usd_micros,r.data->'billing' AS billing
+       FROM lux_reservations w JOIN lux_records r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run' WHERE w.owner=$1`,
       [store.owner],
     ),
     store.query(
@@ -550,7 +606,7 @@ export async function accountCost(store: PostgresStore) {
           )
         : Number(row.worker_estimated_usd_micros);
     if (cost === null) unknownAttempts++;
-    else workerEstimatedMicros += cost;
+    else workerEstimatedMicros += workerCharge({ billing: row.billing }, cost);
     if (!row.settled_at) pendingAttempts++;
   }
   const billRecords = reconciliations.rows.map((row) => {
