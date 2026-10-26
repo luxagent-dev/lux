@@ -918,9 +918,11 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           event.details.description.slice(0, 11988) + " [truncated]";
       await this.store.insert("event", event);
     }
+    let current = await this.store.get("run", run.id);
+    if (!["running", "verifying"].includes(current.state)) return;
     await this.api.result(run.sessionId!, action, result);
     // Candidate/verdict tools persist state first; transitions happen after the result is durable.
-    let current = await this.store.get("run", run.id);
+    current = await this.store.get("run", run.id);
     if (["stopping", "cleaning", "blocked"].includes(current.state)) return;
     if (current.candidateId && current.phase === "explore") {
       await this.api.cancel(run.sessionId!);
