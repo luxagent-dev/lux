@@ -317,12 +317,28 @@ test(
         beforeCancel,
         "Cancellation must not request model work.",
       );
+      await store.update("run", clean.id, {
+        state: "paused",
+        remainingMs: 0,
+        deadline: Date.now() - 1000,
+      });
+      await assert.rejects(
+        () => cleanAPI.message(paused.id, "No time remains."),
+        /run is not active/i,
+      );
+      assert.equal(requests, beforeCancel);
+      await store.update("run", clean.id, { remainingMs: 60000 });
       verifyCancelledResult = true;
       await cleanAPI.message(
         paused.id,
         "Resume; inspect saved evidence before any action.",
       );
       assert.equal(verifyCancelledResult, false);
+      await store.update("run", clean.id, {
+        state: "queued",
+        deadline: clean.deadline,
+        remainingMs: undefined,
+      });
       await cleanAPI.delete(paused.id);
       holdResponse = true;
       const inFlight = cleanAPI.message(finished.id, "Read once more");
@@ -472,6 +488,8 @@ test(
             requests,
             uncertainReservationRetained: true,
             cancelledToolsResumable: true,
+            pausedInputAccepted: true,
+            expiredPauseRejected: true,
             opaqueReasoningRequests: opaqueRequests,
             blockedRunSettled: true,
             metronomeEventsDelivered: deliveredEvents,

@@ -10,6 +10,7 @@ import { readLogin } from "./login-credentials.ts";
 import { z } from "zod";
 import {
   ensure,
+  canSendRunInput,
   redact,
   evidenceText,
   checkAssertion,
@@ -32,18 +33,7 @@ import { WORKER_PROTOCOL } from "./worker-protocol.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 
-export function canSendRunInput(
-  run: Pick<Run, "state" | "deadline" | "remainingMs">,
-  now = Date.now(),
-) {
-  const remaining = ["paused", "blocked"].includes(run.state)
-    ? (run.remainingMs ?? run.deadline - now)
-    : run.deadline - now;
-  return (
-    ["running", "verifying", "paused", "blocked"].includes(run.state) &&
-    remaining > 0
-  );
-}
+export { canSendRunInput } from "./domain.ts";
 
 const requestSchema = z
   .object({

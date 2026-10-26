@@ -13,7 +13,7 @@ import type {
 import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import type { Run } from "./domain.ts";
-import { MODEL, ensure } from "./domain.ts";
+import { MODEL, ensure, canSendRunInput } from "./domain.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
@@ -63,7 +63,11 @@ export class FundedAPI extends AgentsAPI {
       ],
     );
   }
-  private async generate(id: string, saved: SavedSession) {
+  private async generate(
+    id: string,
+    saved: SavedSession,
+    allowPausedInput = false,
+  ) {
     const body = {
       model: MODEL,
       instructions: saved.instructions,
@@ -171,10 +175,11 @@ export class FundedAPI extends AgentsAPI {
         });
         return;
       }
+      const current = await this.store.get("run", this.run.id);
       ensure(
-        ["queued", "running", "verifying"].includes(
-          (await this.store.get("run", this.run.id)).state,
-        ) && Date.now() < this.run.deadline,
+        (allowPausedInput && canSendRunInput(current)) ||
+          (["queued", "running", "verifying"].includes(current.state) &&
+            Date.now() < current.deadline),
         "The run is not active. Resume it before sending input.",
         409,
       );
@@ -424,7 +429,7 @@ export class FundedAPI extends AgentsAPI {
       409,
     );
     saved.input.push({ role: "user", content: message });
-    await this.generate(id, saved);
+    await this.generate(id, saved, true);
     return { object: "list", data: [] } as unknown as Awaited<
       ReturnType<AgentsAPI["message"]>
     >;
