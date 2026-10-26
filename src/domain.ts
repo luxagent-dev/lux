@@ -496,6 +496,19 @@ export interface Run extends RecordBase {
   sessionAttempt?: string;
   uncertainWrite?: boolean;
 }
+export function canSendRunInput(
+  run: Pick<Run, "state" | "deadline" | "remainingMs">,
+  now = Date.now(),
+) {
+  const remaining = ["paused", "blocked"].includes(run.state)
+    ? (run.remainingMs ?? run.deadline - now)
+    : run.deadline - now;
+  return (
+    ["running", "verifying", "paused", "blocked"].includes(run.state) &&
+    remaining > 0
+  );
+}
+
 export interface Observation {
   status?: number;
   body?: string;
