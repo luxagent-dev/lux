@@ -117,6 +117,26 @@ test("review evidence is bound to the current commit and rejects unsafe media", 
     null,
   );
 });
+test("review descriptions retain Markdown code blocks", async () => {
+  const description = "Copy this CSS:\n\n```css\ncolor: red;\n```";
+  const formatted = {
+    ...evidence,
+    summary: description,
+    examples: [{ kind: "image", src: evidence.before, description }],
+  };
+  for (const newline of ["\n", "\r\n"]) {
+    const f = fixture();
+    f.pr.body =
+      "```patch-review" +
+      newline +
+      JSON.stringify(formatted, null, 2).replaceAll("\n", newline) +
+      newline +
+      "```";
+    assert.deepEqual(reviewEvidence(f.pr.body, sha), formatted);
+    const feed = await listReviews(f.api, input);
+    assert.deepEqual(feed.bugs[0]?.evidence, formatted);
+  }
+});
 // Failures: non-finite/out-of-range times, empty labels, and unbounded marker lists.
 test("video evidence retains bounded change markers and its focus region", () => {
   const parse = (moments: unknown) =>
