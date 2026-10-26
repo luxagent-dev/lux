@@ -1391,7 +1391,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       const existing = (await this.store.forRun("coverage", run.id)).find(
         (c) => c.key === args.key,
       );
-      if (!existing || existing.description !== args.description)
+      if (!existing)
         await this.store.update("run", run.id, {
           cleanPasses: 0,
           discoveryVersion: run.discoveryVersion + 1,
