@@ -14,6 +14,8 @@ import { enqueue } from "../src/hosted-runs.ts";
 import { accountProvider } from "../src/account-openai.ts";
 import { settlePrepaid } from "../src/prepaid.ts";
 import { runCost, accountCost } from "../src/costs.ts";
+import { dispatch } from "../src/dispatch.ts";
+import type { WorkerHost } from "../src/worker-host.ts";
 
 test(
   "prepaid usage funds bounded requests and settles model plus compute once",
@@ -56,6 +58,7 @@ test(
     });
     t.mock.method(S3Client.prototype, "send", async () => ({}));
     let requests = 0;
+    let deliveredEvents = 0;
     let verifyCancelledResult = false;
     let loseResponse = false;
     let returnTool = false;
@@ -78,6 +81,10 @@ test(
         const req = new Request(input, init);
         if (req.url.includes("api.stripe.com"))
           return Response.json({ data: [{ type: "card" }] });
+        if (req.url === "https://api.metronome.com/v1/ingest") {
+          deliveredEvents += (await req.json()).length;
+          return Response.json({});
+        }
         assert.equal(new URL(req.url).pathname, "/v1/responses");
         const body = await req.json();
         if (verifyCancelledResult) {
@@ -338,16 +345,26 @@ test(
         [clean.id],
       );
       await store.update("run", clean.id, {
-        state: "completed",
-        completedAt: new Date().toISOString(),
+        state: "blocked",
       });
-      await settlePrepaid(store, clean);
+      const absentWorkers: WorkerHost = {
+        list: async () => [],
+        get: async () => null,
+        create: async () => assert.fail("Billing cannot create a worker."),
+        destroy: async () => assert.fail("The worker is already removed."),
+      };
+      await dispatch(absentWorkers, undefined, false);
       const first = (
         await store.query(
           "SELECT * FROM lux_prepaid_reservations WHERE run_id=$1",
           [clean.id],
         )
       ).rows[0];
+      assert(
+        first.settled_at,
+        "Known use must settle after worker removal, including a blocked run.",
+      );
+      assert.equal(deliveredEvents, 1);
       await settlePrepaid(store, clean);
       const second = (
         await store.query(
@@ -377,6 +394,11 @@ test(
             row.state === "settled" && row.actual_micros! <= row.ceiling_micros,
         ),
       );
+      assert.equal((await store.get("run", clean.id)).state, "blocked");
+      await store.update("run", clean.id, {
+        state: "failed",
+        completedAt: new Date().toISOString(),
+      });
       const longAgent = await store.insert(
         "agent",
         agentSchema.parse({
@@ -451,6 +473,8 @@ test(
             uncertainReservationRetained: true,
             cancelledToolsResumable: true,
             opaqueReasoningRequests: opaqueRequests,
+            blockedRunSettled: true,
+            metronomeEventsDelivered: deliveredEvents,
             settlement: first,
             cost,
           },
