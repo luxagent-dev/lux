@@ -58,7 +58,7 @@ child.execFileSync=(command,args)=>{
   if(command==='git'||command==='gh') return ${JSON.stringify(sha)};
   if(command==='podman') {
     assert.notEqual(args[0],'build','Never rebuild the tested worker');
-    if(args[0]==='image')return 'sha256:'+ 'c'.repeat(64);
+    if(args[0]==='image')return (process.env.IMAGE_PREFIX ?? 'sha256:')+ 'c'.repeat(64);
     if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],${JSON.stringify(digest)});
     return '';
   }
@@ -117,6 +117,18 @@ globalThis.fetch=async(input,options={})=>{
     assert.equal(receipt.image, image);
     assert.equal(receipt.canonicalVerified, true);
     assert.equal(receipt.checkRunId, 123);
+    await writeFile(
+      join(directory, "test-results/checked-worker.json"),
+      JSON.stringify({ sha, image: "c".repeat(64) }),
+    );
+    await run("release.mjs", "prepare", { IMAGE_PREFIX: "" });
+    await run("release.mjs", "promote", { GITHUB_EVENT_NAME: "workflow_run" });
+    assert.equal(
+      JSON.parse(
+        await readFile(join(directory, "release-receipt.json"), "utf8"),
+      ).testedWorkerId,
+      "c".repeat(64),
+    );
     await writeFile(
       join(directory, "release-receipt.json"),
       JSON.stringify({ ...prepared, sha: "d".repeat(40) }),
