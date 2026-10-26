@@ -64,6 +64,7 @@ test(
     let edits = 0;
     const session = () => ({
       id: "cs_test_billing",
+      payment_intent: "pi_test_billing",
       url: "https://checkout.stripe.com/test",
       status: paid ? "complete" : "open",
       payment_status: paid ? "paid" : "unpaid",
@@ -120,6 +121,20 @@ test(
         }
         if (path === "/v1/checkout/sessions/cs_test_billing")
           return Response.json(session());
+        if (path === "/v1/payment_intents/pi_test_billing")
+          return Response.json({
+            id: "pi_test_billing",
+            latest_charge: {
+              paid: true,
+              balance_transaction: {
+                id: "txn_test",
+                currency: "usd",
+                amount: 100,
+                fee: 33,
+                net: 67,
+              },
+            },
+          });
         if (path === "/v2/contracts/get")
           return Response.json({ data: { commits: commit ? [commit] : [] } });
         if (path === "/v2/contracts/edit") {
@@ -168,8 +183,8 @@ test(
       );
       assert.equal(webhook.status, 200);
       process.env.LUX_BILLING_MODE = "prepaid";
-      assert.equal((await billingStatus(store)).availableUsdMicros, 1_000_000);
-      assert.equal((await billingStatus(store)).availableUsdMicros, 1_000_000);
+      assert.equal((await billingStatus(store)).availableUsdMicros, 670_000);
+      assert.equal((await billingStatus(store)).availableUsdMicros, 670_000);
       assert.equal((await billingStatus(store)).cardPresent, true);
       card = false;
       assert.equal((await billingStatus(store)).cardPresent, false);

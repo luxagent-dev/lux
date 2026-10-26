@@ -70,7 +70,12 @@ const digest = (await readFile("/tmp/lux-release-digest", "utf8")).trim();
 assert.match(digest, /^sha256:[a-f0-9]{64}$/);
 const image = `registry.fly.io/${app}@${digest}`;
 current();
-const auth = ["--token", process.env.VERCEL_TOKEN];
+const auth = [
+  "--scope",
+  process.env.VERCEL_ORG_ID,
+  "--token",
+  process.env.VERCEL_TOKEN,
+];
 const output = run("vercel", [
   "deploy",
   "--prod",

@@ -44,7 +44,11 @@ import { prepareFix, matchingFixEvidence } from "./fix-check.ts";
 import type { FixPreparation } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
 import { MODEL_PRICE } from "./costs.ts";
-import { selectedPaymentMethod, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
+import {
+  selectedPaymentMethod,
+  PREPAID_MARKUP_PERCENT,
+  fundedRunMinutes,
+} from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
 import {
   traceStep,
@@ -114,10 +118,15 @@ export class Runner {
           check: savedAgent.regression,
         };
       }
-      const agent = fix?.snapshot.agent || savedAgent,
+      const agent = { ...(fix?.snapshot.agent || savedAgent) },
         project =
           fix?.snapshot.project ||
           (await this.store.get("project", agent.projectId));
+      if (selectedPaymentMethod(paymentMethod) === "prepaid")
+        agent.maxMinutes = fundedRunMinutes(
+          agent.maxMinutes,
+          agent.maxCostCents,
+        );
       const now = Date.now();
       if (scheduled)
         ensure(
@@ -154,9 +163,10 @@ export class Runner {
         model: replay ? "No model — saved procedure replay" : MODEL,
         billing: {
           mode: prepaid ? "prepaid" : "customer_key",
-          modelPayer: prepaid && replay ? "lux" : "customer",
-          markupPercent: prepaid && !replay ? PREPAID_MARKUP_PERCENT : 0,
+          modelPayer: "customer",
+          markupPercent: prepaid ? PREPAID_MARKUP_PERCENT : 0,
           budgetIncludesMarkup: prepaid,
+          ...(prepaid ? { usageVersion: 2 as const } : {}),
           modelPrice: { ...MODEL_PRICE },
         },
         ...(replay

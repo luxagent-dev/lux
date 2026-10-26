@@ -30,6 +30,7 @@ import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
 import { accountProvider } from "./account-openai.ts";
 import {
   reservePrepaid,
+  fundedRunMinutes,
   selectedPaymentMethod,
   runBillingMode,
 } from "./prepaid.ts";
@@ -343,6 +344,11 @@ export async function enqueue(
     await requireBillingCard(store);
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     agentSchema.parse(agent);
+    ensure(
+      method !== "prepaid" || agent.mode !== "vanilla",
+      "Prepaid tests require bounded browser, API, or software tools. Hosted autonomous sandboxes have no enforceable usage limit.",
+      409,
+    );
     const replay = Boolean((fix && "check" in fix) || agent.regression);
     if (agent.mode === "vanilla" && !replay) {
       await store.query(
@@ -376,7 +382,11 @@ export async function enqueue(
       );
     }
     const reservedMinutes =
-      agent.mode === "vanilla" ? 0 : agent.maxMinutes + 10;
+      agent.mode === "vanilla"
+        ? 0
+        : (method === "prepaid"
+            ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
+            : agent.maxMinutes) + 10;
     const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedMinutes,

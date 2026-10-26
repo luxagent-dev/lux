@@ -97,20 +97,18 @@ export function ConfirmDialog({
 
 export function PreflightDialog({
   agentId,
-  paymentChoice = false,
-  openKeySettings,
+  prepaid = false,
   onProgress,
   request,
   close,
 }: {
   agentId: string;
-  paymentChoice?: boolean;
-  openKeySettings: () => void;
+  prepaid?: boolean;
   onProgress: (phase: RunStartPhase) => void;
   request: RequestFn;
   close: () => void;
 }) {
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("prepaid");
+  const paymentMethod: PaymentMethod = prepaid ? "prepaid" : "customer_key";
   const [result, setResult] = useState<Preflight>();
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
@@ -119,16 +117,16 @@ export function PreflightDialog({
     let active = true;
     setResult(undefined);
     setError("");
-    if (paymentChoice) {
+    if (prepaid) {
       setOpen(true);
       onProgress("review");
     }
-    const input = paymentChoice ? { paymentMethod } : {};
+    const input = prepaid ? { paymentMethod } : {};
     request<Preflight>(`/api/agents/${agentId}/preflight`, "POST", input)
       .then(async (value) => {
         if (!active) return;
         if (
-          !paymentChoice &&
+          !prepaid &&
           value.ready &&
           value.checks.every((check) => check.status === "pass")
         ) {
@@ -161,7 +159,7 @@ export function PreflightDialog({
     return () => {
       active = false;
     };
-  }, [agentId, request, onProgress, paymentChoice, paymentMethod]);
+  }, [agentId, request, onProgress, prepaid, paymentMethod]);
   const start = async () => {
     setStarting(true);
     onProgress("starting");
@@ -170,7 +168,7 @@ export function PreflightDialog({
       const run = await request<Run>(
         `/api/agents/${agentId}/runs`,
         "POST",
-        paymentChoice ? { paymentMethod } : {},
+        prepaid ? { paymentMethod } : {},
       );
       close();
       navigate(`run/${run.id}`);
@@ -216,39 +214,9 @@ export function PreflightDialog({
           </>
         }
       >
-        {paymentChoice ? (
+        {prepaid ? (
           <section className="setup-section">
-            <Select
-              label="Payment method"
-              aria-label="Payment method"
-              inputRef={(input) =>
-                input?.setAttribute("aria-label", "Payment method")
-              }
-              value={paymentMethod}
-              disabled={starting}
-              onValueChange={(value) => {
-                setResult(undefined);
-                setPaymentMethod(value as PaymentMethod);
-              }}
-              items={{
-                prepaid: "Lux credits",
-                customer_key: "Use my own OpenAI key",
-              }}
-            />
-            <p>
-              {paymentMethod === "prepaid"
-                ? "Lux charges your credits for model use, including a 30% markup."
-                : "OpenAI bills your account directly. Lux does not add a model markup."}
-            </p>
-            {paymentMethod === "customer_key" ? (
-              <Button
-                variant="secondary"
-                onClick={openKeySettings}
-                disabled={starting}
-              >
-                Manage OpenAI key
-              </Button>
-            ) : null}
+            <p>Lux credits pay for model and compute use, plus 30%.</p>
           </section>
         ) : null}
         {!result && !error ? (
@@ -299,12 +267,12 @@ export function PreflightDialog({
               </p>
               {result.reservation.maxCostCents ? (
                 <p>
-                  {paymentChoice && paymentMethod === "prepaid"
-                    ? "Total customer limit"
+                  {prepaid && paymentMethod === "prepaid"
+                    ? "Total run budget"
                     : "Projected cost limit"}
                   : ${(result.reservation.maxCostCents / 100).toFixed(2)}.
-                  {paymentChoice && paymentMethod === "prepaid"
-                    ? " Lux stops when the budget is used."
+                  {prepaid && paymentMethod === "prepaid"
+                    ? ""
                     : " Provider usage can arrive late and exceed this estimate before testing stops."}
                 </p>
               ) : null}
@@ -1069,7 +1037,7 @@ export function BillingDialog({
     creditEnd: string;
     purchases: { id: string; amount_cents: number; state: string }[];
   }>();
-  const [amount, setAmount] = useState(100);
+  const [amount, setAmount] = useState(500);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const refresh = useCallback(() => {
@@ -1114,7 +1082,7 @@ export function BillingDialog({
       <DialogFrame
         id="billing-dialog"
         title="Billing and credits"
-        description="Model use costs the OpenAI price plus 30%."
+        description="Model and compute use cost the provider price plus 30%. Payment fees are deducted before credits are added."
         onClose={close}
         footer={
           <>
@@ -1128,8 +1096,8 @@ export function BillingDialog({
               {busy
                 ? "Opening checkout…"
                 : status?.cardPresent
-                  ? `Add $${amount / 100} credits`
-                  : `Add card and $${amount / 100} credits`}
+                  ? `Pay $${amount / 100}`
+                  : `Add card and pay $${amount / 100}`}
             </Button>
           </>
         }

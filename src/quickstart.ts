@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { accountProvider, providerError } from "./account-openai.ts";
 import { MODEL, ensure, projectSchema, agentDraftSchema } from "./domain.ts";
+import { prepaidMode } from "./prepaid.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 import { safeRequest } from "./network.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -103,6 +104,11 @@ export async function planQuickstart(store: PostgresStore, input: unknown) {
     return { prompt, project, agent: agentDraftSchema.parse({}) };
   }
   const references = referenceUrls(prompt);
+  if (prepaidMode()) {
+    ensure(references.length, "Add the public URL that Lux must test.");
+    const project = projectSchema.parse({ origin: references[0], references });
+    return { prompt, project, agent: agentDraftSchema.parse({ task: prompt }) };
+  }
   const sources = await Promise.all(
     references.slice(0, 2).map(async (url) => ({
       url,

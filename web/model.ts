@@ -91,10 +91,20 @@ export interface Detail {
 }
 
 export interface CostReport {
+  prepaid?: {
+    reservedMicros: number;
+    chargedMicros: number | null;
+    uncoveredMicros: number;
+    settledAt: string | null;
+  };
   currency: "USD";
   status: "pending" | "incomplete" | "estimated";
   model: { estimatedMicros: number; payer: "customer" | "lux" };
-  worker: { estimatedMicros: number; payer: "lux"; chargedMinutes: number };
+  worker: {
+    estimatedMicros: number;
+    payer: "customer" | "lux";
+    chargedMinutes: number;
+  };
   sandbox?: { estimatedMicros: number; payer: "customer" | "lux" };
   totalEstimatedMicros: number;
   markupPercent?: number;
