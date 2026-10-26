@@ -164,6 +164,19 @@ try {
           view,
           { timeout: 1500 },
         );
+        if (view === "Both") {
+          await page
+            .getByRole("button", { name: "Sync timelines", exact: true })
+            .click();
+          await page
+            .getByRole("button", { name: "Sync timelines", exact: true })
+            .click();
+          await page.waitForFunction(() =>
+            [...document.querySelectorAll("video")].every(
+              (video) => !video.paused,
+            ),
+          );
+        }
         const position = await page
           .locator("video")
           .nth(view === "After" ? 1 : 0)
