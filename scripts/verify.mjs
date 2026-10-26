@@ -23,6 +23,12 @@ const commands = [
     engine,
     [
       "build",
+      ...(process.env.GITHUB_SHA
+        ? [
+            "--label",
+            `org.opencontainers.image.revision=${process.env.GITHUB_SHA}`,
+          ]
+        : []),
       ...(process.env.LUX_WORKER_PLATFORM
         ? ["--platform", process.env.LUX_WORKER_PLATFORM]
         : []),

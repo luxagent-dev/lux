@@ -6,7 +6,33 @@ on:
 permissions:
   contents: read
 jobs:
+  release-access:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check release access before building
+        run: node scripts/release-preflight.mjs
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: release-access-${{ github.sha }}
+          path: release-preflight.json
+          if-no-files-found: error
+          retention-days: 14
   test:
+    needs: release-access
+    if: ${{ !cancelled() && (needs.release-access.result == 'success' || needs.release-access.result == 'skipped') }}
     runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mini-linux' || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
@@ -31,6 +57,28 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt ffmpeg
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
+      - name: Install the production deploy tool
+        if: github.event_name == 'push'
+        run: npm install --global vercel@63.1.2
+      - name: Prepare the production build from the tested worker
+        if: github.event_name == 'push'
+        run: node scripts/release.mjs prepare
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Save the prepared production build
+        if: github.event_name == 'push' && success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: prepared-release-${{ github.sha }}
+          path: release-receipt.json
+          if-no-files-found: error
+          retention-days: 14
       - if: always()
         run: npm run local:stop
       - if: always()

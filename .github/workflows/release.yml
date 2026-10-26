@@ -5,15 +5,17 @@ on:
     types: [completed]
 permissions:
   contents: read
-concurrency:
-  group: lux-production
-  cancel-in-progress: true
+  actions: read
 jobs:
   release:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    concurrency:
+      group: lux-production
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
+      LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
       RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
       GH_TOKEN: ${{ github.token }}
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -28,15 +30,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: sudo apt-get update && sudo apt-get install -y podman
-      - run: npm install --global vercel@63.1.2
-      - name: Release the checked web and worker source
-        run: node scripts/release.mjs
+      - name: Load the build from the exact successful Check run
+        env:
+          CHECK_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: gh run download "$CHECK_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "prepared-release-$RELEASE_SHA"
+      - name: Promote the checked production build
+        run: node scripts/release.mjs promote
+      - name: Verify Stop, cleanup, and final billing in production
+        run: node scripts/release-acceptance.mjs
+      - name: Finish acceptance cleanup
+        if: always()
+        run: |
+          if [ -f release-acceptance.json ]; then
+            node scripts/release-acceptance.mjs cleanup
+          fi
       - name: Save the release receipt
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: production-release-${{ github.event.workflow_run.head_sha }}
-          path: release-receipt.json
+          path: |
+            release-receipt.json
+            release-acceptance.json
           if-no-files-found: warn
           retention-days: 30

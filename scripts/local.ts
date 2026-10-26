@@ -716,6 +716,14 @@ The local scheduler runs only while start:local runs. Workers have independent h
         LUX_BROWSER_LOCAL: "1",
         LUX_MONTHLY_MINUTES: "10000",
       });
+      await mkdir("test-results", { recursive: true });
+      await writeFile(
+        "test-results/checked-worker.json",
+        JSON.stringify({
+          sha: process.env.GITHUB_SHA || null,
+          image: process.env.LUX_WORKER_IMAGE,
+        }),
+      );
       return;
     }
     relay = await webhookRelay();

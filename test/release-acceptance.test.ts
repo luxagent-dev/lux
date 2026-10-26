@@ -1,0 +1,84 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+test("production acceptance stops one bounded run, returns credits, and cleans up on failure", async () => {
+  for (const fail of [false, true]) {
+    const dir = await mkdtemp(join(tmpdir(), "lux-acceptance-"));
+    const sha = "a".repeat(40),
+      hook = join(dir, "transport.mjs");
+    await writeFile(
+      join(dir, "release-receipt.json"),
+      JSON.stringify({
+        sha,
+        canonicalVerified: true,
+        image: "registry.fly.io/lux-test@sha256:" + "b".repeat(64),
+      }),
+    );
+    await writeFile(
+      hook,
+      `
+import assert from 'node:assert/strict';import{createRequire,syncBuiltinESMExports}from'node:module';
+const require=createRequire(import.meta.url);require('node:timers/promises').setTimeout=async()=>{};syncBuiltinESMExports();
+let started=false,stopped=false,cleaned=false,balanceReads=0;
+globalThis.fetch=async(input,options={})=>{
+ const path=new URL(input).pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
+ const send=value=>Response.json(value);
+ if(path==='/account/billing')return send({availableUsdMicros:balanceReads++?975000:1000000});
+ if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
+ if(path==='/agents'&&options.method==='POST'){assert.equal(body.maxCostCents,10);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
+ if(path==='/agents/agent/preflight')return send({ready:true});
+ if(path==='/agents/agent/runs'){assert(!started);started=true;return send({id:'run'});}
+ if(path==='/runs/run/control'){assert.equal(body.command,'stop');stopped=true;return send({state:'stopping'});}
+ if(path==='/runs/run')return send({run:{id:'run',state:stopped?'stopped':'running',stopReason:stopped?'Stopped by user':undefined},coverage:[{status:${fail ? "'failed'" : "'passed'"},evidenceIds:['browser']}],evidence:[{id:'browser',kind:'browser'}]});
+ if(path==='/evidence/browser')return send({kind:'browser',observation:{url:'https://luxagent.dev/',body:'Find bugs',controls:[]}});
+ if(path==='/tests/test/cleanup'){assert(stopped);cleaned=true;return send({cleanupComplete:true,runs:[{worker:{state:'retired'},sessions:[{closed:true}],resources:[]}]});}
+ if(path==='/runs/run/cost'){assert(cleaned);return send({prepaid:{reservedMicros:100000,chargedMicros:25000,settledAt:'2026-10-26T00:00:00Z'},meteringUnknown:false});}
+ if(path==='/agents'&&options.method==='GET')return send([]);
+ if(options.method==='DELETE'){assert(cleaned);return send({deleted:true});}
+ throw Error('Unexpected request '+path);
+};process.on('exit',()=>{assert(stopped);assert(cleaned)});
+`,
+    );
+    try {
+      const run = () =>
+        promisify(execFile)(
+          process.execPath,
+          [
+            "--import",
+            hook,
+            fileURLToPath(
+              new URL("../scripts/release-acceptance.mjs", import.meta.url),
+            ),
+          ],
+          {
+            cwd: dir,
+            env: {
+              ...process.env,
+              RELEASE_SHA: sha,
+              LUX_RELEASE_API_TOKEN: "lux_test",
+            },
+            timeout: 15000,
+          },
+        );
+      if (fail) await assert.rejects(run());
+      else await run();
+      const receipt = JSON.parse(
+        await readFile(join(dir, "release-acceptance.json"), "utf8"),
+      );
+      assert.equal(receipt.cleanupComplete, true);
+      assert.equal(receipt.passed, !fail);
+      if (!fail) {
+        assert.equal(receipt.returnedMicros, 75000);
+        assert.equal(receipt.chargeStable, true);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});

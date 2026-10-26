@@ -3,19 +3,30 @@ import { setTimeout } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 
-// Only a successful main push check can start a production release.
+const mode = process.argv[2];
+assert(["prepare", "promote"].includes(mode), "Choose prepare or promote.");
 assert.equal(process.env.GITHUB_ACTIONS, "true");
-const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
-const checked = event.workflow_run;
-const sha = process.env.RELEASE_SHA;
 assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
-assert.equal(checked.name, "Check");
-assert.equal(checked.conclusion, "success");
-assert.equal(checked.event, "push");
-assert.equal(checked.head_branch, "main");
-assert.equal(checked.head_repository.full_name, "gholtzap/lux");
-assert.equal(checked.head_sha, sha);
+const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
+const sha = process.env.RELEASE_SHA;
 assert.match(sha, /^[a-f0-9]{40}$/);
+let checkRunId;
+if (mode === "prepare") {
+  assert.equal(process.env.GITHUB_EVENT_NAME, "push");
+  assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+  assert.equal(process.env.GITHUB_SHA, sha);
+  checkRunId = Number(process.env.GITHUB_RUN_ID);
+} else {
+  const checked = event.workflow_run;
+  assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_run");
+  assert.equal(checked.name, "Check");
+  assert.equal(checked.conclusion, "success");
+  assert.equal(checked.event, "push");
+  assert.equal(checked.head_branch, "main");
+  assert.equal(checked.head_repository.full_name, "gholtzap/lux");
+  assert.equal(checked.head_sha, sha);
+  checkRunId = checked.id;
+}
 const run = (command, args, input) =>
   execFileSync(command, args, {
     input,
@@ -45,59 +56,74 @@ for (const key of [
   "VERCEL_PROJECT_ID",
 ])
   assert(process.env[key], `Missing ${key}.`);
-const tag = `registry.fly.io/${app}:main-${sha}`;
-run(
-  "podman",
-  ["login", "registry.fly.io", "--username", "x", "--password-stdin"],
-  process.env.FLY_API_TOKEN,
-);
-try {
-  run("podman", [
-    "build",
-    "--label",
-    `org.opencontainers.image.revision=${sha}`,
-    "-f",
-    "Dockerfile.worker",
-    "-t",
-    tag,
-    ".",
-  ]);
-  run("podman", ["push", "--digestfile", "/tmp/lux-release-digest", tag]);
-} finally {
-  run("podman", ["logout", "registry.fly.io"]);
-}
-const digest = (await readFile("/tmp/lux-release-digest", "utf8")).trim();
-assert.match(digest, /^sha256:[a-f0-9]{64}$/);
-const image = `registry.fly.io/${app}@${digest}`;
-current();
-const auth = ["--token", process.env.VERCEL_TOKEN];
-const output = run("vercel", [
-  "deploy",
-  "--prod",
-  "--skip-domain",
-  "--yes",
-  "--env",
-  `FLY_IMAGE=${image}`,
-  "--meta",
-  `luxSourceSha=${sha}`,
-  "--meta",
-  `luxWorkerImage=${image}`,
-  ...auth,
-]);
-const url = output
-  .split(/\s+/)
-  .findLast((value) => /^https:\/\/lux-[a-z0-9-]+\.vercel\.app$/.test(value));
-assert(url, "No deployment URL was returned.");
-const receipt = {
-  sha,
-  image,
-  url,
-  checkRunId: checked.id,
-  promoted: false,
-  canonicalVerified: false,
-};
 const saveReceipt = () =>
   writeFile("release-receipt.json", JSON.stringify(receipt, null, 2) + "\n");
+let receipt;
+if (mode === "prepare") {
+  const tested = JSON.parse(
+    await readFile("test-results/checked-worker.json", "utf8"),
+  );
+  assert.equal(tested.sha, sha);
+  const testedWorkerId = run("podman", [
+    "image",
+    "inspect",
+    "--format",
+    "{{.Id}}",
+    tested.image,
+  ]);
+  assert.equal(testedWorkerId, tested.image);
+  assert.match(testedWorkerId, /^sha256:[a-f0-9]{64}$/);
+  const tag = `registry.fly.io/${app}:main-${sha}`;
+  run("podman", ["tag", testedWorkerId, tag]);
+  run(
+    "podman",
+    ["login", "registry.fly.io", "--username", "x", "--password-stdin"],
+    process.env.FLY_API_TOKEN,
+  );
+  try {
+    run("podman", ["push", "--digestfile", "/tmp/lux-release-digest", tag]);
+  } finally {
+    run("podman", ["logout", "registry.fly.io"]);
+  }
+  const digest = (await readFile("/tmp/lux-release-digest", "utf8")).trim();
+  assert.match(digest, /^sha256:[a-f0-9]{64}$/);
+  const image = `registry.fly.io/${app}@${digest}`;
+  current();
+  const output = run("vercel", [
+    "deploy",
+    "--prod",
+    "--skip-domain",
+    "--yes",
+    "--env",
+    `FLY_IMAGE=${image}`,
+    "--meta",
+    `luxSourceSha=${sha}`,
+    "--meta",
+    `luxWorkerImage=${image}`,
+    "--token",
+    process.env.VERCEL_TOKEN,
+  ]);
+  const url = output
+    .split(/\s+/)
+    .findLast((value) => /^https:\/\/lux-[a-z0-9-]+\.vercel\.app$/.test(value));
+  assert(url, "No deployment URL was returned.");
+  receipt = {
+    sha,
+    image,
+    url,
+    testedWorkerId,
+    checkRunId,
+    promoted: false,
+    canonicalVerified: false,
+  };
+} else {
+  receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
+  assert.equal(receipt.sha, sha);
+  assert.equal(receipt.checkRunId, checkRunId);
+  assert.match(receipt.testedWorkerId, /^sha256:[a-f0-9]{64}$/);
+  assert(receipt.image.startsWith(`registry.fly.io/${app}@sha256:`));
+}
+const { image, url } = receipt;
 await saveReceipt();
 // The CLI summary omits metadata. Check the full deployment before promotion.
 const vercelRequest = async (path, method = "GET") => {
@@ -115,8 +141,15 @@ const vercelRequest = async (path, method = "GET") => {
 };
 const detail = await vercelRequest(`/v13/deployments/${new URL(url).hostname}`);
 assert.equal(detail.readyState, "READY");
+assert.equal(detail.projectId, process.env.VERCEL_PROJECT_ID);
 assert.equal(detail.meta.luxSourceSha, sha);
 assert.equal(detail.meta.luxWorkerImage, image);
+Object.assign(receipt, { deploymentId: detail.id });
+await saveReceipt();
+if (mode === "prepare") {
+  console.log("Checked production build saved. No traffic was moved.");
+  process.exit(0);
+}
 // Staged production builds cannot take traffic after a newer commit arrives.
 current();
 await vercelRequest(
