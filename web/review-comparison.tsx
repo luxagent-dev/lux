@@ -107,6 +107,13 @@ export function ComparisonViewer({
   );
   const [synced, setSynced] = React.useState(true);
   const [playing, setPlaying] = React.useState(false);
+  const playbackAttempt = React.useRef(0);
+  React.useEffect(
+    () => () => {
+      playbackAttempt.current += 1;
+    },
+    [],
+  );
   const [time, setTime] = React.useState(0);
   const [durations, setDurations] = React.useState([0, 0]);
   const [errors, setErrors] = React.useState([false, false]);
@@ -208,22 +215,24 @@ export function ComparisonViewer({
       (item): item is HTMLVideoElement => Boolean(item),
     );
   }
-  function media() {
+  function media(selected = indices) {
     return [before.current, after.current].filter(
       (item, index): item is HTMLVideoElement =>
-        Boolean(item) && indices.includes(index),
+        Boolean(item) && selected.includes(index),
     );
   }
   function current() {
     return view === "after" ? after.current : before.current;
   }
-  function pause() {
-    allMedia().forEach((item) => item.pause());
+  function pause(items = allMedia()) {
+    playbackAttempt.current += 1;
+    items.forEach((item) => item.pause());
     setPlaying(false);
   }
   function selectView(next: string) {
     if (!next || next === view) return;
     const position = current()?.readyState ? current()!.currentTime : time;
+    const resume = media().some((item) => !item.paused);
     pause();
     allMedia().forEach((item) => {
       if (Number.isFinite(item.duration))
@@ -237,6 +246,7 @@ export function ComparisonViewer({
       ),
     );
     setView(next as typeof view);
+    if (resume) void startPlayback(media(nextIndices));
   }
   function seek(value: number) {
     media().forEach((item) => {
@@ -257,11 +267,19 @@ export function ComparisonViewer({
         before.current.currentTime,
         duration,
       );
+    await startPlayback(media());
+  }
+  async function startPlayback(
+    items: HTMLVideoElement[],
+    notice = "The recordings could not play. Try again.",
+  ) {
+    const attempt = ++playbackAttempt.current;
     try {
-      await Promise.all(media().map((item) => item.play()));
+      await Promise.all(items.map((item) => item.play()));
     } catch {
+      if (attempt !== playbackAttempt.current) return;
       pause();
-      onNotice("The recordings could not play. Try again.");
+      onNotice(notice);
     }
   }
   function togglePlay() {
@@ -271,12 +289,12 @@ export function ComparisonViewer({
   function toggleSync() {
     if (!synced && before.current && after.current && ready) {
       seek(Math.min(before.current.currentTime, duration));
-      if (before.current.paused) after.current.pause();
+      if (before.current.paused) pause([after.current]);
       else
-        after.current.play().catch(() => {
-          pause();
-          onNotice("Press Play to resume both videos.");
-        });
+        void startPlayback(
+          [after.current],
+          "Press Play to resume both videos.",
+        );
     }
     setSynced((value) => !value);
   }
