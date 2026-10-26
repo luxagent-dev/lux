@@ -58,6 +58,8 @@ test(
     let requests = 0;
     let loseResponse = false;
     let returnTool = false;
+    let opaqueReasoning = false;
+    let opaqueStep = 0;
     let imageSeen = false;
     let holdResponse = false;
     let release!: () => void;
@@ -105,29 +107,56 @@ test(
           started();
           await held;
         }
-        const output = returnTool
+        const reasoningStep = opaqueReasoning ? opaqueStep++ : -1;
+        const output = opaqueReasoning
           ? [
               {
-                type: "function_call",
-                id: "fc_test",
-                call_id: "call_read",
-                name: "read_heading",
-                arguments: "{}",
-                status: "completed",
+                type: "reasoning",
+                id: `rs_${randomUUID()}`,
+                summary: [],
+                encrypted_content: "opaque",
               },
+              ...(reasoningStep < 10
+                ? [
+                    {
+                      type: "function_call",
+                      id: `fc_opaque_${reasoningStep}`,
+                      call_id: `call_opaque_${reasoningStep}`,
+                      name: "read_heading",
+                      arguments: "{}",
+                      status: "completed",
+                    },
+                  ]
+                : []),
             ]
-          : [];
+          : returnTool
+            ? [
+                {
+                  type: "function_call",
+                  id: "fc_test",
+                  call_id: "call_read",
+                  name: "read_heading",
+                  arguments: "{}",
+                  status: "completed",
+                },
+              ]
+            : [];
         returnTool = false;
         return Response.json({
           id: `resp_${randomUUID()}`,
           status: "completed",
           output,
           usage: {
-            input_tokens: 100,
+            input_tokens: reasoningStep === 10 ? 40000 : 100,
             input_tokens_details: { cached_tokens: 0 },
-            output_tokens: 100,
-            output_tokens_details: { reasoning_tokens: 0 },
-            total_tokens: 200,
+            output_tokens:
+              reasoningStep >= 0 && reasoningStep < 10 ? 4096 : 100,
+            output_tokens_details: {
+              reasoning_tokens:
+                reasoningStep >= 0 && reasoningStep < 10 ? 4000 : 0,
+            },
+            total_tokens:
+              reasoningStep === 10 ? 40100 : reasoningStep >= 0 ? 4196 : 200,
           },
         });
       },
@@ -219,16 +248,17 @@ test(
       const clean = await enqueue(store, cleanAgent.id);
       const cleanAPI = await accountProvider(store, false, clean);
       returnTool = true;
+      const readTools: Parameters<typeof cleanAPI.create>[1] = [
+        {
+          type: "function",
+          name: "read_heading",
+          description: "Read a public heading",
+          parameters: { type: "object", properties: {} },
+        },
+      ];
       const finished = await cleanAPI.create(
         "Read only",
-        [
-          {
-            type: "function",
-            name: "read_heading",
-            description: "Read a public heading",
-            parameters: { type: "object", properties: {} },
-          },
-        ],
+        readTools,
         "Read once",
         clean.id,
         randomUUID(),
@@ -324,6 +354,52 @@ test(
           Date.now() + funded.snapshot.agent.maxMinutes * 60000,
       );
       await store.update("run", funded.id, { state: "stopped" });
+      await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
+        funded.id,
+      ]);
+      const opaqueAgent = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: project.id,
+          maxMinutes: 1,
+          maxCostCents: 20,
+          rules: [{ path: "/opaque", methods: ["GET"] }],
+        }),
+      );
+      const opaqueRun = await enqueue(store, opaqueAgent.id);
+      const opaqueAPI = await accountProvider(store, false, opaqueRun);
+      opaqueReasoning = true;
+      holdResponse = false;
+      const opaqueSession = await opaqueAPI.create(
+        "Read only",
+        readTools,
+        "Read once",
+        opaqueRun.id,
+        randomUUID(),
+      );
+      for (let index = 0; index < 10; index++) {
+        const call = (await opaqueAPI.retrieve(opaqueSession.id))
+          .required_actions[0];
+        assert(call?.type === "function_call");
+        await opaqueAPI.result(opaqueSession.id, call, {
+          success: true,
+          output: "Example Domain",
+        });
+      }
+      const opaqueRequests = (
+        await store.query(
+          "SELECT ceiling_micros,actual_micros,state FROM lux_funded_requests WHERE run_id=$1",
+          [opaqueRun.id],
+        )
+      ).rows;
+      assert.equal(opaqueRequests.length, 11);
+      assert(
+        opaqueRequests.every(
+          (row) =>
+            row.state === "settled" &&
+            Number(row.actual_micros) <= Number(row.ceiling_micros),
+        ),
+      );
       await mkdir("test-results/prepaid-usage", { recursive: true });
       await writeFile(
         "test-results/prepaid-usage/acceptance.json",
@@ -334,6 +410,7 @@ test(
               "synthetic vendor responses; real PostgreSQL and production billing code",
             requests,
             uncertainReservationRetained: true,
+            opaqueReasoningRequests: opaqueRequests,
             settlement: first,
             cost,
           },

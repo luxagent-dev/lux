@@ -92,7 +92,9 @@ export class FundedAPI extends AgentsAPI {
         return value;
       }),
     );
-    const inputCeiling = bytes + imageTokens;
+    // Encrypted reasoning can restore prior output tokens beyond its byte size.
+    const inputCeiling =
+      bytes + imageTokens + (saved.session.usage?.output_tokens || 0);
     ensure(
       inputCeiling <= inputLimit,
       "The model input limit is reached. Start a new run with a smaller task.",
