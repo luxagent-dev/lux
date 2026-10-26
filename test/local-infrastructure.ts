@@ -298,6 +298,8 @@ class ScriptedAPI extends AgentsAPI {
             title: "Invalid source test report",
             surface: "login",
             expected: "The login rejects invalid input",
+            basis: "The fixture requires HTTP 401 for invalid credentials",
+            assertion: { field: "status", operator: "equals", value: 401 },
             actual: "The page permits the test operation",
             steps: "Open the login page and test invalid input",
             evidenceIds: [randomUUID()],
