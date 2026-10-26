@@ -11,7 +11,7 @@ import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { unseal } from "./secrets.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
-import { ensure } from "./domain.ts";
+import { ensure, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
@@ -49,6 +49,48 @@ async function removeSettledRpc(store: PostgresStore, runId: string) {
     "DELETE FROM lux_rpc WHERE run_id=$1 AND state IN ('done','rejected')",
     [runId],
   );
+}
+
+async function refreshPrepaidUsage(
+  store: PostgresStore,
+  run: Run,
+  injectedAPI?: AgentsAPI,
+) {
+  const pending = await store.query(
+    `SELECT s.session_id,s.attempt_id,s.phase FROM lux_sessions s
+     LEFT JOIN lux_model_usage u ON u.owner=s.owner AND u.run_id=s.run_id
+       AND u.session_id=s.session_id AND u.turn_id='__session__'
+     WHERE s.owner=$1 AND s.run_id=$2 AND s.closed
+       AND u.state IS DISTINCT FROM 'estimated'
+     ORDER BY u.updated_at NULLS FIRST LIMIT 1`,
+    [store.owner, run.id],
+  );
+  for (const row of pending.rows) {
+    const record = (
+      status: string,
+      usage: Parameters<typeof recordModelUsage>[6],
+    ) =>
+      recordModelUsage(
+        store,
+        run,
+        row.attempt_id,
+        row.session_id,
+        "__session__",
+        status,
+        usage,
+        row.phase || run.phase,
+      );
+    // Rotate failed reads too, so an unavailable account cannot block refunds.
+    await record("idle", null);
+    const api = injectedAPI || (await accountProvider(store, true, run));
+    const session = await api.retrieve(row.session_id, false);
+    ensure(
+      session.id === row.session_id,
+      "Provider session does not match.",
+      502,
+    );
+    await record(session.status, session.usage);
+  }
 }
 
 export async function dispatch(
@@ -457,13 +499,18 @@ async function dispatchCurrent(
        JOIN lux_records x ON x.owner=r.owner AND x.id=r.run_id AND x.kind='run'
        WHERE r.settled_at IS NULL
          AND x.data->>'state' IN ('completed','stopped','failed')
+         AND COALESCE((x.data->>'sessionCreating')::boolean,false)=false
          AND NOT EXISTS (SELECT 1 FROM lux_jobs j WHERE j.run_id=r.run_id AND j.state<>'retired')
-       ORDER BY x.sequence LIMIT 5`,
+         AND NOT EXISTS (SELECT 1 FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.run_id AND NOT s.closed)
+       ORDER BY COALESCE((SELECT max(u.updated_at) FROM lux_model_usage u WHERE u.owner=r.owner AND u.run_id=r.run_id),'epoch'::timestamptz),x.sequence LIMIT 5`,
     );
     for (const row of billing.rows) {
+      if (Date.now() - started > 35000) break;
       try {
         const account = new PostgresStore(row.owner);
-        await settlePrepaid(account, await account.get("run", row.run_id));
+        const run = await account.get("run", row.run_id);
+        await refreshPrepaidUsage(account, run, injectedAPI);
+        await settlePrepaid(account, run);
       } catch {
         console.error("Prepaid settlement needs another attempt.");
       }
