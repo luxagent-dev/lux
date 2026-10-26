@@ -44,6 +44,8 @@ jobs:
             test-results/prepaid-usage/
             test-results/browser-verification/
             test-results/provider-billing/acceptance.json
+            test-results/prepaid-settlement/receipt.json
+            test-results/release/offline-receipt.json
             test-results/continuation-cost/acceptance.json
             test-results/agent-traces/receipt.json
             artifacts/reviews/

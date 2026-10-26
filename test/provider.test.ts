@@ -69,3 +69,20 @@ test("only complete, matching failed tool records identify an inactive turn", as
   assert.equal((await api.latestTurn("session-test"))?.inactiveToolTurn, false);
   assert.equal(itemReads, before);
 });
+
+// Billing reads must not repeat trace collection or cancel model work.
+test("billing can read final usage without repeating session observation", async () => {
+  const api = new AgentsAPI("not-a-real-key");
+  let observed = 0;
+  api.observe = async () => {
+    observed++;
+  };
+  api.client = api.client.withOptions({
+    fetch: async () =>
+      Response.json({ id: "session-test", status: "idle", usage: null }),
+  });
+  assert.equal((await api.retrieve("session-test", false)).id, "session-test");
+  assert.equal(observed, 0);
+  await api.retrieve("session-test");
+  assert.equal(observed, 1);
+});

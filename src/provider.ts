@@ -130,11 +130,11 @@ export class AgentsAPI {
       )
       .join("\n");
   }
-  async retrieve(id: string) {
+  async retrieve(id: string, observe = true) {
     const session = await this.read((options) =>
       this.client.beta.agents.sessions.retrieve(id, options),
     );
-    await this.observe?.(session, false);
+    if (observe) await this.observe?.(session, false);
     return session;
   }
   async latestTurn(id: string) {

@@ -123,6 +123,7 @@ type UsageRow = {
 function billableSession(rows: UsageRow[]) {
   const complete = rows.filter((row) => row.state === "estimated");
   const session = complete.find((row) => row.turn_id === "__session__");
+  if (!session && rows.some((row) => row.state !== "estimated")) return null;
   const turns = complete.filter((row) => row.turn_id !== "__session__");
   const turnCost = turns.reduce(
     (sum, row) => sum + Number(row.estimated_usd_micros),
@@ -202,10 +203,7 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
         ),
       ),
     );
-    if (
-      (usage.rows as UsageRow[]).some((row) => row.state !== "estimated") ||
-      billable.some((item) => !item)
-    ) {
+    if (billable.some((item) => !item)) {
       await store.query(
         "UPDATE lux_prepaid_reservations SET metering_unknown=true WHERE owner=$1 AND run_id=$2",
         [store.owner, run.id],
