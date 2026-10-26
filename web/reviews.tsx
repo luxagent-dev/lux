@@ -12,6 +12,7 @@ import {
   useInertBackground,
   containTabFocus,
 } from "./ui.tsx";
+import { ReviewMarkdown } from "./review-markdown.tsx";
 import { ComparisonViewer } from "./review-comparison.tsx";
 import { navigate, type RequestFn } from "./model.ts";
 import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
@@ -803,15 +804,15 @@ function ReviewSession({
                 })}
               </div>
               <div className="review-details">
-                <p>
-                  <span className="review-summary">
-                    {bug?.evidence?.summary ||
-                      "Comparison evidence is missing for this commit."}
-                  </span>
-                </p>
+                <ReviewMarkdown>
+                  {bug?.evidence?.summary ||
+                    "Comparison evidence is missing for this commit."}
+                </ReviewMarkdown>
                 <ol>
                   {bug?.evidence?.steps.map((s, i) => (
-                    <li key={i}>{s}</li>
+                    <li key={i}>
+                      <ReviewMarkdown>{s}</ReviewMarkdown>
+                    </li>
                   ))}
                 </ol>
                 <p>

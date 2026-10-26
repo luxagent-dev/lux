@@ -82,8 +82,24 @@ export async function portraitPreview(
               commit: "5a97b263615fcfe247fa4d69dde0e3d4ef7ec7ad",
               before: app.origin + "/portrait/before.mp4",
               after: app.origin + "/portrait/after.mp4",
-              summary:
-                "Move Project plan.md to Trash, select Favorites, then open Trash. Before the fix, Trash looks empty. After the fix, it shows the deleted file.",
+              summary: [
+                "Moving a file to Trash should make it appear in Trash.",
+                "## Steps to reproduce",
+                "1. Open **Space** in the chatbot preview.\n2. Move `Project plan.md` to Trash.",
+                "### Before the fix",
+                "Trash appears empty. Read the [pull request](https://github.com/gholtzap/hexmix/pull/87).",
+                "- Select Favorites.\n- Open Trash.",
+                '```json\n{"file": "Project plan.md"}\n```',
+                "<script>alert('unsafe')</script>",
+                '<img src=x onerror="alert(1)">',
+                "[Unsafe link](javascript:alert%281%29)",
+                ...Array.from(
+                  { length: 16 },
+                  (_, i) =>
+                    `### Check ${i + 1}\nConfirm that the deleted file appears in Trash. Keep the recording visible while you read these steps.`,
+                ),
+                "### End of description",
+              ].join("\n\n"),
               steps: [
                 "Move Project plan.md to Trash.",
                 "Select Favorites, then open Trash.",

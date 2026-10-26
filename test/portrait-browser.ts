@@ -40,10 +40,10 @@ try {
   browser = await chromium.launch(
     process.platform === "darwin" ? { channel: "chrome" } : {},
   );
-  for (const width of [390, 1440])
+  for (const width of [320, 390, 1440])
     for (const colorScheme of ["light", "dark"] as const) {
       const context = await browser.newContext({
-        viewport: { width, height: 1000 },
+        viewport: { width, height: width < 800 ? 844 : 1000 },
         colorScheme,
       });
       const page = await context.newPage();
@@ -70,6 +70,83 @@ try {
       };
       await page.goto(app.origin + "/#reviews");
       await page.locator('[data-recording-ready="true"]').waitFor();
+      await page
+        .getByRole("button", { name: "Description", exact: true })
+        .click();
+      const description = page.locator(".description-panel");
+      const content = description.locator(".description-content");
+      await content
+        .getByRole("heading", { name: "Steps to reproduce" })
+        .waitFor();
+      assert.equal(await content.locator("strong").innerText(), "Space");
+      assert.equal(
+        (await content.locator("pre code").innerText()).trim(),
+        '{"file": "Project plan.md"}',
+      );
+      assert.equal(await content.locator("ul > li").count(), 2);
+      assert.equal(await content.locator("ol > li").count(), 5);
+      assert.equal(await content.locator("script, img").count(), 0);
+      assert.equal(
+        await content
+          .getByRole("link", { name: "Unsafe link", exact: true })
+          .count(),
+        0,
+      );
+      assert.equal(await content.locator('a[href^="javascript:"]').count(), 0);
+      assert.equal(
+        await content
+          .getByRole("link", { name: "pull request", exact: true })
+          .getAttribute("href"),
+        "https://github.com/gholtzap/hexmix/pull/87",
+      );
+      const heading = description.locator(".sheet-heading");
+      const headingBefore = (await heading.boundingBox())!;
+      const videoBefore = (await page.locator(".recordings").boundingBox())!;
+      const panelBox = (await description.boundingBox())!;
+      assert(videoBefore.height >= 100, "Keep part of the recording visible");
+      if (width < 800) {
+        assert(panelBox.height <= 844 * 0.4, "Limit the mobile sheet height");
+        assert(
+          Math.min(videoBefore.y + videoBefore.height, 844) -
+            Math.max(0, videoBefore.y) >=
+            100,
+          "Keep the recording visible in the phone viewport",
+        );
+      } else {
+        assert(
+          videoBefore.x > panelBox.x + panelBox.width,
+          "Keep the recording beside the description",
+        );
+      }
+      await audit("description-top");
+      await content.hover();
+      await page.mouse.wheel(0, 10000);
+      await page.waitForFunction(() => {
+        const content = document.querySelector(".description-content")!;
+        return content.scrollTop > 0;
+      });
+      assert.deepEqual(await heading.boundingBox(), headingBefore);
+      assert.deepEqual(
+        await page.locator(".recordings").boundingBox(),
+        videoBefore,
+      );
+      await content
+        .getByRole("heading", { name: "End of description" })
+        .waitFor();
+      await audit("description-bottom");
+      await page
+        .getByRole("button", { name: "Close description", exact: true })
+        .click();
+      assert.equal(await description.count(), 0);
+      assert(
+        await page
+          .getByRole("button", { name: "Description", exact: true })
+          .evaluate((el) => el === document.activeElement),
+      );
+      if (width === 320) {
+        await context.close();
+        continue;
+      }
       await audit("change-area");
       await page.getByRole("tab", { name: "Both", exact: true }).click();
       await audit("both");
@@ -192,7 +269,7 @@ try {
       await context.close();
     }
   assert.deepEqual(findings, [], JSON.stringify(findings));
-  console.log("Passed 28 portrait comparison UI states.");
+  console.log(`Passed ${reports.length} comparison UI states.`);
 } finally {
   await browser?.close();
   await app.close();

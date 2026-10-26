@@ -1,4 +1,5 @@
 import * as React from "react";
+import { ReviewMarkdown } from "./review-markdown.tsx";
 import { createPortal } from "react-dom";
 import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -436,7 +437,7 @@ export function ComparisonViewer({
                 review.evidence.examples.map((example, index, examples) => (
                   <section key={`${index}-${example.src}`}>
                     {examples.length > 1 && <h3>Example {index + 1}</h3>}
-                    <p className="example-description">{example.description}</p>
+                    <ReviewMarkdown>{example.description}</ReviewMarkdown>
                     <a
                       href={example.src}
                       target="_blank"
@@ -452,11 +453,15 @@ export function ComparisonViewer({
                 ))
               ) : (
                 <>
-                  <p>{review.evidence?.summary}</p>
+                  <ReviewMarkdown>
+                    {review.evidence?.summary || ""}
+                  </ReviewMarkdown>
                   {Boolean(review.evidence?.steps.length) && (
                     <ol>
                       {review.evidence!.steps.map((step, index) => (
-                        <li key={index}>{step}</li>
+                        <li key={index}>
+                          <ReviewMarkdown>{step}</ReviewMarkdown>
+                        </li>
                       ))}
                     </ol>
                   )}
