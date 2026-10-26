@@ -110,10 +110,12 @@ test("browser evidence reaches the provider and reports require fresh verificati
     assert.equal(store.get("run", run.id).state, "running");
     const shot = await observation({ action: "screenshot" });
     const imageResult = api.results.at(-1)!;
-    const output = sent.at(-1)!.events[0].output;
+    const imageEvents = sent.at(-1)!.events;
+    assert.equal(typeof imageEvents[1].output, "string");
+    const output = imageEvents[0].input[0].content;
     assert(
       Array.isArray(output),
-      "The provider must receive image content, not a screenshot marker",
+      "The provider must receive image message content, not a screenshot marker",
     );
     const image = output.find((part: any) => part.type === "input_image");
     assert.match(image.image_url, /^data:image\/jpeg;base64,\/9j\//);
@@ -133,7 +135,7 @@ test("browser evidence reaches the provider and reports require fresh verificati
     assert.equal(image.image_url, `data:image/jpeg;base64,${screenshot.data}`);
     const recalled = await execute("inspect_run", { evidenceIds: [shot.id] });
     assert(recalled.success);
-    assert(Array.isArray(sent.at(-1)!.events[0].output));
+    assert(Array.isArray(sent.at(-1)!.events[0].input[0].content));
     const report = {
       title: "Document lost content",
       surface: origin + "/defect",

@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
+import { chromium } from "playwright";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -27,7 +28,25 @@ const key =
 assert(key, "An OpenAI API key is required.");
 const directory = await mkdtemp(join(tmpdir(), "lux-visual-live-"));
 const code = String(randomInt(10000, 100000));
+const imageBrowser = await chromium.launch();
+let codeImage: Buffer;
+try {
+  const page = await imageBrowser.newPage({
+    viewport: { width: 520, height: 110 },
+  });
+  await page.setContent(
+    `<canvas width="500" height="100"></canvas><script>const c=document.querySelector('canvas').getContext('2d');c.font='64px sans-serif';c.fillText('${code}',20,75);</script>`,
+  );
+  codeImage = await page.screenshot({ type: "jpeg", quality: 90 });
+} finally {
+  await imageBrowser.close();
+}
 const target = createServer((req, res) => {
+  if (req.url === "/visual-code.jpg") {
+    res.setHeader("content-type", "image/jpeg");
+    res.end(codeImage);
+    return;
+  }
   res.setHeader("content-type", "text/html");
   const broken = req.url === "/broken";
   res.end(`<!doctype html><html lang="en"><head><title>Document check</title></head><body>
@@ -35,12 +54,10 @@ const target = createServer((req, res) => {
     <label for="draft">Document text</label><input id="draft" value="Baseline document">
     <button id="save">Save</button><button id="reload" onclick="location.reload()">Reload</button>
     <div id="preview">Baseline document</div><div id="status"></div>
-    <canvas id="visual" width="500" height="100" aria-label="Visual check code"></canvas>
+    <p>Visual code:</p><img src="/visual-code.jpg" alt="Visual check code" width="520" height="110">
     <section><h2>Document conversation history</h2><p>One document conversation</p></section>
     <section><h2>Global history</h2><p>Zero global conversations</p></section>
     <script>
-    const canvas=document.querySelector('#visual'),ctx=canvas.getContext('2d');
-    ctx.font='32px sans-serif';ctx.fillText('Visual code: ${code}',20,60);
     setTimeout(()=>document.querySelector('#state').textContent='Ready',1200);
     const saved=localStorage.getItem('saved');if(saved){document.querySelector('#draft').value=saved;document.querySelector('#preview').textContent=saved;}
     document.querySelector('#save').onclick=()=>{const value=document.querySelector('#draft').value;${broken ? "" : "localStorage.setItem('saved',value);"}document.querySelector('#preview').textContent=value;document.querySelector('#status').textContent='Saved';};
