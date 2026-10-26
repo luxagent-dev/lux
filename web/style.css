@@ -2811,7 +2811,9 @@ textarea,
   gap: 24px;
   flex: 0 0 260px;
   max-width: 35%;
-  overflow: auto;
+  max-height: max(300px, calc(100dvh - 260px));
+  min-height: 0;
+  overflow: hidden;
   padding-right: 16px;
   border-right: 1px solid var(--review-border);
 }
@@ -2820,6 +2822,15 @@ textarea,
   justify-content: space-between;
   align-items: center;
   gap: 16px;
+}
+.review-workspace .description-panel > .sheet-heading {
+  flex-shrink: 0;
+}
+.review-workspace .description-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 .review-workspace .sheet-heading h2 {
   font-size: 18px;
@@ -2830,9 +2841,58 @@ textarea,
   flex-direction: column;
   gap: 24px;
 }
-.review-workspace .example-description {
-  white-space: pre-line;
+.review-markdown {
+  min-width: 0;
   overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.review-markdown > * + * {
+  margin-top: 16px;
+}
+.review-markdown :is(h1, h2, h3, h4, h5, h6, strong) {
+  font-weight: 500;
+}
+.review-markdown h1 {
+  font-size: 24px;
+}
+.review-markdown h2 {
+  font-size: 18px;
+}
+.review-markdown :is(h3, h4, h5, h6) {
+  font-size: 14px;
+}
+.review-markdown ol,
+.description-content > ol {
+  list-style: decimal;
+}
+.review-markdown ul {
+  list-style: disc;
+}
+.review-markdown :is(ol, ul),
+.description-content > ol {
+  padding-left: 24px;
+}
+.review-markdown li + li,
+.description-content > ol > li + li {
+  margin-top: 8px;
+}
+.review-markdown a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.review-markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 8px;
+  border: 1px solid var(--review-border);
+  border-radius: 4px;
+}
+.review-markdown code {
+  font-size: 12px;
+}
+.review-markdown blockquote {
+  border-left: 1px solid var(--review-border);
+  padding-left: 16px;
 }
 .review-workspace .comparison-player:fullscreen {
   background: var(--review-bg);
