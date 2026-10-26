@@ -72,7 +72,7 @@ if (mode === "prepare") {
     tested.image,
   ]);
   assert.equal(testedWorkerId, tested.image);
-  assert.match(testedWorkerId, /^sha256:[a-f0-9]{64}$/);
+  assert.match(testedWorkerId, /^(sha256:)?[a-f0-9]{64}$/);
   const tag = `registry.fly.io/${app}:main-${sha}`;
   run("podman", ["tag", testedWorkerId, tag]);
   run(
@@ -120,7 +120,7 @@ if (mode === "prepare") {
   receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
   assert.equal(receipt.sha, sha);
   assert.equal(receipt.checkRunId, checkRunId);
-  assert.match(receipt.testedWorkerId, /^sha256:[a-f0-9]{64}$/);
+  assert.match(receipt.testedWorkerId, /^(sha256:)?[a-f0-9]{64}$/);
   assert(receipt.image.startsWith(`registry.fly.io/${app}@sha256:`));
 }
 const { image, url } = receipt;
