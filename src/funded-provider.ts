@@ -14,6 +14,7 @@ import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import type { Run } from "./domain.ts";
 import { MODEL, ensure } from "./domain.ts";
+import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { recordModelUsage, workerEstimate } from "./costs.ts";
@@ -76,9 +77,24 @@ export class FundedAPI extends AgentsAPI {
       reasoning: { effort: "medium" as const },
       prompt_cache_options: { mode: "explicit" as const },
     };
-    const bytes = Buffer.byteLength(JSON.stringify(body));
+    let imageTokens = 0;
+    const bytes = Buffer.byteLength(
+      JSON.stringify(body, (_key, value) => {
+        if (value?.type === "input_image") {
+          ensure(
+            value.detail === "high",
+            "Prepaid images require bounded detail.",
+          );
+          // High detail is at most 2500 patches, with a 1.2 model multiplier.
+          imageTokens += 4096;
+          return { ...value, image_url: "" };
+        }
+        return value;
+      }),
+    );
+    const inputCeiling = bytes + imageTokens;
     ensure(
-      bytes <= inputLimit,
+      inputCeiling <= inputLimit,
       "The model input limit is reached. Start a new run with a smaller task.",
       409,
     );
@@ -86,7 +102,7 @@ export class FundedAPI extends AgentsAPI {
     // UTF-8 bytes bound text tokens. Include the documented cache-write premium
     // even though this request has no explicit cache breakpoint.
     const ceiling = Math.ceil(
-      (bytes * price.inputMicrosPerMillion * 2.25 +
+      (inputCeiling * price.inputMicrosPerMillion * 2.25 +
         outputLimit * price.outputMicrosPerMillion) /
         1000000,
     );
@@ -421,10 +437,33 @@ export class FundedAPI extends AgentsAPI {
       "Tool call is not pending.",
       409,
     );
+    const images =
+      result.success && result.imageEvidenceIds?.length
+        ? await Promise.all(
+            toolImageIdsSchema
+              .parse(result.imageEvidenceIds)
+              .map(async (evidenceId) => {
+                ensure(
+                  this.readImage,
+                  "Private image evidence is unavailable.",
+                );
+                return screenshotSchema.parse(await this.readImage(evidenceId));
+              }),
+          )
+        : [];
     saved.input.push({
       type: "function_call_output",
       call_id: action.call_id,
-      output: JSON.stringify(result),
+      output: images.length
+        ? [
+            { type: "input_text", text: JSON.stringify(result) },
+            ...images.map((image) => ({
+              type: "input_image" as const,
+              detail: "high" as const,
+              image_url: `data:${image.mediaType};base64,${image.data}`,
+            })),
+          ]
+        : JSON.stringify(result),
     });
     saved.session.required_actions = saved.session.required_actions.filter(
       (call) =>

@@ -58,6 +58,7 @@ test(
     let requests = 0;
     let loseResponse = false;
     let returnTool = false;
+    let imageSeen = false;
     let holdResponse = false;
     let release!: () => void;
     let started!: () => void;
@@ -76,6 +77,19 @@ test(
           return Response.json({ data: [{ type: "card" }] });
         assert.equal(new URL(req.url).pathname, "/v1/responses");
         const body = await req.json();
+        for (const item of body.input) {
+          if (
+            item.type !== "function_call_output" ||
+            !Array.isArray(item.output)
+          )
+            continue;
+          const image = item.output.find(
+            (part: { type: string }) => part.type === "input_image",
+          );
+          assert.equal(image?.detail, "high");
+          assert.equal(image?.image_url, "data:image/jpeg;base64,/9j/AAAA");
+          imageSeen = true;
+        }
         assert.equal(body.model, MODEL);
         assert.equal(body.service_tier, "default");
         assert(body.max_output_tokens > 0 && body.max_output_tokens <= 4096);
@@ -222,10 +236,17 @@ test(
       assert.equal(finished.required_actions.length, 1);
       const action = finished.required_actions[0];
       assert(action && action.type === "function_call");
+      const imageId = randomUUID();
+      cleanAPI.readImage = async (id) => {
+        assert.equal(id, imageId);
+        return { mediaType: "image/jpeg", data: "/9j/AAAA" };
+      };
       await cleanAPI.result(finished.id, action, {
         success: true,
         output: "Example Domain",
+        imageEvidenceIds: [imageId],
       });
+      assert.equal(imageSeen, true);
       assert.equal((await cleanAPI.retrieve(finished.id)).status, "idle");
       holdResponse = true;
       const inFlight = cleanAPI.message(finished.id, "Read once more");
