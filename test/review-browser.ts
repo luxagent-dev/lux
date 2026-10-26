@@ -382,8 +382,13 @@ try {
         })
         .waitFor();
       await page.locator('img[alt^="After fix"]').waitFor();
-      if (tooltipsOnly) {
-        for (const name of ["Description", "More review actions"]) {
+      {
+        for (const name of [
+          "Description",
+          "More review actions",
+          "Request changes",
+          "Merge to main",
+        ]) {
           const button = page.getByRole("button", { name, exact: true });
           const tooltip = page
             .locator(".control-tooltip")
@@ -404,6 +409,15 @@ try {
               bounds.x >= 0 && bounds.x + bounds.width <= width,
               `${name} leaves the viewport: ${JSON.stringify(bounds)}`,
             );
+            if (["Request changes", "Merge to main"].includes(name)) {
+              const panel = await page.locator(".review-session").boundingBox();
+              assert(panel);
+              assert(
+                bounds.x >= panel.x &&
+                  bounds.x + bounds.width <= panel.x + panel.width,
+                `${name} is clipped by the review panel: ${JSON.stringify({ bounds, panel })}`,
+              );
+            }
             assert(
               await page.evaluate(
                 () =>
@@ -416,8 +430,10 @@ try {
           }
           await button.blur();
         }
-        await context.close();
-        continue;
+        if (tooltipsOnly) {
+          await context.close();
+          continue;
+        }
       }
       assert.equal(
         await page

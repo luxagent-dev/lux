@@ -2771,6 +2771,10 @@ textarea,
   display: flex;
   gap: 8px;
 }
+.review-workspace .primary-actions .control-tooltip > [role="tooltip"] {
+  left: auto;
+  right: 0;
+}
 .review-workspace .review-actions:not(:has(.comparison-toolbar)) {
   grid-template-columns: 1fr auto;
 }
