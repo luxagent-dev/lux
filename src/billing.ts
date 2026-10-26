@@ -15,17 +15,29 @@ type StripeObject = {
   payment_status?: string;
   status?: string;
   customer?: string;
+  charge?: string;
   amount_total?: number;
   currency?: string;
+  payment_intent?: string;
+  latest_charge?: {
+    paid?: boolean;
+    balance_transaction?: {
+      id?: string;
+      currency?: string;
+      amount?: number;
+      fee?: number;
+      net?: number;
+    } | null;
+  };
   metadata?: { purchase_id?: string; owner?: string };
   data?: { id: string; type: string }[];
 };
 
-async function stripe(
+export async function stripe<T = StripeObject>(
   path: string,
   form?: URLSearchParams,
   idempotencyKey?: string,
-): Promise<StripeObject> {
+): Promise<T> {
   ensure(process.env.STRIPE_SECRET_KEY, "Stripe is unavailable.", 503);
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
     method: form ? "POST" : "GET",
@@ -190,13 +202,13 @@ export async function billingStatus(store: PostgresStore) {
   }
   const account = (
     await store.query(
-      "SELECT available_usd_micros,stripe_customer_id FROM lux_prepaid_accounts WHERE owner=$1",
+      "SELECT available_usd_micros,stripe_customer_id,payment_blocked FROM lux_prepaid_accounts WHERE owner=$1",
       [store.owner],
     )
   ).rows[0];
   const pending = (
     await store.query(
-      "SELECT id,amount_cents,state,created_at FROM lux_prepaid_purchases WHERE owner=$1 ORDER BY created_at DESC LIMIT 10",
+      "SELECT id,amount_cents,credited_cents,state,created_at FROM lux_prepaid_purchases WHERE owner=$1 ORDER BY created_at DESC LIMIT 10",
       [store.owner],
     )
   ).rows;
@@ -211,6 +223,8 @@ export async function billingStatus(store: PostgresStore) {
     cardPresent: await hasBillingCard(account?.stripe_customer_id),
     setupUrl: `${process.env.APP_ORIGIN}/?billing=setup`,
     purchases: pending,
+    feesDeducted: true,
+    paymentBlocked: !!account?.payment_blocked,
   };
 }
 
@@ -277,7 +291,7 @@ export async function createCheckout(store: PostgresStore, input: unknown) {
     const id = purchase?.id || randomUUID();
     if (!purchase)
       await store.query(
-        "INSERT INTO lux_prepaid_purchases(id,owner,amount_cents,state) VALUES($1,$2,$3,'pending')",
+        "INSERT INTO lux_prepaid_purchases(id,owner,amount_cents,state,deduct_fees) VALUES($1,$2,$3,'pending',true)",
         [id, store.owner, amountCents],
       );
     const form = new URLSearchParams({
@@ -354,19 +368,45 @@ async function releaseCredits(store: PostgresStore, purchaseId: string) {
     "Paid checkout does not match this credit purchase.",
     503,
   );
+  let creditedCents = purchase.amount_cents;
+  if (purchase.deduct_fees) {
+    ensure(
+      session.payment_intent?.startsWith("pi_"),
+      "Payment fee details are pending.",
+      409,
+    );
+    const payment = await stripe(
+      `payment_intents/${encodeURIComponent(session.payment_intent!)}?expand[]=latest_charge.balance_transaction`,
+    );
+    const transaction = payment.latest_charge?.balance_transaction;
+    ensure(
+      payment.latest_charge?.paid &&
+        transaction &&
+        transaction.currency === "usd" &&
+        transaction.amount === purchase.amount_cents &&
+        Number.isSafeInteger(transaction.fee) &&
+        transaction.fee! >= 0 &&
+        Number.isSafeInteger(transaction.net) &&
+        transaction.net === transaction.amount! - transaction.fee! &&
+        transaction.net! > 0,
+      "Payment fees are pending or invalid. Credits remain unavailable.",
+      409,
+    );
+    creditedCents = transaction.net!;
+  }
   const commit = await grantCredits(
     account,
     `Lux credits ${purchaseId}`,
-    purchase.amount_cents,
+    creditedCents,
     `lux-${purchaseId}`,
   );
   await store.query(
-    "UPDATE lux_prepaid_purchases SET state='paid',metronome_commit_id=$2,updated_at=now() WHERE id=$1",
-    [purchaseId, commit.id],
+    "UPDATE lux_prepaid_purchases SET state='paid',metronome_commit_id=$2,credited_cents=$3,updated_at=now() WHERE id=$1",
+    [purchaseId, commit.id, creditedCents],
   );
   await store.query(
     "UPDATE lux_prepaid_accounts SET available_usd_micros=available_usd_micros+$2,updated_at=now() WHERE owner=$1",
-    [store.owner, purchase.amount_cents * 10000],
+    [store.owner, creditedCents * 10000],
   );
 }
 
@@ -523,6 +563,46 @@ export async function handleStripeBillingWebhook(request: Request) {
     type?: string;
     data?: { object?: StripeObject };
   };
+  if (
+    ["charge.refunded", "charge.dispute.created"].includes(event.type || "")
+  ) {
+    const object = event.data?.object;
+    const charge =
+      event.type === "charge.dispute.created" && object?.charge
+        ? await stripe(`charges/${encodeURIComponent(object.charge)}`)
+        : object;
+    if (charge?.customer) {
+      const platform = new PostgresStore("__billing__");
+      const row = (
+        await platform.query(
+          "SELECT owner FROM lux_prepaid_accounts WHERE stripe_customer_id=$1",
+          [charge.customer],
+        )
+      ).rows[0];
+      if (row) {
+        const account = new PostgresStore(row.owner);
+        await account.transaction(async () => {
+          await account.query(
+            "UPDATE lux_prepaid_accounts SET payment_blocked=true,updated_at=now() WHERE owner=$1",
+            [row.owner],
+          );
+          await account.query(
+            `UPDATE lux_records SET data=data || '{"state":"stopping","stopReason":"Payment needs review"}'::jsonb WHERE owner=$1 AND kind='run' AND data->>'state' NOT IN ('completed','stopped','failed')`,
+            [row.owner],
+          );
+          await account.query(
+            `UPDATE lux_records SET data=(data-'nextRunAt'-'cronExpression') || '{"intervalMinutes":0}'::jsonb WHERE owner=$1 AND kind='agent'`,
+            [row.owner],
+          );
+          await account.query(
+            "UPDATE lux_jobs SET expires_at=now() WHERE owner=$1 AND state<>'retired'",
+            [row.owner],
+          );
+        });
+      }
+    }
+    return Response.json({ received: true });
+  }
   if (
     ![
       "checkout.session.completed",

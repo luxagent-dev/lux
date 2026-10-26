@@ -2,12 +2,13 @@ import { APIError } from "openai";
 import { openAIKeySchema } from "./customer-inputs.ts";
 import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
+import { FundedAPI } from "./funded-provider.ts";
 import { seal, unseal } from "./secrets.ts";
 import { MODEL, UserError, ensure } from "./domain.ts";
 import type { Run, PaymentMethod } from "./domain.ts";
 import { runBillingMode, selectedPaymentMethod } from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
-import { captureSessionTrace } from "./traces.ts";
+import { captureSessionTrace, modelTraceSecrets } from "./traces.ts";
 
 export class OpenAIKeyError extends UserError {
   code: string;
@@ -95,39 +96,11 @@ export async function accountProvider(
             )
           ).rows[0];
           ensure(owned, "Trace session is outside this run.", 403);
-          const credentials = (
-            await store.query(
-              "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
-              [store.owner, run.snapshot.project.id],
-            )
-          ).rows;
-          const secrets = credentials.flatMap((row) => {
-            const value = unseal(
-              row.value,
-              `${store.owner}:${run.snapshot.project.id}:${row.name}`,
-            );
-            try {
-              const parsed = JSON.parse(value);
-              return [
-                value,
-                ...Object.values(parsed).filter(
-                  (item): item is string => typeof item === "string",
-                ),
-              ];
-            } catch {
-              return [value];
-            }
-          });
-          if (api.client.apiKey) secrets.push(api.client.apiKey);
-          for (const row of (
-            await store.query(
-              "SELECT hash,value FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",
-              [store.owner, run.id],
-            )
-          ).rows)
-            secrets.push(
-              unseal(row.value, `${store.owner}:trace:${run.id}:${row.hash}`),
-            );
+          const secrets = await modelTraceSecrets(
+            store,
+            run,
+            api.client.apiKey,
+          );
           const complete = await captureSessionTrace(
             store,
             { ...run, phase: owned.phase || run.phase },
@@ -167,6 +140,7 @@ export async function accountProvider(
       "OpenAI service key is unavailable.",
       503,
     );
+    if (run?.billing?.usageVersion === 2) return new FundedAPI(store, run);
     return traced(
       new AgentsAPI(process.env.OPENAI_API_KEY, cleanup ? 10000 : 30000),
     );

@@ -1,0 +1,353 @@
+// Failure cases: an unfunded request reaches OpenAI, simultaneous requests spend
+// the same reservation, a lost response is retried, worker use is free, unknown
+// usage releases credits, or a repeated settlement charges twice.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID, randomBytes } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { S3Client } from "@aws-sdk/client-s3";
+import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
+import { database, PostgresStore } from "../src/postgres.ts";
+import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
+import { enqueue } from "../src/hosted-runs.ts";
+import { accountProvider } from "../src/account-openai.ts";
+import { settlePrepaid } from "../src/prepaid.ts";
+import { runCost, accountCost } from "../src/costs.ts";
+
+test(
+  "prepaid usage funds bounded requests and settles model plus compute once",
+  {
+    skip: !process.env.LUX_TEST_DATABASE_URL,
+  },
+  async (t) => {
+    const schema = `paid_${randomUUID().replaceAll("-", "")}`;
+    const admin = new Pool({
+      connectionString: process.env.LUX_TEST_DATABASE_URL,
+    });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const isolated = new URL(process.env.LUX_TEST_DATABASE_URL!);
+    isolated.searchParams.set("options", `-c search_path=${schema}`);
+    const previous = { ...process.env };
+    Object.assign(process.env, {
+      DATABASE_URL: isolated.toString(),
+      LUX_RUNTIME: "hosted",
+      LUX_BILLING_MODE: "prepaid",
+      OPENAI_API_KEY: "sk-test-paid",
+      LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      APP_ORIGIN: "https://lux.test",
+      STRIPE_SECRET_KEY: "test",
+      METRONOME_API_TOKEN: "test",
+      STRIPE_WEBHOOK_SECRET: "test",
+      LUX_METRONOME_RATE_CARD_ID: randomUUID(),
+      LUX_METRONOME_DELIVERY_METHOD_ID: randomUUID(),
+      LUX_METRONOME_CREDIT_PRODUCT_ID: randomUUID(),
+      LUX_STRIPE_CREDIT_PRODUCT_ID: "prod_test",
+      LUX_CSRF_SECRET: "test",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "test",
+      CLERK_SECRET_KEY: "test",
+      CLERK_WEBHOOK_SIGNING_SECRET: "test",
+      CRON_SECRET: "test",
+      FLY_APP: "test",
+      FLY_API_TOKEN: "test",
+      FLY_IMAGE: `registry.fly.io/test@sha256:${"a".repeat(64)}`,
+      S3_BUCKET: "test",
+      AWS_REGION: "us-east-1",
+    });
+    t.mock.method(S3Client.prototype, "send", async () => ({}));
+    let requests = 0;
+    let loseResponse = false;
+    let returnTool = false;
+    let imageSeen = false;
+    let holdResponse = false;
+    let release!: () => void;
+    let started!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requestStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const req = new Request(input, init);
+        if (req.url.includes("api.stripe.com"))
+          return Response.json({ data: [{ type: "card" }] });
+        assert.equal(new URL(req.url).pathname, "/v1/responses");
+        const body = await req.json();
+        for (const item of body.input) {
+          if (
+            item.type !== "function_call_output" ||
+            !Array.isArray(item.output)
+          )
+            continue;
+          const image = item.output.find(
+            (part: { type: string }) => part.type === "input_image",
+          );
+          assert.equal(image?.detail, "high");
+          assert.equal(image?.image_url, "data:image/jpeg;base64,/9j/AAAA");
+          imageSeen = true;
+        }
+        assert.equal(body.model, MODEL);
+        assert.equal(body.service_tier, "default");
+        assert(body.max_output_tokens > 0 && body.max_output_tokens <= 4096);
+        assert(
+          body.tools.every(
+            (tool: { type: string }) => tool.type === "function",
+          ),
+        );
+        requests++;
+        if (loseResponse)
+          throw new Error("Lost response after provider acceptance");
+        if (holdResponse) {
+          started();
+          await held;
+        }
+        const output = returnTool
+          ? [
+              {
+                type: "function_call",
+                id: "fc_test",
+                call_id: "call_read",
+                name: "read_heading",
+                arguments: "{}",
+                status: "completed",
+              },
+            ]
+          : [];
+        returnTool = false;
+        return Response.json({
+          id: `resp_${randomUUID()}`,
+          status: "completed",
+          output,
+          usage: {
+            input_tokens: 100,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: 100,
+            output_tokens_details: { reasoning_tokens: 0 },
+            total_tokens: 200,
+          },
+        });
+      },
+    );
+    const pool = database();
+    const store = new PostgresStore(`clerk:user_paid_${randomUUID()}`, pool);
+    try {
+      await migrate(pool);
+      const project = await store.insert(
+        "project",
+        projectSchema.parse({ origin: "https://example.com" }),
+      );
+      const agent = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: project.id,
+          maxMinutes: 1,
+          maxCostCents: 10,
+        }),
+      );
+      await store.query(
+        "INSERT INTO lux_prepaid_accounts(owner,stripe_customer_id,metronome_customer_id,metronome_contract_id,available_usd_micros) VALUES($1,'cus_test',$2,$3,1000000)",
+        [store.owner, randomUUID(), randomUUID()],
+      );
+      await assert.rejects(
+        enqueue(store, agent.id, false, undefined, undefined, "customer_key"),
+        /prepaid|credits/i,
+      );
+      const unfunded = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: project.id,
+          maxMinutes: 20,
+          maxCostCents: 1,
+        }),
+      );
+      await assert.rejects(enqueue(store, unfunded.id), /budget|worker/i);
+      assert.equal(requests, 0);
+      const run = await enqueue(store, agent.id);
+      assert.equal(run.billing?.usageVersion, 2);
+      const api = await accountProvider(store, false, run);
+      const session = await api.create(
+        "Read only",
+        [],
+        "Read the heading",
+        run.id,
+        randomUUID(),
+      );
+      assert.equal(requests, 1);
+      assert.equal(session.status, "idle");
+      await assert.rejects(
+        api.message(session.id, "x".repeat(300000)),
+        /input|limit|budget/i,
+      );
+      assert.equal(requests, 1);
+      loseResponse = true;
+      await assert.rejects(api.message(session.id, "Check once more"));
+      const afterLost = requests;
+      await assert.rejects(
+        api.message(session.id, "Do not retry uncertain work"),
+        /pending|unknown|uncertain/i,
+      );
+      assert.equal(requests, afterLost);
+      await settlePrepaid(store, run);
+      assert.equal(
+        (
+          await store.query(
+            "SELECT settled_at FROM lux_prepaid_reservations WHERE run_id=$1",
+            [run.id],
+          )
+        ).rows[0].settled_at,
+        null,
+      );
+      // Retain the uncertain request in the receipt. Use another funded run for final settlement.
+      const cleanAgent = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: project.id,
+          maxMinutes: 1,
+          maxCostCents: 10,
+          rules: [{ path: "/other", methods: ["GET"] }],
+        }),
+      );
+      await store.update("run", run.id, { state: "stopped" });
+      await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
+        run.id,
+      ]);
+      loseResponse = false;
+      const clean = await enqueue(store, cleanAgent.id);
+      const cleanAPI = await accountProvider(store, false, clean);
+      returnTool = true;
+      const finished = await cleanAPI.create(
+        "Read only",
+        [
+          {
+            type: "function",
+            name: "read_heading",
+            description: "Read a public heading",
+            parameters: { type: "object", properties: {} },
+          },
+        ],
+        "Read once",
+        clean.id,
+        randomUUID(),
+      );
+      assert.equal(finished.required_actions.length, 1);
+      const action = finished.required_actions[0];
+      assert(action && action.type === "function_call");
+      const imageId = randomUUID();
+      cleanAPI.readImage = async (id) => {
+        assert.equal(id, imageId);
+        return { mediaType: "image/jpeg", data: "/9j/AAAA" };
+      };
+      await cleanAPI.result(finished.id, action, {
+        success: true,
+        output: "Example Domain",
+        imageEvidenceIds: [imageId],
+      });
+      assert.equal(imageSeen, true);
+      assert.equal((await cleanAPI.retrieve(finished.id)).status, "idle");
+      holdResponse = true;
+      const inFlight = cleanAPI.message(finished.id, "Read once more");
+      await requestStarted;
+      await assert.rejects(
+        cleanAPI.message(finished.id, "Do not spend the same funds twice"),
+        /uncertain|pending/i,
+      );
+      release();
+      await inFlight;
+      await cleanAPI.delete(finished.id);
+      await store.query("UPDATE lux_sessions SET closed=true WHERE run_id=$1", [
+        clean.id,
+      ]);
+      await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
+        clean.id,
+      ]);
+      await store.query(
+        "UPDATE lux_reservations SET machine_started_at=now()-interval '60 seconds',machine_stopped_at=now(),worker_estimated_usd_micros=515,charged_minutes=1,settled_at=now() WHERE run_id=$1",
+        [clean.id],
+      );
+      await store.update("run", clean.id, {
+        state: "completed",
+        completedAt: new Date().toISOString(),
+      });
+      await settlePrepaid(store, clean);
+      const first = (
+        await store.query(
+          "SELECT * FROM lux_prepaid_reservations WHERE run_id=$1",
+          [clean.id],
+        )
+      ).rows[0];
+      await settlePrepaid(store, clean);
+      const second = (
+        await store.query(
+          "SELECT * FROM lux_prepaid_reservations WHERE run_id=$1",
+          [clean.id],
+        )
+      ).rows[0];
+      assert.deepEqual(first, second);
+      assert.equal(
+        Number(first.charged_usd_micros),
+        Math.ceil(420 * 1.3) + Math.ceil(515 * 1.3),
+      );
+      assert.equal(Number(first.uncovered_usd_micros), 0);
+      const cost = await runCost(store, await store.get("run", clean.id));
+      assert.equal(cost.worker.payer, "customer");
+      assert.equal(
+        (await accountCost(store)).workerEstimatedMicros,
+        Math.ceil(515 * 1.3),
+      );
+      assert.equal(
+        cost.prepaid?.chargedMicros,
+        Number(first.charged_usd_micros),
+      );
+      assert(
+        cost.prepaid?.requests.every(
+          (row) =>
+            row.state === "settled" && row.actual_micros! <= row.ceiling_micros,
+        ),
+      );
+      const longAgent = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: project.id,
+          maxMinutes: 1440,
+          maxCostCents: 10,
+        }),
+      );
+      const funded = await enqueue(store, longAgent.id);
+      assert(funded.snapshot.agent.maxMinutes < 1440);
+      assert(funded.snapshot.agent.maxMinutes >= 1);
+      assert(
+        funded.deadline <=
+          Date.now() + funded.snapshot.agent.maxMinutes * 60000,
+      );
+      await store.update("run", funded.id, { state: "stopped" });
+      await mkdir("test-results/prepaid-usage", { recursive: true });
+      await writeFile(
+        "test-results/prepaid-usage/acceptance.json",
+        JSON.stringify(
+          {
+            command: "node --test test/prepaid-usage.test.ts",
+            transport:
+              "synthetic vendor responses; real PostgreSQL and production billing code",
+            requests,
+            uncertainReservationRetained: true,
+            settlement: first,
+            cost,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+      for (const key of Object.keys(process.env))
+        if (!(key in previous)) delete process.env[key];
+      Object.assign(process.env, previous);
+    }
+  },
+);

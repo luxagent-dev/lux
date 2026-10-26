@@ -445,6 +445,7 @@ export interface Run extends RecordBase {
     modelPayer: "customer" | "lux";
     markupPercent: number;
     budgetIncludesMarkup?: boolean;
+    usageVersion?: 2;
     modelPrice: {
       version: string;
       inputMicrosPerMillion: number;
