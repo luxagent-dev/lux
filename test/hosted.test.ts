@@ -21,6 +21,7 @@ import {
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
 import { customerRequest } from "../src/customer-requests.ts";
 import { workerAPI, canSendRunInput } from "../src/worker-api.ts";
+import { modelToolResult } from "../src/finding-report.ts";
 import {
   remoteConnection,
   remoteStore,
@@ -1404,8 +1405,30 @@ test(
       fakeAPI.retrieve = retrieve;
       fakeAPI.latestTurn = latestTurn;
       const providerResult = fakeAPI.result;
-      fakeAPI.result = async () =>
-        undefined as Awaited<ReturnType<AgentsAPI["result"]>>;
+      const imageEvidence = await remote.insert("evidence", {
+        runId: run.id,
+        phase: "explore",
+        kind: "browser",
+        contextId: randomUUID(),
+        action: { action: "screenshot" },
+        observation: {
+          url: target.origin + "/login",
+          screenshot: { mediaType: "image/jpeg", data: "/9j/2Q==" },
+        },
+      });
+      const imageResult = modelToolResult(imageEvidence);
+      let imageDelivered = false;
+      fakeAPI.result = async (_id, _action, result) => {
+        assert(result.success);
+        assert.deepEqual(result.imageEvidenceIds, [imageEvidence.id]);
+        assert.deepEqual(await fakeAPI.readImage!(imageEvidence.id), {
+          mediaType: "image/jpeg",
+          data: "/9j/2Q==",
+        });
+        await assert.rejects(() => fakeAPI.readImage!(randomUUID()));
+        imageDelivered = true;
+        return undefined as Awaited<ReturnType<AgentsAPI["result"]>>;
+      };
       const pendingCall = {
         type: "function_call",
         turn_id: "pending-turn",
@@ -1414,10 +1437,12 @@ test(
         arguments: {},
       } as Parameters<AgentsAPI["result"]>[1];
       await alice.beginCall(run.id, `explore:test-${run.id}`, "pending-call");
-      await alice.finishCall(run.id, `explore:test-${run.id}`, "pending-call", {
-        success: true,
-        output: "{}",
-      });
+      await remote.finishCall(
+        run.id,
+        `explore:test-${run.id}`,
+        "pending-call",
+        imageResult,
+      );
       await alice.query(
         "UPDATE lux_model_usage SET state='unknown',estimated_usd_micros=NULL WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",
         [owner, run.id],
@@ -1426,6 +1451,20 @@ test(
         success: true,
         output: "{}",
       });
+      assert(
+        imageDelivered,
+        "The hosted broker must resolve durable image references within the run",
+      );
+      assert(
+        !String(
+          (await alice.call(run.id, `explore:test-${run.id}`, "pending-call"))
+            ?.result,
+        ).includes("/9j/"),
+      );
+      await alice.query("DELETE FROM lux_records WHERE owner=$1 AND id=$2", [
+        owner,
+        imageEvidence.id,
+      ]);
       assert.equal((await alice.get("run", run.id)).state, "running");
       await alice.query(
         "UPDATE lux_model_usage SET state='estimated',estimated_usd_micros=$3 WHERE owner=$1 AND run_id=$2 AND turn_id='__session__'",

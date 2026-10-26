@@ -1,7 +1,6 @@
 // Failure cases: a bad evidence ID breaks activity storage and stops the run;
 // an area name is treated as a URL; an unresolved review stops exploration;
-// reports require an unrelated checklist or assertion; suspected reports are
-// hidden or called confirmed; recovery loses limits or repeats a target write.
+// reports bypass verification; recovery loses limits or repeats a target write.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -36,7 +35,7 @@ class Session extends AgentsAPI {
   }
 }
 
-test("browser exploration recovers bad reports and saves a suspected issue without a checklist", async () => {
+test("browser exploration recovers bad reports and verifies before completion", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-persistent-"));
   let writes = 0;
   const target = createServer((req, res) => {
@@ -95,6 +94,12 @@ test("browser exploration recovers bad reports and saves a suspected issue witho
       actual: "Changes were lost",
       steps: "Open the editor and inspect the saved document",
       evidenceIds: [randomUUID()],
+      basis: "The test requires the saved document body",
+      assertion: {
+        field: "body",
+        operator: "contains",
+        value: "Saved content",
+      },
     };
     assert.equal((await execute("report_finding", report)).success, false);
     assert.equal(store.get("run", run.id).state, "running");
@@ -108,17 +113,51 @@ test("browser exploration recovers bad reports and saves a suspected issue witho
     });
     assert(secondPage.success);
     const secondEvidence = JSON.parse(secondPage.output);
+    await execute("coverage", {
+      key: "editor",
+      description: "Read the stored document",
+      status: "planned",
+      evidenceIds: [secondEvidence.id],
+    });
+    assert.equal(
+      (
+        await execute("report_finding", {
+          ...report,
+          evidenceIds: [evidence.id, secondEvidence.id],
+        })
+      ).success,
+      false,
+    );
     const saved = await execute("report_finding", {
       ...report,
-      evidenceIds: [evidence.id, secondEvidence.id],
+      evidenceIds: [secondEvidence.id],
     });
     assert(saved.success, saved.success ? "" : saved.error);
     const finding = JSON.parse(saved.output!) as Finding;
-    assert.equal(finding.status, "suspected");
+    assert.equal(finding.status, "candidate");
     assert.equal(finding.surface, origin + "/editor/two");
-    assert.equal(finding.assertion, undefined);
-    assert.equal(store.forRun("coverage", run.id).length, 0);
-    assert.equal(store.get("run", run.id).completionRequested, true);
+    assert(finding.assertion);
+    assert.equal(store.forRun("coverage", run.id).length, 1);
+    assert.notEqual(store.get("run", run.id).completionRequested, true);
+    assert.equal(store.get("run", run.id).phase, "verify");
+    store.update("run", run.id, { sessionId: "verifier" });
+    const fresh = await execute("browser", {
+      action: "navigate",
+      url: origin + "/editor/two",
+      identity: "independent",
+    });
+    assert(fresh.success);
+    const known = await execute("known_findings", {});
+    assert(known.success);
+    const verdict = await execute("verdict", {
+      decision: "confirmed",
+      explanation: "The independent browser displays the wrong saved text",
+      actual: "Changes were lost",
+      steps: "Open /editor/two with a new identity",
+      evidenceIds: [JSON.parse(fresh.output).id],
+      knownFindingsRevision: JSON.parse(known.output).revision,
+    });
+    assert(verdict.success, verdict.success ? "" : verdict.error);
     await runner.step(run.id);
     await runner.step(run.id);
     const final = store.get("run", run.id);
@@ -128,13 +167,13 @@ test("browser exploration recovers bad reports and saves a suspected issue witho
     assert.equal(writes, 0);
     assert.equal(
       (await findingReport(store, finding.id)).finding.status,
-      "suspected",
+      "confirmed",
     );
     const history = await store.knownFindings(run.id, {});
     assert.equal(history.revision, 1);
     assert.equal(
       history.findings.find((item) => item.id === finding.id)?.status,
-      "suspected",
+      "confirmed",
     );
     await writeFile(
       join(tmpdir(), "lux-persistent-exploration.json"),

@@ -46,6 +46,7 @@ import { softwareSurface } from "./software-plan.ts";
 import { MODEL_PRICE } from "./costs.ts";
 import { selectedPaymentMethod, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
+import { modelToolResult } from "./finding-report.ts";
 import {
   traceStep,
   spanId,
@@ -85,6 +86,8 @@ export class Runner {
   constructor(store: Storage, api = new AgentsAPI()) {
     this.store = store;
     this.api = api;
+    this.api.readImage = async (id) =>
+      (await this.store.get("evidence", id)).observation.screenshot;
     this.executor = new Executor(store);
   }
   async startFix(findingId: string): Promise<Run> {
@@ -371,17 +374,17 @@ The user controls this agent's scope. Never create other agents or expand the sc
 If an approved software plan is present, use only its computer commands. The project URL can be a reference document rather than the software's network origin. Test the named product, not unrelated services in search results. Software install or access failures are setup blockers, not product bugs. Do not provision services, make payments, or perform writes through computer commands unless the approved plan explicitly permits them.
 Test actual user operations. Do not fix code, run load tests, brute-force, or touch unrelated data. Change one condition at a time. Do not repeat security or data-loss damage.
 When project references are supplied, start with their documented examples. Compare each material field in a representative result with the current product before broader input and filter tests. A difference is a candidate only if the current contract still supports the claim and it has a real user impact.
-Use report_finding to report an observed issue that appears to work incorrectly. Supply expected and actual behavior, reproduction steps, and saved evidence. A suspected report does not need independent confirmation, an assertion, or a completed coverage checklist. Use candidate only when independent confirmation is explicitly required. In first-bug mode, continue testing until an issue is reported or a run limit is reached.
+Submit a candidate only after checking its expected behavior against the assignment, a documented contract, a visible product promise, or an applicable standard. Supply a failing assertion and saved evidence from the exact affected page. Both candidate and report_finding start the separate verifier; neither confirms a bug or completes a run. In first-bug mode, continue until an independently confirmed defect or a run limit. A request to report suspicions does not bypass verification.
 Start interacting with the app promptly. Use a short test plan to choose useful workflows, inspect results, and check state after reload when relevant. Expected validation and tool failures are not target bugs.
 If the assignment has imported expectations, plan coverage for each one within its saved method and path. Saved API responses include OpenAPI status, content type, and schema checks when a matching contract was imported. A mismatch is a lead, not a confirmed defect: check request conditions, response meaning, and the saved source location before submitting a candidate. A response status listed for an operation may depend on request conditions; do not claim it applies to every request. Cite the matching source name and location in a candidate basis. Do not expand the saved scope to exercise a contract goal.
-Use coverage to keep track of useful tests when it helps. Do not spend the run filling a checklist. Use realistic user journeys: create, edit, save, reload, search, filter, move, delete disposable data, and navigate back. Test empty input, long text, multiple lines, repeated actions, and state after reload. For a strict candidate, link failing evidence to coverage. A suspected report can be saved directly.
-For a suspected issue, explain why the observed result appears wrong. Use ordinary user expectations, visible product behavior, or documentation; state uncertainty. Do not invent requirements or label tool failures as product defects. For independent confirmation through candidate, provide basis and an assertion of EXPECTED behavior that fails on the saved observation.
+Use coverage to keep track of useful tests when it helps. Do not spend the run filling a checklist. Use realistic user journeys: create, edit, save, reload, search, filter, move, delete disposable data, and navigate back. Test empty input, long text, multiple lines, repeated actions, and state after reload. Link failing evidence to a coverage row before submitting a candidate.
+Before proposing a defect, try to disprove it. Wait for the expected page state with browser wait and a selector, then inspect again. Reload starts loading again; it is not a wait. A timeout is a tool result, not proof of a product bug. For missing or blank UI, inspect accessibility and request a screenshot to check the rendered page. Screenshots are image input with private fields masked; a masked area is not a blank editor. Check the resulting URL after navigation. Do not infer a requirement from a surprising result, such as separate document and global chat histories. If the expected behavior has no supported basis, keep testing instead of reporting it.
 Report only defects that require a correction to the tested product. Explain the concrete user or data impact, the supported expected behavior, the observed violation, and exact reproduction steps. A preference, speculative risk, surprising response, or failed test setup is not sufficient. Do not infer a defect from a status code alone without establishing the endpoint contract and checking the response meaning.
-Report suspected issues as suspected and independently reproduced defects as confirmed. Explain uncertainty and attempts with different results. A tool failure is not a target bug: inspect the current page, adjust the action, and continue. A rejected report or invalid evidence reference is recoverable: call inspect_run to read saved IDs, repair the report or collect fresh evidence, and continue. Do not repeatedly submit the same rejected input. Only report_blocker when no useful authorized test remains. If no issue was found, state what was tested; do not claim the product is bug-free.
+Only independently reproduced defects may be reported as confirmed. Unverified candidates remain internal review records, not successful bug findings. Explain uncertainty and attempts with different results. A tool failure is not a target bug: inspect the current page, adjust the action, and continue. A rejected report or invalid evidence reference is recoverable: call inspect_run to read saved IDs, repair the report or collect fresh evidence, and continue. Do not repeatedly submit the same rejected input. Only report_blocker when no useful authorized test remains. If no issue was found, state what was tested; do not claim the product is bug-free.
 If requireCleanup is enabled, register cleanup before resource writes. Otherwise, ordinary scoped interactions can run without a cleanup plan; still register cleanup for disposable records you create. Prefer test identifiers that make deletion and absence checks possible before creation. If a HTTP result creates an ID, provide cleanup templates using {{response.id}}. When requireCleanup is enabled, browser resource writes require prior registration with known identifiers. Never expose credentials. Use {{secret:password}} for generated passwords; the tool resolves it privately. Credentials and browser sessions do not survive server restart: establish a fresh identity after recovery.
 Record individual blocked checks and keep testing other useful surfaces. Call report_blocker only when no useful authorized testing can continue because of missing access, scope, expectations, or setup. At completion use finish; text alone does not mark a run complete.
 If a test login is configured, use {{login:username}} and {{login:password}} as complete browser fill values or JSON/form POST field values. These references resolve only in the worker; never request or print their values. They are not API bearer tokens. A scoped password POST to an approved target origin is a login operation and does not require resource cleanup registration. Do not delete the supplied account or change its password.
-${run.phase === "verify" ? "You are the verifier. Review the candidate skeptically. Reproduce with a fresh identity using only the same authorized scope. Verify the expected behavior has a valid basis and the violation requires a product correction. Rule out test setup errors, tool restrictions, and expected validation before confirming. For confirmation, supply actual and steps based only on your independent reproduction. Correct candidate errors, include relevant tested versions, and state if repeated attempts differ. Your explanation must cite the reproduced failure and its concrete impact. Call verdict. If safe reproduction is impossible, return unresolved." : "You are the explorer. Test useful workflows and use report_finding for suspected issues. Use candidate only if the assignment requires independent confirmation. Continue after a rejected report or uncertain review within the remaining limits."}
+${run.phase === "verify" ? "You are the verifier. Review the candidate skeptically. Reproduce with a fresh identity using only the same authorized scope. Verify the expected behavior has a valid basis and the violation requires a product correction. Rule out test setup errors, tool restrictions, and expected validation before confirming. For confirmation, supply actual and steps based only on your independent reproduction. Correct candidate errors, include relevant tested versions, and state if repeated attempts differ. Your explanation must cite the reproduced failure and its concrete impact. Call verdict. If safe reproduction is impossible, return unresolved." : "You are the explorer. Test useful workflows and submit a candidate for separate verification. Continue after a rejected candidate or uncertain review within the remaining limits. Say no confirmed defects were found when the limits end without confirmation; never invent a finding to complete the task."}
 Project: ${JSON.stringify(this.executor.redact(run.snapshot.project))}
 Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
   }
@@ -828,19 +831,16 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         toolCalls: ((await this.store.get("run", run.id)).toolCalls || 0) + 1,
       });
       try {
-        result = {
-          success: true,
-          output: JSON.stringify(
-            await traceContext.run(trace, async () => {
-              activeTrace.set(run.id, trace);
-              try {
-                return await this.tool(run, action.name, action.arguments);
-              } finally {
-                activeTrace.delete(run.id);
-              }
-            }),
-          ),
-        };
+        result = modelToolResult(
+          await traceContext.run(trace, async () => {
+            activeTrace.set(run.id, trace);
+            try {
+              return await this.tool(run, action.name, action.arguments);
+            } finally {
+              activeTrace.delete(run.id);
+            }
+          }),
+        );
       } catch (error) {
         result = {
           success: false,
@@ -858,7 +858,16 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           status: result.success ? "completed" : "failed",
           endedAt: Date.now(),
         },
-        this.executor.redactRecord({ arguments: action.arguments, result }),
+        this.executor.redactRecord({
+          arguments: action.arguments,
+          result: result.success
+            ? {
+                success: true,
+                output: result.output,
+                imageEvidenceIds: result.imageEvidenceIds,
+              }
+            : result,
+        }),
       );
       await this.store.finishCall(
         run.id,
@@ -1289,7 +1298,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         },
         evidence: selected.map((e) =>
           evidenceIds
-            ? evidenceText(e)
+            ? e
             : {
                 id: e.id,
                 kind: e.kind,
@@ -1347,9 +1356,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       return evidence;
     }
     if (name === "browser")
-      return evidenceText(
-        await this.executor.browserAction(run, schemas.browser.parse(raw)),
-      );
+      return this.executor.browserAction(run, schemas.browser.parse(raw));
     if (name === "mcp") {
       const args = schemas.mcp.parse(raw);
       return this.executor.mcp(run, args);
@@ -1398,10 +1405,10 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         run.phase === "explore" && !run.candidateId,
         "Only one candidate can be verified at a time.",
       );
-      const reportOnly = name === "report_finding";
-      const input = reportOnly
-        ? schemas.report_finding.parse(raw)
-        : schemas.candidate.parse(raw);
+      const input =
+        name === "report_finding"
+          ? schemas.report_finding.parse(raw)
+          : schemas.candidate.parse(raw);
       let args = {
         ...input,
         surface: input.surface || "",
@@ -1429,10 +1436,10 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           ),
         ];
         ensure(
-          reportOnly ? urls.length > 0 : urls.length === 1,
+          urls.length === 1,
           "Select evidence from the issue page, or supply its URL. Use inspect_run to read saved evidence and continue testing.",
         );
-        args.surface = (reportOnly ? urls.at(-1) : urls[0])!;
+        args.surface = urls[0]!;
       }
       const commandSurfaces = [
         ...new Set(
@@ -1484,13 +1491,11 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
               )),
       );
       const assertion = args.assertion;
-      const usable = atSurface.filter((e) =>
-        reportOnly
-          ? e.phase === "explore" && !e.observation.blocked?.length
-          : assertion && canPropose(e, assertion),
+      const usable = atSurface.filter(
+        (e) => assertion && canPropose(e, assertion),
       );
       const failures = usable.filter(
-        (e) => reportOnly || (assertion && !checkAssertion(e, assertion)),
+        (e) => assertion && !checkAssertion(e, assertion),
       );
       const failure = failures[0];
       ensure(
@@ -1501,7 +1506,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
             ? "Selected evidence cannot support this assertion. Check the field, blocked or shortened results, and redacted page text. Inspect the relevant section if the page is redacted."
             : "Observed evidence at this surface does not violate the expected assertion.",
       );
-      if (!reportOnly) await this.requireRecordedCoverage(run, failures);
+      await this.requireRecordedCoverage(run, failures);
       const method =
         typeof failure.action.method === "string"
           ? failure.action.method
@@ -1511,7 +1516,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         method,
         runId: run.id,
         projectId: run.snapshot.project.id,
-        status: reportOnly ? "suspected" : "candidate",
+        status: "candidate",
         fingerprint: fingerprint(
           { ...args, method },
           run.snapshot.project.id,
@@ -1519,19 +1524,8 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         ),
       });
       await this.store.update("run", run.id, {
-        ...(!reportOnly ? { candidateId: finding.id } : {}),
+        candidateId: finding.id,
         cleanPasses: 0,
-        ...(reportOnly &&
-        (run.snapshot.agent.mode === "first" ||
-          run.snapshot.agent.stopOnFinding ||
-          (await this.store.forRun("finding", run.id)).filter((f) =>
-            ["suspected", "confirmed"].includes(f.status),
-          ).length >= run.snapshot.agent.maxFindings)
-          ? {
-              completionRequested: true,
-              stopReason: "Suspected issue reported",
-            }
-          : {}),
       });
       return finding;
     }
@@ -1591,7 +1585,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       if (run.snapshot.agent.mode === "coverage" && passes < 2)
         return {
           message:
-            "Perform a second full scoped discovery pass. Recheck coverage with new evidence. New paths or defects reset the count.",
+            "Perform a second full scoped discovery pass. Update every existing coverage key with fresh evidence from this pass. Reuse the same key for the same journey; do not create a new row for a repeat. New paths or defects reset the count.",
         };
       await this.store.update("run", run.id, {
         completionRequested: true,
