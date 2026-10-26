@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { setTimeout } from "node:timers/promises";
+
+const release = JSON.parse(await readFile("release-receipt.json", "utf8"));
+assert.equal(release.sha, process.env.RELEASE_SHA);
+assert.equal(release.canonicalVerified, true);
+const token = process.env.LUX_RELEASE_API_TOKEN;
+assert(
+  token?.startsWith("lux_"),
+  "Missing the production acceptance account token.",
+);
+const prefix = `release-${release.sha}`;
+let receipt;
+try {
+  receipt = JSON.parse(await readFile("release-acceptance.json", "utf8"));
+  assert.equal(receipt.sha, release.sha);
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+  receipt = { sha: release.sha, passed: false };
+}
+const save = () =>
+  writeFile("release-acceptance.json", JSON.stringify(receipt, null, 2) + "\n");
+async function request(path, method = "GET", body, operation) {
+  const response = await fetch(`https://luxagent.dev/api/v1${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      ...(operation ? { "idempotency-key": `${prefix}-${operation}` } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
+  });
+  if (method === "DELETE" && response.status === 404) return { deleted: true };
+  assert(
+    response.ok,
+    `Acceptance ${method} ${path} failed (${response.status}).`,
+  );
+  return response.json();
+}
+async function until(check, attempts, message) {
+  for (let i = 0; i < attempts; i++) {
+    const result = await check();
+    if (result) return result;
+    if (i + 1 < attempts) await setTimeout(10000);
+  }
+  throw Error(message);
+}
+async function cleanup() {
+  if (receipt.runId)
+    await request(
+      `/runs/${receipt.runId}/control`,
+      "POST",
+      { command: "stop" },
+      "stop",
+    );
+  if (!receipt.testId) {
+    const existing = (await request("/tests")).find(
+      (test) => test.name === prefix,
+    );
+    if (!existing) return;
+    receipt.testId = existing.id;
+    receipt.projectId = existing.project_id;
+    await save();
+  }
+  // Cleanup is repeatable. Do not cache a pending response with an idempotency key.
+  const report = await until(
+    () =>
+      request(`/tests/${receipt.testId}/cleanup`, "POST", {}).then(
+        (r) => r.cleanupComplete && r,
+      ),
+    24,
+    "Production cleanup is still pending.",
+  );
+  assert(
+    report.runs.every(
+      (r) =>
+        r.worker?.state === "retired" &&
+        r.sessions.every((s) => s.closed) &&
+        r.resources.every((r) => r.state === "complete"),
+    ),
+  );
+  receipt.cleanup = report.runs.map(({ worker, sessions, resources }) => ({
+    worker,
+    sessions,
+    resources,
+  }));
+  receipt.cleanupComplete = true;
+  await save();
+  if (receipt.agentId) await request(`/agents/${receipt.agentId}`, "DELETE");
+  const agents = await request("/agents");
+  for (const agent of agents.filter(
+    (agent) => agent.projectId === receipt.projectId,
+  ))
+    await request(`/agents/${agent.id}`, "DELETE");
+  if (receipt.projectId)
+    await request(`/projects/${receipt.projectId}`, "DELETE");
+  receipt.recordsRemoved = true;
+  await save();
+}
+if (process.argv[2] === "cleanup") {
+  if (!receipt.recordsRemoved) await cleanup();
+} else if (!receipt.passed) {
+  await save();
+  try {
+    if (receipt.balanceBeforeMicros === undefined) {
+      receipt.balanceBeforeMicros = (
+        await request("/account/billing")
+      ).availableUsdMicros;
+      assert(
+        receipt.balanceBeforeMicros >= 100000,
+        "Acceptance needs $0.10 in prepaid credits. No automatic purchase is made.",
+      );
+      await save();
+    }
+    if (!receipt.runId) {
+      const test = await request(
+        "/tests",
+        "POST",
+        {
+          name: prefix,
+          project: {
+            origin: "https://luxagent.dev",
+            name: prefix,
+            notes:
+              "Release acceptance. Public homepage only. No target writes.",
+          },
+        },
+        "test",
+      );
+      receipt.testId = test.id;
+      receipt.projectId = test.project.id;
+      await save();
+      const agent = await request(
+        "/agents",
+        "POST",
+        {
+          projectId: receipt.projectId,
+          name: prefix,
+          mode: "coverage",
+          role: "Read-only homepage tester",
+          task: "Open https://luxagent.dev/ in the browser. Inspect the main heading and navigation. Save browser evidence and one passed or failed coverage result. Continue only read-only checks on this page until the operator stops the run. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
+          maxActions: 20,
+          maxMinutes: 5,
+          maxCostCents: 10,
+          maxFindings: 1,
+          intervalMinutes: 0,
+          stopOnFinding: false,
+          requireCleanup: true,
+          notificationEvents: [],
+          rules: [
+            {
+              path: "/",
+              methods: ["GET", "HEAD"],
+              effect: "resource",
+              purpose: "test",
+            },
+          ],
+        },
+        "agent",
+      );
+      receipt.agentId = agent.id;
+      await save();
+      const preflight = await request(
+        `/agents/${agent.id}/preflight`,
+        "POST",
+        { paymentMethod: "prepaid" },
+        "preflight",
+      );
+      assert.equal(
+        preflight.ready,
+        true,
+        "Production acceptance preflight failed.",
+      );
+      const run = await request(
+        `/agents/${agent.id}/runs`,
+        "POST",
+        { paymentMethod: "prepaid" },
+        "run",
+      );
+      receipt.runId = run.id;
+      await save();
+    }
+    const run = { id: receipt.runId };
+    if (!receipt.evidenceId) {
+      assert(
+        !receipt.cleanupComplete,
+        "The previous test failed before saving passed evidence.",
+      );
+      const report = await until(
+        async () => {
+          const r = await request(`/runs/${run.id}`);
+          assert(
+            !["failed", "blocked", "stopped", "completed"].includes(
+              r.run.state,
+            ),
+            `Run ended before operator Stop: ${r.run.state}.`,
+          );
+          assert(
+            !r.coverage.some((c) => c.status === "failed"),
+            "The homepage check failed.",
+          );
+          return (
+            r.coverage.some(
+              (c) => c.status === "passed" && c.evidenceIds.length,
+            ) &&
+            r.evidence.some((e) => e.kind === "browser") &&
+            r
+          );
+        },
+        36,
+        "No passed browser check was saved within six minutes.",
+      );
+      const evidence = report.evidence.find((e) => e.kind === "browser");
+      const observed = await request(`/evidence/${evidence.id}`);
+      assert.equal(
+        new URL(observed.observation.url).origin,
+        "https://luxagent.dev",
+      );
+      receipt.evidenceId = evidence.id;
+      receipt.coverage = report.coverage;
+      receipt.observation = {
+        url: observed.observation.url,
+        body: observed.observation.body,
+      };
+      await save();
+    }
+    if (!receipt.recordsRemoved) await cleanup();
+    const stopped = await request(`/runs/${run.id}`);
+    assert.equal(stopped.run.state, "stopped");
+    assert.equal(stopped.run.stopReason, "Stopped by user");
+    const cost = await until(
+      async () => {
+        const c = await request(`/runs/${run.id}/cost`);
+        return c.prepaid?.settledAt && c;
+      },
+      24,
+      "Final production billing is still pending.",
+    );
+    assert.equal(cost.meteringUnknown, false);
+    const { reservedMicros, chargedMicros } = cost.prepaid;
+    assert.equal(reservedMicros, 100000);
+    assert(
+      Number.isSafeInteger(chargedMicros) &&
+        chargedMicros >= 0 &&
+        chargedMicros < reservedMicros,
+    );
+    const balance = (await request("/account/billing")).availableUsdMicros;
+    assert.equal(
+      balance,
+      receipt.balanceBeforeMicros - chargedMicros,
+      "The unused credits were not returned.",
+    );
+    // Cross another scheduled reconciliation before checking charge stability.
+    await setTimeout(35000);
+    await setTimeout(35000);
+    const repeated = await request(`/runs/${run.id}/cost`);
+    assert.equal(repeated.prepaid.chargedMicros, chargedMicros);
+    assert.equal(repeated.prepaid.settledAt, cost.prepaid.settledAt);
+    assert.equal(
+      (await request("/account/billing")).availableUsdMicros,
+      balance,
+    );
+    Object.assign(receipt, {
+      passed: true,
+      chargedMicros,
+      returnedMicros: reservedMicros - chargedMicros,
+      balanceAfterMicros: balance,
+      chargeStable: true,
+      completedAt: new Date().toISOString(),
+    });
+    await save();
+    console.log(JSON.stringify(receipt));
+  } catch (error) {
+    receipt.error = error.message;
+    await save();
+    throw error;
+  } finally {
+    if (!receipt.recordsRemoved) await cleanup();
+  }
+}
