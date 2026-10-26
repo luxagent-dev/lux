@@ -254,7 +254,7 @@ class ScriptedAPI extends AgentsAPI {
             },
           ],
         ];
-    if (run.snapshot.agent.name === "Report recovery") {
+    if (run.snapshot.agent.name === "Report recovery" && !session.verify) {
       const page = evidence.find((e) => e.kind === "browser");
       // Failure cases: background traffic hides the page, summaries return all
       // controls, copied IDs fail, or a requested record loads unrelated data.
@@ -298,23 +298,35 @@ class ScriptedAPI extends AgentsAPI {
             title: "Invalid source test report",
             surface: "login",
             expected: "The login rejects invalid input",
+            basis: "The fixture requires HTTP 401 for invalid credentials",
+            assertion: { field: "status", operator: "equals", value: 401 },
             actual: "The page permits the test operation",
             steps: "Open the login page and test invalid input",
             evidenceIds: [randomUUID()],
           },
         ],
         ["browser", { action: "inspect" }],
+        ["http_request", { url: "/api/login", method: "POST", body: "{}" }],
+        [
+          "coverage",
+          {
+            key: "invalid-login",
+            description: "Reject invalid credentials",
+            status: "planned",
+            evidenceIds: [observed?.id],
+          },
+        ],
         [
           "report_finding",
           {
-            title: "Login result needs review",
-            surface: "login",
-            expected: "The login rejects invalid input",
-            actual: "The page permits the test operation",
-            steps: "Open the login page and test invalid input",
-            evidenceIds: [
-              page?.trace?.source?.replace("evidence:", "") || page?.id,
-            ],
+            title: "Invalid credentials return success",
+            surface: "/api/login",
+            expected: "Invalid credentials must return HTTP 401",
+            basis: "The fixture login contract requires HTTP 401",
+            actual: "HTTP 200",
+            steps: "Send invalid credentials",
+            evidenceIds: [observed?.id],
+            assertion: { field: "status", operator: "equals", value: 401 },
           },
         ],
       );
@@ -892,7 +904,7 @@ try {
     agentSchema.parse({
       projectId: project.id,
       name: "Report recovery",
-      task: "Try the login and report a suspected issue",
+      task: "Try the login and independently verify a defect",
       maxMinutes: 3,
       maxCostCents: 100,
       stopOnFinding: true,
@@ -912,14 +924,16 @@ try {
   );
   const reportFindings = await store.forRun("finding", reportRun.id);
   assert.equal(reportFindings.length, 1);
-  assert.equal(reportFindings[0]!.status, "suspected");
-  assert.equal(reportFindings[0]!.assertion, undefined);
+  assert.equal(reportFindings[0]!.status, "confirmed");
+  assert(reportFindings[0]!.assertion);
   const savedCoverage = await store.forRun("coverage", reportRun.id);
-  assert.equal(savedCoverage.length, 1);
+  assert.equal(savedCoverage.length, 2);
   const pageEvidence = (await store.forRun("evidence", reportRun.id)).find(
     (e) => e.kind === "browser",
   )!;
-  assert.deepEqual(savedCoverage[0]!.evidenceIds, [pageEvidence.id]);
+  assert(
+    savedCoverage.some((row) => row.evidenceIds.includes(pageEvidence.id)),
+  );
   const reportEvents = await store.forRun("event", reportRun.id);
   assert(
     reportEvents.some(
@@ -944,7 +958,7 @@ try {
       runId: reportRun.id,
       workerImage: process.env.LUX_WORKER_IMAGE,
       status: "completed",
-      findingStatus: "suspected",
+      findingStatus: "confirmed",
       badReferenceRecovered: true,
       sourceAliasResolved: true,
       coverageAliasResolved: true,
@@ -953,7 +967,7 @@ try {
       pageRetainedAfterNetworkTraffic: true,
       compactInspection: true,
       selectedEvidenceLoaded: true,
-      coverageRequired: false,
+      coverageRequired: true,
       workersRemoved: true,
     }) + "\n",
   );

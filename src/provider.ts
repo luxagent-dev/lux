@@ -6,6 +6,7 @@ import type {
   SessionTurnError,
 } from "openai/resources/beta/agents/agents";
 import { MODEL, redact } from "./domain.ts";
+import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 
 export function providerTurnError(error?: SessionTurnError | null) {
   return error
@@ -16,9 +17,15 @@ export function providerTurnError(error?: SessionTurnError | null) {
 export type PendingAction =
   AgentSession.SessionRequiredActionResourceFunctionCall;
 export type ToolResult =
-  { success: true; output: string } | { success: false; error: string };
+  | {
+      success: true;
+      output: string;
+      imageEvidenceIds?: string[];
+    }
+  | { success: false; error: string };
 export class AgentsAPI {
   client: OpenAI;
+  readImage?: (evidenceId: string) => Promise<unknown>;
   observe?: (session: AgentSession, final: boolean) => Promise<void>;
   constructor(key?: string, timeout = 30000) {
     this.client = new OpenAI({
@@ -186,13 +193,39 @@ export class AgentsAPI {
     };
   }
   async result(id: string, action: PendingAction, result: ToolResult) {
+    const images =
+      result.success && result.imageEvidenceIds?.length
+        ? await Promise.all(
+            toolImageIdsSchema
+              .parse(result.imageEvidenceIds)
+              .map(async (evidenceId) => {
+                if (!this.readImage)
+                  throw new Error("Private image evidence is unavailable.");
+                return screenshotSchema.parse(await this.readImage(evidenceId));
+              }),
+          )
+        : [];
+    const outcome = result.success
+      ? {
+          success: true as const,
+          output: images.length
+            ? [
+                { type: "input_text" as const, text: result.output },
+                ...images.map((image) => ({
+                  type: "input_image" as const,
+                  image_url: `data:${image.mediaType};base64,${image.data}`,
+                })),
+              ]
+            : result.output,
+        }
+      : result;
     return this.client.beta.agents.sessions.events.create(id, {
       events: [
         {
           type: "agent.session.input.tool_result",
           turn_id: action.turn_id,
           call_id: action.call_id,
-          ...result,
+          ...outcome,
         },
       ],
     });

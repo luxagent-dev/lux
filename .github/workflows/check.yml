@@ -41,6 +41,7 @@ jobs:
         with:
           name: acceptance-${{ github.sha }}
           path: |
+            test-results/browser-verification/
             test-results/provider-billing/acceptance.json
             test-results/continuation-cost/acceptance.json
             test-results/agent-traces/receipt.json

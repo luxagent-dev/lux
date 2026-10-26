@@ -189,8 +189,8 @@ async function storeOperation(
       );
     if (kind === "finding")
       ensure(
-        ["candidate", "suspected"].includes(String(data.status)) &&
-          (data.status === "suspected" || Boolean(data.assertion)) &&
+        data.status === "candidate" &&
+          Boolean(data.assertion) &&
           ![
             "duplicateOf",
             "duplicateReason",
@@ -200,7 +200,7 @@ async function storeOperation(
             "comparisonRetries",
             "verification",
           ].some((key) => key in data),
-        "New findings must be suspected reports or candidates for verification.",
+        "New findings require an assertion and independent verification.",
       );
     if (kind === "finding") {
       ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
@@ -789,6 +789,11 @@ async function providerOperation(
       "Tool result is not durable.",
       409,
     );
+    api.readImage = async (id) => {
+      const evidence = await ownedRecord(store, run.id, "evidence", id);
+      ensure("observation" in evidence, "Image evidence is unavailable.");
+      return evidence.observation.screenshot;
+    };
     return api.result(
       sessionId,
       action as PendingAction,
