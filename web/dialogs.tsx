@@ -1082,7 +1082,7 @@ export function BillingDialog({
       <DialogFrame
         id="billing-dialog"
         title="Billing and credits"
-        description="Model and compute use cost the provider price plus 30%. Payment fees are deducted before credits are added."
+        description="Model and compute costs plus 30%."
         onClose={close}
         footer={
           <>
@@ -1110,6 +1110,7 @@ export function BillingDialog({
                 {`$${(status.availableUsdMicros / 1000000).toFixed(2)}`}
               </strong>
             </p>
+            <p>Credits exclude payment fees.</p>
             <p>Choose an amount:</p>
             <div className="billing-amounts">
               {[100, 500, 2000].map((cents) => (
