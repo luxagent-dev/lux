@@ -212,13 +212,23 @@ try {
       await page
         .getByRole("button", { name: "Close Playback settings", exact: true })
         .click();
+      await page
+        .getByRole("button", { name: "Play both videos", exact: true })
+        .click();
+      await page.waitForFunction(
+        () => document.querySelector("video")!.currentTime > 0,
+      );
       await select("Next review", 85);
       await checkPanel("next-open", true);
       assert((await panel.innerText()).includes("review 85"));
       await page.waitForFunction(() =>
         [...document.querySelectorAll("video")].every(
           (video) =>
-            video.readyState >= 1 && video.playbackRate === 1.5 && video.muted,
+            video.readyState >= 1 &&
+            video.playbackRate === 1.5 &&
+            video.muted &&
+            video.paused &&
+            video.currentTime === 0,
         ),
       );
       await page
