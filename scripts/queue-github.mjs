@@ -93,6 +93,26 @@ export class GithubQueue {
       throw error;
     }
   }
+  async dispatchRelease() {
+    // The queue-control lock serializes this check and dispatch.
+    const active = await Promise.all(
+      ["queued", "in_progress", "waiting", "pending", "requested"].map(
+        (status) =>
+          this.api(
+            `/actions/workflows/queue-release.yml/runs?branch=main&status=${status}&per_page=1`,
+          ),
+      ),
+    );
+    if (
+      active.some((result) =>
+        result.workflow_runs.some((run) => run.status !== "completed"),
+      )
+    )
+      return;
+    await this.api("/actions/workflows/queue-release.yml/dispatches", "POST", {
+      ref: "main",
+    });
+  }
   async init() {
     if (
       await this.api("/git/ref/heads/lux-queue-state", "GET", undefined, true)

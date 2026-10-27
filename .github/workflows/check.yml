@@ -12,17 +12,22 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      - id: preflight
+        name: Select early checks
+        if: github.event_name == 'pull_request'
+        run: node scripts/ci-preflight.mjs
       - if: github.event_name == 'pull_request'
         run: npm ci
       - if: github.event_name == 'pull_request'
@@ -31,8 +36,28 @@ jobs:
         run: npm run check
       - if: github.event_name == 'pull_request'
         run: scripts/ci-browser-tools.sh
+      - name: Start the test database
+        if: github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true'
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres'"
+          sudo -u postgres createdb lux_test_ci
+          echo 'LUX_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/lux_test_ci' >> "$GITHUB_ENV"
       - if: github.event_name == 'pull_request'
         run: npm test
+      - name: Check the review UI before queue admission
+        if: github.event_name == 'pull_request' && steps.preflight.outputs.ui == 'true'
+        run: |
+          node scripts/build-web.mjs
+          node test/review-description-browser.ts
+          node test/portrait-browser.ts
+          node test/review-browser.ts
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && github.event_name == 'pull_request' && steps.preflight.outputs.ui == 'true'
+        with:
+          name: preflight-reviews-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: artifacts/reviews/
+          retention-days: 7
       - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'
         run: node scripts/queue-verify.mjs

@@ -11,18 +11,23 @@ jobs:
   collect:
     if: vars.QUEUE_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 2
     steps:
-      - name: Collect ready changes for at most five minutes
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect ready changes for at most one minute
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node --input-type=module - <<'JS'
           import {execFileSync} from 'node:child_process';
+          import {readFileSync} from 'node:fs';
+          const policy=JSON.parse(readFileSync('queue-policy.json','utf8'));
           const file=JSON.parse(execFileSync('gh',['api','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8'}));
           const state=JSON.parse(Buffer.from(file.content,'base64').toString());
           const pending=state.entries.filter(e=>e.phase==='merged');
-          if(!state.release && pending.length && pending.length<3 && !pending[0].separateRelease) await new Promise(resolve=>setTimeout(resolve,300000));
+          if(!state.release && pending.length && pending.length<3 && !pending[0].separateRelease) await new Promise(resolve=>setTimeout(resolve,policy.releaseCollectionSeconds*1000));
           JS
   select:
     needs: collect
