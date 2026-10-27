@@ -32,6 +32,8 @@ jobs:
       - if: github.event_name == 'pull_request'
         run: npx playwright install --with-deps --only-shell chromium
       - if: github.event_name == 'pull_request'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: github.event_name == 'pull_request'
         run: npm test
       - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'
