@@ -61,9 +61,10 @@ export class Queue {
     return entry;
   }
   async advance() {
-    const entry = this.state.entries.find((e) =>
-      ["queued", "testing", "merging"].includes(e.phase),
-    );
+    const entry =
+      this.state.entries.find((e) =>
+        ["testing", "merging"].includes(e.phase),
+      ) || this.state.entries.find((e) => e.phase === "queued");
     if (!entry) return;
     try {
       const pr = await this.cloud.pull(entry.number);

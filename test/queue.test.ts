@@ -308,3 +308,48 @@ test("an operator can release a failed lease only after cleanup is confirmed", a
   assert.equal(state.entries[0]?.phase, "release-failed");
   assert.equal(await q.selectRelease("failed-job"), null);
 });
+
+test("retrying an older entry cannot displace an active integration", async () => {
+  const state = emptyState();
+  state.entries.push(
+    {
+      number: 1,
+      head: "one",
+      phase: "failed",
+      queuedAt: "now",
+      separateRelease: false,
+    },
+    {
+      number: 2,
+      head: "two",
+      phase: "testing",
+      base: "base",
+      candidate: { sha: "candidate", tree: "tree", base: "base", head: "two" },
+      queuedAt: "now",
+      separateRelease: false,
+    },
+  );
+  const queue = new Queue(
+    {
+      save: async () => {},
+      status: async () => {},
+      pull: async (number: number) => ({
+        head: number === 1 ? "one" : "two",
+        state: "open",
+        merged: false,
+        draft: false,
+      }),
+      main: async () => "base",
+      ready: async () => true,
+      candidate: async () => {
+        throw Error("A second integration was admitted");
+      },
+      integration: async () => ({ status: "in_progress" }),
+    },
+    state,
+  );
+  await queue.retry(1);
+  await queue.advance();
+  assert.equal(state.entries[0]!.phase, "queued");
+  assert.equal(state.entries[1]!.phase, "testing");
+});
