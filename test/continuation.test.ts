@@ -162,11 +162,11 @@ test(
         "__session__",
         "idle",
         {
-          input_tokens: 6000000,
+          input_tokens: 12000000,
           input_tokens_details: { cached_tokens: 0 },
           output_tokens: 0,
           output_tokens_details: { reasoning_tokens: 0 },
-          total_tokens: 6000000,
+          total_tokens: 12000000,
         },
       );
       async function retireCurrentAttempt() {
