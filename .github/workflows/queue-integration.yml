@@ -56,8 +56,6 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
-        env:
-          GITHUB_SHA: ${{ inputs.candidate }}
       - name: Save the checked worker and source receipt
         env:
           CANDIDATE: ${{ inputs.candidate }}
