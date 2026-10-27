@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { parseEnv, promisify } from "node:util";
 import { createServer } from "node:net";
 import { Pool } from "pg";
+import { checkedSourceSha } from "./checked-source.mjs";
 import {
   S3Client,
   CreateBucketCommand,
@@ -720,7 +721,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
       await writeFile(
         "test-results/checked-worker.json",
         JSON.stringify({
-          sha: process.env.GITHUB_SHA || null,
+          sha: checkedSourceSha(),
           image: process.env.LUX_WORKER_IMAGE,
         }),
       );

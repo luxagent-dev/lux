@@ -1,8 +1,11 @@
 name: Queue integration
-run-name: Integrate ${{ inputs.candidate }}
+run-name: Integrate ${{ inputs.candidate }} attempt ${{ inputs.attempt }}
 on:
   workflow_dispatch:
     inputs:
+      attempt:
+        type: string
+        default: "1"
       candidate:
         required: true
         type: string
@@ -21,15 +24,17 @@ jobs:
       - name: Validate the candidate identity
         env:
           CANDIDATE: ${{ inputs.candidate }}
+          QUEUE_ATTEMPT: ${{ inputs.attempt }}
           GH_TOKEN: ${{ github.token }}
         run: |
           node --input-type=module - <<'JS'
           import assert from 'node:assert/strict';
           import {execFileSync} from 'node:child_process';
           assert.match(process.env.CANDIDATE,/^[a-f0-9]{40}$/);
+          assert.match(process.env.QUEUE_ATTEMPT,/^[12]$/);
           const file=JSON.parse(execFileSync('gh',['api','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8'}));
           const state=JSON.parse(Buffer.from(file.content,'base64').toString());
-          assert(state.entries.some(e=>e.phase==='testing' && e.candidate.sha===process.env.CANDIDATE),'The candidate is not admitted to the queue');
+          assert(state.entries.some(e=>e.phase==='testing' && e.candidate.sha===process.env.CANDIDATE && (e.attempts||1)===Number(process.env.QUEUE_ATTEMPT)),'The candidate is not admitted to the queue');
           JS
       - uses: actions/checkout@v4
         with:
@@ -46,16 +51,14 @@ jobs:
             sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
           fi
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt ffmpeg
-          npx playwright install --with-deps --only-shell chromium
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt
+          scripts/ci-browser-tools.sh
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
-        env:
-          GITHUB_SHA: ${{ inputs.candidate }}
       - name: Save the checked worker and source receipt
         env:
           CANDIDATE: ${{ inputs.candidate }}
+          QUEUE_ATTEMPT: ${{ inputs.attempt }}
         run: |
           node --input-type=module - <<'JS'
           import assert from 'node:assert/strict';
@@ -67,12 +70,13 @@ jobs:
           assert.equal(checked.sha,process.env.CANDIDATE);
           execFileSync('podman',['save','--format','oci-archive','-o','worker.oci',checked.image]);
           const hash=createHash('sha256');for await(const part of createReadStream('worker.oci'))hash.update(part);
-          const receipt={sha:checked.sha,tree:execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim(),workerId:checked.image,archiveSha256:hash.digest('hex'),runId:Number(process.env.GITHUB_RUN_ID),runAttempt:Number(process.env.GITHUB_RUN_ATTEMPT)};
+          const receipt={queueAttempt:Number(process.env.QUEUE_ATTEMPT),sha:checked.sha,tree:execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim(),workerId:checked.image,archiveSha256:hash.digest('hex'),runId:Number(process.env.GITHUB_RUN_ID),runAttempt:Number(process.env.GITHUB_RUN_ATTEMPT)};
           await writeFile('receipt.json',JSON.stringify(receipt,null,2)+'\n');
           JS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: queue-worker-${{ inputs.candidate }}
+          overwrite: true
           path: |
             worker.oci
             receipt.json
@@ -81,6 +85,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: queue-receipt-${{ inputs.candidate }}
+          overwrite: true
           path: receipt.json
           retention-days: 30
       - run: npm run local:stop
@@ -91,6 +96,7 @@ jobs:
         if: always()
         with:
           name: queue-acceptance-${{ inputs.candidate }}
+          overwrite: true
           path: |
             test-results/prepaid-usage/
             test-results/prepaid-settlement/

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
-/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,cleanupComplete?:boolean,passed?:boolean,receipt?:object}} Release */
-/** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,base?:string,candidate?:Candidate,integrationRunId?:number,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
+/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string}} Release */
+/** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
   version: 1,
@@ -23,6 +23,13 @@ export class Queue {
     await this.cloud.status(entry, phase, message);
     await this.save();
   }
+  hasCapacity() {
+    return (
+      this.state.entries.filter((e) =>
+        ["queued", "testing", "merging"].includes(e.phase),
+      ).length < 50
+    );
+  }
   async submit(number) {
     const pr = await this.cloud.pull(number);
     assert(
@@ -36,12 +43,7 @@ export class Queue {
       (e) => e.number === number && e.head === pr.head,
     );
     if (existing) return existing;
-    assert(
-      this.state.entries.filter((e) =>
-        ["queued", "testing", "merging"].includes(e.phase),
-      ).length < 50,
-      "The merge queue is full.",
-    );
+    assert(this.hasCapacity(), "The merge queue is full.");
     const entry = {
       number,
       head: pr.head,
@@ -59,9 +61,10 @@ export class Queue {
     return entry;
   }
   async advance() {
-    const entry = this.state.entries.find((e) =>
-      ["queued", "testing", "merging"].includes(e.phase),
-    );
+    const entry =
+      this.state.entries.find((e) =>
+        ["testing", "merging"].includes(e.phase),
+      ) || this.state.entries.find((e) => e.phase === "queued");
     if (!entry) return;
     try {
       const pr = await this.cloud.pull(entry.number);
@@ -105,13 +108,14 @@ export class Queue {
       );
       const checked = await this.cloud.integration(entry);
       if (!checked || checked.status !== "completed") return;
+      entry.integrationRunId = checked.runId;
+      entry.integrationConclusion = checked.conclusion;
       assert(checked.conclusion === "success", "Integration checks failed.");
       assert(
         checked.sha === entry.candidate.sha &&
           checked.tree === entry.candidate.tree,
         "The checked source does not match the merge candidate.",
       );
-      entry.integrationRunId = checked.runId;
       entry.phase = "merging";
       await this.save();
       await this.notify(
@@ -121,10 +125,15 @@ export class Queue {
       );
       return await this.merged(entry, await this.cloud.merge(entry));
     } catch (error) {
-      entry.phase = "failed";
+      entry.phase =
+        entry.phase === "merging" && error.uncertain ? "merging" : "failed";
       entry.error = error.message;
       await this.save();
-      await this.notify(entry, "failure", error.message);
+      await this.notify(
+        entry,
+        entry.phase === "merging" ? "merging" : "failure",
+        error.message,
+      );
     }
   }
   async merged(entry, result) {
@@ -145,6 +154,14 @@ export class Queue {
   async selectRelease(owner) {
     if (this.state.release)
       return this.state.release.owner === owner ? this.state.release : null;
+    if (
+      this.state.entries.some(
+        (e) =>
+          ["verified", "release-failed"].includes(e.phase) &&
+          e.release?.owner === owner,
+      )
+    )
+      return null;
     const pending = this.state.entries.filter((e) => e.phase === "merged");
     if (!pending.length) return null;
     const selected = [pending[0]];
@@ -169,6 +186,61 @@ export class Queue {
     await this.save();
     return release;
   }
+  async retry(number) {
+    const pr = await this.cloud.pull(number);
+    const entry = this.state.entries.find(
+      (e) => e.number === number && e.head === pr.head,
+    );
+    assert(entry, "Submit the current pull request head first.");
+    if (entry.phase !== "failed") return entry;
+    assert(
+      pr.state === "open" && !pr.merged,
+      "A merged or closed pull request cannot retry integration.",
+    );
+    assert(
+      (entry.attempts || 1) < 2,
+      "This head has used its integration retry. Fix the cause and push a new head.",
+    );
+    entry.attempts = (entry.attempts || 1) + 1;
+    entry.phase = "queued";
+    delete entry.candidate;
+    delete entry.base;
+    delete entry.checkId;
+    delete entry.integrationRunId;
+    delete entry.integrationConclusion;
+    delete entry.error;
+    await this.save();
+    await this.notify(
+      entry,
+      "queued",
+      "An operator requested one integration retry.",
+    );
+    return entry;
+  }
+  async abandonRelease() {
+    const release = this.state.release;
+    assert(
+      release?.passed === false && release.cleanupComplete === true,
+      "Confirm release failure and cleanup before releasing its owner.",
+    );
+    release.abandonedAt = new Date().toISOString();
+    for (const entry of this.state.entries.filter((e) =>
+      release.prs.some(
+        (number, index) =>
+          number === e.number && release.heads[index] === e.head,
+      ),
+    )) {
+      entry.phase = "release-failed";
+      entry.release = { ...release };
+      await this.notify(
+        entry,
+        "failure",
+        "Production verification failed. Cleanup is confirmed. The release was closed by an operator.",
+      );
+    }
+    this.state.release = null;
+    await this.save();
+  }
   async finishRelease(owner, passed, cleanupComplete, receipt = {}) {
     const release = this.state.release;
     assert(release?.owner === owner, "This job does not own the release.");
@@ -177,7 +249,10 @@ export class Queue {
     release.receipt = receipt;
     if (passed && cleanupComplete) {
       for (const e of this.state.entries.filter((e) =>
-        release.heads.includes(e.head),
+        release.prs.some(
+          (number, index) =>
+            number === e.number && release.heads[index] === e.head,
+        ),
       )) {
         e.phase = "verified";
         e.release = { ...release };

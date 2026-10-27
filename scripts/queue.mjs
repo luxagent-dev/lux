@@ -5,13 +5,54 @@ import { Queue } from "./queue-core.mjs";
 import { GithubQueue, repository } from "./queue-github.mjs";
 
 const mode = process.argv[2];
-if (["submit", "status"].includes(mode)) {
-  if (mode === "submit") {
+if (mode === "abandon") {
+  execFileSync(
+    "gh",
+    [
+      "workflow",
+      "run",
+      "queue.yml",
+      "-R",
+      repository,
+      "--ref",
+      "main",
+      "-f",
+      "operation=abandon-release",
+    ],
+    { stdio: "inherit" },
+  );
+  process.exit(0);
+}
+if (["submit", "retry", "status"].includes(mode)) {
+  if (mode === "submit" || mode === "retry") {
     const number = Number(process.argv[3]);
     assert(
       Number.isSafeInteger(number) && number > 0,
       "Provide a pull request number.",
     );
+    if (mode === "retry") {
+      const pr = JSON.parse(
+        execFileSync(
+          "gh",
+          ["pr", "view", String(number), "-R", repository, "--json", "labels"],
+          { encoding: "utf8" },
+        ),
+      );
+      if (pr.labels.some((label) => label.name === "queue:retry"))
+        execFileSync(
+          "gh",
+          [
+            "pr",
+            "edit",
+            String(number),
+            "-R",
+            repository,
+            "--remove-label",
+            "queue:retry",
+          ],
+          { stdio: "inherit" },
+        );
+    }
     execFileSync(
       "gh",
       [
@@ -21,7 +62,7 @@ if (["submit", "status"].includes(mode)) {
         "-R",
         repository,
         "--add-label",
-        "queue:ready",
+        mode === "retry" ? "queue:retry" : "queue:ready",
       ],
       { stdio: "inherit" },
     );
@@ -61,9 +102,9 @@ if (mode === "controller") {
   if (
     event.pull_request &&
     event.action === "labeled" &&
-    event.label?.name === "queue:ready"
+    event.label?.name === "queue:retry"
   )
-    await queue.submit(event.number);
+    await queue.retry(event.number);
   const pulls = await cloud.api("/pulls?state=open&per_page=100");
   for (const pr of pulls
     .filter((p) => p.labels.some((l) => l.name === "queue:ready"))
@@ -71,7 +112,10 @@ if (mode === "controller") {
     const existing = state.entries.find(
       (e) => e.number === pr.number && e.head === pr.head.sha,
     );
-    if (!existing && !pr.draft) await queue.submit(pr.number);
+    if (!existing && !pr.draft) {
+      if (!queue.hasCapacity()) break;
+      await queue.submit(pr.number);
+    }
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     const before = JSON.stringify(state.entries.map((e) => [e.head, e.phase]));
@@ -102,7 +146,15 @@ if (mode === "controller") {
       `selected=${!!selected}\nsha=${selected?.sha || ""}\nmainSha=${selected?.mainSha || ""}\nintegrationRunId=${selected?.integrationRunId || ""}\n`,
     );
 } else if (mode === "finish-release") {
-  const receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
+  let receipt = {
+    canonicalVerified: false,
+    error: "Production preparation did not complete.",
+  };
+  try {
+    receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   let acceptance = {};
   try {
     acceptance = JSON.parse(await readFile("release-acceptance.json", "utf8"));
@@ -112,9 +164,38 @@ if (mode === "controller") {
   await queue.finishRelease(
     process.env.GITHUB_RUN_ID,
     !!acceptance.passed && !!receipt.canonicalVerified,
-    !!acceptance.cleanupComplete && !!acceptance.recordsRemoved,
+    !acceptance.runId ||
+      (!!acceptance.cleanupComplete && !!acceptance.recordsRemoved),
     receipt,
   );
+  if (acceptance.passed && acceptance.recordsRemoved) {
+    for (const entry of state.entries.filter(
+      (e) => e.release?.owner === process.env.GITHUB_RUN_ID,
+    )) {
+      const artifacts = await cloud.api(
+        `/actions/runs/${entry.integrationRunId}/artifacts?per_page=100`,
+      );
+      for (const artifact of artifacts.artifacts.filter(
+        (a) => a.name === `queue-worker-${entry.candidate.sha}`,
+      ))
+        await cloud.api(`/actions/artifacts/${artifact.id}`, "DELETE");
+      if (entry.candidate.branch)
+        await cloud.api(
+          `/git/refs/heads/${entry.candidate.branch}`,
+          "DELETE",
+          undefined,
+          true,
+        );
+    }
+    await cloud.api("/actions/workflows/queue.yml/dispatches", "POST", {
+      ref: "main",
+    });
+  }
+} else if (mode === "abandon-release") {
+  await queue.abandonRelease();
+  await cloud.api("/actions/workflows/queue.yml/dispatches", "POST", {
+    ref: "main",
+  });
 } else
   throw Error(
     "Choose controller, init, select-release, finish-release, submit, or status.",
