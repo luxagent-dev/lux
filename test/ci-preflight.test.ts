@@ -26,6 +26,9 @@ test("preflight selects checks from the changed files", () => {
   for (const path of [
     "package-lock.json",
     "scripts/ci-preflight.mjs",
+    "scripts/local.ts",
+    "scripts/migrate.ts",
+    "scripts/build-web.mjs",
     ".github/workflows/check.yml",
   ])
     assert.deepEqual(preflight([path]), { ui: true, database: true }, path);

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 export function preflight(files) {
   const shared = files.some((file) =>
-    /^(package(-lock)?\.json|tsconfig.*\.json|scripts\/ci-|\.github\/workflows\/check\.yml)/.test(
+    /^(package(-lock)?\.json|tsconfig.*\.json|scripts\/(ci-|local\.ts|migrate\.ts|build-web\.mjs|verify\.mjs)|\.github\/workflows\/check\.yml)/.test(
       file,
     ),
   );
