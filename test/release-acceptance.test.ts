@@ -31,8 +31,8 @@ test("production acceptance stops one bounded run, returns credits, and cleans u
       hook,
       `
 import assert from 'node:assert/strict';import{createRequire,syncBuiltinESMExports}from'node:module';
-const require=createRequire(import.meta.url);require('node:timers/promises').setTimeout=async()=>{};syncBuiltinESMExports();
-let started=false,stopped=false,cleaned=false,balanceReads=0;
+const require=createRequire(import.meta.url);require('node:timers/promises').setTimeout=async(ms)=>{if(!started)drainWaited+=ms};syncBuiltinESMExports();
+let started=false,stopped=false,cleaned=false,balanceReads=0,drainWaited=0;
 globalThis.fetch=async(input,options={})=>{
  const url=new URL(input),path=url.pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
  const send=value=>Response.json(value);
@@ -44,7 +44,7 @@ globalThis.fetch=async(input,options={})=>{
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
  if(path==='/agents'&&options.method==='POST'){assert.equal(body.maxCostCents,10);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
  if(path==='/agents/agent/preflight')return send({ready:true});
- if(path==='/agents/agent/runs'){assert(!started);started=true;return send({id:'run'});}
+ if(path==='/agents/agent/runs'){assert(drainWaited>=60000,'Drain previous cron work before admission');assert(!started);started=true;return send({id:'run'});}
  if(path==='/runs/run/control'){assert.equal(body.command,'stop');stopped=true;return send({state:'stopping'});}
  if(path==='/runs/run')return send({run:{id:'run',state:stopped?'stopped':'running',stopReason:stopped?'Stopped by user':undefined},cost:{workerAttempts:[{machineId:'machine'}]},coverage:[{status:${failure === "coverage" ? "'failed'" : "'passed'"},evidenceIds:['browser']}],evidence:[{id:'browser',kind:'browser'}]});
  if(path==='/evidence/browser')return send({kind:'browser',observation:{url:'https://luxagent.dev/',body:'Find bugs',controls:[]}});

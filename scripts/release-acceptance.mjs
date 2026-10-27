@@ -116,6 +116,9 @@ if (process.argv[2] === "cleanup") {
       await save();
     }
     if (!receipt.runId) {
+      // A previous deployment's cron can run for 60 seconds after promotion.
+      await setTimeout(35000);
+      await setTimeout(35000);
       const test = await request(
         "/tests",
         "POST",
