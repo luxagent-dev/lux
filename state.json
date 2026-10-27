@@ -186,7 +186,8 @@
       }
     }
   ],
-  "release": {
+  "release": null,
+  "deployed": {
     "owner": "40535203440",
     "sha": "5c83012dd0cc1945e978e4b4766e5cc0ede60a4e",
     "mainSha": "2b9769bb56d7620cc70bbc9cca7419c072017179",
@@ -217,6 +218,5 @@
       "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
       "canonicalDeploymentId": "dpl_AVijGRejNWbtpEfqvdaKZJehUW3S"
     }
-  },
-  "deployed": null
+  }
 }
