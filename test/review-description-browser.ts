@@ -223,7 +223,9 @@ try {
       await checkPanel("next-open", true);
       assert((await panel.innerText()).includes("review 85"));
       await page.waitForFunction(() =>
-        [...document.querySelectorAll("video")].every(
+        [
+          ...document.querySelectorAll<HTMLVideoElement>(".recordings video"),
+        ].every(
           (video) =>
             video.readyState >= 1 &&
             video.playbackRate === 1.5 &&
