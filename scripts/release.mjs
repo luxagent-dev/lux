@@ -96,6 +96,8 @@ if (mode === "prepare") {
     "--yes",
     "--env",
     `FLY_IMAGE=${image}`,
+    "--build-env",
+    `FLY_IMAGE=${image}`,
     "--meta",
     `luxSourceSha=${sha}`,
     "--meta",

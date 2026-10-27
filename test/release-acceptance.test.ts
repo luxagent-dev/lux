@@ -8,7 +8,14 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 test("production acceptance stops one bounded run, returns credits, and cleans up on failure", async () => {
-  for (const fail of [false, true]) {
+  for (const failure of [
+    "none",
+    "coverage",
+    "worker-digest",
+    "worker-source",
+    "worker-owner",
+  ]) {
+    const fail = failure !== "none";
     const dir = await mkdtemp(join(tmpdir(), "lux-acceptance-"));
     const sha = "a".repeat(40),
       hook = join(dir, "transport.mjs");
@@ -24,18 +31,22 @@ test("production acceptance stops one bounded run, returns credits, and cleans u
       hook,
       `
 import assert from 'node:assert/strict';import{createRequire,syncBuiltinESMExports}from'node:module';
-const require=createRequire(import.meta.url);require('node:timers/promises').setTimeout=async()=>{};syncBuiltinESMExports();
-let started=false,stopped=false,cleaned=false,balanceReads=0;
+const require=createRequire(import.meta.url);require('node:timers/promises').setTimeout=async(ms)=>{if(!started)drainWaited+=ms};syncBuiltinESMExports();
+let started=false,stopped=false,cleaned=false,balanceReads=0,drainWaited=0;
 globalThis.fetch=async(input,options={})=>{
- const path=new URL(input).pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
+ const url=new URL(input),path=url.pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
  const send=value=>Response.json(value);
+ if(url.origin==='https://api.machines.dev'){
+   assert.equal(options.headers.authorization,'Bearer fly_test');
+   return send({config:{metadata:{lux_run:${failure === "worker-owner" ? "'another-run'" : "'run'"}}},image_ref:{digest:'sha256:'+${failure === "worker-digest" ? "'c'" : "'b'"}.repeat(64),labels:{'org.opencontainers.image.revision':${failure === "worker-source" ? "'b'" : "'a'"}.repeat(40)}}});
+ }
  if(path==='/account/billing')return send({availableUsdMicros:balanceReads++?975000:1000000});
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
  if(path==='/agents'&&options.method==='POST'){assert.equal(body.maxCostCents,10);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
  if(path==='/agents/agent/preflight')return send({ready:true});
- if(path==='/agents/agent/runs'){assert(!started);started=true;return send({id:'run'});}
+ if(path==='/agents/agent/runs'){assert(drainWaited>=60000,'Drain previous cron work before admission');assert(!started);started=true;return send({id:'run'});}
  if(path==='/runs/run/control'){assert.equal(body.command,'stop');stopped=true;return send({state:'stopping'});}
- if(path==='/runs/run')return send({run:{id:'run',state:stopped?'stopped':'running',stopReason:stopped?'Stopped by user':undefined},coverage:[{status:${fail ? "'failed'" : "'passed'"},evidenceIds:['browser']}],evidence:[{id:'browser',kind:'browser'}]});
+ if(path==='/runs/run')return send({run:{id:'run',state:stopped?'stopped':'running',stopReason:stopped?'Stopped by user':undefined},cost:{workerAttempts:[{machineId:'machine'}]},coverage:[{status:${failure === "coverage" ? "'failed'" : "'passed'"},evidenceIds:['browser']}],evidence:[{id:'browser',kind:'browser'}]});
  if(path==='/evidence/browser')return send({kind:'browser',observation:{url:'https://luxagent.dev/',body:'Find bugs',controls:[]}});
  if(path==='/tests/test/cleanup'){assert(stopped);cleaned=true;return send({cleanupComplete:true,runs:[{worker:{state:'retired'},sessions:[{closed:true}],resources:[]}]});}
  if(path==='/runs/run/cost'){assert(cleaned);return send({prepaid:{reservedMicros:100000,chargedMicros:25000,settledAt:'2026-10-26T00:00:00Z'},meteringUnknown:false});}
@@ -62,6 +73,8 @@ globalThis.fetch=async(input,options={})=>{
               ...process.env,
               RELEASE_SHA: sha,
               LUX_RELEASE_API_TOKEN: "lux_test",
+              FLY_APP: "lux-test",
+              FLY_API_TOKEN: "fly_test",
             },
             timeout: 15000,
           },
@@ -76,6 +89,7 @@ globalThis.fetch=async(input,options={})=>{
       if (!fail) {
         assert.equal(receipt.returnedMicros, 75000);
         assert.equal(receipt.chargeStable, true);
+        assert.equal(receipt.workerImage.sourceSha, sha);
       }
     } finally {
       await rm(dir, { recursive: true, force: true });
