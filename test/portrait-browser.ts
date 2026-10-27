@@ -164,7 +164,11 @@ try {
         await page.getByRole("tab", { name: view, exact: true }).click();
         await page.waitForFunction(
           (view) => {
-            const videos = [...document.querySelectorAll("video")];
+            const videos = [
+              ...document.querySelectorAll<HTMLVideoElement>(
+                ".recordings video",
+              ),
+            ];
             return videos.every(
               (video, index) =>
                 video.paused ===
@@ -182,13 +186,15 @@ try {
             .getByRole("button", { name: "Sync timelines", exact: true })
             .click();
           await page.waitForFunction(() =>
-            [...document.querySelectorAll("video")].every(
-              (video) => !video.paused,
-            ),
+            [
+              ...document.querySelectorAll<HTMLVideoElement>(
+                ".recordings video",
+              ),
+            ].every((video) => !video.paused),
           );
         }
         const position = await page
-          .locator("video")
+          .locator(".recordings video")
           .nth(view === "After" ? 1 : 0)
           .evaluate((video) => (video as HTMLVideoElement).currentTime);
         assert(
@@ -200,13 +206,13 @@ try {
         .getByRole("button", { name: "Pause video", exact: true })
         .click();
       const pausedPosition = await page
-        .locator("video")
+        .locator(".recordings video")
         .last()
         .evaluate((video) => (video as HTMLVideoElement).currentTime);
       await page.getByRole("tab", { name: "Before", exact: true }).click();
       assert(
         await page
-          .locator("video")
+          .locator(".recordings video")
           .evaluateAll((videos) =>
             videos.every((video) => (video as HTMLVideoElement).paused),
           ),
@@ -214,7 +220,7 @@ try {
       assert(
         Math.abs(
           (await page
-            .locator("video")
+            .locator(".recordings video")
             .first()
             .evaluate((video) => (video as HTMLVideoElement).currentTime)) -
             pausedPosition,
@@ -232,11 +238,15 @@ try {
       const windows = page.locator(".video-window");
       await windows.first().click();
       await page.waitForFunction(() =>
-        [...document.querySelectorAll("video")].every((video) => !video.paused),
+        [
+          ...document.querySelectorAll<HTMLVideoElement>(".recordings video"),
+        ].every((video) => !video.paused),
       );
       await windows.last().click();
       await page.waitForFunction(() =>
-        [...document.querySelectorAll("video")].every((video) => video.paused),
+        [
+          ...document.querySelectorAll<HTMLVideoElement>(".recordings video"),
+        ].every((video) => video.paused),
       );
       await windows.first().press("Space");
       await page
@@ -257,7 +267,7 @@ try {
         .getByRole("dialog", { name: "Recording view", exact: true })
         .waitFor({ state: "hidden" });
       const initialPositions = await page
-        .locator("video")
+        .locator(".recordings video")
         .evaluateAll((videos) => videos.map((video) => video.style.left));
       const bounds = (await windows.first().boundingBox())!;
       await page.mouse.move(
@@ -273,13 +283,13 @@ try {
       await page.mouse.up();
       assert.notDeepEqual(
         await page
-          .locator("video")
+          .locator(".recordings video")
           .evaluateAll((videos) => videos.map((video) => video.style.left)),
         initialPositions,
       );
       assert(
         await page
-          .locator("video")
+          .locator(".recordings video")
           .evaluateAll((videos) =>
             videos.every((video) => (video as HTMLVideoElement).paused),
           ),
@@ -287,7 +297,7 @@ try {
       await windows.first().focus();
       await page.keyboard.press("ArrowRight");
       const positions = await page
-        .locator("video")
+        .locator(".recordings video")
         .evaluateAll((v) => v.map((x) => x.style.left));
       assert.equal(positions[0], positions[1]);
       await audit("linked-zoom");
@@ -297,7 +307,7 @@ try {
       await audit("moments");
       await page.getByRole("menuitem", { name: /Open Trash/ }).click();
       for (const time of await page
-        .locator("video")
+        .locator(".recordings video")
         .evaluateAll((v) => v.map((x) => (x as HTMLVideoElement).currentTime)))
         assert(Math.abs(time - 6.4) < 0.1);
       await page.getByRole("tab", { name: "Before", exact: true }).click();
@@ -305,7 +315,7 @@ try {
       assert(
         Math.abs(
           (await page
-            .locator("video")
+            .locator(".recordings video")
             .last()
             .evaluate((v) => (v as HTMLVideoElement).currentTime)) - 6.4,
         ) < 0.1,
@@ -332,6 +342,9 @@ try {
             .querySelector(".comparison-player")
             ?.getAttribute("data-expanded") === "true",
       );
+      await page
+        .getByRole("button", { name: "Exit fullscreen", exact: true })
+        .blur();
       await audit("fullscreen");
       await page
         .getByRole("button", { name: "Playback settings", exact: true })
