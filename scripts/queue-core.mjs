@@ -23,6 +23,13 @@ export class Queue {
     await this.cloud.status(entry, phase, message);
     await this.save();
   }
+  hasCapacity() {
+    return (
+      this.state.entries.filter((e) =>
+        ["queued", "testing", "merging"].includes(e.phase),
+      ).length < 50
+    );
+  }
   async submit(number) {
     const pr = await this.cloud.pull(number);
     assert(
@@ -36,12 +43,7 @@ export class Queue {
       (e) => e.number === number && e.head === pr.head,
     );
     if (existing) return existing;
-    assert(
-      this.state.entries.filter((e) =>
-        ["queued", "testing", "merging"].includes(e.phase),
-      ).length < 50,
-      "The merge queue is full.",
-    );
+    assert(this.hasCapacity(), "The merge queue is full.");
     const entry = {
       number,
       head: pr.head,

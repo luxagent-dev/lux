@@ -112,7 +112,10 @@ if (mode === "controller") {
     const existing = state.entries.find(
       (e) => e.number === pr.number && e.head === pr.head.sha,
     );
-    if (!existing && !pr.draft) await queue.submit(pr.number);
+    if (!existing && !pr.draft) {
+      if (!queue.hasCapacity()) break;
+      await queue.submit(pr.number);
+    }
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     const before = JSON.stringify(state.entries.map((e) => [e.head, e.phase]));
