@@ -66,7 +66,7 @@ const evidenceSchema = z
 export function reviewEvidence(body: string | undefined, sha: string) {
   try {
     const value = evidenceSchema.parse(
-      JSON.parse(body?.match(/```patch-review\s*\n([\s\S]*?)```/)?.[1] || ""),
+      JSON.parse(body?.match(/```patch-review\s*\n([\s\S]*?)\n```/)?.[1] || ""),
     );
     return value.commit === sha ? value : null;
   } catch {
