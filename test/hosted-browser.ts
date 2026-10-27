@@ -135,6 +135,7 @@ try {
     });
     for (const [path, heading] of [
       ["/", "Find bugs in your web app."],
+      ["/home", "Find bugs in your web app."],
       ["/pricing", "Pricing"],
       ["/privacy", "Privacy"],
       ["/terms", "Beta terms"],
@@ -187,6 +188,21 @@ try {
       await anonymous
         .getByRole("heading", { name: "Support", exact: true })
         .waitFor();
+      if (path !== "/" && path !== "/home") {
+        await anonymous.goto(origin + path, {
+          waitUntil: "domcontentloaded",
+        });
+        await anonymous
+          .getByRole("link", { name: "Lux home", exact: true })
+          .click();
+        await anonymous.waitForURL(`${origin}/home`);
+        await anonymous
+          .getByRole("heading", {
+            name: "Find bugs in your web app.",
+            exact: true,
+          })
+          .waitFor();
+      }
     }
     const unknown = await anonymous.goto(`${origin}/unknown-public-page`, {
       waitUntil: "domcontentloaded",
@@ -335,6 +351,12 @@ try {
     await settings;
     await route.continue();
   });
+  await page.goto(`${origin}/pricing`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: "Lux home", exact: true }).click();
+  await page.waitForURL(`${origin}/home`);
+  await page
+    .getByRole("heading", { name: "Find bugs in your web app.", exact: true })
+    .waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await requested;
   await page.getByText(/Loading your Lux workspace/).waitFor();

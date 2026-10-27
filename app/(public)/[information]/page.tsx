@@ -136,7 +136,7 @@ export default async function Page({ params }: PageProps) {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <a className={styles.logo} href="/" aria-label="Lux home">
+        <a className={styles.logo} href="/home" aria-label="Lux home">
           <img src="/logo.png" alt="" width={32} height={32} />
           Lux
         </a>
