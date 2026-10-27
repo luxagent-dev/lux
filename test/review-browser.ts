@@ -198,6 +198,9 @@ const lintBin = execFileSync(
 const { checkPage } = await import(
   resolve(dirname(realpathSync(lintBin)), "../src/index.js")
 );
+const { expectUI } = await import(
+  resolve(dirname(realpathSync(lintBin)), "../src/playwright.js")
+);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
@@ -426,6 +429,147 @@ try {
         await page
           .getByRole("button", { name: "Close queue", exact: true })
           .click();
+      }
+      if (!headingOnly && !tooltipsOnly) {
+        const reviewUrl = (number: number) =>
+          `${app.origin}/reviews/${headingRepository}/pull/${number}`;
+        const heading = page.locator(".review-title h2");
+        await heading.focus();
+        await page.keyboard.press("ArrowLeft");
+        assert.equal(page.url(), reviewUrl(1));
+        await page.keyboard.press("ArrowRight");
+        await page.waitForURL(reviewUrl(2));
+        await page.locator('[data-recording-ready="true"]').waitFor();
+        for (const modifier of [
+          "altKey",
+          "ctrlKey",
+          "metaKey",
+          "shiftKey",
+          "repeat",
+          "isComposing",
+        ])
+          await heading.dispatchEvent("keydown", {
+            key: "ArrowRight",
+            [modifier]: true,
+          });
+        assert.equal(page.url(), reviewUrl(2));
+        for (const [label, key, hint] of [
+          ["Previous review", "ArrowLeft", "Left arrow"],
+          ["Next review", "ArrowRight", "Right arrow"],
+        ]) {
+          const button = page.getByRole("button", { name: label, exact: true });
+          assert.equal(await button.getAttribute("aria-keyshortcuts"), key);
+          await button.focus();
+          const tooltip = page.getByRole("tooltip", {
+            name: `${label} (${hint})`,
+            exact: true,
+          });
+          await tooltip.waitFor();
+          await audit(`keyboard-${key}-tooltip`, true);
+          const bounds = (await tooltip.boundingBox())!;
+          const panel = (await page.locator(".review-main").boundingBox())!;
+          assert(
+            bounds.x >= panel.x &&
+              bounds.x + bounds.width <= panel.x + panel.width,
+          );
+        }
+        const slider = page.getByRole("slider");
+        await slider.press("Home");
+        await slider.press("ArrowRight");
+        assert.equal(page.url(), reviewUrl(2));
+        await page.getByRole("tab", { name: "Before", exact: true }).focus();
+        await page.keyboard.press("ArrowRight");
+        assert.equal(page.url(), reviewUrl(2));
+        await page.locator(".video-window:visible").first().focus();
+        await page.keyboard.press("ArrowRight");
+        assert.equal(page.url(), reviewUrl(2));
+        await page
+          .getByRole("button", { name: "Request changes", exact: true })
+          .click();
+        const feedback = page.getByRole("textbox", {
+          name: "What should change?",
+          exact: true,
+        });
+        await feedback.fill("Keep both recordings visible.");
+        await feedback.press("Home");
+        await feedback.press("ArrowRight");
+        assert.equal(
+          await feedback.evaluate(
+            (element: HTMLTextAreaElement) => element.selectionStart,
+          ),
+          1,
+        );
+        await page
+          .locator("body")
+          .dispatchEvent("keydown", { key: "ArrowRight" });
+        assert.equal(page.url(), reviewUrl(2));
+        await audit("keyboard-feedback");
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await page
+          .getByRole("button", { name: "More review actions", exact: true })
+          .click();
+        await page.getByRole("menu").waitFor();
+        await page.keyboard.press("ArrowLeft");
+        assert.equal(page.url(), reviewUrl(2));
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").waitFor({ state: "hidden" });
+        await page
+          .getByRole("button", { name: "Fullscreen", exact: true })
+          .click();
+        await page.waitForFunction(
+          () =>
+            !!document.fullscreenElement ||
+            document
+              .querySelector(".comparison-player")
+              ?.getAttribute("data-expanded") === "true",
+        );
+        await page.keyboard.press("ArrowLeft");
+        assert.equal(page.url(), reviewUrl(2));
+        await page
+          .getByRole("button", { name: "Exit fullscreen", exact: true })
+          .click();
+        await page.waitForFunction(
+          () =>
+            !document.fullscreenElement &&
+            document
+              .querySelector(".comparison-player")
+              ?.getAttribute("data-expanded") !== "true",
+        );
+        await heading.focus();
+        await page.keyboard.press("ArrowLeft");
+        await page.waitForURL(reviewUrl(1));
+        await page.goto(reviewUrl(20));
+        await page.locator('[data-review-ready="true"]').waitFor();
+        await heading.focus();
+        await page.keyboard.press("ArrowRight");
+        assert.equal(page.url(), reviewUrl(20));
+        await page.keyboard.press("ArrowLeft");
+        await page.waitForURL(reviewUrl(19));
+        await audit("keyboard-queue-navigation");
+        await expectUI(
+          page,
+          {
+            attach: async (
+              _name: string,
+              attachment: { body: string | Buffer },
+            ) =>
+              writeFile(
+                `${output}/${width}-${theme}-keyboard-attachment.json`,
+                attachment.body,
+              ),
+          },
+          policy,
+        );
+        await page.goto(reviewUrl(1));
+        await page.locator('img[alt^="After fix"]').waitFor();
+        await page
+          .getByRole("button", { name: "Close description", exact: true })
+          .click();
+        await page.getByRole("tab", { name: "After", exact: true }).click();
+        if (width > 760)
+          await page
+            .getByRole("button", { name: "Close queue", exact: true })
+            .click();
       }
       {
         for (const name of [
@@ -918,6 +1062,9 @@ try {
         .getByRole("heading", { name: "Could not load GitHub" })
         .waitFor();
       await audit("load-error");
+      const failedUrl = page.url();
+      await page.keyboard.press("ArrowRight");
+      assert.equal(page.url(), failedUrl);
       fail = false;
       pulls.forEach((pr) => {
         pr.body = "";
