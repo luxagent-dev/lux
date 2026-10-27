@@ -4,7 +4,7 @@
     {
       "number": 120,
       "head": "1cc4accb5022eafe5c3c5c0bf2594bd7beae6e62",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-10-27T14:50:33.769Z",
       "separateRelease": false,
       "checkId": 122262178936,
@@ -15,7 +15,8 @@
         "base": "171d1f8985d7ab0c3d4ed3dc20b304ba85e2cd5b",
         "head": "1cc4accb5022eafe5c3c5c0bf2594bd7beae6e62",
         "branch": "lux-queue/candidate/120-1cc4accb5022-171d1f8985d7"
-      }
+      },
+      "error": "Integration checks failed."
     },
     {
       "number": 121,
