@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { oldestReviewFirst } from "./review-order.ts";
 import { z } from "zod";
 import { ensure } from "./domain.ts";
 import {
@@ -78,6 +79,7 @@ export type Review = {
   id: string;
   title: string;
   sha: string;
+  createdAt?: string;
   url: string;
   draft: boolean;
   author?: string;
@@ -135,10 +137,6 @@ export async function listReviews(
     );
     pulls.unshift(pr);
   }
-  pulls.sort(
-    (a: any, b: any) =>
-      a.created_at.localeCompare(b.created_at) || a.number - b.number,
-  );
   return {
     repository: input.repository,
     targetBranch: repo.default_branch,
@@ -148,12 +146,14 @@ export async function listReviews(
         id: String(pr.number),
         title: pr.title,
         sha: pr.head.sha,
+        createdAt: pr.created_at,
         url: `https://github.com/${input.repository}/pull/${pr.number}`,
         draft: Boolean(pr.draft),
         author: pr.user.login,
         evidence: reviewEvidence(pr.body, pr.head.sha),
       }))
-      .filter((pr: Review) => pr.evidence !== null),
+      .filter((pr: Review) => pr.evidence !== null)
+      .sort(oldestReviewFirst),
   };
 }
 export async function decideReview(api: GithubRequest, raw: unknown) {

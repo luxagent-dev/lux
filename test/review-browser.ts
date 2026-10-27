@@ -24,6 +24,7 @@ const sha = "a".repeat(40),
   calls: any[] = [];
 let empty = false,
   offPage = false,
+  paged = false,
   fail = false,
   connected = true,
   mediaFailed = false;
@@ -98,9 +99,26 @@ const api = async (path: string, method = "GET", body?: any): Promise<any> => {
     };
   if (path.includes("/pulls?")) {
     const query = new URL(path, "https://api.github.com").searchParams;
-    const rows = empty
-      ? []
-      : pulls.filter((p) => p.state === "open" && (!offPage || p.number !== 2));
+    const rows = paged
+      ? query.get("page") === "1"
+        ? [
+            pulls[0],
+            pulls[1],
+            ...Array.from({ length: 98 }, (_, i) => ({
+              ...pulls[1],
+              number: i + 1000,
+              body: "Code review only",
+              created_at: new Date(
+                Date.UTC(2026, 9, 1) + 1000 + i,
+              ).toISOString(),
+            })),
+          ]
+        : pulls.slice(2, 19)
+      : empty
+        ? []
+        : pulls.filter(
+            (p) => p.state === "open" && (!offPage || p.number !== 2),
+          );
     return query.get("sort") === "created" && query.get("direction") === "asc"
       ? rows
       : [...rows].reverse();
@@ -298,6 +316,37 @@ try {
       if (!headingOnly && !tooltipsOnly) {
         const reviewUrl = (number: number) =>
           `${app.origin}/reviews/${headingRepository}/pull/${number}`;
+        paged = true;
+        await page.goto(reviewUrl(20));
+        await page
+          .getByRole("heading", {
+            name: "Keep the latest selected palette 20",
+            exact: true,
+          })
+          .waitFor();
+        if (width < 761)
+          await page
+            .getByRole("button", { name: "Toggle review queue", exact: true })
+            .click();
+        await page
+          .getByRole("button", { name: "Load more PRs", exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: "Load more PRs", exact: true })
+          .waitFor({ state: "hidden" });
+        assert.deepEqual(
+          await page
+            .locator(".review-queue-entry")
+            .evaluateAll((nodes) =>
+              nodes.map((node) =>
+                Number(node.textContent!.match(/PR #(\d+)/)![1]),
+              ),
+            ),
+          Array.from({ length: 20 }, (_, i) => i + 1),
+        );
+        assert.equal(page.url(), reviewUrl(20));
+        await audit("chronological-pagination");
+        paged = false;
         offPage = true;
         await page.goto(reviewUrl(2));
         await page

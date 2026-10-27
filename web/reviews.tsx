@@ -19,6 +19,7 @@ import {
 } from "./review-comparison.tsx";
 import { navigate, type RequestFn } from "./model.ts";
 import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
+import { oldestReviewFirst } from "../src/review-order.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
 import {
   IconChevronDownOutline18 as ChevronDown,
@@ -478,7 +479,9 @@ function ReviewSession({
           (order.current.indexOf(a.id) < 0
             ? 1e6
             : order.current.indexOf(a.id)) -
-          (order.current.indexOf(b.id) < 0 ? 1e6 : order.current.indexOf(b.id)),
+            (order.current.indexOf(b.id) < 0
+              ? 1e6
+              : order.current.indexOf(b.id)) || oldestReviewFirst(a, b),
       );
       const preferred = requestedNumber || selectedId;
       const selected = next.find((item) => item.id === preferred) || next[0];
