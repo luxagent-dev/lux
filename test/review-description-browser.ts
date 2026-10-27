@@ -259,9 +259,12 @@ try {
       await checkPanel("previous-open", true);
       selectedView = "After";
       await page.getByRole("tab", { name: selectedView, exact: true }).click();
-      await page
-        .getByRole("button", { name: "Toggle review queue", exact: true })
-        .click();
+      const queueToggle = page.getByRole("button", {
+        name: "Toggle review queue",
+        exact: true,
+      });
+      if ((await queueToggle.getAttribute("aria-expanded")) !== "true")
+        await queueToggle.click();
       await page
         .locator(".review-queue-entry")
         .filter({ hasText: "Review 91" })
