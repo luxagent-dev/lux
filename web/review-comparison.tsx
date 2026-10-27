@@ -822,7 +822,7 @@ export function ComparisonViewer({
                 </Button>
               </ControlTooltip>
               <span className="playback-time">
-                {timeLabel(time)} / {timeLabel(duration)}
+                {`${timeLabel(time)} / ${timeLabel(duration)}`}
               </span>
               <input
                 type="range"
@@ -876,7 +876,7 @@ export function ComparisonViewer({
                             seek(moment.time);
                           }}
                         >
-                          {timeLabel(moment.time)} · {moment.label}
+                          {`${timeLabel(moment.time)} · ${moment.label}`}
                         </DropdownMenu.Item>
                       ))}
                     </DropdownMenu.Content>

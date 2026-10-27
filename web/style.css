@@ -2758,7 +2758,7 @@ textarea,
 }
 .review-workspace .review-actions {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: 16px;
   align-items: center;
   margin-top: auto;

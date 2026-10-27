@@ -586,17 +586,19 @@ function ReviewSession({
   }
   const unavailable = !bug || loading || !!error;
   const leading = (
+    <div className="secondary-actions">
+      {icon(
+        "Close PR",
+        <Trash />,
+        () => open("deny"),
+        unavailable,
+        "action-close",
+      )}
+      {icon("Move to back", <Later />, moveBack, unavailable)}
+    </div>
+  );
+  const trailing = (
     <>
-      <div className="secondary-actions">
-        {icon(
-          "Close PR",
-          <Trash />,
-          () => open("deny"),
-          unavailable,
-          "action-close",
-        )}
-        {icon("Move to back", <Later />, moveBack, unavailable)}
-      </div>
       <div
         className="review-navigation"
         role="group"
@@ -615,25 +617,23 @@ function ReviewSession({
           unavailable || index >= bugs.length - 1,
         )}
       </div>
+      <div className="primary-actions">
+        {icon(
+          "Request changes",
+          <Changes />,
+          () => open("changes"),
+          unavailable,
+          "action-changes",
+        )}
+        {icon(
+          `Merge to ${feed?.targetBranch || "branch"}`,
+          <Check />,
+          () => open("merge"),
+          unavailable || !bug?.evidence || bug.draft,
+          "action-merge",
+        )}
+      </div>
     </>
-  );
-  const trailing = (
-    <div className="primary-actions">
-      {icon(
-        "Request changes",
-        <Changes />,
-        () => open("changes"),
-        unavailable,
-        "action-changes",
-      )}
-      {icon(
-        `Merge to ${feed?.targetBranch || "branch"}`,
-        <Check />,
-        () => open("merge"),
-        unavailable || !bug?.evidence || bug.draft,
-        "action-merge",
-      )}
-    </div>
   );
   const queue = (
     <div className="review-queue-list" ref={setQueueRoot}>
