@@ -165,6 +165,7 @@ try {
           .getByRole("button", { name: "Previous review", exact: true })
           .isDisabled(),
       );
+      await panel.waitFor();
       await checkPanel("default-open", true);
       const image = panel.getByRole("button", {
         name: "Expand image: example 1 image",
