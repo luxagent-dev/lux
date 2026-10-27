@@ -7,6 +7,8 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "queue:submit": "node scripts/queue.mjs submit",
+    "queue:status": "node scripts/queue.mjs status",
     "start": "next start",
     "dev": "node scripts/local.ts up",
     "start:local": "node scripts/local.ts up",

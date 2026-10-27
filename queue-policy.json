@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "repository": "gholtzap/lux",
+  "submit": "npm run queue:submit -- <pull-request-number>",
+  "status": "npm run queue:status",
+  "mergeOwner": "Dedicated GitHub App",
+  "integrationConcurrency": 1,
+  "maximumPendingPullRequests": 50,
+  "maximumMergedChangesWaitingForRelease": 3,
+  "maximumReleaseBatch": 3,
+  "releaseCollectionSeconds": 300,
+  "acceptanceBudgetCents": 10,
+  "workerArtifactRetentionDays": 1,
+  "receiptRetentionDays": 30,
+  "sourceIdentity": "The checked candidate SHA and the merged main SHA are separate. Their trees must match.",
+  "retry": "Resume a failed workflow run with its existing run ID. Do not start a second production acceptance run.",
+  "security": "Only the queue App may update main or queue refs. Operator administrators can change repository rules."
+}

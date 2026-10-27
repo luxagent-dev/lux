@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import { createSign } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { emptyState } from "./queue-core.mjs";
+
+export const repository = "gholtzap/lux";
+const root = `/repos/${repository}`;
+export class GithubQueue {
+  constructor(options = {}) {
+    this.options = options;
+    this.parent = null;
+  }
+  async token() {
+    if (this.accessToken) return this.accessToken;
+    const appId = this.options.appId || process.env.QUEUE_APP_ID;
+    const installationId =
+      this.options.installationId || process.env.QUEUE_INSTALLATION_ID;
+    const key = this.options.privateKey || process.env.QUEUE_APP_PRIVATE_KEY;
+    assert(appId && installationId && key, "The queue app is not configured.");
+    const now = Math.floor(Date.now() / 1000);
+    const encode = (value) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const data = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: appId })}`;
+    const jwt = `${data}.${createSign("RSA-SHA256").update(data).sign(key.replace(/\\n/g, "\n"), "base64url")}`;
+    const response = await fetch(
+      `https://api.github.com/app/installations/${installationId}/access_tokens`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${jwt}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          repositories: ["lux"],
+          permissions: {
+            contents: "write",
+            pull_requests: "write",
+            checks: "write",
+            actions: "write",
+            workflows: "write",
+          },
+        }),
+        signal: AbortSignal.timeout(20000),
+        redirect: "error",
+      },
+    );
+    assert(response.ok, `Queue authentication failed (${response.status}).`);
+    this.accessToken = (await response.json()).token;
+    assert(this.accessToken);
+    return this.accessToken;
+  }
+  async api(path, method = "GET", body, missing = false) {
+    const response = await fetch(
+      `https://api.github.com${path.startsWith("/repos/") ? path : root + path}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${await this.token()}`,
+          accept: "application/vnd.github+json",
+          "content-type": "application/json",
+          "x-github-api-version": "2026-03-10",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(20000),
+        redirect: "error",
+      },
+    );
+    if (response.status === 404 && missing) return null;
+    assert(
+      response.ok,
+      `GitHub ${method} ${path} failed (${response.status}).`,
+    );
+    return response.status === 204 ? null : response.json();
+  }
+  async init() {
+    if (
+      await this.api("/git/ref/heads/lux-queue-state", "GET", undefined, true)
+    )
+      return;
+    const tree = await this.api("/git/trees", "POST", {
+      tree: [
+        {
+          path: "state.json",
+          mode: "100644",
+          type: "blob",
+          content: JSON.stringify(emptyState(), null, 2),
+        },
+      ],
+    });
+    const commit = await this.api("/git/commits", "POST", {
+      message: "Initialize the Lux merge and release queue",
+      tree: tree.sha,
+      parents: [],
+    });
+    await this.api("/git/refs", "POST", {
+      ref: "refs/heads/lux-queue-state",
+      sha: commit.sha,
+    });
+  }
+  async load() {
+    const ref = await this.api("/git/ref/heads/lux-queue-state");
+    this.parent = ref.object.sha;
+    const file = await this.api(`/contents/state.json?ref=${this.parent}`);
+    const state = JSON.parse(Buffer.from(file.content, "base64").toString());
+    assert.equal(state.version, 1);
+    assert(Array.isArray(state.entries));
+    return state;
+  }
+  async save(state) {
+    const ref = await this.api("/git/ref/heads/lux-queue-state");
+    assert.equal(
+      ref.object.sha,
+      this.parent,
+      "Queue state changed. Resume from its current commit.",
+    );
+    const parent = await this.api(`/git/commits/${this.parent}`);
+    const tree = await this.api("/git/trees", "POST", {
+      base_tree: parent.tree.sha,
+      tree: [
+        {
+          path: "state.json",
+          mode: "100644",
+          type: "blob",
+          content: JSON.stringify(state, null, 2) + "\n",
+        },
+      ],
+    });
+    const commit = await this.api("/git/commits", "POST", {
+      message: "Update the Lux queue",
+      tree: tree.sha,
+      parents: [this.parent],
+    });
+    await this.api("/git/refs/heads/lux-queue-state", "PATCH", {
+      sha: commit.sha,
+      force: false,
+    });
+    this.parent = commit.sha;
+  }
+  async main() {
+    return (await this.api("/git/ref/heads/main")).object.sha;
+  }
+  async tree(sha) {
+    return (await this.api(`/git/commits/${sha}`)).tree.sha;
+  }
+  async pull(number) {
+    assert(Number.isSafeInteger(number) && number > 0);
+    const pr = await this.api(`/pulls/${number}`);
+    const files = [];
+    for (let page = 1; page <= 4; page++) {
+      const batch = await this.api(
+        `/pulls/${number}/files?per_page=100&page=${page}`,
+      );
+      assert(
+        page < 4 || batch.length === 0,
+        "This pull request is too large for automatic admission.",
+      );
+      files.push(...batch.map((f) => f.filename));
+      if (batch.length < 100) break;
+    }
+    return {
+      number,
+      head: pr.head.sha,
+      draft: pr.draft,
+      state: pr.state,
+      base: pr.base.ref,
+      repository: pr.head.repo?.full_name,
+      files,
+      merged: pr.merged,
+      mergeSha: pr.merge_commit_sha,
+      labels: pr.labels.map((l) => l.name),
+    };
+  }
+  async ready(entry) {
+    const runs = await this.api(
+      `/actions/workflows/check.yml/runs?event=pull_request&head_sha=${entry.head}&per_page=10`,
+    );
+    const run = runs.workflow_runs.find((r) => r.head_sha === entry.head);
+    if (run?.conclusion !== "success") return false;
+    const checks = await this.api(
+      `/commits/${entry.head}/check-runs?per_page=100`,
+    );
+    return !checks.check_runs.some(
+      (c) =>
+        c.app?.slug !== process.env.QUEUE_APP_SLUG &&
+        ["failure", "timed_out", "cancelled", "action_required"].includes(
+          c.conclusion,
+        ),
+    );
+  }
+  async candidate(number, base, head) {
+    const branch = `lux-queue/candidate/${number}-${head.slice(0, 12)}-${base.slice(0, 12)}`;
+    const existing = await this.api(
+      `/git/ref/heads/${branch}`,
+      "GET",
+      undefined,
+      true,
+    );
+    if (!existing)
+      await this.api("/git/refs", "POST", {
+        ref: `refs/heads/${branch}`,
+        sha: base,
+      });
+    const merged = await this.api("/merges", "POST", {
+      base: branch,
+      head,
+      commit_message: `Integrate Lux pull request #${number}`,
+    });
+    const sha =
+      merged?.sha || (await this.api(`/git/ref/heads/${branch}`)).object.sha;
+    const commit = await this.api(`/git/commits/${sha}`);
+    assert(
+      commit.parents.some((p) => p.sha === base) &&
+        commit.parents.some((p) => p.sha === head),
+      "Candidate parents do not match the submitted head and base.",
+    );
+    return { sha, tree: commit.tree.sha, base, head, branch };
+  }
+  async dispatch(entry) {
+    const existing = await this.integration(entry);
+    if (existing) return;
+    await this.api(
+      "/actions/workflows/queue-integration.yml/dispatches",
+      "POST",
+      { ref: "main", inputs: { candidate: entry.candidate.sha } },
+    );
+  }
+  async download(runId, name) {
+    const directory = await mkdtemp(join(tmpdir(), "lux-queue-artifact-"));
+    try {
+      execFileSync(
+        "gh",
+        [
+          "run",
+          "download",
+          String(runId),
+          "-R",
+          repository,
+          "--name",
+          name,
+          "--dir",
+          directory,
+        ],
+        {
+          env: { ...process.env, GH_TOKEN: await this.token() },
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 60000,
+        },
+      );
+      return JSON.parse(
+        await readFile(join(directory, "receipt.json"), "utf8"),
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+  async integration(entry) {
+    const response = await this.api(
+      "/actions/workflows/queue-integration.yml/runs?event=workflow_dispatch&per_page=50",
+    );
+    const run = response.workflow_runs.find(
+      (r) =>
+        r.display_title === `Integrate ${entry.candidate.sha}` &&
+        r.head_branch === "main" &&
+        r.head_repository.full_name === repository,
+    );
+    if (!run || run.status !== "completed" || run.conclusion !== "success")
+      return run
+        ? { status: run.status, conclusion: run.conclusion, runId: run.id }
+        : null;
+    const receipt = await this.download(
+      run.id,
+      `queue-receipt-${entry.candidate.sha}`,
+    );
+    assert.equal(receipt.runId, run.id);
+    assert.equal(receipt.runAttempt, run.run_attempt);
+    assert.equal(receipt.sha, entry.candidate.sha);
+    assert.equal(receipt.tree, entry.candidate.tree);
+    return {
+      ...receipt,
+      status: run.status,
+      conclusion: run.conclusion,
+      runId: run.id,
+    };
+  }
+  async merge(entry) {
+    assert.equal(await this.main(), entry.base, "The merge base changed.");
+    const merged = await this.api(`/pulls/${entry.number}/merge`, "PUT", {
+      sha: entry.head,
+      merge_method: "merge",
+      commit_title: `Merge queued pull request #${entry.number}`,
+    });
+    assert(merged.merged, "GitHub refused the guarded merge.");
+    return { sha: merged.sha, tree: await this.tree(merged.sha) };
+  }
+  async status(entry, phase, message) {
+    const name = "Queue integration";
+    const check = {
+      name,
+      head_sha: entry.head,
+      external_id: `${entry.number}:${entry.head}`,
+      status: ["success", "failure", "verified", "merged"].includes(phase)
+        ? "completed"
+        : "in_progress",
+      output: {
+        title: message,
+        summary: `State: ${phase}. Queue entry: #${entry.number} at ${entry.head}. Use npm run queue:status for the durable record.`,
+      },
+    };
+    if (check.status === "completed")
+      check.conclusion = phase === "failure" ? "failure" : "success";
+    if (entry.checkId) {
+      delete check.head_sha;
+      await this.api(`/check-runs/${entry.checkId}`, "PATCH", check);
+    } else entry.checkId = (await this.api("/check-runs", "POST", check)).id;
+  }
+}

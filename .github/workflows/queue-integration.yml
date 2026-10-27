@@ -1,0 +1,99 @@
+name: Queue integration
+run-name: Integrate ${{ inputs.candidate }}
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        required: true
+        type: string
+concurrency:
+  group: lux-queue-integration
+  queue: max
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+    steps:
+      - name: Validate the candidate identity
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
+          assert.match(process.env.CANDIDATE,/^[a-f0-9]{40}$/);
+          const file=JSON.parse(execFileSync('gh',['api','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8'}));
+          const state=JSON.parse(Buffer.from(file.content,'base64').toString());
+          assert(state.entries.some(e=>e.phase==='testing' && e.candidate.sha===process.env.CANDIDATE),'The candidate is not admitted to the queue');
+          JS
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install worker and browser tools
+        run: |
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+          fi
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt ffmpeg
+          npx playwright install --with-deps --only-shell chromium
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: scripts/ci-clean-local.sh
+      - run: npm run test:local
+        env:
+          GITHUB_SHA: ${{ inputs.candidate }}
+      - name: Save the checked worker and source receipt
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile,writeFile} from 'node:fs/promises';
+          import {execFileSync} from 'node:child_process';
+          import {createHash} from 'node:crypto';
+          import {createReadStream} from 'node:fs';
+          const checked=JSON.parse(await readFile('test-results/checked-worker.json','utf8'));
+          assert.equal(checked.sha,process.env.CANDIDATE);
+          execFileSync('podman',['save','--format','oci-archive','-o','worker.oci',checked.image]);
+          const hash=createHash('sha256');for await(const part of createReadStream('worker.oci'))hash.update(part);
+          const receipt={sha:checked.sha,tree:execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim(),workerId:checked.image,archiveSha256:hash.digest('hex'),runId:Number(process.env.GITHUB_RUN_ID),runAttempt:Number(process.env.GITHUB_RUN_ATTEMPT)};
+          await writeFile('receipt.json',JSON.stringify(receipt,null,2)+'\n');
+          JS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: queue-worker-${{ inputs.candidate }}
+          path: |
+            worker.oci
+            receipt.json
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: queue-receipt-${{ inputs.candidate }}
+          path: receipt.json
+          retention-days: 30
+      - run: npm run local:stop
+        if: always()
+      - run: scripts/ci-clean-local.sh
+        if: always()
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: queue-acceptance-${{ inputs.candidate }}
+          path: |
+            test-results/prepaid-usage/
+            test-results/prepaid-settlement/
+            test-results/provider-billing/
+            test-results/queue/
+          retention-days: 14
