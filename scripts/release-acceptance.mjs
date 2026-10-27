@@ -213,6 +213,45 @@ if (process.argv[2] === "cleanup") {
         36,
         "No passed browser check was saved within six minutes.",
       );
+      const machineId = report.cost.workerAttempts.at(-1)?.machineId;
+      assert(machineId, "The run has no worker identity.");
+      assert.match(process.env.FLY_APP, /^lux-[a-z0-9-]+$/);
+      assert(process.env.FLY_API_TOKEN, "Missing Fly read access.");
+      const workerResponse = await fetch(
+        `https://api.machines.dev/v1/apps/${process.env.FLY_APP}/machines/${encodeURIComponent(machineId)}`,
+        {
+          headers: { authorization: `Bearer ${process.env.FLY_API_TOKEN}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(30000),
+        },
+      );
+      assert(
+        workerResponse.ok,
+        `Worker inspection failed (${workerResponse.status}).`,
+      );
+      const machine = await workerResponse.json();
+      receipt.workerImage = {
+        machineId,
+        digest: machine.image_ref?.digest,
+        sourceSha:
+          machine.image_ref?.labels?.["org.opencontainers.image.revision"],
+      };
+      await save();
+      assert.equal(
+        machine.config?.metadata?.lux_run,
+        run.id,
+        "Worker ownership does not match.",
+      );
+      assert.equal(
+        receipt.workerImage.digest,
+        release.image.split("@")[1],
+        "The worker image does not match the checked release.",
+      );
+      assert.equal(
+        receipt.workerImage.sourceSha,
+        release.sha,
+        "The worker source does not match the checked release.",
+      );
       const evidence = report.evidence.find((e) => e.kind === "browser");
       const observed = await request(`/evidence/${evidence.id}`);
       assert.equal(

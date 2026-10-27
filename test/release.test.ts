@@ -64,7 +64,8 @@ child.execFileSync=(command,args)=>{
   }
   assert.notEqual(process.env.GITHUB_EVENT_NAME,'workflow_run','Promotion must not build or deploy');
   assert.equal(command,'vercel');assert.equal(args[0],'deploy');assert(!args.includes('--scope'));
-  assert(args.includes('FLY_IMAGE='+${JSON.stringify(image)})); return 'https://lux-test.vercel.app';
+  assert(args.includes('FLY_IMAGE='+${JSON.stringify(image)}));
+  assert(args.includes('--build-env'),'The build must use the tested image too'); return 'https://lux-test.vercel.app';
 };syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{
   const url=new URL(input);
