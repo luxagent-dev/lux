@@ -333,6 +333,9 @@ try {
         .getByRole("button", { name: "Save cost alert", exact: true })
         .click();
       await saved;
+      await page
+        .getByRole("button", { name: "Save cost alert", exact: true })
+        .waitFor();
       assert.equal(alerts.at(-1), null);
       await threshold.fill("0");
       assert.equal(
