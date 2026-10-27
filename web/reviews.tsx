@@ -354,7 +354,9 @@ function ReviewSession({
     [bugs, setBugs] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
-    [queueOpen, setQueueOpen] = useState(false),
+    [queueOpen, setQueueOpen] = useState(
+      () => matchMedia("(min-width: 761px)").matches,
+    ),
     [dialog, setDialog] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [descriptionOpen, setDescriptionOpen] = useState(true);
@@ -439,6 +441,11 @@ function ReviewSession({
       .forEach((item) => observer.observe(item));
     return () => observer.disconnect();
   }, [queueOpen, mobile, bugs, queueRoot]);
+  useEffect(() => {
+    queueRoot
+      ?.querySelector('[aria-current="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [selectedId, queueRoot]);
   async function load(
     nextPage = 1,
     requestedNumber = bug ? undefined : number,
@@ -803,23 +810,6 @@ function ReviewSession({
         </nav>
       </header>
       <div className="review-body">
-        {!mobile && queueOpen && (
-          <aside className="review-queue" aria-label="Review queue">
-            <div className="review-queue-heading">
-              <div>
-                <h3>Review queue</h3>
-                <p>
-                  {Math.max(0, index + 1)} of {bugs.length}
-                </p>
-              </div>
-              {icon("Close queue", <Close />, () => {
-                setQueueOpen(false);
-                trigger.current?.focus();
-              })}
-            </div>
-            {queue}
-          </aside>
-        )}
         <div className="review-main" role="region" aria-label="Current review">
           {detailsOpen && (
             <section
@@ -901,6 +891,23 @@ function ReviewSession({
             </footer>
           )}
         </div>
+        {!mobile && queueOpen && (
+          <aside className="review-queue" aria-label="Review queue">
+            <div className="review-queue-heading">
+              <div>
+                <h3>Review queue</h3>
+                <p>
+                  {Math.max(0, index + 1)} of {bugs.length}
+                </p>
+              </div>
+              {icon("Close queue", <Close />, () => {
+                setQueueOpen(false);
+                trigger.current?.focus();
+              })}
+            </div>
+            {queue}
+          </aside>
+        )}
       </div>
       <p role="status" className="review-notice">
         {notice}

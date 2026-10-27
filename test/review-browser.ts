@@ -401,6 +401,32 @@ try {
         .getByRole("button", { name: "Close description", exact: true })
         .click();
       await page.getByRole("tab", { name: "After", exact: true }).click();
+      if (width > 760) {
+        const queue = await page
+          .locator(".review-body > .review-queue")
+          .boundingBox();
+        const comparison = await page
+          .locator(".comparison-player")
+          .boundingBox();
+        assert(
+          queue && comparison && queue.y >= comparison.y + comparison.height,
+        );
+        assert(
+          Math.abs(
+            queue.y + queue.height - (page.viewportSize()!.height - 16),
+          ) <= 1,
+          "The queue must use the space at the bottom of the window",
+        );
+        const entries = page.locator(".review-queue-entry");
+        assert(
+          (await entries.nth(1).boundingBox())!.x >
+            (await entries.first().boundingBox())!.x,
+        );
+        await audit("bottom-queue");
+        await page
+          .getByRole("button", { name: "Close queue", exact: true })
+          .click();
+      }
       {
         for (const name of [
           "Description",
