@@ -2,7 +2,7 @@
 // remove stale heads or finish the checks already admitted.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -49,6 +49,11 @@ test("the real controller drains admitted work when its waiting queue is full", 
       state.entries.filter((e: { phase: string }) => e.phase === "failed")
         .length,
       3,
+    );
+    await mkdir("test-results/queue", { recursive: true });
+    await writeFile(
+      "test-results/queue/capacity.json",
+      JSON.stringify(state, null, 2) + "\n",
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
