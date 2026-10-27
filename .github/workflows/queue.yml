@@ -1,0 +1,40 @@
+name: Merge controller
+on:
+  pull_request_target:
+    types: [labeled, synchronize, ready_for_review, closed]
+  workflow_run:
+    workflows: [Check, Queue integration]
+    types: [completed]
+  workflow_dispatch:
+concurrency:
+  group: lux-queue-control
+  queue: max
+permissions:
+  contents: read
+jobs:
+  control:
+    if: vars.QUEUE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: Queue control
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/queue.mjs controller
+        env:
+          QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
+          QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
+          QUEUE_APP_SLUG: ${{ vars.QUEUE_APP_SLUG }}
+          QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
+          QUEUE_RELEASE_ENABLED: ${{ vars.QUEUE_RELEASE_ENABLED }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: queue-state-${{ github.run_id }}-${{ github.run_attempt }}
+          path: queue-receipt.json
+          retention-days: 14
