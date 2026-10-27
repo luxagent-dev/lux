@@ -30,6 +30,8 @@ jobs:
       - if: github.event_name == 'pull_request'
         run: npm run check
       - if: github.event_name == 'pull_request'
+        run: npx playwright install --with-deps --only-shell chromium
+      - if: github.event_name == 'pull_request'
         run: npm test
       - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'
