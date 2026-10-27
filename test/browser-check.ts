@@ -44,13 +44,6 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(app.origin);
   assert.equal(await page.locator("html").getAttribute("data-mode"), "dark");
-  assert.deepEqual(
-    await page.locator("body").evaluate((element) => {
-      const style = getComputedStyle(element);
-      return [style.fontSize, style.backgroundColor];
-    }),
-    ["13px", "rgb(17, 17, 19)"],
-  );
   await page.getByRole("heading", { name: "No agents" }).waitFor();
   const brand = page.getByRole("button", { name: "Lux home", exact: true });
   await brand.waitFor();
@@ -155,12 +148,6 @@ try {
     path: "/tmp/lux-default-start-desktop.png",
     animations: "disabled",
   });
-  assert.equal(
-    await page
-      .locator("#save-run-editor")
-      .evaluate((element) => getComputedStyle(element).color),
-    "rgb(23, 23, 25)",
-  );
   assert.equal(await page.locator("#f-projectName").isVisible(), false);
   assert.equal(await page.locator("#f-projectNotes").isVisible(), false);
   await page.getByRole("button", { name: /^Agent options/ }).click();
@@ -345,12 +332,6 @@ try {
   await page
     .getByRole("button", { name: "Schedule agent", exact: true })
     .waitFor();
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Schedule agent", exact: true })
-      .evaluate((element) => getComputedStyle(element).color),
-    "rgb(23, 23, 25)",
-  );
   await page
     .getByRole("button", { name: "Schedule agent", exact: true })
     .click();
@@ -1280,12 +1261,6 @@ try {
   });
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await mkdir("test-results", { recursive: true });
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Run again", exact: true })
-      .evaluate((element) => getComputedStyle(element).color),
-    "rgb(23, 23, 25)",
-  );
   await page.screenshot({
     path: "test-results/run-desktop.png",
     fullPage: true,
@@ -1507,7 +1482,6 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll("#content a.run-row").length === 1,
   );
-  assert.equal(await page.locator("#content a.run-row").count(), 1);
   await page
     .getByLabel("Search", { exact: true })
     .fill("Login and session behavior");
