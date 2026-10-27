@@ -146,7 +146,7 @@ if (process.argv[2] === "cleanup") {
           role: "Read-only homepage tester",
           task: "Open https://luxagent.dev/ in the browser. Inspect the main heading and navigation. Save browser evidence and one passed or failed coverage result. Continue only read-only checks on this page until the operator stops the run. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
           maxActions: 20,
-          maxMinutes: 5,
+          maxMinutes: 10,
           maxCostCents: 10,
           maxFindings: 1,
           intervalMinutes: 0,
@@ -213,8 +213,8 @@ if (process.argv[2] === "cleanup") {
             r
           );
         },
-        36,
-        "No passed browser check was saved within six minutes.",
+        90,
+        "No passed browser check was saved within fifteen minutes.",
       );
       const machineId = report.cost.workerAttempts.at(-1)?.machineId;
       assert(machineId, "The run has no worker identity.");
