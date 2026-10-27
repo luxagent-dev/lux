@@ -384,10 +384,18 @@
     {
       "number": 125,
       "head": "ec8cd1b93a31e06e0ec82b63c35616b0893b6b3e",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-10-27T18:23:48.739Z",
       "separateRelease": true,
-      "checkId": 122384684348
+      "checkId": 122384684348,
+      "base": "9b77986f3e473f15736f7dbae460e73931ecfbb5",
+      "candidate": {
+        "sha": "b2abc2b7c4648aba5b17042d5330ce43363b407a",
+        "tree": "3dc905b8c007cc86e3069adf70e16c633b10e72f",
+        "base": "9b77986f3e473f15736f7dbae460e73931ecfbb5",
+        "head": "ec8cd1b93a31e06e0ec82b63c35616b0893b6b3e",
+        "branch": "lux-queue/candidate/125-ec8cd1b93a31-9b77986f3e47"
+      }
     }
   ],
   "release": {
