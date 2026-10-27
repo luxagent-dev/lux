@@ -1,3 +1,4 @@
+import PublicLinks from "./public-links";
 import styles from "./homepage.module.css";
 import HomepageDemo from "./homepage-demo";
 
@@ -31,8 +32,8 @@ export default function Homepage() {
             </p>
             <HomepageDemo />
           </section>
-          <footer className={styles.mobileFooter}>
-            Lux · AI agents that test your web app.
+          <footer className={styles.informationFooter}>
+            <PublicLinks />
           </footer>
         </div>
 

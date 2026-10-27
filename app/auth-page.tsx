@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import type { SignIn } from "@clerk/nextjs";
+import PublicLinks from "./public-links";
 import styles from "./auth-page.module.css";
 
 export const authAppearance = {
@@ -33,7 +34,12 @@ export default function AuthPage({ children }: { children: ReactNode }) {
         <img src="/logo.png" alt="" width={40} height={40} />
         Lux
       </a>
-      <div className={styles.content}>{children}</div>
+      <div className={styles.content}>
+        {children}
+        <div className={styles.informationFooter}>
+          <PublicLinks />
+        </div>
+      </div>
     </main>
   );
 }

@@ -418,3 +418,7 @@
   font-size: 0.85em;
   overflow-wrap: anywhere;
 }
+
+.informationFooter {
+  margin-top: 48px;
+}
