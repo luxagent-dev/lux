@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { checkedSourceSha } from "./checked-source.mjs";
+
+const sourceSha = checkedSourceSha();
 
 const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
 if (!["podman", "docker"].includes(engine))
@@ -23,11 +26,8 @@ const commands = [
     engine,
     [
       "build",
-      ...(process.env.GITHUB_SHA
-        ? [
-            "--label",
-            `org.opencontainers.image.revision=${process.env.GITHUB_SHA}`,
-          ]
+      ...(sourceSha
+        ? ["--label", `org.opencontainers.image.revision=${sourceSha}`]
         : []),
       ...(process.env.LUX_WORKER_PLATFORM
         ? ["--platform", process.env.LUX_WORKER_PLATFORM]

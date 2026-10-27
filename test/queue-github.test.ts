@@ -58,3 +58,34 @@ test("the queue authenticates as its app and stores state with a commit guard", 
     globalThis.fetch = before;
   }
 });
+
+test("an integration retry dispatches a new queue attempt", async () => {
+  const cloud = new GithubQueue();
+  const calls: object[] = [];
+  cloud.api = async (path, method, body) => {
+    if (method === "POST") {
+      calls.push(body);
+      return;
+    }
+    return {
+      workflow_runs: [
+        {
+          display_title: "Integrate candidate",
+          head_branch: "main",
+          head_repository: { full_name: "gholtzap/lux" },
+          id: 1,
+          event: "workflow_dispatch",
+          status: "completed",
+          conclusion: "failure",
+        },
+      ],
+    };
+  };
+  await cloud.dispatch({
+    candidate: { sha: "candidate", tree: "tree" },
+    attempts: 2,
+  });
+  assert.deepEqual(calls, [
+    { ref: "main", inputs: { candidate: "candidate", attempt: "2" } },
+  ]);
+});

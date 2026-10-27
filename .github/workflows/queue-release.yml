@@ -1,0 +1,191 @@
+name: Queued production release
+on:
+  workflow_dispatch:
+concurrency:
+  group: lux-production
+  queue: max
+permissions:
+  contents: read
+  actions: read
+jobs:
+  collect:
+    if: vars.QUEUE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Collect ready changes for at most five minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {execFileSync} from 'node:child_process';
+          const file=JSON.parse(execFileSync('gh',['api','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8'}));
+          const state=JSON.parse(Buffer.from(file.content,'base64').toString());
+          const pending=state.entries.filter(e=>e.phase==='merged');
+          if(!state.release && pending.length && pending.length<3 && !pending[0].separateRelease) await new Promise(resolve=>setTimeout(resolve,300000));
+          JS
+  select:
+    needs: collect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: Queue control
+    concurrency:
+      group: lux-queue-control
+      queue: max
+    outputs:
+      selected: ${{ steps.select.outputs.selected }}
+      sha: ${{ steps.select.outputs.sha }}
+      mainSha: ${{ steps.select.outputs.mainSha }}
+      integrationRunId: ${{ steps.select.outputs.integrationRunId }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: select
+        run: node scripts/queue.mjs select-release
+        env:
+          QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
+          QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
+          QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: queue-selection-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-selection.json
+          retention-days: 30
+  deploy:
+    needs: select
+    if: needs.select.outputs.selected == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: Production
+    env:
+      RELEASE_SHA: ${{ needs.select.outputs.sha }}
+      RELEASE_MAIN_SHA: ${{ needs.select.outputs.mainSha }}
+      QUEUE_INTEGRATION_RUN_ID: ${{ needs.select.outputs.integrationRunId }}
+      QUEUE_RELEASE: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the release tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman
+          npm install --global vercel@63.1.2
+      - name: Read the checked worker artifact
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$QUEUE_INTEGRATION_RUN_ID" -R gholtzap/lux --name "queue-worker-$RELEASE_SHA"
+      - name: Confirm the checked worker archive and source
+        working-directory: source
+        run: node ../control/scripts/queue-worker.mjs
+      - name: Check production access
+        run: node control/scripts/release-preflight.mjs
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
+      - name: Recover the same release attempt
+        id: recover
+        working-directory: source
+        run: node ../control/scripts/queue-recover.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Prepare the selected production build
+        if: steps.recover.outputs.recovered != 'true'
+        working-directory: source
+        run: node ../control/scripts/release.mjs prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Promote the selected production build
+        working-directory: source
+        run: node ../control/scripts/release.mjs promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Verify the released application and final billing
+        working-directory: source
+        run: node ../control/scripts/release-acceptance.mjs
+        env:
+          LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Finish acceptance cleanup
+        if: always()
+        working-directory: source
+        run: |
+          if [ -f release-acceptance.json ]; then
+            node ../control/scripts/release-acceptance.mjs cleanup
+          fi
+        env:
+          LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: queue-production-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            source/release-receipt.json
+            source/release-acceptance.json
+          if-no-files-found: warn
+          retention-days: 30
+  finish:
+    needs: [select, deploy]
+    if: always() && needs.select.outputs.selected == 'true' && needs.deploy.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: Queue control
+    concurrency:
+      group: lux-queue-control
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Read this attempt's production receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-production-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - run: node scripts/queue.mjs finish-release
+        env:
+          QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
+          QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
+          QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: queue-finished-${{ github.run_id }}-${{ github.run_attempt }}
+          path: queue-receipt.json
+          retention-days: 30

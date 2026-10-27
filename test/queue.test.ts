@@ -86,6 +86,14 @@ test("two submitted changes pass integration, merge once, and share a pinned rel
   assert.equal(release?.mainSha, "merged2");
   assert.equal(release?.sha, "candidate2");
   assert.deepEqual(release?.prs, [1, 2]);
+  const other = {
+    number: 99,
+    head: "head1",
+    phase: "failed",
+    queuedAt: "now",
+    separateRelease: false,
+  };
+  state.entries.push(other);
   main = "new-main";
   assert.equal((await q.selectRelease("release-job-1"))?.sha, "candidate2");
   assert.equal(await q.selectRelease("release-job-2"), null);
@@ -93,7 +101,12 @@ test("two submitted changes pass integration, merge once, and share a pinned rel
   await q.finishRelease("release-job-1", false, false);
   assert.equal(await q.selectRelease("release-job-2"), null);
   await q.finishRelease("release-job-1", true, true);
-  assert(state.entries.every((e: { phase: string }) => e.phase === "verified"));
+  assert(
+    state.entries
+      .filter((e) => e.number !== 99)
+      .every((e: { phase: string }) => e.phase === "verified"),
+  );
+  assert.equal(other.phase, "failed");
   assert.equal(await q.selectRelease("release-job-3"), null);
   assert(changed);
   await mkdir("test-results/queue", { recursive: true });
@@ -173,4 +186,125 @@ test("sensitive changes have a separate release and submission is idempotent", a
   await q.submit(1);
   assert.equal(state.entries.length, 1);
   assert.equal(state.entries[0]?.separateRelease, true);
+});
+
+test("an uncertain merge response is reconciled without a second merge", async () => {
+  const state = emptyState();
+  let merged = false,
+    calls = 0;
+  const cloud = {
+    main: async () => "base",
+    pull: async (number: number) => ({
+      number,
+      head: "head",
+      draft: false,
+      state: merged ? "closed" : "open",
+      base: "main",
+      repository: "gholtzap/lux",
+      files: [],
+      merged,
+      mergeSha: "merged",
+    }),
+    ready: async () => true,
+    candidate: async () => ({
+      sha: "candidate",
+      tree: "tree",
+      base: "base",
+      head: "head",
+    }),
+    dispatch: async () => {},
+    integration: async () => ({
+      status: "completed",
+      conclusion: "success",
+      sha: "candidate",
+      tree: "tree",
+      runId: 1,
+    }),
+    merge: async () => {
+      calls++;
+      merged = true;
+      throw Object.assign(Error("Unknown transport result"), {
+        uncertain: true,
+      });
+    },
+    tree: async () => "tree",
+    save: async () => {},
+    status: async () => {},
+  };
+  const q = new Queue(cloud, state);
+  await q.submit(1);
+  await q.advance();
+  await q.advance();
+  assert.equal(state.entries[0]?.phase, "merging");
+  await q.advance();
+  assert.equal(state.entries[0]?.phase, "merged");
+  assert.equal(calls, 1);
+});
+
+test("operator retry is bounded and a finished release run cannot claim new work", async () => {
+  const state = emptyState();
+  const cloud = {
+    pull: async (number: number) => ({
+      number,
+      head: "head",
+      draft: false,
+      state: "open",
+      base: "main",
+      repository: "gholtzap/lux",
+      files: [],
+    }),
+    save: async () => {},
+    status: async () => {},
+  };
+  const q = new Queue(cloud, state);
+  const entry = await q.submit(1);
+  entry.phase = "failed";
+  await q.retry(1);
+  assert.equal(entry.phase, "queued");
+  entry.phase = "failed";
+  await assert.rejects(q.retry(1));
+  entry.phase = "verified";
+  entry.release = {
+    owner: "finished",
+    sha: "a",
+    mainSha: "b",
+    tree: "t",
+    integrationRunId: 1,
+    prs: [1],
+    heads: ["head"],
+    selectedAt: "now",
+  };
+  assert.equal(await q.selectRelease("finished"), null);
+});
+
+test("an operator can release a failed lease only after cleanup is confirmed", async () => {
+  const state = emptyState(),
+    cloud = { save: async () => {}, status: async () => {} };
+  const release = {
+    owner: "failed-job",
+    sha: "source",
+    mainSha: "main",
+    tree: "tree",
+    integrationRunId: 1,
+    prs: [1],
+    heads: ["head"],
+    selectedAt: "now",
+    passed: false,
+    cleanupComplete: false,
+  };
+  state.release = release;
+  state.entries.push({
+    number: 1,
+    head: "head",
+    phase: "releasing",
+    queuedAt: "now",
+    separateRelease: false,
+  });
+  const q = new Queue(cloud, state);
+  await assert.rejects(q.abandonRelease());
+  release.cleanupComplete = true;
+  await q.abandonRelease();
+  assert.equal(state.release, null);
+  assert.equal(state.entries[0]?.phase, "release-failed");
+  assert.equal(await q.selectRelease("failed-job"), null);
 });

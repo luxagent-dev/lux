@@ -1,0 +1,61 @@
+// Failure cases: a retry loses the paid run receipt, creates a second attempt,
+// or accepts a receipt from another release owner or source.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+test("a release retry restores its original paid-run and deployment receipts", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-recover-")),
+    hook = join(directory, "transport.mjs");
+  const sha = "a".repeat(40),
+    mainSha = "b".repeat(40);
+  await writeFile(
+    hook,
+    `import{createRequire,syncBuiltinESMExports}from'node:module';const require=createRequire(import.meta.url),fs=require('node:fs'),path=require('node:path');globalThis.fetch=async()=>Response.json({artifacts:[{id:1,name:'queue-production-123-1',expired:false}]});require('node:child_process').execFileSync=(_cmd,args)=>{const dir=args[args.indexOf('--dir')+1];fs.writeFileSync(path.join(dir,'release-receipt.json'),JSON.stringify({sha:'${sha}',mainSha:'${mainSha}',queueOwner:process.env.WRONG_OWNER?'other':'123',checkRunId:10,url:'https://lux-selected.vercel.app',image:'registry.fly.io/lux-test@sha256:'+'c'.repeat(64)}));fs.writeFileSync(path.join(dir,'release-acceptance.json'),JSON.stringify({sha:'${sha}',runId:'existing-paid-run',balanceBeforeMicros:1000000}));return ''};syncBuiltinESMExports();`,
+  );
+  const run = (extra = {}) =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        "--import",
+        hook,
+        fileURLToPath(new URL("../scripts/queue-recover.mjs", import.meta.url)),
+      ],
+      {
+        cwd: directory,
+        env: {
+          ...process.env,
+          GITHUB_RUN_ID: "123",
+          GITHUB_RUN_ATTEMPT: "2",
+          QUEUE_INTEGRATION_RUN_ID: "10",
+          RELEASE_SHA: sha,
+          RELEASE_MAIN_SHA: mainSha,
+          GH_TOKEN: "read",
+          GITHUB_OUTPUT: join(directory, "output"),
+          ...extra,
+        },
+        timeout: 10000,
+      },
+    );
+  try {
+    await assert.rejects(run({ WRONG_OWNER: "1" }));
+    await run();
+    assert.equal(
+      JSON.parse(
+        await readFile(join(directory, "release-acceptance.json"), "utf8"),
+      ).runId,
+      "existing-paid-run",
+    );
+    assert.match(
+      await readFile(join(directory, "output"), "utf8"),
+      /recovered=true/,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

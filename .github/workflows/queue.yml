@@ -6,6 +6,11 @@ on:
     workflows: [Check, Queue integration]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [controller, abandon-release]
+        default: controller
 concurrency:
   group: lux-queue-control
   queue: max
@@ -25,8 +30,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node scripts/queue.mjs controller
+      - run: node scripts/queue.mjs "$QUEUE_OPERATION"
         env:
+          QUEUE_OPERATION: ${{ inputs.operation || 'controller' }}
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
           QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
           QUEUE_APP_SLUG: ${{ vars.QUEUE_APP_SLUG }}
