@@ -139,15 +139,17 @@ export async function listReviews(
     repository: input.repository,
     targetBranch: repo.default_branch,
     hasMore,
-    bugs: pulls.map((pr: any) => ({
-      id: String(pr.number),
-      title: pr.title,
-      sha: pr.head.sha,
-      url: `https://github.com/${input.repository}/pull/${pr.number}`,
-      draft: Boolean(pr.draft),
-      author: pr.user.login,
-      evidence: reviewEvidence(pr.body, pr.head.sha),
-    })),
+    bugs: pulls
+      .map((pr: any) => ({
+        id: String(pr.number),
+        title: pr.title,
+        sha: pr.head.sha,
+        url: `https://github.com/${input.repository}/pull/${pr.number}`,
+        draft: Boolean(pr.draft),
+        author: pr.user.login,
+        evidence: reviewEvidence(pr.body, pr.head.sha),
+      }))
+      .filter((pr: Review) => pr.evidence !== null),
   };
 }
 export async function decideReview(api: GithubRequest, raw: unknown) {

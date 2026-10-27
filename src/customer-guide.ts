@@ -58,7 +58,7 @@ export const customerGuide = {
       "POST",
       "/reviews/search",
       "read",
-      "Read open pull requests and exact-commit evidence",
+      "List PRs with comparison evidence for their current commit",
     ],
     [
       "POST",
