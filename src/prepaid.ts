@@ -120,7 +120,7 @@ type UsageRow = {
   estimated_usd_micros: string | null;
 };
 
-function billableSession(rows: UsageRow[]) {
+function billableSession(rows: UsageRow[], model: string) {
   const complete = rows.filter((row) => row.state === "estimated");
   const session = complete.find((row) => row.turn_id === "__session__");
   if (!session && rows.some((row) => row.state !== "estimated")) return null;
@@ -135,7 +135,7 @@ function billableSession(rows: UsageRow[]) {
       : turns;
   if (!chosen.length) return null;
   ensure(
-    chosen.every((row) => row.model === MODEL),
+    chosen.every((row) => row.model === model),
     "Model price changed during a prepaid run.",
     503,
   );
@@ -201,6 +201,7 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
         (usage.rows as UsageRow[]).filter(
           (row) => row.session_id === session.session_id,
         ),
+        run.model || MODEL,
       ),
     );
     if (billable.some((item) => !item)) {
@@ -257,7 +258,7 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
             customer_id: account.metronome_customer_id,
             event_type: "token-billing",
             properties: {
-              model: `openai/${MODEL}`,
+              model: `openai/${run.model || MODEL}`,
               provider: "openai",
               input_tokens: item.inputTokens,
               cached_input_tokens: item.cachedInputTokens,

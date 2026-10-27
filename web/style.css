@@ -3465,3 +3465,18 @@ textarea,
     scroll-snap-align: start;
   }
 }
+
+.model-choice {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+.model-choice select {
+  min-height: 36px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-kumo-recessed);
+  color: var(--color-kumo-default);
+}

@@ -336,12 +336,14 @@ export function RunButton({
   progress,
   onClick,
   compact = false,
+  disabled = false,
   children = "Run now",
 }: {
   agentId: string;
   progress?: RunStartProgress;
   onClick: () => void;
   compact?: boolean;
+  disabled?: boolean;
   children?: string;
 }) {
   const phase = progress?.agentId === agentId ? progress.phase : undefined;
@@ -361,7 +363,7 @@ export function RunButton({
           variant="secondary"
           shape="square"
           icon={<PlayIcon />}
-          disabled={Boolean(progress)}
+          disabled={disabled || Boolean(progress)}
           aria-label={label}
           title={label}
           onClick={onClick}
@@ -374,7 +376,7 @@ export function RunButton({
       aria-label={label}
       variant="secondary"
       icon={pending ? <Loader /> : <PlayIcon />}
-      disabled={Boolean(progress)}
+      disabled={disabled || Boolean(progress)}
       aria-busy={pending}
       onClick={onClick}
     >

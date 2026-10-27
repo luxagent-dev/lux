@@ -430,6 +430,9 @@ export async function createLux(
             ready:
               result.ready &&
               !result.checks.some((check) => check.status === "fail"),
+            model: result.agent.regression
+              ? undefined
+              : result.agent.model || MODEL,
             checks: result.checks,
             reservation: {
               minutes: result.agent.maxMinutes,
