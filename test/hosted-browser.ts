@@ -130,6 +130,86 @@ try {
   await anonymous.getByRole("link", { name: "Create an agent" }).waitFor();
   for (const width of [1440, 390]) {
     await anonymous.setViewportSize({ width, height: 900 });
+    await mkdir("test-results/browser-verification/public", {
+      recursive: true,
+    });
+    for (const [path, heading] of [
+      ["/", "Find bugs in your web app."],
+      ["/home", "Find bugs in your web app."],
+      ["/pricing", "Pricing"],
+      ["/privacy", "Privacy"],
+      ["/terms", "Beta terms"],
+      ["/support", "Support"],
+    ] as const) {
+      const response = await anonymous.goto(origin + path, {
+        waitUntil: "domcontentloaded",
+      });
+      assert.equal(response?.status(), 200);
+      await anonymous
+        .getByRole("heading", { name: heading, exact: true })
+        .waitFor();
+      const links = anonymous.getByRole("navigation", {
+        name: "Lux information",
+      });
+      for (const [name, href] of [
+        ["Pricing", "/pricing"],
+        ["Privacy", "/privacy"],
+        ["Terms", "/terms"],
+        ["Support", "/support"],
+      ] as const) {
+        assert.equal(
+          await links
+            .getByRole("link", { name, exact: true })
+            .getAttribute("href"),
+          href,
+        );
+      }
+      if (path === "/support")
+        assert.equal(
+          await anonymous
+            .getByRole("link", { name: "holtzapplegavin@gmail.com" })
+            .getAttribute("href"),
+          "mailto:holtzapplegavin@gmail.com",
+        );
+      if (path === "/pricing")
+        assert.equal(await anonymous.locator("main li").count(), 3);
+      if (path === "/privacy")
+        assert.equal(await anonymous.locator("main ul").count(), 3);
+      assert(
+        await anonymous.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await anonymous.screenshot({
+        path: `test-results/browser-verification/public/${path.slice(1) || "home"}-${width}.png`,
+        fullPage: true,
+      });
+      await links.getByRole("link", { name: "Support", exact: true }).click();
+      await anonymous
+        .getByRole("heading", { name: "Support", exact: true })
+        .waitFor();
+      if (path !== "/" && path !== "/home") {
+        await anonymous.goto(origin + path, {
+          waitUntil: "domcontentloaded",
+        });
+        await anonymous
+          .getByRole("link", { name: "Lux home", exact: true })
+          .click();
+        await anonymous.waitForURL(`${origin}/home`, {
+          waitUntil: "domcontentloaded",
+        });
+        await anonymous
+          .getByRole("heading", {
+            name: "Find bugs in your web app.",
+            exact: true,
+          })
+          .waitFor();
+      }
+    }
+    const unknown = await anonymous.goto(`${origin}/unknown-public-page`, {
+      waitUntil: "domcontentloaded",
+    });
+    assert.equal(unknown?.status(), 404);
     const reviewPath = "/reviews/gholtzap/hexmix/pull/2";
     await anonymous.goto(origin + reviewPath, {
       waitUntil: "domcontentloaded",
@@ -148,6 +228,10 @@ try {
         exact: true,
       });
       await logo.waitFor();
+      await anonymous
+        .getByRole("navigation", { name: "Lux information" })
+        .getByRole("link", { name: "Privacy", exact: true })
+        .waitFor();
       assert.equal(await logo.getAttribute("href"), "/");
       assert(
         await anonymous
@@ -269,6 +353,12 @@ try {
     await settings;
     await route.continue();
   });
+  await page.goto(`${origin}/pricing`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: "Lux home", exact: true }).click();
+  await page.waitForURL(`${origin}/home`, { waitUntil: "domcontentloaded" });
+  await page
+    .getByRole("heading", { name: "Find bugs in your web app.", exact: true })
+    .waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await requested;
   await page.getByText(/Loading your Lux workspace/).waitFor();
