@@ -240,7 +240,7 @@ test(
       assert.equal(repair.snapshot.agent.maxMinutes, 6);
       assert.equal(repair.snapshot.agent.maxCostCents, 50);
       assert.equal(repair.repair!.baseSha, base);
-      assert.equal(repair.model, "gpt-5.6-luna");
+      assert.equal(repair.model, "gpt-6-luna");
       assert(repair.prompts!.explore.includes("fix one confirmed bug"));
       assert.equal(
         (await request(`/findings/${finding.id}/repair`, "POST", {})).status,
