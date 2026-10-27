@@ -141,7 +141,15 @@ try {
             ),
         );
       };
+      let selectedView = "Both";
       const checkPanel = async (state: string, open: boolean) => {
+        assert.equal(
+          await page
+            .getByRole("tab", { name: selectedView, exact: true })
+            .getAttribute("aria-selected"),
+          "true",
+          state,
+        );
         assert.equal(await panel.count(), open ? 1 : 0, state);
         assert.equal(
           await toggle.getAttribute("aria-expanded"),
@@ -190,11 +198,56 @@ try {
       await page
         .getByRole("button", { name: "Close Example 1 image", exact: true })
         .click();
+      await page.getByRole("tab", { name: "Both", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Playback settings", exact: true })
+        .click();
+      await page
+        .getByLabel("Playback speed", { exact: true })
+        .selectOption("1.5");
+      await page.getByRole("checkbox", { name: "Mute", exact: true }).check();
+      await page
+        .getByRole("checkbox", { name: "Loop playback", exact: true })
+        .check();
+      await page
+        .getByRole("button", { name: "Close Playback settings", exact: true })
+        .click();
       await select("Next review", 85);
       await checkPanel("next-open", true);
       assert((await panel.innerText()).includes("review 85"));
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll("video")].every(
+          (video) =>
+            video.readyState >= 1 && video.playbackRate === 1.5 && video.muted,
+        ),
+      );
+      await page
+        .getByRole("button", { name: "Playback settings", exact: true })
+        .click();
+      assert.equal(
+        await page.getByLabel("Playback speed", { exact: true }).inputValue(),
+        "1.5",
+      );
+      assert(
+        await page
+          .getByRole("checkbox", { name: "Mute", exact: true })
+          .isChecked(),
+      );
+      assert(
+        await page
+          .getByRole("checkbox", { name: "Loop playback", exact: true })
+          .isChecked(),
+      );
+      await audit("preferences-preserved");
+      await page
+        .getByRole("button", { name: "Close Playback settings", exact: true })
+        .click();
+      selectedView = "Before";
+      await page.getByRole("tab", { name: selectedView, exact: true }).click();
       await select("Previous review", 84);
       await checkPanel("previous-open", true);
+      selectedView = "After";
+      await page.getByRole("tab", { name: selectedView, exact: true }).click();
       await page
         .getByRole("button", { name: "Toggle review queue", exact: true })
         .click();
