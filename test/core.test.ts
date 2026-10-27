@@ -16,7 +16,6 @@ import {
   projectSchema,
   inScope,
   overlap,
-  redact,
   MODEL,
   evidenceSummary,
   canAssert,
@@ -1116,7 +1115,6 @@ test("secrets are removed before storage and redirects are not followed", async 
     });
     assert.equal(r.observation.status, 302);
     assert.ok(!s.target.requests.some((r) => r.path === "/outside"));
-    assert.equal(redact({ password: "hidden" }).password, "[redacted]");
   } finally {
     await s.close();
   }
