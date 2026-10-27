@@ -75,7 +75,8 @@
       "head": "aa12da2451c1a57f330dc003c5208c8c5d01849d",
       "phase": "queued",
       "queuedAt": "2026-10-27T15:20:05.655Z",
-      "separateRelease": true
+      "separateRelease": true,
+      "checkId": 122279643435
     }
   ],
   "release": null,
