@@ -2758,12 +2758,13 @@ textarea,
 }
 .review-workspace .review-actions {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: 16px;
   align-items: center;
   margin-top: auto;
 }
 .review-workspace .secondary-actions,
+.review-workspace .review-navigation,
 .review-workspace .primary-actions {
   display: flex;
   gap: 8px;
@@ -2773,7 +2774,10 @@ textarea,
   right: 0;
 }
 .review-workspace .review-actions:not(:has(.comparison-toolbar)) {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.review-workspace .review-navigation {
+  justify-self: center;
 }
 .review-workspace .action-close {
   color: #ecaaaa;
@@ -2931,6 +2935,7 @@ textarea,
   overflow: auto;
 }
 .review-workspace .comparison-player:fullscreen .secondary-actions,
+.review-workspace .comparison-player:fullscreen .review-navigation,
 .review-workspace .comparison-player:fullscreen .primary-actions {
   display: none;
 }
@@ -2939,13 +2944,14 @@ textarea,
 }
 @container (max-width: 800px) {
   .review-workspace .review-actions {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
   .review-workspace .comparison-toolbar {
     grid-column: 1/-1;
     grid-row: 1;
   }
   .review-workspace .secondary-actions,
+  .review-workspace .review-navigation,
   .review-workspace .primary-actions {
     grid-row: 2;
   }
@@ -2959,6 +2965,19 @@ textarea,
     padding: 0 0 16px;
     border-right: 0;
     border-bottom: 1px solid var(--review-border);
+  }
+}
+@container (max-width: 319px) {
+  .review-workspace .review-actions,
+  .review-workspace .review-actions:not(:has(.comparison-toolbar)) {
+    grid-template-columns: 1fr auto;
+  }
+  .review-workspace .review-navigation {
+    grid-column: 1/-1;
+    grid-row: 3;
+  }
+  .review-workspace .primary-actions {
+    grid-column: 2;
   }
 }
 @media (max-width: 760px) {
@@ -3349,6 +3368,7 @@ textarea,
   overflow: auto;
 }
 .review-workspace .comparison-player[data-expanded="true"] .secondary-actions,
+.review-workspace .comparison-player[data-expanded="true"] .review-navigation,
 .review-workspace .comparison-player[data-expanded="true"] .primary-actions {
   display: none;
 }
