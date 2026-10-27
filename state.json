@@ -468,7 +468,7 @@
     {
       "number": 126,
       "head": "d3bfd37b73a589be04a4b7a472c30475ab966680",
-      "phase": "releasing",
+      "phase": "verified",
       "queuedAt": "2026-10-27T20:07:22.818Z",
       "separateRelease": false,
       "checkId": 122439634980,
@@ -483,7 +483,39 @@
       "integrationRunId": 40575634321,
       "integrationConclusion": "success",
       "mainSha": "75cad9b9509664521943158596bbb29728523212",
-      "mergedAt": "2026-10-27T20:25:08.319Z"
+      "mergedAt": "2026-10-27T20:25:08.319Z",
+      "release": {
+        "owner": "40577890989",
+        "sha": "fe31e2c4f90fb5d635411a9ee9d12e1c81dc8722",
+        "mainSha": "75cad9b9509664521943158596bbb29728523212",
+        "tree": "35466373501afe2dbee7acdd550e1bb024279568",
+        "integrationRunId": 40575634321,
+        "prs": [
+          126
+        ],
+        "heads": [
+          "d3bfd37b73a589be04a4b7a472c30475ab966680"
+        ],
+        "selectedAt": "2026-10-27T20:30:36.539Z",
+        "cleanupComplete": true,
+        "passed": true,
+        "receipt": {
+          "sha": "fe31e2c4f90fb5d635411a9ee9d12e1c81dc8722",
+          "image": "registry.fly.io/lux-gholtzap-workers@sha256:20ebcc7d89dfa88508f1d71f000345f2976219722d6f889ed167fa96d3807e05",
+          "url": "https://lux-56mia25h6-gholtzaps-projects.vercel.app",
+          "testedWorkerId": "e6a7f6890b4256dc34dc296bd38552b83ec3dda1d065703e4006f2156a3f8179",
+          "checkRunId": 40575634321,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "75cad9b9509664521943158596bbb29728523212",
+          "queueOwner": "40577890989",
+          "tree": "35466373501afe2dbee7acdd550e1bb024279568",
+          "deploymentId": "dpl_FFyyV8Rbgj1AK5ejG8JJNJGQY9iR",
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_FFyyV8Rbgj1AK5ejG8JJNJGQY9iR"
+        }
+      }
     },
     {
       "number": 128,
@@ -540,7 +572,25 @@
     "heads": [
       "d3bfd37b73a589be04a4b7a472c30475ab966680"
     ],
-    "selectedAt": "2026-10-27T20:30:36.539Z"
+    "selectedAt": "2026-10-27T20:30:36.539Z",
+    "cleanupComplete": true,
+    "passed": true,
+    "receipt": {
+      "sha": "fe31e2c4f90fb5d635411a9ee9d12e1c81dc8722",
+      "image": "registry.fly.io/lux-gholtzap-workers@sha256:20ebcc7d89dfa88508f1d71f000345f2976219722d6f889ed167fa96d3807e05",
+      "url": "https://lux-56mia25h6-gholtzaps-projects.vercel.app",
+      "testedWorkerId": "e6a7f6890b4256dc34dc296bd38552b83ec3dda1d065703e4006f2156a3f8179",
+      "checkRunId": 40575634321,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "75cad9b9509664521943158596bbb29728523212",
+      "queueOwner": "40577890989",
+      "tree": "35466373501afe2dbee7acdd550e1bb024279568",
+      "deploymentId": "dpl_FFyyV8Rbgj1AK5ejG8JJNJGQY9iR",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_FFyyV8Rbgj1AK5ejG8JJNJGQY9iR"
+    }
   },
   "deployed": {
     "owner": "40563283314",
