@@ -195,7 +195,9 @@ try {
         await anonymous
           .getByRole("link", { name: "Lux home", exact: true })
           .click();
-        await anonymous.waitForURL(`${origin}/home`);
+        await anonymous.waitForURL(`${origin}/home`, {
+          waitUntil: "domcontentloaded",
+        });
         await anonymous
           .getByRole("heading", {
             name: "Find bugs in your web app.",
@@ -353,7 +355,7 @@ try {
   });
   await page.goto(`${origin}/pricing`, { waitUntil: "domcontentloaded" });
   await page.getByRole("link", { name: "Lux home", exact: true }).click();
-  await page.waitForURL(`${origin}/home`);
+  await page.waitForURL(`${origin}/home`, { waitUntil: "domcontentloaded" });
   await page
     .getByRole("heading", { name: "Find bugs in your web app.", exact: true })
     .waitFor();
