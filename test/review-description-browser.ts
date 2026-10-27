@@ -223,7 +223,9 @@ try {
       await checkPanel("next-open", true);
       assert((await panel.innerText()).includes("review 85"));
       await page.waitForFunction(() =>
-        [...document.querySelectorAll("video")].every(
+        [
+          ...document.querySelectorAll<HTMLVideoElement>(".recordings video"),
+        ].every(
           (video) =>
             video.readyState >= 1 &&
             video.playbackRate === 1.5 &&
@@ -259,9 +261,12 @@ try {
       await checkPanel("previous-open", true);
       selectedView = "After";
       await page.getByRole("tab", { name: selectedView, exact: true }).click();
-      await page
-        .getByRole("button", { name: "Toggle review queue", exact: true })
-        .click();
+      const queueToggle = page.getByRole("button", {
+        name: "Toggle review queue",
+        exact: true,
+      });
+      if ((await queueToggle.getAttribute("aria-expanded")) !== "true")
+        await queueToggle.click();
       await page
         .locator(".review-queue-entry")
         .filter({ hasText: "Review 91" })
