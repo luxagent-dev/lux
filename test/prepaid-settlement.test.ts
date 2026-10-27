@@ -148,8 +148,8 @@ test(
       response = "final";
       await dispatch(host, provider, false);
       const settled = await snapshot();
-      assert.equal(settled.charged_usd_micros, "370");
-      assert.equal(settled.available_usd_micros, "999630");
+      assert.equal(settled.charged_usd_micros, "172");
+      assert.equal(settled.available_usd_micros, "999828");
       assert.equal(settled.metering_unknown, false);
       assert(settled.settled_at);
       const readCount = reads.length;
@@ -183,7 +183,7 @@ test(
             [later.store.owner, later.runId],
           )
         ).rows[0].charged_usd_micros,
-        "370",
+        "172",
       );
       await mkdir("test-results/prepaid-settlement", { recursive: true });
       await writeFile(

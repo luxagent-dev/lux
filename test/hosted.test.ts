@@ -1617,7 +1617,7 @@ test(
       const detail = await detailResponse.json();
       assert.equal(detail.sessionsStarted, 1);
       assert.equal(detail.run.actions, 1);
-      assert.equal(detail.cost.model.estimatedMicros, 153);
+      assert.equal(detail.cost.model.estimatedMicros, 67);
       assert(
         detail.cost.modelUsage.some(
           (item: { turnId: string }) => item.turnId === "metered-turn",
@@ -1633,7 +1633,7 @@ test(
       const accountCosts = await (
         await hostedAPI(new Request(`${origin}/api/account/costs`), owner)
       ).json();
-      assert.equal(accountCosts.modelEstimatedMicros, 153);
+      assert.equal(accountCosts.modelEstimatedMicros, 67);
       assert.equal(
         Date.parse(detail.worker.expires_at),
         new Date(job.expires_at).getTime(),

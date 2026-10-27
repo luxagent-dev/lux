@@ -290,10 +290,12 @@ export function PreflightDialog({
 }
 
 export function OpenAISettingsDialog({
+  model,
   request,
   close,
   refresh,
 }: {
+  model: string;
   request: RequestFn;
   close: () => void;
   refresh: () => Promise<void>;
@@ -407,9 +409,9 @@ export function OpenAISettingsDialog({
             onValueChange={setKey}
           />
           <p className="hint">
-            Validation checks access to gpt-5.6-luna. It does not confirm
-            available quota. Stop all runs and wait for cleanup before replacing
-            or removing the key.
+            Validation checks access to {model}. It does not confirm available
+            quota. Stop all runs and wait for cleanup before replacing or
+            removing the key.
           </p>
           {error ? (
             <p id="openai-error" className="form-error" role="alert">

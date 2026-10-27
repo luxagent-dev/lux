@@ -69,7 +69,7 @@ export class FundedAPI extends AgentsAPI {
     allowPausedInput = false,
   ) {
     const body = {
-      model: MODEL,
+      model: this.run.model || MODEL,
       instructions: saved.instructions,
       tools: saved.tools,
       input: saved.input,
@@ -376,7 +376,7 @@ export class FundedAPI extends AgentsAPI {
       input: [{ role: "user", content: input }],
       session: {
         id,
-        agent: { model: MODEL },
+        agent: { model: this.run.model || MODEL },
         status: "idle",
         required_actions: [],
         usage: {

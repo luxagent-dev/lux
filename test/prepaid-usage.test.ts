@@ -1,6 +1,7 @@
 // Failure cases: an unfunded request reaches OpenAI, simultaneous requests spend
 // the same reservation, a lost response is retried, worker use is free, unknown
-// usage releases credits, or a repeated settlement charges twice.
+// usage releases credits, a repeated settlement charges twice, or an upgrade
+// changes a saved run's model or price.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -58,6 +59,7 @@ test(
     });
     t.mock.method(S3Client.prototype, "send", async () => ({}));
     let requests = 0;
+    let expectedModel: string = "gpt-6-luna";
     let deliveredEvents = 0;
     let verifyCancelledResult = false;
     let loseResponse = false;
@@ -116,7 +118,7 @@ test(
           assert.equal(image?.image_url, "data:image/jpeg;base64,/9j/AAAA");
           imageSeen = true;
         }
-        assert.equal(body.model, MODEL);
+        assert.equal(body.model, expectedModel);
         assert.equal(body.service_tier, "default");
         assert(body.max_output_tokens > 0 && body.max_output_tokens <= 4096);
         assert(
@@ -220,6 +222,10 @@ test(
       await assert.rejects(enqueue(store, unfunded.id), /budget|worker/i);
       assert.equal(requests, 0);
       const run = await enqueue(store, agent.id);
+      assert.equal(run.model, "gpt-6-luna");
+      assert.equal(run.billing?.modelPrice.inputMicrosPerMillion, 100000);
+      assert.equal(run.billing?.modelPrice.cachedInputMicrosPerMillion, 10000);
+      assert.equal(run.billing?.modelPrice.outputMicrosPerMillion, 500000);
       assert.equal(run.billing?.usageVersion, 2);
       const api = await accountProvider(store, false, run);
       const session = await api.create(
@@ -270,6 +276,21 @@ test(
       ]);
       loseResponse = false;
       const clean = await enqueue(store, cleanAgent.id);
+      const savedTerms = {
+        model: "gpt-5.6-luna",
+        billing: {
+          ...clean.billing!,
+          modelPrice: {
+            version: "gpt-5.6-luna-standard-2026-09-24",
+            inputMicrosPerMillion: 200000,
+            cachedInputMicrosPerMillion: 20000,
+            outputMicrosPerMillion: 1200000,
+          },
+        },
+      };
+      await store.update("run", clean.id, savedTerms);
+      Object.assign(clean, savedTerms);
+      expectedModel = clean.model!;
       const cleanAPI = await accountProvider(store, false, clean);
       returnTool = true;
       const readTools: Parameters<typeof cleanAPI.create>[1] = [
@@ -287,6 +308,7 @@ test(
         clean.id,
         randomUUID(),
       );
+      assert.equal(finished.agent.model, savedTerms.model);
       assert.equal(finished.required_actions.length, 1);
       const action = finished.required_actions[0];
       assert(action && action.type === "function_call");
@@ -444,6 +466,7 @@ test(
         }),
       );
       const opaqueRun = await enqueue(store, opaqueAgent.id);
+      expectedModel = MODEL;
       const opaqueAPI = await accountProvider(store, false, opaqueRun);
       opaqueReasoning = true;
       holdResponse = false;
@@ -490,6 +513,7 @@ test(
             cancelledToolsResumable: true,
             pausedInputAccepted: true,
             expiredPauseRejected: true,
+            savedModelAndPricesPreserved: true,
             opaqueReasoningRequests: opaqueRequests,
             blockedRunSettled: true,
             metronomeEventsDelivered: deliveredEvents,
