@@ -1,105 +1,44 @@
 name: Check
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
 permissions:
   contents: read
+  actions: read
+concurrency:
+  group: lux-check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
-  release-access:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Check release access before building
-        run: node scripts/release-preflight.mjs
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-          FLY_APP: ${{ secrets.FLY_APP }}
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: release-access-${{ github.sha }}
-          path: release-preflight.json
-          if-no-files-found: error
-          retention-days: 14
   test:
-    needs: release-access
-    if: ${{ !cancelled() && (needs.release-access.result == 'success' || needs.release-access.result == 'skipped') }}
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mini-linux' || 'ubuntu-latest' }}
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     env:
-      # Public, synthetic key for offline build and authentication checks.
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - name: Install worker and video tools
-        run: |
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
-          fi
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt ffmpeg
-      - run: npx playwright install --with-deps --only-shell chromium
-      # The Linux runner must permit Chromium's user-namespace sandbox.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: scripts/ci-clean-local.sh
-      - run: npm run test:local
-      - name: Install the production deploy tool
+      - if: github.event_name == 'pull_request'
+        run: npm ci
+      - if: github.event_name == 'pull_request'
+        run: npm run format:check
+      - if: github.event_name == 'pull_request'
+        run: npm run check
+      - if: github.event_name == 'pull_request'
+        run: npm test
+      - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'
-        run: npm install --global vercel@63.1.2
-      - name: Prepare the production build from the tested worker
-        if: github.event_name == 'push'
-        run: node scripts/release.mjs prepare
+        run: node scripts/queue-verify.mjs
         env:
-          RELEASE_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-          FLY_APP: ${{ secrets.FLY_APP }}
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-      - name: Save the prepared production build
-        if: github.event_name == 'push' && success()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: github.event_name == 'push'
         with:
-          name: prepared-release-${{ github.sha }}
-          path: release-receipt.json
-          if-no-files-found: error
-          retention-days: 14
-      - if: always()
-        run: npm run local:stop
-      - if: always()
-        run: scripts/ci-clean-local.sh
-      - name: Save acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: acceptance-${{ github.sha }}
-          path: |
-            test-results/prepaid-usage/
-            test-results/browser-verification/
-            test-results/provider-billing/acceptance.json
-            test-results/prepaid-settlement/receipt.json
-            test-results/release/offline-receipt.json
-            test-results/continuation-cost/acceptance.json
-            test-results/agent-traces/receipt.json
-            artifacts/reviews/
-            artifacts/usage/
-            artifacts/repair/ui/
-            artifacts/repair/lintapple-*.json
-            artifacts/repair/api-report.json
-          if-no-files-found: warn
-          retention-days: 14
+          name: queue-main-${{ github.sha }}
+          path: queue-main-receipt.json
+          retention-days: 30

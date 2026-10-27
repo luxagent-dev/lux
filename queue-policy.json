@@ -14,5 +14,8 @@
   "receiptRetentionDays": 30,
   "sourceIdentity": "The checked candidate SHA and the merged main SHA are separate. Their trees must match.",
   "retry": "Resume a failed workflow run with its existing run ID. Do not start a second production acceptance run.",
+  "integrationRetry": "npm run queue:retry -- <pull-request-number>; one retry per head",
+  "productionHold": "Set QUEUE_PRODUCTION_HOLD=true to retain a selected release without deploying it. Clear the hold and rerun its original workflow run to continue.",
+  "failedRelease": "npm run queue:abandon-release closes a failed release only when cleanup is confirmed. It preserves the failed receipt and allows a new checked fix to release.",
   "security": "Only the queue App may update main or queue refs. Operator administrators can change repository rules."
 }

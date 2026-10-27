@@ -1,0 +1,150 @@
+// Failure cases: a newer main cancels a valid release; a stale owner moves
+// traffic; source trees differ; an older release replaces newer production.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { queuedReleaseGate } from "../scripts/release-guard.mjs";
+import { mkdtemp, writeFile, readFile, mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+test("the production release command uses the selected artifact after main advances", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lux-pinned-release-"));
+  const sha = "a".repeat(40),
+    mainSha = "b".repeat(40),
+    newMain = "c".repeat(40),
+    production = "d".repeat(40),
+    tree = "e".repeat(40),
+    digest = "sha256:" + "f".repeat(64);
+  const hook = join(dir, "transport.mjs");
+  await writeFile(join(dir, "event.json"), "{}");
+  await mkdir(join(dir, "test-results"));
+  await writeFile(
+    join(dir, "test-results/checked-worker.json"),
+    JSON.stringify({ sha, image: "1".repeat(64) }),
+  );
+  await writeFile(
+    hook,
+    `
+import assert from 'node:assert/strict';import{createRequire,syncBuiltinESMExports}from'node:module';
+const require=createRequire(import.meta.url),fs=require('node:fs');let promoted=false;
+require('node:child_process').execFileSync=(cmd,args)=>{if(cmd==='git')return '${sha}';if(cmd==='podman'){if(args[0]==='image')return '1'.repeat(64);if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],'${digest}');return '';}assert.equal(cmd,'vercel');assert(!args.includes('--token'));return 'https://lux-pinned.vercel.app';};syncBuiltinESMExports();
+globalThis.fetch=async(input,options={})=>{const u=new URL(input),p=u.pathname;
+if(u.origin==='https://api.github.com'){
+assert.equal(options.headers.authorization,'Bearer read-only');
+if(p.endsWith('/git/ref/heads/lux-queue-state'))return Response.json({object:{sha:'state'}});
+if(p.endsWith('/contents/state.json'))return Response.json({content:Buffer.from(JSON.stringify({version:1,entries:[],release:{owner:'123',sha:'${sha}',mainSha:'${mainSha}',tree:'${tree}'}})).toString('base64')});
+if(p.includes('/git/commits/'))return Response.json({tree:{sha:'${tree}'}});
+if(p.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:'${newMain}'}});
+if(p.includes('/compare/'))return Response.json({status:process.env.STALE_PRODUCTION&&p.includes('${production}')?'behind':'ahead'});
+throw Error(p);}
+if(u.origin==='https://luxagent.dev'){assert(promoted);return new Response('ok');}
+assert.equal(u.origin,'https://api.vercel.com');
+if(p==='/v4/aliases/luxagent.dev')return Response.json({alias:'luxagent.dev',projectId:'project',deploymentId:promoted?'selected':'old'});
+if(p==='/v13/deployments/old')return Response.json({meta:{luxMainSha:'${production}'}});
+if(p.startsWith('/v13/deployments/'))return Response.json({id:'selected',projectId:'project',readyState:'READY',meta:{luxSourceSha:'${sha}',luxMainSha:'${mainSha}',luxWorkerImage:'registry.fly.io/lux-test@${digest}'}});
+if(p==='/v10/projects/project/promote/selected'){promoted=true;fs.writeFileSync('promoted','yes');return new Response(null,{status:201});}
+throw Error(p);};`,
+  );
+  const run = (mode: string, extra = {}) =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        "--import",
+        hook,
+        fileURLToPath(new URL("../scripts/release.mjs", import.meta.url)),
+        mode,
+      ],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_EVENT_PATH: join(dir, "event.json"),
+          GITHUB_REPOSITORY: "gholtzap/lux",
+          GITHUB_EVENT_NAME: "workflow_dispatch",
+          GITHUB_REF: "refs/heads/main",
+          GITHUB_RUN_ID: "123",
+          QUEUE_RELEASE: "true",
+          QUEUE_INTEGRATION_RUN_ID: "10",
+          RELEASE_SHA: sha,
+          RELEASE_MAIN_SHA: mainSha,
+          GH_TOKEN: "read-only",
+          FLY_APP: "lux-test",
+          FLY_API_TOKEN: "test",
+          VERCEL_TOKEN: "test",
+          VERCEL_ORG_ID: "team",
+          VERCEL_PROJECT_ID: "project",
+          ...extra,
+        },
+        timeout: 15000,
+      },
+    );
+  try {
+    await run("prepare");
+    await assert.rejects(run("promote", { GITHUB_RUN_ID: "old" }));
+    await assert.rejects(run("promote", { STALE_PRODUCTION: "1" }));
+    await assert.rejects(readFile(join(dir, "promoted")));
+    await run("promote");
+    const receipt = JSON.parse(
+      await readFile(join(dir, "release-receipt.json"), "utf8"),
+    );
+    assert.equal(receipt.sha, sha);
+    assert.equal(receipt.mainSha, mainSha);
+    assert.equal(receipt.tree, tree);
+    assert(receipt.canonicalVerified);
+    await mkdir("test-results/queue", { recursive: true });
+    await writeFile(
+      "test-results/queue/pinned-release.json",
+      JSON.stringify(
+        { passed: true, mainAdvancedTo: newMain, ...receipt },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a pinned release survives new main commits and rejects stale production or ownership", async () => {
+  for (const failure of [
+    "none",
+    "owner",
+    "tree",
+    "older-production",
+    "missing-main",
+  ]) {
+    const selected = {
+      sha: "candidate",
+      mainSha: "merged",
+      tree: "tree",
+      owner: "job",
+    };
+    const cloud = {
+      load: async () => ({ release: selected }),
+      main: async () => "newer-main",
+      tree: async (sha: string) =>
+        failure === "tree" && sha === "merged" ? "different" : "tree",
+      api: async (path: string) => ({
+        status:
+          path.includes("production") && failure === "older-production"
+            ? "behind"
+            : failure === "missing-main"
+              ? "diverged"
+              : "ahead",
+      }),
+    };
+    const request = {
+      sha: "candidate",
+      mainSha: "merged",
+      owner: failure === "owner" ? "old-job" : "job",
+      productionMainSha: "production",
+    };
+    if (failure === "none")
+      assert.equal((await queuedReleaseGate(cloud, request)).sha, "candidate");
+    else await assert.rejects(queuedReleaseGate(cloud, request));
+  }
+});

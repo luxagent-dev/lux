@@ -14,6 +14,7 @@ export class GithubQueue {
     this.parent = null;
   }
   async token() {
+    if (this.options.readToken) return this.options.readToken;
     if (this.accessToken) return this.accessToken;
     const appId = this.options.appId || process.env.QUEUE_APP_ID;
     const installationId =
@@ -53,27 +54,44 @@ export class GithubQueue {
     return this.accessToken;
   }
   async api(path, method = "GET", body, missing = false) {
-    const response = await fetch(
-      `https://api.github.com${path.startsWith("/repos/") ? path : root + path}`,
-      {
-        method,
-        headers: {
-          authorization: `Bearer ${await this.token()}`,
-          accept: "application/vnd.github+json",
-          "content-type": "application/json",
-          "x-github-api-version": "2026-03-10",
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(20000),
-        redirect: "error",
-      },
-    );
-    if (response.status === 404 && missing) return null;
     assert(
-      response.ok,
-      `GitHub ${method} ${path} failed (${response.status}).`,
+      !this.options.readToken || method === "GET",
+      "A read-only queue client cannot change GitHub.",
     );
-    return response.status === 204 ? null : response.json();
+    let response;
+    try {
+      response = await fetch(
+        `https://api.github.com${path.startsWith("/repos/") ? path : root + path}`,
+        {
+          method,
+          headers: {
+            authorization: `Bearer ${await this.token()}`,
+            accept: "application/vnd.github+json",
+            "content-type": "application/json",
+            "x-github-api-version": "2026-03-10",
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(20000),
+          redirect: "error",
+        },
+      );
+    } catch (error) {
+      error.uncertain = method !== "GET";
+      throw error;
+    }
+    if (response.status === 404 && missing) return null;
+    if (!response.ok)
+      throw Object.assign(
+        Error(`GitHub ${method} ${path} failed (${response.status}).`),
+        { uncertain: method !== "GET" && response.status >= 500 },
+      );
+    if (response.status === 204) return null;
+    try {
+      return await response.json();
+    } catch (error) {
+      error.uncertain = method !== "GET";
+      throw error;
+    }
   }
   async init() {
     if (
@@ -224,12 +242,19 @@ export class GithubQueue {
     await this.api(
       "/actions/workflows/queue-integration.yml/dispatches",
       "POST",
-      { ref: "main", inputs: { candidate: entry.candidate.sha } },
+      {
+        ref: "main",
+        inputs: {
+          candidate: entry.candidate.sha,
+          attempt: String(entry.attempts || 1),
+        },
+      },
     );
   }
   async download(runId, name) {
     const directory = await mkdtemp(join(tmpdir(), "lux-queue-artifact-"));
     try {
+      const { QUEUE_APP_PRIVATE_KEY: unusedKey, ...environment } = process.env;
       execFileSync(
         "gh",
         [
@@ -244,7 +269,7 @@ export class GithubQueue {
           directory,
         ],
         {
-          env: { ...process.env, GH_TOKEN: await this.token() },
+          env: { ...environment, GH_TOKEN: await this.token() },
           stdio: ["ignore", "pipe", "pipe"],
           timeout: 60000,
         },
@@ -257,15 +282,30 @@ export class GithubQueue {
     }
   }
   async integration(entry) {
-    const response = await this.api(
-      "/actions/workflows/queue-integration.yml/runs?event=workflow_dispatch&per_page=50",
-    );
-    const run = response.workflow_runs.find(
-      (r) =>
-        r.display_title === `Integrate ${entry.candidate.sha}` &&
-        r.head_branch === "main" &&
-        r.head_repository.full_name === repository,
-    );
+    const names = [
+      `Integrate ${entry.candidate.sha} attempt ${entry.attempts || 1}`,
+    ];
+    if (!entry.attempts || entry.attempts === 1)
+      names.push(`Integrate ${entry.candidate.sha}`);
+    const response = entry.integrationRunId
+      ? null
+      : await this.api(
+          "/actions/workflows/queue-integration.yml/runs?event=workflow_dispatch&per_page=50",
+        );
+    const run = entry.integrationRunId
+      ? await this.api(`/actions/runs/${entry.integrationRunId}`)
+      : response.workflow_runs.find(
+          (r) =>
+            names.includes(r.display_title) &&
+            r.head_branch === "main" &&
+            r.head_repository.full_name === repository,
+        );
+    if (run) {
+      assert(names.includes(run.display_title));
+      assert.equal(run.head_branch, "main");
+      assert.equal(run.head_repository.full_name, repository);
+      assert.equal(run.event, "workflow_dispatch");
+    }
     if (!run || run.status !== "completed" || run.conclusion !== "success")
       return run
         ? { status: run.status, conclusion: run.conclusion, runId: run.id }
@@ -274,6 +314,7 @@ export class GithubQueue {
       run.id,
       `queue-receipt-${entry.candidate.sha}`,
     );
+    assert.equal(receipt.queueAttempt || 1, entry.attempts || 1);
     assert.equal(receipt.runId, run.id);
     assert.equal(receipt.runAttempt, run.run_attempt);
     assert.equal(receipt.sha, entry.candidate.sha);
