@@ -442,10 +442,13 @@ function ReviewSession({
     return () => observer.disconnect();
   }, [queueOpen, mobile, bugs, queueRoot]);
   useEffect(() => {
-    queueRoot
-      ?.querySelector('[aria-current="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [selectedId, queueRoot]);
+    if (mobile || !queueRoot) return;
+    const selected = queueRoot.querySelector('[aria-current="true"]');
+    if (selected)
+      queueRoot.scrollLeft +=
+        selected.getBoundingClientRect().left -
+        queueRoot.getBoundingClientRect().left;
+  }, [selectedId, queueRoot, mobile, bugs]);
   async function load(
     nextPage = 1,
     requestedNumber = bug ? undefined : number,

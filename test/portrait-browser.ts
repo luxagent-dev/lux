@@ -70,6 +70,12 @@ try {
       };
       await page.goto(app.origin + "/#reviews");
       await page.locator('[data-recording-ready="true"]').waitFor();
+      if (width > 760)
+        assert.equal(
+          await page.evaluate(() => window.scrollY),
+          0,
+          "Opening the bottom queue must not scroll the review page",
+        );
       assert.equal(
         await page
           .getByRole("button", { name: "Description", exact: true })
