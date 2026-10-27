@@ -121,7 +121,7 @@ export async function listReviews(
     root = `/repos/${input.repository}`;
   const repo = await api(root);
   const pulls = await api(
-    `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&per_page=100&page=${input.page}`,
+    `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&sort=created&direction=asc&per_page=100&page=${input.page}`,
   );
   const hasMore = pulls.length === 100;
   if (input.number && !pulls.some((pr: any) => pr.number === input.number)) {
@@ -135,6 +135,10 @@ export async function listReviews(
     );
     pulls.unshift(pr);
   }
+  pulls.sort(
+    (a: any, b: any) =>
+      a.created_at.localeCompare(b.created_at) || a.number - b.number,
+  );
   return {
     repository: input.repository,
     targetBranch: repo.default_branch,

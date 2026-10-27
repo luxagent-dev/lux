@@ -35,6 +35,7 @@ let pulls: any[] = [];
 const reset = () => {
   pulls = Array.from({ length: 20 }, (_, i) => ({
     number: i + 1,
+    created_at: new Date(Date.UTC(2026, 9, 1) + i * 1000).toISOString(),
     title: i
       ? "Keep the latest selected palette " + (i + 1)
       : "Separate removal from saved-palette actions",
@@ -95,10 +96,15 @@ const api = async (path: string, method = "GET", body?: any): Promise<any> => {
       permissions: { push: true },
       allow_squash_merge: true,
     };
-  if (path.includes("/pulls?"))
-    return empty
+  if (path.includes("/pulls?")) {
+    const query = new URL(path, "https://api.github.com").searchParams;
+    const rows = empty
       ? []
       : pulls.filter((p) => p.state === "open" && (!offPage || p.number !== 2));
+    return query.get("sort") === "created" && query.get("direction") === "asc"
+      ? rows
+      : [...rows].reverse();
+  }
   if (path.endsWith("/check-runs?per_page=100"))
     return {
       total_count: 1,
@@ -305,7 +311,7 @@ try {
         await page
           .getByRole("button", { name: "Next review", exact: true })
           .click();
-        await page.waitForURL(reviewUrl(1));
+        await page.waitForURL(reviewUrl(3));
         await page.goBack();
         await page
           .getByRole("heading", {
@@ -316,18 +322,18 @@ try {
         await page.goForward();
         await page
           .getByRole("heading", {
-            name: "Separate removal from saved-palette actions",
+            name: "Keep the latest selected palette 3",
             exact: true,
           })
           .waitFor();
         await page.reload();
         await page
           .getByRole("heading", {
-            name: "Separate removal from saved-palette actions",
+            name: "Keep the latest selected palette 3",
             exact: true,
           })
           .waitFor();
-        assert.equal(page.url(), reviewUrl(1));
+        assert.equal(page.url(), reviewUrl(3));
         await audit("restored-review");
         await page.getByRole("button", { name: "Agents", exact: true }).click();
         await page
@@ -337,11 +343,11 @@ try {
         await page.goBack();
         await page
           .getByRole("heading", {
-            name: "Separate removal from saved-palette actions",
+            name: "Keep the latest selected palette 3",
             exact: true,
           })
           .waitFor();
-        assert.equal(page.url(), reviewUrl(1));
+        assert.equal(page.url(), reviewUrl(3));
         await page.goto(reviewUrl(9999));
         await page
           .getByRole("heading", { name: "Could not load GitHub", exact: true })
@@ -707,6 +713,16 @@ try {
         .click();
       await page.locator(".review-queue-entry").first().waitFor();
       assert.equal(await page.locator(".review-queue-entry").count(), 20);
+      assert.deepEqual(
+        await page
+          .locator(".review-queue-entry")
+          .evaluateAll((nodes) =>
+            nodes.map((node) =>
+              Number(node.textContent!.match(/PR #(\d+)/)![1]),
+            ),
+          ),
+        Array.from({ length: 20 }, (_, i) => i + 1),
+      );
       await audit("queue-expanded");
       await page.locator(".review-queue-entry").last().focus();
       await page.waitForFunction(

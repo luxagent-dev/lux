@@ -50,6 +50,7 @@ function fixture() {
   const calls: { path: string; method: string; body: any }[] = [];
   const pr = {
     number: 7,
+    created_at: "2026-10-27T00:00:00Z",
     title: "Keep the selected color",
     state: "open",
     draft: false,
@@ -165,6 +166,58 @@ test("list reviews returns the selected repository and its actual default branch
   assert.equal(result.targetBranch, "main");
   assert.equal(result.bugs[0]?.sha, sha);
   assert(result.bugs[0]?.evidence);
+});
+test("review pages load oldest first and direct links keep chronological queue order", async () => {
+  const f = fixture();
+  const pulls = Array.from({ length: 205 }, (_, i) => ({
+    ...f.pr,
+    number: i + 1,
+    created_at: new Date(Date.UTC(2026, 9, 1) + i * 1000).toISOString(),
+  }));
+  const queries: URLSearchParams[] = [];
+  const api = async (path: string, method?: string, value?: any) => {
+    if (path.includes("/pulls?")) {
+      const query = new URL(path, "https://api.github.com").searchParams;
+      queries.push(query);
+      const ordered =
+        query.get("sort") === "created" && query.get("direction") === "asc"
+          ? pulls
+          : [...pulls].reverse();
+      const page = Number(query.get("page"));
+      return ordered.slice((page - 1) * 100, page * 100);
+    }
+    if (path.endsWith("/pulls/205")) return pulls[204];
+    return f.api(path, method, value);
+  };
+  const numbers = (feed: Awaited<ReturnType<typeof listReviews>>) =>
+    feed.bugs.map((pr) => Number(pr.id));
+  const first = await listReviews(api, input);
+  assert.deepEqual(
+    numbers(first),
+    Array.from({ length: 100 }, (_, i) => i + 1),
+  );
+  assert.equal(first.hasMore, true);
+  assert.deepEqual(
+    numbers(await listReviews(api, { ...input, page: 2 })),
+    Array.from({ length: 100 }, (_, i) => i + 101),
+  );
+  const last = await listReviews(api, { ...input, page: 3 });
+  assert.deepEqual(numbers(last), [201, 202, 203, 204, 205]);
+  assert.equal(last.hasMore, false);
+  assert.deepEqual(numbers(await listReviews(api, { ...input, number: 205 })), [
+    ...numbers(first),
+    205,
+  ]);
+  assert(
+    queries.every(
+      (q) => q.get("sort") === "created" && q.get("direction") === "asc",
+    ),
+  );
+  const dated = async (path: string, method?: string, value?: any) =>
+    path.includes("/pulls?")
+      ? [f.pr, { ...f.pr, number: 9, created_at: "2025-01-01T00:00:00Z" }]
+      : f.api(path, method, value);
+  assert.deepEqual(numbers(await listReviews(dated, input)), [9, 7]);
 });
 test("comparison queue excludes missing, invalid and stale evidence without changing GitHub PRs or pagination", async () => {
   const f = fixture();
