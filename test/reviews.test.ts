@@ -166,6 +166,54 @@ test("list reviews returns the selected repository and its actual default branch
   assert.equal(result.bugs[0]?.sha, sha);
   assert(result.bugs[0]?.evidence);
 });
+test("comparison queue excludes missing, invalid and stale evidence without changing GitHub PRs or pagination", async () => {
+  const f = fixture();
+  const excluded = [
+    { ...f.pr, number: 8, body: "Code review only" },
+    { ...f.pr, number: 9, body: "```patch-review\ninvalid\n```" },
+    { ...f.pr, number: 10, head: { sha: "b".repeat(40) } },
+    {
+      ...f.pr,
+      number: 11,
+      body: body.replace(
+        "https://example.com/before.png",
+        "http://example.com/before.png",
+      ),
+    },
+  ];
+  const pulls = [f.pr, ...excluded];
+  const api = async (path: string, method?: string, value?: any) =>
+    path.includes("/pulls?") ? pulls : f.api(path, method, value);
+  assert.deepEqual(
+    (await listReviews(api, input)).bugs.map((pr) => pr.id),
+    ["7"],
+  );
+  for (const pr of excluded) {
+    const direct = async (path: string, method?: string, value?: any) =>
+      path.includes("/pulls?")
+        ? [f.pr]
+        : path.endsWith(`/pulls/${pr.number}`)
+          ? pr
+          : f.api(path, method, value);
+    assert.deepEqual(
+      (await listReviews(direct, { ...input, number: pr.number })).bugs.map(
+        (pr) => pr.id,
+      ),
+      ["7"],
+    );
+  }
+  const fullPage = async (path: string, method?: string, value?: any) =>
+    path.includes("/pulls?")
+      ? Array.from({ length: 100 }, (_, i) => ({
+          ...excluded[0],
+          number: i + 100,
+        }))
+      : f.api(path, method, value);
+  const empty = await listReviews(fullPage, input);
+  assert.deepEqual(empty.bugs, []);
+  assert.equal(empty.hasMore, true);
+  assert(f.calls.every((call) => call.method === "GET"));
+});
 test("a direct review loads a PR outside the first page without changing pagination", async () => {
   const f = fixture();
   const api = async (path: string, method?: string, value?: any) =>

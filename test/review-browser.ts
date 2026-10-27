@@ -887,13 +887,21 @@ try {
       const savedBody = current.body;
       current.body = "";
       await headerAction("Refresh queue");
-      await page
-        .getByRole("heading", {
-          name: "Comparison evidence is missing",
-          exact: true,
-        })
-        .waitFor();
-      await audit("missing-evidence");
+      await page.waitForURL(
+        (url) =>
+          /\/pull\/\d+$/.test(url.pathname) &&
+          !url.pathname.endsWith("/pull/3"),
+      );
+      assert.equal(
+        await page
+          .getByRole("heading", {
+            name: "Comparison evidence is missing",
+            exact: true,
+          })
+          .count(),
+        0,
+      );
+      await audit("ineligible-evidence-excluded");
       current.body = savedBody;
       mediaFailed = true;
       await headerAction("Refresh queue");
@@ -911,14 +919,22 @@ try {
         .waitFor();
       await audit("load-error");
       fail = false;
-      empty = true;
+      pulls.forEach((pr) => {
+        pr.body = "";
+      });
       await page
         .getByRole("button", { name: "Try again", exact: true })
         .click();
       await page
         .getByRole("heading", { name: "Nothing waiting for review" })
         .waitFor();
-      await audit("empty");
+      assert.equal(
+        await page
+          .getByText("No open PRs target main.", { exact: true })
+          .count(),
+        0,
+      );
+      await audit("no-comparison-evidence");
       connected = false;
       await page.reload();
       await page
