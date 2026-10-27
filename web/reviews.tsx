@@ -357,7 +357,7 @@ function ReviewSession({
     [queueOpen, setQueueOpen] = useState(false),
     [dialog, setDialog] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [descriptionOpen, setDescriptionOpen] = useState(false);
+  const [descriptionOpen, setDescriptionOpen] = useState(true);
   const [comparisonPreferences, setComparisonPreferences] = useState(
     defaultComparisonPreferences,
   );

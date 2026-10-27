@@ -32,7 +32,7 @@ import {
 import type { Review } from "../src/reviews.ts";
 import { timeLabel } from "./review-model.ts";
 export const defaultComparisonPreferences = {
-  view: "after" as "before" | "after" | "both",
+  view: "both" as "before" | "after" | "both",
   synced: true,
   rate: 1,
   muted: false,

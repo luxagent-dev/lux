@@ -70,9 +70,18 @@ try {
       };
       await page.goto(app.origin + "/#reviews");
       await page.locator('[data-recording-ready="true"]').waitFor();
-      await page
-        .getByRole("button", { name: "Description", exact: true })
-        .click();
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Description", exact: true })
+          .getAttribute("aria-expanded"),
+        "true",
+      );
+      assert.equal(
+        await page
+          .getByRole("tab", { name: "Both", exact: true })
+          .getAttribute("aria-selected"),
+        "true",
+      );
       const description = page.locator(".description-panel");
       const content = description.locator(".description-content");
       await content
@@ -147,6 +156,7 @@ try {
         .getByRole("button", { name: "Jump to change", exact: true })
         .click();
       await page.getByRole("menuitem", { name: /Select Favorites/ }).click();
+      await page.getByRole("tab", { name: "After", exact: true }).click();
       await page
         .getByRole("button", { name: "Play video", exact: true })
         .click();

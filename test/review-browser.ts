@@ -384,6 +384,23 @@ try {
         })
         .waitFor();
       await page.locator('img[alt^="After fix"]').waitFor();
+      assert.equal(
+        await page
+          .getByRole("tab", { name: "Both", exact: true })
+          .getAttribute("aria-selected"),
+        "true",
+      );
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Description", exact: true })
+          .getAttribute("aria-expanded"),
+        "true",
+      );
+      await audit("default-review");
+      await page
+        .getByRole("button", { name: "Close description", exact: true })
+        .click();
+      await page.getByRole("tab", { name: "After", exact: true }).click();
       {
         for (const name of [
           "Description",

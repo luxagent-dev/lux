@@ -165,7 +165,8 @@ try {
           .getByRole("button", { name: "Previous review", exact: true })
           .isDisabled(),
       );
-      await toggle.click();
+      await panel.waitFor();
+      await checkPanel("default-open", true);
       const image = panel.getByRole("button", {
         name: "Expand image: example 1 image",
         exact: true,
@@ -290,7 +291,13 @@ try {
       );
       await page.route("**/portrait/example.png", (route) => route.abort());
       await page.reload();
-      await toggle.click();
+      assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+      assert.equal(
+        await page
+          .getByRole("tab", { name: "Both", exact: true })
+          .getAttribute("aria-selected"),
+        "true",
+      );
       await panel
         .getByRole("link", { name: "Open example image", exact: true })
         .waitFor();
