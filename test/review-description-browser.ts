@@ -124,13 +124,22 @@ try {
         });
       };
       const select = async (name: string, id: number) => {
-        await page
-          .getByRole("button", { name: "More review actions", exact: true })
-          .click();
-        await motion();
-        await page.getByRole("menuitem", { name, exact: true }).click();
+        const button = page.getByRole("button", { name, exact: true });
+        assert(
+          await button.evaluate((el) => !!el.closest("footer.review-actions")),
+        );
+        await button.click();
         await page.waitForURL("**/pull/" + id);
         await motion();
+        assert(
+          await page
+            .getByRole("button", { name, exact: true })
+            .evaluate((el) =>
+              (el as HTMLButtonElement).disabled
+                ? Boolean(document.activeElement?.closest(".review-title"))
+                : el === document.activeElement,
+            ),
+        );
       };
       const checkPanel = async (state: string, open: boolean) => {
         assert.equal(await panel.count(), open ? 1 : 0, state);
@@ -143,6 +152,11 @@ try {
         await audit(state);
       };
       await page.goto(app.origin + "/reviews/gholtzap/hexmix/pull/84");
+      assert(
+        await page
+          .getByRole("button", { name: "Previous review", exact: true })
+          .isDisabled(),
+      );
       await toggle.click();
       const image = panel.getByRole("button", {
         name: "Expand image: example 1 image",
@@ -206,6 +220,11 @@ try {
       await page.keyboard.press("Escape");
       await select("Next review", 91);
       await checkPanel("escape-next-closed", false);
+      assert(
+        await page
+          .getByRole("button", { name: "Next review", exact: true })
+          .isDisabled(),
+      );
       await page.route("**/portrait/example.png", (route) => route.abort());
       await page.reload();
       await toggle.click();

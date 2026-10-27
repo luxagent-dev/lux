@@ -302,7 +302,9 @@ try {
           .waitFor();
         assert.equal(page.url(), reviewUrl(2));
         await audit("direct-review");
-        await headerAction("Next review");
+        await page
+          .getByRole("button", { name: "Next review", exact: true })
+          .click();
         await page.waitForURL(reviewUrl(1));
         await page.goBack();
         await page
@@ -546,13 +548,19 @@ try {
         ),
         "Primary review controls must share one row",
       );
-      await more.click();
-      assert.equal(
+      assert(
         await page
-          .getByRole("menuitem", { name: "Previous review", exact: true })
-          .getAttribute("aria-disabled"),
-        "true",
+          .getByRole("button", { name: "Previous review", exact: true })
+          .isDisabled(),
       );
+      for (const name of ["Previous review", "Next review"]) {
+        assert(
+          await page
+            .getByRole("button", { name, exact: true })
+            .evaluate((el) => !!el.closest("footer.review-actions")),
+        );
+      }
+      await more.click();
       await audit("more-menu", true);
       const menuBounds = await page.getByRole("menu").boundingBox();
       assert(
@@ -777,14 +785,18 @@ try {
             c.body.body.includes("Keep the active palette selected."),
         ),
       );
-      await headerAction("Next review");
+      await page
+        .getByRole("button", { name: "Next review", exact: true })
+        .click();
       assert(
         await page
           .getByRole("button", { name: "Merge to main", exact: true })
           .isDisabled(),
       );
       await audit("draft");
-      await headerAction("Next review");
+      await page
+        .getByRole("button", { name: "Next review", exact: true })
+        .click();
       await page
         .getByRole("button", { name: "Merge to main", exact: true })
         .click();
