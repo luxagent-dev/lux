@@ -13,7 +13,10 @@ import {
   containTabFocus,
 } from "./ui.tsx";
 import { ReviewMarkdown } from "./review-markdown.tsx";
-import { ComparisonViewer } from "./review-comparison.tsx";
+import {
+  ComparisonViewer,
+  defaultComparisonPreferences,
+} from "./review-comparison.tsx";
 import { navigate, type RequestFn } from "./model.ts";
 import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
@@ -355,6 +358,9 @@ function ReviewSession({
     [dialog, setDialog] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [descriptionOpen, setDescriptionOpen] = useState(false);
+  const [comparisonPreferences, setComparisonPreferences] = useState(
+    defaultComparisonPreferences,
+  );
   const [feedback, setFeedback] = useState(""),
     [busy, setBusy] = useState(false),
     [submitError, setSubmitError] = useState(""),
@@ -878,6 +884,8 @@ function ReviewSession({
             <ComparisonViewer
               key={`${bug.id}:${bug.sha}`}
               review={bug}
+              preferences={comparisonPreferences}
+              onPreferencesChange={setComparisonPreferences}
               descriptionOpen={descriptionOpen}
               onDescriptionOpenChange={setDescriptionOpen}
               onNotice={setNotice}

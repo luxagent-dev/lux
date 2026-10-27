@@ -31,8 +31,21 @@ import {
 } from "nucleo-ui-essential-outline-18";
 import type { Review } from "../src/reviews.ts";
 import { timeLabel } from "./review-model.ts";
+export const defaultComparisonPreferences = {
+  view: "after" as "before" | "after" | "both",
+  synced: true,
+  rate: 1,
+  muted: false,
+  loop: false,
+  outlined: true,
+};
+type ComparisonPreferences = typeof defaultComparisonPreferences;
 type Props = {
   review: Review;
+  preferences: ComparisonPreferences;
+  onPreferencesChange: React.Dispatch<
+    React.SetStateAction<ComparisonPreferences>
+  >;
   descriptionOpen: boolean;
   onDescriptionOpenChange: (open: boolean) => void;
   onNotice: (message: string) => void;
@@ -86,6 +99,8 @@ function DescriptionImage({
 
 export function ComparisonViewer({
   review,
+  preferences,
+  onPreferencesChange,
   descriptionOpen,
   onDescriptionOpenChange: setDescriptionOpen,
   onNotice,
@@ -105,7 +120,7 @@ export function ComparisonViewer({
   useInertBackground(
     momentMenu?.querySelector<HTMLElement>('[role="menu"]') ?? null,
   );
-  const [synced, setSynced] = React.useState(true);
+  const { view, synced, rate, muted, loop, outlined } = preferences;
   const [playing, setPlaying] = React.useState(false);
   const playbackAttempt = React.useRef(0);
   React.useEffect(
@@ -117,9 +132,6 @@ export function ComparisonViewer({
   const [time, setTime] = React.useState(0);
   const [durations, setDurations] = React.useState([0, 0]);
   const [errors, setErrors] = React.useState([false, false]);
-  const [rate, setRate] = React.useState(1);
-  const [muted, setMuted] = React.useState(false);
-  const [loop, setLoop] = React.useState(false);
   const [nativeFullscreen, setNativeFullscreen] = React.useState(false);
   const [expanded, setExpanded] = React.useState(false);
   const fullscreen = nativeFullscreen || expanded;
@@ -130,12 +142,10 @@ export function ComparisonViewer({
     player.current?.focus();
     return () => restoreFocus.current?.focus();
   }, [expanded]);
-  const [outlined, setOutlined] = React.useState(true);
   const [imageSizes, setImageSizes] = React.useState([0, 0]);
   const descriptionId = React.useId();
   const descriptionPanel = React.useRef<HTMLElement>(null);
   const descriptionTrigger = React.useRef<HTMLButtonElement>(null);
-  const [view, setView] = React.useState<"before" | "after" | "both">("after");
   const image = review.evidence?.kind === "image";
   const [videoSizes, setVideoSizes] = React.useState([1.6, 1.6]);
   const [focused, setFocused] = React.useState(Boolean(review.evidence?.focus));
@@ -245,7 +255,7 @@ export function ComparisonViewer({
         ...nextIndices.map((index) => durations[index] || 0 || Infinity),
       ),
     );
-    setView(next as typeof view);
+    onPreferencesChange((value) => ({ ...value, view: next as typeof view }));
     if (resume) void startPlayback(media(nextIndices));
   }
   function seek(value: number) {
@@ -296,7 +306,7 @@ export function ComparisonViewer({
           "Press Play to resume both videos.",
         );
     }
-    setSynced((value) => !value);
+    onPreferencesChange((value) => ({ ...value, synced: !value.synced }));
   }
   async function toggleFullscreen() {
     if (expanded) {
@@ -798,7 +808,12 @@ export function ComparisonViewer({
                 data-ui-tooltip="outline-tooltip"
                 aria-pressed={outlined}
                 disabled={!ready}
-                onClick={() => setOutlined((value) => !value)}
+                onClick={() =>
+                  onPreferencesChange((value) => ({
+                    ...value,
+                    outlined: !value.outlined,
+                  }))
+                }
               >
                 <SquareDashed />
               </Button>
@@ -926,7 +941,10 @@ export function ComparisonViewer({
                         value={rate}
                         onChange={(e) => {
                           const value = Number(e.target.value);
-                          setRate(value);
+                          onPreferencesChange((current) => ({
+                            ...current,
+                            rate: value,
+                          }));
                           allMedia().forEach((item) => {
                             item.playbackRate = value;
                           });
@@ -942,12 +960,22 @@ export function ComparisonViewer({
                     <Checkbox
                       label="Mute"
                       checked={muted}
-                      onCheckedChange={(value) => setMuted(value === true)}
+                      onCheckedChange={(value) =>
+                        onPreferencesChange((current) => ({
+                          ...current,
+                          muted: value === true,
+                        }))
+                      }
                     />
                     <Checkbox
                       label="Loop playback"
                       checked={loop}
-                      onCheckedChange={(value) => setLoop(value === true)}
+                      onCheckedChange={(value) =>
+                        onPreferencesChange((current) => ({
+                          ...current,
+                          loop: value === true,
+                        }))
+                      }
                     />
                     <div className="actions">
                       <Button
