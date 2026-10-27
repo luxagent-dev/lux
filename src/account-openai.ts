@@ -140,6 +140,7 @@ export async function accountProvider(
       "OpenAI service key is unavailable.",
       503,
     );
+    // Version 2 sessions must finish with the provider that owns their saved IDs.
     if (run?.billing?.usageVersion === 2) return new FundedAPI(store, run);
     return traced(
       new AgentsAPI(process.env.OPENAI_API_KEY, cleanup ? 10000 : 30000),

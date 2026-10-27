@@ -169,7 +169,7 @@ export class Runner {
           modelPayer: "customer",
           markupPercent: prepaid ? PREPAID_MARKUP_PERCENT : 0,
           budgetIncludesMarkup: prepaid,
-          ...(prepaid ? { usageVersion: 2 as const } : {}),
+          ...(prepaid ? { usageVersion: 3 as const } : {}),
           modelPrice: { ...MODEL_PRICE },
         },
         ...(replay

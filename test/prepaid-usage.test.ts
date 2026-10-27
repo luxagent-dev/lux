@@ -221,7 +221,12 @@ test(
       );
       await assert.rejects(enqueue(store, unfunded.id), /budget|worker/i);
       assert.equal(requests, 0);
-      const run = await enqueue(store, agent.id);
+      let run = await enqueue(store, agent.id);
+      assert.equal(run.billing?.usageVersion, 3);
+      // Existing Responses sessions keep their saved execution and billing contract.
+      run = await store.update("run", run.id, {
+        billing: { ...run.billing!, usageVersion: 2 },
+      });
       assert.equal(run.model, "gpt-6-luna");
       assert.equal(run.billing?.modelPrice.inputMicrosPerMillion, 100000);
       assert.equal(run.billing?.modelPrice.cachedInputMicrosPerMillion, 10000);
@@ -275,7 +280,10 @@ test(
         run.id,
       ]);
       loseResponse = false;
-      const clean = await enqueue(store, cleanAgent.id);
+      let clean = await enqueue(store, cleanAgent.id);
+      clean = await store.update("run", clean.id, {
+        billing: { ...clean.billing!, usageVersion: 2 },
+      });
       const savedTerms = {
         model: "gpt-5.6-luna",
         billing: {
@@ -465,7 +473,10 @@ test(
           rules: [{ path: "/opaque", methods: ["GET"] }],
         }),
       );
-      const opaqueRun = await enqueue(store, opaqueAgent.id);
+      let opaqueRun = await enqueue(store, opaqueAgent.id);
+      opaqueRun = await store.update("run", opaqueRun.id, {
+        billing: { ...opaqueRun.billing!, usageVersion: 2 },
+      });
       expectedModel = MODEL;
       const opaqueAPI = await accountProvider(store, false, opaqueRun);
       opaqueReasoning = true;
