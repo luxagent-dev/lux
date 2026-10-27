@@ -366,6 +366,7 @@ function ReviewSession({
   const [comparisonControls, setComparisonControls] =
     useState<HTMLDivElement | null>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
+  const navigationFocus = useRef<string | null>(null);
   const [moreMenu, setMoreMenu] = useState<HTMLDivElement | null>(null);
   useInertBackground(
     moreMenu?.querySelector<HTMLElement>('[role="menu"]') ?? null,
@@ -379,6 +380,19 @@ function ReviewSession({
   const selectedId = number || bugs[0]?.id;
   const bug = bugs.find((item) => item.id === selectedId),
     index = bugs.findIndex((item) => item.id === selectedId);
+  useEffect(() => {
+    const label = navigationFocus.current;
+    if (!label) return;
+    navigationFocus.current = null;
+    const button = root.current?.querySelector<HTMLButtonElement>(
+      `button[aria-label="${label}"]`,
+    );
+    const target =
+      button && !button.disabled
+        ? button
+        : root.current?.querySelector<HTMLElement>(".review-title h2");
+    target?.focus();
+  }, [selectedId]);
   useEffect(() => {
     const query = matchMedia("(max-width: 760px)");
     const update = () => setMobile(query.matches);
@@ -461,6 +475,10 @@ function ReviewSession({
     }
   }
   function select(id: string) {
+    navigationFocus.current =
+      root.current
+        ?.querySelector(".review-navigation button:focus")
+        ?.getAttribute("aria-label") || null;
     root.current?.querySelectorAll("video").forEach((v) => v.pause());
     navigate(reviewPath(repository, id));
     if (mobile) setQueueOpen(false);
@@ -580,22 +598,42 @@ function ReviewSession({
     </div>
   );
   const trailing = (
-    <div className="primary-actions">
-      {icon(
-        "Request changes",
-        <Changes />,
-        () => open("changes"),
-        unavailable,
-        "action-changes",
-      )}
-      {icon(
-        `Merge to ${feed?.targetBranch || "branch"}`,
-        <Check />,
-        () => open("merge"),
-        unavailable || !bug?.evidence || bug.draft,
-        "action-merge",
-      )}
-    </div>
+    <>
+      <div
+        className="review-navigation"
+        role="group"
+        aria-label="Review navigation"
+      >
+        {icon(
+          "Previous review",
+          <Previous />,
+          () => select(bugs[index - 1]!.id),
+          unavailable || index <= 0,
+        )}
+        {icon(
+          "Next review",
+          <Next />,
+          () => select(bugs[index + 1]!.id),
+          unavailable || index >= bugs.length - 1,
+        )}
+      </div>
+      <div className="primary-actions">
+        {icon(
+          "Request changes",
+          <Changes />,
+          () => open("changes"),
+          unavailable,
+          "action-changes",
+        )}
+        {icon(
+          `Merge to ${feed?.targetBranch || "branch"}`,
+          <Check />,
+          () => open("merge"),
+          unavailable || !bug?.evidence || bug.draft,
+          "action-merge",
+        )}
+      </div>
+    </>
   );
   const queue = (
     <div className="review-queue-list" ref={setQueueRoot}>
@@ -710,21 +748,6 @@ function ReviewSession({
               align="end"
               className="review-more-menu"
             >
-              <DropdownMenu.Item
-                icon={<Previous />}
-                disabled={unavailable || index <= 0}
-                onClick={() => select(bugs[index - 1]!.id)}
-              >
-                Previous review
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
-                icon={<Next />}
-                disabled={unavailable || index >= bugs.length - 1}
-                onClick={() => select(bugs[index + 1]!.id)}
-              >
-                Next review
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator />
               <DropdownMenu.Item
                 icon={<Info />}
                 disabled={!bug}
