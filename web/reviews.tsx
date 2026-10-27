@@ -863,7 +863,6 @@ function ReviewSession({
           ) : !bug ? (
             <div className="review-empty">
               <h3>Nothing waiting for review</h3>
-              <p>No open PRs target {feed?.targetBranch}.</p>
             </div>
           ) : !bug.evidence ? (
             <div className="review-empty">
