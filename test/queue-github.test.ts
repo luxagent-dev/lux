@@ -1,0 +1,60 @@
+// Failure cases: tokens cover other repositories; a state write loses another
+// writer's change; a forged workflow result admits a candidate; API calls hang.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { GithubQueue } from "../scripts/queue-github.mjs";
+
+test("the queue authenticates as its app and stores state with a commit guard", async () => {
+  const before = globalThis.fetch;
+  const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .privateKey.export({ type: "pkcs8", format: "pem" })
+    .toString();
+  const paths: string[] = [];
+  globalThis.fetch = async (input, options) => {
+    const path = new URL(String(input)).pathname;
+    paths.push(path);
+    const data = options?.body ? JSON.parse(String(options.body)) : {};
+    if (path.endsWith("/access_tokens")) {
+      assert.deepEqual(data.repositories, ["lux"]);
+      assert.equal(data.permissions.administration, undefined);
+      return Response.json({ token: "installation-token" });
+    }
+    assert.equal(
+      (options?.headers as Record<string, string>).authorization,
+      "Bearer installation-token",
+    );
+    if (path.endsWith("/git/ref/heads/lux-queue-state"))
+      return Response.json({ object: { sha: "old" } });
+    if (path.includes("/contents/state.json"))
+      return Response.json({
+        content: Buffer.from(
+          '{"version":1,"entries":[],"release":null,"deployed":null}',
+        ).toString("base64"),
+      });
+    if (path.endsWith("/git/commits/old"))
+      return Response.json({ tree: { sha: "tree" } });
+    if (path.endsWith("/git/trees")) return Response.json({ sha: "new-tree" });
+    if (path.endsWith("/git/commits")) {
+      assert.deepEqual(data.parents, ["old"]);
+      return Response.json({ sha: "next" });
+    }
+    if (path.endsWith("/git/refs/heads/lux-queue-state")) {
+      assert.equal(data.force, false);
+      return Response.json({ object: { sha: "next" } });
+    }
+    throw Error(path);
+  };
+  try {
+    const cloud = new GithubQueue({
+      appId: "1",
+      installationId: "2",
+      privateKey: key,
+    });
+    const state = await cloud.load();
+    await cloud.save(state);
+    assert(paths.some((p) => p.endsWith("/access_tokens")));
+  } finally {
+    globalThis.fetch = before;
+  }
+});
