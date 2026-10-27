@@ -220,6 +220,13 @@
       "integrationConclusion": "success",
       "mainSha": "587f8acd6976b432a6d1838599972966d0d07604",
       "mergedAt": "2026-10-27T16:24:13.951Z"
+    },
+    {
+      "number": 123,
+      "head": "c4ce87b94a74511fe56c3ef1154c7e8e901b1e60",
+      "phase": "queued",
+      "queuedAt": "2026-10-27T16:46:18.758Z",
+      "separateRelease": false
     }
   ],
   "release": null,
