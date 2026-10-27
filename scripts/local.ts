@@ -630,7 +630,7 @@ npm run test:local runs the offline local infrastructure checks. It does not nee
 The local scheduler runs only while start:local runs. Workers have independent hard time limits.`);
     return;
   }
-  if (!["up", "stop", "status", "test"].includes(action))
+  if (!["up", "stop", "status", "test", "preflight"].includes(action))
     throw new Error("Unknown local command. Run npm run local:help.");
   if (process.env.VERCEL)
     throw new Error("Local services cannot run on Vercel.");
@@ -687,17 +687,21 @@ The local scheduler runs only while start:local runs. Workers have independent h
     if (action === "stop") return;
     await services(saved);
     if (stopping) return;
-    if (action === "test") {
-      await command(["scripts/verify.mjs"], {
-        ...process.env,
-        LUX_RUNTIME: "hosted",
-        LUX_CONTAINER_ENGINE: "podman",
-        LUX_MONTHLY_MINUTES: "10000",
-        LUX_WORKER_PLATFORM: `linux/${process.arch === "arm64" ? "arm64" : "amd64"}`,
-        LUX_WORKER_IMAGE_TAG: `${instance}-worker`,
-        CONTAINER_CONNECTION: process.env.LUX_PODMAN_CONNECTION,
-        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
-      });
+    if (action === "test" || action === "preflight") {
+      await command(
+        action === "test" ? ["scripts/verify.mjs"] : ["--run", "test"],
+        {
+          ...process.env,
+          LUX_RUNTIME: "hosted",
+          LUX_CONTAINER_ENGINE: "podman",
+          LUX_MONTHLY_MINUTES: "10000",
+          LUX_WORKER_PLATFORM: `linux/${process.arch === "arm64" ? "arm64" : "amd64"}`,
+          LUX_WORKER_IMAGE_TAG: `${instance}-worker`,
+          CONTAINER_CONNECTION: process.env.LUX_PODMAN_CONNECTION,
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+        },
+      );
+      if (action === "preflight") return;
     }
     if (action === "test")
       process.env.LUX_WORKER_IMAGE = await podman([
