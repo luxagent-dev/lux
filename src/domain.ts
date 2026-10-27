@@ -18,7 +18,7 @@ import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 
-export const MODEL = "gpt-5.6-luna" as const;
+export const MODEL = "gpt-6-luna" as const;
 export class UserError extends Error {
   status: number;
   constructor(message: string, status = 400) {

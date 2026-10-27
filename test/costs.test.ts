@@ -31,7 +31,7 @@ test("token and worker estimates keep cached tokens and sub-cent charges", () =>
     cached: 40000,
     output: 10000,
     reasoning: 3000,
-    micros: 24800,
+    micros: 11400,
   });
   assert.equal(
     workerEstimate("2026-09-24T00:00:00Z", "2026-09-24T00:12:00Z", 8570),
@@ -260,22 +260,22 @@ test(
         [attempt, run.id, store.owner],
       );
       const report = await runCost(store, run);
-      assert.equal(report.model.estimatedMicros, 24800);
+      assert.equal(report.model.estimatedMicros, 11400);
       assert.equal(report.worker.estimatedMicros, 6171);
-      assert.equal(report.totalEstimatedMicros, 30971);
+      assert.equal(report.totalEstimatedMicros, 17571);
       assert.equal(report.status, "estimated");
       assert.deepEqual((await runSourceCosts(store)).sources, [
         {
           source: "slack",
           runs: 1,
-          modelEstimatedMicros: 24800,
+          modelEstimatedMicros: 11400,
           workerEstimatedMicros: 6171,
           sandboxEstimatedMicros: 0,
         },
       ]);
       assert.equal((await accountCost(other)).modelEstimatedMicros, 0);
       const account = await accountCost(store);
-      assert.equal(account.modelEstimatedMicros, 24800);
+      assert.equal(account.modelEstimatedMicros, 11400);
       assert.equal(account.workerEstimatedMicros, 6171);
       const prepaidRun = {
         ...run,
@@ -312,9 +312,9 @@ test(
       const previousMode = process.env.LUX_BILLING_MODE;
       try {
         process.env.LUX_BILLING_MODE = "prepaid";
-        assert.equal((await accountCost(store)).modelEstimatedMicros, 57040);
+        assert.equal((await accountCost(store)).modelEstimatedMicros, 43640);
         delete process.env.LUX_BILLING_MODE;
-        assert.equal((await accountCost(store)).modelEstimatedMicros, 57040);
+        assert.equal((await accountCost(store)).modelEstimatedMicros, 43640);
         assert.equal(
           (await runCost(store, prepaidRun)).model.estimatedMicros,
           32240,

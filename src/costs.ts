@@ -9,12 +9,12 @@ import { WORKER_GUEST } from "./worker-size.ts";
 
 // Prices are snapshots, not invoices. Change the version whenever a rate changes.
 export const MODEL_PRICE = {
-  version: "gpt-5.6-luna-standard-2026-09-24",
-  source: "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+  version: "gpt-6-luna-standard-2026-10-27",
+  source: "https://developers.openai.com/api/docs/models/gpt-6-luna",
   model: MODEL,
-  inputMicrosPerMillion: 200000,
-  cachedInputMicrosPerMillion: 20000,
-  outputMicrosPerMillion: 1200000,
+  inputMicrosPerMillion: 100000,
+  cachedInputMicrosPerMillion: 10000,
+  outputMicrosPerMillion: 500000,
 } as const;
 
 export function modelEstimate(

@@ -748,6 +748,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       ) : null}
       {dialog === "openai" ? (
         <OpenAISettingsDialog
+          model={state.model}
           request={request}
           close={() => setDialog(undefined)}
           refresh={refresh}

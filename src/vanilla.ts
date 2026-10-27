@@ -69,7 +69,13 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   });
   const input = `${run.snapshot.agent.task}\n\nProject: ${run.snapshot.project.origin}${login ? "\nTest login is in LUX_TEST_USERNAME and LUX_TEST_PASSWORD in your environment." : ""}`;
   try {
-    const session = await api.createVanilla(input, run.id, attempt, login);
+    const session = await api.createVanilla(
+      input,
+      run.id,
+      attempt,
+      login,
+      run.model,
+    );
     await attachSession(store, run, session);
   } catch (error) {
     if (

@@ -89,9 +89,10 @@ export class AgentsAPI {
     runId: string,
     attempt: string,
     login?: { username: string; password: string },
+    model: string = MODEL,
   ) {
     return this.client.beta.agents.sessions.create({
-      agent: { model: MODEL },
+      agent: { model },
       environment: {
         type: "openai_hosted",
         network: { access: "enabled" },
