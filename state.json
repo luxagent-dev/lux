@@ -345,7 +345,7 @@
     {
       "number": 124,
       "head": "01e480ef37901091a672aa049565f83b2ac9dcf2",
-      "phase": "testing",
+      "phase": "merging",
       "queuedAt": "2026-10-27T17:55:04.030Z",
       "separateRelease": false,
       "checkId": 122368783070,
@@ -356,7 +356,9 @@
         "base": "905846564c525d1235e82c1b14fc2605d1821bec",
         "head": "01e480ef37901091a672aa049565f83b2ac9dcf2",
         "branch": "lux-queue/candidate/124-01e480ef3790-905846564c52"
-      }
+      },
+      "integrationRunId": 40555646011,
+      "integrationConclusion": "success"
     },
     {
       "number": 125,
