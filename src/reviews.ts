@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { oldestReviewFirst } from "./review-order.ts";
 import { z } from "zod";
 import { ensure } from "./domain.ts";
 import {
@@ -78,6 +79,7 @@ export type Review = {
   id: string;
   title: string;
   sha: string;
+  createdAt?: string;
   url: string;
   draft: boolean;
   author?: string;
@@ -121,7 +123,7 @@ export async function listReviews(
     root = `/repos/${input.repository}`;
   const repo = await api(root);
   const pulls = await api(
-    `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&per_page=100&page=${input.page}`,
+    `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&sort=created&direction=asc&per_page=100&page=${input.page}`,
   );
   const hasMore = pulls.length === 100;
   if (input.number && !pulls.some((pr: any) => pr.number === input.number)) {
@@ -144,12 +146,14 @@ export async function listReviews(
         id: String(pr.number),
         title: pr.title,
         sha: pr.head.sha,
+        createdAt: pr.created_at,
         url: `https://github.com/${input.repository}/pull/${pr.number}`,
         draft: Boolean(pr.draft),
         author: pr.user.login,
         evidence: reviewEvidence(pr.body, pr.head.sha),
       }))
-      .filter((pr: Review) => pr.evidence !== null),
+      .filter((pr: Review) => pr.evidence !== null)
+      .sort(oldestReviewFirst),
   };
 }
 export async function decideReview(api: GithubRequest, raw: unknown) {

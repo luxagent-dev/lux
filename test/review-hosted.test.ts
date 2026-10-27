@@ -43,6 +43,7 @@ test(
       "\n```";
     const pr = {
       number: 7,
+      created_at: "2026-10-27T00:00:00Z",
       state: "open",
       draft: false,
       title: "Keep blue selected",
@@ -75,6 +76,7 @@ test(
       if (path === "/repos/owner/repo/pulls")
         return Response.json([
           pr,
+          { ...pr, number: 3, created_at: "2026-10-26T00:00:00Z" },
           { ...pr, number: 8, body: "Code review only" },
           { ...pr, number: 9, body: "```patch-review\ninvalid\n```" },
           { ...pr, number: 10, head: { sha: "b".repeat(40) } },
@@ -149,8 +151,11 @@ test(
       const list = await call("/reviews/search", "POST", input);
       assert.equal(list.status, 200);
       const feed = await list.json();
-      assert.equal(feed.bugs.length, 1);
-      assert.equal(feed.bugs[0].id, "7");
+      assert.equal(feed.bugs.length, 2);
+      assert.deepEqual(
+        feed.bugs.map((pr: { id: string }) => pr.id),
+        ["3", "7"],
+      );
       assert(!calls.some((call) => call.method !== "GET"));
       assert(feed.bugs[0].evidence.before.startsWith("/api/v1/reviews/media?"));
       assert(!JSON.stringify(feed).includes("private-review-token"));
@@ -219,7 +224,7 @@ test(
       assert.equal(toolFeed.status, 200);
       assert.deepEqual(
         toolFeed.result.bugs.map((pr: { id: string }) => pr.id),
-        ["7"],
+        ["3", "7"],
       );
       assert.equal(
         (
