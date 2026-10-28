@@ -440,6 +440,11 @@ try {
         await page.keyboard.press("ArrowRight");
         await page.waitForURL(reviewUrl(2));
         await page.locator('[data-recording-ready="true"]').waitFor();
+        assert(
+          await heading.evaluate(
+            (element) => element === document.activeElement,
+          ),
+        );
         for (const modifier of [
           "altKey",
           "ctrlKey",
@@ -538,6 +543,38 @@ try {
         await heading.focus();
         await page.keyboard.press("ArrowLeft");
         await page.waitForURL(reviewUrl(1));
+        if (width > 760) {
+          await page
+            .getByRole("button", { name: "Toggle review queue", exact: true })
+            .click();
+          await page.locator(".review-queue-entry").first().press("ArrowRight");
+          await page.waitForURL(reviewUrl(2));
+          const next = page.getByRole("button", {
+            name: "Next review",
+            exact: true,
+          });
+          assert(
+            await next.evaluate(
+              (element) => element === document.activeElement,
+            ),
+          );
+          const bounds = (await next.boundingBox())!;
+          const panel = (await page.locator(".review-main").boundingBox())!;
+          assert(
+            bounds.x >= panel.x &&
+              bounds.x + bounds.width <= panel.x + panel.width,
+          );
+          assert(
+            bounds.y >= panel.y &&
+              bounds.y + bounds.height <= panel.y + panel.height,
+          );
+          await audit("keyboard-queue-focus", true);
+          await next.press("ArrowLeft");
+          await page.waitForURL(reviewUrl(1));
+          await page
+            .getByRole("button", { name: "Close queue", exact: true })
+            .click();
+        }
         await page.goto(reviewUrl(20));
         await page.locator('[data-review-ready="true"]').waitFor();
         await heading.focus();
