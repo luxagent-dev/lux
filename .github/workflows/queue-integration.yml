@@ -16,10 +16,13 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_PODMAN_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-podman' || '' }}
+      CONTAINER_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-podman' || '' }}
+      LUX_WORKER_PLATFORM: linux/amd64
     steps:
       - name: Validate the candidate identity
         env:
@@ -47,12 +50,17 @@ jobs:
       - run: npm ci
       - name: Install worker and browser tools
         run: |
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+          if [ "$RUNNER_OS" = Linux ]; then
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+            fi
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt
           fi
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt
           scripts/ci-browser-tools.sh
+      - name: Start the local container host
+        id: local-host
+        run: bash scripts/ci-podman-machine.sh start
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
       - name: Save the checked worker and source receipt
@@ -92,6 +100,9 @@ jobs:
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
+      - name: Stop the local container host when it is idle
+        if: always() && steps.local-host.outcome == 'success'
+        run: bash scripts/ci-podman-machine.sh stop
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
