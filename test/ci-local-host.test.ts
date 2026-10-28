@@ -1,0 +1,170 @@
+// Failure cases: cleanup accepts a non-CI call or another workspace; macOS
+// cleanup uses unsupported shell commands; foreign resources are removed;
+// a shared machine is stopped; a job starts a second machine without need.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  writeFile,
+  copyFile,
+  rm,
+  realpath,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+
+async function fixture() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lux-ci-host-")));
+  await mkdir(join(root, "scripts"));
+  await mkdir(join(root, "bin"));
+  const instance = `lux-local-${createHash("sha256").update(root).digest("hex").slice(0, 16)}`;
+  const log = join(root, "calls.jsonl");
+  const state = join(root, "machine.json");
+  await writeFile(state, JSON.stringify({ running: false, busy: false }));
+  await writeFile(
+    join(root, "bin/podman"),
+    `#!${process.execPath}
+import fs from 'node:fs';
+const args=process.argv.slice(2);fs.appendFileSync(process.env.CI_TEST_LOG,JSON.stringify(args)+'\\n');
+if(args[0]==='--connection'){if(args[1]!=='lux-podman')process.exit(9);args.splice(0,2);}
+const state=JSON.parse(fs.readFileSync(process.env.CI_TEST_STATE,'utf8'));
+if(args[0]==='machine'){
+ if(args[2]!=='lux-podman')process.exit(9);
+ if(args[1]==='inspect')console.log(state.running?'running':'stopped');
+ else if(args[1]==='start'){if(state.running)process.exit(9);state.running=true;}
+ else if(args[1]==='stop'){if(state.busy)process.exit(9);state.running=false;}
+ else process.exit(9);
+ fs.writeFileSync(process.env.CI_TEST_STATE,JSON.stringify(state));
+}else if(args[0]==='ps'&&args.includes('--filter')){
+ if(!args.includes('label=lux_instance='+process.env.CI_TEST_INSTANCE))process.exit(9);
+ console.log('owned-container');
+}else if(args[0]==='ps'){
+ if(state.busy)console.log('foreign-container');
+}else if(args[0]==='volume'&&args[1]==='ls'){
+ if(!args.includes('label=lux_instance='+process.env.CI_TEST_INSTANCE))process.exit(9);
+ console.log('owned-volume');
+}else if(args[0]==='network'&&args[1]==='ls'){
+ if(!args.includes('label=lux_instance='+process.env.CI_TEST_INSTANCE))process.exit(9);
+ console.log('owned-network');
+}else if(args[0]==='image'&&args[1]==='exists'){process.exit(1);
+}else if(!['rm','volume','network'].includes(args[0]))process.exit(9);
+`,
+    { mode: 0o755 },
+  );
+  const env = {
+    ...process.env,
+    PATH: `${join(root, "bin")}:${process.env.PATH}`,
+    GITHUB_ACTIONS: "true",
+    GITHUB_WORKSPACE: root,
+    RUNNER_OS: "macOS",
+    RUNNER_TEMP: root,
+    LUX_PODMAN_CONNECTION: "lux-podman",
+    CI_TEST_LOG: log,
+    CI_TEST_STATE: state,
+    CI_TEST_INSTANCE: instance,
+  };
+  const run = async (name: string, args: string[] = [], overrides = {}) => {
+    await copyFile(`scripts/${name}`, join(root, "scripts", name));
+    return spawnSync("/bin/bash", [join(root, "scripts", name), ...args], {
+      env: { ...env, ...overrides },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+  };
+  const calls = async (): Promise<string[][]> => {
+    try {
+      return (await readFile(log, "utf8"))
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  };
+  return {
+    root,
+    state,
+    run,
+    calls,
+    close: () => rm(root, { recursive: true, force: true }),
+  };
+}
+
+test("CI cleanup removes only this job's resources on Linux and macOS", async () => {
+  for (const RUNNER_OS of ["Linux", "macOS"]) {
+    const f = await fixture();
+    try {
+      const result = await f.run("ci-clean-local.sh", [], { RUNNER_OS });
+      assert.equal(result.status, 0, result.stderr);
+      const calls = await f.calls();
+      assert(
+        calls.some(
+          (args) => args.includes("owned-container") && args.includes("rm"),
+        ),
+      );
+      assert(
+        calls.some(
+          (args) => args.includes("owned-volume") && args.includes("rm"),
+        ),
+      );
+      assert(
+        !calls.some((args) => args.some((arg) => arg.includes("foreign"))),
+      );
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("CI cleanup rejects other workspaces and non-CI calls before using Podman", async () => {
+  for (const overrides of [
+    { GITHUB_ACTIONS: "false" },
+    { GITHUB_WORKSPACE: "/" },
+    { RUNNER_OS: "Windows" },
+  ]) {
+    const f = await fixture();
+    try {
+      assert.notEqual(
+        (await f.run("ci-clean-local.sh", [], overrides)).status,
+        0,
+      );
+      assert.deepEqual(await f.calls(), []);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("CI stops only a machine it started and keeps a machine that is in use", async () => {
+  for (const initial of [
+    { running: false, busy: false },
+    { running: true, busy: false },
+    { running: false, busy: true },
+  ]) {
+    const f = await fixture();
+    try {
+      await writeFile(f.state, JSON.stringify(initial));
+      const start = await f.run("ci-podman-machine.sh", ["start"]);
+      assert.equal(start.status, 0, start.stderr);
+      const stop = await f.run("ci-podman-machine.sh", ["stop"]);
+      assert.equal(stop.status, 0, stop.stderr);
+      const calls = await f.calls();
+      assert.equal(
+        calls.some((args) => args.includes("start")),
+        !initial.running,
+      );
+      assert.equal(
+        calls.some((args) => args.includes("stop")),
+        !initial.running && !initial.busy,
+      );
+    } finally {
+      await f.close();
+    }
+  }
+});

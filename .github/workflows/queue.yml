@@ -19,7 +19,7 @@ permissions:
 jobs:
   control:
     if: vars.QUEUE_ENABLED == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     environment: Queue control
     steps:
