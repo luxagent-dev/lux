@@ -1427,12 +1427,6 @@ pre {
 .dialog-heading h2 {
   margin: 0;
 }
-.dialog-heading .control-tooltip > [role="tooltip"] {
-  top: calc(100% + 8px);
-  right: 0;
-  bottom: auto;
-  left: auto;
-}
 .dialog-heading p {
   max-width: 620px;
   margin: 5px 0 0;
@@ -1509,6 +1503,9 @@ pre {
 }
 .connection-controls[open] > * + * {
   margin-top: 12px;
+}
+.connection-controls:not([open]) > :not(summary) {
+  display: none;
 }
 .chat-actions {
   display: flex;

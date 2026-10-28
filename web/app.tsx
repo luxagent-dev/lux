@@ -233,6 +233,10 @@ export function Dashboard({
     }
   }, []);
   const [alertAgentId, setAlertAgentId] = useState<string>();
+  const closeConnections = () => {
+    setDialog(undefined);
+    setAlertAgentId(undefined);
+  };
   const [deploymentAgentId, setDeploymentAgentId] = useState<string>();
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
@@ -879,16 +883,13 @@ export function Dashboard({
         </DeferredContent>
       ) : null}
       {dialog === "integrations" ? (
-        <DeferredContent close={() => setDialog(undefined)}>
+        <DeferredContent close={closeConnections}>
           <ConnectionsDialog
             request={request}
             agents={state?.agents || []}
             projects={state?.projects || []}
             hosted={!!state?.hosted}
-            close={() => {
-              setDialog(undefined);
-              setAlertAgentId(undefined);
-            }}
+            close={closeConnections}
             notify={notify}
             agentId={alertAgentId}
           />
@@ -1591,7 +1592,9 @@ function AgentView({
           title={`Schedule disabled: ${agent.scheduleDisabledReason}`}
         />
       ) : null}
-      <Repairs projectId={agent.projectId} request={request} />
+      <DeferredContent>
+        <Repairs projectId={agent.projectId} request={request} />
+      </DeferredContent>
       <div className="detail-grid">
         <LayerCard className="panel">
           <h3>Runs</h3>
@@ -2327,12 +2330,14 @@ function FindingView({
           </DeferredContent>
         ) : null}
         {canVerify && finding.status === "confirmed" ? (
-          <Repairs
-            projectId={finding.projectId}
-            findingId={finding.id}
-            request={request}
-            onChange={() => void refresh(true)}
-          />
+          <DeferredContent>
+            <Repairs
+              projectId={finding.projectId}
+              findingId={finding.id}
+              request={request}
+              onChange={() => void refresh(true)}
+            />
+          </DeferredContent>
         ) : null}
         {canVerify ? (
           <FindingResolution
