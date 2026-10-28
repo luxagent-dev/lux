@@ -114,3 +114,6 @@ jobs:
             test-results/provider-billing/
             test-results/queue/
           retention-days: 14
+      - name: Remove generated job build files
+        if: always() && runner.environment == 'self-hosted'
+        run: bash scripts/ci-clean-local.sh build

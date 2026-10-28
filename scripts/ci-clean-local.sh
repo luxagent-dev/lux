@@ -10,6 +10,14 @@ if [[ "$(pwd -P)" != "$(realpath "$GITHUB_WORKSPACE")" ]]; then
   echo "Local test cleanup requires the job workspace." >&2
   exit 1
 fi
+if [[ "${1:-}" == build ]]; then
+  node --input-type=module - <<'JS'
+  import {rm} from 'node:fs/promises';
+  for (const path of ['node_modules','dist','.next'])
+    await rm(path,{recursive:true,force:true});
+JS
+  exit 0
+fi
 instance="$(node -e 'const {createHash}=require("node:crypto"); process.stdout.write("lux-local-"+createHash("sha256").update(process.cwd()).digest("hex").slice(0,16))')"
 engine=(podman)
 if [[ -n "${LUX_PODMAN_CONNECTION:-}" ]]; then
