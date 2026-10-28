@@ -46,7 +46,8 @@ export async function performanceDatabase() {
   });
   const close = async () => {
     await pool.end();
-    server.kill("SIGINT");
+    // Let pool clients finish closing before PostgreSQL exits.
+    server.kill("SIGTERM");
     if (server.exitCode === null)
       await new Promise<void>((resolve) =>
         server.once("exit", () => resolve()),
