@@ -37,6 +37,7 @@ if(args[0]==='machine'){
  if(args[1]==='inspect')console.log(state.running?'running':'stopped');
  else if(args[1]==='start'){if(state.running)process.exit(9);state.running=true;}
  else if(args[1]==='stop'){if(state.busy)process.exit(9);state.running=false;}
+ else if(args[1]==='ssh'){if(state.busy||!args.includes('fstrim'))process.exit(9);if(state.trimFailed)process.exit(7);}
  else process.exit(9);
  fs.writeFileSync(process.env.CI_TEST_STATE,JSON.stringify(state));
 }else if(args[0]==='ps'&&args.includes('--filter')){
@@ -141,11 +142,42 @@ test("CI cleanup rejects other workspaces and non-CI calls before using Podman",
   }
 });
 
+test("CI build cleanup keeps source, data, and reports", async () => {
+  const f = await fixture();
+  try {
+    for (const name of [
+      "node_modules",
+      "dist",
+      ".next",
+      "data",
+      "test-results",
+    ]) {
+      await mkdir(join(f.root, name));
+      await writeFile(join(f.root, name, "record"), "keep");
+    }
+    const result = await f.run("ci-clean-local.sh", ["build"]);
+    assert.equal(result.status, 0, result.stderr);
+    for (const name of ["node_modules", "dist", ".next"])
+      await assert.rejects(readFile(join(f.root, name, "record")), {
+        code: "ENOENT",
+      });
+    for (const name of ["data", "test-results"])
+      assert.equal(
+        await readFile(join(f.root, name, "record"), "utf8"),
+        "keep",
+      );
+    assert.deepEqual(await f.calls(), []);
+  } finally {
+    await f.close();
+  }
+});
+
 test("CI stops only a machine it started and keeps a machine that is in use", async () => {
   for (const initial of [
     { running: false, busy: false },
     { running: true, busy: false },
     { running: false, busy: true },
+    { running: false, busy: false, trimFailed: true },
   ]) {
     const f = await fixture();
     try {
@@ -163,6 +195,28 @@ test("CI stops only a machine it started and keeps a machine that is in use", as
         calls.some((args) => args.includes("stop")),
         !initial.running && !initial.busy,
       );
+      assert.equal(
+        calls.some((args) => args.includes("fstrim")),
+        !initial.running && !initial.busy,
+      );
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("CI rejects low disk space before a job starts", async () => {
+  for (const free of [8 * 1024 * 1024, 1024 * 1024]) {
+    const f = await fixture();
+    try {
+      await writeFile(
+        join(f.root, "bin/df"),
+        `#!/bin/bash\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\necho 'disk 20000000 1000000 ${free} 1% /'\n`,
+        { mode: 0o755 },
+      );
+      const result = await f.run("ci-runner-admission.sh");
+      assert.equal(result.status === 0, free >= 6 * 1024 * 1024, result.stderr);
+      assert.deepEqual(await f.calls(), []);
     } finally {
       await f.close();
     }

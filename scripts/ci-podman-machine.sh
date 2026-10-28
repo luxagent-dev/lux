@@ -29,6 +29,9 @@ case "${1:-}" in
     if [[ -f "$marker" ]]; then
       [[ "$(cat "$marker")" == "$machine" ]]
       if [[ -z "$(podman --connection "$connection" ps -q)" ]]; then
+        if ! podman machine ssh "$machine" sudo fstrim -a; then
+          echo "Could not release unused VM disk blocks." >&2
+        fi
         podman machine stop "$machine"
       else
         echo "The container host is still in use; keep it running."
