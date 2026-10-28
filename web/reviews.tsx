@@ -429,6 +429,7 @@ function ReviewSession({
       )
         return;
       event.preventDefault();
+      if (target.closest(".review-queue-entry")) button.focus();
       button.click();
     };
     document.addEventListener("keydown", onKeyDown);
