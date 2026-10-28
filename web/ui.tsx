@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type KeyboardEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -65,12 +66,22 @@ export function TruncatedText({
 export function ControlTooltip({
   label,
   children,
+  portal = false,
 }: {
   label: string;
-  children: ReactElement<{ "data-ui-tooltip"?: string }>;
+  children: ReactElement<{
+    "data-ui-tooltip"?: string;
+    "aria-describedby"?: string;
+  }>;
+  portal?: boolean;
 }) {
   const id = useId();
+  const anchor = useRef<HTMLSpanElement>(null);
   const tooltip = useRef<HTMLSpanElement>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    if (portal) setMounted(true);
+  }, [portal]);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -80,6 +91,12 @@ export function ControlTooltip({
     const position = () => {
       const element = tooltip.current;
       if (!element) return;
+      if (portal && anchor.current) {
+        const rect = anchor.current.getBoundingClientRect();
+        element.style.left = `${Math.max(8, Math.min(rect.right + 8, innerWidth - element.offsetWidth - 8))}px`;
+        element.style.top = `${Math.max(8, Math.min(rect.top + (rect.height - element.offsetHeight) / 2, innerHeight - element.offsetHeight - 8))}px`;
+        return;
+      }
       Object.assign(element.style, {
         left: "",
         right: "",
@@ -116,9 +133,21 @@ export function ControlTooltip({
       window.removeEventListener("scroll", position, true);
       document.removeEventListener("keydown", dismiss);
     };
-  }, [visible, label]);
+  }, [visible, label, portal, mounted]);
+  const content = (
+    <span
+      ref={tooltip}
+      id={id}
+      role="tooltip"
+      className={portal ? "portal-control-tooltip" : undefined}
+      style={portal ? { display: visible ? "block" : "none" } : undefined}
+    >
+      {label}
+    </span>
+  );
   return (
     <span
+      ref={anchor}
       className="control-tooltip"
       data-dismissed={dismissed || undefined}
       onMouseEnter={() => {
@@ -132,10 +161,11 @@ export function ControlTooltip({
       }}
       onBlur={() => setFocused(false)}
     >
-      {cloneElement(children, { "data-ui-tooltip": id })}
-      <span ref={tooltip} id={id} role="tooltip">
-        {label}
-      </span>
+      {cloneElement(children, {
+        "data-ui-tooltip": id,
+        ...(portal ? { "aria-describedby": id } : {}),
+      })}
+      {portal && mounted ? createPortal(content, document.body) : content}
     </span>
   );
 }

@@ -24,6 +24,9 @@
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "test:browser": "node test/queue-register-browser.ts && node test/review-description-browser.ts && node test/portrait-browser.ts && node test/browser-check.ts && node test/finding-history-browser.ts && node test/product-contract-browser.ts && node test/payment-choice-browser.ts && node test/repair-browser.ts && node test/review-browser.ts && node test/usage-browser.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
+    "test:performance": "node test/performance-browser.ts",
+    "test:performance-recovery": "node test/performance-recovery.ts && node test/performance-render.ts",
+    "test:performance-ui": "node test/performance-ui.mjs",
     "test:live": "node --env-file-if-exists=.env.local test/live-check.ts",
     "demo": "node test/target.ts",
     "doctor": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/doctor.ts",
@@ -42,7 +45,6 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
-    "@base-ui/react": "1.8.0",
     "@clerk/nextjs": "^7.9.2",
     "@cloudflare/kumo": "^2.13.2",
     "@modelcontextprotocol/sdk": "^1.27.1",
