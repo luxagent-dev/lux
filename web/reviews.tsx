@@ -19,6 +19,7 @@ import {
 } from "./review-comparison.tsx";
 import { navigate, type RequestFn } from "./model.ts";
 import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
+import { oldestReviewFirst } from "../src/review-order.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
 import {
   IconChevronDownOutline18 as ChevronDown,
@@ -389,6 +390,51 @@ function ReviewSession({
   const bug = bugs.find((item) => item.id === selectedId),
     index = bugs.findIndex((item) => item.id === selectedId);
   useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        !["ArrowLeft", "ArrowRight"].includes(event.key) ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        document.fullscreenElement ||
+        !(target instanceof HTMLElement) ||
+        (target !== document.body && !root.current?.contains(target)) ||
+        target.isContentEditable ||
+        target.closest(
+          'input, textarea, select, video, audio, .video-window, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
+        )
+      )
+        return;
+      if (
+        [
+          ...document.querySelectorAll(
+            '[role="menu"], [role="dialog"], [role="listbox"]',
+          ),
+        ].some((layer) => layer.getClientRects().length)
+      )
+        return;
+      const button = root.current?.querySelector<HTMLButtonElement>(
+        `button[aria-keyshortcuts="${event.key}"]`,
+      );
+      if (
+        !button ||
+        button.disabled ||
+        button.closest("[inert]") ||
+        !button.getClientRects().length
+      )
+        return;
+      event.preventDefault();
+      button.click();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+  useEffect(() => {
     const label = navigationFocus.current;
     if (!label) return;
     navigationFocus.current = null;
@@ -478,7 +524,9 @@ function ReviewSession({
           (order.current.indexOf(a.id) < 0
             ? 1e6
             : order.current.indexOf(a.id)) -
-          (order.current.indexOf(b.id) < 0 ? 1e6 : order.current.indexOf(b.id)),
+            (order.current.indexOf(b.id) < 0
+              ? 1e6
+              : order.current.indexOf(b.id)) || oldestReviewFirst(a, b),
       );
       const preferred = requestedNumber || selectedId;
       const selected = next.find((item) => item.id === preferred) || next[0];
@@ -584,13 +632,22 @@ function ReviewSession({
     onClick: () => void,
     disabled = false,
     className = "",
+    shortcut?: "ArrowLeft" | "ArrowRight",
   ) {
     return (
-      <ControlTooltip key={label} label={label}>
+      <ControlTooltip
+        key={label}
+        label={
+          shortcut
+            ? `${label} (${shortcut === "ArrowLeft" ? "Left arrow" : "Right arrow"})`
+            : label
+        }
+      >
         <Button
           variant="ghost"
           shape="square"
           aria-label={label}
+          aria-keyshortcuts={shortcut}
           disabled={disabled}
           onClick={onClick}
           className={className}
@@ -625,12 +682,16 @@ function ReviewSession({
           <Previous />,
           () => select(bugs[index - 1]!.id),
           unavailable || index <= 0,
+          "",
+          "ArrowLeft",
         )}
         {icon(
           "Next review",
           <Next />,
           () => select(bugs[index + 1]!.id),
           unavailable || index >= bugs.length - 1,
+          "",
+          "ArrowRight",
         )}
       </div>
       <div className="primary-actions">
@@ -863,7 +924,6 @@ function ReviewSession({
           ) : !bug ? (
             <div className="review-empty">
               <h3>Nothing waiting for review</h3>
-              <p>No open PRs target {feed?.targetBranch}.</p>
             </div>
           ) : !bug.evidence ? (
             <div className="review-empty">

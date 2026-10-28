@@ -3,7 +3,7 @@ on:
   pull_request_target:
     types: [labeled, synchronize, ready_for_review, closed]
   workflow_run:
-    workflows: [Check, Queue integration]
+    workflows: [Check, Queue integration, Queued production release]
     types: [completed]
   workflow_dispatch:
     inputs:

@@ -24,6 +24,7 @@ const sha = "a".repeat(40),
   calls: any[] = [];
 let empty = false,
   offPage = false,
+  paged = false,
   fail = false,
   connected = true,
   mediaFailed = false;
@@ -35,6 +36,7 @@ let pulls: any[] = [];
 const reset = () => {
   pulls = Array.from({ length: 20 }, (_, i) => ({
     number: i + 1,
+    created_at: new Date(Date.UTC(2026, 9, 1) + i * 1000).toISOString(),
     title: i
       ? "Keep the latest selected palette " + (i + 1)
       : "Separate removal from saved-palette actions",
@@ -95,10 +97,32 @@ const api = async (path: string, method = "GET", body?: any): Promise<any> => {
       permissions: { push: true },
       allow_squash_merge: true,
     };
-  if (path.includes("/pulls?"))
-    return empty
-      ? []
-      : pulls.filter((p) => p.state === "open" && (!offPage || p.number !== 2));
+  if (path.includes("/pulls?")) {
+    const query = new URL(path, "https://api.github.com").searchParams;
+    const rows = paged
+      ? query.get("page") === "1"
+        ? [
+            pulls[0],
+            pulls[1],
+            ...Array.from({ length: 98 }, (_, i) => ({
+              ...pulls[1],
+              number: i + 1000,
+              body: "Code review only",
+              created_at: new Date(
+                Date.UTC(2026, 9, 1) + 1000 + i,
+              ).toISOString(),
+            })),
+          ]
+        : pulls.slice(2, 19)
+      : empty
+        ? []
+        : pulls.filter(
+            (p) => p.state === "open" && (!offPage || p.number !== 2),
+          );
+    return query.get("sort") === "created" && query.get("direction") === "asc"
+      ? rows
+      : [...rows].reverse();
+  }
   if (path.endsWith("/check-runs?per_page=100"))
     return {
       total_count: 1,
@@ -198,6 +222,9 @@ const lintBin = execFileSync(
 const { checkPage } = await import(
   resolve(dirname(realpathSync(lintBin)), "../src/index.js")
 );
+const { expectUI } = await import(
+  resolve(dirname(realpathSync(lintBin)), "../src/playwright.js")
+);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
@@ -292,6 +319,37 @@ try {
       if (!headingOnly && !tooltipsOnly) {
         const reviewUrl = (number: number) =>
           `${app.origin}/reviews/${headingRepository}/pull/${number}`;
+        paged = true;
+        await page.goto(reviewUrl(20));
+        await page
+          .getByRole("heading", {
+            name: "Keep the latest selected palette 20",
+            exact: true,
+          })
+          .waitFor();
+        if (width < 761)
+          await page
+            .getByRole("button", { name: "Toggle review queue", exact: true })
+            .click();
+        await page
+          .getByRole("button", { name: "Load more PRs", exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: "Load more PRs", exact: true })
+          .waitFor({ state: "hidden" });
+        assert.deepEqual(
+          await page
+            .locator(".review-queue-entry")
+            .evaluateAll((nodes) =>
+              nodes.map((node) =>
+                Number(node.textContent!.match(/PR #(\d+)/)![1]),
+              ),
+            ),
+          Array.from({ length: 20 }, (_, i) => i + 1),
+        );
+        assert.equal(page.url(), reviewUrl(20));
+        await audit("chronological-pagination");
+        paged = false;
         offPage = true;
         await page.goto(reviewUrl(2));
         await page
@@ -305,7 +363,7 @@ try {
         await page
           .getByRole("button", { name: "Next review", exact: true })
           .click();
-        await page.waitForURL(reviewUrl(1));
+        await page.waitForURL(reviewUrl(3));
         await page.goBack();
         await page
           .getByRole("heading", {
@@ -316,18 +374,18 @@ try {
         await page.goForward();
         await page
           .getByRole("heading", {
-            name: "Separate removal from saved-palette actions",
+            name: "Keep the latest selected palette 3",
             exact: true,
           })
           .waitFor();
         await page.reload();
         await page
           .getByRole("heading", {
-            name: "Separate removal from saved-palette actions",
+            name: "Keep the latest selected palette 3",
             exact: true,
           })
           .waitFor();
-        assert.equal(page.url(), reviewUrl(1));
+        assert.equal(page.url(), reviewUrl(3));
         await audit("restored-review");
         await page.getByRole("button", { name: "Agents", exact: true }).click();
         await page
@@ -337,11 +395,11 @@ try {
         await page.goBack();
         await page
           .getByRole("heading", {
-            name: "Separate removal from saved-palette actions",
+            name: "Keep the latest selected palette 3",
             exact: true,
           })
           .waitFor();
-        assert.equal(page.url(), reviewUrl(1));
+        assert.equal(page.url(), reviewUrl(3));
         await page.goto(reviewUrl(9999));
         await page
           .getByRole("heading", { name: "Could not load GitHub", exact: true })
@@ -426,6 +484,147 @@ try {
         await page
           .getByRole("button", { name: "Close queue", exact: true })
           .click();
+      }
+      if (!headingOnly && !tooltipsOnly) {
+        const reviewUrl = (number: number) =>
+          `${app.origin}/reviews/${headingRepository}/pull/${number}`;
+        const heading = page.locator(".review-title h2");
+        await heading.focus();
+        await page.keyboard.press("ArrowLeft");
+        assert.equal(page.url(), reviewUrl(1));
+        await page.keyboard.press("ArrowRight");
+        await page.waitForURL(reviewUrl(2));
+        await page.locator('[data-recording-ready="true"]').waitFor();
+        for (const modifier of [
+          "altKey",
+          "ctrlKey",
+          "metaKey",
+          "shiftKey",
+          "repeat",
+          "isComposing",
+        ])
+          await heading.dispatchEvent("keydown", {
+            key: "ArrowRight",
+            [modifier]: true,
+          });
+        assert.equal(page.url(), reviewUrl(2));
+        for (const [label, key, hint] of [
+          ["Previous review", "ArrowLeft", "Left arrow"],
+          ["Next review", "ArrowRight", "Right arrow"],
+        ]) {
+          const button = page.getByRole("button", { name: label, exact: true });
+          assert.equal(await button.getAttribute("aria-keyshortcuts"), key);
+          await button.focus();
+          const tooltip = page.getByRole("tooltip", {
+            name: `${label} (${hint})`,
+            exact: true,
+          });
+          await tooltip.waitFor();
+          await audit(`keyboard-${key}-tooltip`, true);
+          const bounds = (await tooltip.boundingBox())!;
+          const panel = (await page.locator(".review-main").boundingBox())!;
+          assert(
+            bounds.x >= panel.x &&
+              bounds.x + bounds.width <= panel.x + panel.width,
+          );
+        }
+        const slider = page.getByRole("slider");
+        await slider.press("Home");
+        await slider.press("ArrowRight");
+        assert.equal(page.url(), reviewUrl(2));
+        await page.getByRole("tab", { name: "Before", exact: true }).focus();
+        await page.keyboard.press("ArrowRight");
+        assert.equal(page.url(), reviewUrl(2));
+        await page.locator(".video-window:visible").first().focus();
+        await page.keyboard.press("ArrowRight");
+        assert.equal(page.url(), reviewUrl(2));
+        await page
+          .getByRole("button", { name: "Request changes", exact: true })
+          .click();
+        const feedback = page.getByRole("textbox", {
+          name: "What should change?",
+          exact: true,
+        });
+        await feedback.fill("Keep both recordings visible.");
+        await feedback.press("Home");
+        await feedback.press("ArrowRight");
+        assert.equal(
+          await feedback.evaluate(
+            (element: HTMLTextAreaElement) => element.selectionStart,
+          ),
+          1,
+        );
+        await page
+          .locator("body")
+          .dispatchEvent("keydown", { key: "ArrowRight" });
+        assert.equal(page.url(), reviewUrl(2));
+        await audit("keyboard-feedback");
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await page
+          .getByRole("button", { name: "More review actions", exact: true })
+          .click();
+        await page.getByRole("menu").waitFor();
+        await page.keyboard.press("ArrowLeft");
+        assert.equal(page.url(), reviewUrl(2));
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").waitFor({ state: "hidden" });
+        await page
+          .getByRole("button", { name: "Fullscreen", exact: true })
+          .click();
+        await page.waitForFunction(
+          () =>
+            !!document.fullscreenElement ||
+            document
+              .querySelector(".comparison-player")
+              ?.getAttribute("data-expanded") === "true",
+        );
+        await page.keyboard.press("ArrowLeft");
+        assert.equal(page.url(), reviewUrl(2));
+        await page
+          .getByRole("button", { name: "Exit fullscreen", exact: true })
+          .click();
+        await page.waitForFunction(
+          () =>
+            !document.fullscreenElement &&
+            document
+              .querySelector(".comparison-player")
+              ?.getAttribute("data-expanded") !== "true",
+        );
+        await heading.focus();
+        await page.keyboard.press("ArrowLeft");
+        await page.waitForURL(reviewUrl(1));
+        await page.goto(reviewUrl(20));
+        await page.locator('[data-review-ready="true"]').waitFor();
+        await heading.focus();
+        await page.keyboard.press("ArrowRight");
+        assert.equal(page.url(), reviewUrl(20));
+        await page.keyboard.press("ArrowLeft");
+        await page.waitForURL(reviewUrl(19));
+        await audit("keyboard-queue-navigation");
+        await expectUI(
+          page,
+          {
+            attach: async (
+              _name: string,
+              attachment: { body: string | Buffer },
+            ) =>
+              writeFile(
+                `${output}/${width}-${theme}-keyboard-attachment.json`,
+                attachment.body,
+              ),
+          },
+          policy,
+        );
+        await page.goto(reviewUrl(1));
+        await page.locator('img[alt^="After fix"]').waitFor();
+        await page
+          .getByRole("button", { name: "Close description", exact: true })
+          .click();
+        await page.getByRole("tab", { name: "After", exact: true }).click();
+        if (width > 760)
+          await page
+            .getByRole("button", { name: "Close queue", exact: true })
+            .click();
       }
       {
         for (const name of [
@@ -707,6 +906,16 @@ try {
         .click();
       await page.locator(".review-queue-entry").first().waitFor();
       assert.equal(await page.locator(".review-queue-entry").count(), 20);
+      assert.deepEqual(
+        await page
+          .locator(".review-queue-entry")
+          .evaluateAll((nodes) =>
+            nodes.map((node) =>
+              Number(node.textContent!.match(/PR #(\d+)/)![1]),
+            ),
+          ),
+        Array.from({ length: 20 }, (_, i) => i + 1),
+      );
       await audit("queue-expanded");
       await page.locator(".review-queue-entry").last().focus();
       await page.waitForFunction(
@@ -887,13 +1096,21 @@ try {
       const savedBody = current.body;
       current.body = "";
       await headerAction("Refresh queue");
-      await page
-        .getByRole("heading", {
-          name: "Comparison evidence is missing",
-          exact: true,
-        })
-        .waitFor();
-      await audit("missing-evidence");
+      await page.waitForURL(
+        (url) =>
+          /\/pull\/\d+$/.test(url.pathname) &&
+          !url.pathname.endsWith("/pull/3"),
+      );
+      assert.equal(
+        await page
+          .getByRole("heading", {
+            name: "Comparison evidence is missing",
+            exact: true,
+          })
+          .count(),
+        0,
+      );
+      await audit("ineligible-evidence-excluded");
       current.body = savedBody;
       mediaFailed = true;
       await headerAction("Refresh queue");
@@ -910,15 +1127,26 @@ try {
         .getByRole("heading", { name: "Could not load GitHub" })
         .waitFor();
       await audit("load-error");
+      const failedUrl = page.url();
+      await page.keyboard.press("ArrowRight");
+      assert.equal(page.url(), failedUrl);
       fail = false;
-      empty = true;
+      pulls.forEach((pr) => {
+        pr.body = "";
+      });
       await page
         .getByRole("button", { name: "Try again", exact: true })
         .click();
       await page
         .getByRole("heading", { name: "Nothing waiting for review" })
         .waitFor();
-      await audit("empty");
+      assert.equal(
+        await page
+          .getByText("No open PRs target main.", { exact: true })
+          .count(),
+        0,
+      );
+      await audit("no-comparison-evidence");
       connected = false;
       await page.reload();
       await page
