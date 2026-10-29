@@ -6,6 +6,13 @@ import { workerEstimate, workerPrice, workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
 
 export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
+export const PREPAID_RUN_UNAVAILABLE =
+  "Prepaid runs are unavailable because Lux cannot enforce a hard spending limit.";
+
+export function requirePrepaidRunAvailability(method: PaymentMethod) {
+  ensure(method !== "prepaid", PREPAID_RUN_UNAVAILABLE, 409);
+}
+
 export function selectedPaymentMethod(method?: PaymentMethod): PaymentMethod {
   const selected = method ?? (prepaidMode() ? "prepaid" : "customer_key");
   ensure(
@@ -66,7 +73,7 @@ export function prepaidReserveMicros(
 export async function reservePrepaid(store: PostgresStore, run: Run) {
   if (
     runBillingMode(run) !== "prepaid" ||
-    (run.fixCheck && run.billing?.usageVersion !== 2)
+    (run.fixCheck && !run.billing?.usageVersion)
   )
     return run;
   const budget = prepaidBudgetCents(run.snapshot.agent.maxCostCents);
@@ -74,7 +81,7 @@ export async function reservePrepaid(store: PostgresStore, run: Run) {
     budget,
     run.billing?.budgetIncludesMarkup ? 0 : runMarkupPercent(run),
   );
-  if (run.billing?.usageVersion === 2) {
+  if (run.billing?.usageVersion) {
     const price = workerPrice();
     ensure(price, "Worker price is unavailable.", 503);
     const maximum = workerEstimate(
@@ -161,7 +168,7 @@ function billableSession(rows: UsageRow[], model: string) {
 export async function settlePrepaid(store: PostgresStore, run: Run) {
   if (
     runBillingMode(run) !== "prepaid" ||
-    (run.fixCheck && run.billing?.usageVersion !== 2)
+    (run.fixCheck && !run.billing?.usageVersion)
   )
     return;
   await store.transaction(async () => {
@@ -211,7 +218,7 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
       );
       return;
     }
-    const funded = run.billing?.usageVersion === 2;
+    const funded = Boolean(run.billing?.usageVersion);
     let infrastructure = 0;
     if (funded) {
       const pending = await store.query(
@@ -271,6 +278,15 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
     }
     ensure(Number.isSafeInteger(charged), "Provider usage is too large.", 502);
     const reserved = Number(reservation.reserved_usd_micros);
+    const overrun =
+      run.billing?.usageVersion !== 2 && run.billing?.budgetIncludesMarkup
+        ? Math.max(0, charged - reserved)
+        : 0;
+    if (overrun) {
+      // Lux covers work in flight when the managed session reaches its limit.
+      if (!funded) await coverBudgetOverrun(store, run.id, overrun);
+      charged = reserved;
+    }
     if (funded) {
       ensure(
         charged <= reserved,
@@ -299,15 +315,6 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
           },
         ],
       );
-    }
-    const overrun =
-      !funded && run.billing?.budgetIncludesMarkup
-        ? Math.max(0, charged - reserved)
-        : 0;
-    if (overrun) {
-      // Lux covers provider work already in flight when the budget stop occurs.
-      await coverBudgetOverrun(store, run.id, overrun);
-      charged = reserved;
     }
     const adjustment = reserved - charged;
     const balance = Number(account.available_usd_micros);

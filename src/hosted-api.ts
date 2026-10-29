@@ -53,6 +53,7 @@ import {
 import {
   prepaidReserveMicros,
   selectedPaymentMethod,
+  PREPAID_RUN_UNAVAILABLE,
   fundedRunMinutes,
 } from "./prepaid.ts";
 import {
@@ -1376,12 +1377,9 @@ export async function hostedAPI(
       });
     if (process.env.LUX_BILLING_MODE === "prepaid") {
       result.checks.push({
-        label: "Bounded usage",
-        status: result.agent.mode === "vanilla" ? "fail" : "pass",
-        detail:
-          result.agent.mode === "vanilla"
-            ? "Prepaid credits require bounded browser, API, or software tools."
-            : "Model requests have explicit input and output limits.",
+        label: "Provider spending limit",
+        status: "fail",
+        detail: PREPAID_RUN_UNAVAILABLE,
       });
       const balance = await billingStatus(store);
       result.checks.push({

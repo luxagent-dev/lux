@@ -42,7 +42,7 @@ export function workerCharge(
   run: Pick<Run, "billing"> | undefined,
   micros: number,
 ) {
-  return run?.billing?.usageVersion === 2
+  return run?.billing?.usageVersion
     ? Math.ceil((micros * (100 + run.billing.markupPercent)) / 100)
     : micros;
 }
@@ -309,7 +309,7 @@ export async function runCost(store: PostgresStore, run: Run) {
   const budgetCents = runCostLimit(run);
   let prepaid;
   let fundedUnknown = false;
-  if (run.billing?.usageVersion === 2) {
+  if (run.billing?.usageVersion) {
     const reservation = (
       await store.query(
         "SELECT reserved_usd_micros,charged_usd_micros,uncovered_usd_micros,metering_unknown,settled_at FROM lux_prepaid_reservations WHERE owner=$1 AND run_id=$2",
@@ -361,10 +361,9 @@ export async function runCost(store: PostgresStore, run: Run) {
     },
     worker: {
       estimatedMicros: workerCharge(run, workerMicros),
-      payer:
-        run.billing?.usageVersion === 2
-          ? ("customer" as const)
-          : ("lux" as const),
+      payer: run.billing?.usageVersion
+        ? ("customer" as const)
+        : ("lux" as const),
       chargedMinutes: workerMinutes,
     },
     sandbox: {

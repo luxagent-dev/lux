@@ -12,7 +12,8 @@ import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { enqueue } from "../src/hosted-runs.ts";
-import { accountProvider } from "../src/account-openai.ts";
+import { accountProvider, checkModelAccess } from "../src/account-openai.ts";
+import { savedPrepaidRun } from "./saved-prepaid-run.ts";
 import { hostedAPI, csrf } from "../src/hosted-api.ts";
 
 test(
@@ -170,7 +171,14 @@ test(
                 c.detail.includes(model),
             ),
           );
-          await assert.rejects(enqueue(store, agent.id), new RegExp(model));
+          await assert.rejects(
+            checkModelAccess(store, model, "prepaid"),
+            new RegExp(model),
+          );
+          await assert.rejects(
+            enqueue(store, agent.id),
+            /prepaid.*unavailable|spending limit/i,
+          );
           assert.deepEqual(
             (
               await store.query(
@@ -185,9 +193,18 @@ test(
         const preflight = await (
           await api(`/agents/${agent.id}/preflight`, {})
         ).json();
-        assert.equal(preflight.ready, true);
+        assert.equal(preflight.ready, false);
+        assert(
+          preflight.checks.some(
+            (c: any) => c.label === "OpenAI access" && c.status === "pass",
+          ),
+        );
         assert.equal(preflight.model, model);
-        const run = await enqueue(store, agent.id);
+        await assert.rejects(
+          enqueue(store, agent.id),
+          /prepaid.*unavailable|spending limit/i,
+        );
+        const run = await savedPrepaidRun(store, agent.id);
         assert.equal(run.model, model);
         assert.deepEqual(
           [

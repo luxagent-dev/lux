@@ -46,6 +46,30 @@ jobs:
           node scripts/local.ts preflight
       - if: github.event_name == 'pull_request' && steps.preflight.outputs.database != 'true'
         run: npm test
+      - name: Require payment and cleanup receipts
+        if: github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true'
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          const read = async name => JSON.parse(await readFile(`test-results/${name}/receipt.json`, 'utf8'));
+          assert.equal((await read('managed-payments')).passed, true);
+          const admission = await read('payment-choice');
+          assert.equal(admission.prepaidStartsBlocked, true);
+          assert.equal(admission.ownKeyStartsWithManagedApi, true);
+          assert.equal((await read('managed-cleanup')).passed, true);
+          assert.equal((await read('prepaid-settlement')).laterRunSettled, true);
+          JS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true'
+        with:
+          name: preflight-payments-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: |
+            test-results/managed-payments/
+            test-results/payment-choice/
+            test-results/managed-cleanup/
+            test-results/prepaid-settlement/
+          retention-days: 7
       - name: Remove local test services
         if: always() && github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true'
         run: scripts/ci-clean-local.sh

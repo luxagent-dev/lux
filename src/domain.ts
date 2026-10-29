@@ -452,7 +452,8 @@ export interface Run extends RecordBase {
     modelPayer: "customer" | "lux";
     markupPercent: number;
     budgetIncludesMarkup?: boolean;
-    usageVersion?: 2;
+    // Version 2 uses saved Responses sessions; version 3 uses managed agents.
+    usageVersion?: 2 | 3;
     modelPrice: {
       version: string;
       inputMicrosPerMillion: number;
