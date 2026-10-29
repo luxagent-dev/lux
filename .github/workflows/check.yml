@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 24.19.0
           cache: npm
       - name: Select the Mac container connection
         if: runner.os == 'macOS'
