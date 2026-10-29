@@ -436,7 +436,7 @@ function ReviewSession({
         (target !== document.body && !root.current?.contains(target)) ||
         target.isContentEditable ||
         target.closest(
-          'input, textarea, select, video, audio, .video-window, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
+          'input, textarea, select, video[controls], audio, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
         )
       )
         return;

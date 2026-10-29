@@ -9,6 +9,7 @@ import type { Run, PaymentMethod } from "./domain.ts";
 import { runBillingMode, selectedPaymentMethod } from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
 import { captureSessionTrace, modelTraceSecrets } from "./traces.ts";
+import { modelEstimate, recordModelUsage } from "./costs.ts";
 
 export class OpenAIKeyError extends UserError {
   code: string;
@@ -17,7 +18,11 @@ export class OpenAIKeyError extends UserError {
     this.code = code;
   }
 }
-export function providerError(error: unknown, modelLookup = false) {
+export function providerError(
+  error: unknown,
+  modelLookup = false,
+  model: string = MODEL,
+) {
   if (error instanceof OpenAIKeyError) return error;
   if (error instanceof APIError) {
     if (error.status === 401)
@@ -33,7 +38,7 @@ export function providerError(error: unknown, modelLookup = false) {
     )
       return new OpenAIKeyError(
         "openai_model_unavailable",
-        `Your OpenAI key cannot access ${MODEL}.`,
+        `OpenAI access is unavailable for ${model}.`,
         422,
       );
     if (error.code === "insufficient_quota")
@@ -91,11 +96,31 @@ export async function accountProvider(
         try {
           const owned = (
             await store.query(
-              "SELECT phase FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
+              "SELECT phase,attempt_id FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
               [store.owner, run.id, session.id],
             )
           ).rows[0];
           ensure(owned, "Trace session is outside this run.", 403);
+          if (final && runBillingMode(run) === "prepaid") {
+            ensure(
+              ["idle", "failed"].includes(session.status) &&
+                modelEstimate(session.usage, run.billing?.modelPrice),
+              "Final session usage is unavailable. Keep the session for billing reconciliation.",
+              409,
+            );
+            const attempt = owned.attempt_id || run.sessionAttempt;
+            ensure(attempt, "Session billing attempt is unavailable.", 409);
+            await recordModelUsage(
+              store,
+              run,
+              attempt,
+              session.id,
+              "__session__",
+              session.status,
+              session.usage,
+              owned.phase || run.phase,
+            );
+          }
           const secrets = await modelTraceSecrets(
             store,
             run,
@@ -140,6 +165,7 @@ export async function accountProvider(
       "OpenAI service key is unavailable.",
       503,
     );
+    // Version 2 sessions must finish with the provider that owns their saved IDs.
     if (run?.billing?.usageVersion === 2) return new FundedAPI(store, run);
     return traced(
       new AgentsAPI(process.env.OPENAI_API_KEY, cleanup ? 10000 : 30000),
@@ -164,6 +190,21 @@ export async function accountProvider(
     ),
   );
 }
+export async function checkModelAccess(
+  store: PostgresStore,
+  model: string,
+  paymentMethod?: PaymentMethod,
+) {
+  // The saved key check already validates the default model.
+  if (model === MODEL) return;
+  const api = await accountProvider(store, false, undefined, paymentMethod);
+  try {
+    await api.client.models.retrieve(model);
+  } catch (error) {
+    throw providerError(error, true, model);
+  }
+}
+
 async function requireIdle(store: PostgresStore) {
   const jobs = await store.query(
     "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired' LIMIT 1",

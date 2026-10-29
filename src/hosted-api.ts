@@ -1,3 +1,4 @@
+import { MODELS } from "./models.ts";
 import {
   reviewGithub,
   listReviews,
@@ -52,6 +53,7 @@ import {
 import {
   prepaidReserveMicros,
   selectedPaymentMethod,
+  PREPAID_RUN_UNAVAILABLE,
   fundedRunMinutes,
 } from "./prepaid.ts";
 import {
@@ -90,6 +92,7 @@ import { customerGuide } from "./customer-guide.ts";
 import {
   OpenAIKeyError,
   openaiKeyStatus,
+  checkModelAccess,
   saveOpenAIKey,
   deleteOpenAIKey,
 } from "./account-openai.ts";
@@ -1338,27 +1341,45 @@ export async function hostedAPI(
       },
     );
     const openaiKey = await openaiKeyStatus(store, paymentMethod);
+    let modelError = "";
+    if (
+      !result.agent.regression &&
+      openaiKey.configured &&
+      openaiKey.validated
+    ) {
+      try {
+        await checkModelAccess(
+          store,
+          result.agent.model || MODEL,
+          paymentMethod,
+        );
+      } catch (error) {
+        modelError =
+          error instanceof Error
+            ? error.message
+            : "Model access is unavailable.";
+      }
+    }
     if (!result.agent.regression)
       result.checks.unshift({
         label: "OpenAI access",
-        status: openaiKey.configured && openaiKey.validated ? "pass" : "fail",
+        status:
+          openaiKey.configured && openaiKey.validated && !modelError
+            ? "pass"
+            : "fail",
         detail:
-          openaiKey.configured && openaiKey.validated
-            ? paymentMethod === "prepaid"
-              ? "Lux OpenAI access is ready."
-              : "The account OpenAI key is ready."
+          modelError ||
+          (openaiKey.configured && openaiKey.validated
+            ? `${MODELS[result.agent.model || MODEL].name} is ready.`
             : paymentMethod === "prepaid"
               ? "Lux OpenAI access is unavailable."
-              : "Add and validate the account OpenAI key before this run.",
+              : "Add and validate the account OpenAI key before this run."),
       });
     if (process.env.LUX_BILLING_MODE === "prepaid") {
       result.checks.push({
-        label: "Bounded usage",
-        status: result.agent.mode === "vanilla" ? "fail" : "pass",
-        detail:
-          result.agent.mode === "vanilla"
-            ? "Prepaid credits require bounded browser, API, or software tools."
-            : "Model requests have explicit input and output limits.",
+        label: "Provider spending limit",
+        status: "fail",
+        detail: PREPAID_RUN_UNAVAILABLE,
       });
       const balance = await billingStatus(store);
       result.checks.push({
@@ -1458,6 +1479,7 @@ export async function hostedAPI(
     return send({
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
+      model: result.agent.regression ? undefined : result.agent.model || MODEL,
       checks: result.checks,
       reservation: {
         minutes: reservation,

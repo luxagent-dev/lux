@@ -236,6 +236,7 @@ export type FindingQueueDetail = {
 };
 
 export interface Preflight {
+  model?: import("../src/models.ts").ModelId;
   ready: boolean;
   checks: {
     label: string;

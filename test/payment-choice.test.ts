@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
+import { Runner } from "../src/runner.ts";
 import { accountProvider } from "../src/account-openai.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import { enqueue } from "../src/hosted-runs.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
 import { customerInputSchemas } from "../src/customer-inputs.ts";
 
 // Failure paths: implicit key fallback, wrong payer, missing card/key/credits,
 // leaked keys, invalid method, changed run payer, and a duplicate reservation.
 test(
-  "payment choice admits only the selected payer through the hosted API",
+  "prepaid starts stop before reservation and customer-key starts use managed agents",
   {
     skip: !process.env.LUX_TEST_DATABASE_URL,
   },
@@ -149,50 +152,88 @@ test(
         "UPDATE lux_prepaid_accounts SET available_usd_micros=1000000 WHERE owner=$1",
         [store.owner],
       );
-      card = false;
-      await assert.rejects(() => api(runPath), /Add a card/);
-      card = true;
-      const credits = await (await api(runPath)).json();
-      assert.equal(credits.billing.mode, "prepaid");
-      assert.equal(credits.billing.budgetIncludesMarkup, true);
+      for (const cardPresent of [false, true]) {
+        card = cardPresent;
+        await assert.rejects(
+          () => api(runPath),
+          /prepaid.*unavailable|spending limit/i,
+        );
+      }
+      for (const scheduled of [false, true]) {
+        await assert.rejects(
+          enqueue(store, agent.id, scheduled),
+          /prepaid.*unavailable|spending limit/i,
+        );
+        await assert.rejects(
+          new Runner(store).startRun(agent.id, scheduled),
+          /prepaid.*unavailable|spending limit/i,
+        );
+      }
+      const check = await (await api(checkPath)).json();
       assert.equal(
-        (await accountProvider(store, false, credits)).client.apiKey,
-        "sk-platform-payment-test",
+        check.checks.find(
+          (x: { label: string }) => x.label === "Provider spending limit",
+        ).status,
+        "fail",
+      );
+      assert.equal((await store.list("run")).length, 0);
+      assert.equal(
+        (
+          await store.query("SELECT * FROM lux_jobs WHERE owner=$1", [
+            store.owner,
+          ])
+        ).rowCount,
+        0,
       );
       assert.equal(
         (
           await store.query(
-            "SELECT reserved_usd_micros FROM lux_prepaid_reservations WHERE run_id=$1",
-            [credits.id],
+            "SELECT * FROM lux_prepaid_reservations WHERE owner=$1",
+            [store.owner],
           )
-        ).rows[0].reserved_usd_micros,
-        "1000000",
+        ).rowCount,
+        0,
       );
-      await store.update("run", credits.id, { state: "stopped" });
-      await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
-        credits.id,
-      ]);
-      await assert.rejects(() => api(runPath), /Add prepaid credits/);
-      const zeroCheck = await (await api(checkPath)).json();
       assert.equal(
-        zeroCheck.checks.find(
-          (x: { label: string }) => x.label === "Prepaid credits",
-        ).status,
-        "fail",
+        Number(
+          (
+            await store.query(
+              "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+              [store.owner],
+            )
+          ).rows[0].available_usd_micros,
+        ),
+        1000000,
       );
-      await assert.rejects(
-        () => api(runPath, { paymentMethod: "customer_key" }),
-        /prepaid|credits/i,
+      process.env.LUX_BILLING_MODE = "";
+      const ownKeyRun = await (
+        await api(runPath, { paymentMethod: "customer_key" })
+      ).json();
+      assert.equal(ownKeyRun.billing.mode, "customer_key");
+      assert.equal(
+        (await accountProvider(store, false, ownKeyRun)).constructor,
+        AgentsAPI,
       );
+      assert.equal(
+        (
+          await store.query(
+            "SELECT * FROM lux_prepaid_reservations WHERE owner=$1",
+            [store.owner],
+          )
+        ).rowCount,
+        0,
+      );
+      await mkdir("test-results/payment-choice", { recursive: true });
       await writeFile(
-        "/tmp/lux-payment-choice-e2e.json",
+        "test-results/payment-choice/receipt.json",
         JSON.stringify(
           {
             passed: true,
-            ownKeyRejected: true,
-            creditRun: credits.id,
-            ownKeyAtZeroCreditsRejected: true,
-            creditReservationMicros: 1000000,
+            ownKeyRejectedInPrepaidOnlyMode: true,
+            ownKeyStartsWithManagedApi: true,
+            prepaidStartsBlocked: true,
+            scheduledStartsBlocked: true,
+            creditReservationMicros: 0,
             automaticFallback: false,
           },
           null,

@@ -7,15 +7,8 @@ import { runBillingMode, runMarkupPercent } from "./prepaid.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { WORKER_GUEST } from "./worker-size.ts";
 
-// Prices are snapshots, not invoices. Change the version whenever a rate changes.
-export const MODEL_PRICE = {
-  version: "gpt-6-luna-standard-2026-10-27",
-  source: "https://developers.openai.com/api/docs/models/gpt-6-luna",
-  model: MODEL,
-  inputMicrosPerMillion: 100000,
-  cachedInputMicrosPerMillion: 10000,
-  outputMicrosPerMillion: 500000,
-} as const;
+import { modelPrice } from "./models.ts";
+export const MODEL_PRICE = modelPrice();
 
 export function modelEstimate(
   usage: TokenUsage | null,
@@ -49,7 +42,7 @@ export function workerCharge(
   run: Pick<Run, "billing"> | undefined,
   micros: number,
 ) {
-  return run?.billing?.usageVersion === 2
+  return run?.billing?.usageVersion
     ? Math.ceil((micros * (100 + run.billing.markupPercent)) / 100)
     : micros;
 }
@@ -154,7 +147,7 @@ export async function recordModelUsage(
       sessionId,
       turnId,
       phase,
-      MODEL,
+      run.model || MODEL,
       state,
       estimate?.input ?? null,
       estimate?.cached ?? null,
@@ -316,7 +309,7 @@ export async function runCost(store: PostgresStore, run: Run) {
   const budgetCents = runCostLimit(run);
   let prepaid;
   let fundedUnknown = false;
-  if (run.billing?.usageVersion === 2) {
+  if (run.billing?.usageVersion) {
     const reservation = (
       await store.query(
         "SELECT reserved_usd_micros,charged_usd_micros,uncovered_usd_micros,metering_unknown,settled_at FROM lux_prepaid_reservations WHERE owner=$1 AND run_id=$2",
@@ -368,10 +361,9 @@ export async function runCost(store: PostgresStore, run: Run) {
     },
     worker: {
       estimatedMicros: workerCharge(run, workerMicros),
-      payer:
-        run.billing?.usageVersion === 2
-          ? ("customer" as const)
-          : ("lux" as const),
+      payer: run.billing?.usageVersion
+        ? ("customer" as const)
+        : ("lux" as const),
       chargedMinutes: workerMinutes,
     },
     sandbox: {
