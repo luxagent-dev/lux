@@ -166,6 +166,36 @@ try {
           .isDisabled(),
       );
       await panel.waitFor();
+      for (const fullscreen of [false, true]) {
+        if (fullscreen)
+          await page
+            .getByRole("button", { name: "Fullscreen", exact: true })
+            .click();
+        for (const [key, id] of [
+          ["ArrowRight", 85],
+          ["ArrowLeft", 84],
+        ] as const) {
+          await page.locator(".review-title h2").focus();
+          await page.keyboard.press(key);
+          await page.waitForURL("**/pull/" + id);
+          await motion();
+          assert(
+            await page
+              .locator(".review-title h2")
+              .evaluate((el) => el === document.activeElement),
+          );
+          assert.equal(
+            await panel.evaluate((el) => el === document.activeElement),
+            false,
+          );
+        }
+        await page.getByRole("tab", { name: "Both", exact: true }).focus();
+        await audit(fullscreen ? "fullscreen-arrow-focus" : "arrow-focus");
+        if (fullscreen)
+          await page
+            .getByRole("button", { name: "Exit fullscreen", exact: true })
+            .click();
+      }
       await checkPanel("default-open", true);
       const image = panel.getByRole("button", {
         name: "Expand image: example 1 image",
@@ -283,6 +313,7 @@ try {
       await page.goBack();
       await checkPanel("back-closed", false);
       await toggle.click();
+      assert(await panel.evaluate((el) => el === document.activeElement));
       await select("Next review", 85);
       await checkPanel("reopened-next", true);
       await panel.focus();

@@ -139,6 +139,7 @@ export function ComparisonViewer({
   const [imageSizes, setImageSizes] = React.useState([0, 0]);
   const descriptionId = React.useId();
   const descriptionPanel = React.useRef<HTMLElement>(null);
+  const wasDescriptionOpen = React.useRef(descriptionOpen);
   const descriptionTrigger = React.useRef<HTMLButtonElement>(null);
   const image = review.evidence?.kind === "image";
   const [videoSizes, setVideoSizes] = React.useState([1.6, 1.6]);
@@ -200,7 +201,9 @@ export function ComparisonViewer({
   const positionLabel = `${both ? "Both videos" : view === "before" ? "Before video" : "After video"} playback position`;
 
   React.useEffect(() => {
-    if (descriptionOpen) descriptionPanel.current?.focus();
+    if (descriptionOpen && !wasDescriptionOpen.current)
+      descriptionPanel.current?.focus();
+    wasDescriptionOpen.current = descriptionOpen;
   }, [descriptionOpen]);
 
   function closeDescription() {
