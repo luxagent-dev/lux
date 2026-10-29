@@ -89,3 +89,31 @@ test("an integration retry dispatches a new queue attempt", async () => {
     { ref: "main", inputs: { candidate: "candidate", attempt: "2" } },
   ]);
 });
+
+test("release dispatch waits for an active run and resumes after completion", async () => {
+  const cloud = new GithubQueue();
+  let status = "queued";
+  const dispatched: unknown[] = [];
+  cloud.api = async (_path, method, body) => {
+    if (method === "POST") {
+      dispatched.push(body);
+      return;
+    }
+    return { workflow_runs: [{ status }] };
+  };
+  for (status of ["queued", "in_progress", "waiting", "pending", "requested"])
+    await cloud.dispatchRelease();
+  assert.equal(dispatched.length, 0);
+  status = "completed";
+  await cloud.dispatchRelease();
+  assert.deepEqual(dispatched, [{ ref: "main" }]);
+});
+
+test("release lookup errors do not dispatch another run", async () => {
+  const cloud = new GithubQueue();
+  cloud.api = async (_path, method) => {
+    assert.notEqual(method, "POST");
+    throw Error("lookup failed");
+  };
+  await assert.rejects(cloud.dispatchRelease(), /lookup failed/);
+});

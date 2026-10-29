@@ -131,9 +131,7 @@ if (mode === "controller") {
     !state.release &&
     process.env.QUEUE_RELEASE_ENABLED === "true"
   )
-    await cloud.api("/actions/workflows/queue-release.yml/dispatches", "POST", {
-      ref: "main",
-    });
+    await cloud.dispatchRelease();
 } else if (mode === "select-release") {
   const selected = await queue.selectRelease(process.env.GITHUB_RUN_ID);
   await writeFile(

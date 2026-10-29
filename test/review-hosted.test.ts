@@ -43,6 +43,7 @@ test(
       "\n```";
     const pr = {
       number: 7,
+      created_at: "2026-10-27T00:00:00Z",
       state: "open",
       draft: false,
       title: "Keep blue selected",
@@ -72,7 +73,14 @@ test(
           permissions: { push: true },
           allow_squash_merge: true,
         });
-      if (path === "/repos/owner/repo/pulls") return Response.json([pr]);
+      if (path === "/repos/owner/repo/pulls")
+        return Response.json([
+          pr,
+          { ...pr, number: 3, created_at: "2026-10-26T00:00:00Z" },
+          { ...pr, number: 8, body: "Code review only" },
+          { ...pr, number: 9, body: "```patch-review\ninvalid\n```" },
+          { ...pr, number: 10, head: { sha: "b".repeat(40) } },
+        ]);
       if (path === "/repos/owner/repo/pulls/7/merge")
         return Response.json({ merged: true });
       if (path === "/repos/owner/repo/pulls/7") return Response.json(pr);
@@ -143,7 +151,12 @@ test(
       const list = await call("/reviews/search", "POST", input);
       assert.equal(list.status, 200);
       const feed = await list.json();
-      assert.equal(feed.bugs.length, 1);
+      assert.equal(feed.bugs.length, 2);
+      assert.deepEqual(
+        feed.bugs.map((pr: { id: string }) => pr.id),
+        ["3", "7"],
+      );
+      assert(!calls.some((call) => call.method !== "GET"));
       assert(feed.bugs[0].evidence.before.startsWith("/api/v1/reviews/media?"));
       assert(!JSON.stringify(feed).includes("private-review-token"));
       assert.equal(
@@ -205,6 +218,14 @@ test(
         access(["read"]),
       );
       assert(!tool.isError);
+      const toolText = tool.content.find((item) => item.type === "text");
+      assert(toolText?.type === "text");
+      const toolFeed = JSON.parse(toolText.text);
+      assert.equal(toolFeed.status, 200);
+      assert.deepEqual(
+        toolFeed.result.bugs.map((pr: { id: string }) => pr.id),
+        ["3", "7"],
+      );
       assert.equal(
         (
           await call(
@@ -258,6 +279,7 @@ test(
             feedbackDeduplication: true,
             exactCommitMerge: true,
             mcpSearch: true,
+            comparisonAdmission: true,
             privateMedia: true,
             rangeRequest: true,
             modelCalls: 0,

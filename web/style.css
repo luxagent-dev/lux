@@ -3411,6 +3411,10 @@ textarea,
 }
 
 @media (min-width: 761px) {
+  .review-navigation .control-tooltip > [role="tooltip"] {
+    left: auto;
+    right: 0;
+  }
   .review-page .page-shell {
     display: flex;
     flex-direction: column;
