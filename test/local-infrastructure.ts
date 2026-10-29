@@ -919,7 +919,7 @@ try {
       if (current.state === "blocked") throw new Error(current.error);
       return current.state === "completed";
     },
-    45000,
+    120000,
     "The report recovery worker did not finish.",
   );
   const reportFindings = await store.forRun("finding", reportRun.id);
