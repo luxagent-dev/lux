@@ -17,7 +17,11 @@ export class OpenAIKeyError extends UserError {
     this.code = code;
   }
 }
-export function providerError(error: unknown, modelLookup = false) {
+export function providerError(
+  error: unknown,
+  modelLookup = false,
+  model: string = MODEL,
+) {
   if (error instanceof OpenAIKeyError) return error;
   if (error instanceof APIError) {
     if (error.status === 401)
@@ -33,7 +37,7 @@ export function providerError(error: unknown, modelLookup = false) {
     )
       return new OpenAIKeyError(
         "openai_model_unavailable",
-        `Your OpenAI key cannot access ${MODEL}.`,
+        `OpenAI access is unavailable for ${model}.`,
         422,
       );
     if (error.code === "insufficient_quota")
@@ -164,6 +168,21 @@ export async function accountProvider(
     ),
   );
 }
+export async function checkModelAccess(
+  store: PostgresStore,
+  model: string,
+  paymentMethod?: PaymentMethod,
+) {
+  // The saved key check already validates the default model.
+  if (model === MODEL) return;
+  const api = await accountProvider(store, false, undefined, paymentMethod);
+  try {
+    await api.client.models.retrieve(model);
+  } catch (error) {
+    throw providerError(error, true, model);
+  }
+}
+
 async function requireIdle(store: PostgresStore) {
   const jobs = await store.query(
     "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired' LIMIT 1",
