@@ -1,6 +1,12 @@
 name: Check
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run the full offline acceptance checks
+        type: boolean
+        default: true
   push:
     branches: [main]
 permissions:
@@ -12,11 +18,12 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-macbook' || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.full && 45 || 20 }}
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_PODMAN_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
       CONTAINER_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
+      LUX_WORKER_PLATFORM: linux/amd64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,29 +35,31 @@ jobs:
           cache: npm
       - id: preflight
         name: Select early checks
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         run: node scripts/ci-preflight.mjs
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name != 'push'
         run: npm ci
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name != 'push'
         run: npm run format:check
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name != 'push'
         run: npm run check
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name != 'push'
         run: scripts/ci-browser-tools.sh
       - name: Install local service tools
-        if: github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true' && runner.os == 'Linux'
+        if: github.event_name != 'push' && steps.preflight.outputs.database == 'true' && runner.os == 'Linux'
         run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y podman passt
       - name: Start the local container host
         id: local-host
-        if: github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true'
+        if: github.event_name != 'push' && steps.preflight.outputs.database == 'true'
         run: bash scripts/ci-podman-machine.sh start
       - name: Check with the test database and evidence store
-        if: github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true'
+        if: github.event_name != 'push' && steps.preflight.outputs.database == 'true'
+        env:
+          LOCAL_ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.full && 'test' || 'preflight' }}
         run: |
           scripts/ci-clean-local.sh
-          node scripts/local.ts preflight
-      - if: github.event_name == 'pull_request' && steps.preflight.outputs.database != 'true'
+          node scripts/local.ts "$LOCAL_ACTION"
+      - if: github.event_name != 'push' && steps.preflight.outputs.database != 'true'
         run: npm test
       - name: Remove local test services
         if: always() && steps.local-host.outcome == 'success'
@@ -59,17 +68,19 @@ jobs:
         if: always() && steps.local-host.outcome == 'success'
         run: bash scripts/ci-podman-machine.sh stop
       - name: Check the review UI before queue admission
-        if: github.event_name == 'pull_request' && steps.preflight.outputs.ui == 'true'
+        if: github.event_name != 'push' && steps.preflight.outputs.ui == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.full)
         run: |
           node scripts/build-web.mjs
           node test/review-description-browser.ts
           node test/portrait-browser.ts
           node test/review-browser.ts
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: always() && github.event_name == 'pull_request' && steps.preflight.outputs.ui == 'true'
+        if: always() && github.event_name != 'push' && steps.preflight.outputs.ui == 'true'
         with:
-          name: preflight-reviews-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
-          path: artifacts/reviews/
+          name: preflight-reviews-${{ github.event.pull_request.number || github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/reviews/
+            test-results/checked-worker.json
           retention-days: 7
       - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'
