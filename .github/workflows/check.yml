@@ -46,7 +46,7 @@ jobs:
         run: scripts/ci-browser-tools.sh
       - name: Install local service tools
         if: github.event_name != 'push' && steps.preflight.outputs.database == 'true' && runner.os == 'Linux'
-        run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y podman passt
+        run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y podman passt slirp4netns
       - name: Start the local container host
         id: local-host
         if: github.event_name != 'push' && steps.preflight.outputs.database == 'true'
