@@ -345,7 +345,7 @@ try {
         () =>
           !!document.fullscreenElement ||
           document
-            .querySelector(".comparison-player")
+            .querySelector(".review-session")
             ?.getAttribute("data-expanded") === "true",
       );
       await page

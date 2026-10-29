@@ -52,6 +52,8 @@ type Props = {
   leadingActions: React.ReactNode;
   trailingActions: React.ReactNode;
   controlsContainer?: HTMLElement | null;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
 };
 
 function DescriptionImage({
@@ -107,6 +109,8 @@ export function ComparisonViewer({
   leadingActions,
   trailingActions,
   controlsContainer,
+  fullscreen,
+  onToggleFullscreen,
 }: Props) {
   const before = React.useRef<HTMLVideoElement>(null);
   const after = React.useRef<HTMLVideoElement>(null);
@@ -132,16 +136,6 @@ export function ComparisonViewer({
   const [time, setTime] = React.useState(0);
   const [durations, setDurations] = React.useState([0, 0]);
   const [errors, setErrors] = React.useState([false, false]);
-  const [nativeFullscreen, setNativeFullscreen] = React.useState(false);
-  const [expanded, setExpanded] = React.useState(false);
-  const fullscreen = nativeFullscreen || expanded;
-  const restoreFocus = React.useRef<HTMLElement | null>(null);
-  useInertBackground(expanded ? player.current : null);
-  React.useEffect(() => {
-    if (!expanded) return;
-    player.current?.focus();
-    return () => restoreFocus.current?.focus();
-  }, [expanded]);
   const [imageSizes, setImageSizes] = React.useState([0, 0]);
   const descriptionId = React.useId();
   const descriptionPanel = React.useRef<HTMLElement>(null);
@@ -204,13 +198,6 @@ export function ComparisonViewer({
   );
   const playLabel = `${playing ? "Pause" : "Play"} ${both ? "both videos" : "video"}`;
   const positionLabel = `${both ? "Both videos" : view === "before" ? "Before video" : "After video"} playback position`;
-
-  React.useEffect(() => {
-    const update = () =>
-      setNativeFullscreen(document.fullscreenElement === player.current);
-    document.addEventListener("fullscreenchange", update);
-    return () => document.removeEventListener("fullscreenchange", update);
-  }, []);
 
   React.useEffect(() => {
     if (descriptionOpen) descriptionPanel.current?.focus();
@@ -308,20 +295,6 @@ export function ComparisonViewer({
     }
     onPreferencesChange((value) => ({ ...value, synced: !value.synced }));
   }
-  async function toggleFullscreen() {
-    if (expanded) {
-      setExpanded(false);
-      return;
-    }
-    restoreFocus.current = document.activeElement as HTMLElement;
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await player.current?.requestFullscreen();
-    } catch {
-      setExpanded(true);
-    }
-  }
-
   const controls = (
     <div className="comparison-heading">
       <ControlTooltip label="Description">
@@ -448,27 +421,12 @@ export function ComparisonViewer({
   return (
     <section
       className="comparison-player"
-      data-expanded={expanded}
-      role={expanded ? "dialog" : undefined}
-      aria-modal={expanded || undefined}
-      tabIndex={expanded ? -1 : undefined}
       data-portrait={portrait}
       data-focused={focused}
       data-zoom={zoom}
       data-recording-ready={ready || undefined}
       ref={player}
       onKeyDown={(event) => {
-        if (expanded) containTabFocus(event);
-        if (
-          expanded &&
-          event.key === "Escape" &&
-          !descriptionOpen &&
-          !event.defaultPrevented
-        ) {
-          event.preventDefault();
-          setExpanded(false);
-          return;
-        }
         if (
           event.key === "Escape" &&
           descriptionOpen &&
@@ -480,9 +438,7 @@ export function ComparisonViewer({
       }}
       aria-label={image ? "Image comparison" : "Recording comparison"}
     >
-      {controlsContainer && !fullscreen
-        ? createPortal(controls, controlsContainer)
-        : controls}
+      {controlsContainer ? createPortal(controls, controlsContainer) : controls}
       <div className="comparison-body">
         {descriptionOpen && (
           <aside
@@ -1003,7 +959,7 @@ export function ComparisonViewer({
               aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
               data-ui-tooltip="fullscreen-tooltip"
               disabled={!ready}
-              onClick={toggleFullscreen}
+              onClick={onToggleFullscreen}
             >
               {fullscreen ? <Minimize /> : <Maximize />}
             </Button>
