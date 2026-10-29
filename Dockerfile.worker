@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN npm ci --omit=dev && npm cache clean --force
-RUN PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=120000 npx playwright install --with-deps --only-shell chromium \
+RUN npx playwright install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
 COPY src ./src
 USER node
