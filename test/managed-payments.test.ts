@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore } from "../src/postgres.ts";
@@ -265,8 +265,9 @@ test(
         /Provider rejected session/,
       );
       assert.equal(calls.length, count + 1);
+      await mkdir("test-results/managed-payments", { recursive: true });
       await writeFile(
-        "/tmp/lux-managed-payments-e2e.json",
+        "test-results/managed-payments/receipt.json",
         JSON.stringify(
           {
             passed: true,

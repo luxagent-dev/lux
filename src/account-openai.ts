@@ -9,6 +9,7 @@ import type { Run, PaymentMethod } from "./domain.ts";
 import { runBillingMode, selectedPaymentMethod } from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
 import { captureSessionTrace, modelTraceSecrets } from "./traces.ts";
+import { modelEstimate, recordModelUsage } from "./costs.ts";
 
 export class OpenAIKeyError extends UserError {
   code: string;
@@ -91,11 +92,31 @@ export async function accountProvider(
         try {
           const owned = (
             await store.query(
-              "SELECT phase FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
+              "SELECT phase,attempt_id FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
               [store.owner, run.id, session.id],
             )
           ).rows[0];
           ensure(owned, "Trace session is outside this run.", 403);
+          if (final && runBillingMode(run) === "prepaid") {
+            ensure(
+              ["idle", "failed"].includes(session.status) &&
+                modelEstimate(session.usage, run.billing?.modelPrice),
+              "Final session usage is unavailable. Keep the session for billing reconciliation.",
+              409,
+            );
+            const attempt = owned.attempt_id || run.sessionAttempt;
+            ensure(attempt, "Session billing attempt is unavailable.", 409);
+            await recordModelUsage(
+              store,
+              run,
+              attempt,
+              session.id,
+              "__session__",
+              session.status,
+              session.usage,
+              owned.phase || run.phase,
+            );
+          }
           const secrets = await modelTraceSecrets(
             store,
             run,
