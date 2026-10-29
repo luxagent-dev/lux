@@ -317,7 +317,21 @@ try {
   );
   await page.getByLabel("Time limit (minutes)").fill("0");
   await page.getByRole("button", { name: /^Agent options/ }).click();
+  await waitForMotion();
+  await page.waitForFunction(
+    () =>
+      !document.querySelector(
+        "[data-agent-options] .options-panel:not([hidden])",
+      ),
+  );
   await page.locator("#save-editor").click();
+  await page.getByLabel("Time limit (minutes)").waitFor({ state: "visible" });
+  assert(
+    await page
+      .getByLabel("Time limit (minutes)")
+      .evaluate((input) => input === document.activeElement),
+    "The invalid field must receive focus after its section opens.",
+  );
   assert(await page.getByLabel("Time limit (minutes)").isVisible());
   await page.getByLabel("Time limit (minutes)").fill("1440");
   await page.getByLabel("Minimum interval (minutes)").fill("120");
@@ -1622,12 +1636,19 @@ try {
     }),
   );
   await menu.getByRole("button", { name: "Settings" }).click();
-  assert(
-    await menu
-      .locator(".mobile-menu-shell")
-      .evaluate((shell) => shell.getBoundingClientRect().height < 350),
-    "The settings panel must fit its content.",
-  );
+  await mobile.waitForFunction(() => {
+    const shell = document.querySelector(
+      '.mobile-menu-shell[data-view="settings"]',
+    );
+    const panel = shell?.querySelector(".mobile-menu-panel");
+    if (!shell || !panel) return false;
+    const box = shell.getBoundingClientRect();
+    return (
+      box.top >= 0 &&
+      box.bottom <= innerHeight &&
+      panel.scrollHeight <= panel.clientHeight + 1
+    );
+  });
   await mobile.screenshot({
     path: "test-results/navigation-settings-mobile.png",
     animations: "disabled",

@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { performanceNext } from "./performance-next.ts";
@@ -62,6 +63,40 @@ try {
         element.scrollTop = 0;
       });
       await check("editor-options");
+      await page.getByLabel("Application URL").fill("https://example.test");
+      await page.getByLabel("Time limit (minutes)").fill("0");
+      await page.getByRole("button", { name: /^Agent options/ }).click();
+      await page.waitForFunction(
+        () =>
+          !document.querySelector(
+            "[data-agent-options] .options-panel:not([hidden])",
+          ),
+      );
+      await page.locator("#save-editor").click();
+      await page
+        .getByLabel("Time limit (minutes)")
+        .waitFor({ state: "visible" });
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector("[data-agent-options] .options-panel")
+            ?.style.getPropertyValue("--collapsible-panel-height") === "auto",
+      );
+      const invalidField = await page
+        .getByLabel("Time limit (minutes)")
+        .evaluate((input) => {
+          const box = input.getBoundingClientRect();
+          const body = input.closest(".dialog-body").getBoundingClientRect();
+          return {
+            focused: input === document.activeElement,
+            inView: box.top >= body.top && box.bottom <= body.bottom,
+          };
+        });
+      assert.deepEqual(invalidField, { focused: true, inView: true });
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}-editor-invalid-focused.png`,
+      });
+      await check("editor-invalid-options");
       await page.getByRole("button", { name: "Cancel", exact: true }).click();
       await page.goto(`${production.origin}/home`);
       await page
