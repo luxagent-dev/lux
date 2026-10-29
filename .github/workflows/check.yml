@@ -19,8 +19,6 @@ jobs:
       queue: max
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
-      LUX_PODMAN_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
-      CONTAINER_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
       LUX_WORKER_PLATFORM: linux/amd64
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +29,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Select the Mac container connection
+        if: runner.os == 'macOS'
+        run: printf '%s\n' 'LUX_PODMAN_CONNECTION=lux-podman' 'CONTAINER_CONNECTION=lux-podman' >> "$GITHUB_ENV"
       - id: preflight
         name: Select early checks
         if: github.event_name != 'push'
