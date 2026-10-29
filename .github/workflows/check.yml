@@ -12,12 +12,15 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-macbook' || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 45 || 20 }}
+    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' && 'lux-macbook-amd64' || 'lux-macbook') || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 60 || 20 }}
+    concurrency:
+      group: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-macbook-validation' || format('lux-validation-{0}', github.run_id) }}
+      queue: max
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
-      LUX_PODMAN_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
-      CONTAINER_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
+      LUX_PODMAN_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
+      CONTAINER_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
       LUX_WORKER_PLATFORM: linux/amd64
     steps:
       - uses: actions/checkout@v4

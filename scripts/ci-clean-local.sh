@@ -42,5 +42,5 @@ if [[ -n "$network_names" ]]; then
   "${engine[@]}" network rm "${networks[@]}"
 fi
 if "${engine[@]}" image exists "$instance-worker"; then
-  "${engine[@]}" image rm "$instance-worker"
+  "${engine[@]}" image rm --no-prune "$instance-worker"
 fi
