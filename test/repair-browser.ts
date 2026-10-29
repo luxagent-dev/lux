@@ -144,7 +144,15 @@ try {
         .check();
       await page.getByLabel("Minutes per fix").fill("5");
       await page.getByLabel("Cost limit per fix (cents)").fill("50");
+      const saved = page.waitForResponse(
+        (response) =>
+          response.url() ===
+            `${app.origin}/api/projects/${project.id}/repairs` &&
+          response.request().method() === "PUT",
+      );
       await page.getByRole("button", { name: "Save fix settings" }).click();
+      assert.equal((await saved).status(), 200);
+      await page.waitForLoadState("networkidle");
       assert.equal(settings.enabled, true);
       assert.equal(settings.maxMinutes, 5);
       assert.equal(settings.maxCostCents, 50);
