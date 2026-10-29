@@ -46,6 +46,7 @@ import { softwareSurface } from "./software-plan.ts";
 import { MODEL_PRICE } from "./costs.ts";
 import {
   selectedPaymentMethod,
+  requirePrepaidRunAvailability,
   PREPAID_MARKUP_PERCENT,
   fundedRunMinutes,
 } from "./prepaid.ts";
@@ -106,6 +107,7 @@ export class Runner {
     paymentMethod?: PaymentMethod,
   ): Promise<Run> {
     return await this.store.transaction(async () => {
+      requirePrepaidRunAvailability(selectedPaymentMethod(paymentMethod));
       const savedAgent =
         fix?.snapshot.agent || (await this.store.get("agent", agentId));
       agentSchema.parse(savedAgent);

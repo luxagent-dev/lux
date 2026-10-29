@@ -6,6 +6,13 @@ import { workerEstimate, workerPrice, workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
 
 export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
+export const PREPAID_RUN_UNAVAILABLE =
+  "Prepaid runs are unavailable because Lux cannot enforce a hard spending limit.";
+
+export function requirePrepaidRunAvailability(method: PaymentMethod) {
+  ensure(method !== "prepaid", PREPAID_RUN_UNAVAILABLE, 409);
+}
+
 export function selectedPaymentMethod(method?: PaymentMethod): PaymentMethod {
   const selected = method ?? (prepaidMode() ? "prepaid" : "customer_key");
   ensure(

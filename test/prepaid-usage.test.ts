@@ -12,6 +12,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
 import { enqueue } from "../src/hosted-runs.ts";
+import { savedPrepaidRun } from "./saved-prepaid-run.ts";
 import { accountProvider } from "../src/account-openai.ts";
 import { settlePrepaid } from "../src/prepaid.ts";
 import { runCost, accountCost } from "../src/costs.ts";
@@ -19,7 +20,7 @@ import { dispatch } from "../src/dispatch.ts";
 import type { WorkerHost } from "../src/worker-host.ts";
 
 test(
-  "prepaid usage funds bounded requests and settles model plus compute once",
+  "saved prepaid usage settles bounded requests and compute once",
   {
     skip: !process.env.LUX_TEST_DATABASE_URL,
   },
@@ -219,10 +220,12 @@ test(
           maxCostCents: 1,
         }),
       );
-      await assert.rejects(enqueue(store, unfunded.id), /budget|worker/i);
+      await assert.rejects(
+        enqueue(store, unfunded.id),
+        /prepaid.*unavailable|spending limit/i,
+      );
       assert.equal(requests, 0);
-      let run = await enqueue(store, agent.id);
-      assert.equal(run.billing?.usageVersion, 3);
+      let run = await savedPrepaidRun(store, agent.id);
       // Existing Responses sessions keep their saved execution and billing contract.
       run = await store.update("run", run.id, {
         billing: { ...run.billing!, usageVersion: 2 },
@@ -280,7 +283,7 @@ test(
         run.id,
       ]);
       loseResponse = false;
-      let clean = await enqueue(store, cleanAgent.id);
+      let clean = await savedPrepaidRun(store, cleanAgent.id);
       clean = await store.update("run", clean.id, {
         billing: { ...clean.billing!, usageVersion: 2 },
       });
@@ -453,7 +456,7 @@ test(
           maxCostCents: 10,
         }),
       );
-      const funded = await enqueue(store, longAgent.id);
+      const funded = await savedPrepaidRun(store, longAgent.id);
       assert(funded.snapshot.agent.maxMinutes < 1440);
       assert(funded.snapshot.agent.maxMinutes >= 1);
       assert(
@@ -473,7 +476,7 @@ test(
           rules: [{ path: "/opaque", methods: ["GET"] }],
         }),
       );
-      let opaqueRun = await enqueue(store, opaqueAgent.id);
+      let opaqueRun = await savedPrepaidRun(store, opaqueAgent.id);
       opaqueRun = await store.update("run", opaqueRun.id, {
         billing: { ...opaqueRun.billing!, usageVersion: 2 },
       });

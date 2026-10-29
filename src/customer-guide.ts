@@ -11,7 +11,7 @@ import {
 } from "./domain.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 import { scopes } from "./customer-access.ts";
-import { prepaidMode } from "./prepaid.ts";
+import { prepaidMode, PREPAID_RUN_UNAVAILABLE } from "./prepaid.ts";
 
 export const customerGuide = {
   version: 1,
@@ -22,7 +22,7 @@ export const customerGuide = {
   scopes,
   defaults: { ...DEFAULT_TEST, intervalMinutes: 0 },
   openaiKey: prepaidMode()
-    ? "New hosted runs require prepaid credits. Add a card and pay for credits in Billing and credits. Payment processing fees are deducted before credits are added. GET /account/billing returns the available balance and purchase receipts. Runs reserve their total budget before work starts. Model and worker use are charged at the saved provider rates plus 30 percent. Bounded model requests must fit the reserved funds, including maximum worker time and cleanup. No automatic recharge."
+    ? `${PREPAID_RUN_UNAVAILABLE} GET /account/billing returns balances and receipts.`
     : "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",

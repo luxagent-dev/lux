@@ -54,6 +54,9 @@ jobs:
           import {readFile} from 'node:fs/promises';
           const read = async name => JSON.parse(await readFile(`test-results/${name}/receipt.json`, 'utf8'));
           assert.equal((await read('managed-payments')).passed, true);
+          const admission = await read('payment-choice');
+          assert.equal(admission.prepaidStartsBlocked, true);
+          assert.equal(admission.ownKeyStartsWithManagedApi, true);
           assert.equal((await read('managed-cleanup')).passed, true);
           assert.equal((await read('prepaid-settlement')).laterRunSettled, true);
           JS
@@ -63,6 +66,7 @@ jobs:
           name: preflight-payments-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
           path: |
             test-results/managed-payments/
+            test-results/payment-choice/
             test-results/managed-cleanup/
             test-results/prepaid-settlement/
           retention-days: 7

@@ -19,7 +19,7 @@ import { reservePrepaid, settlePrepaid } from "../src/prepaid.ts";
 import { seal } from "../src/secrets.ts";
 
 test(
-  "payment changes credentials and billing, not managed agent execution",
+  "saved prepaid and customer-key sessions use the same managed agent execution",
   {
     skip: !process.env.LUX_TEST_DATABASE_URL,
   },
