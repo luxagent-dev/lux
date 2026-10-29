@@ -13,7 +13,7 @@ fi
 if [[ "${1:-}" == build ]]; then
   node --input-type=module - <<'JS'
   import {rm} from 'node:fs/promises';
-  for (const path of ['node_modules','dist','.next'])
+  for (const path of ['node_modules','dist','.next','worker.oci'])
     await rm(path,{recursive:true,force:true});
 JS
   exit 0

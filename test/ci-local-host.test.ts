@@ -170,12 +170,16 @@ test("CI build cleanup keeps source, data, and reports", async () => {
       await mkdir(join(f.root, name));
       await writeFile(join(f.root, name, "record"), "keep");
     }
+    await writeFile(join(f.root, "worker.oci"), "rebuildable worker archive");
     const result = await f.run("ci-clean-local.sh", ["build"]);
     assert.equal(result.status, 0, result.stderr);
     for (const name of ["node_modules", "dist", ".next"])
       await assert.rejects(readFile(join(f.root, name, "record")), {
         code: "ENOENT",
       });
+    await assert.rejects(readFile(join(f.root, "worker.oci")), {
+      code: "ENOENT",
+    });
     for (const name of ["data", "test-results"])
       assert.equal(
         await readFile(join(f.root, name, "record"), "utf8"),
