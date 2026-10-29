@@ -2,11 +2,6 @@ name: Check
 on:
   pull_request:
   workflow_dispatch:
-    inputs:
-      full:
-        description: Run the full offline acceptance checks
-        type: boolean
-        default: true
   push:
     branches: [main]
 permissions:
@@ -18,7 +13,7 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-macbook' || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.full && 45 || 20 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 45 || 20 }}
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_PODMAN_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-podman' || '' }}
@@ -36,7 +31,7 @@ jobs:
       - id: preflight
         name: Select early checks
         if: github.event_name != 'push'
-        run: node scripts/ci-preflight.mjs
+        run: node scripts/ci-preflight.mjs ${{ github.event_name == 'workflow_dispatch' && '--full' || '' }}
       - if: github.event_name != 'push'
         run: npm ci
       - if: github.event_name != 'push'
@@ -55,7 +50,7 @@ jobs:
       - name: Check with the test database and evidence store
         if: github.event_name != 'push' && steps.preflight.outputs.database == 'true'
         env:
-          LOCAL_ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.full && 'test' || 'preflight' }}
+          LOCAL_ACTION: ${{ github.event_name == 'workflow_dispatch' && 'test' || 'preflight' }}
         run: |
           scripts/ci-clean-local.sh
           node scripts/local.ts "$LOCAL_ACTION"
@@ -68,7 +63,7 @@ jobs:
         if: always() && steps.local-host.outcome == 'success'
         run: bash scripts/ci-podman-machine.sh stop
       - name: Check the review UI before queue admission
-        if: github.event_name != 'push' && steps.preflight.outputs.ui == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.full)
+        if: github.event_name != 'push' && steps.preflight.outputs.ui == 'true' && github.event_name != 'workflow_dispatch'
         run: |
           node scripts/build-web.mjs
           node test/review-description-browser.ts

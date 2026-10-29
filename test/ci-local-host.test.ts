@@ -222,3 +222,45 @@ test("CI rejects low disk space before a job starts", async () => {
     }
   }
 });
+
+test("a full manual check includes database and UI checks for an unrelated file change", async () => {
+  const f = await fixture();
+  try {
+    const git = (...args: string[]) => {
+      const result = spawnSync(
+        "git",
+        [
+          "-c",
+          "user.name=CI test",
+          "-c",
+          "user.email=ci@local.invalid",
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+          ...args,
+        ],
+        { cwd: f.root, encoding: "utf8" },
+      );
+      assert.equal(result.status, 0, result.stderr);
+    };
+    git("init");
+    await writeFile(join(f.root, "notes.txt"), "one");
+    git("add", "notes.txt");
+    git("commit", "-m", "Initial note");
+    await writeFile(join(f.root, "notes.txt"), "two");
+    git("commit", "-am", "Change note");
+    const script = join(f.root, "scripts/ci-preflight.mjs");
+    await copyFile("scripts/ci-preflight.mjs", script);
+    const output = join(f.root, "output");
+    const result = spawnSync(process.execPath, [script, "--full"], {
+      cwd: f.root,
+      env: { ...process.env, GITHUB_OUTPUT: output },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(await readFile(output, "utf8"), "ui=true\ndatabase=true\n");
+  } finally {
+    await f.close();
+  }
+});
