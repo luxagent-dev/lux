@@ -60,7 +60,7 @@ jobs:
       - if: github.event_name != 'push' && steps.preflight.outputs.database != 'true'
         run: npm test
       - name: Require payment and cleanup receipts
-        if: github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true'
+        if: github.event_name != 'push' && steps.preflight.outputs.database == 'true'
         run: |
           node --input-type=module - <<'JS'
           import assert from 'node:assert/strict';
@@ -74,9 +74,9 @@ jobs:
           assert.equal((await read('prepaid-settlement')).laterRunSettled, true);
           JS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: always() && github.event_name == 'pull_request' && steps.preflight.outputs.database == 'true'
+        if: always() && github.event_name != 'push' && steps.preflight.outputs.database == 'true'
         with:
-          name: preflight-payments-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          name: preflight-payments-${{ github.event.pull_request.number || github.run_id }}-${{ github.run_attempt }}
           path: |
             test-results/managed-payments/
             test-results/payment-choice/
