@@ -18,7 +18,8 @@ import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 
-export const MODEL = "gpt-6-luna" as const;
+import { MODEL_IDS } from "./models.ts";
+export { DEFAULT_MODEL as MODEL } from "./models.ts";
 export class UserError extends Error {
   status: number;
   constructor(message: string, status = 400) {
@@ -164,6 +165,12 @@ export const runStartSchema = z
   .strict();
 
 const agentFields = {
+  model: z
+    .enum(MODEL_IDS)
+    .optional()
+    .describe(
+      "OpenAI model for new runs. Defaults to gpt-6-luna. Existing runs keep their saved model and prices.",
+    ),
   name: short.default("Find any bug"),
   task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),
   role: short.default("Customer"),
@@ -445,7 +452,8 @@ export interface Run extends RecordBase {
     modelPayer: "customer" | "lux";
     markupPercent: number;
     budgetIncludesMarkup?: boolean;
-    usageVersion?: 2;
+    // Version 2 uses saved Responses sessions; version 3 uses managed agents.
+    usageVersion?: 2 | 3;
     modelPrice: {
       version: string;
       inputMicrosPerMillion: number;

@@ -1,6 +1,12 @@
 "use client";
 
 import {
+  DEFAULT_MODEL,
+  MODEL_IDS,
+  MODELS,
+  type ModelId,
+} from "../src/models.ts";
+import {
   Fragment,
   lazy,
   useCallback,
@@ -1526,6 +1532,7 @@ function AgentView({
   startProgress,
   openDeploymentConnection,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
+  const [savingModel, setSavingModel] = useState(false);
   const agent = state.agents.find((item) => item.id === id);
   if (!agent)
     return (
@@ -1534,6 +1541,16 @@ function AgentView({
       </EmptyState>
     );
   const runs = state.runs.filter((run) => run.agentId === id);
+  const changeModel = async (model: ModelId) => {
+    setSavingModel(true);
+    try {
+      await act(async () => {
+        await request(`/api/agents/${id}`, "PUT", { ...agent, model });
+      });
+    } finally {
+      setSavingModel(false);
+    }
+  };
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -1581,6 +1598,7 @@ function AgentView({
           </Button>
           <RunButton
             agentId={id}
+            disabled={savingModel}
             progress={startProgress}
             onClick={() => start(id)}
           />
@@ -1626,9 +1644,40 @@ function AgentView({
                   : `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
               ],
               ["Schedule", scheduleText(agent)],
-              ["Model", agent.regression ? "No model calls" : state.model],
             ]}
           />
+          {!agent.regression ? (
+            <>
+              <label className="model-choice">
+                Model
+                <select
+                  value={agent.model || DEFAULT_MODEL}
+                  disabled={
+                    savingModel ||
+                    Boolean(startProgress) ||
+                    runs.some((run) => !terminalRun(run.state))
+                  }
+                  onChange={(event) =>
+                    void changeModel(event.target.value as ModelId)
+                  }
+                >
+                  {MODEL_IDS.map((id) => (
+                    <option key={id} value={id}>
+                      {MODELS[id].name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="hint">
+                Standard model rates per million tokens: $
+                {MODELS[agent.model || DEFAULT_MODEL].input / 1000000} input and
+                ${MODELS[agent.model || DEFAULT_MODEL].output / 1000000} output.
+                Lux credits include a 30% service charge.
+              </p>
+            </>
+          ) : (
+            <p>No model calls.</p>
+          )}
           {agent.mode !== "vanilla" ? <h3>Scope</h3> : null}
           {agent.mode !== "vanilla"
             ? agent.rules.map((rule, index) => (

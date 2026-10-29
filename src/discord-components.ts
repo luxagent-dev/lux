@@ -140,6 +140,7 @@ export function renderDiscord(
           button("Name, role, task", `basics:${a.id}`),
           button("Scope", `rules:${a.id}:0`),
           button("Limits and mode", `budget:${a.id}`),
+          button("Model", `model:${a.id}`),
         ),
         row(
           button("Schedule", `schedule:${a.id}`),

@@ -20,6 +20,7 @@ import { Runner } from "./runner.ts";
 import { seal, digest } from "./secrets.ts";
 import {
   ensure,
+  MODEL,
   redact,
   UserError,
   continuationSchema,
@@ -27,9 +28,10 @@ import {
   agentSchema,
 } from "./domain.ts";
 import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
-import { accountProvider } from "./account-openai.ts";
+import { accountProvider, checkModelAccess } from "./account-openai.ts";
 import {
   reservePrepaid,
+  requirePrepaidRunAvailability,
   fundedRunMinutes,
   selectedPaymentMethod,
   runBillingMode,
@@ -335,12 +337,13 @@ export async function enqueue(
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
+    const method = selectedPaymentMethod(paymentMethod);
+    requirePrepaidRunAvailability(method);
     const fix = repairRequest
       ? await prepareRepair(store, repairRequest)
       : findingId
         ? await prepareFix(store, findingId)
         : undefined;
-    const method = selectedPaymentMethod(paymentMethod);
     await requireBillingCard(store);
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     agentSchema.parse(agent);
@@ -381,6 +384,7 @@ export async function enqueue(
         409,
       );
     }
+    if (!replay) await checkModelAccess(store, agent.model || MODEL, method);
     const reservedMinutes =
       agent.mode === "vanilla"
         ? 0

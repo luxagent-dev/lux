@@ -369,6 +369,19 @@ try {
           await page.locator('[data-recording-ready="true"]').waitFor();
           await page.getByRole("slider").press("ArrowRight");
           assert.equal(page.url(), reviewUrl(2));
+          const viewport = page.locator(".video-window:visible").first();
+          await viewport.click();
+          await page.waitForFunction(() =>
+            [...document.querySelectorAll("video")].some(
+              (video) => !video.paused,
+            ),
+          );
+          await viewport.press("ArrowRight");
+          await page.waitForURL(reviewUrl(3));
+          await session.locator(".review-title h2").focus();
+          await page.keyboard.press("ArrowLeft");
+          await page.waitForURL(reviewUrl(2));
+          await page.locator('[data-recording-ready="true"]').waitFor();
           await page
             .getByRole("button", { name: "More review actions", exact: true })
             .click();
@@ -655,9 +668,27 @@ try {
         await page.getByRole("tab", { name: "Before", exact: true }).focus();
         await page.keyboard.press("ArrowRight");
         assert.equal(page.url(), reviewUrl(2));
-        await page.locator(".video-window:visible").first().focus();
-        await page.keyboard.press("ArrowRight");
-        assert.equal(page.url(), reviewUrl(2));
+        for (const [key, destination] of [
+          ["ArrowLeft", 1],
+          ["ArrowRight", 3],
+        ] as const) {
+          const viewport = page.locator(".video-window:visible").first();
+          await viewport.click();
+          await page.waitForFunction(() =>
+            [...document.querySelectorAll("video")].some(
+              (video) => !video.paused,
+            ),
+          );
+          await viewport.press(key);
+          await page.waitForURL(reviewUrl(destination));
+          await heading.focus();
+          await page.keyboard.press(
+            key === "ArrowLeft" ? "ArrowRight" : "ArrowLeft",
+          );
+          await page.waitForURL(reviewUrl(2));
+          await page.locator('[data-recording-ready="true"]').waitFor();
+        }
+        await audit("keyboard-video-navigation");
         await page
           .getByRole("button", { name: "Request changes", exact: true })
           .click();
