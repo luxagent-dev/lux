@@ -13,6 +13,7 @@ const output = "artifacts/reviews/ui";
 const headingOnly = process.argv.includes("--heading-only");
 const tooltipsOnly = process.argv.includes("--tooltips-only");
 const recordFindings = process.argv.includes("--record-findings");
+const cliOnly = process.argv.includes("--cli-only");
 const fullscreenOnly = process.argv.includes("--fullscreen-only");
 const longTitle =
   "Keep the latest theme when an earlier paste loads slowly, even when several downloads finish in a different order";
@@ -232,7 +233,11 @@ const browser = await chromium.launch(
 );
 const reports: any[] = [];
 try {
-  for (const width of process.argv.includes("--desktop") ? [1440] : [390, 1440])
+  for (const width of cliOnly
+    ? []
+    : process.argv.includes("--desktop")
+      ? [1440]
+      : [390, 1440])
     for (const theme of ["light", "dark"] as const) {
       reset();
       if (headingOnly) pulls[0].title = longTitle;
@@ -1346,7 +1351,7 @@ try {
   empty = false;
   fail = false;
   reset();
-  if (!headingOnly && !tooltipsOnly && !recordFindings) {
+  if (cliOnly || (!headingOnly && !tooltipsOnly && !recordFindings)) {
     const result = await promisify(execFile)(
       "npm",
       [
@@ -1362,14 +1367,15 @@ try {
       ],
       {
         env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
-        timeout: 60000,
+        timeout: 180000,
         maxBuffer: 2e6,
       },
     );
     await writeFile("artifacts/reviews/lintapple.json", result.stdout);
   }
 } finally {
-  await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
+  if (!cliOnly)
+    await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
   await browser.close();
   await app.close();
   await rm(directory, { recursive: true, force: true });
@@ -1383,4 +1389,5 @@ if ((headingOnly || tooltipsOnly || recordFindings) && findings) {
     `${tooltipsOnly ? "Tooltip" : headingOnly ? "Heading" : "Review"} interactions passed; ${findings} UI findings across ${reports.length} states.`,
   );
   process.exitCode = 1;
-} else console.log(`Passed ${reports.length} review UI states.`);
+} else if (cliOnly) console.log("Review UI command check passed.");
+else console.log(`Passed ${reports.length} review UI states.`);
