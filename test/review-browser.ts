@@ -13,6 +13,7 @@ const output = "artifacts/reviews/ui";
 const headingOnly = process.argv.includes("--heading-only");
 const tooltipsOnly = process.argv.includes("--tooltips-only");
 const recordFindings = process.argv.includes("--record-findings");
+const fullscreenOnly = process.argv.includes("--fullscreen-only");
 const longTitle =
   "Keep the latest theme when an earlier paste loads slowly, even when several downloads finish in a different order";
 const headingRepository = headingOnly
@@ -319,6 +320,133 @@ try {
       if (!headingOnly && !tooltipsOnly) {
         const reviewUrl = (number: number) =>
           `${app.origin}/reviews/${headingRepository}/pull/${number}`;
+        for (const fallback of [false, true]) {
+          await page.goto(reviewUrl(2));
+          await page.locator('[data-recording-ready="true"]').waitFor();
+          await page
+            .getByRole("button", { name: "Close description", exact: true })
+            .click();
+          if (fallback)
+            await page.evaluate(() => {
+              Element.prototype.requestFullscreen = async () => {
+                throw new Error("Fullscreen is unavailable");
+              };
+            });
+          await page
+            .getByRole("button", { name: "Fullscreen", exact: true })
+            .click();
+          const session = page.locator(".review-session");
+          await page.waitForFunction(
+            (fallback) =>
+              fallback
+                ? document.querySelector(
+                    '.review-session[data-expanded="true"]',
+                  )
+                : document.fullscreenElement?.matches(".review-session"),
+            fallback,
+          );
+          await page
+            .getByRole("button", { name: "Toggle review queue", exact: true })
+            .click();
+          if (width > 760)
+            await page
+              .getByRole("button", { name: "Toggle review queue", exact: true })
+              .click();
+          await page
+            .locator('.review-queue-entry[aria-current="true"]')
+            .waitFor();
+          await audit(
+            `fullscreen-${fallback ? "fallback" : "native"}-queue`,
+            true,
+          );
+          await page.locator(".review-queue-entry").first().click();
+          await page.waitForURL(reviewUrl(1));
+          await session.locator(".review-title h2").focus();
+          await page.keyboard.press("ArrowLeft");
+          assert.equal(page.url(), reviewUrl(1));
+          await page.keyboard.press("ArrowRight");
+          await page.waitForURL(reviewUrl(2));
+          await page.locator('[data-recording-ready="true"]').waitFor();
+          await page.getByRole("slider").press("ArrowRight");
+          assert.equal(page.url(), reviewUrl(2));
+          const viewport = page.locator(".video-window:visible").first();
+          await viewport.click();
+          await page.waitForFunction(() =>
+            [...document.querySelectorAll("video")].some(
+              (video) => !video.paused,
+            ),
+          );
+          await viewport.press("ArrowRight");
+          await page.waitForURL(reviewUrl(3));
+          await session.locator(".review-title h2").focus();
+          await page.keyboard.press("ArrowLeft");
+          await page.waitForURL(reviewUrl(2));
+          await page.locator('[data-recording-ready="true"]').waitFor();
+          await page
+            .getByRole("button", { name: "More review actions", exact: true })
+            .click();
+          await page.getByRole("menu").waitFor();
+          await page.keyboard.press("ArrowLeft");
+          assert.equal(page.url(), reviewUrl(2));
+          await audit(
+            `fullscreen-${fallback ? "fallback" : "native"}-menu`,
+            true,
+          );
+          await page.keyboard.press("Escape");
+          await page.getByRole("menu").waitFor({ state: "hidden" });
+          await page
+            .getByRole("button", { name: "Request changes", exact: true })
+            .click();
+          await page
+            .getByRole("textbox", { name: "What should change?", exact: true })
+            .fill("Keep both recordings visible.");
+          await page.keyboard.press("ArrowLeft");
+          assert.equal(page.url(), reviewUrl(2));
+          await audit(
+            `fullscreen-${fallback ? "fallback" : "native"}-feedback`,
+            true,
+          );
+          await page
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+          await session.locator(".review-title h2").focus();
+          await page.keyboard.press("ArrowLeft");
+          await page.waitForURL(reviewUrl(1));
+          await session.focus();
+          await page.mouse.move(0, 0);
+          await audit(
+            `fullscreen-${fallback ? "fallback" : "native"}-navigation`,
+            true,
+          );
+          assert.equal(
+            await session.getAttribute("data-expanded"),
+            String(fallback),
+          );
+          assert.equal(
+            await page.evaluate(() => !!document.fullscreenElement),
+            !fallback,
+          );
+          if (fallback) {
+            await session.focus();
+            await page.keyboard.press("Escape");
+          } else
+            await page
+              .getByRole("button", { name: "Exit fullscreen", exact: true })
+              .click();
+          await page.waitForFunction(
+            () =>
+              !document.fullscreenElement &&
+              !document.querySelector('.review-session[data-expanded="true"]'),
+          );
+        }
+        if (fullscreenOnly) {
+          await context.close();
+          continue;
+        }
+      }
+      if (!headingOnly && !tooltipsOnly) {
+        const reviewUrl = (number: number) =>
+          `${app.origin}/reviews/${headingRepository}/pull/${number}`;
         paged = true;
         await page.goto(reviewUrl(20));
         await page
@@ -540,9 +668,27 @@ try {
         await page.getByRole("tab", { name: "Before", exact: true }).focus();
         await page.keyboard.press("ArrowRight");
         assert.equal(page.url(), reviewUrl(2));
-        await page.locator(".video-window:visible").first().focus();
-        await page.keyboard.press("ArrowRight");
-        assert.equal(page.url(), reviewUrl(2));
+        for (const [key, destination] of [
+          ["ArrowLeft", 1],
+          ["ArrowRight", 3],
+        ] as const) {
+          const viewport = page.locator(".video-window:visible").first();
+          await viewport.click();
+          await page.waitForFunction(() =>
+            [...document.querySelectorAll("video")].some(
+              (video) => !video.paused,
+            ),
+          );
+          await viewport.press(key);
+          await page.waitForURL(reviewUrl(destination));
+          await heading.focus();
+          await page.keyboard.press(
+            key === "ArrowLeft" ? "ArrowRight" : "ArrowLeft",
+          );
+          await page.waitForURL(reviewUrl(2));
+          await page.locator('[data-recording-ready="true"]').waitFor();
+        }
+        await audit("keyboard-video-navigation");
         await page
           .getByRole("button", { name: "Request changes", exact: true })
           .click();
@@ -580,11 +726,15 @@ try {
           () =>
             !!document.fullscreenElement ||
             document
-              .querySelector(".comparison-player")
+              .querySelector(".review-session")
               ?.getAttribute("data-expanded") === "true",
         );
+        await heading.focus();
         await page.keyboard.press("ArrowLeft");
-        assert.equal(page.url(), reviewUrl(2));
+        await page.waitForURL(reviewUrl(1));
+        await heading.focus();
+        await page.keyboard.press("ArrowRight");
+        await page.waitForURL(reviewUrl(2));
         await page
           .getByRole("button", { name: "Exit fullscreen", exact: true })
           .click();
@@ -592,7 +742,7 @@ try {
           () =>
             !document.fullscreenElement &&
             document
-              .querySelector(".comparison-player")
+              .querySelector(".review-session")
               ?.getAttribute("data-expanded") !== "true",
         );
         await heading.focus();

@@ -9,6 +9,7 @@ import {
   MODEL,
   continuationSchema,
 } from "./domain.ts";
+import { MODELS } from "./models.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 import { scopes } from "./customer-access.ts";
 import { prepaidMode, PREPAID_RUN_UNAVAILABLE } from "./prepaid.ts";
@@ -17,6 +18,9 @@ export const customerGuide = {
   version: 1,
   basePath: "/api/v1",
   model: MODEL,
+  models: MODELS,
+  modelSelection:
+    "Set model on an agent to gpt-6-luna, gpt-6.1-sol, or gpt-6.1-terra. Omit it for GPT-6 Luna. New runs save the model and price snapshot. Preflight checks access before a run starts.",
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,

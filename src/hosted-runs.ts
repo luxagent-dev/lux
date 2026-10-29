@@ -20,6 +20,7 @@ import { Runner } from "./runner.ts";
 import { seal, digest } from "./secrets.ts";
 import {
   ensure,
+  MODEL,
   redact,
   UserError,
   continuationSchema,
@@ -27,7 +28,7 @@ import {
   agentSchema,
 } from "./domain.ts";
 import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
-import { accountProvider } from "./account-openai.ts";
+import { accountProvider, checkModelAccess } from "./account-openai.ts";
 import {
   reservePrepaid,
   requirePrepaidRunAvailability,
@@ -383,6 +384,7 @@ export async function enqueue(
         409,
       );
     }
+    if (!replay) await checkModelAccess(store, agent.model || MODEL, method);
     const reservedMinutes =
       agent.mode === "vanilla"
         ? 0

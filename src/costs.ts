@@ -7,15 +7,8 @@ import { runBillingMode, runMarkupPercent } from "./prepaid.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { WORKER_GUEST } from "./worker-size.ts";
 
-// Prices are snapshots, not invoices. Change the version whenever a rate changes.
-export const MODEL_PRICE = {
-  version: "gpt-6-luna-standard-2026-10-27",
-  source: "https://developers.openai.com/api/docs/models/gpt-6-luna",
-  model: MODEL,
-  inputMicrosPerMillion: 100000,
-  cachedInputMicrosPerMillion: 10000,
-  outputMicrosPerMillion: 500000,
-} as const;
+import { modelPrice } from "./models.ts";
+export const MODEL_PRICE = modelPrice();
 
 export function modelEstimate(
   usage: TokenUsage | null,
@@ -154,7 +147,7 @@ export async function recordModelUsage(
       sessionId,
       turnId,
       phase,
-      MODEL,
+      run.model || MODEL,
       state,
       estimate?.input ?? null,
       estimate?.cached ?? null,

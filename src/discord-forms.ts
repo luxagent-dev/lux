@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL, MODEL_IDS, MODELS } from "./models.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import { createHash } from "node:crypto";
 import {
@@ -19,6 +20,7 @@ import { HTTP_METHODS } from "./scope.ts";
 
 export const formSections = [
   "basics",
+  "model",
   "budget",
   "guardrails",
   "rule",
@@ -32,6 +34,7 @@ export type FormSection = (typeof formSections)[number];
 export function formVersion(agent: Agent, section: FormSection) {
   const keys = {
     basics: ["name", "role", "task"],
+    model: ["model"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
     guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
     rule: ["rules"],
@@ -152,6 +155,15 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
           ),
         ),
       );
+  } else if (section === "model") {
+    modal.setTitle("Choose a model").addLabelComponents(
+      select(
+        "model",
+        "Model for new runs",
+        MODEL_IDS.map((id) => [id, MODELS[id].name] as const),
+        [agent.model || DEFAULT_MODEL],
+      ),
+    );
   } else if (section === "guardrails") {
     modal.setTitle("Optional guardrails").addLabelComponents(
       discordField(
@@ -485,6 +497,7 @@ export function parseFormSave(argument: string, agent: Agent) {
   }
   const keys = {
     basics: ["name", "role", "task"],
+    model: ["model"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
     guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
     schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
@@ -629,13 +642,15 @@ export function agentFormCommand(
                           ] as const
                         ).filter((event) => one(event) === "true"),
                       }
-                    : {
-                        mcpTools: [0, 1, 2, 3].flatMap((i) =>
-                          get(`tools${i}`)
-                            .split(/\r?\n/)
-                            .map((v) => v.trim())
-                            .filter(Boolean),
-                        ),
-                      };
+                    : section === "model"
+                      ? { model: one("model") }
+                      : {
+                          mcpTools: [0, 1, 2, 3].flatMap((i) =>
+                            get(`tools${i}`)
+                              .split(/\r?\n/)
+                              .map((v) => v.trim())
+                              .filter(Boolean),
+                          ),
+                        };
   return `save-form ${target} ${JSON.stringify({ section, version, index, values, ...(section === "rule" ? { remove: z.enum(["save", "remove"]).parse(one("operation")) === "remove" } : {}) })}`;
 }

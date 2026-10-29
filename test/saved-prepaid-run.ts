@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PostgresStore } from "../src/postgres.ts";
 import { MODEL } from "../src/domain.ts";
-import { MODEL_PRICE } from "../src/costs.ts";
+import { modelPrice } from "../src/models.ts";
 import { fundedRunMinutes, reservePrepaid } from "../src/prepaid.ts";
 import { recordReservation } from "../src/account-allowances.ts";
 
@@ -14,20 +14,21 @@ export async function savedPrepaidRun(store: PostgresStore, agentId: string) {
       maxMinutes: fundedRunMinutes(saved.maxMinutes, saved.maxCostCents),
     };
     const project = await store.get("project", agent.projectId);
+    const model = agent.model || MODEL;
     const run = await reservePrepaid(
       store,
       await store.insert("run", {
         agentId,
         scheduled: false,
         source: "api",
-        model: MODEL,
+        model,
         billing: {
           mode: "prepaid",
           modelPayer: "customer",
           markupPercent: 30,
           budgetIncludesMarkup: true,
           usageVersion: 2,
-          modelPrice: MODEL_PRICE,
+          modelPrice: modelPrice(model),
         },
         snapshot: { agent, project },
         state: "queued",

@@ -386,6 +386,35 @@ function ReviewSession({
     order = useRef<string[]>([]),
     revision = useRef(0),
     receipt = useRef("");
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const fullscreen = nativeFullscreen || expanded;
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  useInertBackground(expanded ? root.current : null);
+  useEffect(() => {
+    const update = () =>
+      setNativeFullscreen(document.fullscreenElement === root.current);
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+  useEffect(() => {
+    if (!expanded) return;
+    root.current?.focus();
+    return () => restoreFocus.current?.focus();
+  }, [expanded]);
+  async function toggleFullscreen() {
+    if (expanded) {
+      setExpanded(false);
+      return;
+    }
+    restoreFocus.current = document.activeElement as HTMLElement;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await root.current?.requestFullscreen();
+    } catch {
+      setExpanded(true);
+    }
+  }
   const selectedId = number || bugs[0]?.id;
   const bug = bugs.find((item) => item.id === selectedId),
     index = bugs.findIndex((item) => item.id === selectedId);
@@ -401,12 +430,13 @@ function ReviewSession({
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey ||
-        document.fullscreenElement ||
+        (document.fullscreenElement &&
+          document.fullscreenElement !== root.current) ||
         !(target instanceof HTMLElement) ||
         (target !== document.body && !root.current?.contains(target)) ||
         target.isContentEditable ||
         target.closest(
-          'input, textarea, select, video, audio, .video-window, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
+          'input, textarea, select, video[controls], audio, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
         )
       )
         return;
@@ -415,7 +445,9 @@ function ReviewSession({
           ...document.querySelectorAll(
             '[role="menu"], [role="dialog"], [role="listbox"]',
           ),
-        ].some((layer) => layer.getClientRects().length)
+        ].some(
+          (layer) => layer !== root.current && layer.getClientRects().length,
+        )
       )
         return;
       const button = root.current?.querySelector<HTMLButtonElement>(
@@ -770,6 +802,25 @@ function ReviewSession({
     <div
       className="review-session"
       ref={root}
+      data-expanded={expanded}
+      role={expanded ? "dialog" : undefined}
+      aria-modal={expanded || undefined}
+      aria-label={expanded ? "Review" : undefined}
+      tabIndex={fullscreen ? -1 : undefined}
+      onKeyDown={(event) => {
+        if (!expanded) return;
+        containTabFocus(event);
+        if (
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          !(mobile && queueOpen) &&
+          !dialog &&
+          !moreMenu
+        ) {
+          event.preventDefault();
+          setExpanded(false);
+        }
+      }}
       data-review-ready={!loading || undefined}
     >
       <header className="review-header">
@@ -823,6 +874,7 @@ function ReviewSession({
             </ControlTooltip>
             <DropdownMenu.Content
               ref={setMoreMenu}
+              container={fullscreen ? root.current : undefined}
               align="end"
               className="review-more-menu"
             >
@@ -946,6 +998,8 @@ function ReviewSession({
               leadingActions={leading}
               trailingActions={trailing}
               controlsContainer={comparisonControls}
+              fullscreen={fullscreen}
+              onToggleFullscreen={toggleFullscreen}
             />
           )}
           {(!bug?.evidence || loading || !!error) && (
@@ -985,6 +1039,7 @@ function ReviewSession({
         >
           <DialogFrame
             id="review-queue-dialog"
+            container={fullscreen ? root.current : undefined}
             title="Review queue"
             onClose={() => {
               setQueueOpen(false);
@@ -1005,6 +1060,7 @@ function ReviewSession({
         >
           <DialogFrame
             id="review-action-dialog"
+            container={fullscreen ? root.current : undefined}
             title={
               dialog === "merge"
                 ? `Merge to ${feed?.targetBranch}?`

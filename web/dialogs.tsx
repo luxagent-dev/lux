@@ -258,23 +258,12 @@ export function PreflightDialog({
             )}
             <LayerCard className="reservation">
               <strong>Reserved usage</strong>
-              <p>
-                {result.reservation.minutes} minutes ·{" "}
-                {result.reservation.actions} actions
-                {result.reservation.remainingAfterRun === undefined
-                  ? ""
-                  : ` · ${result.reservation.remainingAfterRun} monthly minutes remaining`}
-              </p>
+              <p>{`${result.reservation.minutes} minutes · ${result.reservation.actions} actions`}</p>
+              {result.reservation.remainingAfterRun === undefined ? null : (
+                <p>{`${result.reservation.remainingAfterRun} monthly minutes remaining`}</p>
+              )}
               {result.reservation.maxCostCents ? (
-                <p>
-                  {prepaid && paymentMethod === "prepaid"
-                    ? "Total run budget"
-                    : "Projected cost limit"}
-                  : ${(result.reservation.maxCostCents / 100).toFixed(2)}.
-                  {prepaid && paymentMethod === "prepaid"
-                    ? ""
-                    : " Provider usage can arrive late and exceed this estimate before testing stops."}
-                </p>
+                <p>{`${prepaid && paymentMethod === "prepaid" ? "Total run budget" : "Projected cost limit"}: $${(result.reservation.maxCostCents / 100).toFixed(2)}.${prepaid && paymentMethod === "prepaid" ? "" : " Provider usage can arrive late and exceed this estimate before testing stops."}`}</p>
               ) : null}
             </LayerCard>
           </>

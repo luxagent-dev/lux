@@ -2706,13 +2706,6 @@ textarea,
 .review-workspace .comparison-player[data-portrait="true"] .recordings {
   min-height: clamp(380px, calc(100dvh - 260px), 900px);
 }
-.review-workspace .comparison-player:fullscreen {
-  width: 100dvw;
-  height: 100dvh;
-}
-.review-workspace .comparison-player:fullscreen .recordings {
-  min-height: 0;
-}
 @media (max-width: 760px) {
   .review-workspace .comparison-player[data-portrait="true"] .recordings {
     grid-template-columns: minmax(0, 1fr);
@@ -2928,19 +2921,6 @@ textarea,
 .review-markdown blockquote {
   border-left: 1px solid var(--review-border);
   padding-left: 16px;
-}
-.review-workspace .comparison-player:fullscreen {
-  background: var(--review-bg);
-  padding: 24px;
-  overflow: auto;
-}
-.review-workspace .comparison-player:fullscreen .secondary-actions,
-.review-workspace .comparison-player:fullscreen .review-navigation,
-.review-workspace .comparison-player:fullscreen .primary-actions {
-  display: none;
-}
-.review-workspace .comparison-player:fullscreen .comparison-toolbar {
-  grid-column: 1/-1;
 }
 @container (max-width: 800px) {
   .review-workspace .review-actions {
@@ -3357,25 +3337,23 @@ textarea,
   margin: 0;
 }
 
-.review-workspace .comparison-player[data-expanded="true"] {
+#root:has(.review-session:fullscreen) {
+  visibility: hidden;
+}
+.review-workspace .review-session:fullscreen,
+.review-workspace .review-session[data-expanded="true"] {
+  visibility: visible;
   position: fixed;
   inset: 0;
   z-index: 40;
   width: 100dvw;
   height: 100dvh;
-  padding: 24px;
+  padding: 16px;
   background: var(--review-bg);
   overflow: auto;
 }
-.review-workspace .comparison-player[data-expanded="true"] .secondary-actions,
-.review-workspace .comparison-player[data-expanded="true"] .review-navigation,
-.review-workspace .comparison-player[data-expanded="true"] .primary-actions {
-  display: none;
-}
-.review-workspace .comparison-player[data-expanded="true"] .comparison-toolbar {
-  grid-column: 1/-1;
-}
-.review-workspace .comparison-player[data-expanded="true"] .recordings {
+.review-workspace .review-session:fullscreen .recordings,
+.review-workspace .review-session[data-expanded="true"] .recordings {
   min-height: 0;
 }
 
@@ -3468,4 +3446,19 @@ textarea,
     flex: 0 0 288px;
     scroll-snap-align: start;
   }
+}
+
+.model-choice {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+.model-choice select {
+  min-height: 36px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-kumo-recessed);
+  color: var(--color-kumo-default);
 }

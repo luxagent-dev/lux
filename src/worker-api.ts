@@ -1051,7 +1051,7 @@ export async function workerAPI(
                   error,
                 );
               if (error instanceof APIError) {
-                const safe = providerError(error);
+                const safe = providerError(error, false, run.model);
                 // A rejected read has no uncertain write. Keep its receipt so
                 // continuation does not mistake it for an unfinished operation.
                 if (
@@ -1075,11 +1075,7 @@ export async function workerAPI(
                   run.id,
                   `Provider ${input.method} failed: ${cause}.`,
                 );
-                if (
-                  ["openai_key_invalid", "openai_model_unavailable"].includes(
-                    safe.code,
-                  )
-                )
+                if (safe.code === "openai_key_invalid")
                   await store.query(
                     "UPDATE lux_openai_keys SET validated=false WHERE owner=$1",
                     [store.owner],
