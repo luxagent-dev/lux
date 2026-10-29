@@ -50,7 +50,7 @@ export async function freePort() {
   await new Promise<void>((done) => server.close(() => done()));
   return address.port;
 }
-async function config(): Promise<Config> {
+export async function config(): Promise<Config> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
     const saved = JSON.parse(await readFile(configPath, "utf8")) as Config;
@@ -343,7 +343,7 @@ async function installSeccomp() {
   });
   process.env.LUX_WORKER_SECCOMP = remote;
 }
-async function services(saved: Config) {
+export async function services(saved: Config) {
   await podman(["info"]);
   await installSeccomp();
   // Persistent volumes keep records and encrypted evidence across stop/start.
@@ -572,7 +572,7 @@ export async function until(
   }
   throw new Error(message);
 }
-async function buildWorker() {
+export async function buildWorker(timeout = 600000) {
   console.log("Build the production worker image.");
   await podman(
     [
@@ -586,7 +586,7 @@ async function buildWorker() {
       root,
     ],
     {},
-    600000,
+    timeout,
   );
   process.env.LUX_WORKER_IMAGE = await podman([
     "image",
@@ -596,7 +596,7 @@ async function buildWorker() {
     `${instance}-worker`,
   ]);
 }
-async function stop() {
+export async function stop() {
   const ids = await ownedContainers();
   if (ids.length) await podman(["stop", "--time", "10", ...ids], {}, 60000);
   const workers = new Podman();
