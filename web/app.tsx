@@ -86,6 +86,7 @@ import {
 } from "./model.ts";
 import {
   EmptyState,
+  LocalDate,
   ControlTooltip,
   StatusBadge,
   RunButton,
@@ -1477,7 +1478,7 @@ function AgentRow({
             <span className="sub">
               {confirmed
                 ? `${confirmed} confirmed ${confirmed === 1 ? "finding" : "findings"}`
-                : run.stopReason || date(run.createdAt)}
+                : run.stopReason || <LocalDate value={run.createdAt} />}
             </span>
           </>
         ) : (

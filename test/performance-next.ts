@@ -4,7 +4,10 @@ import { resolve } from "node:path";
 import { freePort } from "../scripts/local.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
-export async function performanceNext(directory: string) {
+export async function performanceNext(
+  directory: string,
+  serverTimeZone?: string,
+) {
   const port = await freePort();
   const origin = `http://localhost:${port}`;
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
@@ -25,6 +28,7 @@ export async function performanceNext(directory: string) {
       cwd: resolve(directory),
       env: {
         ...process.env,
+        TZ: serverTimeZone || process.env.TZ,
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
         CLERK_SECRET_KEY: "sk_live_local_only",
         CLERK_JWT_KEY: publicKey

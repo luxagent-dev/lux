@@ -5,11 +5,13 @@ import {
   useRef,
   useState,
   useId,
+  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { date } from "./model.ts";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -24,6 +26,21 @@ const inertBackground = new WeakMap<
   Element,
   { count: number; previous: boolean }
 >();
+
+const subscribeToDate = () => () => {};
+const clientDate = () => true;
+const serverDate = () => false;
+
+export function LocalDate({ value }: { value: string }) {
+  const local = useSyncExternalStore(subscribeToDate, clientDate, serverDate);
+  return (
+    <time dateTime={value}>
+      {local
+        ? date(value)
+        : `${new Date(value).toISOString().slice(0, 16).replace("T", " ")} UTC`}
+    </time>
+  );
+}
 
 export function TruncatedText({
   text,
