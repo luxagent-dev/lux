@@ -4,6 +4,7 @@ import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
 import { projectSchema } from "../src/domain.ts";
 import { performanceNext } from "./performance-next.ts";
+import { checkPage, expectUI, uiPolicy } from "./ui-audit.mjs";
 
 const app = await performanceNext(".");
 const browser = await chromium
@@ -67,6 +68,77 @@ try {
     "artifacts/performance/server-render.json",
     JSON.stringify(results, null, 2),
   );
+  const publicResults = [];
+  for (const width of [390, 1440]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const bytes: Record<string, number> = {};
+      for (const path of ["/home", "/"]) {
+        const context = await browser.newContext({
+          viewport: { width, height: 900 },
+          colorScheme,
+        });
+        try {
+          await context.route("https://clerk.lux.test/**", (route) =>
+            route.abort(),
+          );
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (error) => errors.push(error.message));
+          await page.goto(app.origin + path);
+          await page
+            .getByRole("button", { name: "Run example", exact: true })
+            .waitFor();
+          await page.waitForLoadState("networkidle");
+          bytes[path] = await page.evaluate(() =>
+            performance
+              .getEntriesByType("resource")
+              .filter((entry) => new URL(entry.name).pathname.endsWith(".js"))
+              .reduce(
+                (sum, entry) =>
+                  sum + (entry as PerformanceResourceTiming).decodedBodySize,
+                0,
+              ),
+          );
+          const audit = async (state: string) => {
+            const name = `artifacts/performance/public-${width}-${colorScheme}-${path === "/" ? "root" : "home"}-${state}`;
+            const report = await checkPage(page, uiPolicy);
+            await writeFile(`${name}.json`, JSON.stringify(report, null, 2));
+            await page.screenshot({ path: `${name}.png`, fullPage: true });
+            await expectUI(
+              page,
+              {
+                attach: async (_name: string, attachment: { body: string }) =>
+                  writeFile(`${name}-attachment.json`, attachment.body),
+              },
+              uiPolicy,
+            );
+          };
+          await audit("page");
+          await page
+            .getByRole("button", { name: "Run example", exact: true })
+            .click();
+          await page
+            .getByRole("heading", {
+              name: "Webhook guide links to a missing page",
+            })
+            .waitFor();
+          await audit("example");
+          assert.deepEqual(errors, []);
+        } finally {
+          await context.close();
+        }
+      }
+      publicResults.push({ width, colorScheme, jsBytes: bytes });
+      await writeFile(
+        "artifacts/performance/public-entry.json",
+        JSON.stringify(publicResults, null, 2),
+      );
+      assert(
+        bytes["/"]! <= bytes["/home"]! + 32768,
+        "The logged-out root page must not load the workspace JavaScript.",
+      );
+    }
+  }
   console.log(results);
 } finally {
   await browser.close();

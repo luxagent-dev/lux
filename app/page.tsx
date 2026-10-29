@@ -1,10 +1,8 @@
 import { auth } from "@clerk/nextjs/server";
-import { SignOutButton } from "@clerk/nextjs";
-import { Dashboard } from "../web/app.tsx";
 import Homepage from "./homepage";
-import AuthProvider from "./auth-provider";
-import "@cloudflare/kumo/styles/standalone";
+import Workspace from "./workspace";
 import type { State } from "../web/model";
+
 export const dynamic = "force-dynamic";
 export default async function Page() {
   const { userId } = await auth();
@@ -24,17 +22,5 @@ export default async function Page() {
   } catch (cause) {
     initialError = (await failure(cause).json()).error;
   }
-  return (
-    <AuthProvider>
-      <Dashboard
-        initialState={initialState}
-        initialError={initialError}
-        accountAction={
-          <SignOutButton>
-            <button className="account-action">Sign out</button>
-          </SignOutButton>
-        }
-      />
-    </AuthProvider>
-  );
+  return <Workspace initialState={initialState} initialError={initialError} />;
 }
