@@ -51,7 +51,10 @@ if(args[0]==='machine'){
 }else if(args[0]==='network'&&args[1]==='ls'){
  if(!args.includes('label=lux_instance='+process.env.CI_TEST_INSTANCE))process.exit(9);
  console.log('owned-network');
-}else if(args[0]==='image'&&args[1]==='exists'){process.exit(1);
+}else if(args[0]==='image'&&args[1]==='exists'){process.exit(state.image?0:1);
+}else if(args[0]==='image'&&args[1]==='rm'){
+ if(!args.includes('--no-prune')){console.error('parent image is in use by another container');process.exit(2);}
+ state.image=false;fs.writeFileSync(process.env.CI_TEST_STATE,JSON.stringify(state));
 }else if(!['rm','volume','network'].includes(args[0]))process.exit(9);
 `,
     { mode: 0o755 },
@@ -139,6 +142,18 @@ test("CI cleanup rejects other workspaces and non-CI calls before using Podman",
     } finally {
       await f.close();
     }
+  }
+});
+
+test("CI image cleanup keeps a parent image used by another container", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(f.state, JSON.stringify({ running: true, image: true }));
+    const result = await f.run("ci-clean-local.sh");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(await readFile(f.state, "utf8")).image, false);
+  } finally {
+    await f.close();
   }
 });
 

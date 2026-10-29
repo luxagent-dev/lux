@@ -16,12 +16,13 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook' || 'ubuntu-24.04' }}
-    timeout-minutes: 25
+    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-amd64' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    concurrency:
+      group: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-validation' || format('lux-validation-{0}', github.run_id) }}
+      queue: max
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
-      LUX_PODMAN_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-podman' || '' }}
-      CONTAINER_CONNECTION: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-podman' || '' }}
       LUX_WORKER_PLATFORM: linux/amd64
     steps:
       - name: Validate the candidate identity
