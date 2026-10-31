@@ -70,6 +70,8 @@ const sessions = new Map<
   { runId: string; step: number; verify: boolean; status: string }
 >();
 const errors: string[] = [];
+// The real browser worker can take more than 90 seconds on an emulated CI host.
+const workerCompletionWaitMs = 180000;
 class ScriptedAPI extends AgentsAPI {
   override async create(
     _instructions: string,
@@ -604,7 +606,7 @@ try {
       if (current.state === "blocked") throw new Error(current.error);
       return current.state === "completed";
     },
-    90000,
+    workerCompletionWaitMs,
     "Worker did not complete the verified finding.",
   );
   const findings = await store.forRun("finding", run.id);
@@ -761,7 +763,7 @@ try {
       if (r.state === "blocked") throw new Error(r.error);
       return r.state === "completed";
     },
-    90000,
+    workerCompletionWaitMs,
     "Continuation did not complete.",
   ).catch(async (error) => {
     const current = await store.get("run", continuedRun.id);
@@ -919,7 +921,7 @@ try {
       if (current.state === "blocked") throw new Error(current.error);
       return current.state === "completed";
     },
-    120000,
+    workerCompletionWaitMs,
     "The report recovery worker did not finish.",
   );
   const reportFindings = await store.forRun("finding", reportRun.id);
