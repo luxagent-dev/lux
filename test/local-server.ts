@@ -15,6 +15,7 @@ import {
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -607,14 +608,23 @@ export async function createLux(
         "/app.js": ["dist/web/app.js", "text/javascript"],
         "/logo.png": ["public/logo.png", "image/png"],
       };
-      const file = files[reviewLocation(path) ? "/" : path];
+      const file = /^\/chunks\/[a-zA-Z0-9_-]+\.js$/.test(path)
+        ? ([`dist/web${path}`, "text/javascript"] as [string, string])
+        : files[reviewLocation(path) ? "/" : path];
       ensure(file, "Not found.", 404);
       const contents = await readFile(resolve(root, file[0]));
       response.writeHead(200, {
         "Content-Type": file[1],
         "Cache-Control": "no-cache",
+        ...(request.headers["accept-encoding"]?.includes("gzip")
+          ? { "Content-Encoding": "gzip", Vary: "Accept-Encoding" }
+          : {}),
       });
-      response.end(contents);
+      response.end(
+        request.headers["accept-encoding"]?.includes("gzip")
+          ? gzipSync(contents)
+          : contents,
+      );
     } catch (error) {
       const status =
         error instanceof UserError

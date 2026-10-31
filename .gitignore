@@ -22,3 +22,5 @@ next-env.d.ts
 /artifacts/reviews/
 
 /artifacts/usage/
+
+/artifacts/performance/
