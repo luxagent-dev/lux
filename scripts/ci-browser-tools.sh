@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$(uname -s)" == Darwin ]]; then
+  command -v ffmpeg >/dev/null
+  command -v podman >/dev/null
+  test -x '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  npx playwright install --only-shell chromium
+  exit 0
+fi
 if [ -f /etc/apt/apt-mirrors.txt ]; then
   sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
 fi

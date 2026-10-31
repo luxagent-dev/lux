@@ -19,7 +19,7 @@ permissions:
 jobs:
   control:
     if: vars.QUEUE_ENABLED == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && 'mini-linux' || (vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook' || 'ubuntu-24.04') }}
     timeout-minutes: 5
     environment: Queue control
     steps:
@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 24.19.0
       - run: node scripts/queue.mjs "$QUEUE_OPERATION"
         env:
           QUEUE_OPERATION: ${{ inputs.operation || 'controller' }}

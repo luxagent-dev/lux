@@ -19,6 +19,9 @@ import { localControlOrigin } from "../src/runtime.ts";
 const root = resolve(import.meta.dirname, "..");
 const directory = resolve(root, ".lux-local");
 const instance = `lux-local-${createHash("sha256").update(root).digest("hex").slice(0, 16)}`;
+const workerPlatform =
+  process.env.LUX_WORKER_PLATFORM ||
+  `linux/${process.arch === "arm64" ? "arm64" : "amd64"}`;
 const configPath = resolve(directory, "config.json");
 // Release tags are resolved to local immutable image IDs before each worker starts.
 const postgresImage = "docker.io/library/postgres:17.6-bookworm";
@@ -47,7 +50,7 @@ export async function freePort() {
   await new Promise<void>((done) => server.close(() => done()));
   return address.port;
 }
-async function config(): Promise<Config> {
+export async function config(): Promise<Config> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
     const saved = JSON.parse(await readFile(configPath, "utf8")) as Config;
@@ -340,7 +343,7 @@ async function installSeccomp() {
   });
   process.env.LUX_WORKER_SECCOMP = remote;
 }
-async function services(saved: Config) {
+export async function services(saved: Config) {
   await podman(["info"]);
   await installSeccomp();
   // Persistent volumes keep records and encrypted evidence across stop/start.
@@ -569,13 +572,13 @@ export async function until(
   }
   throw new Error(message);
 }
-async function buildWorker() {
+export async function buildWorker(timeout = 600000) {
   console.log("Build the production worker image.");
   await podman(
     [
       "build",
       "--platform",
-      `linux/${process.arch === "arm64" ? "arm64" : "amd64"}`,
+      workerPlatform,
       "-f",
       "Dockerfile.worker",
       "-t",
@@ -583,7 +586,7 @@ async function buildWorker() {
       root,
     ],
     {},
-    600000,
+    timeout,
   );
   process.env.LUX_WORKER_IMAGE = await podman([
     "image",
@@ -593,7 +596,7 @@ async function buildWorker() {
     `${instance}-worker`,
   ]);
 }
-async function stop() {
+export async function stop() {
   const ids = await ownedContainers();
   if (ids.length) await podman(["stop", "--time", "10", ...ids], {}, 60000);
   const workers = new Podman();
@@ -695,7 +698,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
           LUX_RUNTIME: "hosted",
           LUX_CONTAINER_ENGINE: "podman",
           LUX_MONTHLY_MINUTES: "10000",
-          LUX_WORKER_PLATFORM: `linux/${process.arch === "arm64" ? "arm64" : "amd64"}`,
+          LUX_WORKER_PLATFORM: workerPlatform,
           LUX_WORKER_IMAGE_TAG: `${instance}-worker`,
           CONTAINER_CONNECTION: process.env.LUX_PODMAN_CONNECTION,
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",

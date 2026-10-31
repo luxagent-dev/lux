@@ -33,7 +33,9 @@ if (
   })
     .trim()
     .split("\n");
-  const checks = preflight(files);
+  const checks = process.argv.includes("--full")
+    ? { ui: true, database: true }
+    : preflight(files);
   console.log(JSON.stringify({ files, ...checks }));
   for (const [name, enabled] of Object.entries(checks))
     appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${enabled}\n`);
