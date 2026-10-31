@@ -12,10 +12,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' && 'lux-macbook-amd64' || 'lux-macbook') || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 240 || 20 }}
+    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mini-linux' || (vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' && 'lux-macbook-amd64' || 'lux-macbook') || 'ubuntu-24.04') }}
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || vars.CI_RUNNER_PROVIDER == 'mini' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 240 || 20 }}
     concurrency:
-      group: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-macbook-validation' || format('lux-validation-{0}', github.run_id) }}
+      group: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-mini-validation' || (vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-macbook-validation' || format('lux-validation-{0}', github.run_id)) }}
       queue: max
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
