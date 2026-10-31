@@ -16,10 +16,10 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-amd64' || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && 'mini-linux' || (vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-amd64' || 'ubuntu-24.04') }}
     timeout-minutes: 240
     concurrency:
-      group: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-validation' || format('lux-validation-{0}', github.run_id) }}
+      group: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && 'lux-mini-validation' || (vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-validation' || format('lux-validation-{0}', github.run_id)) }}
       queue: max
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk

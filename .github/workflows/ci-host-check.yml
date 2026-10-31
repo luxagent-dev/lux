@@ -42,6 +42,8 @@ jobs:
           assert os.environ['RUNNER_ENVIRONMENT'] == expected
           if provider == 'mini':
               assert os.environ['RUNNER_NAME'].startswith('mini-')
+              assert os.environ['RUNNER_OS'] == 'Linux'
+              assert os.environ['RUNNER_ARCH'] == 'X64'
           if provider == 'macbook':
               assert os.environ['RUNNER_NAME'].startswith('lux-macbook-')
           receipt = {'provider': provider, 'environment': os.environ['RUNNER_ENVIRONMENT'],
