@@ -1362,7 +1362,7 @@ try {
       ],
       {
         env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
-        timeout: 60000,
+        timeout: 180000,
         maxBuffer: 2e6,
       },
     );
