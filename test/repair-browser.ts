@@ -165,7 +165,7 @@ try {
         {
           id: agent.id,
           state: "completed",
-          repair: { findingId: project.id },
+          repair: { findingId: project.id, repository: "gholtzap/hexmix" },
           result: {
             number: 123,
             url: "https://github.com/gholtzap/hexmix/pull/123",
@@ -180,7 +180,7 @@ try {
         await page
           .getByRole("link", { name: "Review fix" })
           .getAttribute("href"),
-        "#reviews",
+        "/reviews/gholtzap/hexmix/pull/123",
       );
       await audit("draft");
       attempts = [];
