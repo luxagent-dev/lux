@@ -72,6 +72,35 @@ try {
   });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Check grouping while the save response is delayed.
+  await page.route("**/api/findings/*/group", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
+  const saveGrouping = async (status: string) => {
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url() === `${app.origin}/api/findings/${repeated.id}/group` &&
+        response.request().method() === "PUT",
+    );
+    await page
+      .getByRole("button", { name: "Save grouping", exact: true })
+      .click();
+    assert.equal((await saved).status(), 200);
+    await page
+      .locator(".queue-facts")
+      .getByText(status, { exact: true })
+      .waitFor();
+    const trigger = page.getByRole("button", {
+      name: "Bug history and grouping",
+      exact: true,
+    });
+    if ((await trigger.getAttribute("aria-expanded")) !== "true")
+      await trigger.click();
+    await page
+      .getByRole("combobox", { name: "Original bug", exact: true })
+      .waitFor();
+  };
   await page.goto(`${app.origin}/#findings`);
   await page.getByText("2 findings", { exact: true }).waitFor();
   assert.equal(await page.locator(".finding-list-row").count(), 2);
@@ -135,15 +164,7 @@ try {
   await page
     .getByRole("textbox", { name: "Grouping reason", exact: true })
     .fill("This control has a different expected behavior.");
-  await page
-    .getByRole("button", { name: "Save grouping", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Bug history and grouping", exact: true })
-    .click();
-  await page
-    .getByRole("combobox", { name: "Original bug", exact: true })
-    .waitFor();
+  await saveGrouping("Confirmed");
   assert.equal(app.store.get("finding", repeated.id).status, "confirmed");
   assert(
     app.store
@@ -162,12 +183,7 @@ try {
   await page
     .getByRole("textbox", { name: "Grouping reason", exact: true })
     .fill("Review confirms the same control and failure.");
-  await page
-    .getByRole("button", { name: "Save grouping", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Bug history and grouping", exact: true })
-    .click();
+  await saveGrouping("Duplicate");
   await page
     .getByRole("link", { name: "the original bug", exact: true })
     .waitFor();

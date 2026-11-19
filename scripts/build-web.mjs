@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { build, context } from "esbuild";
 
@@ -11,7 +11,11 @@ await copyFile(
 );
 const options = {
   entryPoints: ["web/main.tsx"],
-  outfile: "dist/web/app.js",
+  entryNames: "app",
+  outdir: "dist/web",
+  splitting: true,
+  chunkNames: "chunks/[name]-[hash]",
+  metafile: true,
   bundle: true,
   format: "esm",
   platform: "browser",
@@ -50,4 +54,7 @@ if (watching) {
   );
   close();
   process.exitCode = code;
-} else await build(options);
+} else {
+  const result = await build(options);
+  await writeFile("dist/web/meta.json", JSON.stringify(result.metafile));
+}
