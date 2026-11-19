@@ -1,8 +1,10 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -70,6 +72,18 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 960 },
   });
+  const lintBin = execFileSync(
+    "npm",
+    ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
+    { encoding: "utf8" },
+  ).trim();
+  const { checkPage } = await import(
+    resolve(dirname(realpathSync(lintBin)), "../src/index.js")
+  );
+  const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+  const output = "test-results/evidence-first";
+  await mkdir(output, { recursive: true });
+  const reports: unknown[] = [];
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${app.origin}/#findings`);
@@ -92,6 +106,23 @@ try {
     await page.getByText(suspected.expected, { exact: true }).waitFor();
     await page.getByText(suspected.actual, { exact: true }).waitFor();
     await page.getByText(suspected.steps, { exact: true }).waitFor();
+    await page.waitForFunction(() =>
+      document
+        .getAnimations()
+        .every(
+          (a) =>
+            a.playState === "finished" ||
+            a.effect?.getComputedTiming().iterations === Infinity,
+        ),
+    );
+    const report = await checkPage(page, policy);
+    reports.push({ width, ...report });
+    await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
+    await page.screenshot({
+      path: `${output}/detail-${width}.png`,
+      fullPage: true,
+    });
+    assert.deepEqual(report.findings, [], `Bug detail at ${width}px`);
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
@@ -107,6 +138,124 @@ try {
   await page.goto(`${app.origin}/#findings`);
   await page.getByText(/2 observations/).waitFor();
   await page.goto(`${app.origin}/#finding/${original.id}`);
+  // The failure and reproduction precede repair and queue administration.
+  await page.getByText(original.actual, { exact: true }).waitFor();
+  assert(
+    await page
+      .getByText(original.actual, { exact: true })
+      .evaluate((element) => {
+        const controls = document.querySelector(".queue-controls")!;
+        return Boolean(
+          element.compareDocumentPosition(controls) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      }),
+  );
+  assert.equal(
+    await page.getByLabel("Reason for closing or reopening").count(),
+    0,
+  );
+  await page.getByRole("button", { name: "Manage bug", exact: true }).click();
+  let writes = 0;
+  // Queue-write fixture: first save fails, then succeeds. Production transition
+  // rules remain covered by the existing finding queue database tests.
+  await page.route(`**/api/findings/${original.id}/queue`, async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    writes++;
+    const body = route.request().postDataJSON();
+    assert.equal(body.state, "invalid");
+    assert.equal(body.reason, "This is expected behavior.");
+    if (writes === 1)
+      return route.fulfill({
+        status: 409,
+        json: { error: "The bug changed. Try again." },
+      });
+    app.store.update("finding", original.id, {
+      queueState: body.state,
+      closeReason: body.reason,
+    });
+    await route.fulfill({ json: {} });
+  });
+  const chooseState = async (name: string) => {
+    await page
+      .getByRole("combobox", { name: "Finding state", exact: true })
+      .click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+  await chooseState("Invalid");
+  const transition = page.getByRole("dialog", {
+    name: "Move to Invalid",
+    exact: true,
+  });
+  await transition.waitFor();
+  assert(
+    await transition
+      .getByRole("button", { name: "Move bug", exact: true })
+      .isDisabled(),
+  );
+  await transition.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(writes, 0);
+  await chooseState("Invalid");
+  await transition
+    .getByRole("textbox", { name: "Reason", exact: true })
+    .fill("This is expected behavior.");
+  await transition
+    .getByRole("button", { name: "Move bug", exact: true })
+    .click();
+  await transition
+    .getByRole("alert")
+    .filter({ hasText: "The bug changed. Try again." })
+    .waitFor();
+  assert.equal(
+    await transition
+      .getByRole("textbox", { name: "Reason", exact: true })
+      .inputValue(),
+    "This is expected behavior.",
+  );
+  await transition
+    .getByRole("button", { name: "Move bug", exact: true })
+    .click();
+  await transition.waitFor({ state: "hidden" });
+  assert.equal(writes, 2);
+  await chooseState("Triage");
+  await page
+    .getByRole("dialog", { name: "Move to Triage", exact: true })
+    .waitFor();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await mkdir("artifacts/repair/ui", { recursive: true });
+  await page.screenshot({
+    path: "artifacts/repair/ui/evidence-first.png",
+    fullPage: true,
+  });
+  app.store.update("finding", original.id, {
+    queueState: "triage",
+    closeReason: undefined,
+  });
+  await page.unroute(`**/api/findings/${original.id}/queue`);
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify(
+      {
+        passed: true,
+        command: "node test/finding-history-browser.ts",
+        syntheticQueueWrites: writes,
+        verified: [
+          "evidence before administration",
+          "cancel without a write",
+          "retain reason after failed save",
+          "retry",
+          "reopen reason dialog",
+        ],
+        reports: reports.length,
+      },
+      null,
+      2,
+    ),
+  );
+
   await page
     .getByRole("button", { name: "Bug history and grouping", exact: true })
     .click();

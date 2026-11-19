@@ -19,11 +19,13 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 900 },
   });
-  await page.goto(app.origin);
+  await page.goto(app.origin + "/#agents");
   await page.locator("#new-agent").click();
+  await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Application URL").fill("https://staging.example.test");
   await page
-    .getByLabel("Assignment")
+    .locator("#editor")
+    .getByLabel("What should Lux test?")
     .fill("Check documented account behavior.");
   await page.getByLabel("Agent name").fill("Account contract");
   await page.getByRole("button", { name: "Import product contract" }).click();
