@@ -124,6 +124,7 @@ test(
     const agent = await store.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Site check",
         task: "Check the site.",
@@ -143,6 +144,8 @@ test(
     let refreshCount = 0;
     globalThis.fetch = async (input, init) => {
       const target = String(input);
+      if (target.startsWith("https://api.openai.com/"))
+        return originalFetch(input, init);
       if (target.endsWith("/login/oauth/access_token")) {
         refreshCount++;
         assert.equal(

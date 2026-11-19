@@ -10,7 +10,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
 import { enqueue } from "../src/hosted-runs.ts";
 import { savedPrepaidRun } from "./saved-prepaid-run.ts";
 import { accountProvider } from "../src/account-openai.ts";
@@ -199,6 +199,8 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 10,
@@ -215,6 +217,8 @@ test(
       const unfunded = await store.insert(
         "agent",
         agentSchema.parse({
+          model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 20,
           maxCostCents: 1,
@@ -272,6 +276,8 @@ test(
       const cleanAgent = await store.insert(
         "agent",
         agentSchema.parse({
+          model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 10,
@@ -451,6 +457,8 @@ test(
       const longAgent = await store.insert(
         "agent",
         agentSchema.parse({
+          model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1440,
           maxCostCents: 10,
@@ -470,6 +478,8 @@ test(
       const opaqueAgent = await store.insert(
         "agent",
         agentSchema.parse({
+          model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 20,
@@ -480,7 +490,7 @@ test(
       opaqueRun = await store.update("run", opaqueRun.id, {
         billing: { ...opaqueRun.billing!, usageVersion: 2 },
       });
-      expectedModel = MODEL;
+      expectedModel = opaqueRun.model!;
       const opaqueAPI = await accountProvider(store, false, opaqueRun);
       opaqueReasoning = true;
       holdResponse = false;

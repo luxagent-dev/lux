@@ -1,6 +1,5 @@
 import { DEFAULT_MODEL, MODEL_IDS, MODELS } from "./models.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
-import { createHash } from "node:crypto";
 import {
   LabelBuilder,
   ModalBuilder,
@@ -9,57 +8,15 @@ import {
   TextInputStyle,
 } from "discord.js";
 import { z } from "zod";
-import {
-  agentSchema,
-  ensure,
-  ruleSchema,
-  scheduleWindowSchema,
-} from "./domain.ts";
+import { ensure, ruleSchema, scheduleWindowSchema } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import { HTTP_METHODS } from "./scope.ts";
 
-export const formSections = [
-  "basics",
-  "model",
-  "budget",
-  "guardrails",
-  "rule",
-  "schedule",
-  "timing",
-  "schedule_limits",
-  "notifications",
-  "tools",
-] as const;
-export type FormSection = (typeof formSections)[number];
-export function formVersion(agent: Agent, section: FormSection) {
-  const keys = {
-    basics: ["name", "role", "task"],
-    model: ["model"],
-    budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
-    guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
-    rule: ["rules"],
-    schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
-    timing: [
-      "intervalMinutes",
-      "cronExpression",
-      "scheduleTimeZone",
-      "scheduleStartAt",
-      "scheduleEndAt",
-      "maxScheduledRuns",
-    ],
-    schedule_limits: [
-      "maxScheduledMinutes",
-      "maxScheduledCostCents",
-      "stopOnFinding",
-    ],
-    notifications: ["notificationEvents"],
-    tools: ["mcpTools"],
-  }[section];
-  return createHash("sha256")
-    .update(JSON.stringify(keys.map((key) => agent[key as keyof Agent])))
-    .digest("hex")
-    .slice(0, 12);
-}
+import { formSections, formVersion } from "./agent-settings.ts";
+import type { FormSection } from "./agent-settings.ts";
+export { formSections, formVersion, parseFormSave } from "./agent-settings.ts";
+export type { FormSection } from "./agent-settings.ts";
+
 export function discordField(
   id: string,
   label: string,
@@ -152,6 +109,20 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
             4000,
             i === 0,
             "Edited parts join with line breaks. Total: 12000 characters. Unchanged tasks keep their exact text.",
+          ),
+        ),
+      );
+  } else if (section === "instructions") {
+    modal
+      .setTitle("Additional instructions")
+      .addLabelComponents(
+        ...[0, 1, 2].map((i) =>
+          discordField(
+            `systemPrompt${i}`,
+            `Instructions (${i + 1}/3)`,
+            (agent.systemPrompt ?? "").slice(i * 4000, (i + 1) * 4000),
+            4000,
+            false,
           ),
         ),
       );
@@ -444,102 +415,6 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
   }
   return modal;
 }
-export function parseFormSave(argument: string, agent: Agent) {
-  const data = z
-    .object({
-      section: z.enum(formSections),
-      version: z.string(),
-      index: z.number().int().min(0).max(99),
-      values: z.record(z.string(), z.unknown()),
-      remove: z.boolean().optional(),
-    })
-    .strict()
-    .parse(JSON.parse(argument));
-  ensure(
-    data.version === formVersion(agent, data.section),
-    "These settings changed after this form opened. Open Edit again to use the current settings.",
-    409,
-  );
-  const values = { ...data.values };
-  if (data.section === "basics" && Object.hasOwn(values, "taskParts")) {
-    const parts = z
-      .array(z.string().max(4000))
-      .length(3)
-      .parse(values.taskParts);
-    const unchanged = parts.every(
-      (part, i) =>
-        part.trim() === agent.task.slice(i * 4000, (i + 1) * 4000).trim(),
-    );
-    values.task = unchanged
-      ? agent.task
-      : parts.filter((part) => part.trim()).join("\n");
-    delete values.taskParts;
-  }
-  if (data.section === "rule") {
-    const rules = agent.rules.slice();
-    ensure(
-      data.index <= rules.length && (!data.remove || data.index < rules.length),
-      "This scope rule is unavailable.",
-    );
-    if (data.remove) rules.splice(data.index, 1);
-    else
-      rules.splice(
-        data.index,
-        data.index === rules.length ? 0 : 1,
-        ruleSchema.parse(values),
-      );
-    // An empty array has a broad default in the API. Never turn deletion into wider permission.
-    ensure(
-      rules.length > 0,
-      "Keep at least one scope rule. Edit the last rule instead of removing it.",
-    );
-    return { rules };
-  }
-  const keys = {
-    basics: ["name", "role", "task"],
-    model: ["model"],
-    budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
-    guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
-    schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
-    timing: [
-      "intervalMinutes",
-      "cronExpression",
-      "scheduleTimeZone",
-      "scheduleStartAt",
-      "scheduleEndAt",
-      "maxScheduledRuns",
-    ],
-    schedule_limits: [
-      "maxScheduledMinutes",
-      "maxScheduledCostCents",
-      "stopOnFinding",
-    ],
-    notifications: ["notificationEvents"],
-    tools: ["mcpTools"],
-  }[data.section];
-  ensure(
-    Object.keys(values).every((key) => keys.includes(key)),
-    "This form cannot change other settings.",
-  );
-  const clearable = new Set([
-    "cronExpression",
-    "scheduleStartAt",
-    "scheduleEndAt",
-    "maxScheduledRuns",
-    "maxScheduledMinutes",
-    "maxScheduledCostCents",
-  ]);
-  const present = Object.fromEntries(
-    Object.entries(values).filter(([, value]) => value !== null),
-  );
-  const parsed = z.object(agentSchema.shape).partial().strict().parse(present);
-  return Object.fromEntries([
-    ...Object.entries(parsed).filter(([key]) => Object.hasOwn(values, key)),
-    ...Object.entries(values).filter(
-      ([key, value]) => value === null && clearable.has(key),
-    ),
-  ]);
-}
 export function agentFormCommand(
   customId: string,
   get: (id: string) => string,
@@ -563,94 +438,102 @@ export function agentFormCommand(
   const one = (id: string) =>
     z.array(z.string()).length(1).parse(selections(id))[0];
   const values =
-    section === "basics"
+    section === "instructions"
       ? {
-          name: get("name"),
-          role: get("role"),
-          taskParts: [0, 1, 2].map((i) => get(`task${i}`)),
+          systemPrompt: [0, 1, 2]
+            .map((i) => get(`systemPrompt${i}`))
+            .join("")
+            .trim(),
         }
-      : section === "guardrails"
+      : section === "basics"
         ? {
-            additionalOrigins: (get("origins") ?? "")
-              .split(/\r?\n/)
-              .map((value) => value.trim())
-              .filter(Boolean),
-            strictBrowserScope:
-              z.enum(["true", "false"]).parse(one("strictBrowserScope")) ===
-              "true",
-            requireCleanup:
-              z.enum(["true", "false"]).parse(one("requireCleanup")) === "true",
+            name: get("name"),
+            role: get("role"),
+            taskParts: [0, 1, 2].map((i) => get(`task${i}`)),
           }
-        : section === "budget"
+        : section === "guardrails"
           ? {
-              maxMinutes: number("minutes", 1, MAX_RUN_MINUTES),
-              maxActions: number("actions", 5, 1000),
-              maxFindings: number("findings", 1, 50),
-              maxCostCents: number("costCents", 1, 100000),
-              mode: one("mode"),
+              additionalOrigins: (get("origins") ?? "")
+                .split(/\r?\n/)
+                .map((value) => value.trim())
+                .filter(Boolean),
+              strictBrowserScope:
+                z.enum(["true", "false"]).parse(one("strictBrowserScope")) ===
+                "true",
+              requireCleanup:
+                z.enum(["true", "false"]).parse(one("requireCleanup")) ===
+                "true",
             }
-          : section === "rule"
-            ? ruleSchema.parse({
-                path: get("path"),
-                methods: selections("methods"),
-                purpose: one("purpose"),
-                effect: one("effect"),
-              })
-            : section === "schedule"
-              ? {
-                  intervalMinutes: number("interval", 0, 10080),
-                  ...(number("interval", 0, 10080) > 0
-                    ? { cronExpression: null }
-                    : {}),
-                  scheduleWindow: scheduleWindowSchema.parse({
-                    days: selections("days").map(Number),
-                    start: get("start"),
-                    end: get("end"),
-                    maxRunsPerMonth: number("monthly", 1, 1000),
-                  }),
-                }
-              : section === "timing"
+          : section === "budget"
+            ? {
+                maxMinutes: number("minutes", 1, MAX_RUN_MINUTES),
+                maxActions: number("actions", 5, 1000),
+                maxFindings: number("findings", 1, 50),
+                maxCostCents: number("costCents", 1, 100000),
+                mode: one("mode"),
+              }
+            : section === "rule"
+              ? ruleSchema.parse({
+                  path: get("path"),
+                  methods: selections("methods"),
+                  purpose: one("purpose"),
+                  effect: one("effect"),
+                })
+              : section === "schedule"
                 ? {
-                    cronExpression: get("cron").trim() || null,
-                    ...(get("cron").trim() ? { intervalMinutes: 0 } : {}),
-                    scheduleTimeZone: get("zone"),
-                    scheduleStartAt: get("startAt").trim() || null,
-                    scheduleEndAt: get("endAt").trim() || null,
-                    maxScheduledRuns: optionalNumber("total", 1000),
+                    intervalMinutes: number("interval", 0, 10080),
+                    ...(number("interval", 0, 10080) > 0
+                      ? { cronExpression: null }
+                      : {}),
+                    scheduleWindow: scheduleWindowSchema.parse({
+                      days: selections("days").map(Number),
+                      start: get("start"),
+                      end: get("end"),
+                      maxRunsPerMonth: number("monthly", 1, 1000),
+                    }),
                   }
-                : section === "schedule_limits"
+                : section === "timing"
                   ? {
-                      maxScheduledMinutes: optionalNumber(
-                        "totalMinutes",
-                        250000,
-                      ),
-                      maxScheduledCostCents: optionalNumber(
-                        "totalCost",
-                        10000000,
-                      ),
-                      stopOnFinding: one("stopOnFinding") === "true",
+                      cronExpression: get("cron").trim() || null,
+                      ...(get("cron").trim() ? { intervalMinutes: 0 } : {}),
+                      scheduleTimeZone: get("zone"),
+                      scheduleStartAt: get("startAt").trim() || null,
+                      scheduleEndAt: get("endAt").trim() || null,
+                      maxScheduledRuns: optionalNumber("total", 1000),
                     }
-                  : section === "notifications"
+                  : section === "schedule_limits"
                     ? {
-                        notificationEvents: (
-                          [
-                            "finding.confirmed",
-                            "finding.suspected",
-                            "run.failed",
-                            "schedule.completed",
-                            "run.thread",
-                          ] as const
-                        ).filter((event) => one(event) === "true"),
+                        maxScheduledMinutes: optionalNumber(
+                          "totalMinutes",
+                          250000,
+                        ),
+                        maxScheduledCostCents: optionalNumber(
+                          "totalCost",
+                          10000000,
+                        ),
+                        stopOnFinding: one("stopOnFinding") === "true",
                       }
-                    : section === "model"
-                      ? { model: one("model") }
-                      : {
-                          mcpTools: [0, 1, 2, 3].flatMap((i) =>
-                            get(`tools${i}`)
-                              .split(/\r?\n/)
-                              .map((v) => v.trim())
-                              .filter(Boolean),
-                          ),
-                        };
+                    : section === "notifications"
+                      ? {
+                          notificationEvents: (
+                            [
+                              "finding.confirmed",
+                              "finding.suspected",
+                              "run.failed",
+                              "schedule.completed",
+                              "run.thread",
+                            ] as const
+                          ).filter((event) => one(event) === "true"),
+                        }
+                      : section === "model"
+                        ? { model: one("model") }
+                        : {
+                            mcpTools: [0, 1, 2, 3].flatMap((i) =>
+                              get(`tools${i}`)
+                                .split(/\r?\n/)
+                                .map((v) => v.trim())
+                                .filter(Boolean),
+                            ),
+                          };
   return `save-form ${target} ${JSON.stringify({ section, version, index, values, ...(section === "rule" ? { remove: z.enum(["save", "remove"]).parse(one("operation")) === "remove" } : {}) })}`;
 }

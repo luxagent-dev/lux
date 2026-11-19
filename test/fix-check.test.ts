@@ -47,6 +47,7 @@ async function fixture(browser = false, fullDomain = false) {
   const agent = store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Saved login",
       task: "Invalid credentials must return HTTP 401.",

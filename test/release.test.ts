@@ -32,6 +32,7 @@ test("release checks access, prepares the tested image, then promotes the saved 
     VERCEL_ORG_ID: "team_test",
     VERCEL_PROJECT_ID: "prj_test",
     LUX_RELEASE_API_TOKEN: "lux_local_test",
+    LUX_RELEASE_PAYMENT_METHOD: "prepaid",
   };
   await writeFile(
     event,
@@ -65,6 +66,7 @@ child.execFileSync=(command,args)=>{
   assert.notEqual(process.env.GITHUB_EVENT_NAME,'workflow_run','Promotion must not build or deploy');
   assert.equal(command,'vercel');assert.equal(args[0],'deploy');assert(!args.includes('--scope'));
   assert(args.includes('FLY_IMAGE='+${JSON.stringify(image)}));
+  assert(args.includes('LUX_BILLING_MODE='+process.env.LUX_RELEASE_PAYMENT_METHOD));
   assert(args.includes('--build-env'),'The build must use the tested image too'); return 'https://lux-test.vercel.app';
 };syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{
@@ -72,6 +74,7 @@ globalThis.fetch=async(input,options={})=>{
   if(process.env.DENY_ACCESS)return new Response('',{status:403});
   if(url.origin==='https://api.machines.dev')return Response.json({name:'lux-test'});
   if(url.origin==='https://luxagent.dev') {
+    if(url.pathname==='/api/v1/account/openai-key')return Response.json({configured:true,validated:true,managed:false});
     if(url.pathname==='/api/v1/account/billing')return Response.json({enabled:true,cardPresent:true,availableUsdMicros:1000000});
     assert(promoted);return new Response('ok');
   }
@@ -100,6 +103,9 @@ globalThis.fetch=async(input,options={})=>{
       run("release-preflight.mjs", undefined, { DENY_ACCESS: "1" }),
     );
     await run("release-preflight.mjs");
+    await run("release-preflight.mjs", undefined, {
+      LUX_RELEASE_PAYMENT_METHOD: "customer_key",
+    });
     await mkdir(join(directory, "test-results"));
     await writeFile(
       join(directory, "test-results/checked-worker.json"),
