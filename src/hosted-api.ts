@@ -1437,7 +1437,7 @@ export async function hostedAPI(
       ).rows[0]?.minutes || 0;
     const activeRuns = await activeRunCount(store);
     const vanilla = result.agent.mode === "vanilla";
-    const reservation = vanilla ? 0 : result.agent.maxMinutes + 10;
+    const reservation = result.agent.maxMinutes + 10;
     const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
     const globalReserved =
       (

@@ -128,6 +128,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
         const agent = await store.insert(
           "agent",
           agentSchema.parse({
+            mode: "first",
             name: "Docs reader",
             projectId: target.id,
             role: `Reader ${role++}`,

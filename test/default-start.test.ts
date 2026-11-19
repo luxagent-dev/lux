@@ -7,15 +7,15 @@ import { agentSchema, setupSchema } from "../src/domain.ts";
 import { Runner } from "../src/runner.ts";
 import { Store } from "./sqlite-store.ts";
 
-test("a URL is enough to save one default test with a fixed 24-hour deadline", async () => {
+test("a URL is enough to save a standard agent with conservative limits", async () => {
   const input = setupSchema.parse({
     project: { origin: "https://example.test" },
   });
   assert.equal(input.agent.name, "Find any bug");
   assert.equal(input.agent.task, "Find any bug.");
-  assert.equal(input.agent.maxCostCents, 100);
-  assert.equal(input.agent.maxMinutes, 1440);
-  assert.equal(input.agent.mode, "first");
+  assert.equal(input.agent.maxCostCents, 25);
+  assert.equal(input.agent.maxMinutes, 15);
+  assert.equal(input.agent.mode, "vanilla");
   assert.equal(input.agent.intervalMinutes, 0);
   const directory = await mkdtemp(join(tmpdir(), "lux-default-start-"));
   const store = new Store(directory);
@@ -27,8 +27,8 @@ test("a URL is enough to save one default test with a fixed 24-hour deadline", a
     });
     const started = Date.now();
     const run = await new Runner(store).startRun(agent.id);
-    assert(run.deadline >= started + 86_400_000);
-    assert(run.deadline <= Date.now() + 86_400_000);
+    assert(run.deadline >= started + 900_000);
+    assert(run.deadline <= Date.now() + 900_000);
     assert(!agentSchema.safeParse({ ...agent, maxMinutes: 1441 }).success);
     assert(!agentSchema.safeParse({ ...agent, task: " " }).success);
   } finally {

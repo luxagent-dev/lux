@@ -16,7 +16,11 @@ const project = app.store.insert(
 );
 const agent = app.store.insert(
   "agent",
-  agentSchema.parse({ projectId: project.id, name: "Find Hexmix bugs" }),
+  agentSchema.parse({
+    mode: "first",
+    projectId: project.id,
+    name: "Find Hexmix bugs",
+  }),
 );
 const { repairSettingsSchema } = await import("../src/repair-plan.ts");
 let settings = repairSettingsSchema.parse({ enabled: false });
@@ -165,7 +169,7 @@ try {
         {
           id: agent.id,
           state: "completed",
-          repair: { findingId: project.id },
+          repair: { findingId: project.id, repository: "gholtzap/hexmix" },
           result: {
             number: 123,
             url: "https://github.com/gholtzap/hexmix/pull/123",
@@ -180,7 +184,7 @@ try {
         await page
           .getByRole("link", { name: "Review fix" })
           .getAttribute("href"),
-        "#reviews",
+        "/reviews/gholtzap/hexmix/pull/123",
       );
       await audit("draft");
       attempts = [];

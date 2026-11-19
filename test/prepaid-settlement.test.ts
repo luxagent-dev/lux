@@ -1,3 +1,7 @@
+// Saved billing fixtures retain their original model and rates after default changes.
+import { modelPrice } from "../src/models.ts";
+const MODEL = "gpt-6-luna";
+const MODEL_PRICE = modelPrice(MODEL);
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -6,8 +10,6 @@ import { database, PostgresStore } from "../src/postgres.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { AgentsAPI } from "../src/provider.ts";
-import { MODEL } from "../src/domain.ts";
-import { MODEL_PRICE } from "../src/costs.ts";
 import type { WorkerHost } from "../src/worker-host.ts";
 
 test(

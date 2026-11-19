@@ -176,6 +176,7 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: first.project.id,
           name: "Test agent",
           task: "Verify the response",
@@ -305,6 +306,7 @@ test(
       await api("/account", "PUT", { concurrentRuns: 1, monthlyMinutes: 20 });
       const scheduledProject = await store.insert("project", input.project);
       const scheduledInput = agentSchema.parse({
+        mode: "first",
         projectId: scheduledProject.id,
         name: "Scheduled permission check",
         task: "Check login",

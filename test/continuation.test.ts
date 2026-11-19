@@ -118,8 +118,11 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           name: "Original scope",
+          model: "gpt-6-luna",
+          maxCostCents: 100,
           task: "Test the saved scope.",
           maxActions: 1000,
           maxMinutes: 2,

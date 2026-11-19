@@ -49,10 +49,6 @@ export function scheduledRunLimit(
 }
 
 export function validateSchedule(agent: Schedule) {
-  ensure(
-    agent.mode !== "vanilla" || !scheduleEnabled(agent),
-    "Vanilla agent runs are manual. Turn off the schedule before using this mode.",
-  );
   const parts = cronParts(agent);
   ensure(
     !parts || !agent.intervalMinutes,
