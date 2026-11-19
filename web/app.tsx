@@ -590,7 +590,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           ) : null}
           {(route.name === "agents" && state.agents.length > 0) ||
           (route.name === "runs" && state.runs.length > 0) ||
-          (route.name === "findings" && state.findings.length > 0) ? (
+          route.name === "findings" ? (
             <div className="toolbar">
               <div className="search-field">
                 <MagnifyingGlassIcon />
@@ -1918,7 +1918,11 @@ function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
   );
   if (!queue && !error) return <SkeletonView />;
   const ownEmptyQueue =
-    queue && !queue.total && !hasFilters && selectedWorkspace?.current;
+    queue &&
+    !queue.total &&
+    !hasFilters &&
+    selectedWorkspace?.current &&
+    !props.state.findings.length;
   return (
     <div className="finding-queue-view">
       {ownEmptyQueue && !error ? <BugFeedEmpty {...props} /> : null}
@@ -2204,34 +2208,36 @@ function BugFeedEmpty({
             ? "No bugs found in the last run."
             : "No bugs found yet.";
   return (
-    <EmptyState
-      title={title}
-      action={
-        active || failed ? (
-          <Button onClick={() => navigate(`run/${(active || latest)!.id}`)}>
-            View run
-          </Button>
-        ) : agent ? (
-          <RunButton
-            agentId={agent.id}
-            progress={startProgress}
-            onClick={() => start(agent.id)}
-          >
-            {latest ? "Run again" : `Run ${agent.name}`}
-          </RunButton>
-        ) : (
-          <Button
-            id="start-testing"
-            className="primary-action"
-            onClick={() =>
-              openEditor({ type: state.projects.length ? "agent" : "setup" })
-            }
-          >
-            Start testing
-          </Button>
-        )
-      }
-    />
+    <div data-bug-feed-empty>
+      <EmptyState
+        title={title}
+        action={
+          active || failed ? (
+            <Button onClick={() => navigate(`run/${(active || latest)!.id}`)}>
+              View run
+            </Button>
+          ) : agent ? (
+            <RunButton
+              agentId={agent.id}
+              progress={startProgress}
+              onClick={() => start(agent.id)}
+            >
+              {latest ? "Run again" : `Run ${agent.name}`}
+            </RunButton>
+          ) : (
+            <Button
+              id="start-testing"
+              className="primary-action"
+              onClick={() =>
+                openEditor({ type: state.projects.length ? "agent" : "setup" })
+              }
+            >
+              Start testing
+            </Button>
+          )
+        }
+      />
+    </div>
   );
 }
 

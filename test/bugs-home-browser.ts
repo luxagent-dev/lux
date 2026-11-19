@@ -52,9 +52,10 @@ try {
     await page
       .getByRole("heading", { name: "Find your first bug.", exact: true })
       .waitFor();
-    assert.equal(
-      await page.getByRole("textbox", { name: "Search", exact: true }).count(),
-      0,
+    assert(
+      await page
+        .getByRole("textbox", { name: "Search", exact: true })
+        .isHidden(),
     );
     assert.equal(
       await page

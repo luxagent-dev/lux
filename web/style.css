@@ -3462,3 +3462,8 @@ textarea,
   background: var(--color-kumo-recessed);
   color: var(--color-kumo-default);
 }
+
+.page-shell:has([data-bug-feed-empty]) > .toolbar,
+.page-shell:has(.loading-card) > .toolbar {
+  display: none;
+}
