@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
-import { parseFormSave } from "./discord-forms.ts";
+import { parseFormSave } from "./agent-settings.ts";
 import { safeText } from "./discord-text.ts";
+import type { BugSuggestion } from "./bug-suggestions.ts";
 export { safeText } from "./discord-text.ts";
 import type { DiscordCard } from "./discord-components.ts";
-import { discordSlashCommands } from "./discord-slash.ts";
+import { discordSlashCommands } from "./chat-command-catalog.ts";
 import { agentSchema, agentDraftSchema, ruleSchema, ensure } from "./domain.ts";
 import type {
   Agent,
@@ -21,14 +22,16 @@ ${discordSlashCommands
   .map(({ name, description }) => `/lux ${name} — ${description}`)
   .join("\n")}
 
-Keep keys and passwords in Lux settings.`;
+Use @Lux feed to read suggested fixes. Keep keys and passwords in Lux settings.`;
 
 const uuid = z.uuid();
 export type DiscordCommand = { name: string; argument: string };
 export function parseDiscordCommand(text: string): DiscordCommand {
   ensure(
     text.length <=
-      (/^(save-form|create-form) /i.test(text.trim()) ? 100000 : 12000),
+      (/^(save-form|create-form|configure) /i.test(text.trim())
+        ? 100000
+        : 12000),
     "Command is too long.",
   );
   const value = text.trim();
@@ -213,6 +216,31 @@ export async function executeDiscordCommand(
   const key = (step: string) => `discord-${id}-${step}`;
   const noArgument = () =>
     ensure(!argument, "This command takes no arguments.");
+  if (name === "feed") {
+    const page = argument
+      ? z.coerce.number().int().min(0).max(9999).parse(argument)
+      : 0;
+    const feed = await api.request<{ items: BugSuggestion[]; total: number }>(
+      "/findings/search",
+      "POST",
+      { actionableOnly: true, page: page + 1, pageSize: 2 },
+    );
+    const excerpt = (value: string) => {
+      const text = safeText(value);
+      return text.length > 220 ? `${text.slice(0, 219)}…` : text;
+    };
+    return {
+      text: feed.items.length
+        ? feed.items
+            .map(
+              (finding) =>
+                `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
+            )
+            .join("\n\n") +
+          (feed.total > (page + 1) * 2 ? `\n\nMore: @Lux feed ${page + 1}` : "")
+        : "No suggested fixes yet.",
+    };
+  }
   if (name === "help" || name === "commands") {
     noArgument();
     return {
@@ -262,11 +290,11 @@ export async function executeDiscordCommand(
               },
       text: records.length
         ? records
-            .slice(0, 20)
+            .slice(currentPage * 25, (currentPage + 1) * 25)
             .map((r) => `${r.id} — ${safeText("name" in r ? r.name : r.state)}`)
             .join("\n") +
-          (records.length > 20
-            ? `\nShowing 20 of ${records.length}. See ${api.origin}.`
+          (records.length > (currentPage + 1) * 25
+            ? `\nMore: @Lux ${name} ${currentPage + 1}`
             : "")
         : "No records yet.",
     };
@@ -300,7 +328,7 @@ export async function executeDiscordCommand(
     const agent = await api.request<Agent>(`/agents/${uuid.parse(argument)}`);
     const project = await api.request<Project>(`/projects/${agent.projectId}`);
     return {
-      text: agent.name,
+      text: `${safeText(agent.name)}\n${project.origin}\n${safeText(agent.task)}\n${agent.maxMinutes} minutes, $${(agent.maxCostCents / 100).toFixed(2)} projected cost.\n${api.origin}/#agent/${agent.id}`,
       card: { kind: "agent", agent, origin: project.origin },
     };
   }

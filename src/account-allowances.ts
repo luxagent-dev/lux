@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Run } from "./domain.ts";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { workerEstimate, workerPrice } from "./costs.ts";
@@ -99,23 +100,35 @@ export async function recordReservation(
   runId: string,
   attemptId: string,
   minutes: number,
+  execution: "worker" | "hosted" = "worker",
 ) {
-  const price = workerPrice();
+  const price =
+    execution === "hosted"
+      ? {
+          region: "openai",
+          size: "small",
+          version: "hosted-sandbox-separate",
+          nanos: 0,
+        }
+      : workerPrice();
   await store.query(
     `INSERT INTO lux_reservations
       (attempt_id,run_id,owner,month,reserved_minutes,worker_region,worker_app,
-       worker_size,worker_price_version,worker_nanos_per_second)
-    VALUES($1,$2,$3,date_trunc('month',now())::date,$4,$5,$6,$7,$8,$9)`,
+       worker_size,worker_price_version,worker_nanos_per_second,worker_estimated_usd_micros)
+    VALUES($1,$2,$3,date_trunc('month',now())::date,$4,$5,$6,$7,$8,$9,$10)`,
     [
       attemptId,
       runId,
       store.owner,
       minutes,
       price?.region ?? null,
-      price && price.region !== "local" ? process.env.FLY_APP : null,
+      price && !["local", "openai"].includes(price.region)
+        ? process.env.FLY_APP
+        : null,
       price?.size ?? null,
       price?.version ?? null,
       price?.nanos ?? null,
+      execution === "hosted" ? 0 : null,
     ],
   );
 }
@@ -131,14 +144,46 @@ export async function settleReservation(
       rows: [job],
     } = await store.query(
       `SELECT * FROM lux_jobs
-      WHERE owner=$1 AND run_id=$2 AND attempt_id=$3 AND state='retired' FOR UPDATE`,
+      WHERE owner=$1 AND run_id=$2 AND attempt_id=$3 FOR UPDATE`,
       [store.owner, runId, attemptId],
     );
-    ensure(
-      job,
-      "Worker retirement must be confirmed before settling usage.",
-      409,
-    );
+    if (job)
+      ensure(
+        job.state === "retired",
+        "Worker retirement must be confirmed before settling usage.",
+        409,
+      );
+    let startedAt = job?.started_at;
+    let stoppedAt = job?.compute_stopped_at;
+    if (!job) {
+      const record = await store.query(
+        "SELECT data FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2",
+        [store.owner, runId],
+      );
+      const run = record.rows[0]?.data as Run | undefined;
+      ensure(
+        run &&
+          run.sessionAttempt === attemptId &&
+          run.snapshot.agent.mode === "vanilla" &&
+          !run.fixCheck &&
+          ["completed", "stopped", "failed"].includes(run.state) &&
+          !run.sessionCreating &&
+          run.completedAt,
+        "Worker retirement must be confirmed before settling usage.",
+        409,
+      );
+      const open = await store.query(
+        "SELECT 1 FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND NOT closed LIMIT 1",
+        [store.owner, runId],
+      );
+      ensure(
+        !open.rowCount,
+        "Hosted session cleanup must finish before settling usage.",
+        409,
+      );
+      startedAt = run.sessionId ? run.vanillaStartedAt : null;
+      stoppedAt = run.completedAt;
+    }
     const {
       rows: [reservation],
     } = await store.query(
@@ -148,16 +193,16 @@ export async function settleReservation(
     );
     if (!reservation) return;
     ensure(
-      !job.started_at || job.compute_stopped_at,
-      "Worker end time is not confirmed.",
+      reservation.run_id === runId,
+      "Usage reservation belongs to another run.",
       409,
     );
-    const charged = job.started_at
+    ensure(!startedAt || stoppedAt, "Worker end time is not confirmed.", 409);
+    const charged = startedAt
       ? Math.max(
           0,
           Math.ceil(
-            (new Date(job.compute_stopped_at).getTime() -
-              new Date(job.started_at).getTime()) /
+            (new Date(stoppedAt).getTime() - new Date(startedAt).getTime()) /
               60000,
           ),
         )
@@ -184,17 +229,19 @@ export async function settleReservation(
         store.owner,
         attemptId,
         charged,
-        reservation.machine_started_at
-          ? workerEstimate(
-              reservation.machine_started_at,
-              reservation.machine_stopped_at || job.compute_stopped_at,
-              reservation.worker_nanos_per_second === null
-                ? null
-                : Number(reservation.worker_nanos_per_second),
-            )
-          : job.started_at
-            ? null
-            : 0,
+        !job
+          ? 0
+          : reservation.machine_started_at
+            ? workerEstimate(
+                reservation.machine_started_at,
+                reservation.machine_stopped_at || job.compute_stopped_at,
+                reservation.worker_nanos_per_second === null
+                  ? null
+                  : Number(reservation.worker_nanos_per_second),
+              )
+            : job.started_at
+              ? null
+              : 0,
       ],
     );
   });

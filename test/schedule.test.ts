@@ -20,6 +20,7 @@ import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 
 const input = agentSchema.parse({
+  mode: "first",
   projectId: "project",
   name: "Scheduled agent",
   task: "Check login",
