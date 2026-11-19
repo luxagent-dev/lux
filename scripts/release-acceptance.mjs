@@ -1,3 +1,4 @@
+import { releasePaymentMethod } from "./release-payment.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
@@ -10,6 +11,7 @@ assert(
   token?.startsWith("lux_"),
   "Missing the production acceptance account token.",
 );
+let paymentMethod = releasePaymentMethod();
 const prefix = `release-${release.sha}`;
 let receipt;
 try {
@@ -17,8 +19,16 @@ try {
   assert.equal(receipt.sha, release.sha);
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
-  receipt = { sha: release.sha, passed: false };
+  receipt = { sha: release.sha, passed: false, paymentMethod };
 }
+// A resumed acceptance keeps its original payer, including older prepaid receipts.
+receipt.paymentMethod ??=
+  receipt.balanceBeforeMicros !== undefined ? "prepaid" : paymentMethod;
+assert(
+  ["prepaid", "customer_key"].includes(receipt.paymentMethod),
+  "Invalid saved payment method.",
+);
+paymentMethod = receipt.paymentMethod;
 const save = () =>
   writeFile("release-acceptance.json", JSON.stringify(receipt, null, 2) + "\n");
 async function request(path, method = "GET", body, operation) {
@@ -105,7 +115,17 @@ if (process.argv[2] === "cleanup") {
 } else if (!receipt.passed) {
   await save();
   try {
-    if (receipt.balanceBeforeMicros === undefined) {
+    if (paymentMethod === "customer_key") {
+      const key = await request("/account/openai-key");
+      assert(
+        key.configured && key.validated && !key.managed,
+        "Acceptance needs a saved validated customer OpenAI key.",
+      );
+    }
+    if (
+      paymentMethod === "prepaid" &&
+      receipt.balanceBeforeMicros === undefined
+    ) {
       receipt.balanceBeforeMicros = (
         await request("/account/billing")
       ).availableUsdMicros;
@@ -169,7 +189,7 @@ if (process.argv[2] === "cleanup") {
       const preflight = await request(
         `/agents/${agent.id}/preflight`,
         "POST",
-        { paymentMethod: "prepaid" },
+        { paymentMethod },
         "preflight",
       );
       assert.equal(
@@ -180,7 +200,7 @@ if (process.argv[2] === "cleanup") {
       const run = await request(
         `/agents/${agent.id}/runs`,
         "POST",
-        { paymentMethod: "prepaid" },
+        { paymentMethod },
         "run",
       );
       receipt.runId = run.id;
@@ -276,43 +296,72 @@ if (process.argv[2] === "cleanup") {
     const cost = await until(
       async () => {
         const c = await request(`/runs/${run.id}/cost`);
-        return c.prepaid?.settledAt && c;
+        return (
+          (paymentMethod === "prepaid"
+            ? c.prepaid?.settledAt
+            : !c.meteringUnknown) && c
+        );
       },
       24,
       "Final production billing is still pending.",
     );
     assert.equal(cost.meteringUnknown, false);
-    const { reservedMicros, chargedMicros } = cost.prepaid;
-    assert.equal(reservedMicros, 100000);
-    assert(
-      Number.isSafeInteger(chargedMicros) &&
-        chargedMicros >= 0 &&
-        chargedMicros < reservedMicros,
-    );
-    const balance = (await request("/account/billing")).availableUsdMicros;
-    assert.equal(
-      balance,
-      receipt.balanceBeforeMicros - chargedMicros,
-      "The unused credits were not returned.",
-    );
-    // Cross another scheduled reconciliation before checking charge stability.
-    await setTimeout(35000);
-    await setTimeout(35000);
-    const repeated = await request(`/runs/${run.id}/cost`);
-    assert.equal(repeated.prepaid.chargedMicros, chargedMicros);
-    assert.equal(repeated.prepaid.settledAt, cost.prepaid.settledAt);
-    assert.equal(
-      (await request("/account/billing")).availableUsdMicros,
-      balance,
-    );
-    Object.assign(receipt, {
-      passed: true,
-      chargedMicros,
-      returnedMicros: reservedMicros - chargedMicros,
-      balanceAfterMicros: balance,
-      chargeStable: true,
-      completedAt: new Date().toISOString(),
-    });
+    if (paymentMethod === "customer_key") {
+      assert(
+        Number.isSafeInteger(cost.totalEstimatedMicros) &&
+          cost.totalEstimatedMicros >= 0 &&
+          cost.totalEstimatedMicros <= 100000,
+        "Acceptance usage exceeded its $0.10 projected limit.",
+      );
+      await setTimeout(35000);
+      await setTimeout(35000);
+      const repeated = await request(`/runs/${run.id}/cost`);
+      assert.equal(repeated.meteringUnknown, false);
+      assert.equal(
+        repeated.totalEstimatedMicros,
+        cost.totalEstimatedMicros,
+        "Final usage estimate changed after cleanup.",
+      );
+      Object.assign(receipt, {
+        passed: true,
+        estimatedMicros: cost.totalEstimatedMicros,
+        chargeStable: true,
+        usageStable: true,
+        completedAt: new Date().toISOString(),
+      });
+    } else {
+      const { reservedMicros, chargedMicros } = cost.prepaid;
+      assert.equal(reservedMicros, 100000);
+      assert(
+        Number.isSafeInteger(chargedMicros) &&
+          chargedMicros >= 0 &&
+          chargedMicros < reservedMicros,
+      );
+      const balance = (await request("/account/billing")).availableUsdMicros;
+      assert.equal(
+        balance,
+        receipt.balanceBeforeMicros - chargedMicros,
+        "The unused credits were not returned.",
+      );
+      // Cross another scheduled reconciliation before checking charge stability.
+      await setTimeout(35000);
+      await setTimeout(35000);
+      const repeated = await request(`/runs/${run.id}/cost`);
+      assert.equal(repeated.prepaid.chargedMicros, chargedMicros);
+      assert.equal(repeated.prepaid.settledAt, cost.prepaid.settledAt);
+      assert.equal(
+        (await request("/account/billing")).availableUsdMicros,
+        balance,
+      );
+      Object.assign(receipt, {
+        passed: true,
+        chargedMicros,
+        returnedMicros: reservedMicros - chargedMicros,
+        balanceAfterMicros: balance,
+        chargeStable: true,
+        completedAt: new Date().toISOString(),
+      });
+    }
     await save();
     console.log(JSON.stringify(receipt));
   } catch (error) {
