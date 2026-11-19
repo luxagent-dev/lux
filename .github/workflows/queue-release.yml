@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   collect:
-    if: vars.QUEUE_ENABLED == 'true'
+    if: vars.QUEUE_ENABLED == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
