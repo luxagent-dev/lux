@@ -808,10 +808,11 @@
     {
       "number": 149,
       "head": "a9829a0f7d4879a461567aa18c790d5deff18912",
-      "phase": "queued",
+      "phase": "failed",
       "queuedAt": "2026-11-19T03:23:46.219Z",
       "separateRelease": false,
-      "checkId": 135315043963
+      "checkId": 135315043963,
+      "error": "The submitted pull request head changed or closed. Submit its new head."
     }
   ],
   "release": {
