@@ -1568,6 +1568,7 @@ try {
     .click();
   assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
   await scopeToggle.click();
+  await waitForMotion();
   assert.equal(await page.getByLabel("Request path").count(), 0);
   await page.getByRole("button", { name: "Add scope rule" }).click();
   await page.getByLabel("Request path").fill("/restricted");
