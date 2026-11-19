@@ -3,7 +3,6 @@ import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Popover } from "@cloudflare/kumo/components/popover";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
-import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { Input } from "@cloudflare/kumo/components/input";
 import {
   ControlTooltip,
@@ -29,7 +28,6 @@ import {
   IconRefresh2Outline18 as Refresh,
   IconTrashOutline18 as Trash,
   IconCheckOutline18 as Check,
-  IconMsgWritingOutline18 as Changes,
   IconDescendingSortingOutline18 as Later,
   IconCircleInfoOutline18 as Info,
   IconFiles2Outline18 as Copy,
@@ -691,18 +689,7 @@ function ReviewSession({
     );
   }
   const unavailable = !bug || loading || !!error;
-  const leading = (
-    <div className="secondary-actions">
-      {icon(
-        "Close PR",
-        <Trash />,
-        () => open("deny"),
-        unavailable,
-        "action-close",
-      )}
-      {icon("Move to back", <Later />, moveBack, unavailable)}
-    </div>
-  );
+  const leading = null;
   const trailing = (
     <>
       <div
@@ -728,20 +715,24 @@ function ReviewSession({
         )}
       </div>
       <div className="primary-actions">
-        {icon(
-          "Request changes",
-          <Changes />,
-          () => open("changes"),
-          unavailable,
-          "action-changes",
-        )}
-        {icon(
-          `Merge to ${feed?.targetBranch || "branch"}`,
-          <Check />,
-          () => open("merge"),
-          unavailable || !bug?.evidence || bug.draft,
-          "action-merge",
-        )}
+        <ControlTooltip label="Request changes">
+          <Button
+            variant="secondary"
+            disabled={unavailable}
+            onClick={() => open("changes")}
+          >
+            Request changes
+          </Button>
+        </ControlTooltip>
+        <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
+          <Button
+            className="primary-action"
+            disabled={unavailable || !bug?.evidence || bug.draft}
+            onClick={() => open("merge")}
+          >
+            Merge to {feed?.targetBranch || "branch"}
+          </Button>
+        </ControlTooltip>
       </div>
     </>
   );
@@ -864,12 +855,11 @@ function ReviewSession({
                   <Button
                     ref={moreTrigger}
                     variant="ghost"
-                    shape="square"
                     aria-label="More review actions"
                   />
                 }
               >
-                <DotsThreeIcon size={18} weight="bold" />
+                More
               </DropdownMenu.Trigger>
             </ControlTooltip>
             <DropdownMenu.Content
@@ -878,6 +868,21 @@ function ReviewSession({
               align="end"
               className="review-more-menu"
             >
+              <DropdownMenu.Item
+                icon={<Later />}
+                disabled={unavailable}
+                onClick={moveBack}
+              >
+                Move to back
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                icon={<Trash />}
+                disabled={unavailable}
+                onClick={() => open("deny")}
+              >
+                Close PR
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator />
               <DropdownMenu.Item
                 icon={<Info />}
                 disabled={!bug}
