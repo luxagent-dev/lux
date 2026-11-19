@@ -140,6 +140,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [detail, setDetail] = useState<Detail>();
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
   const [route, setRoute] = useState<Route>({ name: "feed" });
+  const routeRef = useRef(route);
+  routeRef.current = route;
   const [notice, setNoticeState] = useState({
     message: "",
     variant: "error" as "error" | "default",
@@ -216,7 +218,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             stateRevision.current = next.revision;
             setState(next);
           }
-          if (stateOnly) return;
+          if (stateOnly || routeRef.current !== route) return;
           if (route.name === "finding") {
             setDetail(undefined);
             if (
@@ -228,6 +230,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               const value = await request<FindingQueueDetail>(
                 `/api/findings/${route.id}/queue`,
               );
+              if (routeRef.current !== route) return;
               queueFindingRef.current = value;
               setQueueFinding(value);
               queueFindingUpdatedAt.current = Date.now();
@@ -241,6 +244,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
                 `/api/runs/${route.id}/revision`,
               );
               const nextDetail = await request<Detail>(`/api/runs/${route.id}`);
+              if (routeRef.current !== route) return;
               runRevision.current = { id: route.id, value: version.revision };
               setDetail(nextDetail);
             } else {

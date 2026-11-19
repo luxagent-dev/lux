@@ -5,7 +5,7 @@
       "status": "resolved",
       "evidence": "The combined editor exposed an InputArea label association problem when passing an explicit ID, plus an unnecessary placeholder that could not be measured offscreen.",
       "impact": "Editor save/reopen behavior passes, but a page-wide Lintapple pass cannot be claimed without correcting the checker or the upstream component.",
-      "resolution": "Use Kumo-generated label IDs. Setup save/reopen and Lintapple pass at 390px and 1440px in light and dark themes, with no policy exceptions. The instructions browser check now runs in the shared browser suite."
+      "resolution": "Use Kumo-generated label IDs. Setup save/reopen and Lintapple pass at 390px and 1440px with light and dark color-scheme preferences, with no policy exceptions. The instructions browser check now runs in the shared browser suite."
     },
     {
       "id": "stuck-production-release",
@@ -87,6 +87,12 @@
       "status": "resolved",
       "evidence": "The original foundation CI run killed a cold worker after ten seconds before its expected provider failure could be recorded.",
       "resolution": "Give the emulated child up to 45 seconds to start, retaining exit, blocked-state, request-count, and redaction assertions. The focused test passes locally; the combined protected CI remains required."
+    },
+    {
+      "id": "stale-navigation-response",
+      "status": "resolved",
+      "evidence": "The production-server browser test reproduced a delayed Usage response replacing the run screen and closing its menu after navigation.",
+      "resolution": "Shared refreshes apply route-specific data only to the current route. The hosted browser regression holds the Usage response, returns to the run, and verifies the menu remains available. The production-server browser journey passes."
     }
   ]
 }
