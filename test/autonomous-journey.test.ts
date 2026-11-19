@@ -1,0 +1,197 @@
+// Exercise the public setup/run/feed API, real PostgreSQL and private evidence
+// storage. OpenAI is synthetic; this test never buys model or sandbox time.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
+import { database, PostgresStore } from "../src/postgres.ts";
+import { hostedAPI, csrf } from "../src/hosted-api.ts";
+import { usageLedger } from "../src/hosted-runs.ts";
+import { dispatchVanilla } from "../src/vanilla.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import { seal } from "../src/secrets.ts";
+import { MODEL } from "../src/domain.ts";
+
+test(
+  "a URL starts one standard agent and produces an actionable fix feed",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const url = process.env.LUX_TEST_DATABASE_URL!;
+    assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
+    assert(
+      process.env.S3_BUCKET && process.env.AWS_ENDPOINT_URL_S3,
+      "Use the disposable evidence store.",
+    );
+    const schema = `journey_${randomUUID().replaceAll("-", "")}`;
+    const admin = new Pool({ connectionString: url });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const isolated = new URL(url);
+    isolated.searchParams.set("options", `-c search_path=${schema}`);
+    Object.assign(process.env, {
+      DATABASE_URL: isolated.toString(),
+      APP_ORIGIN: "https://lux.test",
+      LUX_RUNTIME: "hosted",
+      LUX_BILLING_MODE: "",
+      LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      LUX_CSRF_SECRET: "test-only",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "test",
+      CLERK_SECRET_KEY: "test",
+      CLERK_WEBHOOK_SIGNING_SECRET: "test",
+      CRON_SECRET: "test",
+      FLY_APP: "test",
+      FLY_API_TOKEN: "test",
+      FLY_IMAGE: `registry.fly.io/test@sha256:${"a".repeat(64)}`,
+    });
+    const pool = database();
+    const store = new PostgresStore(`clerk:journey_${randomUUID()}`);
+    const calls: string[] = [];
+    let status = "running";
+    const usage = {
+      input_tokens: 100,
+      input_tokens_details: { cached_tokens: 0 },
+      output_tokens: 50,
+      output_tokens_details: { reasoning_tokens: 0 },
+      total_tokens: 150,
+    };
+    const finding = {
+      title: "Apartment number disappears after saving",
+      surface: "https://example.com/addresses",
+      impact: "Customers cannot save a complete delivery address.",
+      expected: "Apartment 4B remains after reload.",
+      actual: "The apartment field is empty after reload.",
+      steps:
+        "Save apartment 4B and reload. Reproduce with a second disposable address.",
+      suggestedFix: "Persist the apartment field when saving an address.",
+      evidence:
+        "Both save responses omitted apartment 4B and the field was empty after reload.",
+    };
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        assert.equal(new URL(request.url).hostname, "api.openai.com");
+        calls.push(`${request.method} ${path}`);
+        if (path.includes("/models/")) return Response.json({ id: MODEL });
+        if (path.endsWith("/items"))
+          return Response.json({
+            data: [
+              {
+                id: "answer",
+                type: "message",
+                role: "assistant",
+                phase: "final_answer",
+                turn_id: "turn",
+                content: [
+                  {
+                    type: "output_text",
+                    text: JSON.stringify({ findings: [finding], blockers: [] }),
+                  },
+                ],
+              },
+            ],
+            has_more: false,
+          });
+        if (path.endsWith("/turns"))
+          return Response.json({
+            data: [{ id: "turn", status: "completed", usage }],
+            has_more: false,
+          });
+        return Response.json({ id: "journey-session", status, usage });
+      },
+    );
+    const api = new AgentsAPI("sk-test-never-real");
+    const request = async (path: string, body: unknown) =>
+      hostedAPI(
+        new Request(`https://lux.test/api${path}`, {
+          method: "POST",
+          headers: {
+            origin: "https://lux.test",
+            "x-lux-csrf": csrf(store.owner),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }),
+        store.owner,
+        undefined,
+        store,
+      );
+    try {
+      await migrate(pool);
+      await store.query(
+        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+        [store.owner, seal("sk-test-never-real", `${store.owner}:openai`)],
+      );
+      const setup = await (
+        await request("/setup", { project: { origin: "https://example.com" } })
+      ).json();
+      assert.equal(setup.agent.mode, "vanilla");
+      assert.equal(setup.agent.maxMinutes, 15);
+      assert.equal(setup.agent.maxCostCents, 25);
+      const response = await request(`/agents/${setup.agent.id}/runs`, {});
+      assert.equal(response.status, 201);
+      const run = await response.json();
+      assert((await usageLedger(store)).reservedMinutes > 0);
+      assert.equal(
+        (
+          await store.query(
+            "SELECT count(*)::int AS count FROM lux_jobs WHERE run_id=$1",
+            [run.id],
+          )
+        ).rows[0].count,
+        0,
+      );
+      await dispatchVanilla(5, true, api);
+      assert.equal((await store.get("run", run.id)).state, "running");
+      status = "idle";
+      await dispatchVanilla(5, true, api);
+      await dispatchVanilla(5, false, api);
+      const completed = await store.get("run", run.id);
+      assert.equal(completed.state, "completed", completed.stopReason);
+      assert.match(completed.vanillaResult!, /Persist the apartment field/);
+      assert(!completed.vanillaResult!.startsWith("{"));
+      const feed = await (
+        await request("/findings/search", { actionableOnly: true })
+      ).json();
+      assert.equal(feed.total, 1);
+      assert.equal(feed.items[0].suggestedFix, finding.suggestedFix);
+      const evidence = await store.get(
+        "evidence",
+        feed.items[0].evidenceIds[0],
+      );
+      assert.equal(evidence.observation.body, finding.evidence);
+      const ledger = await usageLedger(store);
+      assert.equal(ledger.reservedMinutes, 0);
+      await dispatchVanilla(5, false, api);
+      assert.deepEqual(await usageLedger(store), ledger);
+      assert.equal(
+        calls.filter((call) => call === "POST /v1/agents/sessions").length,
+        1,
+      );
+      assert(calls.includes("DELETE /v1/agents/sessions/journey-session"));
+      await mkdir("test-results/autonomous-journey", { recursive: true });
+      await writeFile(
+        "test-results/autonomous-journey/receipt.json",
+        JSON.stringify(
+          {
+            passed: true,
+            runId: run.id,
+            findingId: feed.items[0].id,
+            paidCalls: 0,
+            ledger,
+            calls,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    }
+  },
+);

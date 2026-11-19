@@ -1,5 +1,8 @@
 import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
+import { z } from "zod";
+import { autonomousReportSchema } from "./autonomous-findings.ts";
+import { browserApprovalResponses } from "./hosted-browser-access.ts";
 import { APIError } from "openai";
 import type {
   AgentSession,
@@ -7,6 +10,7 @@ import type {
   AgentToolParam,
   SessionTurnError,
 } from "openai/resources/beta/agents/agents";
+import type { Project } from "./domain.ts";
 import { MODEL, redact } from "./domain.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 
@@ -92,28 +96,80 @@ export class AgentsAPI {
     login?: { username: string; password: string },
     model: string = MODEL,
     userInstructions?: string,
+    access?: {
+      credentials: Record<string, string>;
+      mcps: Project["mcps"];
+      mcpTools: string[];
+    },
   ) {
     return this.client.beta.agents.sessions.create({
       agent: {
         model,
-        instructions: testingInstructions(userInstructions),
+        instructions: `${testingInstructions(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Put access and setup failures in blockers, not findings. Use an empty findings array when no bug meets the standard.`,
+        tools: [
+          { type: "computer_use", include_screenshots: true },
+          ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {
+            const selected = connection.tools.filter((tool) =>
+              access!.mcpTools.includes(`${connection.name}/${tool}`),
+            );
+            if (!selected.length) return [];
+            const credential = connection.credentialEnv
+              ? access!.credentials[connection.credentialEnv]
+              : undefined;
+            return [
+              {
+                type: "mcp",
+                server_label: connection.name,
+                allowed_tools: selected,
+                transport: {
+                  type: "http",
+                  server_url: connection.url,
+                  ...(credential
+                    ? { authorization: `Bearer ${credential}` }
+                    : {}),
+                },
+              },
+            ];
+          }),
+        ],
+        text: {
+          format: {
+            type: "json_schema",
+            schema: z.toJSONSchema(autonomousReportSchema),
+          },
+        },
         multi_agent: { enabled: false },
       },
       environment: {
         type: "openai_hosted",
+        container_size: "small",
+        desktop: { enabled: true },
         network: { access: "enabled" },
-        ...(login
-          ? {
-              env: {
+        env: {
+          ...access?.credentials,
+          ...(login
+            ? {
                 LUX_TEST_USERNAME: login.username,
                 LUX_TEST_PASSWORD: login.password,
-              },
-            }
-          : {}),
+              }
+            : {}),
+        },
       },
       input: task,
       metadata: { lux_run: runId, lux_attempt: attempt },
     });
+  }
+  async browserAccess(
+    session: AgentSession,
+    origins: string[],
+    login?: { username: string; password: string },
+  ) {
+    const events = browserApprovalResponses(session, origins, login);
+    if (!events.length) return false;
+    await this.client.beta.agents.sessions.events.create(session.id, {
+      events,
+    });
+    return true;
   }
   async finalAnswer(id: string, turnId: string) {
     const page = await this.client.beta.agents.sessions.items.list(id, {

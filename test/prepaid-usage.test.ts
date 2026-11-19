@@ -199,6 +199,7 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 10,
@@ -215,6 +216,7 @@ test(
       const unfunded = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           maxMinutes: 20,
           maxCostCents: 1,
@@ -272,6 +274,7 @@ test(
       const cleanAgent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 10,
@@ -451,6 +454,7 @@ test(
       const longAgent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1440,
           maxCostCents: 10,
@@ -470,6 +474,7 @@ test(
       const opaqueAgent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 20,

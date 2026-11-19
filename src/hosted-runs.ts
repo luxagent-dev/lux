@@ -386,11 +386,9 @@ export async function enqueue(
     }
     if (!replay) await checkModelAccess(store, agent.model || MODEL, method);
     const reservedMinutes =
-      agent.mode === "vanilla"
-        ? 0
-        : (method === "prepaid"
-            ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
-            : agent.maxMinutes) + 10;
+      (method === "prepaid"
+        ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
+        : agent.maxMinutes) + 10;
     const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedMinutes,
@@ -407,7 +405,20 @@ export async function enqueue(
         method,
       ),
     );
-    if (agent.mode === "vanilla" && !replay) return run;
+    if (agent.mode === "vanilla" && !replay) {
+      const attemptId = randomUUID();
+      const hosted = await store.update("run", run.id, {
+        sessionAttempt: attemptId,
+      });
+      await recordReservation(
+        store,
+        run.id,
+        attemptId,
+        reservedMinutes,
+        "hosted",
+      );
+      return hosted;
+    }
     const token = randomBytes(32).toString("base64url");
     const attemptId = randomUUID();
     await store.query(

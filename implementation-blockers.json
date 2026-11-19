@@ -34,6 +34,34 @@
       "evidence": "The default Podman connection targets localhost:51247, which refuses connections. The existing lux-ci-amd64 guest is running at localhost:56753 with 8.2 GiB free.",
       "impact": "The default local container command cannot start disposable test services.",
       "resolution": "Use the existing lux-ci-amd64 guest without creating or enlarging a VM."
+    },
+    {
+      "id": "production-prepaid-acceptance",
+      "status": "open",
+      "evidence": "scripts/release-acceptance.mjs always requests prepaid runs, while src/prepaid.ts rejects all new prepaid runs because no hard provider spending cap can be enforced. Release preflight also requires prepaid billing.",
+      "impact": "The existing release acceptance cannot pass on the current product, regardless of available credits.",
+      "resolution": "PR https://github.com/gholtzap/lux/pull/141 validates the supported customer-key path. Production must use customer-key billing and the acceptance account must have its own validated key before paid acceptance is authorized."
+    },
+    {
+      "id": "host-disk-capacity",
+      "status": "open",
+      "evidence": "Host free space fell from 4.5 GiB to 1.3 GiB during concurrent activity. Removing this task\u2019s redundant recovery dependencies and generated build output left 1.8 GiB, below the 3 GB minimum in /Users/gavinmini/AGENTS.md.",
+      "impact": "New builds are stopped. The final production build cannot be verified until storage is safe.",
+      "resolution": "Cleanup approval requested for the npm cache and generated dependency/build output in two inactive UI worktrees. Preserve their source changes, branches, and evidence; do not touch active CI storage."
+    },
+    {
+      "id": "single-ci-runner",
+      "status": "open",
+      "evidence": "The only online runner is mini-lux-amd64, an x86 QEMU guest on the Mac mini. Queue integration 44429938609 for existing PR 133 has occupied it since 2026-11-19T00:33:38Z; the MacBook runner is offline. PR checks and the merge controller are queued behind that run.",
+      "impact": "Required checks and protected merges cannot advance until the existing job releases the runner.",
+      "resolution": "Preserve the running job and branch protections. Let the queue finish; do not create another VM or bypass checks."
+    },
+    {
+      "id": "worktree-dependency-symlink",
+      "status": "open",
+      "evidence": "Next/Turbopack rejects the feature worktree\u2019s node_modules symlink because it points outside the project filesystem root. The local bundle, browser checks, and TypeScript checks pass.",
+      "impact": "A production Next build still needs verification in a worktree with valid local dependencies.",
+      "resolution": "After disk space exceeds 3 GB, replace the temporary symlink with an APFS clone of the installed dependencies and run the production build."
     }
   ]
 }

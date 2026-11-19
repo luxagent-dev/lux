@@ -115,7 +115,7 @@ const effectItems = { resource: "Resource", session: "Session" };
 const modeItems = {
   first: "First issue report",
   coverage: "Complete scoped coverage",
-  vanilla: "Vanilla agent",
+  vanilla: "Autonomous",
 };
 
 const marker = (text: string, required: boolean): ReactNode => (
@@ -169,7 +169,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     requireCleanup: source ? source.requireCleanup !== false : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
     software: source?.software,
-    mode: source?.mode ?? "first",
+    mode: source?.mode ?? (state.hosted ? "vanilla" : "first"),
     maxFindings: String(
       source?.maxFindings ?? (editor.type === "setup" ? 3 : 5),
     ),
@@ -829,16 +829,8 @@ export function EditorDialog({
                   value={draft.agentName}
                   onValueChange={(value) => update("agentName", value)}
                   placeholder={suggestedAgentName(draft.task)}
-                  description="Leave blank to use the task as the name."
                 />
-                {draft.mode === "vanilla" ? (
-                  <p className="hint">
-                    The agent uses a hosted sandbox with shell and network
-                    access. It follows the assignment and can read saved test
-                    login values. Lux does not apply test scope or coverage
-                    rules in this mode.
-                  </p>
-                ) : (
+                {draft.mode === "vanilla" ? null : (
                   <>
                     <Collapsible.Root>
                       <Collapsible.DefaultTrigger>
@@ -1810,7 +1802,17 @@ function AgentOptions({
             />
           </div>
         ) : null}
-        {includeMcp && draft.mode !== "vanilla" ? (
+        {draft.mode === "vanilla" ? (
+          <InputArea
+            id="f-additionalOrigins"
+            label="Additional approved origins"
+            rows={2}
+            value={draft.additionalOrigins}
+            onValueChange={(value) => update("additionalOrigins", value)}
+            description="One URL per line. These sites can receive the test credentials."
+          />
+        ) : null}
+        {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}
             rows={2}

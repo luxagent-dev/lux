@@ -1,3 +1,5 @@
+import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
+import type { Finding } from "./domain.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { runCost } from "./costs.ts";
@@ -295,10 +297,10 @@ async function processThread(
   if (terminal.has(run.state) && !row.final_sent) {
     const findings = (
       await store.query(
-        "SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND (data->>'status'='confirmed' OR (data->>'status'='duplicate' AND data ? 'regressionOf')) ORDER BY sequence LIMIT 50",
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND (data->>'status'='confirmed' OR (${ACTIONABLE_FINDING_SQL}) OR (data->>'status'='duplicate' AND data ? 'regressionOf')) ORDER BY sequence LIMIT 50`,
         [row.owner, run.id],
       )
-    ).rows as { data: { id: string; title: string; duplicateOf?: string } }[];
+    ).rows as { data: Finding }[];
     const mention =
       (run.state === "failed" || findings.length) && hook.mention_id
         ? `<@${hook.mention_id}>\n`
@@ -316,12 +318,14 @@ async function processThread(
       .slice(0, 8)
       .map(
         ({ data }) =>
-          `<${origin.replace(/\/$/, "")}/#finding/${data.duplicateOf || data.id}|${escapeText(data.title)}>`,
+          `<${origin.replace(/\/$/, "")}/#finding/${data.duplicateOf || data.id}|${escapeText(data.title)}>${data.impact && data.suggestedFix ? `\n${escapeText(data.impact)}\nSuggested fix: ${escapeText(data.suggestedFix)}` : ""}`,
       );
     const lines = [
       `${mention}Run result: ${run.state === "failed" ? "Failed" : run.state === "stopped" ? "Stopped" : "Completed"} — ${name}`,
       link,
-      `${run.actions} actions · ${minutes} min · ${findings.length} confirmed ${findings.length === 1 ? "bug" : "bugs"}${cost.meteringUnknown ? "" : ` · about $${(cost.totalEstimatedMicros / 1_000_000).toFixed(2)}`}`,
+      run.snapshot.agent.mode === "vanilla"
+        ? `${findings.length} suggested ${findings.length === 1 ? "fix" : "fixes"}.`
+        : `${run.actions} actions · ${minutes} min · ${findings.length} confirmed ${findings.length === 1 ? "bug" : "bugs"}${cost.meteringUnknown ? "" : ` · about $${(cost.totalEstimatedMicros / 1_000_000).toFixed(2)}`}`,
       ...findingLines,
       ...(findings.length > findingLines.length
         ? [`${findings.length - findingLines.length} more bugs are in the run.`]

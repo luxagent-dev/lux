@@ -110,6 +110,7 @@ test("session pages and tool execution produce a complete, private trace", async
     const agent = store.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Trace",
         task: "Check login",

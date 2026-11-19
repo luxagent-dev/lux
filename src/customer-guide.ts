@@ -338,7 +338,7 @@ export const customerGuide = {
       "POST",
       "/findings/search",
       "read",
-      "List the native bug queue. Body filters: search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, workspaceOwner. Pages contain at most 100 findings.",
+      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Other filters: search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, workspaceOwner. Pages contain at most 100 findings.",
     ],
     [
       "GET",

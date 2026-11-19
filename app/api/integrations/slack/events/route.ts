@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { z } from "zod";
+import { executeChatCommand } from "../../../../../src/chat-commands";
 import { prepareChatRun } from "../../../../../src/chat-run";
 import {
   slackChatChoices,
@@ -103,7 +104,25 @@ export async function POST(request: Request) {
           };
         else if (!text || /^help$/i.test(text))
           message = { text: slackChatHelp };
-        else {
+        else if (
+          !/^(?:find\s+(?:a\s+)?bugs?|test|check)(?:\s|$)/i.test(text) &&
+          !/^start\s/i.test(text)
+        ) {
+          const result = await executeChatCommand({
+            kind: "slack",
+            userId: mention.user,
+            workspaceId: data.team_id,
+            channelId: mention.channel,
+            messageId: mention.ts,
+            text,
+          });
+          message = {
+            text: result.text
+              .replaceAll("&", "&amp;")
+              .replaceAll("<", "&lt;")
+              .replaceAll(">", "&gt;"),
+          };
+        } else {
           const preview = await prepareChatRun({
             kind: "slack",
             userId: mention.user,

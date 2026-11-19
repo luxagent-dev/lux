@@ -212,7 +212,7 @@ const agentFields = {
     .max(50)
     .default([]),
   software: softwarePlanSchema.optional(),
-  mode: z.enum(["first", "coverage", "vanilla"]).default("first"),
+  mode: z.enum(["first", "coverage", "vanilla"]).default("vanilla"),
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(1000),
   maxMinutes: z
@@ -668,6 +668,8 @@ export interface Finding extends RecordBase {
   basis: string;
   actual: string;
   steps: string;
+  impact?: string;
+  suggestedFix?: string;
   evidenceIds: string[];
   assertion?: Assertion;
   status:

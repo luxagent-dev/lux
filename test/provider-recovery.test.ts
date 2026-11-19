@@ -88,7 +88,11 @@ async function fixture() {
   );
   const agent = store.insert(
     "agent",
-    agentSchema.parse({ projectId: project.id, task: "Find a bug" }),
+    agentSchema.parse({
+      mode: "first",
+      projectId: project.id,
+      task: "Find a bug",
+    }),
   );
   const run = await runner.startRun(agent.id);
   return { directory, store, api, runner, run };

@@ -197,7 +197,7 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     );
     const agent = store.insert(
       "agent",
-      agentSchema.parse({ projectId: project.id }),
+      agentSchema.parse({ mode: "first", projectId: project.id }),
     );
     const plan = {
       findingId: project.id,
