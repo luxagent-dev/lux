@@ -114,6 +114,17 @@ test(
           (call) => call === "DELETE /v1/agents/sessions/session-test",
         ),
       );
+      const paused = await new Runner(store).startRun(agent.id);
+      await command(store, paused.id, "pause");
+      await dispatchVanilla(5, false, api);
+      await store.query(
+        "UPDATE lux_records SET data=jsonb_set(data,'{createdAt}',to_jsonb($2::text)) WHERE id=$1 AND owner=$3",
+        [paused.id, new Date(Date.now() - 12 * 60000).toISOString(), owner],
+      );
+      await dispatchVanilla(5, false, api);
+      assert.equal((await store.get("run", paused.id)).state, "stopping");
+      await dispatchVanilla(5, false, api);
+      assert.equal((await store.get("run", paused.id)).state, "stopped");
       await mkdir("test-results/hosted-session", { recursive: true });
       await writeFile(
         "test-results/hosted-session/receipt.json",

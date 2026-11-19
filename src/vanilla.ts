@@ -167,7 +167,14 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
 }
 
 async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
-  if (["queued", "running"].includes(run.state) && run.deadline <= Date.now()) {
+  const expired =
+    Date.parse(run.createdAt) + (run.snapshot.agent.maxMinutes + 10) * 60000 <=
+    Date.now();
+  if (
+    (expired &&
+      ["queued", "running", "paused", "pausing"].includes(run.state)) ||
+    (["queued", "running"].includes(run.state) && run.deadline <= Date.now())
+  ) {
     await store.update("run", run.id, {
       state: "stopping",
       stopReason: "Time limit reached",
@@ -273,7 +280,7 @@ export async function dispatchVanilla(
   const runs = await database().query(
     `SELECT owner,id FROM lux_records WHERE kind='run'
      AND data->'snapshot'->'agent'->>'mode'='vanilla'
-     AND data->>'state' IN ('queued','running','pausing','stopping','cleaning')
+     AND data->>'state' IN ('queued','running','pausing','paused','stopping','cleaning')
      AND ($2::boolean OR data->>'state'<>'queued')
      ORDER BY coalesce((data->>'vanillaCheckedAt')::bigint,0),sequence LIMIT $1`,
     [limit, startWork],
