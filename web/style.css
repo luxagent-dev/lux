@@ -3457,3 +3457,7 @@ textarea,
 .page-shell:has(.loading-card) > .toolbar {
   display: none;
 }
+
+.budget-consequence {
+  display: block;
+}
