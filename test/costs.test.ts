@@ -6,6 +6,7 @@ import { Pool } from "pg";
 import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import type { Run } from "../src/domain.ts";
 import { MODEL } from "../src/domain.ts";
+import { modelPrice } from "../src/models.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import {
   accountCost,
@@ -184,6 +185,13 @@ test(
       id: randomUUID(),
       phase: "explore",
       state: "completed",
+      model: "gpt-6-luna",
+      billing: {
+        mode: "customer_key",
+        modelPayer: "customer",
+        markupPercent: 0,
+        modelPrice: modelPrice("gpt-6-luna"),
+      },
       snapshot: { agent: { maxCostCents: 10 } },
     } as Run;
     const attempt = randomUUID();
@@ -260,7 +268,7 @@ test(
         [attempt, run.id, store.owner],
       );
       const report = await runCost(store, run);
-      assert.equal(report.model.estimatedMicros, 224000);
+      assert.equal(report.model.estimatedMicros, 11400);
       assert.equal(report.worker.estimatedMicros, 6171);
       assert.equal(report.totalEstimatedMicros, 17571);
       assert.equal(report.status, "estimated");
@@ -268,14 +276,14 @@ test(
         {
           source: "slack",
           runs: 1,
-          modelEstimatedMicros: 224000,
+          modelEstimatedMicros: 11400,
           workerEstimatedMicros: 6171,
           sandboxEstimatedMicros: 0,
         },
       ]);
       assert.equal((await accountCost(other)).modelEstimatedMicros, 0);
       const account = await accountCost(store);
-      assert.equal(account.modelEstimatedMicros, 224000);
+      assert.equal(account.modelEstimatedMicros, 11400);
       assert.equal(account.workerEstimatedMicros, 6171);
       const prepaidRun = {
         ...run,
