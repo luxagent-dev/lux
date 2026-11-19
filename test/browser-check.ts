@@ -1,7 +1,9 @@
 import { chromium, type Locator } from "playwright";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createLux } from "./local-server.ts";
 import { isDefaultScope } from "../src/scope.ts";
@@ -42,7 +44,7 @@ try {
     await page.getByRole("option", { name: option, exact: true }).click();
   };
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(app.origin);
+  await page.goto(app.origin + "/#agents");
   assert.equal(await page.locator("html").getAttribute("data-mode"), "dark");
   await page.getByRole("heading", { name: "No agents" }).waitFor();
   const brand = page.getByRole("button", { name: "Lux home", exact: true });
@@ -143,6 +145,40 @@ try {
     await page.getByText("API key configured", { exact: true }).isHidden(),
   );
   await page.locator("#new-agent").click();
+  assert(await page.getByLabel("Agent name").isHidden());
+  assert(await page.getByLabel("Run frequency").isHidden());
+  assert(await page.getByLabel("Projected cost limit (USD)").isVisible());
+  const lintBin = execFileSync(
+    "npm",
+    ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
+    { encoding: "utf8" },
+  ).trim();
+  const { checkPage } = await import(
+    resolve(dirname(realpathSync(lintBin)), "../src/index.js")
+  );
+  const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+  const setupReports: unknown[] = [];
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 960 });
+    await page.waitForFunction(() =>
+      document
+        .getAnimations()
+        .every(
+          (a) =>
+            a.playState === "finished" ||
+            a.effect?.getComputedTiming().iterations === Infinity,
+        ),
+    );
+    await page.screenshot({ path: `test-results/simple-setup-${width}.png` });
+    const report = await checkPage(page, policy);
+    setupReports.push({ width, ...report });
+    await writeFile(
+      "test-results/simple-setup-report.json",
+      JSON.stringify(setupReports, null, 2),
+    );
+    assert.deepEqual(report.findings, [], `Simple setup at ${width}px`);
+  }
+  await page.getByRole("button", { name: "More options", exact: true }).click();
   assert.equal(await page.locator("#f-task").inputValue(), "Find any bug.");
   await page.screenshot({
     path: "/tmp/lux-default-start-desktop.png",
@@ -170,7 +206,8 @@ try {
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Login and session behavior");
   await page
-    .getByLabel("Assignment")
+    .locator("#editor")
+    .getByLabel("What should Lux test?")
     .fill("Test login. Invalid credentials must return HTTP 401.");
   const scopeToggle = page.getByRole("button", { name: /^Limit test scope/ });
   assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
@@ -221,7 +258,7 @@ try {
       .evaluate((element) => element.textContent?.includes("Required")),
   );
   await page
-    .getByRole("button", { name: "Create and run now", exact: true })
+    .getByRole("button", { name: "Start testing", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Start agent", exact: true })
@@ -1419,7 +1456,7 @@ try {
     await page.getByLabel(label).fill("");
 
   await page
-    .getByRole("button", { name: "Create and run now", exact: true })
+    .getByRole("button", { name: "Start testing", exact: true })
     .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
@@ -1542,8 +1579,12 @@ try {
   await page.getByText("Inventory agent 54", { exact: true }).waitFor();
   await page.getByLabel("Search", { exact: true }).fill("");
   await page.locator("#new-agent").click();
+  await page.getByRole("button", { name: "More options", exact: true }).click();
   assert.equal(await page.getByLabel("Agent name").inputValue(), "");
-  await page.getByLabel("Assignment").fill("Check the project pages.");
+  await page
+    .locator("#editor")
+    .getByLabel("What should Lux test?")
+    .fill("Check the project pages.");
   await page.screenshot({ path: "test-results/optional-scope-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "test-results/optional-scope-mobile.png" });
@@ -1840,6 +1881,67 @@ try {
       ),
   );
   await billingPage.close();
+  const layoutPage = await browser.newPage();
+  const output = "test-results/mobile-layout";
+  await mkdir(output, { recursive: true });
+  const reports: unknown[] = [];
+  for (const width of [320, 390, 600, 1440]) {
+    for (const theme of ["light", "dark"] as const) {
+      await layoutPage.setViewportSize({ width, height: 844 });
+      await layoutPage.emulateMedia({ colorScheme: theme });
+      await layoutPage.goto(app.origin + "/#agents");
+      await layoutPage.locator("#new-agent").click();
+      await layoutPage.locator("#editor").waitFor();
+      await layoutPage.waitForFunction(() =>
+        document
+          .getAnimations()
+          .every(
+            (a) =>
+              a.playState === "finished" ||
+              a.effect?.getComputedTiming().iterations === Infinity,
+          ),
+      );
+      const frame = await layoutPage.locator("#editor").boundingBox();
+      assert(frame);
+      assert(frame.x >= 0 && frame.x + frame.width <= width);
+      if (width <= 600) {
+        assert.equal(frame.x, 0);
+        assert.equal(frame.y, 0);
+        assert.equal(frame.height, 844);
+      }
+      const action = layoutPage.locator("#save-run-editor");
+      assert(await action.isVisible());
+      const actionBounds = await action.boundingBox();
+      assert(actionBounds && actionBounds.y + actionBounds.height <= 844);
+      const report = await checkPage(layoutPage, policy);
+      reports.push({ width, theme, ...report });
+      await writeFile(
+        `${output}/report.json`,
+        JSON.stringify(reports, null, 2),
+      );
+      await layoutPage.screenshot({ path: `${output}/${width}-${theme}.png` });
+      assert.deepEqual(report.findings, [], `Editor ${width}px ${theme}`);
+      await layoutPage
+        .getByRole("button", { name: "Cancel", exact: true })
+        .click();
+    }
+  }
+  await layoutPage.close();
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify(
+      {
+        passed: true,
+        command: "node test/browser-check.ts",
+        viewports: [320, 390, 600, 1440],
+        checked:
+          "Fullscreen phone editor, reachable footer, no horizontal overflow, Lintapple",
+        reports: reports.length,
+      },
+      null,
+      2,
+    ),
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Browser workflow passed: project, agent, start, pause, resume, stop, and responsive layout.",

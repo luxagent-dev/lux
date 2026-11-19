@@ -371,6 +371,7 @@ try {
   assert(await page.getByText("Warning", { exact: true }).isHidden());
   assert(await page.locator("#usage-warning").isHidden());
   await page.unroute("**/api/state");
+  await page.locator("#agents-nav").click();
   await page.route("**/api/quickstart/plan", (route) =>
     route.fulfill({
       status: 200,
@@ -409,6 +410,7 @@ try {
     }),
   );
   await page
+    .locator(".quickstart-card")
     .getByLabel("What should Lux test?")
     .fill("Find a bug in Directory https://docs.example.test/directory");
   await page.getByRole("button", { name: "Prepare test" }).click();
@@ -750,8 +752,12 @@ try {
     }),
   );
   await page.locator("#new-agent").click();
+  await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Agent name").fill("Alert setup");
-  await page.getByLabel("Assignment").fill("Check the home page.");
+  await page
+    .locator("#editor")
+    .getByLabel("What should Lux test?")
+    .fill("Check the home page.");
   await page.getByRole("button", { name: "Connect Slack" }).click();
   await page.waitForURL((url) =>
     url.pathname.endsWith("/api/integrations/notifications/slack/start"),
@@ -770,9 +776,11 @@ try {
   await page.locator("#new-agent").waitFor();
   assert.equal(await page.locator("#usage-ledger").count(), 0);
   await page.locator("#new-agent").click();
+  await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Agent name").fill("Hosted login");
   await page
-    .getByLabel("Assignment")
+    .locator("#editor")
+    .getByLabel("What should Lux test?")
     .fill("Invalid credentials must return 401.");
   await page.getByRole("button", { name: /^Limit test scope/ }).click();
   await page.getByRole("button", { name: "Add scope rule" }).click();

@@ -10,6 +10,7 @@ import type {
   RepairResult,
 } from "../src/repair-plan.ts";
 import { StatusBadge } from "./ui.tsx";
+import { reviewPath } from "../src/review-route.ts";
 type Status = {
   settings: RepairSettings;
   reviewUrl: string | null;
@@ -236,7 +237,14 @@ export function Repairs({
               <a href={latest.result.url} target="_blank" rel="noreferrer">
                 PR #{latest.result.number}
               </a>
-              <a href="#reviews">Review fix</a>
+              <a
+                href={reviewPath(
+                  latest.repair.repository,
+                  String(latest.result.number),
+                )}
+              >
+                Review fix
+              </a>
             </>
           ) : null}
           {latest.error ? (
