@@ -45,14 +45,40 @@ jobs:
         with:
           node-version: 24.19.0
           cache: npm
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
+      - name: Restore the Next.js compiler cache
+        id: next-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('package-lock.json') }}-${{ github.sha }}-${{ inputs.candidate }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('package-lock.json') }}-
+      - name: Restore the Chromium binary
+        id: browser-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ runner.arch }}-chromium-${{ hashFiles('node_modules/playwright-core/browsers.json') }}
       - name: Install worker and browser tools
         run: bash scripts/ci-browser-tools.sh
+      - name: Save the Chromium binary
+        if: steps.browser-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
       - name: Start the local container host
         id: local-host
         run: bash scripts/ci-podman-machine.sh start
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
+      - name: Save the Next.js compiler cache
+        if: always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
       - name: Require payment and cleanup receipts
         run: |
           node --input-type=module - <<'JS'
@@ -112,6 +138,7 @@ jobs:
           name: queue-acceptance-${{ inputs.candidate }}
           overwrite: true
           path: |
+            test-results/verification.json
             test-results/browser.xml
             artifacts/reviews/
             artifacts/repair/

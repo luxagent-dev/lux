@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
 import { checkedSourceSha } from "./checked-source.mjs";
 
 const sourceSha = checkedSourceSha();
 
 const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
-if (!["podman", "docker"].includes(engine))
-  throw new Error("LUX_CONTAINER_ENGINE must be podman or docker.");
+if (engine !== "podman")
+  throw new Error("LUX_CONTAINER_ENGINE must be podman.");
 
 const commands = [
   ["node", ["--env-file-if-exists=.env", "scripts/doctor.ts", "--verify"]],
@@ -41,14 +42,38 @@ const commands = [
   ],
 ];
 
+const stages = [];
+await mkdir("test-results", { recursive: true });
 for (const [command, args, environment] of commands) {
-  const code = await new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: "inherit",
-      env: { ...process.env, ...environment },
+  const startedAt = new Date().toISOString();
+  const start = performance.now();
+  if (process.env.GITHUB_ACTIONS)
+    console.log(`::group::${command} ${args.join(" ")}`);
+  let code = 1;
+  try {
+    code = await new Promise((resolve, reject) => {
+      const child = spawn(command, args, {
+        stdio: "inherit",
+        env: { ...process.env, ...environment },
+      });
+      child.once("error", reject);
+      child.once("exit", (value) => resolve(value ?? 1));
     });
-    child.once("error", reject);
-    child.once("exit", (value) => resolve(value ?? 1));
-  });
+  } catch (error) {
+    console.error(error);
+  } finally {
+    stages.push({
+      command,
+      args,
+      startedAt,
+      elapsedMs: performance.now() - start,
+      exitCode: code,
+    });
+    await writeFile(
+      "test-results/verification.json",
+      JSON.stringify({ sourceSha, stages }, null, 2) + "\n",
+    );
+    if (process.env.GITHUB_ACTIONS) console.log("::endgroup::");
+  }
   if (code) process.exit(code);
 }
