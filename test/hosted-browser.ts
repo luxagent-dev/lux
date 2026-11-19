@@ -371,6 +371,7 @@ try {
   assert(await page.getByText("Warning", { exact: true }).isHidden());
   assert(await page.locator("#usage-warning").isHidden());
   await page.unroute("**/api/state");
+  await page.locator("#agents-nav").click();
   await page.route("**/api/quickstart/plan", (route) =>
     route.fulfill({
       status: 200,
@@ -409,7 +410,7 @@ try {
     }),
   );
   await page
-    .locator("#editor")
+    .locator(".quickstart-card")
     .getByLabel("What should Lux test?")
     .fill("Find a bug in Directory https://docs.example.test/directory");
   await page.getByRole("button", { name: "Prepare test" }).click();
