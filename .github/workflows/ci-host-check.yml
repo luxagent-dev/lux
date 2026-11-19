@@ -1,63 +1,31 @@
 name: CI runner check
-run-name: CI runner check ${{ inputs.nonce || github.event.pull_request.number || github.run_id }}
-
 on:
   workflow_dispatch:
-    inputs:
-      nonce:
-        description: Verification ID
-        type: string
-        default: manual
-  pull_request:
-    paths:
-      - .github/workflows/ci-host-check.yml
-
 permissions:
   contents: read
-
 jobs:
   check:
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux
-            mini: mini-linux
-            hosted: ubuntu-24.04
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'lux-macbook' || (vars.CI_RUNNER_PROVIDER == 'mini' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && matrix.mini || matrix.hosted) }}
     steps:
-      - name: Verify the selected runner
-        env:
-          EXPECTED_PROVIDER: ${{ vars.CI_RUNNER_PROVIDER == 'macbook' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook' || (vars.CI_RUNNER_PROVIDER == 'mini' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mini' || 'github') }}
-        shell: bash
+      - name: Verify the native Linux runner
         run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          provider = os.environ['EXPECTED_PROVIDER']
-          expected = 'self-hosted' if provider in ('mini', 'macbook') else 'github-hosted'
-          assert os.environ['RUNNER_ENVIRONMENT'] == expected
-          if provider == 'mini':
-              assert os.environ['RUNNER_NAME'].startswith('mini-')
-              assert os.environ['RUNNER_OS'] == 'Linux'
-              assert os.environ['RUNNER_ARCH'] == 'X64'
-          if provider == 'macbook':
-              assert os.environ['RUNNER_NAME'].startswith('lux-macbook-')
-          receipt = {'provider': provider, 'environment': os.environ['RUNNER_ENVIRONMENT'],
-                     'name': os.environ['RUNNER_NAME'], 'os': os.environ['RUNNER_OS'],
-                     'arch': os.environ['RUNNER_ARCH'], 'sha': os.environ['GITHUB_SHA'],
-                     'run_id': os.environ['GITHUB_RUN_ID'], 'attempt': os.environ['GITHUB_RUN_ATTEMPT'],
-                     'git': subprocess.check_output(['git', '--version'], text=True).strip()}
-          path = Path(os.environ['RUNNER_TEMP']) / 'ci-host-receipt.json'
-          path.write_text(json.dumps(receipt, indent=2) + '\n')
-          print(json.dumps(receipt))
-          PY
-      - name: Save runner receipt
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          uname -a
+      - uses: actions/checkout@v4
         with:
-          name: ci-host-${{ runner.os }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ci-host-receipt.json
-          retention-days: 7
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: bash scripts/ci-browser-tools.sh
+      - name: Record the toolchain
+        run: |
+          node --version
+          podman --version
+          npx --no-install playwright --version
+          ffmpeg -version

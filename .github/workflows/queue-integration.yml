@@ -16,11 +16,8 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && 'mini-linux' || (vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-amd64' || 'ubuntu-24.04') }}
-    timeout-minutes: 240
-    concurrency:
-      group: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && 'lux-mini-validation' || (vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-validation' || format('lux-validation-{0}', github.run_id)) }}
-      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -50,15 +47,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Install worker and browser tools
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            if [ -f /etc/apt/apt-mirrors.txt ]; then
-              sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
-            fi
-            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt slirp4netns
-          fi
-          scripts/ci-browser-tools.sh
+        run: bash scripts/ci-browser-tools.sh
       - name: Start the local container host
         id: local-host
         run: bash scripts/ci-podman-machine.sh start
