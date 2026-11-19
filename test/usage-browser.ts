@@ -1,9 +1,9 @@
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import type { RequestListener } from "node:http";
 import { execFileSync, execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
@@ -131,14 +131,6 @@ app.server.on("request", async (req, res) => {
     return json({ configured: true, installations: [] });
   return original(req, res);
 });
-const lintBin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},

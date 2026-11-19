@@ -112,6 +112,10 @@ jobs:
           name: queue-acceptance-${{ inputs.candidate }}
           overwrite: true
           path: |
+            test-results/browser.xml
+            artifacts/reviews/
+            artifacts/repair/
+            artifacts/usage/
             test-results/prepaid-usage/
             test-results/prepaid-settlement/
             test-results/provider-billing/

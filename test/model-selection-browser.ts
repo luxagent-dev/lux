@@ -1,6 +1,6 @@
+import { checkPage, expectUI } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { execFileSync, execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { promisify } from "node:util";
 import { mkdtemp, rm, readFile, writeFile, mkdir } from "node:fs/promises";
@@ -13,17 +13,6 @@ const directory = await mkdtemp(join(tmpdir(), "lux-model-ui-"));
 const app = await createLux({ directory, port: 0, worker: false });
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
-);
-const bin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(bin)), "../src/index.js")
-);
-const { expectUI } = await import(
-  resolve(dirname(realpathSync(bin)), "../src/playwright.js")
 );
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const output = "test-results/model-selection/ui";

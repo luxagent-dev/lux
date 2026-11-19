@@ -1,6 +1,6 @@
+import { checkPage, expectUI } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { execFileSync, execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { promisify } from "node:util";
 import { dirname, resolve } from "node:path";
 import { mkdtemp, rm, writeFile, mkdir, readFile } from "node:fs/promises";
@@ -12,17 +12,6 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-payment-ui-"));
 const app = await createLux({ directory, port: 0, worker: false });
-const lintBin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-);
-const { expectUI } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/playwright.js")
-);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const output = "test-results/prepaid-usage/ui";
 await mkdir(output, { recursive: true });
