@@ -64,6 +64,19 @@ jobs:
         run: bash scripts/ci-podman-machine.sh start
       - run: scripts/ci-clean-local.sh
       - run: npm run test:local
+      - name: Require payment and cleanup receipts
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          const read = async name => JSON.parse(await readFile(`test-results/${name}/receipt.json`, 'utf8'));
+          assert.equal((await read('managed-payments')).passed, true);
+          const admission = await read('payment-choice');
+          assert.equal(admission.prepaidStartsBlocked, true);
+          assert.equal(admission.ownKeyStartsWithManagedApi, true);
+          assert.equal((await read('managed-cleanup')).passed, true);
+          assert.equal((await read('prepaid-settlement')).laterRunSettled, true);
+          JS
       - name: Save the checked worker and source receipt
         env:
           CANDIDATE: ${{ inputs.candidate }}
