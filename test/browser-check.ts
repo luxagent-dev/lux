@@ -42,7 +42,7 @@ try {
     await page.getByRole("option", { name: option, exact: true }).click();
   };
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(app.origin);
+  await page.goto(app.origin + "/#agents");
   assert.equal(await page.locator("html").getAttribute("data-mode"), "dark");
   await page.getByRole("heading", { name: "No agents" }).waitFor();
   const brand = page.getByRole("button", { name: "Lux home", exact: true });

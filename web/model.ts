@@ -319,13 +319,14 @@ export const routeFromHash = (hash: string): Route => {
   if ((name === "agent" || name === "run" || name === "finding") && id)
     return { name, id };
   if (
+    name === "agents" ||
     name === "runs" ||
     name === "findings" ||
     name === "reviews" ||
     name === "usage"
   )
     return { name };
-  return { name: "agents" };
+  return { name: "findings" };
 };
 
 export const routeFromLocation = (
