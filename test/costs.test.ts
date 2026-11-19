@@ -31,7 +31,7 @@ test("token and worker estimates keep cached tokens and sub-cent charges", () =>
     cached: 40000,
     output: 10000,
     reasoning: 3000,
-    micros: 11400,
+    micros: 224000,
   });
   assert.equal(
     workerEstimate("2026-09-24T00:00:00Z", "2026-09-24T00:12:00Z", 8570),
@@ -260,7 +260,7 @@ test(
         [attempt, run.id, store.owner],
       );
       const report = await runCost(store, run);
-      assert.equal(report.model.estimatedMicros, 11400);
+      assert.equal(report.model.estimatedMicros, 224000);
       assert.equal(report.worker.estimatedMicros, 6171);
       assert.equal(report.totalEstimatedMicros, 17571);
       assert.equal(report.status, "estimated");
@@ -268,14 +268,14 @@ test(
         {
           source: "slack",
           runs: 1,
-          modelEstimatedMicros: 11400,
+          modelEstimatedMicros: 224000,
           workerEstimatedMicros: 6171,
           sandboxEstimatedMicros: 0,
         },
       ]);
       assert.equal((await accountCost(other)).modelEstimatedMicros, 0);
       const account = await accountCost(store);
-      assert.equal(account.modelEstimatedMicros, 11400);
+      assert.equal(account.modelEstimatedMicros, 224000);
       assert.equal(account.workerEstimatedMicros, 6171);
       const prepaidRun = {
         ...run,

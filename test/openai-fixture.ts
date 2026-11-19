@@ -3,12 +3,12 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   if (request.url.startsWith("https://api.openai.com/")) {
-    if (request.method !== "GET" || !request.url.endsWith("/models/gpt-6-luna"))
+    if (request.method !== "GET" || !request.url.endsWith("/models/gpt-6.2-sol"))
       throw new Error("Unexpected OpenAI call in browser test.");
     const key = request.headers.get("authorization");
     return key === "Bearer sk-test-browser-openai"
       ? Response.json({
-          id: "gpt-6-luna",
+          id: "gpt-6.2-sol",
           object: "model",
           owned_by: "test",
           created: 0,

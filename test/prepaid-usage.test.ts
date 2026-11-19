@@ -60,7 +60,7 @@ test(
     });
     t.mock.method(S3Client.prototype, "send", async () => ({}));
     let requests = 0;
-    let expectedModel: string = "gpt-6-luna";
+    let expectedModel: string = "gpt-6.2-sol";
     let deliveredEvents = 0;
     let verifyCancelledResult = false;
     let loseResponse = false;
@@ -230,7 +230,7 @@ test(
       run = await store.update("run", run.id, {
         billing: { ...run.billing!, usageVersion: 2 },
       });
-      assert.equal(run.model, "gpt-6-luna");
+      assert.equal(run.model, "gpt-6.2-sol");
       assert.equal(run.billing?.modelPrice.inputMicrosPerMillion, 100000);
       assert.equal(run.billing?.modelPrice.cachedInputMicrosPerMillion, 10000);
       assert.equal(run.billing?.modelPrice.outputMicrosPerMillion, 500000);
