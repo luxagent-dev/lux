@@ -354,8 +354,16 @@ try {
   );
   await page.getByLabel("Time limit (minutes)").fill("0");
   await page.getByRole("button", { name: /^Agent options/ }).click();
+  await waitForMotion();
+  await page.getByLabel("Time limit (minutes)").waitFor({ state: "hidden" });
   await page.locator("#save-editor").click();
-  assert(await page.getByLabel("Time limit (minutes)").isVisible());
+  await page.getByLabel("Time limit (minutes)").waitFor({ state: "visible" });
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Schedule agent", exact: true })
+      .count(),
+    0,
+  );
   await page.getByLabel("Time limit (minutes)").fill("1440");
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page
@@ -1933,6 +1941,8 @@ try {
         checked:
           "Fullscreen phone editor, reachable footer, no horizontal overflow, Lintapple",
         reports: reports.length,
+        collapsedInvalidTimeLimit:
+          "Save reveals the invalid field without advancing to schedule confirmation",
       },
       null,
       2,

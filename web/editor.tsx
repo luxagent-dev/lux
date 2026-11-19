@@ -1786,7 +1786,7 @@ function AgentOptions({
       <Collapsible.DefaultTrigger>
         Agent options <small>Optional</small>
       </Collapsible.DefaultTrigger>
-      <Collapsible.DefaultPanel className="options-panel">
+      <Collapsible.DefaultPanel className="options-panel" keepMounted>
         <Input
           label={marker("User role", false)}
           placeholder={defaults.role}
@@ -1800,28 +1800,28 @@ function AgentOptions({
           onValueChange={(value) => update("mode", value as Draft["mode"])}
           items={modeItems}
         />
-        {draft.mode !== "vanilla" ? (
-          <div className="field-row">
-            {draft.mode === "coverage" ? (
-              <Input
-                label={marker("Maximum findings", false)}
-                type="number"
-                min={1}
-                max={50}
-                placeholder={defaults.maxFindings}
-                value={draft.maxFindings}
-                onValueChange={(value) => update("maxFindings", value)}
-              />
-            ) : null}
+        <div className="field-row">
+          {draft.mode !== "first" ? (
             <Input
-              label={marker("Time limit (minutes)", false)}
+              label={marker("Maximum findings", false)}
               type="number"
               min={1}
-              max={MAX_RUN_MINUTES}
-              placeholder={defaults.maxMinutes}
-              value={draft.maxMinutes}
-              onValueChange={(value) => update("maxMinutes", value)}
+              max={50}
+              placeholder={defaults.maxFindings}
+              value={draft.maxFindings}
+              onValueChange={(value) => update("maxFindings", value)}
             />
+          ) : null}
+          <Input
+            label={marker("Time limit (minutes)", false)}
+            type="number"
+            min={1}
+            max={MAX_RUN_MINUTES}
+            placeholder={defaults.maxMinutes}
+            value={draft.maxMinutes}
+            onValueChange={(value) => update("maxMinutes", value)}
+          />
+          {draft.mode !== "vanilla" ? (
             <Input
               label={marker("Action limit", false)}
               type="number"
@@ -1831,8 +1831,8 @@ function AgentOptions({
               value={draft.maxActions}
               onValueChange={(value) => update("maxActions", value)}
             />
-          </div>
-        ) : null}
+          ) : null}
+        </div>
         {draft.mode === "vanilla" ? (
           <InputArea
             label="Additional approved origins"

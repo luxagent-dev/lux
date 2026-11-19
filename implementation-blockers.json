@@ -105,6 +105,13 @@
       "status": "resolved",
       "evidence": "The first conservative acceptance harness assumed creation materialized the default model and that PUT accepted a partial agent. Lux resolves an omitted model in preflight/run admission and PUT requires the complete settings.",
       "resolution": "Verify the default through preflight and edit with the saved full agent. The subprocess transport now parses real agent schemas; the real PostgreSQL/API journey verifies Sol preflight, Luna admission, unchanged limits, and zero additional inference calls. No paid call occurred."
+    },
+    {
+      "id": "collapsed-agent-validation",
+      "status": "resolved",
+      "evidence": "Protected integration 44475194308 failed on the time-limit field. A deterministic browser reproduction confirmed collapsing Agent options unmounted the invalid input and Save advanced to schedule confirmation. Native-agent time and finding limits were also absent from the web editor.",
+      "impact": "Invalid limits could bypass browser validation, and native-agent users could not configure the same limits through the web as the API.",
+      "resolution": "Keep the existing options panel mounted for native form validation; show shared time and finding controls for autonomous agents. Browser checks require invalid fields to reopen before scheduling and verify native limits save on mobile and desktop."
     }
   ]
 }

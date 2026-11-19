@@ -43,9 +43,22 @@ try {
       await page
         .getByRole("option", { name: "Autonomous", exact: true })
         .click();
+      await page.getByLabel("Time limit (minutes)").fill("2");
+      await page.getByLabel("Maximum findings").fill("1");
       await page
         .getByLabel("Additional approved origins", { exact: true })
         .fill("https://login.example.com");
+      await page.getByLabel("Time limit (minutes)").scrollIntoViewIfNeeded();
+      reports.push({
+        width,
+        theme: colorScheme,
+        state: "native-limits",
+        ...(await checkPage(page, policy)),
+      });
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}-limits.png`,
+        fullPage: true,
+      });
       await page.getByText("Additional instructions", { exact: true }).click();
       await page
         .getByLabel("Instructions", { exact: true })
@@ -70,6 +83,8 @@ try {
         .list("agent")
         .find((agent) => agent.name === `Checkout ${width} ${colorScheme}`)!;
       assert.equal(saved.systemPrompt, "Focus on checkout.");
+      assert.equal(saved.maxMinutes, 2);
+      assert.equal(saved.maxFindings, 1);
       assert.deepEqual(saved.additionalOrigins, ["https://login.example.com"]);
       await page.goto(`${app.origin}/#agent/${saved.id}`);
       await page.getByRole("button", { name: "Edit assignment" }).click();
