@@ -817,10 +817,18 @@
     {
       "number": 150,
       "head": "815175c10c4d151e8acf343e45924add74dc7a11",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-19T04:44:12.955Z",
       "separateRelease": true,
-      "checkId": 135345332268
+      "checkId": 135345332268,
+      "base": "4300dc58a67365ce7d62c9b0d54a0681edba29bd",
+      "candidate": {
+        "sha": "748a8fa9fc12aa3ff8821f8cb4f2605db5fe2bff",
+        "tree": "09ff531fde9329c37cd318320eb12ca8c13315c2",
+        "base": "4300dc58a67365ce7d62c9b0d54a0681edba29bd",
+        "head": "815175c10c4d151e8acf343e45924add74dc7a11",
+        "branch": "lux-queue/candidate/150-815175c10c4d-4300dc58a673"
+      }
     }
   ],
   "release": {
