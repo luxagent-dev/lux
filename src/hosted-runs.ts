@@ -445,29 +445,68 @@ export async function command(
 ) {
   const current = await store.get("run", runId);
   if (current.snapshot.agent.mode === "vanilla" && !current.fixCheck) {
-    ensure(
-      ["queued", "running"].includes(current.state),
-      "This run cannot accept a command now.",
-      409,
-    );
-    if (name === "stop") {
-      await store.update("run", runId, {
-        state: "stopping",
-        stopReason: "Stopped by user",
-      });
-      await store.event(runId, "Stop requested.");
+    return store.transaction(async () => {
+      const run = await store.get("run", runId);
+      ensure(
+        !["completed", "stopped", "failed"].includes(run.state),
+        "Run has already ended.",
+        409,
+      );
+      if (name === "stop") {
+        if (run.state !== "stopping") {
+          await store.update("run", runId, {
+            state: "stopping",
+            stopReason: "Stopped by user",
+          });
+          await store.event(runId, "Stop requested.");
+        }
+      } else if (name === "pause") {
+        ensure(
+          ["queued", "running"].includes(run.state),
+          "This run cannot be paused now.",
+          409,
+        );
+        await store.update("run", runId, {
+          state: "pausing",
+          remainingMs: Math.max(0, run.deadline - Date.now()),
+        });
+        await store.event(runId, "Pause requested.");
+      } else if (name === "resume") {
+        ensure(run.state === "paused", "Only a paused run can resume.", 409);
+        ensure(
+          (run.remainingMs ?? 0) > 0,
+          "This run has no time remaining.",
+          409,
+        );
+        if (run.sessionId)
+          await (
+            await accountProvider(store, false, run)
+          ).message(
+            run.sessionId,
+            "Resume the original assignment. Inspect current state before any write. Do not repeat uncertain operations.",
+          );
+        await store.update("run", runId, {
+          state: run.sessionId ? "running" : "queued",
+          deadline: Date.now() + run.remainingMs!,
+        });
+        await store.event(runId, "Run resumed.");
+      } else {
+        ensure(
+          name === "message" && run.state === "running" && run.sessionId,
+          "Resume the run before sending instructions.",
+          409,
+        );
+        ensure(
+          message?.trim() && message.trim().length <= 10000,
+          "Enter a message of at most 10,000 characters.",
+        );
+        await (
+          await accountProvider(store, false, run)
+        ).message(run.sessionId!, message!);
+        await store.event(runId, `User instruction: ${redact(message!)}`);
+      }
       return store.get("run", runId);
-    }
-    ensure(
-      name === "message" && current.sessionId && message?.trim(),
-      "This run accepts Stop or a message while the agent is running.",
-      409,
-    );
-    await (
-      await accountProvider(store, false, current)
-    ).message(current.sessionId!, message!);
-    await store.event(runId, `User instruction: ${redact(message!)}`);
-    return store.get("run", runId);
+    });
   }
   return store.transaction(async () => {
     const run = await store.get("run", runId);

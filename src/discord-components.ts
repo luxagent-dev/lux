@@ -138,6 +138,7 @@ export function renderDiscord(
       card.addActionRowComponents(
         row(
           button("Name, role, task", `basics:${a.id}`),
+          button("Instructions", `instructions:${a.id}`),
           button("Scope", `rules:${a.id}:0`),
           button("Limits and mode", `budget:${a.id}`),
           button("Model", `model:${a.id}`),

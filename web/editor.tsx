@@ -67,6 +67,7 @@ type Draft = {
   mcps: string;
   agentName: string;
   task: string;
+  systemPrompt: string;
   expectations: ContractExpectation[];
   role: string;
   rules: ScopeRow[];
@@ -160,6 +161,7 @@ function draftFor(editor: EditorState, state: State): Draft {
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
     task: source?.task ?? DEFAULT_TEST.task,
+    systemPrompt: source?.systemPrompt ?? "",
     expectations: source?.expectations ?? [],
     role: source?.role ?? "Customer",
     rules,
@@ -513,6 +515,7 @@ export function EditorDialog({
       const agent = {
         name: draft.agentName.trim() || suggestedAgentName(draft.task),
         task: draft.task.trim() || DEFAULT_TEST.task,
+        systemPrompt: draft.systemPrompt.trim() || undefined,
         expectations: draft.expectations,
         role,
         strictBrowserScope: draft.strictBrowserScope,
@@ -808,6 +811,17 @@ export function EditorDialog({
                   onValueChange={(value) => update("task", value)}
                   placeholder="Check that a user cannot sign in with the wrong password."
                 />
+                <details>
+                  <summary>Additional instructions</summary>
+                  <InputArea
+                    id="f-systemPrompt"
+                    label="Instructions"
+                    rows={3}
+                    maxLength={12000}
+                    value={draft.systemPrompt}
+                    onValueChange={(value) => update("systemPrompt", value)}
+                  />
+                </details>
                 <Input
                   id={editor.type === "setup" ? "f-agentName" : "f-name"}
                   label={marker("Agent name", false)}
@@ -996,7 +1010,7 @@ export function EditorDialog({
                       onOpenChange={setScopeOpen}
                     >
                       <Collapsible.DefaultTrigger>
-                        Limit test scope <small>Optional</small>
+                        Limit test scope
                       </Collapsible.DefaultTrigger>
                       <Collapsible.DefaultPanel
                         className="options-panel"

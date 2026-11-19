@@ -173,6 +173,7 @@ const agentFields = {
     ),
   name: short.default("Find any bug"),
   task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),
+  systemPrompt: z.string().trim().max(12000).optional(),
   role: short.default("Customer"),
   expectations: z.array(contractExpectationSchema).max(100).default([]),
   additionalOrigins: z

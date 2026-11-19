@@ -1,0 +1,39 @@
+{
+  "blockers": [
+    {
+      "id": "editor-ui-checker",
+      "status": "open",
+      "evidence": "Lintapple 0.1.17 reports form-label failures for Kumo/Base UI generated inputs with aria-hidden=true and tabindex=-1. Reproduced at 390px and 1440px; reports and screenshots are in test-results/agent-instructions/.",
+      "impact": "Editor save/reopen behavior passes, but a page-wide Lintapple pass cannot be claimed without correcting the checker or the upstream component.",
+      "resolution": "Retain the findings and policy. Do not add exceptions to claim a pass."
+    },
+    {
+      "id": "stuck-production-release",
+      "status": "open",
+      "evidence": "Release workflow 40587099040 still owns the production queue. Its original acceptance receipt proves successful deployment, stable billing, and cleanup, but finish-only retries request an artifact from the new attempt and full retries fail before recovery because the checked worker archive expired.",
+      "impact": "New features cannot reach production until the existing queue owner is reconciled.",
+      "resolution": "PR https://github.com/gholtzap/lux/pull/138 adds protected recovery using exact-source successful receipts without another paid test."
+    },
+    {
+      "id": "missing-ffmpeg",
+      "status": "resolved",
+      "evidence": "The initial local suite failed because the repair evidence test could not spawn ffmpeg.",
+      "impact": "Local evidence and browser checks could not complete.",
+      "resolution": "Installed ffmpeg from Homebrew; the local suite then passed."
+    },
+    {
+      "id": "paid-validation",
+      "status": "open",
+      "evidence": "The production release invokes scripts/release-acceptance.mjs, which starts a paid agent run. The user reported a $7.80 balance but has not approved a spending allowance.",
+      "impact": "Paid live validation and automatic production acceptance cannot run yet.",
+      "resolution": "Obtain an explicit allowance before triggering paid acceptance. Continue implementation and synthetic tests without API charges."
+    },
+    {
+      "id": "local-container-connection",
+      "status": "resolved",
+      "evidence": "The default Podman connection targets localhost:51247, which refuses connections. The existing lux-ci-amd64 guest is running at localhost:56753 with 8.2 GiB free.",
+      "impact": "The default local container command cannot start disposable test services.",
+      "resolution": "Use the existing lux-ci-amd64 guest without creating or enlarging a VM."
+    }
+  ]
+}
