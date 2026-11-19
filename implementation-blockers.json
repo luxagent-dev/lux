@@ -99,6 +99,12 @@
       "status": "resolved",
       "evidence": "The previous acceptance cost $0.022013 on Luna, including markup and worker time. Sol token rates are substantially higher, so repeating the same test on the new default could exceed the approved $0.25 allowance.",
       "resolution": "Acceptance verifies the live default is GPT-6.2 Sol and checks its access without starting a session, then explicitly selects Luna for the single paid infrastructure run. Receipts record both models. Offline subprocess checks cover either model check failing before any run, plus Stop, usage, image ownership, and cleanup."
+    },
+    {
+      "id": "release-api-contract",
+      "status": "resolved",
+      "evidence": "The first conservative acceptance harness assumed creation materialized the default model and that PUT accepted a partial agent. Lux resolves an omitted model in preflight/run admission and PUT requires the complete settings.",
+      "resolution": "Verify the default through preflight and edit with the saved full agent. The subprocess transport now parses real agent schemas; the real PostgreSQL/API journey verifies Sol preflight, Luna admission, unchanged limits, and zero additional inference calls. No paid call occurred."
     }
   ]
 }

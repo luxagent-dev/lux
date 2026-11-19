@@ -185,18 +185,18 @@ if (process.argv[2] === "cleanup") {
         "agent",
       );
       receipt.agentId = agent.id;
-      receipt.defaultModel = agent.model;
       await save();
-      assert.equal(
-        agent.model,
-        "gpt-6.2-sol",
-        "Unexpected product default model.",
-      );
       const defaultPreflight = await request(
         `/agents/${agent.id}/preflight`,
         "POST",
         { paymentMethod },
         "default-preflight",
+      );
+      receipt.defaultModel = defaultPreflight.model;
+      assert.equal(
+        defaultPreflight.model,
+        "gpt-6.2-sol",
+        "Unexpected product default model.",
       );
       assert.equal(
         defaultPreflight.ready,
@@ -209,10 +209,13 @@ if (process.argv[2] === "cleanup") {
       const acceptanceAgent = await request(
         `/agents/${agent.id}`,
         "PUT",
-        { model: "gpt-6-luna" },
+        { ...agent, model: "gpt-6-luna" },
         "acceptance-model",
       );
       assert.equal(acceptanceAgent.model, "gpt-6-luna");
+      assert.equal(acceptanceAgent.maxCostCents, 10);
+      assert.equal(acceptanceAgent.maxMinutes, 10);
+      assert.equal(acceptanceAgent.intervalMinutes, 0);
       receipt.acceptanceModel = acceptanceAgent.model;
       await save();
       const preflight = await request(
@@ -226,6 +229,7 @@ if (process.argv[2] === "cleanup") {
         true,
         "Production acceptance preflight failed.",
       );
+      assert.equal(preflight.model, "gpt-6-luna");
       const run = await request(
         `/agents/${agent.id}/runs`,
         "POST",
