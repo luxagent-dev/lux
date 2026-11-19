@@ -288,7 +288,7 @@ export class FundedAPI extends AgentsAPI {
       ...(response.status === "incomplete"
         ? {
             error: {
-              code: "session_budget_exceeded",
+              code: "max_output_tokens",
               message: "The bounded model output limit was reached.",
             },
           }

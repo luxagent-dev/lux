@@ -43,7 +43,9 @@ async function attachSession(
     sessionId: session.id,
     explorerSessionId: session.id,
     sessionCreating: false,
-    state: current.state === "stopping" ? "stopping" : "running",
+    state: ["stopping", "pausing"].includes(current.state)
+      ? current.state
+      : "running",
     vanillaStartedAt: run.vanillaStartedAt || new Date().toISOString(),
   });
   await store.event(run.id, "Agent started in a hosted sandbox.");
@@ -75,6 +77,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       attempt,
       login,
       run.model,
+      run.snapshot.agent.systemPrompt,
     );
     await attachSession(store, run, session);
   } catch (error) {
@@ -163,11 +166,35 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
   await store.event(run.id, "Hosted sandbox was removed.");
 }
 
-async function step(store: PostgresStore, run: Run) {
-  const api = await accountProvider(store, run.state !== "queued", run);
+async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
+  if (["queued", "running"].includes(run.state) && run.deadline <= Date.now()) {
+    await store.update("run", run.id, {
+      state: "stopping",
+      stopReason: "Time limit reached",
+    });
+    return;
+  }
+  const api =
+    injectedAPI || (await accountProvider(store, run.state !== "queued", run));
   if (run.state === "queued") return start(store, run, api);
   if (["stopping", "cleaning"].includes(run.state))
     return finish(store, run, api);
+  if (run.state === "pausing") {
+    if (run.sessionCreating) return start(store, run, api);
+    if (run.sessionId) {
+      const session = await api.retrieve(run.sessionId);
+      if (!["idle", "failed"].includes(session.status)) {
+        await api.cancel(run.sessionId);
+        return;
+      }
+    }
+    await store.transaction(async () => {
+      if ((await store.get("run", run.id)).state !== "pausing") return;
+      await store.update("run", run.id, { state: "paused" });
+      await store.event(run.id, "Run paused.");
+    });
+    return;
+  }
   if (run.state !== "running" || !run.sessionId) return;
   const session = await api.retrieve(run.sessionId);
   await recordModelUsage(
@@ -238,13 +265,18 @@ async function step(store: PostgresStore, run: Run) {
   );
 }
 
-export async function dispatchVanilla(limit = 5) {
+export async function dispatchVanilla(
+  limit = 5,
+  startWork = true,
+  injectedAPI?: AgentsAPI,
+) {
   const runs = await database().query(
     `SELECT owner,id FROM lux_records WHERE kind='run'
      AND data->'snapshot'->'agent'->>'mode'='vanilla'
-     AND data->>'state' IN ('queued','running','stopping','cleaning')
+     AND data->>'state' IN ('queued','running','pausing','stopping','cleaning')
+     AND ($2::boolean OR data->>'state'<>'queued')
      ORDER BY coalesce((data->>'vanillaCheckedAt')::bigint,0),sequence LIMIT $1`,
-    [limit],
+    [limit, startWork],
   );
   await Promise.all(
     runs.rows.map(async (row) => {
@@ -252,7 +284,7 @@ export async function dispatchVanilla(limit = 5) {
       try {
         const run = await store.get("run", row.id);
         await store.update("run", run.id, { vanillaCheckedAt: Date.now() });
-        await step(store, run);
+        await step(store, run, injectedAPI);
       } catch {
         // Keep the run for the next dispatch. A failed provider call cannot
         // authorize a second session or skip cleanup.

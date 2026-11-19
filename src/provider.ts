@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { testingInstructions } from "./agent-instructions.ts";
 import { APIError } from "openai";
 import type {
   AgentSession,
@@ -90,9 +91,14 @@ export class AgentsAPI {
     attempt: string,
     login?: { username: string; password: string },
     model: string = MODEL,
+    userInstructions?: string,
   ) {
     return this.client.beta.agents.sessions.create({
-      agent: { model },
+      agent: {
+        model,
+        instructions: testingInstructions(userInstructions),
+        multi_agent: { enabled: false },
+      },
       environment: {
         type: "openai_hosted",
         network: { access: "enabled" },

@@ -2596,11 +2596,8 @@ function RunView(
   const { run } = detail;
   const [showContinue, setShowContinue] = useState(false);
   const terminal = terminalRun(run.state);
-  const canPause =
-    run.snapshot.agent.mode !== "vanilla" &&
-    ["queued", "running", "verifying"].includes(run.state);
+  const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
-    run.snapshot.agent.mode !== "vanilla" &&
     ["paused", "blocked"].includes(run.state) &&
     (!detail.worker || detail.worker.state === "active");
   const control = async (command: string) => {
