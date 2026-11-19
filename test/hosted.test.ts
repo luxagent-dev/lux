@@ -419,6 +419,7 @@ test(
     const agent = await alice.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Login",
         task: project.notes,

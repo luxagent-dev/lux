@@ -36,8 +36,17 @@ test("optional user instructions extend the shared testing policy", () => {
 test("hosted SDK session receives the shared prompt and private login environment", async (t) => {
   let body:
     | {
-        agent: { instructions: string; multi_agent: { enabled: boolean } };
-        environment: { env: { LUX_TEST_PASSWORD: string } };
+        agent: {
+          instructions: string;
+          multi_agent: { enabled: boolean };
+          tools: { type: string }[];
+          text: { format: { type: string } };
+        };
+        environment: {
+          env: { LUX_TEST_PASSWORD: string; APP_TOKEN: string };
+          desktop: { enabled: boolean };
+          container_size: string;
+        };
         input: string;
       }
     | undefined;
@@ -58,10 +67,42 @@ test("hosted SDK session receives the shared prompt and private login environmen
     { username: "tester", password: "private-password" },
     undefined,
     "Focus on checkout.",
+    {
+      credentials: {
+        APP_TOKEN: "private-app-token",
+        MCP_TOKEN: "private-mcp-token",
+      },
+      mcps: [
+        {
+          name: "support",
+          url: "https://support.example.com/mcp",
+          credentialEnv: "MCP_TOKEN",
+          tools: ["read", "delete"],
+          readOnlyTools: ["read"],
+        },
+      ],
+      mcpTools: ["support/read"],
+    },
   );
   assert.match(body!.agent.instructions, /Focus on checkout\./);
   assert.match(body!.agent.instructions, /concrete fix/i);
   assert.equal(body!.agent.multi_agent.enabled, false);
+  assert.equal(body!.agent.tools[0]!.type, "computer_use");
+  assert.deepEqual(body!.agent.tools[1], {
+    type: "mcp",
+    server_label: "support",
+    allowed_tools: ["read"],
+    transport: {
+      type: "http",
+      server_url: "https://support.example.com/mcp",
+      authorization: "Bearer private-mcp-token",
+    },
+  });
+  assert.equal(body!.environment.env.APP_TOKEN, "private-app-token");
+  assert(!body!.agent.instructions.includes("private-app-token"));
+  assert.equal(body!.agent.text.format.type, "json_schema");
+  assert.equal(body!.environment.desktop.enabled, true);
+  assert.equal(body!.environment.container_size, "small");
   assert.equal(body!.environment.env.LUX_TEST_PASSWORD, "private-password");
   assert(!body!.agent.instructions.includes("private-password"));
   assert(!body!.input.includes("private-password"));

@@ -34,6 +34,12 @@ try {
     if (await page.getByLabel("Application URL").count())
       await page.getByLabel("Application URL").fill("https://example.com");
     await page.getByLabel("Agent name").fill(`Checkout ${width}`);
+    await page.getByText("Agent options", { exact: false }).first().click();
+    await page.getByLabel("Stop rule", { exact: true }).click();
+    await page.getByRole("option", { name: "Autonomous", exact: true }).click();
+    await page
+      .getByLabel("Additional approved origins", { exact: true })
+      .fill("https://login.example.com");
     await page.getByText("Additional instructions", { exact: true }).click();
     await page
       .getByLabel("Instructions", { exact: true })
@@ -57,6 +63,7 @@ try {
       .list("agent")
       .find((agent) => agent.name === `Checkout ${width}`)!;
     assert.equal(saved.systemPrompt, "Focus on checkout.");
+    assert.deepEqual(saved.additionalOrigins, ["https://login.example.com"]);
     await page.goto(`${app.origin}/#agent/${saved.id}`);
     await page.getByRole("button", { name: "Edit assignment" }).click();
     await page.getByText("Additional instructions", { exact: true }).click();

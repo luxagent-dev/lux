@@ -100,6 +100,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
       "/agents",
       "POST",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Find access defect",
         task: "The account page must deny anonymous access.",

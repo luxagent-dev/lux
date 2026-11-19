@@ -115,7 +115,7 @@ const effectItems = { resource: "Resource", session: "Session" };
 const modeItems = {
   first: "First issue report",
   coverage: "Complete scoped coverage",
-  vanilla: "Vanilla agent",
+  vanilla: "Autonomous",
 };
 
 const marker = (text: string, required: boolean): ReactNode => (
@@ -169,7 +169,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     requireCleanup: source ? source.requireCleanup !== false : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
     software: source?.software,
-    mode: source?.mode ?? "first",
+    mode: source?.mode ?? (state.hosted ? "vanilla" : "first"),
     maxFindings: String(
       source?.maxFindings ?? (editor.type === "setup" ? 3 : 5),
     ),
@@ -1841,7 +1841,17 @@ function AgentOptions({
             />
           </div>
         ) : null}
-        {includeMcp && draft.mode !== "vanilla" ? (
+        {draft.mode === "vanilla" ? (
+          <InputArea
+            id="f-additionalOrigins"
+            label="Additional approved origins"
+            rows={2}
+            value={draft.additionalOrigins}
+            onValueChange={(value) => update("additionalOrigins", value)}
+            description="One URL per line. These sites can receive the test credentials."
+          />
+        ) : null}
+        {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}
             rows={2}

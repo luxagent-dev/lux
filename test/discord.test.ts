@@ -126,9 +126,9 @@ test("create requires an explicit task and defaults to all target paths within a
     "DELETE",
     "OPTIONS",
   ]);
-  assert.equal(input.agent.maxMinutes, 1440);
+  assert.equal(input.agent.maxMinutes, 15);
   assert.equal(input.agent.maxActions, 1000);
-  assert.equal(input.agent.maxCostCents, 100);
+  assert.equal(input.agent.maxCostCents, 25);
   assert.equal(input.agent.intervalMinutes, 0);
   for (const value of [
     "https://target.test | No task",
@@ -422,6 +422,7 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
     await import("../src/discord-components.ts");
   const agent = {
     ...createInput("https://target.test/login | Login | Test the form").agent,
+    mode: "first" as const,
     id: agentId,
     projectId,
     createdAt: new Date().toISOString(),

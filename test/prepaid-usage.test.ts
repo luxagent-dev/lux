@@ -200,6 +200,7 @@ test(
         "agent",
         agentSchema.parse({
           model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 10,
@@ -217,6 +218,7 @@ test(
         "agent",
         agentSchema.parse({
           model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 20,
           maxCostCents: 1,
@@ -275,6 +277,7 @@ test(
         "agent",
         agentSchema.parse({
           model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 10,
@@ -455,6 +458,7 @@ test(
         "agent",
         agentSchema.parse({
           model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1440,
           maxCostCents: 10,
@@ -475,6 +479,7 @@ test(
         "agent",
         agentSchema.parse({
           model: "gpt-6-luna",
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 20,

@@ -2,12 +2,44 @@ import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import { PostgresStore, database } from "./postgres.ts";
 import { accountProvider } from "./account-openai.ts";
+import { unseal } from "./secrets.ts";
+import { modelTraceSecrets } from "./traces.ts";
 import { readLogin } from "./login-credentials.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
-import { ensure, redact } from "./domain.ts";
+import { ensure, redact, UserError } from "./domain.ts";
+import { ZodError } from "zod";
 import { providerTurnError } from "./provider.ts";
+import {
+  saveAutonomousFindings,
+  autonomousReportSchema,
+  autonomousReportText,
+} from "./autonomous-findings.ts";
 import type { Run } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
+import { settleReservation } from "./account-allowances.ts";
+
+async function complete(
+  store: PostgresStore,
+  run: Run,
+  state: "completed" | "stopped" | "failed",
+  error?: string,
+) {
+  await store.transaction(async () => {
+    if (run.sessionId)
+      await store.query(
+        "UPDATE lux_sessions SET closed=true WHERE owner=$1 AND run_id=$2 AND session_id=$3",
+        [store.owner, run.id, run.sessionId],
+      );
+    await store.update("run", run.id, {
+      state,
+      sessionCreating: false,
+      completedAt: new Date().toISOString(),
+      ...(error ? { error } : {}),
+    });
+    if (run.sessionAttempt)
+      await settleReservation(store, run.id, run.sessionAttempt);
+  });
+}
 
 async function attachSession(
   store: PostgresStore,
@@ -63,13 +95,29 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     return;
   }
   const login = await readLogin(store, run.snapshot.project.id);
-  const attempt = randomUUID();
+  const credentials: Record<string, string> = {};
+  const allowed = [
+    run.snapshot.project.credentialEnv,
+    ...run.snapshot.project.mcps.map((connection) => connection.credentialEnv),
+  ];
+  for (const row of (
+    await store.query(
+      "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
+      [store.owner, run.snapshot.project.id],
+    )
+  ).rows)
+    if (allowed.includes(row.name))
+      credentials[row.name] = unseal(
+        row.value,
+        `${store.owner}:${run.snapshot.project.id}:${row.name}`,
+      );
+  const attempt = run.sessionAttempt || randomUUID();
   run = await store.update("run", run.id, {
     sessionCreating: true,
     sessionAttempt: attempt,
     vanillaStartedAt: new Date().toISOString(),
   });
-  const input = `${run.snapshot.agent.task}\n\nProject: ${run.snapshot.project.origin}${login ? "\nTest login is in LUX_TEST_USERNAME and LUX_TEST_PASSWORD in your environment." : ""}`;
+  const input = `${run.snapshot.agent.task}\n\nProject: ${run.snapshot.project.origin}\nApproved additional origins: ${run.snapshot.agent.additionalOrigins?.join(", ") || "none"}.\nFinish within ${run.snapshot.agent.maxMinutes} minutes and report at most ${run.snapshot.agent.maxFindings} findings. Save a final report promptly after useful investigation.\nSaved API credentials are available as environment variables for requests to the approved target.\nExpected behavior: ${run.snapshot.project.notes || "Establish expected behavior from the product and its documentation."}${login ? "\nSaved test login is available through browser sign-in and LUX_TEST_USERNAME/LUX_TEST_PASSWORD in your environment." : ""}`;
   try {
     const session = await api.createVanilla(
       input,
@@ -78,6 +126,11 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       login,
       run.model,
       run.snapshot.agent.systemPrompt,
+      {
+        credentials,
+        mcps: run.snapshot.project.mcps,
+        mcpTools: run.snapshot.agent.mcpTools,
+      },
     );
     await attachSession(store, run, session);
   } catch (error) {
@@ -88,11 +141,12 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       error.status < 500 &&
       error.status !== 408
     )
-      await store.update("run", run.id, {
-        state: "failed",
-        sessionCreating: false,
-        error: "OpenAI could not start the hosted agent.",
-      });
+      await complete(
+        store,
+        run,
+        "failed",
+        "OpenAI could not start the hosted agent.",
+      );
     // A network error can mean the session exists. Reconcile by attempt ID.
   }
 }
@@ -110,10 +164,7 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       }
       return;
     }
-    await store.update("run", run.id, {
-      state: "stopped",
-      completedAt: new Date().toISOString(),
-    });
+    await complete(store, run, "stopped");
     return;
   }
   let session;
@@ -155,14 +206,15 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       if (!(error instanceof APIError) || error.status !== 404) throw error;
     }
   }
-  await store.query(
-    "UPDATE lux_sessions SET closed=true WHERE owner=$1 AND run_id=$2 AND session_id=$3",
-    [store.owner, run.id, run.sessionId],
+  await complete(
+    store,
+    run,
+    run.stopReason === "Invalid agent report"
+      ? "failed"
+      : run.vanillaResult
+        ? "completed"
+        : "stopped",
   );
-  await store.update("run", run.id, {
-    state: run.vanillaResult ? "completed" : "stopped",
-    completedAt: new Date().toISOString(),
-  });
   await store.event(run.id, "Hosted sandbox was removed.");
 }
 
@@ -229,7 +281,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   if (session.status === "failed" || turn?.status === "failed") {
     const error = redact(
       providerTurnError(turn?.error),
-      Object.values((await readLogin(store, run.snapshot.project.id)) || {}),
+      await modelTraceSecrets(store, run, api.client.apiKey),
     );
     await store.update("run", run.id, {
       state: "stopping",
@@ -253,18 +305,53 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     });
     return;
   }
+  if (session.status === "requires_action") {
+    await api.browserAccess(
+      session,
+      [
+        run.snapshot.project.origin,
+        ...(run.snapshot.agent.additionalOrigins ?? []),
+      ],
+      await readLogin(store, run.snapshot.project.id),
+    );
+    return;
+  }
   if (session.status !== "idle") return;
   if (!turn) return;
   const answer =
     turn?.status === "completed"
       ? await api.finalAnswer(run.sessionId, turn.id)
       : "";
+  const secrets = await modelTraceSecrets(store, run, api.client.apiKey);
+  const safeAnswer = redact(answer, secrets);
+  let resultText = safeAnswer;
+  let reportError: string | undefined;
+  if (safeAnswer) {
+    try {
+      await saveAutonomousFindings(store, run, safeAnswer, secrets);
+      resultText = autonomousReportText(
+        autonomousReportSchema.parse(JSON.parse(safeAnswer)),
+      );
+    } catch (error) {
+      if (!(
+        error instanceof SyntaxError ||
+        error instanceof ZodError ||
+        (error instanceof UserError && error.status === 400)
+      ))
+        throw error;
+      reportError =
+        "The agent report could not be saved as actionable findings. Review the saved output.";
+    }
+  }
   await store.update("run", run.id, {
     state: "stopping",
-    ...(answer ? { vanillaResult: answer.slice(0, 20000) } : {}),
-    stopReason: answer
-      ? "Agent finished task"
-      : "Agent ended without a final answer",
+    ...(resultText ? { vanillaResult: resultText.slice(0, 100000) } : {}),
+    ...(reportError ? { error: reportError } : {}),
+    stopReason: reportError
+      ? "Invalid agent report"
+      : answer
+        ? "Agent finished task"
+        : "Agent ended without a final answer",
   });
   await store.event(
     run.id,

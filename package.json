@@ -22,7 +22,7 @@
     "build:local": "tsc -p tsconfig.local.json && node scripts/build-web.mjs",
     "format:check": "prettier --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github/workflows/check.yml",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
-    "test:browser": "node test/bugs-home-browser.ts && node test/queue-register-browser.ts && node test/review-description-browser.ts && node test/portrait-browser.ts && node test/browser-check.ts && node test/finding-history-browser.ts && node test/product-contract-browser.ts && node test/payment-choice-browser.ts && node test/repair-browser.ts && node test/review-browser.ts && node test/usage-browser.ts && node test/model-selection-browser.ts",
+    "test:browser": "node test/bugs-home-browser.ts && node test/queue-register-browser.ts && node test/review-description-browser.ts && node test/portrait-browser.ts && node test/browser-check.ts && node test/finding-history-browser.ts && node test/product-contract-browser.ts && node test/payment-choice-browser.ts && node test/repair-browser.ts && node test/review-browser.ts && node test/usage-browser.ts && node test/model-selection-browser.ts && node test/bug-feed-browser.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
     "test:live": "node --env-file-if-exists=.env.local test/live-check.ts",
     "demo": "node test/target.ts",

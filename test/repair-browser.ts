@@ -16,7 +16,11 @@ const project = app.store.insert(
 );
 const agent = app.store.insert(
   "agent",
-  agentSchema.parse({ projectId: project.id, name: "Find Hexmix bugs" }),
+  agentSchema.parse({
+    mode: "first",
+    projectId: project.id,
+    name: "Find Hexmix bugs",
+  }),
 );
 const { repairSettingsSchema } = await import("../src/repair-plan.ts");
 let settings = repairSettingsSchema.parse({ enabled: false });

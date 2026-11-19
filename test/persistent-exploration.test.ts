@@ -57,6 +57,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
   const agent = store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       task: "Try document operations",
       stopOnFinding: true,
@@ -207,7 +208,11 @@ test("an unresolved independent review returns to the same explorer", async () =
   );
   const agent = store.insert(
     "agent",
-    agentSchema.parse({ projectId: project.id, task: "Find an issue" }),
+    agentSchema.parse({
+      mode: "first",
+      projectId: project.id,
+      task: "Find an issue",
+    }),
   );
   let run = await runner.startRun(agent.id);
   const evidence = store.insert("evidence", {

@@ -1350,11 +1350,11 @@ try {
     path: "/tmp/lux-navigation-mobile.png",
     animations: "disabled",
   });
-  await mobileNav.getByRole("button", { name: "Runs", exact: true }).click();
-  await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+  await mobileNav.getByRole("button", { name: "Fixes", exact: true }).click();
+  await page.getByRole("heading", { name: "Fixes", exact: true }).waitFor();
   assert.equal(
     await mobileNav
-      .getByRole("button", { name: "Runs", exact: true })
+      .getByRole("button", { name: "Fixes", exact: true })
       .getAttribute("aria-current"),
     "page",
   );
@@ -1549,10 +1549,7 @@ try {
       exact: true,
     })
     .waitFor();
-  await page
-    .getByRole("navigation", { name: "Mobile navigation" })
-    .getByRole("button", { name: "Runs", exact: true })
-    .click();
+  await page.goto(`${app.origin}/#runs`);
   await page.getByText("51 runs", { exact: true }).waitFor();
   await page.setViewportSize({ width: 1440, height: 960 });
   const { id: _agentId, createdAt: _agentCreated, ...agentData } = savedAgent;

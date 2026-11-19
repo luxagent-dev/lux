@@ -38,6 +38,7 @@ try {
   const agent = app.store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Model selection",
       maxMinutes: 1,

@@ -8,6 +8,7 @@ import {
 } from "../src/models.ts";
 import { UsagePage } from "./usage.tsx";
 import { Reviews } from "./reviews.tsx";
+import { BugFeed } from "./bug-feed.tsx";
 
 import { Repairs } from "./repairs.tsx";
 
@@ -121,10 +122,8 @@ import { LinearFindingDialog } from "./linear.tsx";
 import { FindingQueueSettingsDialog } from "./finding-queue-settings.tsx";
 
 const navigationItems = [
-  { path: "findings", label: "Bugs", icon: BugIcon },
+  { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: RobotIcon },
-  { path: "runs", label: "Runs", icon: ListChecksIcon },
-  { path: "reviews", label: "Review queue", icon: ClipboardTextIcon },
 ] as const;
 
 type DialogName =
@@ -140,7 +139,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
   const [detail, setDetail] = useState<Detail>();
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
-  const [route, setRoute] = useState<Route>({ name: "findings" });
+  const [route, setRoute] = useState<Route>({ name: "feed" });
   const [notice, setNoticeState] = useState({
     message: "",
     variant: "error" as "error" | "default",
@@ -357,7 +356,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       setRunTab("overview");
     };
     if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "findings";
+      window.location.hash = "feed";
     const syncPathRoute = () => {
       if (!window.location.hash) syncRoute();
     };
@@ -813,6 +812,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
 }
 
 function pageCopy(route: Route, state: State, detail?: Detail) {
+  if (route.name === "feed") return { title: "Fixes" };
   if (route.name === "finding")
     return {
       title:
@@ -862,7 +862,7 @@ function WorkspaceSidebar({
           variant="ghost"
           className="app-brand"
           aria-label="Lux home"
-          onClick={() => go("findings")}
+          onClick={() => go("feed")}
         >
           <img src="/logo.png" alt="" width={36} height={36} />
           <span className="app-brand-label">Lux</span>
@@ -934,6 +934,21 @@ function workspaceSettingsActions(
   openEditor: (editor: EditorState) => void,
 ): SettingsAction[] {
   return [
+    {
+      label: "Run history",
+      icon: <ListChecksIcon />,
+      select: () => navigate("runs"),
+    },
+    {
+      label: "All findings",
+      icon: <BugIcon />,
+      select: () => navigate("findings"),
+    },
+    {
+      label: "Pull requests",
+      icon: <ClipboardTextIcon />,
+      select: () => navigate("reviews"),
+    },
     {
       label: "Usage and billing",
       icon: <ListChecksIcon />,
@@ -1209,6 +1224,17 @@ function WorkspaceView(props: {
 }) {
   if (props.route.name === "reviews")
     return <Reviews request={props.request} location={props.route} />;
+  if (props.route.name === "feed")
+    return (
+      <BugFeed
+        key={`${props.search}:${props.projectFilter}`}
+        request={props.request}
+        search={props.search}
+        projectId={props.projectFilter}
+        revision={props.state.revision}
+        runs={props.state.runs}
+      />
+    );
   if (props.route.name === "run")
     return props.detail ? (
       <RunView key={props.detail.run.id} {...props} detail={props.detail} />
