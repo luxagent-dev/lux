@@ -1,4 +1,4 @@
-name: CI runner check
+name: CI validation benchmark
 on:
   workflow_dispatch:
 permissions:
@@ -6,7 +6,11 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      OPENAI_API_KEY: offline-test-not-real
     steps:
       - name: Verify the native Linux runner
         run: |
@@ -29,3 +33,21 @@ jobs:
           podman --version
           npx --no-install playwright --version
           ffmpeg -version
+      - name: Exercise the complete offline integration gate
+        run: npm run test:local
+      - name: Stop local test services
+        if: always()
+        run: npm run local:stop
+      - name: Remove owned test resources
+        if: always()
+        run: bash scripts/ci-clean-local.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: native-validation-${{ github.run_id }}
+          path: |
+            test-results/
+            artifacts/reviews/
+            artifacts/repair/
+            artifacts/usage/
+          retention-days: 7
