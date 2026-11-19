@@ -119,9 +119,9 @@ import { LinearFindingDialog } from "./linear.tsx";
 import { FindingQueueSettingsDialog } from "./finding-queue-settings.tsx";
 
 const navigationItems = [
+  { path: "findings", label: "Bugs", icon: BugIcon },
   { path: "agents", label: "Agents", icon: RobotIcon },
   { path: "runs", label: "Runs", icon: ListChecksIcon },
-  { path: "findings", label: "Findings", icon: BugIcon },
   { path: "reviews", label: "Review queue", icon: ClipboardTextIcon },
 ] as const;
 
@@ -138,7 +138,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
   const [detail, setDetail] = useState<Detail>();
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
-  const [route, setRoute] = useState<Route>({ name: "agents" });
+  const [route, setRoute] = useState<Route>({ name: "findings" });
   const [notice, setNoticeState] = useState({
     message: "",
     variant: "error" as "error" | "default",
@@ -355,7 +355,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       setRunTab("overview");
     };
     if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "agents";
+      window.location.hash = "findings";
     const syncPathRoute = () => {
       if (!window.location.hash) syncRoute();
     };
@@ -524,9 +524,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           ? "agents"
           : route.name;
   const page = pageCopy(route, state, detail);
-  const canCreate = !["run", "agent", "finding", "reviews", "usage"].includes(
-    route.name,
-  );
+  const canCreate =
+    ["agents", "runs", "findings"].includes(route.name) &&
+    (route.name !== "findings" || state.findings.length > 0);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
   return (
     <Sidebar.Provider
@@ -550,7 +550,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             {route.name === "run" ? (
               <BackLink href="#runs">All runs</BackLink>
             ) : route.name === "finding" ? (
-              <BackLink href="#findings">All findings</BackLink>
+              <BackLink href="#findings">All bugs</BackLink>
             ) : route.name === "agent" ? (
               <BackLink href="#agents">All agents</BackLink>
             ) : null}
@@ -588,9 +588,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           {route.name === "agents" ? (
             <QuickStart request={request} refresh={refresh} start={start} />
           ) : null}
-          {!["run", "agent", "finding", "reviews", "usage"].includes(
-            route.name,
-          ) ? (
+          {(route.name === "agents" && state.agents.length > 0) ||
+          (route.name === "runs" && state.runs.length > 0) ||
+          (route.name === "findings" && state.findings.length > 0) ? (
             <div className="toolbar">
               <div className="search-field">
                 <MagnifyingGlassIcon />
@@ -821,7 +821,7 @@ function pageCopy(route: Route, state: State, detail?: Detail) {
   if (route.name === "usage") return { title: "Usage and billing" };
   if (route.name === "findings")
     return {
-      title: "Findings",
+      title: "Bugs",
     };
   if (route.name === "runs")
     return {
@@ -860,7 +860,7 @@ function WorkspaceSidebar({
           variant="ghost"
           className="app-brand"
           aria-label="Lux home"
-          onClick={() => go("agents")}
+          onClick={() => go("findings")}
         >
           <img src="/logo.png" alt="" width={36} height={36} />
           <span className="app-brand-label">Lux</span>
@@ -1907,236 +1907,264 @@ function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
         : member.email || member.userId,
     ]),
   );
+  const hasFilters = Boolean(
+    props.search ||
+    props.projectFilter ||
+    queueState ||
+    priority ||
+    severity ||
+    assignee ||
+    includeClosed,
+  );
+  if (!queue && !error) return <SkeletonView />;
+  const ownEmptyQueue =
+    queue && !queue.total && !hasFilters && selectedWorkspace?.current;
   return (
     <div className="finding-queue-view">
-      <div className="finding-queue-toolbar">
-        <Select
-          aria-label="Finding queue"
-          value={workspaceOwner || null}
-          items={Object.fromEntries(
-            workspaces.map((item) => [
-              item.owner,
-              item.current ? "My queue" : item.name,
-            ]),
-          )}
-          onValueChange={(value) => {
-            setWorkspaceOwner(String(value || ""));
-            setPage(1);
-            clearFilters();
-          }}
-          placeholder="Choose queue"
-        />
-        <Select
-          aria-label="Filter by project"
-          value={props.projectFilter || null}
-          items={{
-            "": "All projects",
-            ...Object.fromEntries(
-              (queue?.projects || []).map((project) => [
-                project.id,
-                project.name,
-              ]),
-            ),
-          }}
-          onValueChange={(value) => {
-            props.setProjectFilter(String(value || ""));
-            setPage(1);
-          }}
-          placeholder="All projects"
-        />
-        <Select
-          aria-label="Filter by state"
-          value={queueState || null}
-          items={{
-            "": "All states",
-            ...Object.fromEntries(
-              (queue?.workflow || []).map((state) => [state.key, state.name]),
-            ),
-          }}
-          onValueChange={(value) => {
-            setQueueState(String(value || ""));
-            setPage(1);
-          }}
-          placeholder="All states"
-        />
-        <Select
-          aria-label="Filter by priority"
-          value={priority || null}
-          items={{
-            "": "All priorities",
-            urgent: "Urgent",
-            high: "High",
-            normal: "Normal",
-            low: "Low",
-          }}
-          onValueChange={(value) => {
-            setPriority(String(value || ""));
-            setPage(1);
-          }}
-          placeholder="All priorities"
-        />
-        <Select
-          aria-label="Filter by severity"
-          value={severity || null}
-          items={{
-            "": "All severities",
-            critical: "Critical",
-            high: "High",
-            medium: "Medium",
-            low: "Low",
-          }}
-          onValueChange={(value) => {
-            setSeverity(String(value || ""));
-            setPage(1);
-          }}
-          placeholder="All severities"
-        />
-        <Select
-          aria-label="Filter by assignee"
-          value={assignee || null}
-          items={{ "": "Anyone", unassigned: "Unassigned", ...assigneeOptions }}
-          onValueChange={(value) => {
-            setAssignee(String(value || ""));
-            setPage(1);
-          }}
-          placeholder="Anyone"
-        />
-        <Checkbox
-          label="Include closed"
-          checked={includeClosed}
-          onCheckedChange={(value) => {
-            setIncludeClosed(value);
-            setPage(1);
-          }}
-        />
-        <Button variant="secondary" onClick={() => setShowSettings(true)}>
-          Queue settings
-        </Button>
-        <Button
-          variant="secondary"
-          onClick={() => setShowNotifications((value) => !value)}
-        >
-          Notifications{unread ? ` (${unread})` : ""}
-        </Button>
-      </div>
-      {showNotifications ? (
-        <LayerCard className="queue-notifications">
-          <h3>Notifications</h3>
-          {notifications.length ? (
-            notifications.map((item) => (
-              <button
-                type="button"
-                className="queue-notification"
-                key={item.id}
-                onClick={() => void openNotification(item)}
-              >
-                {item.title}
-                <span className="sub">
-                  {item.kind === "assigned"
-                    ? "Assigned to you"
-                    : "Finding updated"}{" "}
-                  · {date(item.createdAt)}
-                </span>
-              </button>
-            ))
-          ) : (
-            <p>No notifications yet.</p>
-          )}
-        </LayerCard>
-      ) : null}
-      {error ? (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      ) : null}
-      <LayerCard className="list-card">
-        <div className="list-heading">
-          <span>
-            {loading ? "Loading findings…" : `${queue?.total ?? 0} findings`}
-          </span>
-          <Button variant="ghost" onClick={clearFilters}>
-            Clear filters
-          </Button>
-        </div>
-        {!loading && !queue?.items.length ? (
-          <EmptyState title="No findings match these filters">
-            Try a different state, project, priority, or search.
-          </EmptyState>
-        ) : null}
-        <div className="finding-queue-list">
-          {queue?.items.map((finding) => (
-            <div className="finding-list-row queue-row" key={finding.id}>
-              <Link href={`#finding/${finding.id}`}>
-                <span className="name">{finding.title}</span>
-                <span className="sub">
-                  {finding.projectName} · {finding.surface}
-                </span>
-                <span className="sub">
-                  {finding.status} verification · {finding.severity} severity ·{" "}
-                  {date(finding.createdAt)}
-                </span>
-                {finding.observationCount && finding.observationCount > 1 ? (
-                  <span className="sub">
-                    {finding.observationCount} observations
-                  </span>
-                ) : null}
-              </Link>
-              <div className="queue-row-controls">
-                <Select
-                  aria-label={`Priority for ${finding.title}`}
-                  value={finding.priority || "normal"}
-                  items={{
-                    urgent: "Urgent",
-                    high: "High",
-                    normal: "Normal",
-                    low: "Low",
-                  }}
-                  onValueChange={(value) =>
-                    void updateFinding(finding, { priority: String(value) })
-                  }
-                />
-                <Select
-                  aria-label={`State for ${finding.title}`}
-                  value={finding.queueState || "triage"}
-                  items={Object.fromEntries(
-                    (queue?.workflow || []).map((item) => [
-                      item.key,
-                      item.name,
-                    ]),
-                  )}
-                  onValueChange={(value) => {
-                    const next = queue?.workflow.find(
-                      (item) => item.key === value,
-                    );
-                    if (next?.category !== "open")
-                      navigate(`finding/${finding.id}`);
-                    else void updateFinding(finding, { state: String(value) });
-                  }}
-                />
-                <Select
-                  aria-label={`Assignee for ${finding.title}`}
-                  value={finding.assigneeId || ""}
-                  items={{ "": "Unassigned", ...assigneeOptions }}
-                  onValueChange={(value) =>
-                    void updateFinding(finding, {
-                      assigneeId: String(value || "") || null,
-                    })
-                  }
-                />
-              </div>
+      {ownEmptyQueue && !error ? <BugFeedEmpty {...props} /> : null}
+      {!ownEmptyQueue || workspaces.length > 1 || error ? (
+        <>
+          <div className="finding-queue-toolbar">
+            <Select
+              aria-label="Finding queue"
+              value={workspaceOwner || null}
+              items={Object.fromEntries(
+                workspaces.map((item) => [
+                  item.owner,
+                  item.current ? "My queue" : item.name,
+                ]),
+              )}
+              onValueChange={(value) => {
+                setWorkspaceOwner(String(value || ""));
+                setPage(1);
+                clearFilters();
+              }}
+              placeholder="Choose queue"
+            />
+            <Select
+              aria-label="Filter by project"
+              value={props.projectFilter || null}
+              items={{
+                "": "All projects",
+                ...Object.fromEntries(
+                  (queue?.projects || []).map((project) => [
+                    project.id,
+                    project.name,
+                  ]),
+                ),
+              }}
+              onValueChange={(value) => {
+                props.setProjectFilter(String(value || ""));
+                setPage(1);
+              }}
+              placeholder="All projects"
+            />
+            <Select
+              aria-label="Filter by state"
+              value={queueState || null}
+              items={{
+                "": "All states",
+                ...Object.fromEntries(
+                  (queue?.workflow || []).map((state) => [
+                    state.key,
+                    state.name,
+                  ]),
+                ),
+              }}
+              onValueChange={(value) => {
+                setQueueState(String(value || ""));
+                setPage(1);
+              }}
+              placeholder="All states"
+            />
+            <Select
+              aria-label="Filter by priority"
+              value={priority || null}
+              items={{
+                "": "All priorities",
+                urgent: "Urgent",
+                high: "High",
+                normal: "Normal",
+                low: "Low",
+              }}
+              onValueChange={(value) => {
+                setPriority(String(value || ""));
+                setPage(1);
+              }}
+              placeholder="All priorities"
+            />
+            <Select
+              aria-label="Filter by severity"
+              value={severity || null}
+              items={{
+                "": "All severities",
+                critical: "Critical",
+                high: "High",
+                medium: "Medium",
+                low: "Low",
+              }}
+              onValueChange={(value) => {
+                setSeverity(String(value || ""));
+                setPage(1);
+              }}
+              placeholder="All severities"
+            />
+            <Select
+              aria-label="Filter by assignee"
+              value={assignee || null}
+              items={{
+                "": "Anyone",
+                unassigned: "Unassigned",
+                ...assigneeOptions,
+              }}
+              onValueChange={(value) => {
+                setAssignee(String(value || ""));
+                setPage(1);
+              }}
+              placeholder="Anyone"
+            />
+            <Checkbox
+              label="Include closed"
+              checked={includeClosed}
+              onCheckedChange={(value) => {
+                setIncludeClosed(value);
+                setPage(1);
+              }}
+            />
+            <Button variant="secondary" onClick={() => setShowSettings(true)}>
+              Queue settings
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => setShowNotifications((value) => !value)}
+            >
+              Notifications{unread ? ` (${unread})` : ""}
+            </Button>
+          </div>
+          {showNotifications ? (
+            <LayerCard className="queue-notifications">
+              <h3>Notifications</h3>
+              {notifications.length ? (
+                notifications.map((item) => (
+                  <button
+                    type="button"
+                    className="queue-notification"
+                    key={item.id}
+                    onClick={() => void openNotification(item)}
+                  >
+                    {item.title}
+                    <span className="sub">
+                      {item.kind === "assigned"
+                        ? "Assigned to you"
+                        : "Finding updated"}{" "}
+                      · {date(item.createdAt)}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <p>No notifications yet.</p>
+              )}
+            </LayerCard>
+          ) : null}
+          {error ? (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <LayerCard className="list-card">
+            <div className="list-heading">
+              <span>
+                {loading
+                  ? "Loading findings…"
+                  : `${queue?.total ?? 0} findings`}
+              </span>
+              <Button variant="ghost" onClick={clearFilters}>
+                Clear filters
+              </Button>
             </div>
-          ))}
-        </div>
-        {queue && queue.total > queue.pageSize ? (
-          <Pagination
-            page={page}
-            perPage={queue.pageSize}
-            totalCount={queue.total}
-            setPage={setPage}
-            controls="simple"
-          />
-        ) : null}
-      </LayerCard>
+            {queue && !loading && !queue.items.length ? (
+              <EmptyState title="No findings match these filters">
+                Try a different state, project, priority, or search.
+              </EmptyState>
+            ) : null}
+            <div className="finding-queue-list">
+              {queue?.items.map((finding) => (
+                <div className="finding-list-row queue-row" key={finding.id}>
+                  <Link href={`#finding/${finding.id}`}>
+                    <span className="name">{finding.title}</span>
+                    <span className="sub">
+                      {finding.projectName} · {finding.surface}
+                    </span>
+                    <span className="sub">
+                      {finding.status} verification · {finding.severity}{" "}
+                      severity · {date(finding.createdAt)}
+                    </span>
+                    {finding.observationCount &&
+                    finding.observationCount > 1 ? (
+                      <span className="sub">
+                        {finding.observationCount} observations
+                      </span>
+                    ) : null}
+                  </Link>
+                  <div className="queue-row-controls">
+                    <Select
+                      aria-label={`Priority for ${finding.title}`}
+                      value={finding.priority || "normal"}
+                      items={{
+                        urgent: "Urgent",
+                        high: "High",
+                        normal: "Normal",
+                        low: "Low",
+                      }}
+                      onValueChange={(value) =>
+                        void updateFinding(finding, { priority: String(value) })
+                      }
+                    />
+                    <Select
+                      aria-label={`State for ${finding.title}`}
+                      value={finding.queueState || "triage"}
+                      items={Object.fromEntries(
+                        (queue?.workflow || []).map((item) => [
+                          item.key,
+                          item.name,
+                        ]),
+                      )}
+                      onValueChange={(value) => {
+                        const next = queue?.workflow.find(
+                          (item) => item.key === value,
+                        );
+                        if (next?.category !== "open")
+                          navigate(`finding/${finding.id}`);
+                        else
+                          void updateFinding(finding, { state: String(value) });
+                      }}
+                    />
+                    <Select
+                      aria-label={`Assignee for ${finding.title}`}
+                      value={finding.assigneeId || ""}
+                      items={{ "": "Unassigned", ...assigneeOptions }}
+                      onValueChange={(value) =>
+                        void updateFinding(finding, {
+                          assigneeId: String(value || "") || null,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            {queue && queue.total > queue.pageSize ? (
+              <Pagination
+                page={page}
+                perPage={queue.pageSize}
+                totalCount={queue.total}
+                setPage={setPage}
+                controls="simple"
+              />
+            ) : null}
+          </LayerCard>
+        </>
+      ) : null}
       {showSettings && selectedWorkspace ? (
         <FindingQueueSettingsDialog
           workspace={selectedWorkspace}
@@ -2149,6 +2177,61 @@ function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
         />
       ) : null}
     </div>
+  );
+}
+
+function BugFeedEmpty({
+  state,
+  openEditor,
+  start,
+  startProgress,
+}: Parameters<typeof WorkspaceView>[0]) {
+  const latest = state.runs[0];
+  const active = state.runs.find((run) => !terminalRun(run.state));
+  const agent =
+    state.agents.find((item) => item.id === latest?.agentId) || state.agents[0];
+  const project = state.projects.find((item) => item.id === active?.projectId);
+  const failed = latest && ["failed", "blocked"].includes(latest.state);
+  const title = active
+    ? `Testing ${project?.name || active.agentName}…`
+    : !agent
+      ? "Find your first bug."
+      : !latest
+        ? "Ready to test your app."
+        : failed
+          ? "The last run could not finish."
+          : latest.state === "completed"
+            ? "No bugs found in the last run."
+            : "No bugs found yet.";
+  return (
+    <EmptyState
+      title={title}
+      action={
+        active || failed ? (
+          <Button onClick={() => navigate(`run/${(active || latest)!.id}`)}>
+            View run
+          </Button>
+        ) : agent ? (
+          <RunButton
+            agentId={agent.id}
+            progress={startProgress}
+            onClick={() => start(agent.id)}
+          >
+            {latest ? "Run again" : `Run ${agent.name}`}
+          </RunButton>
+        ) : (
+          <Button
+            id="start-testing"
+            className="primary-action"
+            onClick={() =>
+              openEditor({ type: state.projects.length ? "agent" : "setup" })
+            }
+          >
+            Start testing
+          </Button>
+        )
+      }
+    />
   );
 }
 
