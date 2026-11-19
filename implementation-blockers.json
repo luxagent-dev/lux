@@ -45,7 +45,7 @@
     {
       "id": "host-disk-capacity",
       "status": "resolved",
-      "evidence": "Host free space fell from 4.5 GiB to 1.3 GiB during concurrent activity. Removing this task\u2019s redundant recovery dependencies and generated build output left 1.8 GiB, below the 3 GB minimum in /Users/gavinmini/AGENTS.md. Free space later fell below 1 GiB during other activity. This task\u2019s disposable PostgreSQL and MinIO containers have been removed after checks.",
+      "evidence": "Host free space fell from 4.5 GiB to 1.3 GiB during concurrent activity. Removing this task’s redundant recovery dependencies and generated build output left 1.8 GiB, below the 3 GB minimum in /Users/gavinmini/AGENTS.md. Free space later fell below 1 GiB during other activity. This task’s disposable PostgreSQL and MinIO containers have been removed after checks.",
       "impact": "New builds are stopped. The final production build cannot be verified until storage is safe.",
       "resolution": "Host free space recovered above 11 GiB. Resumed the existing CI guest from its disk I/O pause; no VM was created or enlarged. The combined local and production builds pass."
     },
@@ -59,7 +59,7 @@
     {
       "id": "worktree-dependency-symlink",
       "status": "resolved",
-      "evidence": "Next/Turbopack rejects the feature worktree\u2019s node_modules symlink because it points outside the project filesystem root. The local bundle, browser checks, and TypeScript checks pass.",
+      "evidence": "Next/Turbopack rejects the feature worktree’s node_modules symlink because it points outside the project filesystem root. The local bundle, browser checks, and TypeScript checks pass.",
       "impact": "A production Next build still needs verification in a worktree with valid local dependencies.",
       "resolution": "The combined release uses local APFS-cloned dependencies rather than a symlink; its production Next build passes locally. The earlier repaired feature head also passed a clean Vercel build."
     },
@@ -112,6 +112,34 @@
       "evidence": "Protected integration 44475194308 failed on the time-limit field. A deterministic browser reproduction confirmed collapsing Agent options unmounted the invalid input and Save advanced to schedule confirmation. Native-agent time and finding limits were also absent from the web editor.",
       "impact": "Invalid limits could bypass browser validation, and native-agent users could not configure the same limits through the web as the API.",
       "resolution": "Keep the existing options panel mounted for native form validation; show shared time and finding controls for autonomous agents. Browser checks require invalid fields to reopen before scheduling and verify native limits save on mobile and desktop."
+    },
+    {
+      "id": "mobile-settings-layout-assertion",
+      "status": "resolved",
+      "evidence": "Protected integration 44489961889 passed the collapsed-field regression but stopped on the former 350px settings-menu assertion. Waiting for the animation reproduced the same failure locally: the expanded menu measured 528px and fit within a 568px phone viewport.",
+      "impact": "An obsolete fixed height and an animation race blocked full integration after navigation gained the advanced destinations removed from the main feed.",
+      "resolution": "Check the settled panel against viewport and content bounds, no horizontal overflow, and reachable 44px touch targets for every settings action. No UI policy exception or product behavior change is needed."
+    },
+    {
+      "id": "polling-clock-race",
+      "status": "resolved",
+      "evidence": "Direct Linux browser validation timed out waiting for a revision poll after one fake-clock jump. A smaller reproduction showed queued startup refreshes could still be active after the test reused the page network-idle load state. Polling deliberately skips active refreshes.",
+      "impact": "The test could skip the only advanced interval and then wait until timeout with the fake clock stopped, blocking the remaining browser validation.",
+      "resolution": "Advance through timer callbacks with Playwright clock.runFor instead of coalescing them with fastForward. The complete main browser workflow then passed on Linux, including hidden-tab pause and refresh-on-return checks."
+    },
+    {
+      "id": "repair-save-test-race",
+      "status": "resolved",
+      "evidence": "Direct Linux validation found test/repair-browser.ts asserting stored settings before the Save request reached the server.",
+      "impact": "The repair UI check could fail on the emulated runner while the asynchronous save was still pending.",
+      "resolution": "Wait for the successful PUT response and the enabled form before inspecting persisted values or checking the rendered state. All 32 repair UI states passed on Linux."
+    },
+    {
+      "id": "model-fixture-connection-reset",
+      "status": "resolved",
+      "evidence": "The direct Linux model-selection check failed when Playwright route.fetch received ECONNRESET while reading the local state fixture. A diagnostic run completed all 37 UI states without an underlying assertion failure.",
+      "impact": "A transient read-connection reset could abort browser validation before the final feed and setup checks.",
+      "resolution": "Use Playwright’s one-retry option for ECONNRESET on this read-only local GET. Other network failures and HTTP errors still fail normally. The normal Linux run then passed all 37 model-selection states with zero UI findings."
     }
   ]
 }

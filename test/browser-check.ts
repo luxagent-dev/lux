@@ -1668,11 +1668,84 @@ try {
     }),
   );
   await menu.getByRole("button", { name: "Settings" }).click();
+  await menu.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  await mobile.waitForFunction(() => {
+    const shell = document.querySelector(".mobile-menu-shell")!;
+    shell.getBoundingClientRect();
+    return shell
+      .getAnimations({ subtree: true })
+      .every((animation) => animation.playState === "finished");
+  });
+  const settingsLayout = await menu
+    .locator(".mobile-menu-shell")
+    .evaluate((shell) => {
+      const panel = shell.querySelector<HTMLElement>(".mobile-menu-panel")!;
+      const box = shell.getBoundingClientRect();
+      const panelBox = panel.getBoundingClientRect();
+      const contentHeight = Math.max(
+        ...[...panel.children].map(
+          (child) =>
+            child.getBoundingClientRect().bottom -
+            panelBox.top +
+            panel.scrollTop,
+        ),
+      );
+      return {
+        height: box.height,
+        contentHeight,
+        chromeHeight: box.height - panelBox.height,
+        fitsViewport:
+          box.left >= 0 &&
+          box.right <= innerWidth &&
+          box.top >= 0 &&
+          box.bottom <= innerHeight,
+        fitsContent:
+          box.height <=
+          Math.min(
+            innerHeight - 32,
+            contentHeight + box.height - panelBox.height + 24,
+          ),
+        noHorizontalOverflow: panel.scrollWidth <= panel.clientWidth,
+      };
+    });
+  assert(settingsLayout.fitsViewport, "Settings must fit the phone viewport.");
   assert(
-    await menu
-      .locator(".mobile-menu-shell")
-      .evaluate((shell) => shell.getBoundingClientRect().height < 350),
-    "The settings panel must fit its content.",
+    settingsLayout.fitsContent,
+    "Settings must fit their content without excess empty space.",
+  );
+  assert(settingsLayout.noHorizontalOverflow);
+  const settingsButtons = menu.locator(".mobile-menu-panel button");
+  for (const button of await settingsButtons.all()) {
+    await button.scrollIntoViewIfNeeded();
+    assert(
+      await button.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const panel = element
+          .closest(".mobile-menu-panel")!
+          .getBoundingClientRect();
+        return (
+          box.height >= 44 &&
+          box.width >= 44 &&
+          box.top >= panel.top - 1 &&
+          box.bottom <= panel.bottom + 1
+        );
+      }),
+      "Every settings action must remain reachable with room for touch.",
+    );
+  }
+  await writeFile(
+    "test-results/mobile-settings-layout.json",
+    JSON.stringify(
+      {
+        command: "node test/browser-check.ts",
+        viewport: { width: 320, height: 568 },
+        settingsActions: await settingsButtons.count(),
+        ...settingsLayout,
+        passed: true,
+      },
+      null,
+      2,
+    ),
   );
   await mobile.screenshot({
     path: "test-results/navigation-settings-mobile.png",
@@ -1814,7 +1887,7 @@ try {
   const nextPoll = pollingPage.waitForResponse((response) =>
     response.url().includes("/api/state?revision="),
   );
-  await pollingPage.clock.fastForward(31000);
+  await pollingPage.clock.runFor(31000);
   assert.equal((await nextPoll).status(), 200);
   assert.equal((await (await nextPoll).json()).unchanged, true);
   await pollingPage.evaluate(() =>
@@ -1845,7 +1918,7 @@ try {
   const changed = pollingPage.waitForResponse((response) =>
     response.url().includes("/api/state?revision="),
   );
-  await pollingPage.clock.fastForward(31000);
+  await pollingPage.clock.runFor(31000);
   assert(
     (await (await changed).json()).projects.some(
       (project: { id: string }) => project.id === added.id,

@@ -148,7 +148,17 @@ try {
         .check();
       await page.getByLabel("Minutes per fix").fill("5");
       await page.getByLabel("Cost limit per fix (cents)").fill("50");
+      const savedSettings = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          new URL(response.url()).pathname ===
+            `/api/projects/${project.id}/repairs`,
+      );
       await page.getByRole("button", { name: "Save fix settings" }).click();
+      assert.equal((await savedSettings).status(), 200);
+      await page
+        .locator('.repair-settings button[type="submit"]:enabled')
+        .waitFor();
       assert.equal(settings.enabled, true);
       assert.equal(settings.maxMinutes, 5);
       assert.equal(settings.maxCostCents, 50);

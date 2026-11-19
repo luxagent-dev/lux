@@ -104,7 +104,7 @@ try {
   });
   let preflightError = false;
   await page.route("**/api/state*", async (route) => {
-    const r = await route.fetch();
+    const r = await route.fetch({ maxRetries: 1 });
     await route.fulfill({
       json: {
         ...(await r.json()),
