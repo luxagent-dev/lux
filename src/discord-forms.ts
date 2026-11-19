@@ -1,6 +1,5 @@
 import { DEFAULT_MODEL, MODEL_IDS, MODELS } from "./models.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
-import { createHash } from "node:crypto";
 import {
   LabelBuilder,
   ModalBuilder,
@@ -9,59 +8,15 @@ import {
   TextInputStyle,
 } from "discord.js";
 import { z } from "zod";
-import {
-  agentSchema,
-  ensure,
-  ruleSchema,
-  scheduleWindowSchema,
-} from "./domain.ts";
+import { ensure, ruleSchema, scheduleWindowSchema } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import { HTTP_METHODS } from "./scope.ts";
 
-export const formSections = [
-  "basics",
-  "instructions",
-  "model",
-  "budget",
-  "guardrails",
-  "rule",
-  "schedule",
-  "timing",
-  "schedule_limits",
-  "notifications",
-  "tools",
-] as const;
-export type FormSection = (typeof formSections)[number];
-export function formVersion(agent: Agent, section: FormSection) {
-  const keys = {
-    basics: ["name", "role", "task"],
-    instructions: ["systemPrompt"],
-    model: ["model"],
-    budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
-    guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
-    rule: ["rules"],
-    schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
-    timing: [
-      "intervalMinutes",
-      "cronExpression",
-      "scheduleTimeZone",
-      "scheduleStartAt",
-      "scheduleEndAt",
-      "maxScheduledRuns",
-    ],
-    schedule_limits: [
-      "maxScheduledMinutes",
-      "maxScheduledCostCents",
-      "stopOnFinding",
-    ],
-    notifications: ["notificationEvents"],
-    tools: ["mcpTools"],
-  }[section];
-  return createHash("sha256")
-    .update(JSON.stringify(keys.map((key) => agent[key as keyof Agent])))
-    .digest("hex")
-    .slice(0, 12);
-}
+import { formSections, formVersion } from "./agent-settings.ts";
+import type { FormSection } from "./agent-settings.ts";
+export { formSections, formVersion, parseFormSave } from "./agent-settings.ts";
+export type { FormSection } from "./agent-settings.ts";
+
 export function discordField(
   id: string,
   label: string,
@@ -459,103 +414,6 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
       );
   }
   return modal;
-}
-export function parseFormSave(argument: string, agent: Agent) {
-  const data = z
-    .object({
-      section: z.enum(formSections),
-      version: z.string(),
-      index: z.number().int().min(0).max(99),
-      values: z.record(z.string(), z.unknown()),
-      remove: z.boolean().optional(),
-    })
-    .strict()
-    .parse(JSON.parse(argument));
-  ensure(
-    data.version === formVersion(agent, data.section),
-    "These settings changed after this form opened. Open Edit again to use the current settings.",
-    409,
-  );
-  const values = { ...data.values };
-  if (data.section === "basics" && Object.hasOwn(values, "taskParts")) {
-    const parts = z
-      .array(z.string().max(4000))
-      .length(3)
-      .parse(values.taskParts);
-    const unchanged = parts.every(
-      (part, i) =>
-        part.trim() === agent.task.slice(i * 4000, (i + 1) * 4000).trim(),
-    );
-    values.task = unchanged
-      ? agent.task
-      : parts.filter((part) => part.trim()).join("\n");
-    delete values.taskParts;
-  }
-  if (data.section === "rule") {
-    const rules = agent.rules.slice();
-    ensure(
-      data.index <= rules.length && (!data.remove || data.index < rules.length),
-      "This scope rule is unavailable.",
-    );
-    if (data.remove) rules.splice(data.index, 1);
-    else
-      rules.splice(
-        data.index,
-        data.index === rules.length ? 0 : 1,
-        ruleSchema.parse(values),
-      );
-    // An empty array has a broad default in the API. Never turn deletion into wider permission.
-    ensure(
-      rules.length > 0,
-      "Keep at least one scope rule. Edit the last rule instead of removing it.",
-    );
-    return { rules };
-  }
-  const keys = {
-    basics: ["name", "role", "task"],
-    instructions: ["systemPrompt"],
-    model: ["model"],
-    budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
-    guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
-    schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
-    timing: [
-      "intervalMinutes",
-      "cronExpression",
-      "scheduleTimeZone",
-      "scheduleStartAt",
-      "scheduleEndAt",
-      "maxScheduledRuns",
-    ],
-    schedule_limits: [
-      "maxScheduledMinutes",
-      "maxScheduledCostCents",
-      "stopOnFinding",
-    ],
-    notifications: ["notificationEvents"],
-    tools: ["mcpTools"],
-  }[data.section];
-  ensure(
-    Object.keys(values).every((key) => keys.includes(key)),
-    "This form cannot change other settings.",
-  );
-  const clearable = new Set([
-    "cronExpression",
-    "scheduleStartAt",
-    "scheduleEndAt",
-    "maxScheduledRuns",
-    "maxScheduledMinutes",
-    "maxScheduledCostCents",
-  ]);
-  const present = Object.fromEntries(
-    Object.entries(values).filter(([, value]) => value !== null),
-  );
-  const parsed = z.object(agentSchema.shape).partial().strict().parse(present);
-  return Object.fromEntries([
-    ...Object.entries(parsed).filter(([key]) => Object.hasOwn(values, key)),
-    ...Object.entries(values).filter(
-      ([key, value]) => value === null && clearable.has(key),
-    ),
-  ]);
 }
 export function agentFormCommand(
   customId: string,

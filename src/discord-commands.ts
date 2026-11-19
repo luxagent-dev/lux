@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
-import { parseFormSave } from "./discord-forms.ts";
+import { parseFormSave } from "./agent-settings.ts";
 import { safeText } from "./discord-text.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export { safeText } from "./discord-text.ts";
 import type { DiscordCard } from "./discord-components.ts";
-import { discordSlashCommands } from "./discord-slash.ts";
+import { discordSlashCommands } from "./chat-command-catalog.ts";
 import { agentSchema, agentDraftSchema, ruleSchema, ensure } from "./domain.ts";
 import type {
   Agent,
