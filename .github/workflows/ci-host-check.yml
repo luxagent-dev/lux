@@ -1,4 +1,4 @@
-name: CI runner check
+name: CI validation benchmark
 on:
   workflow_dispatch:
 permissions:
