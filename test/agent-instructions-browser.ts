@@ -23,56 +23,63 @@ const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch();
 const reports: unknown[] = [];
 try {
-  for (const width of [390, 1440]) {
-    const page = await browser.newPage({
-      viewport: { width, height: 960 },
-      colorScheme: "dark",
-    });
-    await page.goto(app.origin);
-    await page.locator("#new-agent").click();
-    await page.locator("#editor").waitFor({ state: "visible" });
-    if (await page.getByLabel("Application URL").count())
-      await page.getByLabel("Application URL").fill("https://example.com");
-    await page.getByLabel("Agent name").fill(`Checkout ${width}`);
-    await page.getByText("Agent options", { exact: false }).first().click();
-    await page.getByLabel("Stop rule", { exact: true }).click();
-    await page.getByRole("option", { name: "Autonomous", exact: true }).click();
-    await page
-      .getByLabel("Additional approved origins", { exact: true })
-      .fill("https://login.example.com");
-    await page.getByText("Additional instructions", { exact: true }).click();
-    await page
-      .getByLabel("Instructions", { exact: true })
-      .fill("Focus on checkout.");
-    await page
-      .getByLabel("Instructions", { exact: true })
-      .scrollIntoViewIfNeeded();
-    const report = await checkPage(page, policy);
-    for (const finding of report.findings)
-      console.log(
-        finding.rule,
-        await page
-          .locator(finding.selector)
-          .evaluate((element: Element) => element.outerHTML),
+  for (const width of [390, 1440])
+    for (const colorScheme of ["dark", "light"] as const) {
+      const page = await browser.newPage({
+        viewport: { width, height: 960 },
+        colorScheme,
+      });
+      await page.goto(app.origin + "/#agents");
+      await page.locator("#new-agent").click();
+      await page.locator("#editor").waitFor({ state: "visible" });
+      if (await page.getByLabel("Application URL").count())
+        await page.getByLabel("Application URL").fill("https://example.com");
+      await page.getByText("More options", { exact: true }).click();
+      await page
+        .getByLabel("Agent name")
+        .fill(`Checkout ${width} ${colorScheme}`);
+      await page.getByText("Agent options", { exact: false }).first().click();
+      await page.getByLabel("Stop rule", { exact: true }).click();
+      await page
+        .getByRole("option", { name: "Autonomous", exact: true })
+        .click();
+      await page
+        .getByLabel("Additional approved origins", { exact: true })
+        .fill("https://login.example.com");
+      await page.getByText("Additional instructions", { exact: true }).click();
+      await page
+        .getByLabel("Instructions", { exact: true })
+        .fill("Focus on checkout.");
+      await page
+        .getByLabel("Instructions", { exact: true })
+        .scrollIntoViewIfNeeded();
+      const report = await checkPage(page, policy);
+      reports.push({
+        width,
+        theme: colorScheme,
+        state: "instructions",
+        ...report,
+      });
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}.png`,
+        fullPage: true,
+      });
+      await page.locator("#save-editor").click();
+      await page.locator("#editor").waitFor({ state: "hidden" });
+      const saved = app.store
+        .list("agent")
+        .find((agent) => agent.name === `Checkout ${width} ${colorScheme}`)!;
+      assert.equal(saved.systemPrompt, "Focus on checkout.");
+      assert.deepEqual(saved.additionalOrigins, ["https://login.example.com"]);
+      await page.goto(`${app.origin}/#agent/${saved.id}`);
+      await page.getByRole("button", { name: "Edit assignment" }).click();
+      await page.getByText("Additional instructions", { exact: true }).click();
+      assert.equal(
+        await page.getByLabel("Instructions", { exact: true }).inputValue(),
+        "Focus on checkout.",
       );
-    reports.push({ width, theme: "dark", state: "instructions", ...report });
-    await page.screenshot({ path: `${output}/${width}.png`, fullPage: true });
-    await page.locator("#save-editor").click();
-    await page.locator("#editor").waitFor({ state: "hidden" });
-    const saved = app.store
-      .list("agent")
-      .find((agent) => agent.name === `Checkout ${width}`)!;
-    assert.equal(saved.systemPrompt, "Focus on checkout.");
-    assert.deepEqual(saved.additionalOrigins, ["https://login.example.com"]);
-    await page.goto(`${app.origin}/#agent/${saved.id}`);
-    await page.getByRole("button", { name: "Edit assignment" }).click();
-    await page.getByText("Additional instructions", { exact: true }).click();
-    assert.equal(
-      await page.getByLabel("Instructions", { exact: true }).inputValue(),
-      "Focus on checkout.",
-    );
-    await page.close();
-  }
+      await page.close();
+    }
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
   assert(
     reports.every(

@@ -147,6 +147,7 @@ test(
       ] as const) {
         const response = await api("/agents", {
           projectId: project.id,
+          mode: "first",
           model,
           maxMinutes: 1,
           maxCostCents: 100,
@@ -158,7 +159,7 @@ test(
           "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
           [store.owner],
         );
-        if (model !== "gpt-6-luna") {
+        {
           rejected = model;
           const preflight = await (
             await api(`/agents/${agent.id}/preflight`, {})

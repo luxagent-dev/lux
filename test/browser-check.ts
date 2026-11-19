@@ -1878,15 +1878,6 @@ try {
   );
   await billingPage.close();
   const layoutPage = await browser.newPage();
-  const lintBin = execFileSync(
-    "npm",
-    ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-    { encoding: "utf8" },
-  ).trim();
-  const { checkPage } = await import(
-    resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-  );
-  const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
   const output = "test-results/mobile-layout";
   await mkdir(output, { recursive: true });
   const reports: unknown[] = [];

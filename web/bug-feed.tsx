@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import type { BugSuggestion } from "../src/autonomous-findings.ts";
@@ -15,12 +16,14 @@ export function BugFeed({
   projectId,
   revision,
   runs,
+  empty,
 }: {
   request: RequestFn;
   search: string;
   projectId: string;
   revision?: string;
   runs: RunSummary[];
+  empty?: ReactNode;
 }) {
   const [feed, setFeed] = useState<Feed>();
   const [page, setPage] = useState(1);
@@ -60,7 +63,7 @@ export function BugFeed({
   );
   return (
     <section className="bug-feed" aria-label="Suggested fixes">
-      {active.length ? (
+      {active.length && !!feed?.items.length ? (
         <div className="bug-feed-progress">
           {active.map((run) => (
             <a key={run.id} href={`#run/${run.id}`}>
@@ -82,7 +85,11 @@ export function BugFeed({
       ) : null}
       {!feed && !error ? <p role="status">Loading fixes…</p> : null}
       {feed && !feed.items.length ? (
-        <p className="bug-feed-empty">No suggested fixes yet.</p>
+        search || projectId ? (
+          <p className="bug-feed-empty">No fixes match these filters.</p>
+        ) : (
+          empty || <p className="bug-feed-empty">No suggested fixes yet.</p>
+        )
       ) : null}
       {feed?.items.map((finding) => (
         <article className="bug-feed-item" key={finding.id}>

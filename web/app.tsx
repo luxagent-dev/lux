@@ -526,8 +526,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           : route.name;
   const page = pageCopy(route, state, detail);
   const canCreate =
-    ["agents", "runs", "findings"].includes(route.name) &&
-    (route.name !== "findings" || state.findings.length > 0);
+    ["agents", "runs", "findings", "feed"].includes(route.name) &&
+    (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
   return (
     <Sidebar.Provider
@@ -551,7 +551,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             {route.name === "run" ? (
               <BackLink href="#runs">All runs</BackLink>
             ) : route.name === "finding" ? (
-              <BackLink href="#findings">All bugs</BackLink>
+              <BackLink href="#feed">All fixes</BackLink>
             ) : route.name === "agent" ? (
               <BackLink href="#agents">All agents</BackLink>
             ) : null}
@@ -591,7 +591,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           ) : null}
           {(route.name === "agents" && state.agents.length > 0) ||
           (route.name === "runs" && state.runs.length > 0) ||
-          route.name === "findings" ? (
+          ["findings", "feed"].includes(route.name) ? (
             <div className="toolbar">
               <div className="search-field">
                 <MagnifyingGlassIcon />
@@ -1233,6 +1233,7 @@ function WorkspaceView(props: {
         projectId={props.projectFilter}
         revision={props.state.revision}
         runs={props.state.runs}
+        empty={<BugFeedEmpty {...props} />}
       />
     );
   if (props.route.name === "run")
@@ -2391,6 +2392,18 @@ function FindingView({
             <StatusBadge value={finding.resolution} />
           ) : null}
         </div>
+        {finding.impact ? (
+          <section>
+            <h3>User impact</h3>
+            <p>{finding.impact}</p>
+          </section>
+        ) : null}
+        {finding.suggestedFix ? (
+          <section>
+            <h3>Suggested fix</h3>
+            <p>{finding.suggestedFix}</p>
+          </section>
+        ) : null}
         <section>
           <h3>Expected behavior</h3>
           <p>{finding.expected || "Not recorded."}</p>

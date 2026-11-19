@@ -193,7 +193,7 @@ test(
         modelPrice: modelPrice("gpt-6-luna"),
       },
       snapshot: { agent: { maxCostCents: 10 } },
-    } as Run;
+    } as unknown as Run;
     const attempt = randomUUID();
     const usage = {
       input_tokens: 100000,

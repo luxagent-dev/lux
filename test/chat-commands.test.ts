@@ -76,6 +76,16 @@ test(
       assert.equal((await store.list("project")).length, 1);
       const project = (await store.list("project"))[0]!;
       const agent = (await store.list("agent"))[0]!;
+      const instructions = "x".repeat(12000);
+      await executeChatCommand({
+        ...input,
+        messageId: "long-instructions",
+        text: `configure ${agent.id} ${JSON.stringify({ systemPrompt: instructions })}`,
+      });
+      assert.equal(
+        (await store.get("agent", agent.id)).systemPrompt,
+        instructions,
+      );
       assert.match(
         (await executeChatCommand({ ...input, text: `agent ${agent.id}` }))
           .text,

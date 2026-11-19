@@ -144,7 +144,7 @@ try {
     status: "confirmed",
     fingerprint: "home-fixture",
   });
-  await page.reload();
+  await page.goto(app.origin + "/#findings");
   await page.getByText("Saved document loses text", { exact: true }).waitFor();
   // Existing queue controls have unlabeled Kumo hidden inputs; retain the report.
   await audit("populated", false);
@@ -213,7 +213,7 @@ try {
       .isVisible()
   ) {
     await page.getByRole("button", { name: "Lux home", exact: true }).click();
-    await page.waitForURL("**/#findings");
+    await page.waitForURL("**/#feed");
   }
   assert.deepEqual(errors, []);
   await writeFile(

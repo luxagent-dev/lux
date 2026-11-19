@@ -50,6 +50,8 @@ test(
     let comments: any[] = [];
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init);
+      if (req.url.startsWith("https://api.openai.com/"))
+        return originalFetch(input, init);
       if (req.url.startsWith("https://api.github.com/")) {
         githubCalls.push({
           path: new URL(req.url).pathname,

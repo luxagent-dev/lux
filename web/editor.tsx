@@ -875,14 +875,7 @@ export function EditorDialog({
                       onValueChange={(value) => update("agentName", value)}
                       placeholder={suggestedAgentName(draft.task)}
                     />
-                    {draft.mode === "vanilla" ? (
-                      <p className="hint">
-                        The agent uses a hosted sandbox with shell and network
-                        access. It follows the assignment and can read saved
-                        test login values. Lux does not apply test scope or
-                        coverage rules in this mode.
-                      </p>
-                    ) : (
+                    {draft.mode === "vanilla" ? null : (
                       <>
                         <Collapsible.Root>
                           <Collapsible.DefaultTrigger>
@@ -1066,7 +1059,6 @@ export function EditorDialog({
                             keepMounted
                           >
                             <InputArea
-                              id="f-additionalOrigins"
                               label="Additional approved origins"
                               rows={3}
                               value={draft.additionalOrigins}
@@ -1843,7 +1835,6 @@ function AgentOptions({
         ) : null}
         {draft.mode === "vanilla" ? (
           <InputArea
-            id="f-additionalOrigins"
             label="Additional approved origins"
             rows={2}
             value={draft.additionalOrigins}
@@ -1857,7 +1848,6 @@ function AgentOptions({
             rows={2}
             value={draft.mcpTools}
             onValueChange={(value) => update("mcpTools", value)}
-            placeholder="logs/search"
             description="One connection and tool per line. Select only tools configured for the project."
           />
         ) : null}

@@ -29,7 +29,9 @@ export type DiscordCommand = { name: string; argument: string };
 export function parseDiscordCommand(text: string): DiscordCommand {
   ensure(
     text.length <=
-      (/^(save-form|create-form) /i.test(text.trim()) ? 100000 : 12000),
+      (/^(save-form|create-form|configure) /i.test(text.trim())
+        ? 100000
+        : 12000),
     "Command is too long.",
   );
   const value = text.trim();

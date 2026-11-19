@@ -98,7 +98,13 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   const credentials: Record<string, string> = {};
   const allowed = [
     run.snapshot.project.credentialEnv,
-    ...run.snapshot.project.mcps.map((connection) => connection.credentialEnv),
+    ...run.snapshot.project.mcps
+      .filter((connection) =>
+        connection.tools.some((tool) =>
+          run.snapshot.agent.mcpTools.includes(`${connection.name}/${tool}`),
+        ),
+      )
+      .map((connection) => connection.credentialEnv),
   ];
   for (const row of (
     await store.query(

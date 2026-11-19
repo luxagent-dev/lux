@@ -1,5 +1,5 @@
 // Exercise the public setup/run/feed API, real PostgreSQL and private evidence
-// storage. OpenAI is synthetic; this test never buys model or sandbox time.
+// storage. Unselected MCP credentials must not reach the session. OpenAI is synthetic; this test never buys model or sandbox time.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -76,6 +76,21 @@ test(
         assert.equal(new URL(request.url).hostname, "api.openai.com");
         calls.push(`${request.method} ${path}`);
         if (path.includes("/models/")) return Response.json({ id: MODEL });
+        if (request.method === "POST" && path === "/v1/agents/sessions") {
+          const body = await request.json();
+          assert.equal(body.agent.model, MODEL);
+          assert.equal(
+            body.environment.env.LUX_TARGET_APP_API,
+            "private-target-value",
+          );
+          assert.equal(body.environment.env.LUX_TARGET_UNUSED_MCP, undefined);
+          assert(!JSON.stringify(body).includes("private-unused-mcp"));
+          assert(
+            !body.agent.tools.some(
+              (tool: { type: string }) => tool.type === "mcp",
+            ),
+          );
+        }
         if (path.endsWith("/items"))
           return Response.json({
             data: [
@@ -126,11 +141,37 @@ test(
         [store.owner, seal("sk-test-never-real", `${store.owner}:openai`)],
       );
       const setup = await (
-        await request("/setup", { project: { origin: "https://example.com" } })
+        await request("/setup", {
+          project: {
+            origin: "https://example.com",
+            credentialEnv: "LUX_TARGET_APP_API",
+            mcps: [
+              {
+                name: "unused",
+                url: "https://unused.example.com/mcp",
+                credentialEnv: "LUX_TARGET_UNUSED_MCP",
+                tools: ["read"],
+              },
+            ],
+          },
+        })
       ).json();
       assert.equal(setup.agent.mode, "vanilla");
       assert.equal(setup.agent.maxMinutes, 15);
       assert.equal(setup.agent.maxCostCents, 25);
+      for (const [name, value] of [
+        ["LUX_TARGET_APP_API", "private-target-value"],
+        ["LUX_TARGET_UNUSED_MCP", "private-unused-mcp"],
+      ])
+        await store.query(
+          "INSERT INTO lux_secrets(owner,project_id,name,value) VALUES($1,$2,$3,$4)",
+          [
+            store.owner,
+            setup.project.id,
+            name,
+            seal(value!, `${store.owner}:${setup.project.id}:${name}`),
+          ],
+        );
       const response = await request(`/agents/${setup.agent.id}/runs`, {});
       assert.equal(response.status, 201);
       const run = await response.json();

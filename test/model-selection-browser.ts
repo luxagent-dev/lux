@@ -152,7 +152,7 @@ try {
         await control.scrollIntoViewIfNeeded();
         await settle();
         await control.focus();
-        assert.equal(await control.locator("option").count(), 3);
+        assert.equal(await control.locator("option").count(), MODEL_IDS.length);
         if (width === 390 && theme === "light" && model === "gpt-6.1-sol") {
           holdModelSave = true;
           await control.selectOption(model);

@@ -24,7 +24,7 @@ const event = z.object({
   user: z.string().min(1),
   channel: z.string().min(1),
   ts: z.string().min(1),
-  text: z.string().max(4000),
+  text: z.string().max(32000),
   bot_id: z.string().optional(),
 });
 const envelope = z.discriminatedUnion("type", [
@@ -81,7 +81,7 @@ async function reply(
 export async function POST(request: Request) {
   try {
     const body = await request.text();
-    if (Buffer.byteLength(body) > 16000)
+    if (Buffer.byteLength(body) > 131072)
       return new Response("Request too large.", { status: 413 });
     verifySlackRequest(
       body,
