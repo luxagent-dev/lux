@@ -67,6 +67,9 @@ test("CLI controls use the public API and never retry an uncertain write", async
     );
     assert.equal(calls.at(-1)!.path, `/api/v1/agents/${id}/runs`);
     assert.match(calls.at(-1)!.key!, /^[a-f0-9-]{36}$/);
+    await execute(["feed"]);
+    assert.equal(calls.at(-1)!.path, "/api/v1/findings/search");
+    assert.deepEqual(calls.at(-1)!.body, { actionableOnly: true });
     await execute(["pause", id]);
     assert.deepEqual(calls.at(-1)!.body, { command: "pause" });
     await execute(["message", id, "Focus on checkout."]);

@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 const help = `Usage: node scripts/lux.mjs <command>
 
   agents                       List agents
+  feed                         List suggested fixes
   findings                     List findings
   run <agent-id>               Start a run
   status <run-id>               Read a run and its findings
@@ -37,11 +38,16 @@ async function main() {
   }
   const [command, target, ...rest] = positional;
   let method, path, body;
-  if (["agents", "findings"].includes(command)) {
+  if (["agents", "findings", "feed"].includes(command)) {
     if (target) throw Error(`${command} does not accept an argument.`);
     method = command === "agents" ? "GET" : "POST";
     path = command === "agents" ? "/agents" : "/findings/search";
-    body = command === "findings" ? {} : undefined;
+    body =
+      command === "feed"
+        ? { actionableOnly: true }
+        : command === "findings"
+          ? {}
+          : undefined;
   } else if (
     ["run", "status", "pause", "resume", "stop", "message"].includes(command)
   ) {
