@@ -2196,8 +2196,21 @@ function BugFeedEmpty({
     state.agents.find((item) => item.id === latest?.agentId) || state.agents[0];
   const project = state.projects.find((item) => item.id === active?.projectId);
   const failed = latest && ["failed", "blocked"].includes(latest.state);
+  const activeTitles: Record<Run["state"], string> = {
+    queued: `Waiting to test ${project?.name || active?.agentName}…`,
+    running: `Testing ${project?.name || active?.agentName}…`,
+    verifying: "Verifying a possible bug…",
+    pausing: "Pausing the test…",
+    paused: "Test paused.",
+    stopping: "Stopping the test…",
+    cleaning: "Cleaning up after the test…",
+    blocked: "The test needs your attention.",
+    completed: "No bugs found in the last run.",
+    stopped: "No bugs found yet.",
+    failed: "The last run could not finish.",
+  };
   const title = active
-    ? `Testing ${project?.name || active.agentName}…`
+    ? activeTitles[active.state]
     : !agent
       ? "Find your first bug."
       : !latest

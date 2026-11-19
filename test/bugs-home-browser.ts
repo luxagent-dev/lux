@@ -93,6 +93,17 @@ try {
     .waitFor();
   await audit("ready");
   const run = await app.runner.startRun(agent.id);
+  for (const [state, title] of [
+    ["queued", "Waiting to test Docs…"],
+    ["paused", "Test paused."],
+    ["blocked", "The test needs your attention."],
+  ] as const) {
+    app.store.update("run", run.id, { state });
+    await page.reload();
+    await page.getByRole("heading", { name: title, exact: true }).waitFor();
+    await page.getByRole("button", { name: "View run", exact: true }).waitFor();
+  }
+  app.store.update("run", run.id, { state: "running" });
   await page.reload();
   await page
     .getByRole("heading", { name: "Testing Docs…", exact: true })
