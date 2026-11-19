@@ -132,6 +132,7 @@ jobs:
           name: queue-acceptance-${{ inputs.candidate }}
           overwrite: true
           path: |
+            test-results/worker-build.log
             test-results/verification.json
             test-results/browser.xml
             artifacts/reviews/
