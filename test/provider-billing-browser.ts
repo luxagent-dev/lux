@@ -60,6 +60,7 @@ try {
   const agent = app.store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Billing failure check",
       task: "Read one page",
