@@ -3,7 +3,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import "@cloudflare/kumo/styles/standalone";
 import "../web/style.css";
 export const metadata = {
-  title: "Lux · Agents",
+  title: "Lux · Bugs",
   description: "Scoped software tests with verified findings.",
   icons: { icon: { url: "/logo.png", type: "image/png" }, apple: "/logo.png" },
 };

@@ -1,0 +1,98 @@
+{
+  "blockers": [
+    {
+      "id": "editor-ui-checker",
+      "status": "resolved",
+      "evidence": "The combined editor exposed an InputArea label association problem when passing an explicit ID, plus an unnecessary placeholder that could not be measured offscreen.",
+      "impact": "Editor save/reopen behavior passes, but a page-wide Lintapple pass cannot be claimed without correcting the checker or the upstream component.",
+      "resolution": "Use Kumo-generated label IDs. Setup save/reopen and Lintapple pass at 390px and 1440px with light and dark color-scheme preferences, with no policy exceptions. The instructions browser check now runs in the shared browser suite."
+    },
+    {
+      "id": "stuck-production-release",
+      "status": "open",
+      "evidence": "Release workflow 40587099040 still owns the production queue. Its original acceptance receipt proves successful deployment, stable billing, and cleanup, but finish-only retries request an artifact from the new attempt and full retries fail before recovery because the checked worker archive expired.",
+      "impact": "New features cannot reach production until the existing queue owner is reconciled.",
+      "resolution": "PR https://github.com/gholtzap/lux/pull/138 adds protected recovery using exact-source successful receipts without another paid test."
+    },
+    {
+      "id": "missing-ffmpeg",
+      "status": "resolved",
+      "evidence": "The initial local suite failed because the repair evidence test could not spawn ffmpeg.",
+      "impact": "Local evidence and browser checks could not complete.",
+      "resolution": "Installed ffmpeg from Homebrew; the local suite then passed."
+    },
+    {
+      "id": "paid-validation",
+      "status": "resolved",
+      "evidence": "The user approved $0.25 for one production acceptance run with a $0.10 projected limit and no automatic reruns. Provider metering can arrive late.",
+      "impact": "Paid live validation and automatic production acceptance cannot run yet.",
+      "resolution": "Keep production on hold until the combined release is ready. API spending so far is $0. Record actual usage after the single authorized acceptance run."
+    },
+    {
+      "id": "local-container-connection",
+      "status": "resolved",
+      "evidence": "The default Podman connection targets localhost:51247, which refuses connections. The existing lux-ci-amd64 guest is running at localhost:56753 with 8.2 GiB free.",
+      "impact": "The default local container command cannot start disposable test services.",
+      "resolution": "Use the existing lux-ci-amd64 guest without creating or enlarging a VM."
+    },
+    {
+      "id": "production-prepaid-acceptance",
+      "status": "open",
+      "evidence": "scripts/release-acceptance.mjs always requests prepaid runs, while src/prepaid.ts rejects all new prepaid runs because no hard provider spending cap can be enforced. Release preflight also requires prepaid billing.",
+      "impact": "The existing release acceptance cannot pass on the current product, regardless of available credits.",
+      "resolution": "PR https://github.com/gholtzap/lux/pull/141 validates the supported customer-key path. Production must use customer-key billing and the acceptance account must have its own validated key before paid acceptance is authorized."
+    },
+    {
+      "id": "host-disk-capacity",
+      "status": "resolved",
+      "evidence": "Host free space fell from 4.5 GiB to 1.3 GiB during concurrent activity. Removing this task\u2019s redundant recovery dependencies and generated build output left 1.8 GiB, below the 3 GB minimum in /Users/gavinmini/AGENTS.md. Free space later fell below 1 GiB during other activity. This task\u2019s disposable PostgreSQL and MinIO containers have been removed after checks.",
+      "impact": "New builds are stopped. The final production build cannot be verified until storage is safe.",
+      "resolution": "Host free space recovered above 11 GiB. Resumed the existing CI guest from its disk I/O pause; no VM was created or enlarged. The combined local and production builds pass."
+    },
+    {
+      "id": "single-ci-runner",
+      "status": "open",
+      "evidence": "The mini-lux-amd64 runner is online again after resuming its existing QEMU guest. Its x86 emulation serializes slow checks; the MacBook runner remains offline.",
+      "impact": "Required checks take longer and can accumulate behind older work.",
+      "resolution": "Use the existing free runner and consolidate this release into one protected PR. Paid hosted CI is optional and remains unauthorized."
+    },
+    {
+      "id": "worktree-dependency-symlink",
+      "status": "resolved",
+      "evidence": "Next/Turbopack rejects the feature worktree\u2019s node_modules symlink because it points outside the project filesystem root. The local bundle, browser checks, and TypeScript checks pass.",
+      "impact": "A production Next build still needs verification in a worktree with valid local dependencies.",
+      "resolution": "The combined release uses local APFS-cloned dependencies rather than a symlink; its production Next build passes locally. The earlier repaired feature head also passed a clean Vercel build."
+    },
+    {
+      "id": "shared-chat-bundling",
+      "status": "resolved",
+      "evidence": "The first PR 143 preview failed because the Slack route imported Discord command definitions and settings parsing through modules that also import discord.js UI builders.",
+      "impact": "The production Next bundle could not compile.",
+      "resolution": "Moved the shared command catalog and settings parser into vendor-independent modules. Existing Discord behavior checks passed (21 tests), TypeScript passed, and the exact repaired head passed the Vercel build."
+    },
+    {
+      "id": "default-model-access-migration",
+      "status": "resolved",
+      "evidence": "Keys previously validated against Luna could skip access verification for the new default Sol model.",
+      "resolution": "Check access for every selected model. Synthetic admission tests cover a rejected default model; no paid calls are needed."
+    },
+    {
+      "id": "unselected-mcp-credentials",
+      "status": "resolved",
+      "evidence": "A native session could receive credentials for configured MCP connections with no selected tools.",
+      "resolution": "Inject target credentials and only selected MCP connection credentials. The PostgreSQL/S3 autonomous journey verifies an unselected credential is absent."
+    },
+    {
+      "id": "emulated-worker-startup",
+      "status": "resolved",
+      "evidence": "The original foundation CI run killed a cold worker after ten seconds before its expected provider failure could be recorded.",
+      "resolution": "Give the emulated child up to 45 seconds to start, retaining exit, blocked-state, request-count, and redaction assertions. The focused test passes locally; the combined protected CI remains required."
+    },
+    {
+      "id": "stale-navigation-response",
+      "status": "resolved",
+      "evidence": "The production-server browser test reproduced a delayed Usage response replacing the run screen and closing its menu after navigation.",
+      "resolution": "Shared refreshes apply route-specific data only to the current route. The hosted browser regression holds the Usage response, returns to the run, and verifies the menu remains available. The production-server browser journey passes."
+    }
+  ]
+}

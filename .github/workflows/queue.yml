@@ -9,7 +9,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [controller, abandon-release]
+        options: [controller, abandon-release, reconcile-release]
         default: controller
 concurrency:
   group: lux-queue-control

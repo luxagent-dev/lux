@@ -141,11 +141,13 @@ test(
       assert(invalid instanceof Error || invalid.status >= 400);
       for (const [model, input, cached, output] of [
         ["gpt-6-luna", 100000, 10000, 500000],
+        ["gpt-6.2-sol", 2000000, 100000, 10000000],
         ["gpt-6.1-sol", 2000000, 100000, 10000000],
         ["gpt-6.1-terra", 1000000, 50000, 5000000],
       ] as const) {
         const response = await api("/agents", {
           projectId: project.id,
+          mode: "first",
           model,
           maxMinutes: 1,
           maxCostCents: 100,
@@ -157,7 +159,7 @@ test(
           "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
           [store.owner],
         );
-        if (model !== "gpt-6-luna") {
+        {
           rejected = model;
           const preflight = await (
             await api(`/agents/${agent.id}/preflight`, {})

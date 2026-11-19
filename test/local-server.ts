@@ -173,12 +173,35 @@ export async function createLux(
             .object({
               page: z.number().default(1),
               pageSize: z.number().default(50),
+              actionableOnly: z.boolean().default(false),
+              search: z.string().default(""),
+              projectId: z.string().optional(),
             })
             .passthrough()
             .parse(await body(request));
           const findings = await store.list("finding");
           const items = findings
             .filter((finding) => finding.status !== "duplicate")
+            .filter(
+              (finding) =>
+                !query.actionableOnly ||
+                (["confirmed", "suspected"].includes(finding.status) &&
+                  !!finding.impact?.trim() &&
+                  !!finding.suggestedFix?.trim() &&
+                  finding.evidenceIds.length > 0 &&
+                  finding.resolution !== "fixed"),
+            )
+            .filter(
+              (finding) =>
+                !query.projectId || finding.projectId === query.projectId,
+            )
+            .filter(
+              (finding) =>
+                !query.search ||
+                JSON.stringify(finding)
+                  .toLowerCase()
+                  .includes(query.search.toLowerCase()),
+            )
             .map((finding) => ({
               ...finding,
               projectName: store.get("project", finding.projectId).name,

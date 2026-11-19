@@ -34,6 +34,7 @@ try {
   const agent = app.store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Trace check",
       task: "Check the sign-in page",

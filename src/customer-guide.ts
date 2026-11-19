@@ -20,7 +20,7 @@ export const customerGuide = {
   model: MODEL,
   models: MODELS,
   modelSelection:
-    "Set model on an agent to gpt-6-luna, gpt-6.1-sol, or gpt-6.1-terra. Omit it for GPT-6 Luna. New runs save the model and price snapshot. Preflight checks access before a run starts.",
+    "Set model on an agent to gpt-6.2-sol, gpt-6-luna, gpt-6.1-sol, or gpt-6.1-terra. Omit it for GPT-6.2 Sol. New runs save the model and price snapshot. Preflight checks access before a run starts.",
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
@@ -338,7 +338,7 @@ export const customerGuide = {
       "POST",
       "/findings/search",
       "read",
-      "List the native bug queue. Body filters: search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, workspaceOwner. Pages contain at most 100 findings.",
+      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Other filters: search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, workspaceOwner. Pages contain at most 100 findings.",
     ],
     [
       "GET",

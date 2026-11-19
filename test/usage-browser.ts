@@ -20,7 +20,7 @@ const project = app.store.insert(
 );
 const agent = app.store.insert(
   "agent",
-  agentSchema.parse({ projectId: project.id }),
+  agentSchema.parse({ mode: "first", projectId: project.id }),
 );
 let starts = 0;
 const state: State = await (await fetch(app.origin + "/api/state")).json();

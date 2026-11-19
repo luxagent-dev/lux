@@ -559,8 +559,12 @@ try {
         await page.getByRole("button", { name: "More", exact: true }).click();
         await audit("mobile-navigation");
       }
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page
-        .getByRole("button", { name: "Review queue", exact: true })
+        .getByRole(width === 390 ? "button" : "menuitem", {
+          name: "Pull requests",
+          exact: true,
+        })
         .click();
       await page
         .getByRole("heading", {
@@ -821,6 +825,8 @@ try {
           "Merge to main",
         ]) {
           const button = page.getByRole("button", { name, exact: true });
+          if (["Request changes", "Merge to main"].includes(name))
+            assert.equal((await button.innerText()).trim(), name);
           const tooltip = page
             .locator(".control-tooltip")
             .filter({ has: button })
@@ -1249,7 +1255,7 @@ try {
       assert(
         calls.some((c) => c.path.endsWith("/merge") && c.body.sha === sha),
       );
-      await page.getByRole("button", { name: "Close PR", exact: true }).click();
+      await headerAction("Close PR");
       await audit("close-dialog");
       await page
         .getByRole("button", { name: "Close pull request", exact: true })
@@ -1270,9 +1276,7 @@ try {
           exact: true,
         })
         .click();
-      await page
-        .getByRole("button", { name: "Move to back", exact: true })
-        .click();
+      await headerAction("Move to back");
       await page
         .getByRole("heading", {
           name: "Keep the latest selected palette 3",
