@@ -93,6 +93,12 @@
       "status": "resolved",
       "evidence": "The production-server browser test reproduced a delayed Usage response replacing the run screen and closing its menu after navigation.",
       "resolution": "Shared refreshes apply route-specific data only to the current route. The hosted browser regression holds the Usage response, returns to the run, and verifies the menu remains available. The production-server browser journey passes."
+    },
+    {
+      "id": "acceptance-model-cost",
+      "status": "resolved",
+      "evidence": "The previous acceptance cost $0.022013 on Luna, including markup and worker time. Sol token rates are substantially higher, so repeating the same test on the new default could exceed the approved $0.25 allowance.",
+      "resolution": "Acceptance verifies the live default is GPT-6.2 Sol and checks its access without starting a session, then explicitly selects Luna for the single paid infrastructure run. Receipts record both models. Offline subprocess checks cover either model check failing before any run, plus Stop, usage, image ownership, and cleanup."
     }
   ]
 }

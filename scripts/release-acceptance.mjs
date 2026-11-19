@@ -185,6 +185,35 @@ if (process.argv[2] === "cleanup") {
         "agent",
       );
       receipt.agentId = agent.id;
+      receipt.defaultModel = agent.model;
+      await save();
+      assert.equal(
+        agent.model,
+        "gpt-6.2-sol",
+        "Unexpected product default model.",
+      );
+      const defaultPreflight = await request(
+        `/agents/${agent.id}/preflight`,
+        "POST",
+        { paymentMethod },
+        "default-preflight",
+      );
+      assert.equal(
+        defaultPreflight.ready,
+        true,
+        "Default model access check failed.",
+      );
+      receipt.defaultModelAccessVerified = true;
+      // Validate the product default without paying its higher rates for an
+      // infrastructure smoke test. Keep the one paid run on the cheaper model.
+      const acceptanceAgent = await request(
+        `/agents/${agent.id}`,
+        "PUT",
+        { model: "gpt-6-luna" },
+        "acceptance-model",
+      );
+      assert.equal(acceptanceAgent.model, "gpt-6-luna");
+      receipt.acceptanceModel = acceptanceAgent.model;
       await save();
       const preflight = await request(
         `/agents/${agent.id}/preflight`,
@@ -205,6 +234,7 @@ if (process.argv[2] === "cleanup") {
       );
       receipt.runId = run.id;
       await save();
+      assert.equal(run.model, receipt.acceptanceModel);
     }
     const run = { id: receipt.runId };
     if (!receipt.evidenceId) {
