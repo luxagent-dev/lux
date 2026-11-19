@@ -855,10 +855,18 @@
     {
       "number": 150,
       "head": "46a8d0b54a9c39bf9e542adb1c956d03e906505d",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-19T06:50:55.224Z",
       "separateRelease": true,
-      "checkId": 135393846741
+      "checkId": 135393846741,
+      "base": "4300dc58a67365ce7d62c9b0d54a0681edba29bd",
+      "candidate": {
+        "sha": "7e7a5c5dd336fb4ec93d3bcb3a830d48a3afa603",
+        "tree": "b579350eb588b148776a97d11b9be96d6073d517",
+        "base": "4300dc58a67365ce7d62c9b0d54a0681edba29bd",
+        "head": "46a8d0b54a9c39bf9e542adb1c956d03e906505d",
+        "branch": "lux-queue/candidate/150-46a8d0b54a9c-4300dc58a673"
+      }
     }
   ],
   "release": {
