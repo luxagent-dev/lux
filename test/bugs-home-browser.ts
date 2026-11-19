@@ -54,7 +54,7 @@ try {
       .waitFor();
     assert(
       await page
-        .getByRole("textbox", { name: "Search", exact: true })
+        .getByRole("searchbox", { name: "Search", exact: true })
         .isHidden(),
     );
     assert.equal(
@@ -137,6 +137,63 @@ try {
   await page.getByText("Saved document loses text", { exact: true }).waitFor();
   // Existing queue controls have unlabeled Kumo hidden inputs; retain the report.
   await audit("populated", false);
+  // A queue with closed bugs still needs its filters to retrieve those bugs.
+  await page.route("**/api/findings/search", (route) =>
+    route.fulfill({
+      json: {
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: 50,
+        workflow: [],
+        projects: [],
+      },
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("heading", {
+      name: "No findings match these filters",
+      exact: true,
+    })
+    .waitFor();
+  assert(
+    await page
+      .getByRole("combobox", { name: "Filter by state", exact: true })
+      .isVisible(),
+  );
+  assert(
+    await page
+      .getByRole("searchbox", { name: "Search", exact: true })
+      .isVisible(),
+  );
+  await page.unroute("**/api/findings/search");
+  // A shared queue can have bugs even when the signed-in owner's queue is empty.
+  const ownState = await (
+    await page.request.get(app.origin + "/api/state")
+  ).json();
+  await page.route("**/api/state*", (route) =>
+    route.fulfill({ json: { ...ownState, findings: [] } }),
+  );
+  await page.route("**/api/findings/workspaces", (route) =>
+    route.fulfill({
+      json: [
+        {
+          owner: "shared-test",
+          name: "Shared queue",
+          current: false,
+          role: "member",
+        },
+      ],
+    }),
+  );
+  await page.reload();
+  await page.getByText("Saved document loses text", { exact: true }).waitFor();
+  assert(
+    await page
+      .getByRole("searchbox", { name: "Search", exact: true })
+      .isVisible(),
+  );
   await page.goto(app.origin + "/#agents");
   await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
   if (
