@@ -787,7 +787,7 @@ try {
       .isHidden(),
   );
   // Saved test records check presentation without model calls or cloud resources.
-  assert.equal(run.model, "gpt-6-luna");
+  assert.equal(run.model, "gpt-6.2-sol");
   assert(run.prompts);
   assert(run.prompts?.explore.includes(run.snapshot.agent.task));
   assert(run.prompts?.verify.includes("You are the verifier"));
@@ -1046,9 +1046,9 @@ try {
   assert.equal(await page.locator(".run-progress").count(), 0);
   assert(await page.getByText("Login page", { exact: true }).isVisible());
 
-  assert(await page.getByText("gpt-6-luna", { exact: true }).isHidden());
+  assert(await page.getByText("gpt-6.2-sol", { exact: true }).isHidden());
   await page.getByRole("tab", { name: "Details", exact: true }).click();
-  await page.getByText("gpt-6-luna", { exact: true }).waitFor();
+  await page.getByText("gpt-6.2-sol", { exact: true }).waitFor();
   assert(
     await page.getByRole("heading", { name: "Task", exact: true }).isVisible(),
   );

@@ -6,6 +6,7 @@ import { Pool } from "pg";
 import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import type { Run } from "../src/domain.ts";
 import { MODEL } from "../src/domain.ts";
+import { modelPrice } from "../src/models.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import {
   accountCost,
@@ -31,7 +32,7 @@ test("token and worker estimates keep cached tokens and sub-cent charges", () =>
     cached: 40000,
     output: 10000,
     reasoning: 3000,
-    micros: 11400,
+    micros: 224000,
   });
   assert.equal(
     workerEstimate("2026-09-24T00:00:00Z", "2026-09-24T00:12:00Z", 8570),
@@ -184,6 +185,13 @@ test(
       id: randomUUID(),
       phase: "explore",
       state: "completed",
+      model: "gpt-6-luna",
+      billing: {
+        mode: "customer_key",
+        modelPayer: "customer",
+        markupPercent: 0,
+        modelPrice: modelPrice("gpt-6-luna"),
+      },
       snapshot: { agent: { maxCostCents: 10 } },
     } as Run;
     const attempt = randomUUID();

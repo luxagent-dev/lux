@@ -119,14 +119,14 @@ try {
     await route.fulfill({
       json: {
         ready: !preflightError,
-        model: saved.model || "gpt-6-luna",
+        model: saved.model || "gpt-6.2-sol",
         checks: [
           {
             label: "OpenAI access",
             status: preflightError ? "fail" : "pass",
             detail: preflightError
               ? "Selected model access is unavailable."
-              : `${MODELS[saved.model || "gpt-6-luna"].name} is ready.`,
+              : `${MODELS[saved.model || "gpt-6.2-sol"].name} is ready.`,
           },
         ],
         reservation: {

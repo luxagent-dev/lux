@@ -141,6 +141,7 @@ test(
       assert(invalid instanceof Error || invalid.status >= 400);
       for (const [model, input, cached, output] of [
         ["gpt-6-luna", 100000, 10000, 500000],
+        ["gpt-6.2-sol", 2000000, 100000, 10000000],
         ["gpt-6.1-sol", 2000000, 100000, 10000000],
         ["gpt-6.1-terra", 1000000, 50000, 5000000],
       ] as const) {

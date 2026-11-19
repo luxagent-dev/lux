@@ -825,7 +825,7 @@ try {
   await page
     .getByRole("heading", { name: "Your OpenAI key", exact: true })
     .waitFor();
-  await page.getByText(/Validation checks access to gpt-6-luna\./).waitFor();
+  await page.getByText(/Validation checks access to gpt-6.2-sol\./).waitFor();
   assert.equal(
     (await pool.query("SELECT 1 FROM lux_jobs WHERE owner=$1", [owner]))
       .rowCount,
