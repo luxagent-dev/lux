@@ -26,6 +26,7 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -105,6 +106,7 @@ import {
 } from "./model.ts";
 import {
   EmptyState,
+  DialogFrame,
   ControlTooltip,
   StatusBadge,
   RunButton,
@@ -2171,7 +2173,15 @@ function FindingView({
   const [members, setMembers] = useState<
     { userId: string; email: string; role: string }[]
   >([]);
-  const [reason, setReason] = useState("");
+  // Open -> canceled and closed -> open require a reason. Other transitions
+  // use the same queue API directly; it remains the authority for legal moves.
+  // Editing -> saving -> closed on success, or editing on failure. Cancel
+  // discards the draft; repeated submission is disabled while saving.
+  const [transition, setTransition] = useState<{
+    state: string;
+    reason: string;
+    phase: "editing" | "saving";
+  }>();
   const [error, setError] = useState("");
   const [runDetail, setRunDetail] = useState<Detail>();
   const [linearOpen, setLinearOpen] = useState(false);
@@ -2197,12 +2207,14 @@ function FindingView({
     try {
       await request(`/api/findings/${id}/queue`, "PUT", body);
       await refresh(true);
+      return true;
     } catch (cause) {
       setError(
         cause instanceof Error
           ? cause.message
           : "Could not update the finding.",
       );
+      return false;
     }
   };
   const memberItems = Object.fromEntries(
@@ -2224,9 +2236,58 @@ function FindingView({
               {finding.projectName} · {finding.surface}
             </p>
           </div>
-          <a href={`/api/findings/${finding.id}/report`}>Download report</a>
         </header>
+        <p className="finding-impact">{finding.actual}</p>
+        {runDetail ? (
+          <>
+            <FindingAttachments
+              finding={finding}
+              evidence={runDetail.evidence}
+              request={request}
+              refresh={() => refresh(true)}
+            />
+            <EvidenceList
+              evidence={runDetail.evidence.filter((item) =>
+                finding.evidenceIds.includes(item.id),
+              )}
+              request={request}
+              defaultOpen
+            />
+          </>
+        ) : null}
+        <div className="queue-facts">
+          <StatusBadge value={finding.status} />
+          <StatusBadge value={finding.severity} />
+          <span>{date(finding.createdAt)}</span>
+          {finding.resolution ? (
+            <StatusBadge value={finding.resolution} />
+          ) : null}
+        </div>
+        <section>
+          <h3>Expected behavior</h3>
+          <p>{finding.expected || "Not recorded."}</p>
+        </section>
+        <section>
+          <h3>Why this should work</h3>
+          <p>{finding.basis || "Not recorded."}</p>
+        </section>
+        <section>
+          <h3>Steps to reproduce</h3>
+          <p className="reproduction-steps">
+            {finding.steps || "Not recorded."}
+          </p>
+        </section>
+        <section>
+          <h3>Verification</h3>
+          <p>
+            {finding.verification ||
+              "No separate verification note is recorded."}
+          </p>
+        </section>
         <div className="finding-actions">
+          <Link href={`/api/findings/${finding.id}/report`}>
+            Download report
+          </Link>
           <Button
             variant="secondary"
             icon={<ClipboardTextIcon />}
@@ -2266,52 +2327,87 @@ function FindingView({
             act={act}
           />
         ) : null}
-        <div className="queue-controls">
-          <Select
-            aria-label="Finding priority"
-            value={finding.priority || "normal"}
-            items={{
-              urgent: "Urgent",
-              high: "High",
-              normal: "Normal",
-              low: "Low",
-            }}
-            onValueChange={(value) => void update({ priority: String(value) })}
-          />
-          <Select
-            aria-label="Finding state"
-            value={finding.queueState || "triage"}
-            items={Object.fromEntries(
-              workflow.map((item) => [item.key, item.name]),
-            )}
-            onValueChange={(value) =>
-              void update({ state: String(value), reason })
-            }
-          />
-          <Select
-            aria-label="Finding assignee"
-            value={finding.assigneeId || ""}
-            items={{ "": "Unassigned", ...memberItems }}
-            onValueChange={(value) =>
-              void update({ assigneeId: String(value || "") || null })
-            }
-          />
-          <Input
-            aria-label="Reason for closing or reopening"
-            value={reason}
-            onValueChange={setReason}
-            placeholder="Reason for closing or reopening"
-            maxLength={2000}
-          />
-        </div>
-        {error ? (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {finding.closeReason ? (
-          <p className="queue-close-reason">{finding.closeReason}</p>
-        ) : null}
+        <Collapsible.Root>
+          <Collapsible.DefaultTrigger>Manage bug</Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel className="options-panel" keepMounted>
+            <div className="queue-controls">
+              <Select
+                aria-label="Finding priority"
+                value={finding.priority || "normal"}
+                items={{
+                  urgent: "Urgent",
+                  high: "High",
+                  normal: "Normal",
+                  low: "Low",
+                }}
+                onValueChange={(value) =>
+                  void update({ priority: String(value) })
+                }
+              />
+              <Select
+                aria-label="Finding state"
+                value={finding.queueState || "triage"}
+                items={Object.fromEntries(
+                  workflow.map((item) => [item.key, item.name]),
+                )}
+                onValueChange={(value) => {
+                  const next = workflow.find((item) => item.key === value);
+                  const current = workflow.find(
+                    (item) => item.key === (finding.queueState || "triage"),
+                  );
+                  if (!next || next.key === (finding.queueState || "triage"))
+                    return;
+                  if (
+                    next.category === "canceled" ||
+                    (current?.category !== "open" && next.category === "open")
+                  ) {
+                    setError("");
+                    setTransition({
+                      state: next.key,
+                      reason: "",
+                      phase: "editing",
+                    });
+                  } else void update({ state: next.key });
+                }}
+              />
+              <Select
+                aria-label="Finding assignee"
+                value={finding.assigneeId || ""}
+                items={{ "": "Unassigned", ...memberItems }}
+                onValueChange={(value) =>
+                  void update({ assigneeId: String(value || "") || null })
+                }
+              />
+            </div>
+            {error ? (
+              <p className="error-text" role="alert">
+                {error}
+              </p>
+            ) : null}
+            {finding.closeReason ? (
+              <p className="queue-close-reason">{finding.closeReason}</p>
+            ) : null}
+            <section>
+              <h3>Queue activity</h3>
+              {activity.length ? (
+                activity.map((event) => (
+                  <div className="queue-activity-row" key={event.id}>
+                    <span>
+                      {event.kind.replaceAll("_", " ")}:{" "}
+                      {String(event.toValue ?? "cleared")}
+                    </span>
+                    <span className="sub">
+                      {event.reason || event.actor || event.actorUserId} ·{" "}
+                      {date(event.createdAt)}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <p className="sub">No queue changes yet.</p>
+              )}
+            </section>
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
         <FindingHistoryPanel
           key={`${finding.id}:${finding.duplicateOf || ""}`}
           finding={finding}
@@ -2321,76 +2417,81 @@ function FindingView({
           refresh={() => refresh(true)}
           queueMode
         />
-        <div className="queue-facts">
-          <StatusBadge value={finding.status} />
-          <StatusBadge value={finding.severity} />
-          <span>{date(finding.createdAt)}</span>
-          {finding.resolution ? (
-            <StatusBadge value={finding.resolution} />
-          ) : null}
-        </div>
-        <section>
-          <h3>Expected behavior</h3>
-          <p>{finding.expected || "Not recorded."}</p>
-        </section>
-        <section>
-          <h3>Why this should work</h3>
-          <p>{finding.basis || "Not recorded."}</p>
-        </section>
-        <section>
-          <h3>Observed behavior</h3>
-          <p>{finding.actual || "Not recorded."}</p>
-        </section>
-        <section>
-          <h3>Steps to reproduce</h3>
-          <p className="reproduction-steps">
-            {finding.steps || "Not recorded."}
-          </p>
-        </section>
-        <section>
-          <h3>Verification</h3>
-          <p>
-            {finding.verification ||
-              "No separate verification note is recorded."}
-          </p>
-        </section>
-        {runDetail ? (
-          <>
-            <FindingAttachments
-              finding={finding}
-              evidence={runDetail.evidence}
-              request={request}
-              refresh={() => refresh(true)}
-            />
-            <EvidenceList
-              evidence={runDetail.evidence.filter((item) =>
-                finding.evidenceIds.includes(item.id),
-              )}
-              request={request}
-              defaultOpen
-            />
-          </>
-        ) : null}
-        <section>
-          <h3>Queue activity</h3>
-          {activity.length ? (
-            activity.map((event) => (
-              <div className="queue-activity-row" key={event.id}>
-                <span>
-                  {event.kind.replaceAll("_", " ")}:{" "}
-                  {String(event.toValue ?? "cleared")}
-                </span>
-                <span className="sub">
-                  {event.reason || event.actor || event.actorUserId} ·{" "}
-                  {date(event.createdAt)}
-                </span>
-              </div>
-            ))
-          ) : (
-            <p className="sub">No queue changes yet.</p>
-          )}
-        </section>
       </LayerCard>
+      {transition ? (
+        <Dialog.Root
+          open
+          disablePointerDismissal={transition.phase === "saving"}
+          onOpenChange={(open) => {
+            if (!open && transition.phase === "editing")
+              setTransition(undefined);
+          }}
+        >
+          <DialogFrame
+            id="finding-transition"
+            title={`Move to ${workflow.find((item) => item.key === transition.state)?.name || transition.state}`}
+            onClose={() => {
+              if (transition.phase === "editing") setTransition(undefined);
+            }}
+            footer={
+              <>
+                <Button
+                  variant="secondary"
+                  disabled={transition.phase === "saving"}
+                  onClick={() => setTransition(undefined)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  className="primary-action"
+                  type="submit"
+                  form="finding-transition-form"
+                  disabled={
+                    transition.phase === "saving" || !transition.reason.trim()
+                  }
+                >
+                  {transition.phase === "saving" ? "Saving…" : "Move bug"}
+                </Button>
+              </>
+            }
+          >
+            <form
+              id="finding-transition-form"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (transition.phase !== "editing" || !transition.reason.trim())
+                  return;
+                setTransition({ ...transition, phase: "saving" });
+                if (
+                  await update({
+                    state: transition.state,
+                    reason: transition.reason.trim(),
+                  })
+                )
+                  setTransition(undefined);
+                else setTransition({ ...transition, phase: "editing" });
+              }}
+            >
+              <Input
+                label="Reason"
+                required
+                autoFocus
+                maxLength={2000}
+                value={transition.reason}
+                disabled={transition.phase === "saving"}
+                onValueChange={(reason) =>
+                  setTransition({ ...transition, reason })
+                }
+              />
+              {error ? (
+                <p role="alert" className="error-text">
+                  {error}
+                </p>
+              ) : null}
+            </form>
+          </DialogFrame>
+        </Dialog.Root>
+      ) : null}
     </div>
   );
 }
