@@ -8,7 +8,6 @@
   "maximumPendingPullRequests": 50,
   "maximumMergedChangesWaitingForRelease": 3,
   "maximumReleaseBatch": 3,
-  "releaseCollectionSeconds": 60,
   "acceptanceBudgetCents": 10,
   "workerArtifactRetentionDays": 1,
   "receiptRetentionDays": 30,

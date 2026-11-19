@@ -1,9 +1,9 @@
+import { checkPage, expectUI } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
-import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
@@ -45,17 +45,6 @@ const { url } = await new Promise<{ url: string }>((resolve, reject) => {
   });
   child.once("error", reject);
 });
-const bin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(bin)), "../src/index.js")
-);
-const { expectUI } = await import(
-  resolve(dirname(realpathSync(bin)), "../src/playwright.js")
-);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8")),
   reports = [];
 const browser = await chromium.launch(
