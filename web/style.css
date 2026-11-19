@@ -2178,6 +2178,8 @@ textarea,
   display: none;
 }
 
+.review-workspace .primary-actions button > .contents,
+.review-workspace .review-header-controls button > .contents,
 .dialog-frame button > .contents,
 .repair-panel button > .contents,
 .finding-queue-detail button > .contents {
@@ -2751,7 +2753,7 @@ textarea,
 }
 .review-workspace .review-actions {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 16px;
   align-items: center;
   margin-top: auto;
@@ -2767,19 +2769,13 @@ textarea,
   right: 0;
 }
 .review-workspace .review-actions:not(:has(.comparison-toolbar)) {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .review-workspace .review-navigation {
   justify-self: center;
 }
 .review-workspace .action-close {
   color: #ecaaaa;
-}
-.review-workspace .action-changes {
-  color: #ecc39a;
-}
-.review-workspace .action-merge {
-  color: #a6d2b5;
 }
 .review-workspace .comparison-toolbar {
   display: flex;
@@ -2923,16 +2919,23 @@ textarea,
   padding-left: 16px;
 }
 @container (max-width: 800px) {
-  .review-workspace .review-actions {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+  .review-workspace .review-actions,
+  .review-workspace .review-actions:not(:has(.comparison-toolbar)) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
   .review-workspace .comparison-toolbar {
     grid-column: 1/-1;
     grid-row: 1;
   }
-  .review-workspace .secondary-actions,
-  .review-workspace .review-navigation,
   .review-workspace .primary-actions {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: end;
+    flex-wrap: wrap;
+  }
+  .review-workspace .review-navigation {
+    grid-column: 1 / -1;
     grid-row: 2;
   }
   .review-workspace .comparison-body {
@@ -2945,19 +2948,6 @@ textarea,
     padding: 0 0 16px;
     border-right: 0;
     border-bottom: 1px solid var(--review-border);
-  }
-}
-@container (max-width: 319px) {
-  .review-workspace .review-actions,
-  .review-workspace .review-actions:not(:has(.comparison-toolbar)) {
-    grid-template-columns: 1fr auto;
-  }
-  .review-workspace .review-navigation {
-    grid-column: 1/-1;
-    grid-row: 3;
-  }
-  .review-workspace .primary-actions {
-    grid-column: 2;
   }
 }
 @media (max-width: 760px) {
