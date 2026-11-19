@@ -50,6 +50,23 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
   page.on("pageerror", (error) => browserErrors.push(error.message));
   const initial = await (await fetch(app.origin + "/api/state")).json();
   const receipts: unknown[] = [];
+  let measuringReplay = false;
+  let hydratedCollections = 0;
+  let evidenceGets = 0;
+  // Count storage work only during replay, excluding UI exports and source setup.
+  app.runner.store = new Proxy(app.store, {
+    get(store, property) {
+      const value = Reflect.get(store, property);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        if (measuringReplay && args[0] === "evidence") {
+          if (property === "forRun" && args[2] !== false) hydratedCollections++;
+          if (property === "get") evidenceGets++;
+        }
+        return Reflect.apply(value, store, args);
+      };
+    },
+  });
   async function api(
     path: string,
     method = "GET",
@@ -192,7 +209,23 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
       const run = scheduled
         ? await app.runner.startRun(saved.id, true)
         : await api(`/agents/${saved.id}/runs`, "POST", {}, 201);
-      await finish(run);
+      hydratedCollections = 0;
+      evidenceGets = 0;
+      measuringReplay = true;
+      try {
+        await finish(run);
+      } finally {
+        measuringReplay = false;
+      }
+      assert.equal(
+        hydratedCollections,
+        0,
+        "Replay must select summaries before reading evidence bodies.",
+      );
+      assert(
+        evidenceGets <= 2,
+        `Replay read ${evidenceGets} evidence bodies; expected at most selection and assertion reads.`,
+      );
       const detail = await api(`/regressions/${saved.id}`);
       const attempt = detail.runs.find((r: { id: string }) => r.id === run.id);
       assert.equal(attempt.result, expected, JSON.stringify(attempt));
@@ -251,7 +284,13 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
         fullPage: true,
       });
       await page.setViewportSize({ width: 1280, height: 900 });
-      receipts.push({ expected, attempt, evidence: exported.evidence });
+      receipts.push({
+        expected,
+        attempt,
+        evidence: exported.evidence,
+        hydratedCollections,
+        evidenceGets,
+      });
       return run;
     }
     await runTest("failed");
