@@ -3462,3 +3462,7 @@ textarea,
   background: var(--color-kumo-recessed);
   color: var(--color-kumo-default);
 }
+
+.budget-consequence {
+  display: block;
+}
