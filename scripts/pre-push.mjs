@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 const started = performance.now();
@@ -42,7 +42,8 @@ try {
           [
             "diff",
             "--name-only",
-            "--diff-filter=ACMR",
+            "--no-renames",
+            "--diff-filter=ACMRD",
             "-z",
             remote,
             sourceSha,
@@ -53,10 +54,12 @@ try {
     for (const file of result.split("\0").filter(Boolean)) changed.add(file);
   }
   paths = [...changed].sort();
-  const formatted = paths.filter((path) =>
+  const present = paths.filter((path) => existsSync(path));
+  const typed = paths.some((path) => /\.[cm]?[jt]sx?$/.test(path));
+  const formatted = present.filter((path) =>
     /\.(?:[cm]?[jt]sx?|jsonc?|ya?ml|css|html|md)$/i.test(path),
   );
-  const code = paths.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
+  const code = present.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
   const checks = [
     ...(formatted.length
       ? [
@@ -67,15 +70,10 @@ try {
         ]
       : []),
     ...(code.length
-      ? [
-          [
-            join("node_modules", ".bin", "oxlint"),
-            ["--deny-warnings", ...code],
-          ],
-          ["bun", ["check", "--no-script"]],
-        ]
+      ? [[join("node_modules", ".bin", "oxlint"), ["--deny-warnings", ...code]]]
       : []),
   ];
+  if (typed) checks.push(["bun", ["check", "--no-script"]]);
   for (const [command, args] of checks) {
     const start = performance.now();
     const remaining = Math.floor(budgetMs - (start - started));
