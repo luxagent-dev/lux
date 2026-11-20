@@ -1,8 +1,8 @@
 import { checkPage, expectUI } from "./ui-audit.ts";
 import assert from "node:assert/strict";
-import { execFileSync, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { dirname, resolve } from "node:path";
+import "node:path";
 import { mkdtemp, rm, writeFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

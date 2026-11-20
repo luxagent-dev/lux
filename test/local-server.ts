@@ -140,7 +140,12 @@ export async function createLux(
             projects: await store.list("project"),
             agents: await store.list("agent"),
             runs: (await store.list("run")).map(
-              ({ snapshot, prompts, fixCheck, ...run }) => ({
+              ({
+                snapshot,
+                prompts: _prompts,
+                fixCheck: _fixCheck,
+                ...run
+              }) => ({
                 ...run,
                 projectId: snapshot.project.id,
                 agentName: snapshot.agent.name,

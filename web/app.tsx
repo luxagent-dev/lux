@@ -23,7 +23,7 @@ import {
   type ReactElement,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -215,6 +215,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           );
           if (!("unchanged" in next)) {
             stateRevision.current = next.revision;
+            // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
             setState(next);
           }
           if (stateOnly) return;
@@ -1170,12 +1171,6 @@ function WorkspaceSettings({
       </DropdownMenu.Content>
     </DropdownMenu>
   );
-}
-
-function connectionText(state: State) {
-  if (state.hosted && !state.ready) return "Lux is temporarily unavailable";
-  if (state.keyPresent) return "API key configured";
-  return state.hosted ? "Add your OpenAI key to start runs" : "API key missing";
 }
 
 function WorkspaceView(props: {
@@ -3662,7 +3657,7 @@ function ActivityView({
     event.details?.outcome !== "failed" &&
     (event.details?.tool === "browser" ||
       event.details?.tool === "http_request" ||
-      /^Browser action \(/.test(event.message));
+      event.message.startsWith("Browser action ("));
   for (const event of [...detail.events].reverse()) {
     const previous = groups.at(-1);
     if (routine(event) && previous?.length && routine(previous[0]!)) {

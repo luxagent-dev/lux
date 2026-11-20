@@ -12,7 +12,6 @@ import {
   ensure,
   canSendRunInput,
   redact,
-  evidenceText,
   checkAssertion,
   evaluateAssertion,
   UserError,
@@ -25,7 +24,7 @@ import { jsonBody } from "./hosted-api.ts";
 import { Runner } from "./runner.ts";
 import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
-import { toolDefinitions } from "./tools.ts";
+import "./tools.ts";
 import { APIError, APIConnectionTimeoutError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
 import { accountProvider, providerError } from "./account-openai.ts";

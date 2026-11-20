@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { Pool } from "pg";
+import "pg";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { isDefaultScope } from "../src/scope.ts";
 import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";

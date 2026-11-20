@@ -3,14 +3,7 @@
 // failed checks, missing media, stale heads, duplicate publication, and lost writes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  readFile,
-  symlink,
-  rm,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -255,7 +248,7 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
       10,
       26,
       10,
-      ...new Array(200).fill(0),
+      ...Array.from({ length: 200 }, () => 0),
     ]).toString("base64");
     const payload = {
       summary: "Keep green when the red download ends.",

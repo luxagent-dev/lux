@@ -83,7 +83,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
 test("the worker overlaps checks and every completed stage has a receipt", async () => {
   const result = await verify("pass");
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.receipt.stages.length, 11);
+  assert.equal(result.receipt.stages.length, 12);
   assert(result.receipt.stages.every((stage: any) => stage.exitCode === 0));
   assert(
     result.events.indexOf("worker-started") <

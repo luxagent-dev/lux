@@ -141,6 +141,7 @@ export class RepairWorkspace {
         !path
           .split("/")
           .some((p) => p === ".." || p === "." || !p || p.startsWith(".")) &&
+        // oxlint-disable-next-line no-control-regex -- Reject control characters in untrusted paths or commands.
         !/[\\\u0000-\u001f]/.test(path),
       "Invalid repair path.",
     );

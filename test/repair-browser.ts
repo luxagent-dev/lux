@@ -1,8 +1,8 @@
 import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
-import { join, dirname, resolve } from "node:path";
-import { execFile, execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";

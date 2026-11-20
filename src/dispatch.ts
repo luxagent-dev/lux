@@ -116,6 +116,7 @@ export async function dispatch(
       await client.query("ROLLBACK");
     } catch (error) {
       client.release(true);
+      // oxlint-disable-next-line no-unsafe-finally -- A failed rollback must reject and discard the connection.
       throw error;
     }
     client.release();

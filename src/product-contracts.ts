@@ -320,7 +320,7 @@ export function importOpenApi(text: string, name: string): ImportedContract {
                     doc,
                     value.schema,
                     `${method} ${route} response ${code}`,
-                    /^3\.0\./.test(string(doc.openapi)) ? "3.0" : "3.1",
+                    string(doc.openapi).startsWith("3.0.") ? "3.0" : "3.1",
                   ),
                 }),
           };
@@ -338,7 +338,9 @@ export function importOpenApi(text: string, name: string): ImportedContract {
             status: code,
             location: resolvedResponse.location,
             documentedStatuses,
-            schemaVersion: /^3\.0\./.test(string(doc.openapi)) ? "3.0" : "3.1",
+            schemaVersion: string(doc.openapi).startsWith("3.0.")
+              ? "3.0"
+              : "3.1",
             ...(string(doc.jsonSchemaDialect)
               ? { schemaDialect: string(doc.jsonSchemaDialect) }
               : {}),

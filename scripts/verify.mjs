@@ -18,6 +18,7 @@ const preflight = [
   ],
 ];
 const checks = [
+  ["bun", ["run", "lint"]],
   ["bun", ["run", "format:check"]],
   ["bun", ["run", "check"]],
   ["bun", ["run", "test"]],

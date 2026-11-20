@@ -35,7 +35,9 @@ export function localControlOrigin(origin: string, worker = false) {
 export function localTargetHostname(hostname: string, allowLocal: boolean) {
   if (!allowLocal || !localRuntime()) return hostname;
   const loopback =
-    hostname === "localhost" || hostname === "::1" || /^127\./.test(hostname);
+    hostname === "localhost" ||
+    hostname === "::1" ||
+    hostname.startsWith("127.");
   if (process.env.LUX_RUN_ID)
     return loopback ? "host.containers.internal" : hostname;
   return hostname === "host.containers.internal" ? "127.0.0.1" : hostname;

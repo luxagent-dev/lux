@@ -34,7 +34,7 @@ export async function authenticateCustomer(
     /^Bearer +/i,
     "Bearer ",
   );
-  if (/^Bearer lux_oauth_/.test(header)) return authenticateOAuth(request);
+  if (header.startsWith("Bearer lux_oauth_")) return authenticateOAuth(request);
   ensure(
     /^Bearer lux_[A-Za-z0-9_-]{43}$/.test(header),
     "Connect your agent to Lux, or supply a customer API token.",
@@ -68,7 +68,7 @@ export function requiredScope(
     return "credentials";
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
   if (/\/(?:login-)?credentials$/.test(path)) return "credentials";
-  if (method === "DELETE" || /\/cleanup$/.test(path)) return "cleanup";
+  if (method === "DELETE" || path.endsWith("/cleanup")) return "cleanup";
   if (
     /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$/.test(
       path,

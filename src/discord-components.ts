@@ -62,7 +62,7 @@ const row = (...buttons: ButtonBuilder[]) =>
   new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
 const clean = (value: string, limit = 300) =>
   safeText(value)
-    .replace(/([\\*_~|\[\]#])/g, "\\$1")
+    .replace(/([\\*_~|[\]#])/g, "\\$1")
     .slice(0, limit);
 export function finishedRun(run: Run) {
   return ["completed", "stopped", "failed"].includes(run.state);
