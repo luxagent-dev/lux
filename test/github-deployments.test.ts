@@ -20,8 +20,7 @@ import {
 import { seal } from "../src/secrets.ts";
 import { missingServices } from "../src/hosted-runs.ts";
 
-test("GitHub installation is bound to the Lux user and a verified GitHub account", async () => {
-  const originalFetch = globalThis.fetch;
+function configureGithub() {
   process.env.APP_ORIGIN = "https://luxagent.dev";
   process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   process.env.GITHUB_APP_SLUG = "lux-test";
@@ -34,6 +33,11 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
   })
     .privateKey.export({ type: "pkcs8", format: "pem" })
     .toString();
+}
+
+test("GitHub installation is bound to the Lux user and a verified GitHub account", async () => {
+  const originalFetch = globalThis.fetch;
+  configureGithub();
   const agentId = randomUUID();
   const { cookie, url } = installationStart("clerk:alice", agentId);
   const state = new URL(url).searchParams.get("state")!;
@@ -96,6 +100,7 @@ test(
   "deployment rules require repository access, keep account ownership, and deduplicate events",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
   async (t) => {
+    configureGithub();
     const url = process.env.LUX_TEST_DATABASE_URL!;
     assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
     const admin = new Pool({ connectionString: url });
