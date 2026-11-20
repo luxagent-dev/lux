@@ -359,3 +359,21 @@ test("an old workflow retry cannot claim new changes after its deferred lease wa
   entry.mainSha = "new-main";
   assert.equal(await f.queue.selectRelease("old-owner", { attempt: 2 }), null);
 });
+test("durable recovery keeps run identity and proof without copying page bodies into queue history", async () => {
+  const f = fixture();
+  f.bundles.set("queue-production-123-1", {
+    receipt: f.receipt,
+    acceptance: {
+      ...f.acceptance,
+      observation: { body: "page text" },
+      coverage: [{ evidenceIds: ["browser"] }],
+      cleanup: [{ sessions: [] }],
+    },
+  });
+  await reconcileRelease(f.cloud, f.queue, f.state);
+  const saved = f.state.deployed!.acceptance!;
+  assert.equal(saved.runId, "paid-once");
+  assert.equal(saved.chargeStable, true);
+  assert.equal(Object.hasOwn(saved, "observation"), false);
+  assert.equal(Object.hasOwn(saved, "coverage"), false);
+});

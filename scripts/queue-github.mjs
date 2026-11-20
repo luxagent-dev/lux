@@ -141,7 +141,12 @@ export class GithubQueue {
   async load() {
     const ref = await this.api("/git/ref/heads/lux-queue-state");
     this.parent = ref.object.sha;
-    const file = await this.api(`/contents/state.json?ref=${this.parent}`);
+    let file = await this.api(`/contents/state.json?ref=${this.parent}`);
+    if (file.encoding === "none") {
+      assert.match(file.sha, /^[a-f0-9]{40}$/);
+      file = await this.api(`/git/blobs/${file.sha}`);
+      assert.equal(file.encoding, "base64");
+    }
     const state = JSON.parse(Buffer.from(file.content, "base64").toString());
     assert.equal(state.version, 1);
     assert(Array.isArray(state.entries));

@@ -23,6 +23,18 @@ export function validateReleaseReceipts(release, receipt, acceptance) {
   ])
     assert.equal(acceptance[key], true, `Acceptance ${key} is not confirmed.`);
 }
+function durableBundle(bundle) {
+  // Keep the fields needed to resume and verify acceptance. Page bodies,
+  // coverage payloads and cleanup inventories remain in the evidence artifact.
+  const acceptance =
+    bundle.acceptance &&
+    Object.fromEntries(
+      Object.entries(bundle.acceptance).filter(
+        ([key]) => !["observation", "coverage", "cleanup"].includes(key),
+      ),
+    );
+  return { ...bundle, acceptance };
+}
 export async function releaseBundles(cloud, release) {
   const bundles = [];
   if (release.receipt)
@@ -121,7 +133,7 @@ export async function reconcileRelease(
       } catch {
         continue;
       }
-      Object.assign(release, bundle);
+      Object.assign(release, durableBundle(bundle));
       await queue.save();
       await queue.finishRelease(release.owner, true, true, bundle.receipt);
       await cloud.cleanupRelease?.(
@@ -139,7 +151,7 @@ export async function reconcileRelease(
     ) ||
     valid.find((b) => b.acceptance?.runId) ||
     valid[0];
-  if (bundle && !conflict) Object.assign(release, bundle);
+  if (bundle && !conflict) Object.assign(release, durableBundle(bundle));
   // A first attempt with a saved checkpoint before acceptance proves it never
   // admitted paid work. Missing evidence or later attempts cannot prove that.
   const beforeAcceptance =

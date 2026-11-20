@@ -79,11 +79,17 @@ if (["submit", "retry", "status"].includes(mode)) {
     const file = JSON.parse(
       execFileSync(
         "gh",
-        ["api", `repos/${repository}/contents/state.json?ref=lux-queue-state`],
+        [
+          "api",
+          `repos/${repository}/contents/state.json?ref=lux-queue-state`,
+          "-H",
+          "Accept: application/vnd.github.raw+json",
+        ],
         { encoding: "utf8" },
       ),
     );
-    console.log(Buffer.from(file.content, "base64").toString());
+    assert.equal(file.version, 1);
+    console.log(JSON.stringify(file, null, 2));
   }
   process.exit(0);
 }
