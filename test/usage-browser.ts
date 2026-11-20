@@ -166,25 +166,7 @@ try {
             .filter((a) => a.effect?.getTiming().iterations !== Infinity)
             .every((a) => a.playState === "finished");
         });
-        let report = await checkPage(page, policy);
-        if (
-          report.findings.length &&
-          report.findings.every(
-            (finding: { status: string }) => finding.status === "unresolved",
-          )
-        ) {
-          await writeFile(
-            `${output}/${width}-${theme}-${name}-initial.json`,
-            JSON.stringify(report, null, 2),
-          );
-          await page.waitForFunction(async () => {
-            await new Promise<void>((done) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => done())),
-            );
-            return true;
-          });
-          report = await checkPage(page, policy);
-        }
+        const report = await checkPage(page, policy);
         reports.push({ width, theme, name, ...report });
         await writeFile(
           `${output}/${width}-${theme}-${name}.json`,
