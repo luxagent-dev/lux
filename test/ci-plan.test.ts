@@ -1,0 +1,112 @@
+// Failures: transitive consumers are missed, configuration/deletions narrow the
+// suite, web runtime imports evade the graph, or the queue trusts a PR selection.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "lux-ci-plan-"));
+  for (const dir of ["src", "web", "test"]) await mkdir(join(root, dir));
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({
+      type: "module",
+      scripts: {
+        test: "node --test test/*.test.ts",
+        "test:browser": "node --test test/app-browser.ts",
+      },
+    }),
+  );
+  await writeFile(join(root, "src/value.ts"), "export const value = 1;\n");
+  await writeFile(
+    join(root, "src/consumer.ts"),
+    'export { value } from "./value.ts";\n',
+  );
+  await writeFile(join(root, "web/app.tsx"), "export const html = 1;\n");
+  await writeFile(
+    join(root, "test/value.test.ts"),
+    'import test from "node:test"; import assert from "node:assert/strict"; import {value} from "../src/consumer.ts"; test("value",()=>assert.equal(value,1));\n',
+  );
+  await writeFile(
+    join(root, "test/unrelated.test.ts"),
+    'import test from "node:test";test("other",()=>{});\n',
+  );
+  await writeFile(join(root, "test/app-browser.ts"), "export {};\n");
+  execFileSync("git", ["init", "--quiet"], { cwd: root });
+  execFileSync("git", ["add", "."], { cwd: root });
+  const plan = (...changed: string[]) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          resolve("scripts/ci-plan.mjs"),
+          "--root",
+          root,
+          "--changed",
+          ...changed,
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+  return {
+    root,
+    plan,
+    close: () => rm(root, { recursive: true, force: true }),
+  };
+}
+test("PR selection follows transitive imports and includes browser runtime consumers", async () => {
+  const f = await fixture();
+  try {
+    assert.deepEqual(f.plan("src/value.ts").unit, ["test/value.test.ts"]);
+    assert.deepEqual(f.plan("web/app.tsx").browser, ["test/app-browser.ts"]);
+    assert.deepEqual(f.plan("test/unrelated.test.ts").unit, [
+      "test/unrelated.test.ts",
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+test("configuration, deleted sources, and unknown inputs select the full feedback suite", async () => {
+  const f = await fixture();
+  try {
+    for (const name of [
+      "package.json",
+      "src/deleted.ts",
+      "migrations/001.sql",
+    ]) {
+      const plan = f.plan(name);
+      assert.equal(plan.full, true);
+      assert.equal(plan.unit.length, 2);
+      assert.equal(plan.browser.length, 1);
+    }
+  } finally {
+    await f.close();
+  }
+});
+test("a real error hidden from PR selection still fails the full queue command", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(join(f.root, "src/value.ts"), "export const value = 2;\n");
+    const deliberatelyWrongPlan = f.plan("test/unrelated.test.ts");
+    const childEnv = { ...process.env };
+    delete childEnv.NODE_TEST_CONTEXT;
+    const feedback = spawnSync(
+      process.execPath,
+      ["--test", ...deliberatelyWrongPlan.unit],
+      { cwd: f.root, encoding: "utf8", env: childEnv },
+    );
+    assert.equal(feedback.status, 0);
+    const full = spawnSync(
+      process.execPath,
+      ["--test", "test/value.test.ts", "test/unrelated.test.ts"],
+      { cwd: f.root, encoding: "utf8", env: childEnv },
+    );
+    assert.notEqual(full.status, 0);
+    assert.match(full.stdout, /value/);
+  } finally {
+    await f.close();
+  }
+});
