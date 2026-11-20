@@ -8,7 +8,7 @@ import {
   startChatRun,
 } from "../src/chat-run.ts";
 import { slackChatHelp, slackChatPreview } from "../src/chat-preview.ts";
-import { renderDiscord } from "../src/discord-components.ts";
+import { hasDiscordReceipt, renderDiscord } from "../src/discord-components.ts";
 import { runSourceCosts } from "../src/costs.ts";
 import type { PostgresStore } from "../src/postgres.ts";
 import type { Agent, Project } from "../src/domain.ts";
@@ -77,6 +77,76 @@ test("chat preview offers a Start control and stale requests cannot start", asyn
     ),
     /expired/,
   );
+});
+
+// Preview failures: lost task/limits, unsafe link markup, changed controls, or
+// lost delivery receipts could mislead approval or repeat a message after restart.
+test("Discord approval separates the brief and limits without a Help row", () => {
+  const messageId = "12345678901234567890";
+  const agent = {
+    id: randomUUID(),
+    name: "Dailyο",
+    target: "https://trainrot.vercel.app/",
+    task: "Find any user facing bugs you can find",
+    maxMinutes: 1440,
+    maxCostCents: 100,
+    revision: "012345abcdef",
+  };
+  const render = (changes = {}) =>
+    renderDiscord(
+      {
+        text: "",
+        card: {
+          kind: "chat-preview",
+          agent: { ...agent, ...changes },
+          messageId,
+        },
+      },
+      "https://luxagent.dev",
+      `chat-${messageId}`,
+    );
+  const payload = render();
+  const encoded = JSON.stringify(payload);
+  assert.match(encoded, /### Start Dailyο/);
+  assert.match(
+    encoded,
+    /\[trainrot\.vercel\.app\]\(https:\/\/trainrot\.vercel\.app\/\)/,
+  );
+  assert.match(encoded, /Find any user facing bugs you can find/);
+  assert.match(encoded, /24 hours/);
+  assert.match(encoded, /Estimated cost/);
+  assert.match(encoded, /\$1\.00/);
+  assert.doesNotMatch(
+    encoded,
+    /1440 minutes|projected cost|Start agent|"Help"/,
+  );
+  const parts = payload.components[0]!.components;
+  assert(parts.some((part) => part.type === 14));
+  assert.equal(parts.filter((part) => part.type === 1).length, 1);
+  assert(
+    hasDiscordReceipt({ components: payload.components }, `chat-${messageId}`),
+  );
+  assert(
+    !hasDiscordReceipt(
+      { components: payload.components },
+      "chat-999999999999999999",
+    ),
+  );
+  assert.match(JSON.stringify(render({ maxMinutes: 90 })), /1 hour 30 minutes/);
+  assert.match(JSON.stringify(render({ maxMinutes: 1 })), /1 minute/);
+  const missing = JSON.stringify(render({ maxCostCents: 0 }));
+  assert.doesNotMatch(missing, /chat-start/);
+  assert.match(missing, /Set this agent's run limits/);
+  assert.match(missing, /chat-cancel/);
+  const unsafe = JSON.stringify(
+    render({
+      name: "@everyone **Admin**",
+      target: "https://example.test/a_(b)?q=[x]",
+      task: "@everyone <script> **do this**",
+    }),
+  );
+  assert.doesNotMatch(unsafe, /@everyone|<script>/);
+  assert.match(unsafe, /example\.test\/a_%28b%29\?q=%5Bx%5D/);
 });
 
 test("legacy saved agents can appear in a stable preview", () => {
