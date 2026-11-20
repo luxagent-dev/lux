@@ -18,7 +18,14 @@ const changed =
           throw new Error(
             "Supply an exact --base commit or explicit --changed paths.",
           );
-        return git("diff", "--name-only", "-z", args[baseIndex + 1], "HEAD")
+        return git(
+          "diff",
+          "--no-renames",
+          "--name-only",
+          "-z",
+          args[baseIndex + 1],
+          "HEAD",
+        )
           .split("\0")
           .filter(Boolean);
       })();

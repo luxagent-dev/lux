@@ -2,9 +2,17 @@
 // suite, web runtime imports evade the graph, or the queue trusts a PR selection.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  rm,
+  rename,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 
 async function fixture() {
@@ -128,5 +136,79 @@ test("a real error hidden from PR selection still fails the full queue command",
     ]);
   } finally {
     await f.close();
+  }
+});
+
+test("blobless checkout selection needs no old blobs or saved credentials", async () => {
+  const f = await fixture();
+  const clone = await mkdtemp(join(tmpdir(), "lux-ci-partial-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: f.root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  try {
+    git("config", "user.name", "Partial clone check");
+    git("config", "user.email", "check@local.invalid");
+    git("config", "uploadpack.allowFilter", "true");
+    await writeFile(
+      join(f.root, "src/old.ts"),
+      Array.from(
+        { length: 100 },
+        (_, i) => `export const value${i} = ${i};`,
+      ).join("\n"),
+    );
+    git("add", ".");
+    git("commit", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    await rename(join(f.root, "src/old.ts"), join(f.root, "src/new.ts"));
+    await writeFile(
+      join(f.root, "src/new.ts"),
+      Array.from(
+        { length: 100 },
+        (_, i) => `export const value${i} = ${i + 1};`,
+      ).join("\n"),
+    );
+    git("add", ".");
+    git("commit", "-m", "rename");
+    execFileSync(
+      "git",
+      [
+        "clone",
+        "--filter=blob:none",
+        "--no-checkout",
+        "--no-local",
+        pathToFileURL(f.root).href,
+        clone,
+      ],
+      { stdio: "pipe" },
+    );
+    execFileSync("git", ["checkout", "--detach", "HEAD"], {
+      cwd: clone,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "remote",
+        "set-url",
+        "origin",
+        pathToFileURL(join(clone, "offline")).href,
+      ],
+      { cwd: clone },
+    );
+    const plan = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [resolve("scripts/ci-plan.mjs"), "--root", clone, "--base", base],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(plan.full, true);
+    assert.equal(plan.unit.length, 2);
+  } finally {
+    await f.close();
+    await rm(clone, { recursive: true, force: true });
   }
 });
