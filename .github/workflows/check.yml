@@ -13,8 +13,6 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
-    outputs:
-      unit: ${{ steps.plan.outputs.unit }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,8 +59,7 @@ jobs:
           retention-days: 30
 
   affected:
-    needs: test
-    if: github.event_name == 'pull_request' && needs.test.outputs.unit == 'true'
+    if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 3
     env:
@@ -75,15 +72,25 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - uses: ./.github/actions/dependencies
+      - name: Select affected PR tests
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p test-results
+          node scripts/ci-plan.mjs --base "$BASE_SHA" > test-results/ci-plan.json
+          node --input-type=module - <<'JS'
+          import {readFileSync,appendFileSync} from 'node:fs';
+          const plan=JSON.parse(readFileSync('test-results/ci-plan.json','utf8'));
+          appendFileSync(process.env.GITHUB_OUTPUT,`unit=${plan.unit.length>0}\n`);
+          JS
       - uses: ./.github/actions/browser-tools
-      - uses: actions/download-artifact@v4
-        with:
-          name: ci-plan
-          path: test-results
+        if: steps.plan.outputs.unit == 'true'
       - name: Run affected tests with isolated local services
+        if: steps.plan.outputs.unit == 'true'
         run: node scripts/local.ts preflight
       - run: scripts/ci-clean-local.sh
-        if: always()
+        if: always() && steps.plan.outputs.unit == 'true'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
