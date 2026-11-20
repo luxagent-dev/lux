@@ -2,7 +2,7 @@
 // suite, web runtime imports evade the graph, or the queue trusts a PR selection.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -101,11 +101,31 @@ test("a real error hidden from PR selection still fails the full queue command",
     assert.equal(feedback.status, 0);
     const full = spawnSync(
       process.execPath,
-      ["--test", "test/value.test.ts", "test/unrelated.test.ts"],
+      [
+        resolve("scripts/test-suite.mjs"),
+        "unit",
+        "test/value.test.ts",
+        "test/unrelated.test.ts",
+      ],
       { cwd: f.root, encoding: "utf8", env: childEnv },
     );
     assert.notEqual(full.status, 0);
     assert.match(full.stdout, /value/);
+    const receipt = JSON.parse(
+      await readFile(join(f.root, "test-results/suite-unit.json"), "utf8"),
+    );
+    assert.equal(receipt.passed, false);
+    const timings = JSON.parse(
+      await readFile(join(f.root, "test-results/durations-unit.json"), "utf8"),
+    );
+    assert.equal(timings.files.length, 2);
+    assert(
+      timings.files.every((file: { elapsedMs: number }) => file.elapsedMs > 0),
+    );
+    assert.deepEqual(receipt.files, [
+      "test/value.test.ts",
+      "test/unrelated.test.ts",
+    ]);
   } finally {
     await f.close();
   }

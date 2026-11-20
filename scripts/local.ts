@@ -695,7 +695,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
         action === "test"
           ? ["scripts/verify.mjs"]
           : process.env.LUX_TEST_PLAN
-            ? ["scripts/test-selected.mjs", "unit"]
+            ? ["scripts/test-suite.mjs", "unit"]
             : ["--run", "test"],
         {
           ...process.env,
