@@ -49,9 +49,9 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .next/cache
-          key: ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('package-lock.json') }}-${{ github.sha }}-${{ inputs.candidate }}
+          key: ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-${{ github.sha }}-${{ inputs.candidate }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('package-lock.json') }}-
+            ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-
       - name: Restore the Chromium binary
         id: browser-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -67,7 +67,7 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ steps.browser-cache.outputs.cache-primary-key }}
       - run: scripts/ci-clean-local.sh
-      - run: npm run test:local
+      - run: bun run test:local
       - name: Save the Next.js compiler cache
         if: always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -120,7 +120,7 @@ jobs:
           overwrite: true
           path: receipt.json
           retention-days: 30
-      - run: npm run local:stop
+      - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()

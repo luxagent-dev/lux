@@ -18,14 +18,14 @@ const preflight = [
   ],
 ];
 const checks = [
-  ["npm", ["run", "format:check"]],
-  ["npm", ["run", "check"]],
-  ["npm", ["test"]],
-  ["npm", ["run", "build"]],
-  ["npm", ["run", "build:local"]],
-  ["npm", ["run", "test:browser"]],
+  ["bun", ["run", "format:check"]],
+  ["bun", ["run", "check"]],
+  ["bun", ["run", "test"]],
+  ["bun", ["run", "build"]],
+  ["bun", ["run", "build:local"]],
+  ["bun", ["run", "test:browser"]],
   ["node", ["test/traces-browser.ts"]],
-  ["npm", ["run", "test:hosted-browser"]],
+  ["bun", ["run", "test:hosted-browser"]],
 ];
 const worker = [
   engine,

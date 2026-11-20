@@ -161,7 +161,7 @@ async function clerkEnvironment() {
     values = parseEnv(await readFile(resolve(root, ".env.local"), "utf8"));
   } catch {
     throw new Error(
-      "Create .env.local with Clerk development keys. Run npm run local:help for the required settings.",
+      "Create .env.local with Clerk development keys. Run bun run local:help for the required settings.",
     );
   }
   if (
@@ -614,27 +614,27 @@ export async function main(action = process.argv[2] || "up") {
   if (action === "help") {
     console.log(`Local Lux uses the production Next.js app, PostgreSQL, encrypted S3 storage, and the production worker in Podman.
 
-1. Install Node.js 24, npm dependencies, and Podman. Start your Podman machine on macOS. On Linux, also install passt (the pasta network helper).
+1. Install Node.js 24, Bun dependencies, and Podman. Start your Podman machine on macOS. On Linux, also install passt (the pasta network helper).
 2. Create .env.local with these Clerk DEVELOPMENT settings:
    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
    CLERK_SECRET_KEY=sk_test_...
    CLERK_WEBHOOK_SIGNING_SECRET=whsec_...
    LUX_CLERK_RELAY_TOKEN=c_... (optional managed relay)
-3. Run npm run start:local. Open http://localhost:3100 and sign in.
+3. Run bun run start:local. Open http://localhost:3100 and sign in.
 4. Save your own OpenAI key in account settings. Real agent runs incur model costs.
 
 Use a Clerk development instance configured for localhost. For a managed relay, install the Clerk CLI and run clerk webhooks token once. Save that token as LUX_CLERK_RELAY_TOKEN in .env.local. Add https://webhooks.clerk.com/in/TOKEN/ as a development webhook endpoint for user.deleted, then save its signing secret. start:local starts and stops the relay with the app. You can also use your own webhook forwarder.
 Set LUX_PODMAN_CONNECTION to select an existing Podman connection.
 For a target on this computer, use its normal localhost URL and allow local network access in its project. The worker maps loopback URLs to this computer.
-Ctrl-C stops this app and its containers. npm run local:stop also stops containers after an interrupted session.
-npm run test:live runs two bounded paid model checks through the local API. Set LUX_LOCAL_API_TOKEN in .env.local first; it needs read, write, run, and cleanup scopes.
+Ctrl-C stops this app and its containers. bun run local:stop also stops containers after an interrupted session.
+bun run test:live runs two bounded paid model checks through the local API. Set LUX_LOCAL_API_TOKEN in .env.local first; it needs read, write, run, and cleanup scopes.
 Records and keys stay in .lux-local/config.json and the named Podman volumes. Back up all three together. Old SQLite files stay untouched.
-npm run test:local runs the offline local infrastructure checks. It does not need Clerk or OpenAI keys.
+bun run test:local runs the offline local infrastructure checks. It does not need Clerk or OpenAI keys.
 The local scheduler runs only while start:local runs. Workers have independent hard time limits.`);
     return;
   }
   if (!["up", "stop", "status", "test", "preflight"].includes(action))
-    throw new Error("Unknown local command. Run npm run local:help.");
+    throw new Error("Unknown local command. Run bun run local:help.");
   if (process.env.VERCEL)
     throw new Error("Local services cannot run on Vercel.");
   process.env.LUX_RUNTIME = "local";
@@ -850,7 +850,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
     // Leave interrupted jobs durable for the next start. Never claim target or provider cleanup.
     await stop().catch(() => {
       console.error(
-        "Local container stop failed. Run npm run local:stop after Podman is available.",
+        "Local container stop failed. Run bun run local:stop after Podman is available.",
       );
       process.exitCode = 1;
     });

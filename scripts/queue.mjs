@@ -67,7 +67,7 @@ if (["submit", "retry", "status"].includes(mode)) {
       { stdio: "inherit" },
     );
     console.log(
-      "Submitted. Use npm run queue:status to read merge and production results.",
+      "Submitted. Use bun run queue:status to read merge and production results.",
     );
   } else {
     const file = JSON.parse(

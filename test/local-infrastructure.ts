@@ -975,7 +975,7 @@ try {
     "/tmp/lux-worker-24-hours.json",
     JSON.stringify(
       {
-        command: "npm run test:local",
+        command: "bun run test:local",
         maxMinutes: run.snapshot.agent.maxMinutes,
         deadline: run.deadline,
         workerExpiresAt,
