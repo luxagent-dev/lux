@@ -4,25 +4,31 @@ if [[ "$(uname -s)" == Darwin ]]; then
   command -v ffmpeg >/dev/null
   command -v podman >/dev/null
   test -x '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-  npx --no-install playwright install --only-shell chromium
+  node node_modules/playwright/cli.js install --only-shell chromium
   exit 0
 fi
 
 missing=()
-for tool in podman:podman pasta:passt slirp4netns:slirp4netns ffmpeg:ffmpeg; do
+tools=(ffmpeg:ffmpeg)
+if [[ "${1:-full}" != browser ]]; then
+  tools+=(podman:podman pasta:passt slirp4netns:slirp4netns)
+fi
+for tool in "${tools[@]}"; do
   if ! command -v "${tool%%:*}" >/dev/null; then
     missing+=("${tool#*:}")
   fi
 done
-apt=(sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+apt=(sudo apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+if [[ -n "${LUX_APT_CACHE:-}" ]]; then
+  mkdir -p "$LUX_APT_CACHE/partial"
+  apt+=(-o "Dir::Cache::archives=$LUX_APT_CACHE")
+fi
 if [[ ${#missing[@]} -gt 0 ]]; then
-  if ! "${apt[@]}" install --no-install-recommends -y "${missing[@]}"; then
-    "${apt[@]}" update
-    "${apt[@]}" install --no-install-recommends -y "${missing[@]}"
-  fi
+  "${apt[@]}" update
+  "${apt[@]}" install --no-install-recommends -y "${missing[@]}"
 fi
 
-npx --no-install playwright install --only-shell chromium
+node node_modules/playwright/cli.js install --only-shell chromium
 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 smoke='import {chromium} from "playwright"; const browser = await chromium.launch(); await browser.close();'
 log="$(mktemp)"
@@ -34,5 +40,5 @@ cat "$log" >&2
 if ! grep -Eq 'Host system is missing dependencies|error while loading shared libraries|Missing libraries:' "$log"; then
   exit 1
 fi
-npx --no-install playwright install-deps chromium
+node node_modules/playwright/cli.js install-deps chromium
 node --input-type=module -e "$smoke"

@@ -21,13 +21,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
       - uses: ./.github/actions/dependencies
-      - run: bash scripts/ci-browser-tools.sh
+      - uses: ./.github/actions/browser-tools
       - name: Record the toolchain
         run: |
           node --version
           podman --version
-          npx --no-install playwright --version
+          node node_modules/playwright/cli.js --version
           ffmpeg -version
       - name: Exercise the complete offline integration gate
         run: bun run test:local

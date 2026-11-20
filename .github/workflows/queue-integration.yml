@@ -52,20 +52,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-${{ github.sha }}-${{ inputs.candidate }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-
-      - name: Restore the Chromium binary
-        id: browser-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-chromium-${{ hashFiles('node_modules/playwright-core/browsers.json') }}
-      - name: Install worker and browser tools
-        run: bash scripts/ci-browser-tools.sh
-      - name: Save the Chromium binary
-        if: steps.browser-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
+      - uses: ./.github/actions/browser-tools
       - run: scripts/ci-clean-local.sh
       - run: bun run test:local
       - name: Save the Next.js compiler cache

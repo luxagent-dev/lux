@@ -1,0 +1,48 @@
+name: Locked browser tools
+description: Restore Chromium and Ubuntu packages seeded by main
+inputs:
+  mode:
+    default: full
+    description: full or browser
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      run: echo "version=${ImageVersion:-ubuntu-24.04}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      id: apt
+      with:
+        path: ${{ runner.temp }}/lux-apt-cache
+        key: apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('scripts/ci-browser-tools.sh') }}
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      id: browser
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-${{ runner.arch }}-chromium-${{ hashFiles('node_modules/playwright-core/browsers.json') }}
+    - shell: bash
+      run: bash scripts/ci-browser-tools.sh "$TOOLS_MODE"
+      env:
+        TOOLS_MODE: ${{ inputs.mode }}
+        LUX_APT_CACHE: ${{ runner.temp }}/lux-apt-cache
+    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+      with:
+        path: ${{ runner.temp }}/lux-apt-cache
+        key: ${{ steps.apt.outputs.cache-primary-key }}
+    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: github.ref == 'refs/heads/main' && steps.browser.outputs.cache-hit != 'true'
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.browser.outputs.cache-primary-key }}
+    - shell: bash
+      run: |
+        mkdir -p test-results
+        node --input-type=module - <<'JS'
+        import {writeFileSync} from 'node:fs';
+        writeFileSync('test-results/ci-cache.json', JSON.stringify({apt:process.env.APT_HIT==='true', chromium:process.env.BROWSER_HIT==='true', image:process.env.IMAGE},null,2)+'\n');
+        JS
+      env:
+        APT_HIT: ${{ steps.apt.outputs.cache-hit }}
+        BROWSER_HIT: ${{ steps.browser.outputs.cache-hit }}
+        IMAGE: ${{ steps.image.outputs.version }}
