@@ -426,16 +426,8 @@ try {
   costs = estimate();
   state.usage = ledger();
   const result = await promisify(execFile)(
-    "npm",
-    [
-      "run",
-      "--silent",
-      "lint:ui",
-      "--",
-      "--ready",
-      "[data-usage-ready]",
-      "--json",
-    ],
+    "bun",
+    ["run", "--silent", "lint:ui", "--ready", "[data-usage-ready]", "--json"],
     {
       env: { ...process.env, LUX_UI_URL: app.origin + "/#usage" },
       timeout: 60000,

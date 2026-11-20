@@ -1340,12 +1340,11 @@ try {
   reset();
   if (!headingOnly && !tooltipsOnly && !recordFindings) {
     const result = await promisify(execFile)(
-      "npm",
+      "bun",
       [
         "run",
         "--silent",
         "lint:ui",
-        "--",
         "--ready",
         "[data-review-ready]",
         "--interactions",

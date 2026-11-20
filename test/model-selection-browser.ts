@@ -212,8 +212,8 @@ try {
   );
   try {
     const cli = await promisify(execFile)(
-      "npm",
-      ["run", "--silent", "lint:ui", "--", "--json"],
+      "bun",
+      ["run", "--silent", "lint:ui", "--json"],
       {
         env: { ...process.env, LUX_UI_URL: `${app.origin}/#agent/${agent.id}` },
         timeout: 60000,

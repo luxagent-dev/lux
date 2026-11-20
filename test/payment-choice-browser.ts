@@ -235,8 +235,8 @@ try {
     }
   await writeFile(`${output}/report.json`, JSON.stringify(audits, null, 2));
   const cli = await promisify(execFile)(
-    "npm",
-    ["run", "--silent", "lint:ui", "--", "--json"],
+    "bun",
+    ["run", "--silent", "lint:ui", "--json"],
     {
       env: { ...process.env, LUX_UI_URL: app.origin },
       timeout: 60000,

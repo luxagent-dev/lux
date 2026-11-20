@@ -17,16 +17,21 @@ const preflight = [
     { DATABASE_URL: process.env.LUX_TEST_DATABASE_URL },
   ],
 ];
-const checks = [
+// Every lane is mandatory. Only artifact consumers wait for a producer.
+const quality = [
   ["bun", ["run", "lint"]],
   ["bun", ["run", "format:check"]],
   ["bun", ["run", "check"]],
-  ["bun", ["run", "test"]],
+];
+const tests = ["bun", ["run", "test"]];
+const hosted = [
   ["bun", ["run", "build"]],
+  ["bun", ["run", "test:hosted-browser"]],
+];
+const browser = [
   ["bun", ["run", "build:local"]],
   ["bun", ["run", "test:browser"]],
   ["node", ["test/traces-browser.ts"]],
-  ["bun", ["run", "test:hosted-browser"]],
 ];
 const worker = [
   engine,
@@ -86,7 +91,7 @@ async function run([command, args, environment], logPath) {
   const startedAt = new Date().toISOString();
   const start = performance.now();
   if (!logPath && process.env.GITHUB_ACTIONS)
-    console.log(`::group::${command} ${args.join(" ")}`);
+    console.log(`Starting ${command} ${args.join(" ")}`);
   const fd = logPath ? openSync(logPath, "w") : null;
   const task = { state: "running", child: null, timer: null };
   let exitCode = 1;
@@ -136,7 +141,6 @@ async function run([command, args, environment], logPath) {
       writeFile("test-results/verification.json", snapshot),
     );
     await receiptWrites;
-    if (!logPath && process.env.GITHUB_ACTIONS) console.log("::endgroup::");
   }
   if (exitCode) {
     if (logPath) process.stderr.write(await readFile(logPath, "utf8"));
@@ -153,11 +157,17 @@ async function sequence(list) {
 }
 let lanes = [];
 try {
-  // Both lanes require a healthy disposable database. The worker context contains
+  // All lanes require a healthy disposable database. The worker context contains
   // only package files and src; tests and web builds do not change those inputs.
   await sequence(preflight);
   if (!failureCode) {
-    lanes = [sequence(checks), run(worker, "test-results/worker-build.log")];
+    lanes = [
+      ...quality.map((check) => run(check)),
+      run(tests),
+      sequence(hosted),
+      sequence(browser),
+      run(worker, "test-results/worker-build.log"),
+    ];
     await Promise.all(lanes);
   }
 } catch (error) {
