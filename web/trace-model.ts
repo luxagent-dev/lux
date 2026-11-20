@@ -17,7 +17,7 @@ export function traceContent(value: unknown): unknown {
 // A preview can end inside a JSON object. Show a complete instruction when it
 // is present. Keep the remaining context in the saved content disclosure.
 function previewText(value = "") {
-  if (!/^\s*[\[{]/.test(value)) return value;
+  if (!/^\s*[[{]/.test(value)) return value;
   const instruction = text(object(traceContent(value)).instruction);
   if (instruction) return instruction;
   const match = value.match(/"instruction"\s*:\s*("(?:[^"\\]|\\.)*")/);

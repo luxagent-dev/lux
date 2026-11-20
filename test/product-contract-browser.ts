@@ -10,11 +10,11 @@ import { createLux } from "./local-server.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-contract-"));
 const app = await createLux({ directory, worker: false, port: 0 });
 const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const browser = await chromium.launch({
-  ...(process.platform === "darwin" && existsSync(chrome)
+const browser = await chromium.launch(
+  process.platform === "darwin" && existsSync(chrome)
     ? { executablePath: chrome }
-    : {}),
-});
+    : {},
+);
 try {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 900 },

@@ -1,5 +1,5 @@
 import { ensure } from "./domain.ts";
-import type { Run, Snapshot } from "./domain.ts";
+import type { Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";

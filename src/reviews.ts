@@ -273,6 +273,7 @@ export function reviewMediaPath(src: string, repository: string, sha: string) {
   ensure(
     path.length < 500 &&
       path.split("/").every((p) => p && p !== "." && p !== "..") &&
+      // oxlint-disable-next-line no-control-regex -- Reject control characters in untrusted paths or commands.
       !/[\\\u0000-\u001f]/.test(path) &&
       /\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(path),
     "Unsupported evidence file.",

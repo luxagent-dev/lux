@@ -5,7 +5,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { migrate } from "../scripts/migrate.ts";
-import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
+import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { customerRequest } from "../src/customer-requests.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { workerAPI } from "../src/worker-api.ts";

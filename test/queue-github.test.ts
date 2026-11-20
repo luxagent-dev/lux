@@ -21,7 +21,7 @@ test("the queue authenticates as its app and stores state with a commit guard", 
       return Response.json({ token: "installation-token" });
     }
     assert.equal(
-      (options?.headers as Record<string, string>).authorization,
+      (options?.headers as Record<string, string> | undefined)?.authorization,
       "Bearer installation-token",
     );
     if (path.endsWith("/git/ref/heads/lux-queue-state"))

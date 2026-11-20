@@ -17,7 +17,7 @@
     "check": "bun check --no-script",
     "build": "next build",
     "build:local": "node scripts/build-web.mjs",
-    "format:check": "oxfmt --ignore-path /dev/null --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json",
+    "format:check": "oxfmt --ignore-path /dev/null --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "test:browser": "node --test --test-concurrency=2 --test-timeout=600000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/browser.xml test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
@@ -37,7 +37,8 @@
     "lint:ui:reviews": "LUX_UI_URL=\"${LUX_UI_URL:-http://127.0.0.1:3100/#reviews}\" bun run --silent lint:ui -- --ready '[data-review-ready]' --interactions test/review-tooltip-interactions.json",
     "test:repair": "node --test test/repair.test.ts test/repair-hosted.test.ts && node test/repair-browser.ts && node test/review-browser.ts",
     "test:models:browser": "node test/model-selection-browser.ts",
-    "pretest:browser": "node -e \"require('node:fs').mkdirSync('test-results', {recursive:true})\""
+    "pretest:browser": "node -e \"require('node:fs').mkdirSync('test-results', {recursive:true})\"",
+    "lint": "oxlint --deny-warnings src web app scripts test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
@@ -71,6 +72,7 @@
     "esbuild": "^0.25.10",
     "lintapple": "0.1.17",
     "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
     "typescript": "^5.9.3"
   },
   "engines": {

@@ -15,7 +15,7 @@ import { Podman, podman } from "../src/podman.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { enqueue, command, continueRun } from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
-import { failure, hostedAPI, csrf } from "../src/hosted-api.ts";
+import { failure, hostedAPI } from "../src/hosted-api.ts";
 import { seal, digest } from "../src/secrets.ts";
 import {
   MODEL,

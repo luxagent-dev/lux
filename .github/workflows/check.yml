@@ -21,6 +21,8 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/dependencies
       - if: github.event_name == 'pull_request'
+        run: bun run lint
+      - if: github.event_name == 'pull_request'
         run: bun run format:check
       - if: github.event_name == 'pull_request'
         run: bun run check

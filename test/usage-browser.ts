@@ -1,7 +1,7 @@
 import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import type { RequestListener } from "node:http";
-import { execFileSync, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
