@@ -692,7 +692,11 @@ The local scheduler runs only while start:local runs. Workers have independent h
     if (stopping) return;
     if (action === "test" || action === "preflight") {
       await command(
-        action === "test" ? ["scripts/verify.mjs"] : ["--run", "test"],
+        action === "test"
+          ? ["scripts/verify.mjs"]
+          : process.env.LUX_TEST_PLAN
+            ? ["scripts/test-selected.mjs", "unit"]
+            : ["--run", "test"],
         {
           ...process.env,
           LUX_RUNTIME: "hosted",

@@ -28,5 +28,5 @@ jobs:
         if: always()
         with:
           name: ci-cache-${{ github.run_id }}
-          path: test-results/ci-cache.json
+          path: test-results/ci-*.json
           retention-days: 14
