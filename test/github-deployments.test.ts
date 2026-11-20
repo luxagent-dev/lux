@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import { randomUUID } from "node:crypto";
@@ -20,8 +20,9 @@ import {
 import { seal } from "../src/secrets.ts";
 import { missingServices } from "../src/hosted-runs.ts";
 
-test("GitHub installation is bound to the Lux user and a verified GitHub account", async () => {
-  const originalFetch = globalThis.fetch;
+const initialEnvironment = { ...process.env };
+const initialFetch = globalThis.fetch;
+beforeEach(() => {
   process.env.APP_ORIGIN = "https://luxagent.dev";
   process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   process.env.GITHUB_APP_SLUG = "lux-test";
@@ -34,6 +35,17 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
   })
     .privateKey.export({ type: "pkcs8", format: "pem" })
     .toString();
+});
+afterEach(() => {
+  for (const name of Object.keys(process.env)) {
+    if (!(name in initialEnvironment)) delete process.env[name];
+  }
+  Object.assign(process.env, initialEnvironment);
+  globalThis.fetch = initialFetch;
+});
+
+test("GitHub installation is bound to the Lux user and a verified GitHub account", async () => {
+  const originalFetch = globalThis.fetch;
   const agentId = randomUUID();
   const { cookie, url } = installationStart("clerk:alice", agentId);
   const state = new URL(url).searchParams.get("state")!;
