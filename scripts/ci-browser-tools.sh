@@ -21,7 +21,7 @@ done
 apt=(sudo apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
 if [[ -n "${LUX_APT_CACHE:-}" ]]; then
   mkdir -p "$LUX_APT_CACHE/partial"
-  apt+=(-o "Dir::Cache::archives=$LUX_APT_CACHE")
+  apt+=(-o "Dir::Cache::archives=$LUX_APT_CACHE" -o APT::Keep-Downloaded-Packages=true)
 fi
 if [[ ${#missing[@]} -gt 0 ]]; then
   "${apt[@]}" update
