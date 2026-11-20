@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   select:
-    if: vars.QUEUE_ENABLED == 'true'
+    if: vars.QUEUE_ENABLED == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: Queue control
@@ -35,11 +35,13 @@ jobs:
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
           QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
           QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
+          QUEUE_PRODUCTION_HOLD: ${{ vars.QUEUE_PRODUCTION_HOLD }}
+          QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: queue-selection-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-selection.json
-          retention-days: 30
+          retention-days: 90
   deploy:
     needs: select
     if: needs.select.outputs.selected == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
@@ -51,6 +53,7 @@ jobs:
       RELEASE_MAIN_SHA: ${{ needs.select.outputs.mainSha }}
       QUEUE_INTEGRATION_RUN_ID: ${{ needs.select.outputs.integrationRunId }}
       QUEUE_RELEASE: "true"
+      LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,15 +76,32 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman
           bun add --global vercel@63.1.2
+      - name: Read the selected release identity
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-selection-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Record release start
+        working-directory: source
+        run: node ../control/scripts/release-progress.mjs selected
+      - name: Recover the same release attempt
+        id: recover
+        working-directory: source
+        run: node ../control/scripts/queue-recover.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Read the checked worker artifact
+        if: steps.recover.outputs.recovered != 'true'
         working-directory: source
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$QUEUE_INTEGRATION_RUN_ID" -R gholtzap/lux --name "queue-worker-$RELEASE_SHA"
       - name: Confirm the checked worker archive and source
+        if: steps.recover.outputs.recovered != 'true'
         working-directory: source
         run: node ../control/scripts/queue-worker.mjs
       - name: Check production access
+        if: steps.recover.outputs.completed != 'true'
         run: node control/scripts/release-preflight.mjs
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -90,16 +110,12 @@ jobs:
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
-      - name: Recover the same release attempt
-        id: recover
-        working-directory: source
-        run: node ../control/scripts/queue-recover.mjs
-        env:
-          GH_TOKEN: ${{ github.token }}
       - name: Prepare the selected production build
         if: steps.recover.outputs.recovered != 'true'
         working-directory: source
-        run: node ../control/scripts/release.mjs prepare
+        run: |
+          node ../control/scripts/release-progress.mjs preparing
+          node ../control/scripts/release.mjs prepare
         env:
           GH_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -108,8 +124,11 @@ jobs:
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       - name: Promote the selected production build
+        if: steps.recover.outputs.completed != 'true'
         working-directory: source
-        run: node ../control/scripts/release.mjs promote
+        run: |
+          node ../control/scripts/release-progress.mjs promoting
+          node ../control/scripts/release.mjs promote
         env:
           GH_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -118,8 +137,11 @@ jobs:
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       - name: Verify the released application and final billing
+        if: steps.recover.outputs.completed != 'true'
         working-directory: source
-        run: node ../control/scripts/release-acceptance.mjs
+        run: |
+          node ../control/scripts/release-progress.mjs accepting
+          node ../control/scripts/release-acceptance.mjs
         env:
           LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
           FLY_APP: ${{ secrets.FLY_APP }}
@@ -140,13 +162,14 @@ jobs:
         with:
           name: queue-production-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            source/release-outcome.json
             source/release-receipt.json
             source/release-acceptance.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 90
   finish:
     needs: [select, deploy]
-    if: always() && needs.select.outputs.selected == 'true' && needs.deploy.result != 'skipped'
+    if: always() && needs.select.outputs.selected == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: Queue control
@@ -161,10 +184,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
-      - name: Read this attempt's production receipts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-production-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - run: node scripts/queue.mjs finish-release
         env:
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
@@ -175,4 +194,4 @@ jobs:
         with:
           name: queue-finished-${{ github.run_id }}-${{ github.run_attempt }}
           path: queue-receipt.json
-          retention-days: 30
+          retention-days: 90

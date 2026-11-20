@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
-/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string}} Release */
+/** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,error?:string}} Acceptance */
+/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string}} Release */
 /** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
@@ -151,15 +152,14 @@ export class Queue {
       "Merged. Waiting for the production release receipt.",
     );
   }
-  async selectRelease(owner) {
+  async selectRelease(owner, { held = false, attempt = 1 } = {}) {
+    assert(Number.isSafeInteger(attempt) && attempt > 0);
+    if (held) return null;
     if (this.state.release)
       return this.state.release.owner === owner ? this.state.release : null;
     if (
-      this.state.entries.some(
-        (e) =>
-          ["verified", "release-failed"].includes(e.phase) &&
-          e.release?.owner === owner,
-      )
+      attempt > 1 ||
+      this.state.entries.some((e) => e.release?.owner === owner)
     )
       return null;
     const pending = this.state.entries.filter((e) => e.phase === "merged");
@@ -180,6 +180,7 @@ export class Queue {
       prs: selected.map((e) => e.number),
       heads: selected.map((e) => e.head),
       selectedAt: new Date().toISOString(),
+      phase: "selected",
     };
     this.state.release = release;
     for (const e of selected) e.phase = "releasing";
@@ -217,6 +218,30 @@ export class Queue {
     );
     return entry;
   }
+  async deferRelease(owner) {
+    const release = this.state.release;
+    assert.equal(release?.owner, owner);
+    release.phase = "deferred";
+    release.cleanupComplete = true;
+    const entries = this.state.entries.filter((e) =>
+      release.prs.some(
+        (number, index) =>
+          e.number === number && e.head === release.heads[index],
+      ),
+    );
+    for (const entry of entries) {
+      entry.phase = "merged";
+      entry.release = { ...release };
+    }
+    this.state.release = null;
+    await this.save();
+    for (const entry of entries)
+      await this.notify(
+        entry,
+        "merged",
+        "Deployment was held before it started. Waiting for release admission.",
+      );
+  }
   async abandonRelease() {
     const release = this.state.release;
     assert(
@@ -224,47 +249,61 @@ export class Queue {
       "Confirm release failure and cleanup before releasing its owner.",
     );
     release.abandonedAt = new Date().toISOString();
-    for (const entry of this.state.entries.filter((e) =>
+    const entries = this.state.entries.filter((e) =>
       release.prs.some(
         (number, index) =>
           number === e.number && release.heads[index] === e.head,
       ),
-    )) {
+    );
+    for (const entry of entries) {
       entry.phase = "release-failed";
       entry.release = { ...release };
-      await this.notify(
-        entry,
-        "failure",
-        "Production verification failed. Cleanup is confirmed. The release was closed by an operator.",
-      );
     }
     this.state.release = null;
     await this.save();
+    for (const entry of entries)
+      await this.notify(
+        entry,
+        "failure",
+        "Production release failed. Cleanup is confirmed; review the saved receipt.",
+      );
   }
   async finishRelease(owner, passed, cleanupComplete, receipt = {}) {
     const release = this.state.release;
     assert(release?.owner === owner, "This job does not own the release.");
+    release.phase =
+      passed && cleanupComplete
+        ? "verified"
+        : cleanupComplete
+          ? "failed"
+          : "blocked";
     release.cleanupComplete = cleanupComplete;
     release.passed = passed;
+    if (passed) delete release.error;
     release.receipt = receipt;
+    const entries = this.state.entries.filter((e) =>
+      release.prs.some(
+        (number, index) =>
+          number === e.number && release.heads[index] === e.head,
+      ),
+    );
     if (passed && cleanupComplete) {
-      for (const e of this.state.entries.filter((e) =>
-        release.prs.some(
-          (number, index) =>
-            number === e.number && release.heads[index] === e.head,
-        ),
-      )) {
+      for (const e of entries) {
         e.phase = "verified";
         e.release = { ...release };
-        await this.notify(
-          e,
-          "verified",
-          "Production deployment, billing, and cleanup passed.",
-        );
       }
       this.state.deployed = { ...release };
       this.state.release = null;
     }
     await this.save();
+    if (passed && cleanupComplete)
+      await this.cloud.resolveReleaseAlert?.(release);
+    if (passed && cleanupComplete)
+      for (const entry of entries)
+        await this.notify(
+          entry,
+          "verified",
+          "Production deployment, billing, and cleanup passed.",
+        );
   }
 }

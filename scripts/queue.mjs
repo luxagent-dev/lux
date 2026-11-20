@@ -1,23 +1,29 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { releaseAdmission } from "./release-allowance.mjs";
+import { reconcileRelease, closeAuditedRelease } from "./queue-reconcile.mjs";
 import { Queue } from "./queue-core.mjs";
 import { GithubQueue, repository } from "./queue-github.mjs";
 
 const mode = process.argv[2];
-if (mode === "abandon") {
+if (["abandon", "reconcile", "audit"].includes(mode)) {
   execFileSync(
     "gh",
     [
       "workflow",
       "run",
-      "queue.yml",
+      mode === "audit" ? "queue-recovery.yml" : "queue.yml",
       "-R",
       repository,
       "--ref",
       "main",
-      "-f",
-      "operation=abandon-release",
+      ...(mode === "audit"
+        ? []
+        : [
+            "-f",
+            `operation=${mode === "abandon" ? "abandon-release" : "reconcile-release"}`,
+          ]),
     ],
     { stdio: "inherit" },
   );
@@ -95,7 +101,10 @@ if (mode === "init") {
 }
 const state = await cloud.load(),
   queue = new Queue(cloud, state);
+const admission = releaseAdmission();
+if (admission.state === "held") console.log(`::notice::${admission.reason}`);
 if (mode === "controller") {
+  await reconcileRelease(cloud, queue, state);
   const event = JSON.parse(
     await readFile(process.env.GITHUB_EVENT_PATH, "utf8"),
   );
@@ -129,11 +138,15 @@ if (mode === "controller") {
   if (
     state.entries.some((e) => e.phase === "merged") &&
     !state.release &&
-    process.env.QUEUE_RELEASE_ENABLED === "true"
+    process.env.QUEUE_RELEASE_ENABLED === "true" &&
+    admission.state === "ready"
   )
     await cloud.dispatchRelease();
 } else if (mode === "select-release") {
-  const selected = await queue.selectRelease(process.env.GITHUB_RUN_ID);
+  const selected = await queue.selectRelease(process.env.GITHUB_RUN_ID, {
+    held: admission.state === "held",
+    attempt: Number(process.env.GITHUB_RUN_ATTEMPT || "1"),
+  });
   await writeFile(
     "release-selection.json",
     JSON.stringify(selected, null, 2) + "\n",
@@ -144,51 +157,31 @@ if (mode === "controller") {
       `selected=${!!selected}\nsha=${selected?.sha || ""}\nmainSha=${selected?.mainSha || ""}\nintegrationRunId=${selected?.integrationRunId || ""}\n`,
     );
 } else if (mode === "finish-release") {
-  let receipt = {
-    canonicalVerified: false,
-    error: "Production preparation did not complete.",
-  };
-  try {
-    receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  let acceptance = {};
-  try {
-    acceptance = JSON.parse(await readFile("release-acceptance.json", "utf8"));
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  await queue.finishRelease(
-    process.env.GITHUB_RUN_ID,
-    !!acceptance.passed && !!receipt.canonicalVerified,
-    !acceptance.runId ||
-      (!!acceptance.cleanupComplete && !!acceptance.recordsRemoved),
-    receipt,
+  const result = await reconcileRelease(cloud, queue, state, {
+    finishingOwner: process.env.GITHUB_RUN_ID,
+  });
+  if (result === "blocked") process.exitCode = 1;
+} else if (mode === "reconcile-release") {
+  const result = await reconcileRelease(cloud, queue, state);
+  if (result === "blocked") process.exitCode = 1;
+} else if (mode === "close-audited-release") {
+  assert.equal(process.env.GITHUB_WORKFLOW, "Recover production release");
+  assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
+  assert.equal(
+    process.env.QUEUE_PRODUCTION_HOLD,
+    "true",
+    "Keep production held during recovery.",
   );
-  if (acceptance.passed && acceptance.recordsRemoved) {
-    for (const entry of state.entries.filter(
-      (e) => e.release?.owner === process.env.GITHUB_RUN_ID,
-    )) {
-      const artifacts = await cloud.api(
-        `/actions/runs/${entry.integrationRunId}/artifacts?per_page=100`,
-      );
-      for (const artifact of artifacts.artifacts.filter(
-        (a) => a.name === `queue-worker-${entry.candidate.sha}`,
-      ))
-        await cloud.api(`/actions/artifacts/${artifact.id}`, "DELETE");
-      if (entry.candidate.branch)
-        await cloud.api(
-          `/git/refs/heads/${entry.candidate.branch}`,
-          "DELETE",
-          undefined,
-          true,
-        );
-    }
-    await cloud.api("/actions/workflows/queue.yml/dispatches", "POST", {
-      ref: "main",
-    });
-  }
+  const audit = JSON.parse(
+    await readFile("release-cleanup-audit.json", "utf8"),
+  );
+  await closeAuditedRelease(
+    cloud,
+    queue,
+    state,
+    audit,
+    process.env.GITHUB_RUN_ID,
+  );
 } else if (mode === "abandon-release") {
   await queue.abandonRelease();
   await cloud.api("/actions/workflows/queue.yml/dispatches", "POST", {
@@ -196,6 +189,6 @@ if (mode === "controller") {
   });
 } else
   throw Error(
-    "Choose controller, init, select-release, finish-release, submit, or status.",
+    "Choose controller, init, select-release, finish-release, reconcile-release, submit, or status.",
   );
 await writeFile("queue-receipt.json", JSON.stringify(state, null, 2) + "\n");

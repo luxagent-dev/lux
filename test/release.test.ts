@@ -38,6 +38,8 @@ test("release checks access, prepares the tested image, then promotes the saved 
     VERCEL_ORG_ID: "team_test",
     VERCEL_PROJECT_ID: "prj_test",
     LUX_RELEASE_API_TOKEN: "lux_local_test",
+    LUX_RELEASE_PAYMENT_METHOD: "prepaid",
+    LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: "10",
   };
   await writeFile(event, "{}");
   await writeFile(
