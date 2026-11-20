@@ -272,25 +272,7 @@ try {
             .filter((a) => a.effect?.getTiming().iterations !== Infinity)
             .every((a) => a.playState === "finished");
         });
-        let report = await measure("audit", () => checkPage(page, policy));
-        if (
-          report.findings.length &&
-          report.findings.every(
-            (finding: any) => finding.status === "unresolved",
-          )
-        ) {
-          await writeFile(
-            `${output}/${width}-${theme}-${state}-initial.json`,
-            JSON.stringify(report, null, 2),
-          );
-          await page.waitForFunction(async () => {
-            await new Promise((r) =>
-              requestAnimationFrame(() => requestAnimationFrame(r)),
-            );
-            return true;
-          });
-          report = await measure("audit", () => checkPage(page, policy));
-        }
+        const report = await measure("audit", () => checkPage(page, policy));
         reports.push({ width, theme, state, ...report });
         await writeFile(
           `${output}/${width}-${theme}-${state}.json`,
