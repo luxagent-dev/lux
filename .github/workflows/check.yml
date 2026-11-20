@@ -21,9 +21,9 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/dependencies
       - if: github.event_name == 'pull_request'
-        run: npm run format:check
+        run: bun run format:check
       - if: github.event_name == 'pull_request'
-        run: npm run check
+        run: bun run check
       - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'
         run: node scripts/queue-verify.mjs

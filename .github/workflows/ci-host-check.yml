@@ -21,11 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.19.0
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - uses: ./.github/actions/dependencies
       - run: bash scripts/ci-browser-tools.sh
       - name: Record the toolchain
         run: |
@@ -34,10 +30,10 @@ jobs:
           npx --no-install playwright --version
           ffmpeg -version
       - name: Exercise the complete offline integration gate
-        run: npm run test:local
+        run: bun run test:local
       - name: Stop local test services
         if: always()
-        run: npm run local:stop
+        run: bun run local:stop
       - name: Remove owned test resources
         if: always()
         run: bash scripts/ci-clean-local.sh

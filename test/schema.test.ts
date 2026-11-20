@@ -10,10 +10,10 @@ import { failure } from "../src/hosted-api.ts";
 
 test("production builds compile and migrate before release", () => {
   assert.deepEqual(deploymentCommands("production"), [
-    ["npm", ["run", "build"]],
-    ["npm", ["run", "migrate"]],
+    ["bun", ["run", "build"]],
+    ["bun", ["run", "migrate"]],
   ]);
-  assert.deepEqual(deploymentCommands("preview"), [["npm", ["run", "build"]]]);
+  assert.deepEqual(deploymentCommands("preview"), [["bun", ["run", "build"]]]);
 });
 
 test("the runtime rejects and rechecks an old database schema", async () => {

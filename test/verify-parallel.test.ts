@@ -36,7 +36,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
  await new Promise(r=>setTimeout(r,30));
 })();
 `;
-  for (const name of ["node", "npm", "podman"])
+  for (const name of ["node", "bun", "podman"])
     await writeFile(join(root, "bin", name), stub, { mode: 0o755 });
   const started = performance.now();
   try {
@@ -87,7 +87,7 @@ test("the worker overlaps checks and every completed stage has a receipt", async
   assert(result.receipt.stages.every((stage: any) => stage.exitCode === 0));
   assert(
     result.events.indexOf("worker-started") <
-      result.events.indexOf("check test"),
+      result.events.indexOf("check run test"),
   );
 });
 test("either failed lane stops its sibling and preserves the original exit result", async () => {

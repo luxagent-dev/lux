@@ -7,8 +7,8 @@ export class DatabaseMigrationError extends UserError {
   constructor(version?: number) {
     super(
       version === undefined
-        ? "Database setup is incomplete. Run npm run migrate."
-        : `Database migration ${SCHEMA_VERSION} is required; found ${version}. Run npm run migrate.`,
+        ? "Database setup is incomplete. Run bun run migrate."
+        : `Database migration ${SCHEMA_VERSION} is required; found ${version}. Run bun run migrate.`,
       503,
     );
   }
