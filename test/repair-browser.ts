@@ -213,16 +213,8 @@ try {
     ["finding", `#finding/${finding.id}`],
   ]) {
     const value = await promisify(execFile)(
-      "npm",
-      [
-        "run",
-        "--silent",
-        "lint:ui",
-        "--",
-        "--ready",
-        ".repair-panel",
-        "--json",
-      ],
+      "bun",
+      ["run", "--silent", "lint:ui", "--ready", ".repair-panel", "--json"],
       {
         env: { ...process.env, LUX_UI_URL: app.origin + "/" + hash },
         timeout: 60000,

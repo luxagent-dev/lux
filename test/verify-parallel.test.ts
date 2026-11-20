@@ -86,8 +86,8 @@ test("the worker overlaps checks and every completed stage has a receipt", async
   assert.equal(result.receipt.stages.length, 12);
   assert(result.receipt.stages.every((stage: any) => stage.exitCode === 0));
   assert(
-    result.events.indexOf("worker-started") <
-      result.events.indexOf("check run test"),
+    result.events.indexOf("check run test") <
+      result.events.indexOf("worker-finished"),
   );
 });
 test("either failed lane stops its sibling and preserves the original exit result", async () => {
@@ -101,7 +101,7 @@ test("either failed lane stops its sibling and preserves the original exit resul
     assert(
       result.receipt.stages.some((stage: any) => stage.state === "cancelled"),
     );
-    assert(!result.events.includes("check run build"));
+    assert(!result.events.includes("check run test:browser"));
   }
 });
 test("failed preflight starts no expensive work", async () => {
