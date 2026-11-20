@@ -1,0 +1,119 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const started = performance.now();
+const budgetMs = 9000;
+const stages = [];
+const git = (...args) =>
+  execFileSync("git", args, { encoding: "utf8", timeout: 2000 }).trim();
+const sourceSha = git("rev-parse", "HEAD");
+let passed = false;
+let paths = [];
+try {
+  const refs = readFileSync(0, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split(" "));
+  const pushes = refs.filter(([, sha]) => !/^0+$/.test(sha));
+  if (pushes.some(([, sha]) => sha !== sourceSha))
+    throw new Error("Check out the branch being pushed before pushing it.");
+  if (
+    pushes.length &&
+    (git("diff", "--name-only") || git("diff", "--cached", "--name-only"))
+  )
+    throw new Error(
+      "Commit or stash tracked changes before checking the pushed commit.",
+    );
+  const changed = new Set();
+  for (const [, , , remote] of pushes) {
+    let available = remote && !/^0+$/.test(remote);
+    if (available) {
+      try {
+        git("cat-file", "-e", `${remote}^{commit}`);
+      } catch {
+        available = false;
+      }
+    }
+    const result = available
+      ? execFileSync(
+          "git",
+          [
+            "diff",
+            "--name-only",
+            "--diff-filter=ACMR",
+            "-z",
+            remote,
+            sourceSha,
+          ],
+          { encoding: "utf8" },
+        )
+      : execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" });
+    for (const file of result.split("\0").filter(Boolean)) changed.add(file);
+  }
+  paths = [...changed].sort();
+  const formatted = paths.filter((path) =>
+    /\.(?:[cm]?[jt]sx?|jsonc?|ya?ml|css|html|md)$/i.test(path),
+  );
+  const code = paths.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
+  const checks = [
+    ...(formatted.length
+      ? [
+          [
+            join("node_modules", ".bin", "oxfmt"),
+            ["--ignore-path", "/dev/null", "--check", ...formatted],
+          ],
+        ]
+      : []),
+    ...(code.length
+      ? [
+          [
+            join("node_modules", ".bin", "oxlint"),
+            ["--deny-warnings", ...code],
+          ],
+          ["bun", ["check", "--no-script"]],
+        ]
+      : []),
+  ];
+  for (const [command, args] of checks) {
+    const start = performance.now();
+    const remaining = Math.floor(budgetMs - (start - started));
+    if (remaining <= 0) throw new Error("Pre-push checks exceeded 9 seconds.");
+    try {
+      execFileSync(command, args, { stdio: "inherit", timeout: remaining });
+      stages.push({
+        command,
+        elapsedMs: performance.now() - start,
+        passed: true,
+      });
+    } catch (error) {
+      stages.push({
+        command,
+        elapsedMs: performance.now() - start,
+        passed: false,
+      });
+      throw error;
+    }
+  }
+  if (performance.now() - started > budgetMs)
+    throw new Error("Pre-push checks exceeded 9 seconds.");
+  passed = true;
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+} finally {
+  mkdirSync("test-results", { recursive: true });
+  const receipt = {
+    sourceSha,
+    paths,
+    stages,
+    budgetMs,
+    elapsedMs: performance.now() - started,
+    passed,
+  };
+  writeFileSync(
+    "test-results/pre-push.json",
+    JSON.stringify(receipt, null, 2) + "\n",
+  );
+}

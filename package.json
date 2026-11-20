@@ -38,7 +38,10 @@
     "test:repair": "node --test test/repair.test.ts test/repair-hosted.test.ts && node test/repair-browser.ts && node test/review-browser.ts",
     "test:models:browser": "node test/model-selection-browser.ts",
     "pretest:browser": "node -e \"require('node:fs').mkdirSync('test-results', {recursive:true})\"",
-    "lint": "oxlint --deny-warnings src web app scripts test"
+    "lint": "oxlint --deny-warnings src web app scripts test",
+    "prepare": "node scripts/install-hooks.mjs",
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "check:push": "node scripts/pre-push.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",

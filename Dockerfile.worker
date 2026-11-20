@@ -5,7 +5,7 @@ WORKDIR /app
 COPY package.json bun.lock ./
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ffmpeg && rm -rf /var/lib/apt/lists/*
-RUN bun install --frozen-lockfile --production
+RUN bun install --frozen-lockfile --production --ignore-scripts
 RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
 COPY src ./src
