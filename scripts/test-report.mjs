@@ -6,7 +6,13 @@ export default async function* durations(source) {
   const files = [];
   for await (const event of source) {
     const data = event.data;
-    if (event.type === "test:complete" && data.file && !data.entryFile) {
+    if (
+      event.type === "test:complete" &&
+      data.file &&
+      !data.entryFile &&
+      (data.name === relative(process.cwd(), data.file) ||
+        data.name === data.file)
+    ) {
       files.push({
         file: relative(process.cwd(), data.file),
         elapsedMs: data.details.duration_ms,
