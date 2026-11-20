@@ -349,7 +349,8 @@ export class PostgresStore implements Storage {
       [this.owner, runId, phase, callId],
     );
     return result.rows[0] as
-      { state: string; result: string | null } | undefined;
+      | { state: string; result: string | null }
+      | undefined;
   }
   async beginCall(runId: string, phase: string, callId: string) {
     await this.query(
