@@ -1,0 +1,32 @@
+name: Seed CI caches
+on:
+  push:
+    branches: [main]
+    paths:
+      - bun.lock
+      - .github/actions/**
+      - scripts/ci-browser-tools.sh
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lux-cache-seed
+  cancel-in-progress: false
+jobs:
+  seed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: ci-cache-${{ github.run_id }}
+          path: test-results/ci-*.json
+          retention-days: 14

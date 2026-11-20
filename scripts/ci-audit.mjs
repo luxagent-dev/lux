@@ -41,7 +41,9 @@ await Promise.all(
       if (response.total_count > 100)
         throw new Error(`Run ${run.id} requires paginated jobs`);
       for (const job of response.jobs) {
-        if (!job.started_at || !job.completed_at || !job.steps.length) continue;
+        const executed = job.steps.length > 0;
+        const observedAt = new Date().toISOString();
+        const finished = job.completed_at || observedAt;
         const seconds = (start, end) =>
           Math.max(0, (Date.parse(end) - Date.parse(start)) / 1000);
         let setup = 0,
@@ -50,7 +52,7 @@ await Promise.all(
           if (!step.started_at || !step.completed_at) continue;
           const duration = seconds(step.started_at, step.completed_at);
           if (
-            /checkout|setup-|set up|install|restore|npm ci|bun install|save the chromium/i.test(
+            /checkout|setup-|set up|install|restore|dependencies|browser.tools|npm ci|bun install|save the chromium/i.test(
               step.name,
             )
           )
@@ -63,8 +65,14 @@ await Promise.all(
           event: run.event,
           job: job.name,
           runner: job.runner_name,
+          labels: job.labels,
+          executed,
+          censored: !job.completed_at,
           conclusion: job.conclusion,
-          waiting: seconds(run.created_at, job.started_at),
+          waiting: seconds(
+            run.created_at,
+            executed ? job.started_at : finished,
+          ),
           setup,
           running,
         });
@@ -75,8 +83,9 @@ await Promise.all(
 const percentile = (values, p) =>
   values.sort((a, b) => a - b)[Math.ceil(values.length * p) - 1];
 const groups = Object.groupBy(
-  records,
-  (row) => `${row.workflow}: ${row.event}: ${row.job}`,
+  records.filter((row) => !row.censored),
+  (row) =>
+    `${row.workflow}: ${row.event}: ${row.job}: ${row.executed ? "executed" : "not run"}`,
 );
 const summary = Object.fromEntries(
   Object.entries(groups).map(([key, rows]) => [

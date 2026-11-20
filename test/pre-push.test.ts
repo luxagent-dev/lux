@@ -96,3 +96,28 @@ test("new branches check the complete tracked tree", async () => {
     await f.close();
   }
 });
+
+test("deleting a source still runs the dependent type check", async () => {
+  const f = await fixture();
+  try {
+    f.git("rm", "src/a.ts");
+    f.git("commit", "-m", "delete source");
+    const result = f.run({ head: f.git("rev-parse", "HEAD"), base: f.head });
+    assert.equal(result.status, 0, result.stderr);
+    let calls: { tool: string }[] = [];
+    try {
+      calls = (await readFile(join(f.root, "calls.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    } catch {
+      /* No commands is the failure being checked. */
+    }
+    assert.deepEqual(
+      calls.map((call) => call.tool),
+      ["bun"],
+    );
+  } finally {
+    await f.close();
+  }
+});
