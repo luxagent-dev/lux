@@ -83,7 +83,7 @@ await Promise.all(
 const percentile = (values, p) =>
   values.sort((a, b) => a - b)[Math.ceil(values.length * p) - 1];
 const groups = Object.groupBy(
-  records,
+  records.filter((row) => !row.censored),
   (row) =>
     `${row.workflow}: ${row.event}: ${row.job}: ${row.executed ? "executed" : "not run"}`,
 );

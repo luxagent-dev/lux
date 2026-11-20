@@ -120,6 +120,10 @@ jobs:
             test-results/worker-build.log
             test-results/verification.json
             test-results/browser.xml
+            test-results/suite-*.xml
+            test-results/suite-*.json
+            test-results/durations-*.json
+            test-results/ci-*.json
             artifacts/reviews/
             artifacts/repair/
             artifacts/usage/
