@@ -348,7 +348,7 @@ try {
   await page.getByLabel("Time limit (minutes)").fill("0");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.locator("#save-editor").click();
-  assert(await page.getByLabel("Time limit (minutes)").isVisible());
+  await page.getByLabel("Time limit (minutes)").waitFor({ state: "visible" });
   await page.getByLabel("Time limit (minutes)").fill("1440");
   await page.getByLabel("Minimum interval (minutes)").fill("120");
   await page

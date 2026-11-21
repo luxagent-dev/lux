@@ -173,9 +173,16 @@ try {
             run(worker, "test-results/worker-build.log"),
           ]
         : []),
-      ...(suite !== "core" ? [sequence(browser)] : []),
+      ...(suite === "browser" ? [sequence(browser)] : []),
     ];
     await Promise.all(lanes);
+    if (suite === "all" && !failureCode) {
+      // Keep the complete single-host command within the same CPU budget as
+      // the isolated CI jobs. Core work must not starve browser assertions.
+      const browserLane = sequence(browser);
+      lanes.push(browserLane);
+      await browserLane;
+    }
   }
 } catch (error) {
   fail(failureCode || 1);

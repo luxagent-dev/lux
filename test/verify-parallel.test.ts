@@ -95,6 +95,11 @@ test("the worker overlaps checks and every completed stage has a receipt", async
     result.events.indexOf("check run test") <
       result.events.indexOf("worker-finished"),
   );
+  assert(
+    result.events.indexOf("check run test:browser") >
+      result.events.indexOf("worker-finished"),
+    "The full local gate must finish core work before starting the browser suite.",
+  );
 });
 test("either failed lane stops its sibling and preserves the original exit result", async () => {
   for (const [mode, status] of [
