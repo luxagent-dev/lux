@@ -1076,11 +1076,43 @@
       "d2b7f419d3805409bcf7db835bd38f94ac80aa09"
     ],
     "selectedAt": "2026-10-27T21:29:57.357Z",
-    "phase": "blocked",
+    "phase": "failed",
     "passed": false,
-    "cleanupComplete": false,
+    "cleanupComplete": true,
     "error": "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release.",
-    "alertId": 136676399828
+    "alertId": 136676399828,
+    "cleanupAudit": {
+      "owner": "40587099040",
+      "sha": "f3ddce4d5e892e75072bdac1f6fdca141be6764b",
+      "mainSha": "7641e4b263fe9d0968367556a781afb2b1341f63",
+      "tree": "a592309cd1f0f3c4c16fc598a24b768a9e257c33",
+      "integrationRunId": 40584714949,
+      "auditRunId": "44914993196",
+      "passed": false,
+      "cleanupComplete": true,
+      "usageStable": true,
+      "deploymentId": "dpl_Fe9UNpXRtAZbAtcRSbGyhe8Wb3NV",
+      "deployedSourceSha": "0eedfdcdca84848eaa498e6d08e352483027e840",
+      "deployedMainSha": "0eedfdcdca84848eaa498e6d08e352483027e840",
+      "runs": [
+        {
+          "testId": "d54f8020-62e3-49ab-992c-cdda101fa9b7",
+          "runId": "a5219658-21f4-43f6-ac7e-b256fafc1b14"
+        }
+      ],
+      "costs": [
+        {
+          "runId": "a5219658-21f4-43f6-ac7e-b256fafc1b14",
+          "estimatedMicros": 22013,
+          "chargedMicros": 22013,
+          "settledAt": "2026-10-27T21:39:14.422Z"
+        }
+      ],
+      "completedAt": "2026-11-21T14:40:11.493Z"
+    },
+    "receipt": {
+      "error": "Original acceptance receipts are unavailable; live cleanup was audited."
+    }
   },
   "deployed": {
     "owner": "40583660166",
