@@ -1,4 +1,8 @@
-import { requireAcceptanceAllowance } from "./release-allowance.mjs";
+import {
+  requireAcceptanceAllowance,
+  acceptanceRunLimitCents,
+  acceptanceRunLimitMicros,
+} from "./release-allowance.mjs";
 import { releasePaymentMethod } from "./release-payment.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -133,7 +137,7 @@ if (process.argv[2] === "cleanup") {
         await request("/account/billing")
       ).availableUsdMicros;
       assert(
-        receipt.balanceBeforeMicros >= 100000,
+        receipt.balanceBeforeMicros >= acceptanceRunLimitMicros,
         "Acceptance needs $0.10 in prepaid credits. No automatic purchase is made.",
       );
       await save();
@@ -170,7 +174,7 @@ if (process.argv[2] === "cleanup") {
           task: "Open https://luxagent.dev/ in the browser. Inspect the main heading and navigation. Save browser evidence and one passed or failed coverage result. Continue only read-only checks on this page until the operator stops the run. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
           maxActions: 20,
           maxMinutes: 10,
-          maxCostCents: 10,
+          maxCostCents: acceptanceRunLimitCents,
           maxFindings: 1,
           intervalMinutes: 0,
           stopOnFinding: false,
@@ -313,7 +317,7 @@ if (process.argv[2] === "cleanup") {
       assert(
         Number.isSafeInteger(cost.totalEstimatedMicros) &&
           cost.totalEstimatedMicros >= 0 &&
-          cost.totalEstimatedMicros <= 100000,
+          cost.totalEstimatedMicros <= acceptanceRunLimitMicros,
         "Acceptance usage exceeded its $0.10 projected limit.",
       );
       await setTimeout(35000);
@@ -334,7 +338,7 @@ if (process.argv[2] === "cleanup") {
       });
     } else {
       const { reservedMicros, chargedMicros } = cost.prepaid;
-      assert.equal(reservedMicros, 100000);
+      assert.equal(reservedMicros, acceptanceRunLimitMicros);
       assert(
         Number.isSafeInteger(chargedMicros) &&
           chargedMicros >= 0 &&

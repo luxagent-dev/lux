@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { batchSource } from "./batch-release.mjs";
+import {
+  batchReleaseAdmission,
+  acceptanceRunLimitMicros,
+} from "./release-allowance.mjs";
 import { preAcceptanceCheckpoint } from "./queue-reconcile.mjs";
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
 /** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,error?:string}} Acceptance */
-/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
+/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,acceptanceReservedMicros?:number,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
 /** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
@@ -15,8 +19,13 @@ export const emptyState = () => ({
 });
 
 export class Queue {
-  constructor(cloud, state, { batchOnly = false } = {}) {
+  constructor(
+    cloud,
+    state,
+    { batchOnly = false, acceptanceAllowanceCents = "" } = {},
+  ) {
     this.batchOnly = batchOnly;
+    this.acceptanceAllowanceCents = acceptanceAllowanceCents;
     this.cloud = cloud;
     this.state = state;
   }
@@ -185,6 +194,13 @@ export class Queue {
     if (this.state.release)
       return this.state.release.owner === owner ? this.state.release : null;
     if (
+      this.batchOnly &&
+      batchReleaseAdmission(this.state, {
+        QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: this.acceptanceAllowanceCents,
+      }).state === "held"
+    )
+      return null;
+    if (
       attempt > 1 ||
       this.state.entries.some((e) => e.release?.owner === owner)
     )
@@ -211,6 +227,9 @@ export class Queue {
       tree: last.candidate.tree,
       integrationRunId: last.integrationRunId,
       ...(last.devSha ? { devSha: last.devSha } : {}),
+      ...(this.batchOnly
+        ? { acceptanceReservedMicros: acceptanceRunLimitMicros }
+        : {}),
       prs: selected.map((e) => e.number),
       heads: selected.map((e) => e.head),
       selectedAt: new Date().toISOString(),

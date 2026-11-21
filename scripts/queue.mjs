@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
-import { releaseAdmission } from "./release-allowance.mjs";
+import {
+  releaseAdmission,
+  batchReleaseAdmission,
+} from "./release-allowance.mjs";
 import { reconcileRelease, closeAuditedRelease } from "./queue-reconcile.mjs";
 import { batchSource, scheduleBatch } from "./batch-release.mjs";
 import { Queue } from "./queue-core.mjs";
@@ -50,7 +53,7 @@ if (["abandon", "reconcile", "audit"].includes(mode)) {
   );
   process.exit(0);
 }
-if (["submit", "retry", "status"].includes(mode)) {
+if (["submit", "retry", "status", "release-status"].includes(mode)) {
   if (mode === "submit" || mode === "retry") {
     const number = Number(process.argv[3]);
     assert(
@@ -163,7 +166,31 @@ if (["submit", "retry", "status"].includes(mode)) {
       ),
     );
     assert.equal(file.version, 1);
-    console.log(JSON.stringify(file, null, 2));
+    if (mode === "release-status") {
+      const settings = Object.fromEntries(
+        JSON.parse(
+          execFileSync(
+            "gh",
+            ["variable", "list", "-R", repository, "--json", "name,value"],
+            { encoding: "utf8" },
+          ),
+        ).map((variable) => [variable.name, variable.value]),
+      );
+      console.log(
+        JSON.stringify(
+          {
+            enabled: settings.LUX_BATCH_RELEASE_ENABLED === "true",
+            admission: batchReleaseAdmission(file, settings),
+            latestBatch:
+              file.entries.filter((entry) => entry.devSha).at(-1) || null,
+            release: file.release,
+            deployed: file.deployed || null,
+          },
+          null,
+          2,
+        ),
+      );
+    } else console.log(JSON.stringify(file, null, 2));
   }
   process.exit(0);
 }
@@ -182,8 +209,12 @@ if (mode === "init") {
 const state = await cloud.load(),
   queue = new Queue(cloud, state, {
     batchOnly: process.env.LUX_BATCH_RELEASE_ENABLED === "true",
+    acceptanceAllowanceCents:
+      process.env.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS || "",
   });
-const admission = releaseAdmission();
+const admission = queue.batchOnly
+  ? batchReleaseAdmission(state)
+  : releaseAdmission();
 if (admission.state === "held") console.log(`::notice::${admission.reason}`);
 if (["controller", "schedule"].includes(mode)) {
   await reconcileRelease(cloud, queue, state);
@@ -318,6 +349,6 @@ if (["controller", "schedule"].includes(mode)) {
   });
 } else
   throw Error(
-    "Choose controller, schedule, release-now, init, select-release, finish-release, reconcile-release, submit, or status.",
+    "Choose controller, schedule, release-now, release-status, init, select-release, finish-release, reconcile-release, submit, or status.",
   );
 await writeFile("queue-receipt.json", JSON.stringify(state, null, 2) + "\n");

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+export const acceptanceRunLimitCents = 10;
+export const acceptanceRunLimitMicros = acceptanceRunLimitCents * 10000;
 export function requireAcceptanceAllowance(
   value = process.env.LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS,
 ) {
@@ -8,7 +10,7 @@ export function requireAcceptanceAllowance(
   );
   const cents = Number(value);
   assert(
-    Number.isSafeInteger(cents) && cents >= 10,
+    Number.isSafeInteger(cents) && cents >= acceptanceRunLimitCents,
     "Production acceptance requires an approved allowance of at least 10 cents.",
   );
   return cents;
@@ -33,4 +35,72 @@ export function releaseAdmission(env = process.env) {
   } catch (error) {
     return { state: "held", reason: error.message };
   }
+}
+
+// A release owns one reservation. Stable final billing replaces that reservation;
+// unknown cleanup keeps it, including failed attempts. Git-backed queue history
+// owns the evidence, so no second mutable spending counter can drift or reset.
+export function batchAcceptanceUsedMicros(state) {
+  const owners = new Map();
+  for (const release of [
+    ...state.entries.map((entry) => entry.release),
+    state.release,
+    state.deployed,
+  ]) {
+    if (!release?.devSha) continue;
+    const reserved =
+      release.acceptanceReservedMicros ?? acceptanceRunLimitMicros;
+    assert.equal(
+      reserved,
+      acceptanceRunLimitMicros,
+      "Invalid acceptance reservation.",
+    );
+    assert(typeof release.owner === "string" && release.owner.length > 0);
+    const paid = release.acceptance;
+    const cost = paid?.chargedMicros ?? paid?.estimatedMicros;
+    const settled =
+      paid?.chargeStable === true &&
+      paid.cleanupComplete === true &&
+      paid.recordsRemoved === true &&
+      Number.isSafeInteger(cost) &&
+      cost >= 0 &&
+      cost <= reserved;
+    const deferred =
+      release.phase === "deferred" && release.cleanupComplete === true;
+    const used = deferred ? 0 : settled ? cost : reserved;
+    // Copies of one owner can occur on several PRs and on the active/deployed
+    // records. Only confirmed final evidence can reduce its reservation.
+    const previous = owners.get(release.owner);
+    const final = settled || deferred;
+    if (previous === undefined || (final && !previous.final))
+      owners.set(release.owner, { used, final });
+    else if (final === previous.final)
+      owners.set(release.owner, { used: Math.max(previous.used, used), final });
+  }
+  const total = [...owners.values()].reduce((sum, cost) => sum + cost.used, 0);
+  assert(Number.isSafeInteger(total));
+  return total;
+}
+
+/** @param {{QUEUE_PRODUCTION_HOLD?:string,QUEUE_ACCEPTANCE_ALLOWANCE_CENTS?:string}} env */
+export function batchReleaseAdmission(state, env = process.env) {
+  const admission = releaseAdmission(env);
+  if (admission.state === "held") return admission;
+  const approvedMicros = admission.allowanceCents * 10000;
+  assert(Number.isSafeInteger(approvedMicros));
+  const usedMicros = batchAcceptanceUsedMicros(state);
+  const remainingMicros = Math.max(0, approvedMicros - usedMicros);
+  return {
+    ...admission,
+    approvedMicros,
+    usedMicros,
+    remainingMicros,
+    ...(remainingMicros < acceptanceRunLimitMicros
+      ? {
+          state: "held",
+          reason:
+            "The approved acceptance budget cannot cover another $0.10 run.",
+        }
+      : {}),
+  };
 }

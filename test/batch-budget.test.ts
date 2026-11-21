@@ -1,0 +1,135 @@
+// Failures: a per-release allowance becomes unlimited recurring spend; shared
+// release entries count twice; a retry reserves twice; uncertain cleanup frees
+// money; a hold starts CI anyway; malformed cost evidence increases allowance.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  batchReleaseAdmission,
+  batchAcceptanceUsedMicros,
+} from "../scripts/release-allowance.mjs";
+const env = {
+  QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: "100",
+  QUEUE_PRODUCTION_HOLD: "false",
+};
+const selected = (owner: string) => ({
+  owner,
+  devSha: "dev",
+  acceptanceReservedMicros: 100000,
+  phase: "selected",
+});
+const finished = (owner: string, cost: number) => ({
+  ...selected(owner),
+  phase: "verified",
+  acceptance: {
+    estimatedMicros: cost,
+    chargeStable: true,
+    cleanupComplete: true,
+    recordsRemoved: true,
+  },
+});
+
+test("automatic acceptance reserves within one total approved budget", () => {
+  const state: any = {
+    entries: Array.from({ length: 10 }, (_, i) => ({
+      release: selected(String(i)),
+    })),
+    release: null,
+  };
+  assert.equal(batchAcceptanceUsedMicros(state), 1000000);
+  assert.equal(batchReleaseAdmission(state, env).state, "held");
+  state.entries.pop();
+  assert.equal(batchReleaseAdmission(state, env).state, "ready");
+});
+
+test("final stable charges replace a reservation without counting shared receipts twice", () => {
+  const done = finished("done", 1234),
+    active = selected("active");
+  const state: any = {
+    entries: [{ release: done }, { release: done }, { release: active }],
+    deployed: done,
+    release: active,
+  };
+  assert.equal(batchAcceptanceUsedMicros(state), 101234);
+  assert.equal(batchReleaseAdmission(state, env).state, "ready");
+});
+
+test("unknown cleanup retains the reservation and a deferred deployment costs nothing", () => {
+  const failed: any = finished("failed", 1234);
+  failed.acceptance.cleanupComplete = false;
+  const deferred = {
+    ...selected("deferred"),
+    phase: "deferred",
+    cleanupComplete: true,
+  };
+  assert.equal(
+    batchAcceptanceUsedMicros({
+      entries: [{ release: failed }, { release: deferred }],
+    }),
+    100000,
+  );
+});
+
+test("legacy releases are excluded from the separately configured remaining batch allowance", () => {
+  assert.equal(
+    batchAcceptanceUsedMicros({
+      entries: [
+        { release: { owner: "legacy", acceptance: { estimatedMicros: 500 } } },
+      ],
+    }),
+    0,
+  );
+});
+
+test("production holds and missing allowance still block automatic admission", () => {
+  assert.equal(
+    batchReleaseAdmission(
+      { entries: [] },
+      { ...env, QUEUE_PRODUCTION_HOLD: "true" },
+    ).state,
+    "held",
+  );
+  assert.equal(batchReleaseAdmission({ entries: [] }, {}).state, "held");
+});
+
+test("malformed reservations cannot manufacture available money", () => {
+  assert.throws(() =>
+    batchAcceptanceUsedMicros({
+      entries: [
+        { release: { ...selected("bad"), acceptanceReservedMicros: -1 } },
+      ],
+    }),
+  );
+  assert.throws(() =>
+    batchAcceptanceUsedMicros({
+      entries: [
+        { release: { ...selected("bad"), acceptanceReservedMicros: 1 } },
+      ],
+    }),
+  );
+});
+
+test("batch ownership itself enforces the remaining approved total", async () => {
+  const { Queue } = await import("../scripts/queue-core.mjs");
+  const entry = (number: number) => ({
+    number,
+    head: String(number),
+    devSha: String(number),
+    phase: "merged",
+    candidate: { sha: String(number), tree: "tree" },
+    mainSha: "main",
+    integrationRunId: number,
+  });
+  const state: any = { version: 1, entries: [entry(1)], release: null };
+  const q = new Queue({ save: async () => {} }, state, {
+    batchOnly: true,
+    acceptanceAllowanceCents: "10",
+  });
+  const first = await q.selectRelease("first");
+  assert.equal(first!.acceptanceReservedMicros, 100000);
+  state.entries[0].phase = "verified";
+  state.entries[0].release = { ...first };
+  state.release = null;
+  state.entries.push(entry(2));
+  assert.equal(await q.selectRelease("second"), null);
+  assert.equal(state.entries[1].phase, "merged");
+});
