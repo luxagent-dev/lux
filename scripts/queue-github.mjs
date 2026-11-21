@@ -206,6 +206,7 @@ export class GithubQueue {
     return {
       number,
       head: pr.head.sha,
+      headRef: pr.head.ref,
       draft: pr.draft,
       state: pr.state,
       base: pr.base.ref,

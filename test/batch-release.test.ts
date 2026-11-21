@@ -1,0 +1,231 @@
+// Failures: moving dev changes a pinned release; cron repeats a failed tree;
+// a concurrent or held release admits another batch; crashes duplicate PRs;
+// a forged branch reaches main; old pending PRs release without a tested batch.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { scheduleBatch, batchSource } from "../scripts/batch-release.mjs";
+import { Queue, emptyState } from "../scripts/queue-core.mjs";
+
+const sha = (n: string) => n.repeat(40);
+function fixture() {
+  const state: any = emptyState();
+  let dev = sha("b"),
+    main = sha("a");
+  const trees = new Map([
+    [main, sha("1")],
+    [dev, sha("2")],
+  ]);
+  const refs = new Map<string, string>();
+  const pulls: any[] = [],
+    calls: any[] = [];
+  const cloud: any = {
+    main: async () => main,
+    tree: async (id: string) => trees.get(id),
+    api: async (path: string, method = "GET", body?: any) => {
+      calls.push({ path, method, body });
+      if (path === "/git/ref/heads/dev") return { object: { sha: dev } };
+      if (path.startsWith("/compare/")) return { status: "ahead" };
+      if (path.startsWith("/pulls?")) return pulls;
+      if (path.startsWith("/git/ref/heads/")) {
+        const ref = refs.get(path.slice("/git/ref/heads/".length));
+        return ref ? { object: { sha: ref } } : null;
+      }
+      if (path === "/git/refs") {
+        refs.set(body.ref.slice("refs/heads/".length), body.sha);
+        return {};
+      }
+      if (path === "/pulls" && method === "POST") {
+        const pr = {
+          number: 10 + pulls.length,
+          head: { ref: body.head, sha: refs.get(body.head) },
+          base: { ref: body.base },
+          state: "open",
+          html_url: "https://github.com/gholtzap/lux/pull/10",
+        };
+        pulls.push(pr);
+        return pr;
+      }
+      if (path.endsWith("/labels")) return {};
+      throw Error(`Unexpected ${method} ${path}`);
+    },
+  };
+  return {
+    state,
+    cloud,
+    calls,
+    pulls,
+    refs,
+    moveDev: (id: string, tree = sha("3")) => {
+      dev = id;
+      trees.set(id, tree);
+    },
+    sameTree: () => trees.set(dev, trees.get(main)!),
+    dev: () => dev,
+  };
+}
+
+test("scheduled admission pins dev once and a repeated schedule creates no extra work", async () => {
+  const f = fixture();
+  const first = await scheduleBatch(f.cloud, f.state);
+  assert.equal(first.state, "submitted");
+  assert.equal(first.devSha, sha("b"));
+  const pinned = f.pulls[0].head.ref;
+  assert.equal(f.refs.get(pinned), sha("b"));
+  f.moveDev(sha("c"));
+  const second = await scheduleBatch(f.cloud, f.state);
+  assert.equal(second.state, "waiting");
+  assert.equal(f.pulls.length, 1);
+  assert.equal(f.refs.get(pinned), sha("b"));
+  await mkdir("test-results/queue", { recursive: true });
+  await writeFile(
+    "test-results/queue/batch-admission.json",
+    JSON.stringify(
+      {
+        command: "node --test test/batch-release.test.ts",
+        pinned: first,
+        laterSchedule: second,
+        calls: f.calls,
+        passed: true,
+      },
+      null,
+      2,
+    ),
+  );
+});
+
+test("unchanged sources and an owned release do not start CI", async () => {
+  for (const mode of ["unchanged", "release-owned", "pending-batch"]) {
+    const f = fixture();
+    if (mode === "unchanged") f.sameTree();
+    if (mode === "release-owned") f.state.release = { owner: "other" };
+    if (mode === "pending-batch")
+      f.state.entries.push({ devSha: sha("9"), phase: "merged" });
+    const result = await scheduleBatch(f.cloud, f.state);
+    assert(["unchanged", "waiting"].includes(result.state));
+    assert(!f.calls.some((c) => c.method === "POST"));
+  }
+});
+
+test("failed source trees require an explicit bounded retry", async () => {
+  const f = fixture();
+  f.state.entries.push({
+    number: 10,
+    devSha: sha("b"),
+    head: sha("b"),
+    phase: "failed",
+    attempts: 1,
+    candidate: { tree: sha("2") },
+  });
+  assert.equal((await scheduleBatch(f.cloud, f.state)).state, "failed");
+  f.moveDev(sha("c"), sha("2"));
+  assert.equal((await scheduleBatch(f.cloud, f.state)).state, "failed");
+  const retry = await scheduleBatch(f.cloud, f.state, { retry: true });
+  assert.equal(retry.state, "retry");
+  assert.equal(retry.number, 10);
+  f.state.entries[0].attempts = 2;
+  await assert.rejects(
+    scheduleBatch(f.cloud, f.state, { retry: true }),
+    /retry/,
+  );
+});
+
+test("admission resumes after branch creation and refuses a changed pinned branch", async () => {
+  const f = fixture(),
+    branch = `lux-queue/batch/${sha("b")}`;
+  f.refs.set(branch, sha("b"));
+  assert.equal((await scheduleBatch(f.cloud, f.state)).state, "submitted");
+  assert.equal(f.calls.filter((c) => c.path === "/git/refs").length, 0);
+  const bad = fixture();
+  bad.refs.set(branch, sha("c"));
+  await assert.rejects(scheduleBatch(bad.cloud, bad.state), /pinned/);
+});
+
+test("only immutable same-repository batch sources enter the production queue", async () => {
+  assert.equal(
+    batchSource({ head: sha("b"), headRef: `lux-queue/batch/${sha("b")}` }),
+    sha("b"),
+  );
+  assert.equal(
+    batchSource({ head: sha("c"), headRef: `lux-queue/batch/${sha("b")}` }),
+    null,
+  );
+  const state = emptyState();
+  const cloud = {
+    pull: async () => ({
+      head: sha("c"),
+      headRef: "feature",
+      state: "open",
+      draft: false,
+      base: "main",
+      repository: "gholtzap/lux",
+      files: [],
+    }),
+    save: async () => {},
+    status: async () => {},
+  };
+  await assert.rejects(
+    new Queue(cloud, state, { batchOnly: true }).submit(10),
+    /scheduled|batch/,
+  );
+  assert.equal(state.entries.length, 0);
+});
+
+test("production selection waits for a checked batch and selects its artifact", async () => {
+  const state: any = emptyState();
+  state.entries.push({
+    number: 1,
+    head: "old",
+    phase: "merged",
+    candidate: { sha: "old", tree: "old-tree" },
+    mainSha: "old-main",
+    integrationRunId: 1,
+  });
+  const q = new Queue({ save: async () => {} }, state, { batchOnly: true });
+  assert.equal(await q.selectRelease("owner"), null);
+  state.entries.push({
+    number: 2,
+    head: "batch",
+    devSha: "batch",
+    phase: "merged",
+    candidate: { sha: "checked", tree: "checked-tree" },
+    mainSha: "checked-main",
+    integrationRunId: 2,
+  });
+  assert.equal(await q.selectRelease("owner", { held: true }), null);
+  const release = await q.selectRelease("owner");
+  assert.equal(release!.sha, "checked");
+  assert.deepEqual(release!.prs, [2]);
+  assert.equal(state.entries[0].phase, "merged");
+});
+
+test("an unexpected integration tree fails before CI is dispatched", async () => {
+  const state: any = emptyState();
+  let dispatched = false;
+  const cloud = {
+    pull: async () => ({
+      head: sha("b"),
+      headRef: `lux-queue/batch/${sha("b")}`,
+      state: "open",
+      draft: false,
+      base: "main",
+      repository: "gholtzap/lux",
+      files: [],
+    }),
+    main: async () => sha("a"),
+    ready: async () => true,
+    tree: async () => sha("2"),
+    candidate: async () => ({ sha: sha("c"), tree: "wrong" }),
+    dispatch: async () => {
+      dispatched = true;
+    },
+    save: async () => {},
+    status: async () => {},
+  };
+  const queue = new Queue(cloud, state, { batchOnly: true });
+  const entry = await queue.submit(10);
+  assert.equal(entry.devSha, sha("b"));
+  await queue.advance();
+  assert.equal(entry.phase, "failed");
+  assert.equal(dispatched, false);
+});
