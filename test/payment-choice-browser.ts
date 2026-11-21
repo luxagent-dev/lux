@@ -28,7 +28,7 @@ try {
   );
   const agent = app.store.insert(
     "agent",
-    agentSchema.parse({ projectId: project.id }),
+    agentSchema.parse({ mode: "first", projectId: project.id }),
   );
   const page = await browser.newPage({
     viewport: { width: 1280, height: 900 },

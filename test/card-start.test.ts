@@ -104,8 +104,14 @@ test(
         );
       const saved = await (await call()).json();
       assert.equal(saved.agent.task, "Find any bug.");
-      assert.equal(saved.agent.maxMinutes, 1440);
+      assert.equal(saved.agent.maxMinutes, 15);
       assert.equal((await (await call()).json()).agent.id, saved.agent.id);
+      assert.equal(saved.agent.mode, "vanilla");
+      // The remaining checks exercise billing for an existing worker agent.
+      await new PostgresStore(owner).update("agent", saved.agent.id, {
+        mode: "first",
+        maxCostCents: 100,
+      });
       const guide = await hostedAPI(
         new Request("https://lux.example/api/v1/"),
         owner,

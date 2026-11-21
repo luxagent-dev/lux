@@ -61,7 +61,7 @@ jobs:
   affected:
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 3
+    timeout-minutes: 6
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_TEST_PLAN: test-results/ci-plan.json

@@ -8,6 +8,7 @@ import {
 } from "../src/models.ts";
 import { UsagePage } from "./usage.tsx";
 import { Reviews } from "./reviews.tsx";
+import { BugFeed } from "./bug-feed.tsx";
 
 import { Repairs } from "./repairs.tsx";
 
@@ -121,10 +122,8 @@ import { LinearFindingDialog } from "./linear.tsx";
 import { FindingQueueSettingsDialog } from "./finding-queue-settings.tsx";
 
 const navigationItems = [
-  { path: "findings", label: "Bugs", icon: BugIcon },
+  { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: RobotIcon },
-  { path: "runs", label: "Runs", icon: ListChecksIcon },
-  { path: "reviews", label: "Review queue", icon: ClipboardTextIcon },
 ] as const;
 
 type DialogName =
@@ -140,7 +139,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [state, setState] = useState<State>();
   const [detail, setDetail] = useState<Detail>();
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
-  const [route, setRoute] = useState<Route>({ name: "findings" });
+  const [route, setRoute] = useState<Route>({ name: "feed" });
+  const routeRef = useRef(route);
+  routeRef.current = route;
   const [notice, setNoticeState] = useState({
     message: "",
     variant: "error" as "error" | "default",
@@ -218,7 +219,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
             setState(next);
           }
-          if (stateOnly) return;
+          if (stateOnly || routeRef.current !== route) return;
           if (route.name === "finding") {
             setDetail(undefined);
             if (
@@ -230,6 +231,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
               const value = await request<FindingQueueDetail>(
                 `/api/findings/${route.id}/queue`,
               );
+              if (routeRef.current !== route) return;
               queueFindingRef.current = value;
               setQueueFinding(value);
               queueFindingUpdatedAt.current = Date.now();
@@ -243,6 +245,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
                 `/api/runs/${route.id}/revision`,
               );
               const nextDetail = await request<Detail>(`/api/runs/${route.id}`);
+              if (routeRef.current !== route) return;
               runRevision.current = { id: route.id, value: version.revision };
               setDetail(nextDetail);
             } else {
@@ -358,7 +361,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       setRunTab("overview");
     };
     if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "findings";
+      window.location.hash = "feed";
     const syncPathRoute = () => {
       if (!window.location.hash) syncRoute();
     };
@@ -528,8 +531,8 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           : route.name;
   const page = pageCopy(route, state, detail);
   const canCreate =
-    ["agents", "runs", "findings"].includes(route.name) &&
-    (route.name !== "findings" || state.findings.length > 0);
+    ["agents", "runs", "findings", "feed"].includes(route.name) &&
+    (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
   return (
     <Sidebar.Provider
@@ -553,7 +556,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             {route.name === "run" ? (
               <BackLink href="#runs">All runs</BackLink>
             ) : route.name === "finding" ? (
-              <BackLink href="#findings">All bugs</BackLink>
+              <BackLink href="#feed">All fixes</BackLink>
             ) : route.name === "agent" ? (
               <BackLink href="#agents">All agents</BackLink>
             ) : null}
@@ -593,7 +596,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           ) : null}
           {(route.name === "agents" && state.agents.length > 0) ||
           (route.name === "runs" && state.runs.length > 0) ||
-          route.name === "findings" ? (
+          ["findings", "feed"].includes(route.name) ? (
             <div className="toolbar">
               <div className="search-field">
                 <MagnifyingGlassIcon />
@@ -814,6 +817,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
 }
 
 function pageCopy(route: Route, state: State, detail?: Detail) {
+  if (route.name === "feed") return { title: "Fixes" };
   if (route.name === "finding")
     return {
       title:
@@ -863,7 +867,7 @@ function WorkspaceSidebar({
           variant="ghost"
           className="app-brand"
           aria-label="Lux home"
-          onClick={() => go("findings")}
+          onClick={() => go("feed")}
         >
           <img src="/logo.png" alt="" width={36} height={36} />
           <span className="app-brand-label">Lux</span>
@@ -935,6 +939,21 @@ function workspaceSettingsActions(
   openEditor: (editor: EditorState) => void,
 ): SettingsAction[] {
   return [
+    {
+      label: "Run history",
+      icon: <ListChecksIcon />,
+      select: () => navigate("runs"),
+    },
+    {
+      label: "All findings",
+      icon: <BugIcon />,
+      select: () => navigate("findings"),
+    },
+    {
+      label: "Pull requests",
+      icon: <ClipboardTextIcon />,
+      select: () => navigate("reviews"),
+    },
     {
       label: "Usage and billing",
       icon: <ListChecksIcon />,
@@ -1204,6 +1223,18 @@ function WorkspaceView(props: {
 }) {
   if (props.route.name === "reviews")
     return <Reviews request={props.request} location={props.route} />;
+  if (props.route.name === "feed")
+    return (
+      <BugFeed
+        key={`${props.search}:${props.projectFilter}`}
+        request={props.request}
+        search={props.search}
+        projectId={props.projectFilter}
+        revision={props.state.revision}
+        runs={props.state.runs}
+        empty={<BugFeedEmpty {...props} />}
+      />
+    );
   if (props.route.name === "run")
     return props.detail ? (
       <RunView key={props.detail.run.id} {...props} detail={props.detail} />
@@ -2360,6 +2391,18 @@ function FindingView({
             <StatusBadge value={finding.resolution} />
           ) : null}
         </div>
+        {finding.impact ? (
+          <section>
+            <h3>User impact</h3>
+            <p>{finding.impact}</p>
+          </section>
+        ) : null}
+        {finding.suggestedFix ? (
+          <section>
+            <h3>Suggested fix</h3>
+            <p>{finding.suggestedFix}</p>
+          </section>
+        ) : null}
         <section>
           <h3>Expected behavior</h3>
           <p>{finding.expected || "Not recorded."}</p>
@@ -2794,11 +2837,8 @@ function RunView(
   const { run } = detail;
   const [showContinue, setShowContinue] = useState(false);
   const terminal = terminalRun(run.state);
-  const canPause =
-    run.snapshot.agent.mode !== "vanilla" &&
-    ["queued", "running", "verifying"].includes(run.state);
+  const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
-    run.snapshot.agent.mode !== "vanilla" &&
     ["paused", "blocked"].includes(run.state) &&
     (!detail.worker || detail.worker.state === "active");
   const control = async (command: string) => {

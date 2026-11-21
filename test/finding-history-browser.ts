@@ -20,6 +20,7 @@ try {
   const agent = app.store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Docs reader",
       task: "Read the docs",
@@ -458,6 +459,7 @@ try {
   app.store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Second reader",
       task: "Read the second page",
