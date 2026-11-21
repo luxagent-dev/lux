@@ -3,10 +3,15 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   check:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, browser]
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -32,17 +37,22 @@ jobs:
           node node_modules/playwright/cli.js --version
           ffmpeg -version
       - name: Exercise the complete offline integration gate
-        run: bun run test:local
+        run: node scripts/local.ts test-${{ matrix.suite }}
       - name: Stop local test services
         if: always()
         run: bun run local:stop
       - name: Remove owned test resources
         if: always()
         run: bash scripts/ci-clean-local.sh
+      - name: Enforce the total CI time budget
+        if: always()
+        run: node scripts/ci-budget.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: native-validation-${{ github.run_id }}
+          name: native-validation-${{ matrix.suite }}-${{ github.run_id }}
           path: |
             test-results/
             artifacts/reviews/

@@ -633,7 +633,17 @@ bun run test:local runs the offline local infrastructure checks. It does not nee
 The local scheduler runs only while start:local runs. Workers have independent hard time limits.`);
     return;
   }
-  if (!["up", "stop", "status", "test", "preflight"].includes(action))
+  if (
+    ![
+      "up",
+      "stop",
+      "status",
+      "test",
+      "test-core",
+      "test-browser",
+      "preflight",
+    ].includes(action)
+  )
     throw new Error("Unknown local command. Run bun run local:help.");
   if (process.env.VERCEL)
     throw new Error("Local services cannot run on Vercel.");
@@ -690,10 +700,11 @@ The local scheduler runs only while start:local runs. Workers have independent h
     if (action === "stop") return;
     await services(saved);
     if (stopping) return;
-    if (action === "test" || action === "preflight") {
+    const testing = ["test", "test-core", "test-browser"].includes(action);
+    if (testing || action === "preflight") {
       await command(
-        action === "test"
-          ? ["scripts/verify.mjs"]
+        testing
+          ? ["scripts/verify.mjs", action === "test" ? "all" : action.slice(5)]
           : process.env.LUX_TEST_PLAN
             ? ["scripts/test-suite.mjs", "unit"]
             : ["--run", "test"],
@@ -708,9 +719,9 @@ The local scheduler runs only while start:local runs. Workers have independent h
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
         },
       );
-      if (action === "preflight") return;
+      if (action === "preflight" || action === "test-browser") return;
     }
-    if (action === "test")
+    if (testing)
       process.env.LUX_WORKER_IMAGE = await podman([
         "image",
         "inspect",
@@ -720,7 +731,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
       ]);
     else await buildWorker();
     if (stopping) return;
-    if (action === "test") {
+    if (testing) {
       await command(["test/local-infrastructure.ts"]);
       await command(["test/local-persistence.ts"]);
       await command(["test/hosted-browser.ts"], {

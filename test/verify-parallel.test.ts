@@ -1,6 +1,7 @@
 // Failure cases: the worker still waits for all tests; a failed lane starts more
 // work; a sibling/grandchild survives cancellation; parallel receipts overwrite
-// one another; preflight failure starts either expensive lane.
+// one another; preflight failure starts either expensive lane; split gates omit
+// checks or start work from the other suite.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -8,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 
-async function verify(mode: string) {
+async function verify(mode: string, suite = "all") {
   const root = await mkdtemp(join(tmpdir(), "lux-verify-lanes-"));
   await mkdir(join(root, "bin"));
   const stub = `#!${process.execPath}
@@ -30,7 +31,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   }
   await new Promise(r=>setTimeout(r,80));mark('worker-finished');return;
  }
- mark('check '+args.join(' '));touch('checks-started');await wait('worker-started');
+ mark('check '+args.join(' '));touch('checks-started');if(process.env.VERIFY_SUITE!=='browser')await wait('worker-started');
  if(mode==='checks-fail'){await wait('grandchild-started');process.exit(7);}
  if(mode==='worker-fails'){setInterval(()=>{},100);return;}
  await new Promise(r=>setTimeout(r,30));
@@ -40,19 +41,24 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
     await writeFile(join(root, "bin", name), stub, { mode: 0o755 });
   const started = performance.now();
   try {
-    const child = spawn(process.execPath, [resolve("scripts/verify.mjs")], {
-      cwd: root,
-      env: {
-        ...process.env,
-        PATH: `${join(root, "bin")}:/usr/bin:/bin`,
-        VERIFY_ROOT: root,
-        VERIFY_MODE: mode,
-        GITHUB_SHA: "",
-        GITHUB_ACTIONS: "",
-        LUX_CONTAINER_ENGINE: "podman",
+    const child = spawn(
+      process.execPath,
+      [resolve("scripts/verify.mjs"), suite],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          PATH: `${join(root, "bin")}:/usr/bin:/bin`,
+          VERIFY_ROOT: root,
+          VERIFY_MODE: mode,
+          VERIFY_SUITE: suite,
+          GITHUB_SHA: "",
+          GITHUB_ACTIONS: "",
+          LUX_CONTAINER_ENGINE: "podman",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
       },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    );
     let stderr = "";
     child.stderr.on("data", (x) => {
       stderr += x;
@@ -114,4 +120,26 @@ test("failed preflight starts no expensive work", async () => {
         event.startsWith("worker") || event.startsWith("check "),
     ),
   );
+});
+
+// The union must retain every full-gate command, with no duplicate expensive work.
+test("split core and browser gates preserve the complete gate", async () => {
+  const full = await verify("pass");
+  const core = await verify("pass", "core");
+  const browser = await verify("pass", "browser");
+  assert.equal(core.status, 0, core.stderr);
+  assert.equal(browser.status, 0, browser.stderr);
+  const commands = (result: typeof full) =>
+    result.receipt.stages
+      .map((s: any) => [s.command, ...s.args].join(" "))
+      .filter(
+        (s: string) =>
+          !s.includes("scripts/doctor.ts") && !s.includes("scripts/migrate.ts"),
+      );
+  assert.deepEqual(
+    [...commands(core), ...commands(browser)].sort(),
+    commands(full).sort(),
+  );
+  assert(!browser.events.includes("worker-started"));
+  assert(!core.events.includes("check run test:browser"));
 });
