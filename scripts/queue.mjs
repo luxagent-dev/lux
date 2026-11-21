@@ -224,15 +224,15 @@ if (["controller", "schedule"].includes(mode)) {
       "true",
       "Scheduled releases are not enabled.",
     );
+    const scheduled = process.env.GITHUB_EVENT_NAME === "schedule";
+    const validateWhileHeld = process.env.BATCH_VALIDATE_WHILE_HELD === "true";
     const selected =
-      admission.state === "held" &&
-      process.env.BATCH_VALIDATE_WHILE_HELD !== "true"
+      admission.state === "held" && !scheduled && !validateWhileHeld
         ? { state: "held", reason: admission.reason }
         : await scheduleBatch(cloud, state, {
             retry: process.env.BATCH_RETRY === "true",
-            validateWhileHeld:
-              process.env.QUEUE_PRODUCTION_HOLD === "true" &&
-              process.env.BATCH_VALIDATE_WHILE_HELD === "true",
+            allowPendingRelease:
+              scheduled || (admission.state === "held" && validateWhileHeld),
           });
     await writeFile(
       "batch-selection.json",
@@ -308,7 +308,8 @@ if (["controller", "schedule"].includes(mode)) {
   const selected = await queue.selectRelease(process.env.GITHUB_RUN_ID, {
     held: admission.state === "held",
     attempt: Number(process.env.GITHUB_RUN_ATTEMPT || "1"),
-    batchAll: process.env.QUEUE_COMBINE_PENDING_RELEASES === "true",
+    batchAll:
+      queue.batchOnly || process.env.QUEUE_COMBINE_PENDING_RELEASES === "true",
   });
   await writeFile(
     "release-selection.json",

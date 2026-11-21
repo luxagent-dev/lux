@@ -15,10 +15,13 @@ for (const mode of [
   "same-source",
   "unheld",
   "ordinary",
+  "scheduled-held",
+  "scheduled-owned",
 ])
   test(`real held validation handles ${mode} production without admitting paid work`, async () => {
     const dir = await mkdtemp(join(tmpdir(), "lux-held-recovery-"));
-    const allowed = ["blocked", "pending"].includes(mode);
+    const scheduled = mode.startsWith("scheduled-");
+    const allowed = ["blocked", "pending"].includes(mode) || scheduled;
     await writeFile(join(dir, "event.json"), "{}");
     await writeFile(
       join(dir, "transport.mjs"),
@@ -71,12 +74,17 @@ for (const mode of [
             GITHUB_ACTIONS: "true",
             GITHUB_REPOSITORY: "gholtzap/lux",
             GITHUB_REF: "refs/heads/main",
+            GITHUB_EVENT_NAME: scheduled ? "schedule" : "workflow_dispatch",
             GITHUB_EVENT_PATH: join(dir, "event.json"),
             LUX_BATCH_RELEASE_ENABLED: "true",
-            QUEUE_PRODUCTION_HOLD: String(mode !== "unheld"),
+            QUEUE_PRODUCTION_HOLD: String(
+              !["unheld", "scheduled-owned"].includes(mode),
+            ),
             QUEUE_RELEASE_ENABLED: "true",
             QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: "100",
-            BATCH_VALIDATE_WHILE_HELD: String(mode !== "ordinary"),
+            BATCH_VALIDATE_WHILE_HELD: String(
+              mode !== "ordinary" && !scheduled,
+            ),
           },
         },
       );
@@ -135,3 +143,95 @@ for (const mode of [
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+test("real batch selection shares one reservation for the newest checked pending snapshot", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lux-batch-release-selection-"));
+  const entries = [1, 2, 3].map((number) => ({
+    number,
+    head: String(number).repeat(40),
+    ...(number < 3 ? { devSha: String(number).repeat(40) } : {}),
+    phase: "merged",
+    separateRelease: true,
+    mainSha: String(number + 3).repeat(40),
+    integrationRunId: number,
+    candidate: {
+      sha: String(number).repeat(40),
+      tree: String(number).repeat(40),
+    },
+  }));
+  await writeFile(join(dir, "event.json"), "{}");
+  await writeFile(
+    join(dir, "transport.mjs"),
+    `
+    import {GithubQueue} from ${JSON.stringify(new URL("../scripts/queue-github.mjs", import.meta.url).href)};
+    import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+    const state=existsSync('saved.json')?JSON.parse(readFileSync('saved.json','utf8')):${JSON.stringify({ version: 1, entries, release: null, deployed: null })};
+    Object.assign(GithubQueue.prototype,{
+      load:async()=>state,save:async()=>writeFileSync('saved.json',JSON.stringify(state)),
+      api:async()=>{throw Error('Selection attempted a network operation');}
+    });
+  `,
+  );
+  const execute = () =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        "--import",
+        join(dir, "transport.mjs"),
+        new URL("../scripts/queue.mjs", import.meta.url).pathname,
+        "select-release",
+      ],
+      {
+        cwd: dir,
+        timeout: 10000,
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_REPOSITORY: "gholtzap/lux",
+          GITHUB_REF: "refs/heads/main",
+          GITHUB_EVENT_PATH: join(dir, "event.json"),
+          GITHUB_RUN_ID: "12345",
+          GITHUB_RUN_ATTEMPT: "1",
+          LUX_BATCH_RELEASE_ENABLED: "true",
+          QUEUE_PRODUCTION_HOLD: "false",
+          QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: "100",
+          QUEUE_COMBINE_PENDING_RELEASES: "false",
+        },
+      },
+    );
+  try {
+    await execute();
+    const selected = JSON.parse(
+      await readFile(join(dir, "release-selection.json"), "utf8"),
+    );
+    assert.deepEqual(selected.prs, [1, 2]);
+    assert.equal(selected.sha, "2".repeat(40));
+    assert.equal(selected.integrationRunId, 2);
+    assert.equal(selected.acceptanceReservedMicros, 100000);
+    await execute();
+    assert.deepEqual(
+      JSON.parse(await readFile(join(dir, "release-selection.json"), "utf8")),
+      selected,
+    );
+    const saved = JSON.parse(await readFile(join(dir, "saved.json"), "utf8"));
+    assert.deepEqual(
+      saved.entries.map((e: any) => e.phase),
+      ["releasing", "releasing", "merged"],
+    );
+    await mkdir("test-results/queue", { recursive: true });
+    await writeFile(
+      "test-results/queue/coalesced-batch-release.json",
+      JSON.stringify(
+        {
+          command: "node --test test/batch-held-recovery.test.ts",
+          selection: selected,
+          passed: true,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
