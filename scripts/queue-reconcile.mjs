@@ -4,6 +4,17 @@ import assert from "node:assert/strict";
 // evidence -> verified; confirmed failed cleanup -> failed; unknown -> blocked.
 // Only verified/clean failed releases release ownership. A repeated controller
 // event never starts another paid acceptance run.
+export function preAcceptanceCheckpoint(release, outcome) {
+  return (
+    outcome?.owner === release.owner &&
+    outcome.sha === release.sha &&
+    outcome.mainSha === release.mainSha &&
+    outcome.tree === release.tree &&
+    outcome.attempt === 1 &&
+    ["selected", "preparing", "promoting"].includes(outcome.phase)
+  );
+}
+
 export function validateReleaseIdentity(release, receipt) {
   for (const key of ["sha", "mainSha", "tree"])
     assert.equal(receipt[key], release[key], `Release ${key} differs.`);
@@ -170,17 +181,7 @@ export async function reconcileRelease(
   const beforeAcceptance =
     run.run_attempt === 1 &&
     !runIds.size &&
-    bundles.some((b) => {
-      const o = b.outcome;
-      return (
-        o?.owner === release.owner &&
-        o.sha === release.sha &&
-        o.mainSha === release.mainSha &&
-        o.tree === release.tree &&
-        o.attempt === 1 &&
-        ["selected", "preparing", "promoting"].includes(o.phase)
-      );
-    });
+    bundles.some((b) => preAcceptanceCheckpoint(release, b.outcome));
   if (beforeAcceptance) {
     release.outcome = bundles.find((b) => b.outcome)?.outcome;
     await queue.finishRelease(release.owner, false, true, {
