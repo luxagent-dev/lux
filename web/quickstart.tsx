@@ -119,7 +119,6 @@ export function QuickStart({
             rows={3}
             maxLength={11_500}
             placeholder="https://example.com"
-            description="Default: find any bug, up to $1, within 24 hours."
           />
           <Button type="submit" className="primary-action" disabled={working}>
             {working ? "Preparing test…" : "Prepare test"}
