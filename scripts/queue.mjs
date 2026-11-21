@@ -20,6 +20,9 @@ if (mode === "release-now") {
       "--ref",
       "main",
       ...(process.argv.includes("--retry") ? ["-f", "retry=true"] : []),
+      ...(process.argv.includes("--validate-while-held")
+        ? ["-f", "validate_while_held=true"]
+        : []),
     ],
     { stdio: "inherit" },
   );
@@ -179,9 +182,13 @@ if (["controller", "schedule"].includes(mode)) {
       "true",
       "Scheduled releases are not enabled.",
     );
-    const selected = await scheduleBatch(cloud, state, {
-      retry: process.env.BATCH_RETRY === "true",
-    });
+    const selected =
+      admission.state === "held" &&
+      process.env.BATCH_VALIDATE_WHILE_HELD !== "true"
+        ? { state: "held", reason: admission.reason }
+        : await scheduleBatch(cloud, state, {
+            retry: process.env.BATCH_RETRY === "true",
+          });
     await writeFile(
       "batch-selection.json",
       JSON.stringify(selected, null, 2) + "\n",

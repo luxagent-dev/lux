@@ -8,6 +8,10 @@ on:
         description: Request the one allowed retry of a failed batch
         type: boolean
         default: false
+      validate_while_held:
+        description: Run full CI during a production hold; deployment stays held
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -31,6 +35,7 @@ jobs:
         run: node scripts/queue.mjs schedule
         env:
           BATCH_RETRY: ${{ inputs.retry || false }}
+          BATCH_VALIDATE_WHILE_HELD: ${{ inputs.validate_while_held || false }}
           LUX_BATCH_RELEASE_ENABLED: ${{ vars.LUX_BATCH_RELEASE_ENABLED }}
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
           QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
