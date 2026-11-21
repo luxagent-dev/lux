@@ -394,21 +394,6 @@ async function storeOperation(
             data.deadline <= new Date(job.expires_at).getTime() - 120000,
           "Run exceeds its hard limit.",
         );
-      // User pause and stop requests take priority over worker transitions.
-      if (
-        run.state === "stopping" &&
-        !["stopping", "cleaning", "stopped", "blocked"].includes(
-          String(data.state),
-        )
-      )
-        delete data.state;
-      if (
-        run.state === "pausing" &&
-        !["pausing", "paused", "stopping", "cleaning", "blocked"].includes(
-          String(data.state),
-        )
-      )
-        delete data.state;
     }
     if (kind !== "run") {
       const {

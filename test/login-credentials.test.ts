@@ -627,6 +627,16 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     assert.notEqual(replay.contextId, formLogin.contextId);
     login.username = originalUsername;
     runner.executor.login.username = originalUsername;
+    await assert.rejects(
+      () =>
+        runner.executor.http(run, {
+          identity: "http",
+          url: origin + "/other",
+          method: "POST",
+          body: "{}",
+        }),
+      /Outside scope/,
+    );
     const requestsBefore = requests.length;
     store.update("run", run.id, { state: "cleaning" });
     const cleanupLogin = await runner.executor.http(
@@ -660,17 +670,6 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     );
     assert.equal(cleanupLogin.observation.status, 401);
     assert.equal(requests.length, requestsBefore + 1);
-    store.update("run", run.id, { state: "running" });
-    await assert.rejects(
-      () =>
-        runner.executor.http(run, {
-          identity: "http",
-          url: origin + "/other",
-          method: "POST",
-          body: "{}",
-        }),
-      /Outside scope/,
-    );
     assert.equal(
       redact({ password: "{{login:password}}" }).password,
       "{{login:password}}",

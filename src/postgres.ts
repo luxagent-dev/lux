@@ -15,12 +15,13 @@ import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import type { Storage, TraceCursor } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
-import type { Records, RecordBase } from "./domain.ts";
+import type { Records, RecordBase, Run } from "./domain.ts";
 import { putEvidence, readEvidence } from "./evidence-bucket.ts";
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 import { queueSlackRunThread } from "./slack-run-threads.ts";
 import { seal, digest } from "./secrets.ts";
+import { canTransitionRun } from "./run-transitions.ts";
 
 let pool: Pool | undefined;
 const validId = (id: string) =>
@@ -258,11 +259,23 @@ export class PostgresStore implements Storage {
       `${kind} not found.`,
       404,
     );
+    const current =
+      kind === "run" && "state" in changes
+        ? await this.get("run", id)
+        : undefined;
+    if (current) {
+      const patch = { ...changes } as Partial<Run>;
+      if (!canTransitionRun(current, patch.state!, patch.continuation)) {
+        delete patch.state;
+        delete patch.completedAt;
+      }
+      changes = patch as typeof changes;
+    }
     const clean = { ...changes } as Record<string, unknown>;
     if (kind === "run" && "state" in changes) {
       const terminal = ["completed", "stopped", "failed"];
       clean.completedAt = terminal.includes(String(changes.state))
-        ? (await this.get("run", id)).completedAt || new Date().toISOString()
+        ? current?.completedAt || new Date().toISOString()
         : null;
     }
     delete clean.id;
