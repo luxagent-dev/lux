@@ -37,8 +37,6 @@ export async function scheduleBatch(cloud, state, { retry = false } = {}) {
   const devSha = (await cloud.api("/git/ref/heads/dev")).object.sha;
   assert.match(devSha, /^[a-f0-9]{40}$/);
   const tree = await cloud.tree(devSha);
-  if (tree === (await cloud.tree(mainSha)))
-    return { state: "unchanged", devSha, tree, mainSha };
   const last = batches.at(-1);
   if (
     last &&
@@ -60,6 +58,8 @@ export async function scheduleBatch(cloud, state, { retry = false } = {}) {
       number: last.number,
     };
   }
+  if (tree === (await cloud.tree(mainSha)))
+    return { state: "unchanged", devSha, tree, mainSha };
   const open = await cloud.api("/pulls?state=open&base=main&per_page=100");
   assert(
     open.length < 100,
