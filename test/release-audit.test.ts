@@ -12,6 +12,8 @@ test("the lost-receipt audit checks live production and cleanup using GET reques
     "none",
     "unrelated-worker",
     "superseded",
+    "discord-service",
+    "discord-worker",
     "source",
     "active",
     "cleanup",
@@ -32,7 +34,7 @@ test("the lost-receipt audit checks live production and cleanup using GET reques
  let costs=0;globalThis.fetch=async(input,options={})=>{
  assert.equal(options.method||'GET','GET');const u=new URL(input);
  if(u.origin==='https://api.vercel.com')return Response.json(u.pathname.includes('/aliases/')?{projectId:'project',deploymentId:'deployment'}:{id:'deployment',projectId:'project',readyState:'READY',meta:{luxMainSha:'${failure === "source" ? "d" : "b"}'.repeat(40),luxSourceSha:'${failure === "superseded" ? "e" : "a"}'.repeat(40)}});
- if(u.origin==='https://api.machines.dev')return Response.json(${failure === "machines" ? '[{id:"still-running",config:{metadata:{lux_run:"run"}}}]' : failure === "unrelated-worker" ? '[{id:"customer-worker",config:{metadata:{lux_run:"another-run"}}}]' : "[]"});
+ if(u.origin==='https://api.machines.dev')return Response.json(${failure === "discord-service" ? '[{id:"discord",config:{metadata:{lux_service:"discord"}}}]' : failure === "discord-worker" ? '[{id:"discord",config:{metadata:{lux_service:"discord",lux_run:"run"}}}]' : failure === "machines" ? '[{id:"still-running",config:{metadata:{lux_run:"run"}}}]' : failure === "unrelated-worker" ? '[{id:"customer-worker",config:{metadata:{lux_run:"another-run"}}}]' : "[]"});
  assert.equal(u.origin,'https://luxagent.dev');const path=u.pathname.replace('/api/v1','');
  if(path==='/tests')return Response.json(${failure === "missing" ? "[]" : "[{id:'test',name:'release-'+'a'.repeat(40)}]"});
  if(path==='/tests/test')return Response.json({cleanupComplete:${failure !== "cleanup"},runs:[{run:{id:'run'},cleanupComplete:true,worker:{state:'retired'},sessions:[{closed:true}],resources:[]}]});
@@ -64,7 +66,11 @@ test("the lost-receipt audit checks live production and cleanup using GET reques
             timeout: 10000,
           },
         );
-      if (["none", "unrelated-worker", "superseded"].includes(failure)) {
+      if (
+        ["none", "unrelated-worker", "superseded", "discord-service"].includes(
+          failure,
+        )
+      ) {
         await run();
         const audit = JSON.parse(
           await readFile(join(dir, "release-cleanup-audit.json"), "utf8"),
