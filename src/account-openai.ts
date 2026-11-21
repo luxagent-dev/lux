@@ -195,8 +195,6 @@ export async function checkModelAccess(
   model: string,
   paymentMethod?: PaymentMethod,
 ) {
-  // The saved key check already validates the default model.
-  if (model === MODEL) return;
   const api = await accountProvider(store, false, undefined, paymentMethod);
   try {
     await api.client.models.retrieve(model);

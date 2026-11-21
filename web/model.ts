@@ -310,7 +310,7 @@ export type RequestFn = <T>(
 ) => Promise<T>;
 
 export type Route =
-  | { name: "agents" | "runs" | "findings" | "usage" }
+  | { name: "feed" | "agents" | "runs" | "findings" | "usage" }
   | ({ name: "reviews" } & ReviewLocation)
   | { name: "agent" | "run" | "finding"; id: string };
 
@@ -319,6 +319,7 @@ export const routeFromHash = (hash: string): Route => {
   if ((name === "agent" || name === "run" || name === "finding") && id)
     return { name, id };
   if (
+    name === "feed" ||
     name === "agents" ||
     name === "runs" ||
     name === "findings" ||
@@ -326,7 +327,7 @@ export const routeFromHash = (hash: string): Route => {
     name === "usage"
   )
     return { name };
-  return { name: "findings" };
+  return { name: "feed" };
 };
 
 export const routeFromLocation = (

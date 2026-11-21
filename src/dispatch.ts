@@ -457,12 +457,10 @@ async function dispatchCurrent(
       );
     }
   }
-  if (startWork) {
-    try {
-      await dispatchVanilla();
-    } catch {
-      console.error("Hosted agent dispatch needs another attempt.");
-    }
+  try {
+    await dispatchVanilla(5, startWork, injectedAPI);
+  } catch {
+    console.error("Hosted agent dispatch needs another attempt.");
   }
   // Reconcile workers first. Rotate failed test cleanups so one unresolved
   // target cannot prevent other tests from being cleaned up.

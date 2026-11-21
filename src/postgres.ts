@@ -314,9 +314,14 @@ export class PostgresStore implements Storage {
     if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];
     const rows = result.rows.filter((r) => r.data !== null);
     if (!hydrate) return rows.map((r) => r.data as Records[K]);
-    return Promise.all(rows.map((r) => this.hydrate(r.data))) as Promise<
-      Records[K][]
-    >;
+    const records: Records[K][] = [];
+    for (let offset = 0; offset < rows.length; offset += 8) {
+      const batch = await Promise.all(
+        rows.slice(offset, offset + 8).map((r) => this.hydrate(r.data)),
+      );
+      records.push(...(batch as Records[K][]));
+    }
+    return records;
   }
   async countScreenshots(runId: string): Promise<number> {
     ensure(validId(runId), "run not found.", 404);
