@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 // admits at most one new snapshot; only an operator can request one bounded retry.
 // Current       | Event       | Condition             | Next      | Effect
 // idle/verified | schedule    | new source, free slot | queued    | pin PR
+// held/blocked  | manual CI   | new source, CI idle   | queued    | retain lease
 // queued/live   | schedule    | same active batch     | unchanged | no new CI
 // failed        | schedule    | unchanged source      | failed    | no retry
 // failed        | manual retry| first failure only    | queued    | one retry
@@ -17,16 +18,24 @@ export function batchSource(pr) {
   return match && match[1] === pr.head ? pr.head : null;
 }
 
-export async function scheduleBatch(cloud, state, { retry = false } = {}) {
-  if (state.release)
+export async function scheduleBatch(
+  cloud,
+  state,
+  { retry = false, validateWhileHeld = false } = {},
+) {
+  // An explicit held validation can check a repair without displacing production.
+  // CI stays serial, and Queue.advance still bounds the held merge backlog.
+  if (state.release && !validateWhileHeld)
     return {
       state: "waiting",
       reason: "A production release owns the release slot.",
     };
   const batches = state.entries.filter((e) => e.devSha);
   if (
-    batches.some((e) =>
-      ["queued", "testing", "merging", "merged", "releasing"].includes(e.phase),
+    batches.some(
+      (e) =>
+        ["queued", "testing", "merging"].includes(e.phase) ||
+        (!validateWhileHeld && ["merged", "releasing"].includes(e.phase)),
     )
   )
     return {
@@ -44,6 +53,13 @@ export async function scheduleBatch(cloud, state, { retry = false } = {}) {
       last.candidate?.tree === tree ||
       (await cloud.tree(last.devSha)) === tree)
   ) {
+    if (["merged", "releasing"].includes(last.phase))
+      return {
+        state: "waiting",
+        reason: "This snapshot is waiting for production.",
+        devSha,
+        tree,
+      };
     if (retry && last.phase === "failed") {
       assert(
         (last.attempts || 1) < 2,

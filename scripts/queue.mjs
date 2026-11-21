@@ -230,6 +230,9 @@ if (["controller", "schedule"].includes(mode)) {
         ? { state: "held", reason: admission.reason }
         : await scheduleBatch(cloud, state, {
             retry: process.env.BATCH_RETRY === "true",
+            validateWhileHeld:
+              process.env.QUEUE_PRODUCTION_HOLD === "true" &&
+              process.env.BATCH_VALIDATE_WHILE_HELD === "true",
           });
     await writeFile(
       "batch-selection.json",
