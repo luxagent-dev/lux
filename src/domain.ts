@@ -12,7 +12,7 @@ import {
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 export { ruleSchema } from "./scope.ts";
 import type { AttachmentSelection } from "./finding-report.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule.ts";

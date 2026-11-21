@@ -5,7 +5,8 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import type { Agent, ProjectInput } from "../src/domain.ts";
-import { softwareSecretName, type SoftwarePlan } from "../src/software-plan.ts";
+import type { SoftwarePlan } from "../src/software-plan.ts";
+import { softwareSecretName } from "../src/software-secret.ts";
 import type { RequestFn } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
 

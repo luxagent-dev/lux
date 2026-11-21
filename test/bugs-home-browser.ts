@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { seedRunState } from "./run-fixture.ts";
 
 // Synthetic local state only. No workers or provider calls.
 const directory = await mkdtemp(join(tmpdir(), "lux-bugs-home-"));
@@ -114,7 +115,7 @@ try {
     .waitFor();
   await page.getByRole("button", { name: "Run again", exact: true }).waitFor();
   await audit("completed");
-  app.store.update("run", run.id, { state: "failed" });
+  await seedRunState(app.store, run.id, "failed");
   await page.reload();
   await page
     .getByRole("heading", {

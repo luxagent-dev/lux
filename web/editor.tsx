@@ -1786,7 +1786,25 @@ function AgentOptions({
       <Collapsible.DefaultTrigger>
         Agent options <small>Optional</small>
       </Collapsible.DefaultTrigger>
-      <Collapsible.DefaultPanel className="options-panel" keepMounted>
+      <Collapsible.DefaultPanel
+        className="options-panel"
+        keepMounted
+        onTransitionEnd={(event) => {
+          if (
+            event.target !== event.currentTarget ||
+            event.propertyName !== "height"
+          )
+            return;
+          const input =
+            event.currentTarget.querySelector<HTMLInputElement>(
+              "input:invalid",
+            );
+          if (input && input === document.activeElement)
+            requestAnimationFrame(() =>
+              input.scrollIntoView({ block: "center" }),
+            );
+        }}
+      >
         <Input
           label={marker("User role", false)}
           placeholder={defaults.role}

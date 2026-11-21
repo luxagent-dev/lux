@@ -62,12 +62,7 @@ try {
   const code = present.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
   const checks = [
     ...(formatted.length
-      ? [
-          [
-            join("node_modules", ".bin", "oxfmt"),
-            ["--ignore-path", "/dev/null", "--check", ...formatted],
-          ],
-        ]
+      ? [["bun", ["fmt", "--no-script", "--check", ...formatted]]]
       : []),
     ...(code.length
       ? [[join("node_modules", ".bin", "oxlint"), ["--deny-warnings", ...code]]]

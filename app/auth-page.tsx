@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import type { SignIn } from "@clerk/nextjs";
 import PublicLinks from "./public-links";
 import styles from "./auth-page.module.css";
+import AuthProvider from "./auth-provider";
 
 export const authAppearance = {
   variables: {
@@ -29,17 +30,19 @@ export const authAppearance = {
 
 export default function AuthPage({ children }: { children: ReactNode }) {
   return (
-    <main className={styles.page}>
-      <a className={styles.logo} href="/" aria-label="Lux home">
-        <img src="/logo.png" alt="" width={40} height={40} />
-        Lux
-      </a>
-      <div className={styles.content}>
-        {children}
-        <div className={styles.informationFooter}>
-          <PublicLinks />
+    <AuthProvider>
+      <main className={styles.page}>
+        <a className={styles.logo} href="/" aria-label="Lux home">
+          <img src="/logo.png" alt="" width={40} height={40} />
+          Lux
+        </a>
+        <div className={styles.content}>
+          {children}
+          <div className={styles.informationFooter}>
+            <PublicLinks />
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </AuthProvider>
   );
 }
