@@ -1,0 +1,35 @@
+name: Discord production release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lux-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: Production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dependencies
+      - name: Verify Discord controls
+        run: node --test test/chat-run.test.ts test/discord.test.ts test/discord-slash.test.ts test/discord-forms.test.ts
+      - name: Install the container build tool
+        run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y podman
+      - name: Update and verify the existing Discord service
+        run: node scripts/discord-release.mjs
+        env:
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: discord-production-${{ github.sha }}
+          path: discord-release-receipt.json
+          if-no-files-found: warn
+          retention-days: 30
