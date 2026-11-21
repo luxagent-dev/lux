@@ -138,6 +138,19 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Install the checked service dependencies
+        if: steps.recover.outputs.completed != 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
+        working-directory: source
+        run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Update the existing Discord service from the checked source
+        if: steps.recover.outputs.completed != 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
+        working-directory: source
+        run: node ../control/scripts/release-discord.mjs
+        env:
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       - name: Verify the released application and final billing
         if: steps.recover.outputs.completed != 'true'
         working-directory: source
@@ -164,6 +177,7 @@ jobs:
         with:
           name: queue-production-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            source/discord-release-receipt.json
             source/release-outcome.json
             source/release-receipt.json
             source/release-acceptance.json

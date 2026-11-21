@@ -377,3 +377,53 @@ test("durable recovery keeps run identity and proof without copying page bodies 
   assert.equal(Object.hasOwn(saved, "observation"), false);
   assert.equal(Object.hasOwn(saved, "coverage"), false);
 });
+
+// Failure: a scheduled web release is marked verified while Discord still runs
+// an older source, or its update replaced the durable machine or volume.
+test("scheduled releases require matching Discord deployment evidence", () => {
+  const release: any = {
+    owner: "batch",
+    sha: "source",
+    mainSha: "main",
+    tree: "tree",
+    integrationRunId: 1,
+    devSha: "dev",
+  };
+  const receipt: any = {
+    queueOwner: "batch",
+    sha: "source",
+    mainSha: "main",
+    tree: "tree",
+    checkRunId: 1,
+    promoted: true,
+    canonicalVerified: true,
+  };
+  const acceptance: any = {
+    sha: "source",
+    passed: true,
+    cleanupComplete: true,
+    recordsRemoved: true,
+    chargeStable: true,
+  };
+  assert.throws(() => validateReleaseReceipts(release, receipt, acceptance));
+  receipt.discord = {
+    commit: "source",
+    sameMachine: true,
+    sameVolume: true,
+    cardVerified: true,
+  };
+  validateReleaseReceipts(release, receipt, acceptance);
+  for (const bad of [
+    { commit: "older" },
+    { sameMachine: false },
+    { sameVolume: false },
+    { cardVerified: false },
+  ])
+    assert.throws(() =>
+      validateReleaseReceipts(
+        release,
+        { ...receipt, discord: { ...receipt.discord, ...bad } },
+        acceptance,
+      ),
+    );
+});

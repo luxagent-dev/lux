@@ -3,7 +3,7 @@ import { batchSource } from "./batch-release.mjs";
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
 /** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,error?:string}} Acceptance */
-/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string}} Release */
+/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string}} Release */
 /** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
@@ -209,6 +209,7 @@ export class Queue {
       mainSha: last.mainSha,
       tree: last.candidate.tree,
       integrationRunId: last.integrationRunId,
+      ...(last.devSha ? { devSha: last.devSha } : {}),
       prs: selected.map((e) => e.number),
       heads: selected.map((e) => e.head),
       selectedAt: new Date().toISOString(),
