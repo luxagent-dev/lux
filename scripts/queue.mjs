@@ -134,7 +134,7 @@ if (mode === "controller") {
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     const before = JSON.stringify(state.entries.map((e) => [e.head, e.phase]));
-    await queue.advance();
+    await queue.advance({ held: process.env.QUEUE_PRODUCTION_HOLD === "true" });
     if (
       before === JSON.stringify(state.entries.map((e) => [e.head, e.phase])) ||
       state.entries.some((e) => e.phase === "testing")
@@ -152,6 +152,7 @@ if (mode === "controller") {
   const selected = await queue.selectRelease(process.env.GITHUB_RUN_ID, {
     held: admission.state === "held",
     attempt: Number(process.env.GITHUB_RUN_ATTEMPT || "1"),
+    batchAll: process.env.QUEUE_COMBINE_PENDING_RELEASES === "true",
   });
   await writeFile(
     "release-selection.json",
