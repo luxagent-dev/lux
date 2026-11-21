@@ -25,6 +25,8 @@ test("production acceptance stops one bounded run, returns credits, and cleans u
         JSON.stringify({
           sha,
           canonicalVerified: true,
+          canonicalURL: "https://luxagent.dev",
+          url: "https://lux-checked-gholtzaps-projects.vercel.app",
           image: "registry.fly.io/lux-test@sha256:" + "b".repeat(64),
         }),
       );
