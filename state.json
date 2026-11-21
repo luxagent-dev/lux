@@ -1009,7 +1009,11 @@
     "heads": [
       "d2b7f419d3805409bcf7db835bd38f94ac80aa09"
     ],
-    "selectedAt": "2026-10-27T21:29:57.357Z"
+    "selectedAt": "2026-10-27T21:29:57.357Z",
+    "phase": "blocked",
+    "passed": false,
+    "cleanupComplete": false,
+    "error": "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release."
   },
   "deployed": {
     "owner": "40583660166",
