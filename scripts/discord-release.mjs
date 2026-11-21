@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { checkedSourceSha } from "./checked-source.mjs";
 
 // Redeploy the existing service with its own account and durable state. Never
 // provision a second bot or copy production credentials into artifacts.
@@ -81,7 +82,7 @@ await writeFile(
   "discord-release-receipt.json",
   JSON.stringify(
     {
-      commit: process.env.GITHUB_SHA,
+      commit: checkedSourceSha(),
       machineId: after.id,
       image: after.config.image,
       state: after.state,

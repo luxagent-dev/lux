@@ -206,6 +206,7 @@ export class GithubQueue {
     return {
       number,
       head: pr.head.sha,
+      headRef: pr.head.ref,
       draft: pr.draft,
       state: pr.state,
       base: pr.base.ref,
@@ -347,6 +348,15 @@ export class GithubQueue {
           undefined,
           true,
         );
+      if (entry.devSha) {
+        assert.match(entry.devSha, /^[a-f0-9]{40}$/);
+        await this.api(
+          `/git/refs/heads/lux-queue/batch/${entry.devSha}`,
+          "DELETE",
+          undefined,
+          true,
+        );
+      }
     }
   }
   async resolveReleaseAlert(release) {

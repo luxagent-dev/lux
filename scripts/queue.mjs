@@ -3,10 +3,31 @@ import { execFileSync } from "node:child_process";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { releaseAdmission } from "./release-allowance.mjs";
 import { reconcileRelease, closeAuditedRelease } from "./queue-reconcile.mjs";
+import { batchSource, scheduleBatch } from "./batch-release.mjs";
 import { Queue } from "./queue-core.mjs";
 import { GithubQueue, repository } from "./queue-github.mjs";
 
 const mode = process.argv[2];
+if (mode === "release-now") {
+  execFileSync(
+    "gh",
+    [
+      "workflow",
+      "run",
+      "scheduled-release.yml",
+      "-R",
+      repository,
+      "--ref",
+      "main",
+      ...(process.argv.includes("--retry") ? ["-f", "retry=true"] : []),
+      ...(process.argv.includes("--validate-while-held")
+        ? ["-f", "validate_while_held=true"]
+        : []),
+    ],
+    { stdio: "inherit" },
+  );
+  process.exit(0);
+}
 if (["abandon", "reconcile", "audit"].includes(mode)) {
   execFileSync(
     "gh",
@@ -36,6 +57,61 @@ if (["submit", "retry", "status"].includes(mode)) {
       Number.isSafeInteger(number) && number > 0,
       "Provide a pull request number.",
     );
+    const pull = JSON.parse(
+      execFileSync(
+        "gh",
+        [
+          "pr",
+          "view",
+          String(number),
+          "-R",
+          repository,
+          "--json",
+          "baseRefName,headRefName,headRefOid,isDraft",
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+    if (pull.baseRefName === "dev") {
+      assert(mode === "submit", "Push a fix to dev after a failed fast check.");
+      assert(
+        !pull.isDraft,
+        "Mark the pull request ready before submitting it.",
+      );
+      execFileSync(
+        "gh",
+        [
+          "pr",
+          "merge",
+          String(number),
+          "-R",
+          repository,
+          "--auto",
+          "--merge",
+          "--match-head-commit",
+          pull.headRefOid,
+        ],
+        { stdio: "inherit" },
+      );
+      process.exit(0);
+    }
+    const batchEnabled =
+      process.env.LUX_BATCH_RELEASE_ENABLED ||
+      execFileSync(
+        "gh",
+        [
+          "api",
+          `repos/${repository}/actions/variables/LUX_BATCH_RELEASE_ENABLED`,
+          "--jq",
+          ".value",
+        ],
+        { encoding: "utf8" },
+      ).trim();
+    if (batchEnabled === "true")
+      assert(
+        batchSource({ head: pull.headRefOid, headRef: pull.headRefName }),
+        "Open development pull requests against dev.",
+      );
     if (mode === "retry") {
       const pr = JSON.parse(
         execFileSync(
@@ -106,11 +182,39 @@ if (mode === "init") {
   process.exit(0);
 }
 const state = await cloud.load(),
-  queue = new Queue(cloud, state);
+  queue = new Queue(cloud, state, {
+    batchOnly: process.env.LUX_BATCH_RELEASE_ENABLED === "true",
+  });
 const admission = releaseAdmission();
 if (admission.state === "held") console.log(`::notice::${admission.reason}`);
-if (mode === "controller") {
+if (["controller", "schedule"].includes(mode)) {
   await reconcileRelease(cloud, queue, state);
+  if (mode === "schedule") {
+    assert.equal(
+      process.env.LUX_BATCH_RELEASE_ENABLED,
+      "true",
+      "Scheduled releases are not enabled.",
+    );
+    const selected =
+      admission.state === "held" &&
+      process.env.BATCH_VALIDATE_WHILE_HELD !== "true"
+        ? { state: "held", reason: admission.reason }
+        : await scheduleBatch(cloud, state, {
+            retry: process.env.BATCH_RETRY === "true",
+          });
+    await writeFile(
+      "batch-selection.json",
+      JSON.stringify(selected, null, 2) + "\n",
+    );
+    console.log(JSON.stringify(selected));
+    if (selected.state === "failed") process.exitCode = 1;
+    if (selected.state === "retry") await queue.retry(selected.number);
+    else if (
+      selected.number &&
+      ["submitted", "waiting"].includes(selected.state)
+    )
+      await queue.submit(selected.number);
+  }
   const event = JSON.parse(
     await readFile(process.env.GITHUB_EVENT_PATH, "utf8"),
   );
@@ -122,7 +226,13 @@ if (mode === "controller") {
     await queue.retry(event.number);
   const pulls = await cloud.api("/pulls?state=open&per_page=100");
   for (const pr of pulls
-    .filter((p) => p.labels.some((l) => l.name === "queue:ready"))
+    .filter(
+      (p) =>
+        p.labels.some((l) => l.name === "queue:ready") &&
+        (!queue.batchOnly ||
+          (p.base.ref === "main" &&
+            batchSource({ head: p.head.sha, headRef: p.head.ref }))),
+    )
     .slice(0, 50)) {
     const existing = state.entries.find(
       (e) => e.number === pr.number && e.head === pr.head.sha,
@@ -142,7 +252,9 @@ if (mode === "controller") {
       break;
   }
   if (
-    state.entries.some((e) => e.phase === "merged") &&
+    state.entries.some(
+      (e) => e.phase === "merged" && (!queue.batchOnly || e.devSha),
+    ) &&
     !state.release &&
     process.env.QUEUE_RELEASE_ENABLED === "true" &&
     admission.state === "ready"
@@ -196,6 +308,6 @@ if (mode === "controller") {
   });
 } else
   throw Error(
-    "Choose controller, init, select-release, finish-release, reconcile-release, submit, or status.",
+    "Choose controller, schedule, release-now, init, select-release, finish-release, reconcile-release, submit, or status.",
   );
 await writeFile("queue-receipt.json", JSON.stringify(state, null, 2) + "\n");
