@@ -1,0 +1,225 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright";
+import { createLux } from "./local-server.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { checkPage, expectUI, uiPolicy } from "./ui-audit.mjs";
+
+const output = "artifacts/performance/deferred";
+const auditUI = process.argv.includes("--ui");
+await mkdir(output, { recursive: true });
+const directory = await mkdtemp(join(tmpdir(), "lux-deferred-"));
+const app = await createLux({ directory, worker: false, port: 0 });
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const project = app.store.insert(
+  "project",
+  projectSchema.parse({ name: "Recovery", origin: "https://example.test" }),
+);
+const agent = app.store.insert(
+  "agent",
+  agentSchema.parse({
+    name: "Recovery agent",
+    task: "Check account access.",
+    projectId: project.id,
+  }),
+);
+const run = await app.runner.startRun(agent.id);
+app.store.update("run", run.id, { state: "completed" });
+const finding = app.store.insert("finding", {
+  projectId: project.id,
+  runId: run.id,
+  title: "Saved text is missing",
+  severity: "medium",
+  surface: "/account",
+  expected: "Saved text remains after reload.",
+  actual: "Saved text is missing after reload.",
+  basis: "The saved text must remain.",
+  steps: "Save text and reload.",
+  evidenceIds: [],
+  status: "confirmed",
+  fingerprint: "deferred-recovery",
+});
+const results: unknown[] = [];
+const failures: unknown[] = [];
+const uiFindings: {
+  width: number;
+  colorScheme: string;
+  view: string;
+  state: string;
+  findings: unknown[];
+}[] = [];
+try {
+  for (const width of [390, 1440]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      for (const view of ["agent", "finding", "connections"] as const) {
+        const context = await browser.newContext({
+          viewport: { width, height: 900 },
+          colorScheme,
+        });
+        const page = await context.newPage();
+        const name = `${width}-${colorScheme}-${view}`;
+        let release!: () => void;
+        const pending = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const audit = async (state: string) => {
+          await page.mouse.move(0, 0);
+          await page.waitForTimeout(200);
+          const path = `${output}/${name}-${state}`;
+          await page.screenshot({ path: `${path}.png`, fullPage: true });
+          if (!auditUI) return;
+          const report = await checkPage(page, uiPolicy);
+          await writeFile(`${path}.json`, JSON.stringify(report, null, 2));
+          uiFindings.push({ width, colorScheme, view, state, ...report });
+          await expectUI(
+            page,
+            {
+              attach: async (_name: string, attachment: { body: string }) =>
+                writeFile(`${path}-attachment.json`, attachment.body),
+            },
+            uiPolicy,
+          ).catch((cause: unknown) => {
+            if (!report.findings.length) throw cause;
+          });
+        };
+        try {
+          if (view === "connections") {
+            await page.route("**/api/account/webhooks", (route) =>
+              route.fulfill({ json: [] }),
+            );
+            await page.route("**/chunks/chat-settings-*.js", async (route) => {
+              await pending;
+              await route.continue();
+            });
+            await page.goto(
+              `${app.origin}/?notification=connected#agent/${agent.id}`,
+            );
+            await page
+              .getByRole("button", { name: "Close Loading", exact: true })
+              .waitFor();
+            await audit("pending");
+            await page
+              .getByRole("button", { name: "Close Loading", exact: true })
+              .click();
+            release();
+            if (width < 760)
+              await page
+                .getByRole("button", { name: "More", exact: true })
+                .click();
+            await page
+              .getByRole("button", { name: "Settings", exact: true })
+              .click();
+            if (width < 760)
+              await page
+                .getByRole("button", { name: "Connections", exact: true })
+                .click();
+            else
+              await page
+                .getByRole("menuitem", { name: "Connections", exact: true })
+                .click();
+            const dialog = page.getByRole("dialog", {
+              name: "Connections",
+              exact: true,
+            });
+            await dialog.waitFor();
+            assert(
+              !(await dialog.innerText()).includes("Your agent is ready."),
+            );
+            await audit("reopened");
+            const options = dialog.locator(".connection-controls").first();
+            await options.locator("summary").click();
+            await options
+              .getByRole("combobox", { name: "Notification choice" })
+              .waitFor();
+            await audit("options-open");
+            await options.locator("summary").click();
+            let connectionUrl = "";
+            await page.route(
+              "**/api/integrations/notifications/slack/start*",
+              (route) => {
+                connectionUrl = route.request().url();
+                return route.fulfill({
+                  body: "Local check. No external connection started.",
+                });
+              },
+            );
+            await page
+              .getByRole("button", { name: "Connect Slack", exact: true })
+              .click();
+            await page.waitForURL(
+              "**/api/integrations/notifications/slack/start*",
+            );
+            assert.equal(
+              new URL(connectionUrl).searchParams.get("agentId"),
+              null,
+            );
+          } else {
+            await page.route("**/chunks/repairs-*.js", async (route) => {
+              await pending;
+              await route.abort("internetdisconnected");
+            });
+            await page.goto(
+              `${app.origin}/#${view}/${view === "agent" ? agent.id : finding.id}`,
+            );
+            const control =
+              view === "agent"
+                ? page.getByRole("button", {
+                    name: "Edit assignment",
+                    exact: true,
+                  })
+                : page.getByRole("link", {
+                    name: "Download report",
+                    exact: true,
+                  });
+            await control.waitFor();
+            await page.locator("#content [role=status]").first().waitFor();
+            await audit("pending");
+            release();
+            await page
+              .getByRole("button", { name: "Reload", exact: true })
+              .waitFor();
+            assert(await control.isVisible());
+            await audit("failed");
+            if (view === "agent") {
+              await control.click();
+              await page.getByLabel("Agent name").fill("Still editable");
+              await page
+                .getByRole("button", { name: "Cancel", exact: true })
+                .click();
+            } else {
+              assert(
+                await page
+                  .getByText(finding.expected, { exact: true })
+                  .isVisible(),
+              );
+            }
+          }
+          results.push({ width, colorScheme, view, passed: true });
+        } catch (cause) {
+          failures.push({ name, error: String(cause) });
+        } finally {
+          release();
+          await context.close();
+        }
+      }
+    }
+  }
+  await writeFile(
+    `${output}/${auditUI ? "ui-results" : "results"}.json`,
+    JSON.stringify({ results, failures, uiFindings }, null, 2),
+  );
+  assert.deepEqual(failures, []);
+  if (auditUI)
+    process.exitCode = uiFindings.some((report) => report.findings.length)
+      ? 1
+      : 0;
+  console.log(results);
+} finally {
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}
