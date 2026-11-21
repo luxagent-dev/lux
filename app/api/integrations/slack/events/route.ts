@@ -116,12 +116,15 @@ export async function POST(request: Request) {
             messageId: mention.ts,
             text,
           });
-          message = {
-            text: result.text
-              .replaceAll("&", "&amp;")
-              .replaceAll("<", "&lt;")
-              .replaceAll(">", "&gt;"),
-          };
+          message =
+            result.card?.kind === "chat-preview"
+              ? slackChatPreview(result.card.agent, mention.ts)
+              : {
+                  text: result.text
+                    .replaceAll("&", "&amp;")
+                    .replaceAll("<", "&lt;")
+                    .replaceAll(">", "&gt;"),
+                };
         } else {
           const preview = await prepareChatRun({
             kind: "slack",

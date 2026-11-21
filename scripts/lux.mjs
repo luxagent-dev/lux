@@ -7,7 +7,7 @@ const help = `Usage: node scripts/lux.mjs <command>
   agents                       List agents
   feed                         List suggested fixes
   findings                     List findings
-  run <agent-id>               Start a run
+  run <agent-id>               Start with the agent’s saved target and limits
   status <run-id>               Read a run and its findings
   pause|resume|stop <run-id>    Control a run
   message <run-id> <text>      Guide a running agent
@@ -15,6 +15,7 @@ const help = `Usage: node scripts/lux.mjs <command>
 
 Set LUX_API_TOKEN to your Lux API token. LUX_URL defaults to
 https://luxagent.dev. Output is JSON. --data @file reads a JSON file.
+maxCostCents is a projected stop threshold; delayed usage can exceed it.
 After an uncertain write, reuse --idempotency-key KEY and the same body.
 `;
 
