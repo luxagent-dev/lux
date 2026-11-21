@@ -19,7 +19,7 @@
     "check": "bun check --no-script",
     "build": "next build",
     "build:local": "node scripts/build-web.mjs",
-    "format:check": "oxfmt --ignore-path /dev/null --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
+    "format:check": "bun fmt --no-script --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "node scripts/test-suite.mjs unit test/*.test.ts",
     "test:browser": "node scripts/test-suite.mjs browser test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
@@ -76,7 +76,6 @@
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.25.10",
     "lintapple": "0.1.17",
-    "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
     "typescript": "^5.9.3"
   },

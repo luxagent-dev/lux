@@ -20,12 +20,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - uses: ./.github/actions/dependencies
-      - if: github.event_name == 'pull_request'
-        run: timeout 5s bun run lint
-      - if: github.event_name == 'pull_request'
-        run: timeout 5s bun run format:check
-      - if: github.event_name == 'pull_request'
-        run: timeout 5s bun run check
+      - name: Lint, format, and typecheck in parallel
+        if: github.event_name == 'pull_request'
+        run: timeout 5s bun run --parallel --no-exit-on-error lint format:check check
       - name: Select affected PR tests
         if: github.event_name == 'pull_request'
         id: plan
