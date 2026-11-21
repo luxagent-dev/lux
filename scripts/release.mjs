@@ -1,3 +1,4 @@
+import { releasePaymentMethod } from "./release-payment.mjs";
 import assert from "node:assert/strict";
 import { setTimeout } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
@@ -88,6 +89,8 @@ if (mode === "prepare") {
     "--yes",
     "--env",
     `FLY_IMAGE=${image}`,
+    "--env",
+    `LUX_BILLING_MODE=${releasePaymentMethod()}`,
     "--build-env",
     `FLY_IMAGE=${image}`,
     "--meta",

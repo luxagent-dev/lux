@@ -117,3 +117,25 @@ test("release lookup errors do not dispatch another run", async () => {
   };
   await assert.rejects(cloud.dispatchRelease(), /lookup failed/);
 });
+test("durable queue history still loads when GitHub omits large Contents API bodies", async () => {
+  const cloud = new GithubQueue({ readToken: "read" }),
+    blob = "d".repeat(40);
+  cloud.api = async (path) => {
+    if (path.includes("/git/ref/")) return { object: { sha: "state" } };
+    if (path.includes("/contents/"))
+      return { sha: blob, encoding: "none", content: "" };
+    assert.equal(path, `/git/blobs/${blob}`);
+    return {
+      encoding: "base64",
+      content: Buffer.from(
+        JSON.stringify({
+          version: 1,
+          entries: [],
+          release: null,
+          deployed: null,
+        }),
+      ).toString("base64"),
+    };
+  };
+  assert.equal((await cloud.load()).version, 1);
+});

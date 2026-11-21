@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+
+// selected -> running while its workflow is live. On completion, exact success
+// evidence -> verified; confirmed failed cleanup -> failed; unknown -> blocked.
+// Only verified/clean failed releases release ownership. A repeated controller
+// event never starts another paid acceptance run.
+export function validateReleaseIdentity(release, receipt) {
+  for (const key of ["sha", "mainSha", "tree"])
+    assert.equal(receipt[key], release[key], `Release ${key} differs.`);
+  assert.equal(receipt.queueOwner, release.owner);
+  assert.equal(receipt.checkRunId, release.integrationRunId);
+}
+export function validateReleaseReceipts(release, receipt, acceptance) {
+  validateReleaseIdentity(release, receipt);
+  assert.equal(receipt.promoted, true);
+  assert.equal(receipt.canonicalVerified, true);
+  assert.equal(acceptance.sha, release.sha);
+  for (const key of [
+    "passed",
+    "cleanupComplete",
+    "recordsRemoved",
+    "chargeStable",
+  ])
+    assert.equal(acceptance[key], true, `Acceptance ${key} is not confirmed.`);
+}
+function durableBundle(bundle) {
+  // Keep the fields needed to resume and verify acceptance. Page bodies,
+  // coverage payloads and cleanup inventories remain in the evidence artifact.
+  const acceptance =
+    bundle.acceptance &&
+    Object.fromEntries(
+      Object.entries(bundle.acceptance).filter(
+        ([key]) => !["observation", "coverage", "cleanup"].includes(key),
+      ),
+    );
+  return { ...bundle, acceptance };
+}
+export async function releaseBundles(cloud, release) {
+  const bundles = [];
+  if (release.receipt)
+    bundles.push({
+      receipt: release.receipt,
+      acceptance: release.acceptance,
+      outcome: release.outcome,
+    });
+  for (let page = 1; page <= 10; page++) {
+    const response = await cloud.api(
+      `/actions/runs/${release.owner}/artifacts?per_page=100&page=${page}`,
+    );
+    const artifacts = response.artifacts
+      .filter(
+        (a) =>
+          !a.expired &&
+          new RegExp(`^queue-production-${release.owner}-[0-9]+$`).test(a.name),
+      )
+      .sort((a, b) => b.id - a.id);
+    for (const artifact of artifacts) {
+      try {
+        bundles.push(await cloud.downloadRelease(release.owner, artifact.name));
+      } catch (error) {
+        console.error(
+          `Cannot read release evidence ${artifact.name}: ${error.message}`,
+        );
+      }
+    }
+    if (response.artifacts.length < 100) return bundles;
+  }
+  throw Error("Release evidence pagination exceeded its safety limit.");
+}
+export async function reconcileRelease(
+  cloud,
+  queue,
+  state,
+  { finishingOwner } = {},
+) {
+  const release = state.release;
+  if (!release) return "idle";
+  const run = await cloud.api(`/actions/runs/${release.owner}`);
+  if (run.status !== "completed" && finishingOwner !== release.owner) {
+    const elapsed =
+      Date.now() - Date.parse(run.run_started_at || run.created_at);
+    if (elapsed > 60 * 60 * 1000) {
+      release.phase = "blocked";
+      release.cleanupComplete = false;
+      release.error =
+        "The production workflow has been waiting or running for over one hour. Inspect its environment approval and jobs; ownership is retained until cleanup is known.";
+      await queue.save();
+      await cloud.releaseAlert(release, release.error);
+      await queue.save();
+      return "stalled";
+    }
+    return "running";
+  }
+  assert.equal(run.event, "workflow_dispatch");
+  assert.equal(run.path, ".github/workflows/queue-release.yml");
+  assert.equal(run.head_branch, "main");
+  assert.equal(run.head_repository.full_name, "gholtzap/lux");
+  const bundles = await releaseBundles(cloud, release);
+  if (run.run_attempt === 1 && bundles.length === 0) {
+    const jobs = await cloud.api(
+      `/actions/runs/${release.owner}/attempts/1/jobs?per_page=100`,
+    );
+    if (
+      jobs.jobs?.some(
+        (job) => job.name === "deploy" && job.conclusion === "skipped",
+      )
+    ) {
+      await queue.deferRelease(release.owner);
+      return "deferred";
+    }
+  }
+  const valid = [];
+  for (const bundle of bundles) {
+    try {
+      validateReleaseIdentity(release, bundle.receipt);
+      if (bundle.acceptance) assert.equal(bundle.acceptance.sha, release.sha);
+      valid.push(bundle);
+    } catch {
+      /* Foreign or incomplete evidence cannot authorize a transition. */
+    }
+  }
+  const runIds = new Set(
+    bundles
+      .filter((b) => b.acceptance?.sha === release.sha)
+      .map((b) => b.acceptance?.runId)
+      .filter(Boolean),
+  );
+  const conflict = runIds.size > 1;
+  if (!conflict)
+    for (const bundle of valid) {
+      try {
+        validateReleaseReceipts(release, bundle.receipt, bundle.acceptance);
+      } catch {
+        continue;
+      }
+      Object.assign(release, durableBundle(bundle));
+      await queue.save();
+      await queue.finishRelease(release.owner, true, true, bundle.receipt);
+      await cloud.cleanupRelease?.(
+        state.entries.filter((e) => e.release?.owner === release.owner),
+      );
+      return "verified";
+    }
+  // Durable run identity must survive a later retry with an empty receipt.
+  const bundle =
+    valid.find(
+      (b) =>
+        b.acceptance?.passed === false &&
+        b.acceptance?.cleanupComplete === true &&
+        b.acceptance?.recordsRemoved === true,
+    ) ||
+    valid.find((b) => b.acceptance?.runId) ||
+    valid[0];
+  if (bundle && !conflict) Object.assign(release, durableBundle(bundle));
+  // A first attempt with a saved checkpoint before acceptance proves it never
+  // admitted paid work. Missing evidence or later attempts cannot prove that.
+  const beforeAcceptance =
+    run.run_attempt === 1 &&
+    !runIds.size &&
+    bundles.some((b) => {
+      const o = b.outcome;
+      return (
+        o?.owner === release.owner &&
+        o.sha === release.sha &&
+        o.mainSha === release.mainSha &&
+        o.tree === release.tree &&
+        o.attempt === 1 &&
+        ["selected", "preparing", "promoting"].includes(o.phase)
+      );
+    });
+  if (beforeAcceptance) {
+    release.outcome = bundles.find((b) => b.outcome)?.outcome;
+    await queue.finishRelease(release.owner, false, true, {
+      error: "The release failed before paid acceptance.",
+    });
+    await cloud.releaseAlert(
+      release,
+      "Production preparation failed before paid acceptance. Fix the workflow before retrying.",
+    );
+    await queue.abandonRelease();
+    return "failed";
+  }
+  const acceptance = release.acceptance;
+  const clean =
+    acceptance?.cleanupComplete === true && acceptance?.recordsRemoved === true;
+  if (!conflict && clean && acceptance.passed === false) {
+    await queue.finishRelease(release.owner, false, true, release.receipt);
+    await cloud.releaseAlert(
+      release,
+      "Production acceptance failed; cleanup is confirmed. Review the failed release before retrying.",
+    );
+    await queue.abandonRelease();
+    return "failed";
+  }
+  release.phase = "blocked";
+  release.passed = false;
+  release.cleanupComplete = false;
+  release.error =
+    (conflict
+      ? "Conflicting paid-run identities require operator review."
+      : acceptance?.error) ||
+    "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release.";
+  await queue.save();
+  await cloud.releaseAlert(release, release.error);
+  await queue.save();
+  return "blocked";
+}
+
+export async function closeAuditedRelease(
+  cloud,
+  queue,
+  state,
+  audit,
+  auditRunId,
+) {
+  const release = state.release;
+  assert(release, "No release needs recovery.");
+  for (const key of ["owner", "sha", "mainSha", "tree", "integrationRunId"])
+    assert.equal(audit[key], release[key], `Audit ${key} differs.`);
+  assert.equal(audit.auditRunId, auditRunId);
+  assert.equal(audit.passed, false);
+  assert.equal(audit.cleanupComplete, true);
+  assert.equal(audit.usageStable, true);
+  const age = Date.now() - Date.parse(audit.completedAt);
+  assert(
+    Number.isFinite(age) && age >= 0 && age < 60 * 60 * 1000,
+    "The cleanup audit is stale. Run recovery again.",
+  );
+  assert.equal(
+    (await cloud.api(`/actions/runs/${release.owner}`)).status,
+    "completed",
+    "The release owner is still active.",
+  );
+  release.cleanupAudit = audit;
+  await queue.finishRelease(
+    release.owner,
+    false,
+    true,
+    release.receipt || {
+      error:
+        "Original acceptance receipts are unavailable; live cleanup was audited.",
+    },
+  );
+  await queue.abandonRelease();
+}
