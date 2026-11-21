@@ -1878,7 +1878,7 @@
     {
       "number": 195,
       "head": "b53a5792a65cc49542dbca8194aa37c837e2e430",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-11-21T18:01:01.298Z",
       "separateRelease": true,
       "checkId": 136934018224,
@@ -1889,7 +1889,8 @@
         "base": "a4f72f1ce11d0bc18c047ca1556bb13e7814fdf7",
         "head": "b53a5792a65cc49542dbca8194aa37c837e2e430",
         "branch": "lux-queue/candidate/195-b53a5792a65c-a4f72f1ce11d"
-      }
+      },
+      "error": "The submitted pull request head changed or closed. Submit its new head."
     },
     {
       "number": 195,
