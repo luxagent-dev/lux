@@ -12,6 +12,19 @@ export function validateReleaseIdentity(release, receipt) {
 }
 export function validateReleaseReceipts(release, receipt, acceptance) {
   validateReleaseIdentity(release, receipt);
+  if (release.devSha) {
+    assert.equal(
+      receipt.discord?.commit,
+      release.sha,
+      "Discord source differs from the checked release.",
+    );
+    for (const key of ["sameMachine", "sameVolume", "cardVerified"])
+      assert.equal(
+        receipt.discord[key],
+        true,
+        `Discord ${key} is not confirmed.`,
+      );
+  }
   assert.equal(receipt.promoted, true);
   assert.equal(receipt.canonicalVerified, true);
   assert.equal(acceptance.sha, release.sha);

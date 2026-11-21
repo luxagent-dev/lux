@@ -8,9 +8,7 @@
     }
   ],
   "git": {
-    "deploymentEnabled": {
-      "main": false
-    }
+    "deploymentEnabled": false
   },
   "installCommand": "bun install --frozen-lockfile"
 }

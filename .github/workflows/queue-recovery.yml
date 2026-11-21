@@ -58,6 +58,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - run: node scripts/queue.mjs close-audited-release
         env:
+          LUX_BATCH_RELEASE_ENABLED: ${{ vars.LUX_BATCH_RELEASE_ENABLED }}
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
           QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
           QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
