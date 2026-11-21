@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { batchSource } from "./batch-release.mjs";
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
 /** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,error?:string}} Acceptance */
-/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string}} Release */
-/** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
+/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string}} Release */
+/** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
   version: 1,
@@ -13,7 +14,8 @@ export const emptyState = () => ({
 });
 
 export class Queue {
-  constructor(cloud, state) {
+  constructor(cloud, state, { batchOnly = false } = {}) {
+    this.batchOnly = batchOnly;
     this.cloud = cloud;
     this.state = state;
   }
@@ -26,8 +28,10 @@ export class Queue {
   }
   hasCapacity() {
     return (
-      this.state.entries.filter((e) =>
-        ["queued", "testing", "merging"].includes(e.phase),
+      this.state.entries.filter(
+        (e) =>
+          ["queued", "testing", "merging"].includes(e.phase) &&
+          (!this.batchOnly || e.devSha),
       ).length < 50
     );
   }
@@ -40,6 +44,11 @@ export class Queue {
         pr.repository === "gholtzap/lux",
       "Submit a ready Lux pull request to main.",
     );
+    const devSha = batchSource(pr);
+    assert(
+      !this.batchOnly || devSha,
+      "Only scheduled dev batches may enter the production queue.",
+    );
     const existing = this.state.entries.find(
       (e) => e.number === number && e.head === pr.head,
     );
@@ -48,6 +57,7 @@ export class Queue {
     const entry = {
       number,
       head: pr.head,
+      ...(devSha ? { devSha } : {}),
       phase: "queued",
       queuedAt: new Date().toISOString(),
       separateRelease: pr.files.some((p) =>
@@ -63,9 +73,14 @@ export class Queue {
   }
   async advance({ held = false } = {}) {
     const entry =
-      this.state.entries.find((e) =>
-        ["testing", "merging"].includes(e.phase),
-      ) || this.state.entries.find((e) => e.phase === "queued");
+      this.state.entries.find(
+        (e) =>
+          ["testing", "merging"].includes(e.phase) &&
+          (!this.batchOnly || e.devSha),
+      ) ||
+      this.state.entries.find(
+        (e) => e.phase === "queued" && (!this.batchOnly || e.devSha),
+      );
     if (!entry) return;
     try {
       const pr = await this.cloud.pull(entry.number);
@@ -81,8 +96,10 @@ export class Queue {
       const main = await this.cloud.main();
       if (entry.phase === "queued") {
         if (
-          this.state.entries.filter((e) =>
-            ["merged", "releasing"].includes(e.phase),
+          this.state.entries.filter(
+            (e) =>
+              ["merged", "releasing"].includes(e.phase) &&
+              (!this.batchOnly || e.devSha),
           ).length >= (held ? 50 : 3)
         )
           return;
@@ -93,6 +110,12 @@ export class Queue {
           main,
           entry.head,
         );
+        if (entry.devSha)
+          assert.equal(
+            entry.candidate.tree,
+            await this.cloud.tree(entry.devSha),
+            "The integration tree differs from the pinned dev source.",
+          );
         entry.phase = "testing";
         await this.save();
         await this.cloud.dispatch(entry);
@@ -165,7 +188,9 @@ export class Queue {
       this.state.entries.some((e) => e.release?.owner === owner)
     )
       return null;
-    const pending = this.state.entries.filter((e) => e.phase === "merged");
+    const pending = this.state.entries.filter(
+      (e) => e.phase === "merged" && (!this.batchOnly || e.devSha),
+    );
     if (!pending.length) return null;
     assert(
       !batchAll || pending.length <= 50,
@@ -184,6 +209,7 @@ export class Queue {
       mainSha: last.mainSha,
       tree: last.candidate.tree,
       integrationRunId: last.integrationRunId,
+      ...(last.devSha ? { devSha: last.devSha } : {}),
       prs: selected.map((e) => e.number),
       heads: selected.map((e) => e.head),
       selectedAt: new Date().toISOString(),
@@ -196,6 +222,10 @@ export class Queue {
   }
   async retry(number) {
     const pr = await this.cloud.pull(number);
+    assert(
+      !this.batchOnly || batchSource(pr),
+      "Only scheduled batches may retry integration.",
+    );
     const entry = this.state.entries.find(
       (e) => e.number === number && e.head === pr.head,
     );

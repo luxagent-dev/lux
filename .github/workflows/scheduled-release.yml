@@ -1,0 +1,54 @@
+name: Scheduled release
+on:
+  schedule:
+    - cron: "17 5,13,21 * * *"
+  workflow_dispatch:
+    inputs:
+      retry:
+        description: Request the one allowed retry of a failed batch
+        type: boolean
+        default: false
+      validate_while_held:
+        description: Run full CI during a production hold; deployment stays held
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: lux-queue-control
+  queue: max
+jobs:
+  select:
+    if: github.ref == 'refs/heads/main' && vars.QUEUE_ENABLED == 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: Queue control
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Admit one pinned dev snapshot
+        run: node scripts/queue.mjs schedule
+        env:
+          BATCH_RETRY: ${{ inputs.retry || false }}
+          BATCH_VALIDATE_WHILE_HELD: ${{ inputs.validate_while_held || false }}
+          LUX_BATCH_RELEASE_ENABLED: ${{ vars.LUX_BATCH_RELEASE_ENABLED }}
+          QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
+          QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
+          QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
+          QUEUE_APP_SLUG: ${{ vars.QUEUE_APP_SLUG }}
+          QUEUE_RELEASE_ENABLED: ${{ vars.QUEUE_RELEASE_ENABLED }}
+          QUEUE_PRODUCTION_HOLD: ${{ vars.QUEUE_PRODUCTION_HOLD }}
+          QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: batch-selection-${{ github.run_id }}
+          path: |
+            batch-selection.json
+            queue-receipt.json
+          retention-days: 30
