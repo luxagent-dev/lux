@@ -14,10 +14,15 @@ concurrency:
   queue: max
 permissions:
   contents: read
+  actions: read
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, browser]
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -45,6 +50,7 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/dependencies
       - name: Restore the Next.js compiler cache
+        if: matrix.suite == 'core'
         id: next-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -54,14 +60,15 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-
       - uses: ./.github/actions/browser-tools
       - run: scripts/ci-clean-local.sh
-      - run: bun run test:local
+      - run: node scripts/local.ts test-${{ matrix.suite }}
       - name: Save the Next.js compiler cache
-        if: always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
+        if: matrix.suite == 'core' && always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .next/cache
           key: ${{ steps.next-cache.outputs.cache-primary-key }}
       - name: Require payment and cleanup receipts
+        if: matrix.suite == 'core'
         run: |
           node --input-type=module - <<'JS'
           import assert from 'node:assert/strict';
@@ -75,6 +82,7 @@ jobs:
           assert.equal((await read('prepaid-settlement')).laterRunSettled, true);
           JS
       - name: Save the checked worker and source receipt
+        if: matrix.suite == 'core'
         env:
           CANDIDATE: ${{ inputs.candidate }}
           QUEUE_ATTEMPT: ${{ inputs.attempt }}
@@ -93,6 +101,7 @@ jobs:
           await writeFile('receipt.json',JSON.stringify(receipt,null,2)+'\n');
           JS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: matrix.suite == 'core'
         with:
           name: queue-worker-${{ inputs.candidate }}
           overwrite: true
@@ -102,6 +111,7 @@ jobs:
           compression-level: 0
           retention-days: 1
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: matrix.suite == 'core'
         with:
           name: queue-receipt-${{ inputs.candidate }}
           overwrite: true
@@ -111,10 +121,15 @@ jobs:
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
+      - name: Enforce the total CI time budget
+        if: always()
+        run: node scripts/ci-budget.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: queue-acceptance-${{ inputs.candidate }}
+          name: queue-acceptance-${{ matrix.suite }}-${{ inputs.candidate }}
           overwrite: true
           path: |
             test-results/worker-build.log
