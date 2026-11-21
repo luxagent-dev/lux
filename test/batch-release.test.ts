@@ -181,7 +181,10 @@ test("production selection waits for a checked batch and selects its artifact", 
     mainSha: "old-main",
     integrationRunId: 1,
   });
-  const q = new Queue({ save: async () => {} }, state, { batchOnly: true });
+  const q = new Queue({ save: async () => {} }, state, {
+    batchOnly: true,
+    acceptanceAllowanceCents: "100",
+  });
   assert.equal(await q.selectRelease("owner"), null);
   state.entries.push({
     number: 2,
