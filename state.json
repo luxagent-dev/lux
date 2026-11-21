@@ -1013,7 +1013,8 @@
     "phase": "blocked",
     "passed": false,
     "cleanupComplete": false,
-    "error": "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release."
+    "error": "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release.",
+    "alertId": 136676399828
   },
   "deployed": {
     "owner": "40583660166",
