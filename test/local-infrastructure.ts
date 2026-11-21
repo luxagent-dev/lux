@@ -1,3 +1,4 @@
+import "./offline-openai.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
