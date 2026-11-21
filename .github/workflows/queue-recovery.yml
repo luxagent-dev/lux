@@ -1,0 +1,70 @@
+name: Recover production release
+on:
+  workflow_dispatch:
+concurrency:
+  group: lux-production
+  queue: max
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: vars.QUEUE_ENABLED == 'true' && vars.QUEUE_PRODUCTION_HOLD == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: Production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - run: node scripts/release-audit.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          FLY_APP: ${{ secrets.FLY_APP }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: release-cleanup-audit-${{ github.run_id }}
+          overwrite: true
+          path: release-cleanup-audit.json
+          retention-days: 90
+  close:
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: Queue control
+    concurrency:
+      group: lux-queue-control
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Read this workflow's cleanup audit
+        run: gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "release-cleanup-audit-$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node scripts/queue.mjs close-audited-release
+        env:
+          QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
+          QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
+          QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
+          QUEUE_PRODUCTION_HOLD: ${{ vars.QUEUE_PRODUCTION_HOLD }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: recovered-release-${{ github.run_id }}
+          path: queue-receipt.json
+          retention-days: 90

@@ -1,90 +1,88 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { GithubQueue, repository } from "./queue-github.mjs";
-
+import { appendFile, writeFile } from "node:fs/promises";
+import { GithubQueue } from "./queue-github.mjs";
+import {
+  releaseBundles,
+  validateReleaseIdentity,
+  validateReleaseReceipts,
+} from "./queue-reconcile.mjs";
 const cloud = new GithubQueue({ readToken: process.env.GH_TOKEN });
-const artifacts = await cloud.api(
-  `/actions/runs/${process.env.GITHUB_RUN_ID}/artifacts?per_page=100`,
+const release = (await cloud.load()).release;
+assert.equal(
+  release?.owner,
+  process.env.GITHUB_RUN_ID,
+  "This job does not own the release.",
 );
-const current = `queue-production-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
-const prior = artifacts.artifacts
-  .filter(
-    (a) =>
-      a.name.startsWith(`queue-production-${process.env.GITHUB_RUN_ID}-`) &&
-      a.name !== current &&
-      !a.expired,
-  )
-  .sort((a, b) => b.id - a.id)[0];
-let recovered = false;
-if (prior) {
-  const directory = await mkdtemp(join(tmpdir(), "lux-release-recovery-"));
+assert.equal(release.sha, process.env.RELEASE_SHA);
+assert.equal(release.mainSha, process.env.RELEASE_MAIN_SHA);
+assert.equal(
+  release.integrationRunId,
+  Number(process.env.QUEUE_INTEGRATION_RUN_ID),
+);
+const bundles = await releaseBundles(cloud, release);
+const valid = [];
+for (const bundle of bundles) {
   try {
-    execFileSync(
-      "gh",
-      [
-        "run",
-        "download",
-        process.env.GITHUB_RUN_ID,
-        "-R",
-        repository,
-        "--name",
-        prior.name,
-        "--dir",
-        directory,
-      ],
-      { stdio: ["ignore", "pipe", "pipe"], timeout: 60000 },
+    validateReleaseIdentity(release, bundle.receipt);
+    assert(/^https:\/\/lux-[a-z0-9-]+\.vercel\.app$/.test(bundle.receipt.url));
+    assert(
+      /^registry\.fly\.io\/lux-[a-z0-9-]+@sha256:[a-f0-9]{64}$/.test(
+        bundle.receipt.image,
+      ),
     );
-    let receipt;
-    try {
-      receipt = JSON.parse(
-        await readFile(join(directory, "release-receipt.json"), "utf8"),
-      );
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    if (receipt) {
-      assert.equal(receipt.sha, process.env.RELEASE_SHA);
-      assert.equal(receipt.mainSha, process.env.RELEASE_MAIN_SHA);
-      assert.equal(receipt.queueOwner, process.env.GITHUB_RUN_ID);
-      assert.equal(
-        receipt.checkRunId,
-        Number(process.env.QUEUE_INTEGRATION_RUN_ID),
-      );
-      assert(/^https:\/\/lux-[a-z0-9-]+\.vercel\.app$/.test(receipt.url));
-      assert(
-        /^registry\.fly\.io\/lux-[a-z0-9-]+@sha256:[a-f0-9]{64}$/.test(
-          receipt.image,
-        ),
-      );
-      await writeFile(
-        "release-receipt.json",
-        JSON.stringify(receipt, null, 2) + "\n",
-      );
-      try {
-        const acceptance = JSON.parse(
-          await readFile(join(directory, "release-acceptance.json"), "utf8"),
-        );
-        assert.equal(acceptance.sha, receipt.sha);
-        await writeFile(
-          "release-acceptance.json",
-          JSON.stringify(acceptance, null, 2) + "\n",
-        );
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      recovered = true;
-    }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
+    if (bundle.acceptance) assert.equal(bundle.acceptance.sha, release.sha);
+    valid.push(bundle);
+  } catch {
+    /* Invalid evidence is never restored. */
   }
 }
+assert(
+  new Set(valid.map((b) => b.acceptance?.runId).filter(Boolean)).size <= 1,
+  "Conflicting acceptance run identities.",
+);
+const complete = valid.find((b) => {
+  try {
+    validateReleaseReceipts(release, b.receipt, b.acceptance);
+    return true;
+  } catch {
+    return false;
+  }
+});
+const recovered =
+  complete || valid.find((b) => b.acceptance?.runId) || valid[0];
+if (!recovered && Number(process.env.GITHUB_RUN_ATTEMPT) > 1)
+  throw Error(
+    "No durable receipt remains for this retry. Reconcile the original release before starting more paid work.",
+  );
+if (
+  recovered &&
+  !complete &&
+  !recovered.acceptance?.runId &&
+  Number(process.env.GITHUB_RUN_ATTEMPT) > 1
+)
+  throw Error(
+    "A retry needs the original acceptance identity or completed receipts; no paid run will be started.",
+  );
+if (recovered) {
+  await writeFile(
+    "release-receipt.json",
+    JSON.stringify(recovered.receipt, null, 2) + "\n",
+  );
+  if (recovered.acceptance)
+    await writeFile(
+      "release-acceptance.json",
+      JSON.stringify(recovered.acceptance, null, 2) + "\n",
+    );
+}
 if (process.env.GITHUB_OUTPUT)
-  await appendFile(process.env.GITHUB_OUTPUT, `recovered=${recovered}\n`);
+  await appendFile(
+    process.env.GITHUB_OUTPUT,
+    `recovered=${!!recovered}\ncompleted=${!!complete}\n`,
+  );
 console.log(
-  recovered
-    ? "Restored this release owner and its original acceptance run."
-    : "No earlier prepared deployment exists for this release owner.",
+  complete
+    ? "Recovered completed deployment and acceptance; no build or paid test is needed."
+    : recovered
+      ? "Restored the same deployment and acceptance identity."
+      : "No earlier release exists; preparation may proceed.",
 );

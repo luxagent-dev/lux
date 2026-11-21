@@ -7,6 +7,8 @@
     "queue:submit": "node scripts/queue.mjs submit",
     "queue:retry": "node scripts/queue.mjs retry",
     "queue:abandon-release": "node scripts/queue.mjs abandon",
+    "queue:audit-release": "node scripts/queue.mjs audit",
+    "queue:reconcile-release": "node scripts/queue.mjs reconcile",
     "queue:status": "node scripts/queue.mjs status",
     "start": "next start",
     "dev": "node scripts/local.ts up",
