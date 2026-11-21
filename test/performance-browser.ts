@@ -122,11 +122,14 @@ try {
           await (
             surface === "dashboard"
               ? agents
-                ? page.getByRole("link", {
-                    name: `Performance agent ${agents - 1}`,
+                ? page.getByRole("heading", {
+                    name: "Ready to test your app.",
                     exact: true,
                   })
-                : page.getByRole("heading", { name: "No agents", exact: true })
+                : page.getByRole("heading", {
+                    name: "Find your first bug.",
+                    exact: true,
+                  })
               : page.getByRole("button", { name: "Run example", exact: true })
           ).waitFor();
           const contentVisibleMs = performance.now() - started;
@@ -182,14 +185,21 @@ try {
                 0,
                 "The first view must use server state without another client read.",
               );
+            await page.goto(`${production.origin}/#agents`);
             if (width < 760) await page.locator("#new-agent").tap();
             else await page.locator("#new-agent").click();
             if (!agents)
               await page
                 .getByLabel("Application URL")
                 .fill("https://example.test");
+            await page
+              .getByRole("button", { name: "More options", exact: true })
+              .click();
             await page.getByLabel("Agent name").fill("Slow connection check");
-            await page.getByLabel("Assignment").fill("Check account access.");
+            await page
+              .locator("#editor")
+              .getByLabel("What should Lux test?")
+              .fill("Check account access.");
             await page.locator("#save-editor").click();
             await page.locator("#editor").waitFor({ state: "hidden" });
             {

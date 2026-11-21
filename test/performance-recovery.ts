@@ -47,7 +47,7 @@ try {
             })
           : route.continue(),
       );
-      await page.goto(app.origin);
+      await page.goto(`${app.origin}/#agents`);
       await page
         .getByText("Connection unavailable.", { exact: true })
         .waitFor();

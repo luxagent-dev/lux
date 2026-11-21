@@ -92,7 +92,29 @@ try {
             page.on("console", (message) => {
               if (message.type() === "error") capture(message.text());
             });
-            await page.goto(app.origin);
+            await page.goto(
+              javaScriptEnabled ? `${app.origin}/#agents` : app.origin,
+            );
+            if (!javaScriptEnabled) {
+              await page
+                .getByText("No bugs found in the last run.", { exact: true })
+                .waitFor();
+              await page.screenshot({
+                path: `${output}/${width}-${colorScheme}-${locale}-server-feed.png`,
+                fullPage: true,
+              });
+              assert.deepEqual(errors, []);
+              results.push({
+                width,
+                colorScheme,
+                javaScriptEnabled,
+                locale,
+                timezoneId,
+                serverFeedVisible: true,
+                errors,
+              });
+              continue;
+            }
             const row = page
               .getByRole("row")
               .filter({ hasText: "Date check agent" });

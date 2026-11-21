@@ -6,7 +6,7 @@ import {
   MODELS,
   type ModelId,
 } from "../src/models.ts";
-import { BugFeed } from "./bug-feed.tsx";
+import { BugFeed, type BugFeedResult } from "./bug-feed.tsx";
 import {
   Fragment,
   lazy,
@@ -20,7 +20,7 @@ import {
   type ReactElement,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Button } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
@@ -205,10 +205,12 @@ export function Dashboard({
   accountAction,
   initialState,
   initialError,
+  initialFeed,
 }: {
   accountAction?: ReactElement;
   initialState?: State;
   initialError?: string;
+  initialFeed?: BugFeedResult;
 }) {
   const [state, setState] = useState<State | undefined>(initialState);
   const [detail, setDetail] = useState<Detail>();
@@ -748,6 +750,13 @@ export function Dashboard({
                 <WorkspaceView
                   route={route}
                   state={state}
+                  initialFeed={
+                    !search &&
+                    !projectFilter &&
+                    state.revision === initialState?.revision
+                      ? initialFeed
+                      : undefined
+                  }
                   detail={detail}
                   queueFinding={queueFinding}
                   search={search}
@@ -1313,6 +1322,7 @@ function WorkspaceSettings({
 function WorkspaceView(props: {
   route: Route;
   state: State;
+  initialFeed?: BugFeedResult;
   detail?: Detail;
   queueFinding?: FindingQueueDetail;
   search: string;
@@ -1350,6 +1360,7 @@ function WorkspaceView(props: {
         projectId={props.projectFilter}
         revision={props.state.revision}
         runs={props.state.runs}
+        initialFeed={props.initialFeed}
         empty={<BugFeedEmpty {...props} />}
       />
     );

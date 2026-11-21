@@ -1714,6 +1714,9 @@ input[aria-hidden="true"][id$="-hidden-input"] {
 }
 
 @media (max-width: 900px) {
+  .lux-sidebar:not([data-mobile="true"]) {
+    display: none;
+  }
   .mobile-menu {
     position: fixed;
     z-index: 30;

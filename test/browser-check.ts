@@ -146,9 +146,11 @@ try {
     await page.getByText("API key configured", { exact: true }).isHidden(),
   );
   await page.locator("#new-agent").click();
+  await page
+    .getByLabel("Projected cost limit (USD)")
+    .waitFor({ state: "visible" });
   assert(await page.getByLabel("Agent name").isHidden());
   assert(await page.getByLabel("Run frequency").isHidden());
-  assert(await page.getByLabel("Projected cost limit (USD)").isVisible());
   const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
   const setupReports: unknown[] = [];
   for (const width of [390, 1440]) {

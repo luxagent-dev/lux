@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
-import { projectSchema } from "../src/domain.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
 import { performanceNext } from "./performance-next.ts";
 import { checkPage, expectUI, uiPolicy } from "./ui-audit.mjs";
 
@@ -47,16 +48,90 @@ try {
     assert.equal(response?.status(), 200);
     const html = await response!.text();
     await page
-      .getByRole("heading", { name: "No agents", exact: true })
+      .getByRole("heading", { name: "Find your first bug.", exact: true })
       .waitFor();
+    await page
+      .getByRole("button", { name: "Start testing", exact: true })
+      .waitFor();
+    assert(!(await page.locator("body").innerText()).includes("Loading fixes"));
+    assert.equal(await page.locator(".lux-sidebar").isVisible(), width > 900);
+    if (width <= 900) {
+      const main = await page.locator("main").boundingBox();
+      assert(main && main.x === 0 && main.width >= width - 1);
+    }
     assert(html.includes("Current account project"));
     assert(!html.includes("Other account private project"));
     assert(/private|no-store/.test(response!.headers()["cache-control"] || ""));
     await page.screenshot({
       path: `artifacts/performance/server-render-${width}.png`,
     });
+    const store = new PostgresStore("clerk:user_performance", app.pool);
+    const project = (await store.list("project"))[0]!;
+    const agent = await store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id }),
+    );
+    const run = await store.insert("run", {
+      agentId: agent.id,
+      scheduled: false,
+      source: "api",
+      model: agent.model,
+      snapshot: { agent, project },
+      state: "completed",
+      phase: "explore",
+      verifierSessionIds: [],
+      actions: 0,
+      deadline: Date.now() + 60000,
+      cleanPasses: 0,
+      discoveryVersion: 0,
+    });
+    // The feed reads evidence references, not private evidence blobs.
+    const evidence = {
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+      runId: run.id,
+      phase: "explore",
+      kind: "agent_report",
+      contextId: run.id,
+    };
+    await app.pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'evidence',$2,$3)",
+      ["clerk:user_performance", evidence.id, JSON.stringify(evidence)],
+    );
+    const finding = await store.insert("finding", {
+      projectId: project.id,
+      runId: run.id,
+      title: "Apartment number disappears after saving",
+      impact: "Customers cannot save a complete delivery address.",
+      suggestedFix: "Persist the apartment field when saving an address.",
+      severity: "medium",
+      surface: "https://example.test/addresses",
+      expected: "Apartment 4B remains after reload.",
+      actual: "The apartment field is empty after reload.",
+      steps: "Save apartment 4B and reload.",
+      basis: "Observed twice.",
+      evidenceIds: [evidence.id],
+      status: "suspected",
+      fingerprint: "apartment",
+    });
+    await page.reload();
+    await page
+      .getByRole("heading", { name: finding.title, exact: true })
+      .waitFor();
+    assert(await page.getByText(finding.impact!, { exact: true }).isVisible());
+    assert(
+      await page.getByText(finding.suggestedFix!, { exact: true }).isVisible(),
+    );
+    await page.screenshot({
+      path: `artifacts/performance/server-findings-${width}.png`,
+    });
+    await app.pool.query(
+      "DELETE FROM lux_records WHERE owner=$1 AND kind IN ('agent','run','evidence','finding')",
+      ["clerk:user_performance"],
+    );
     results.push({
       width,
+      populatedFeedVisible: true,
       appJavaScriptBlocked: true,
       workspaceVisible: true,
       accountIsolation: true,

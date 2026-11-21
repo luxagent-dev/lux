@@ -50,7 +50,7 @@ try {
         ).catch(() => {});
         console.log(`${name}: ${report.findings.length} findings`);
       };
-      await page.goto(app.origin);
+      await page.goto(`${app.origin}/#agents`);
       await page
         .getByRole("heading", { name: "No agents", exact: true })
         .waitFor();
@@ -58,6 +58,9 @@ try {
       await page.locator("#new-agent").click();
       await page.getByLabel("Application URL").waitFor();
       await check("editor");
+      await page
+        .getByRole("button", { name: "More options", exact: true })
+        .click();
       await page.getByRole("button", { name: /^Agent options/ }).click();
       await page.locator("#editor .dialog-body").evaluate((element) => {
         element.scrollTop = 0;
