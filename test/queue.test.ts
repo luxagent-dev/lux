@@ -353,3 +353,84 @@ test("retrying an older entry cannot displace an active integration", async () =
   assert.equal(state.entries[0]!.phase, "queued");
   assert.equal(state.entries[1]!.phase, "testing");
 });
+
+// Held merges stay bounded and checked; combining releases is an explicit operator action.
+test("a production hold permits checked merges within a bounded backlog", async () => {
+  const state = emptyState();
+  const merged = (number: number) => ({
+    number,
+    head: `head${number}`,
+    phase: "merged",
+    queuedAt: "now",
+    separateRelease: true,
+  });
+  state.entries.push(...[1, 2, 3].map(merged), {
+    ...merged(4),
+    phase: "queued",
+  });
+  let starts = 0;
+  const cloud = {
+    save: async () => {},
+    status: async () => {},
+    pull: async () => ({ state: "open", head: "head4", draft: false }),
+    main: async () => "base",
+    ready: async () => true,
+    candidate: async () => ({
+      sha: "candidate",
+      tree: "tree",
+      base: "base",
+      head: "head4",
+    }),
+    dispatch: async () => {
+      starts++;
+    },
+  };
+  const queue = new Queue(cloud, state);
+  await queue.advance();
+  assert.equal(starts, 0);
+  await queue.advance({ held: true });
+  assert.equal(starts, 1);
+  assert.equal(state.entries.at(-1)!.phase, "testing");
+  state.entries = [
+    ...Array.from({ length: 50 }, (_, index) => merged(index + 1)),
+    { ...merged(4), phase: "queued" },
+  ];
+  await queue.advance({ held: true });
+  assert.equal(starts, 1);
+});
+
+test("one explicitly combined release pins every pending change to the last checked tree", async () => {
+  const fixture = (count = 5) => {
+    const state = emptyState();
+    state.entries = Array.from({ length: count }, (_, index) => ({
+      number: index + 1,
+      head: `head${index}`,
+      phase: "merged",
+      queuedAt: "now",
+      separateRelease: true,
+      mainSha: `main${index}`,
+      candidate: { sha: `candidate${index}`, tree: `tree${index}` },
+      integrationRunId: index + 10,
+    }));
+    return new Queue({ save: async () => {} }, state);
+  };
+  assert.deepEqual((await fixture().selectRelease("normal"))!.prs, [1]);
+  const queue = fixture();
+  assert.equal(
+    await queue.selectRelease("held", { held: true, batchAll: true }),
+    null,
+  );
+  const release = await queue.selectRelease("combined", { batchAll: true });
+  assert.deepEqual(release!.prs, [1, 2, 3, 4, 5]);
+  assert.equal(release!.sha, "candidate4");
+  assert.equal(release!.mainSha, "main4");
+  assert.equal(release!.tree, "tree4");
+  assert.equal(release!.integrationRunId, 14);
+  assert.equal(
+    (await queue.selectRelease("combined", { batchAll: true }))!.sha,
+    "candidate4",
+  );
+  await assert.rejects(
+    fixture(51).selectRelease("too-many", { batchAll: true }),
+  );
+});

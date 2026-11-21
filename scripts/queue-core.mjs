@@ -61,7 +61,7 @@ export class Queue {
     await this.notify(entry, "queued", "Waiting for the merge controller.");
     return entry;
   }
-  async advance() {
+  async advance({ held = false } = {}) {
     const entry =
       this.state.entries.find((e) =>
         ["testing", "merging"].includes(e.phase),
@@ -83,7 +83,7 @@ export class Queue {
         if (
           this.state.entries.filter((e) =>
             ["merged", "releasing"].includes(e.phase),
-          ).length >= 3
+          ).length >= (held ? 50 : 3)
         )
           return;
         if (!(await this.cloud.ready(entry))) return;
@@ -152,7 +152,10 @@ export class Queue {
       "Merged. Waiting for the production release receipt.",
     );
   }
-  async selectRelease(owner, { held = false, attempt = 1 } = {}) {
+  async selectRelease(
+    owner,
+    { held = false, attempt = 1, batchAll = false } = {},
+  ) {
     assert(Number.isSafeInteger(attempt) && attempt > 0);
     if (held) return null;
     if (this.state.release)
@@ -164,8 +167,12 @@ export class Queue {
       return null;
     const pending = this.state.entries.filter((e) => e.phase === "merged");
     if (!pending.length) return null;
-    const selected = [pending[0]];
-    if (!pending[0].separateRelease)
+    assert(
+      !batchAll || pending.length <= 50,
+      "Combined release exceeds 50 changes.",
+    );
+    const selected = batchAll ? pending : [pending[0]];
+    if (!batchAll && !pending[0].separateRelease)
       for (const entry of pending.slice(1, 3)) {
         if (entry.separateRelease) break;
         selected.push(entry);
