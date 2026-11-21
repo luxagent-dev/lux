@@ -293,10 +293,15 @@ export async function runDiscordBot() {
           };
     }
     const run = z
-      .object({ runId: z.uuid(), link: z.url(), connected: z.boolean() })
+      .object({
+        runId: z.uuid(),
+        link: z.url(),
+        connected: z.boolean(),
+        replayed: z.boolean().optional(),
+      })
       .parse(data);
     return {
-      text: `Agent started. I will post the result here.\n${run.link}`,
+      text: `${run.replayed ? "Run already started" : "Run queued"}.\n${run.link}`,
       ...(run.connected ? {} : { runId: run.runId }),
     };
   }
@@ -484,6 +489,7 @@ export async function runDiscordBot() {
             identity,
             useToken,
           );
+          store.delivered(messageId!);
           await interaction.editReply({
             ...renderDiscord(
               { text: "Canceled." },
@@ -493,13 +499,13 @@ export async function runDiscordBot() {
             flags: MessageFlags.IsComponentsV2,
           });
         } else {
-          const preview = await chatAction(
-            { mode: "preview", agentId },
-            messageId!,
-            identity,
-            useToken,
-          );
           if (action === "chat-select") {
+            const preview = await chatAction(
+              { mode: "preview", agentId },
+              messageId!,
+              identity,
+              useToken,
+            );
             await interaction.editReply({
               ...renderDiscord(preview, config.origin, `chat-${messageId}`),
               flags: MessageFlags.IsComponentsV2,
@@ -511,15 +517,10 @@ export async function runDiscordBot() {
               identity,
               useToken,
             );
+            store.delivered(messageId!);
             if (started.runId) store.watchRun(messageId!, started.runId);
             await interaction.editReply({
-              ...renderDiscord(
-                {
-                  text: `${preview.card?.kind === "chat-preview" ? `${preview.card.agent.name} started. ` : "Agent started. "}I will post the result here.\n${started.text.split("\n").at(-1)}`,
-                },
-                config.origin,
-                `chat-${messageId}`,
-              ),
+              ...renderDiscord(started, config.origin, `chat-${messageId}`),
               flags: MessageFlags.IsComponentsV2,
             });
           }
@@ -754,13 +755,24 @@ export async function runDiscordBot() {
         source,
         requestKey,
       );
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      if (added) wake();
-      await interaction.editReply(
-        added
-          ? "Command received. The result will appear in this channel."
-          : "This control was already used. Check the run card. Use Run again on its result to request another run.",
-      );
+      if (source && !interaction.isChatInputCommand())
+        await interaction.deferUpdate();
+      else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      if (added) {
+        wake();
+        if (!source) {
+          try {
+            await interaction.deleteReply();
+          } catch {
+            console.error("Discord acknowledgement cleanup failed");
+          }
+        }
+      } else {
+        await interaction.followUp({
+          content: "Already requested. Check the run card.",
+          flags: MessageFlags.Ephemeral,
+        });
+      }
     } catch (error) {
       const content = safeText(
         error instanceof z.ZodError
@@ -842,7 +854,9 @@ export async function runDiscordBot() {
           if (
             !row.reply_id &&
             row.source_message_id &&
-            /^(pause|resume|stop|message) /.test(row.content)
+            /^(pause|resume|stop|message|agent|settings|rules|tool-list|save-form|create-form) /.test(
+              row.content,
+            )
           ) {
             store.replyAttempt(row.id);
             store.reply(row.id, row.source_message_id);
@@ -850,7 +864,7 @@ export async function runDiscordBot() {
             store.replyAttempt(row.id);
             const reply = await send(
               {
-                text: "Lux received your command. Checking account and limits…",
+                text: "Checking…",
               },
               `ack-${row.id}`,
               row.reply_attempt_at,

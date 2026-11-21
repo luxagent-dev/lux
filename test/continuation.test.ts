@@ -585,9 +585,12 @@ test(
             );
             await page.reload();
             await open.click();
-            const costInput = page.getByLabel("Total spending limit ($)", {
-              exact: true,
-            });
+            const costInput = page.getByLabel(
+              "Total projected cost limit ($)",
+              {
+                exact: true,
+              },
+            );
             assert.equal(await costInput.inputValue(), "1.00");
             assert(
               await page

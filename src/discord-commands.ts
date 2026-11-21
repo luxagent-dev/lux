@@ -1,3 +1,5 @@
+import { chatAgentOption } from "./chat-agent.ts";
+import { previewText } from "./chat-preview.ts";
 import { z } from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
 import { parseFormSave } from "./agent-settings.ts";
@@ -296,7 +298,7 @@ export async function executeDiscordCommand(
           (records.length > (currentPage + 1) * 25
             ? `\nMore: @Lux ${name} ${currentPage + 1}`
             : "")
-        : "No records yet.",
+        : `No ${name} yet.`,
     };
   }
   if (["settings", "rules", "tool-list"].includes(name)) {
@@ -328,8 +330,13 @@ export async function executeDiscordCommand(
     const agent = await api.request<Agent>(`/agents/${uuid.parse(argument)}`);
     const project = await api.request<Project>(`/projects/${agent.projectId}`);
     return {
-      text: `${safeText(agent.name)}\n${project.origin}\n${safeText(agent.task)}\n${agent.maxMinutes} minutes, $${(agent.maxCostCents / 100).toFixed(2)} projected cost.\n${api.origin}/#agent/${agent.id}`,
-      card: { kind: "agent", agent, origin: project.origin },
+      text: `${previewText(chatAgentOption(agent, project))}\nAgent: ${agent.id}\n${api.origin}/#agent/${agent.id}`,
+      card: {
+        kind: "chat-preview",
+        agent: chatAgentOption(agent, project),
+        messageId: id,
+        editable: true,
+      },
     };
   }
   if (name === "create" || name === "create-form") {
@@ -375,8 +382,13 @@ export async function executeDiscordCommand(
       key("agent"),
     );
     return {
-      card: { kind: "agent", agent: created, origin },
-      text: `Created agent ${safeText(created.name)}.\nAgent: ${created.id}\nScope: ${created.rules[0]!.methods.join("/")} ${origin}${created.rules[0]!.path}\nLimits: ${created.maxMinutes} minutes, ${created.maxActions} actions, ${created.maxFindings} findings. No schedule.\nStart with: @Lux start ${created.id}`,
+      card: {
+        kind: "chat-preview",
+        agent: chatAgentOption(created, project),
+        messageId: id,
+        editable: true,
+      },
+      text: `${previewText(chatAgentOption(created, project))}\nAgent: ${created.id}\n${api.origin}/#agent/${created.id}`,
     };
   }
   if (name === "configure" || name === "save-form") {
@@ -450,8 +462,13 @@ export async function executeDiscordCommand(
       `/projects/${configured.projectId}`,
     );
     return {
-      card: { kind: "agent", agent: configured, origin: project.origin },
-      text: `Agent ${configured.id} configured.\nLimits: ${configured.maxMinutes} minutes, ${configured.maxActions} actions, ${configured.maxFindings} findings.\nSchedule: ${configured.cronExpression ?? (configured.intervalMinutes ? `every ${configured.intervalMinutes} minutes` : "manual")}.\nScope: ${JSON.stringify(configured.rules).slice(0, 900)}\nFull configuration: ${api.origin}/#agent/${configured.id}`,
+      card: {
+        kind: "chat-preview",
+        agent: chatAgentOption(configured, project),
+        messageId: id,
+        editable: true,
+      },
+      text: `${previewText(chatAgentOption(configured, project))}\nAgent: ${configured.id}\n${api.origin}/#agent/${configured.id}`,
     };
   }
   if (name === "start" || name === "verify-fix") {

@@ -42,13 +42,6 @@ export async function POST(request: Request) {
           });
           result = { text: "Canceled.", replace_original: true };
         } else {
-          const preview = await prepareChatRun(
-            { ...action.input, text: "find a bug in my app" },
-            undefined,
-            action.input.agentId,
-          );
-          const name =
-            preview.kind === "preview" ? preview.agent.name : "the agent";
           const run = await startChatRun(
             action.input,
             undefined,
@@ -56,7 +49,7 @@ export async function POST(request: Request) {
             action.input.revision,
           );
           result = {
-            text: `Starting ${name}. I will post the result here. <${run.link}|View progress>`,
+            text: `${run.replayed ? "Run already started" : "Run queued"}. <${run.link}|View progress>`,
             replace_original: true,
           };
         }
@@ -82,10 +75,7 @@ export async function POST(request: Request) {
         console.error("Slack action response failed");
       }
     });
-    return Response.json({
-      response_type: "ephemeral",
-      text: action.action === "start" ? "Starting the agent…" : "",
-    });
+    return new Response(null, { status: 200 });
   } catch (error) {
     const response = failure(error);
     return Response.json(

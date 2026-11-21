@@ -1,3 +1,4 @@
+import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
 import {
   useEffect,
   useMemo,
@@ -114,7 +115,7 @@ const purposeItems = { test: "Test", support: "Support" };
 const effectItems = { resource: "Resource", session: "Session" };
 const modeItems = {
   first: "First issue report",
-  coverage: "Complete scoped coverage",
+  coverage: "Follow the saved scope",
   vanilla: "Autonomous",
 };
 
@@ -847,7 +848,7 @@ export function EditorDialog({
                 description={
                   <>
                     <span className="budget-consequence">
-                      Final charges may exceed this limit.
+                      {COST_LIMIT_NOTICE}
                     </span>
                     {draft.mode === "vanilla" ? (
                       <span className="budget-consequence">
@@ -1720,9 +1721,9 @@ function ScheduleSettings({
               (Number(draft.maxMinutes || 0) + 10)
             ).toLocaleString()}{" "}
             hosted minutes at this monthly limit. Total limits can stop the
-            schedule earlier. The cost capacity adds per-run limits; actual
-            charges can be lower. Failed and stopped runs count. Manual runs do
-            not use scheduled limits.
+            schedule earlier. Cost capacity sums projected per-run limits. Final
+            charges may exceed that capacity. Failed and stopped runs count.
+            Manual runs do not use scheduled limits.
           </p>
           {frequency !== "cron" ? (
             <details>

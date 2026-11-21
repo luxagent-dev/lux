@@ -552,7 +552,10 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
     "agent-1",
   );
   assert.match(JSON.stringify(card), /GET\/HEAD/);
-  assert.match(JSON.stringify(card), /Manual runs only/);
+  assert.doesNotMatch(
+    JSON.stringify(card),
+    /Manual runs only|scheduled runs completed/,
+  );
 });
 
 test("forms and menus route through command validation and preserve explicit budgets", async () => {
@@ -645,7 +648,7 @@ test("agent menus paginate and repeated start controls remain consumed after res
   assert(first.card?.kind === "agents" && first.card.agents.length === 25);
   assert(second.card?.kind === "agents" && second.card.agents.length === 1);
   const encoded = JSON.stringify(renderDiscord(second, api.origin, "ack-1"));
-  assert.match(encoded, /Page 2 of 2/);
+  assert.match(encoded, /2 of 2/);
   const dir = mkdtempSync(join(tmpdir(), "lux-components-"));
   try {
     const path = join(dir, "state.sqlite");
