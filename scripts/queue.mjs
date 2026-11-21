@@ -187,6 +187,7 @@ if (["controller", "schedule"].includes(mode)) {
       JSON.stringify(selected, null, 2) + "\n",
     );
     console.log(JSON.stringify(selected));
+    if (selected.state === "failed") process.exitCode = 1;
     if (selected.state === "retry") await queue.retry(selected.number);
     else if (
       selected.number &&
