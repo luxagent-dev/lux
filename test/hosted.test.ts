@@ -566,7 +566,7 @@ test(
         assert.equal(listedRun.agentName, agent.name);
         assert.equal(listedRun.snapshot, undefined);
         assert.equal(listing.costs, undefined);
-        await alice.update("run", source.id, { state: "completed" });
+        await alice.update("run", source.id, { state: "stopped" });
         await alice.insert("evidence", { ...saved, contextId: randomUUID() });
         const fixRequest = (who: string) =>
           new Request(origin + `/api/findings/${finding.id}/verify-fix`, {
@@ -778,7 +778,6 @@ test(
         assert.equal(expiredDetail.evidenceExpired, true);
         assert.equal(expiredDetail.evidence.length, 0);
         assert.equal(expiredDetail.findings[0].id, finding.id);
-        await alice.update("run", source.id, { state: "stopped" });
         await assert.rejects(
           () =>
             continueRun(alice, source.id, {
@@ -789,7 +788,6 @@ test(
             }),
           /Evidence has expired/,
         );
-        await alice.update("run", source.id, { state: "completed" });
         const report = await (
           await hostedAPI(
             new Request(`${origin}/api/findings/${finding.id}/report`),

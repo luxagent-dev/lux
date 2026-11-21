@@ -327,8 +327,24 @@ try {
     errors: string[] = [];
   const refreshVisiblePage = () =>
     page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const waitForMotion = () =>
+    page.waitForFunction(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      return document
+        .getAnimations()
+        .filter((animation) =>
+          Number.isFinite(
+            Number(animation.effect?.getComputedTiming().iterations),
+          ),
+        )
+        .every((animation) => animation.playState === "finished");
+    });
   const choose = async (control: Locator, option: string) => {
+    await waitForMotion();
     await control.click();
+    await waitForMotion();
     await page.getByRole("option", { name: option, exact: true }).click();
   };
   const openSetting = async (name: string) => {

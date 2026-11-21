@@ -10,8 +10,9 @@ import { randomUUID, createHash } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { ACTIVE, ensure, evidenceSummary } from "../src/domain.ts";
-import type { Records, RecordBase } from "../src/domain.ts";
+import type { Records, RecordBase, Run } from "../src/domain.ts";
 import type { TraceCursor } from "../src/storage.ts";
+import { canTransitionRun } from "../src/run-transitions.ts";
 
 export class Store {
   db: DatabaseSync;
@@ -152,6 +153,16 @@ export class Store {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Records[K] {
+    if (kind === "run" && "state" in changes) {
+      const patch = { ...changes } as Partial<Run>;
+      if (
+        !canTransitionRun(this.get("run", id), patch.state!, patch.continuation)
+      ) {
+        delete patch.state;
+        delete patch.completedAt;
+      }
+      changes = patch as typeof changes;
+    }
     const row = {
       ...this.get(kind, id),
       ...changes,
