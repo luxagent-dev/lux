@@ -16,7 +16,7 @@ import type { Agent, Project, Run } from "./domain.ts";
 import { safeText } from "./discord-commands.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import type { ChatAgent } from "./chat-run.ts";
-import { chatAgentHasLimits, previewText } from "./chat-preview.ts";
+import { chatAgentHasLimits } from "./chat-preview.ts";
 
 export type DiscordCard =
   | { kind: "chat-preview"; agent: ChatAgent; messageId: string }
@@ -77,18 +77,58 @@ export function renderDiscord(
   if (!view)
     card.addTextDisplayComponents(text(safeText(result.text).slice(0, 3300)));
   else if (view.kind === "chat-preview") {
-    card.addTextDisplayComponents(text(clean(previewText(view.agent), 1000)));
-    if (chatAgentHasLimits(view.agent))
-      card.addActionRowComponents(
-        row(
-          button(
-            "Start agent",
-            `chat-start:${view.messageId}:${view.agent.id}:${view.agent.revision}`,
-            ButtonStyle.Primary,
-          ),
-          button("Cancel", `chat-cancel:${view.messageId}`),
+    const agent = view.agent;
+    const ready = chatAgentHasLimits(agent);
+    const target = new URL(agent.target);
+    const destination = target.href.replace(
+      /[()[\]]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    const label = clean(
+      agent.target.replace(/^https?:\/\//, "").replace(/\/$/, ""),
+      500,
+    );
+    card.addTextDisplayComponents(
+      text(
+        `### ${ready ? "Start" : "Review"} ${clean(agent.name, 150)}?\n[${label}](${destination})`,
+      ),
+      text(clean(agent.task, 1800)),
+    );
+    if (ready) {
+      const hours = Math.floor(agent.maxMinutes / 60);
+      const minutes = agent.maxMinutes % 60;
+      const duration = [
+        ...(hours ? [`${hours} ${hours === 1 ? "hour" : "hours"}`] : []),
+        ...(minutes
+          ? [`${minutes} ${minutes === 1 ? "minute" : "minutes"}`]
+          : []),
+      ].join(" ");
+      card.addTextDisplayComponents(
+        text(
+          `**Time limit**\n${duration}\n\n**Estimated cost**\n$${(agent.maxCostCents / 100).toFixed(2)}`,
         ),
       );
+    } else {
+      card.addTextDisplayComponents(
+        text("Set this agent's run limits in Lux before starting."),
+      );
+    }
+    card.addSeparatorComponents((separator) => separator);
+    card.addActionRowComponents(
+      row(
+        ...(ready
+          ? [
+              button(
+                "Start run",
+                `chat-start:${view.messageId}:${agent.id}:${agent.revision}`,
+                ButtonStyle.Primary,
+              ),
+            ]
+          : []),
+        // The cancel control carries the delivery receipt without a Help row.
+        button("Cancel", `chat-cancel:${view.messageId}:${receipt}`),
+      ),
+    );
   } else if (view.kind === "chat-choices") {
     card.addTextDisplayComponents(
       text(
@@ -448,16 +488,15 @@ export function renderDiscord(
       );
   }
   // The receipt lives in a native control, so history recovery does not depend on visible text.
-  card.addActionRowComponents(
-    row(
-      button("Help", `receipt:${receipt}`),
-      ...(view?.kind === "help" ||
-      view?.kind === "chat-preview" ||
-      view?.kind === "chat-choices"
-        ? []
-        : [button("Agents", "agents:0"), button("Create agent", "create")]),
-    ),
-  );
+  if (view?.kind !== "chat-preview")
+    card.addActionRowComponents(
+      row(
+        button("Help", `receipt:${receipt}`),
+        ...(view?.kind === "help" || view?.kind === "chat-choices"
+          ? []
+          : [button("Agents", "agents:0"), button("Create agent", "create")]),
+      ),
+    );
   return {
     flags: MessageFlags.IsComponentsV2,
     components: [card.toJSON()],
@@ -476,7 +515,10 @@ export function hasDiscordReceipt(
     if (!value || typeof value !== "object") return false;
     const c = value as { custom_id?: string; components?: unknown[] };
     return (
-      c.custom_id === `lux:receipt:${receipt}` || !!c.components?.some(contains)
+      c.custom_id === `lux:receipt:${receipt}` ||
+      (c.custom_id?.startsWith("lux:chat-cancel:") &&
+        c.custom_id.endsWith(`:${receipt}`)) ||
+      !!c.components?.some(contains)
     );
   };
   return (
