@@ -97,16 +97,14 @@ if (["submit", "retry", "status"].includes(mode)) {
     }
     const batchEnabled =
       process.env.LUX_BATCH_RELEASE_ENABLED ||
-      execFileSync(
-        "gh",
-        [
-          "api",
-          `repos/${repository}/actions/variables/LUX_BATCH_RELEASE_ENABLED`,
-          "--jq",
-          ".value",
-        ],
-        { encoding: "utf8" },
-      ).trim();
+      JSON.parse(
+        execFileSync(
+          "gh",
+          ["variable", "list", "-R", repository, "--json", "name,value"],
+          { encoding: "utf8" },
+        ),
+      ).find((variable) => variable.name === "LUX_BATCH_RELEASE_ENABLED")
+        ?.value;
     if (batchEnabled === "true")
       assert(
         batchSource({ head: pull.headRefOid, headRef: pull.headRefName }),
