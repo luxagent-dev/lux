@@ -409,7 +409,12 @@ test("one explicitly combined release pins every pending change to the last chec
       queuedAt: "now",
       separateRelease: true,
       mainSha: `main${index}`,
-      candidate: { sha: `candidate${index}`, tree: `tree${index}` },
+      candidate: {
+        sha: `candidate${index}`,
+        tree: `tree${index}`,
+        base: `main${index - 1}`,
+        head: `head${index}`,
+      },
       integrationRunId: index + 10,
     }));
     return new Queue({ save: async () => {} }, state);
