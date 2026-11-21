@@ -23,7 +23,7 @@ async function fixture() {
   await writeFile(join(root, "src/a.ts"), "export const value = 2;\n");
   git("commit", "-am", "change");
   const head = git("rev-parse", "HEAD");
-  for (const tool of ["oxfmt", "oxlint", "bun"]) {
+  for (const tool of ["oxlint", "bun"]) {
     await writeFile(
       join(root, "node_modules/.bin", tool),
       `#!${process.execPath}\nconst fs=require('node:fs'),path=require('node:path');const tool=path.basename(process.argv[1]);fs.appendFileSync('calls.jsonl',JSON.stringify({tool,args:process.argv.slice(2)})+'\\n');process.exit(process.env.FAIL_TOOL===tool?7:0);\n`,
@@ -60,12 +60,15 @@ test("the actual pre-push entry checks changed files and writes a receipt", asyn
       .trim()
       .split("\n")
       .map((s) => JSON.parse(s));
-    assert.deepEqual(calls.map((c) => c.tool).sort(), [
-      "bun",
-      "oxfmt",
-      "oxlint",
-    ]);
-    for (const c of calls.filter((c) => c.tool !== "bun"))
+    assert.deepEqual(
+      calls.map((c) => [c.tool, c.args[0]]),
+      [
+        ["bun", "fmt"],
+        ["oxlint", "--deny-warnings"],
+        ["bun", "check"],
+      ],
+    );
+    for (const c of calls.filter((c) => c.args[0] !== "check"))
       assert(c.args.includes("src/a.ts"));
     const receipt = JSON.parse(
       await readFile(join(f.root, "test-results/pre-push.json"), "utf8"),
