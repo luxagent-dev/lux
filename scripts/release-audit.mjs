@@ -105,7 +105,10 @@ async function noWorkers() {
     Array.isArray(machines) &&
       machines.every((machine) => {
         const owner = machine.config?.metadata?.lux_run;
-        return owner && !reports.some((report) => report.runId === owner);
+        return (
+          (!owner && machine.config?.metadata?.lux_service === "discord") ||
+          (owner && !reports.some((report) => report.runId === owner))
+        );
       }),
     "A release worker remains, or machine ownership is unknown. Verify cleanup before recovery.",
   );
