@@ -195,8 +195,8 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         "When should the run stop?",
         [
           ["first", "Stop at the first confirmed bug"],
-          ["coverage", "Complete scoped coverage, within limits"],
-          ["vanilla", "Run a vanilla agent with a cost limit"],
+          ["coverage", "Follow the saved scope"],
+          ["vanilla", "Explore within the run limits"],
         ],
         [agent.mode],
       ),

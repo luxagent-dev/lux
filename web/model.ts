@@ -139,6 +139,7 @@ export interface CostReport {
   unknown: string[];
   meteringUnknown: boolean;
   budgetMicros: number | null;
+  budgetKind?: "projected" | null;
 }
 
 export interface AccountCost {

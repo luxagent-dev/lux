@@ -357,7 +357,7 @@ export function DialogFrame({
               <Dialog.Description>{description}</Dialog.Description>
             ) : null}
           </div>
-          <ControlTooltip label={`Close ${title}`} portal>
+          <ControlTooltip label="Close" portal>
             <Button
               type="button"
               variant="ghost"

@@ -884,8 +884,8 @@ try {
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
   await page.getByRole("button", { name: "Run now", exact: true }).click();
-  await page.getByText("OpenAI access", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Start agent", exact: true }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  assert(await page.locator("#preflight-dialog").isHidden());
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();

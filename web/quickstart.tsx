@@ -1,4 +1,5 @@
 "use client";
+import { COST_LIMIT_NOTICE, runDuration } from "../src/run-cost-copy.ts";
 
 import { useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -140,7 +141,7 @@ export function QuickStart({
           <DialogFrame
             id="quickstart-review"
             title="Review test plan"
-            description="Lux will start one bounded run after you approve this plan."
+            description={proposal.project.origin}
             onClose={() => setProposal(undefined)}
             wide
             footer={
@@ -163,7 +164,7 @@ export function QuickStart({
                       false)
                   }
                 >
-                  {working ? "Saving test…" : "Approve and start"}
+                  {working ? "Saving test…" : "Start run"}
                 </Button>
               </>
             }
@@ -186,9 +187,12 @@ export function QuickStart({
               ) : null}
               <p>
                 <strong>Projected cost limit:</strong> $
-                {(proposal.agent.maxCostCents / 100).toFixed(2)}. This run stops
-                after the first issue report or {proposal.agent.maxMinutes / 60}{" "}
-                hours.
+                {(proposal.agent.maxCostCents / 100).toFixed(2)}
+              </p>
+              <p>{COST_LIMIT_NOTICE}</p>
+              <p>
+                <strong>Time limit:</strong>{" "}
+                {runDuration(proposal.agent.maxMinutes)}
               </p>
               {proposal.agent.software ? (
                 <>

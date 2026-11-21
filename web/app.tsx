@@ -1674,13 +1674,13 @@ function AgentView({
                   : agent.mode === "first"
                     ? "First issue report"
                     : agent.mode === "vanilla"
-                      ? "Vanilla agent"
-                      : "Complete scoped coverage",
+                      ? "Explore within limits"
+                      : "Follow the saved scope",
               ],
               [
                 "Limits",
                 agent.mode === "vanilla"
-                  ? `$${(agent.maxCostCents / 100).toFixed(2)} projected cost`
+                  ? `$${(agent.maxCostCents / 100).toFixed(2)} projected cost limit`
                   : `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
               ],
               ["Schedule", scheduleText(agent)],
@@ -3598,7 +3598,9 @@ function RunOverview({
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : null}
-      {resources.length || detail.worker || !terminalRun(run.state) ? (
+      {resources.length ||
+      detail.worker ||
+      ["stopping", "cleaning"].includes(run.state) ? (
         <Collapsible.Root className="run-disclosure cleanup-disclosure">
           <Collapsible.DefaultTrigger>
             Cleanup {cleanupStatus.toLowerCase()}
@@ -4068,7 +4070,7 @@ function RunEvidenceView({
           ) : null}
         </div>
       ) : (
-        <p>No records match this filter.</p>
+        <p>No evidence matches this filter.</p>
       )}
     </section>
   );

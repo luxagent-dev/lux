@@ -1,3 +1,4 @@
+import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
 import {
   MAX_RUN_MINUTES,
   runCostLimit,
@@ -19,11 +20,6 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import "@cloudflare/kumo/components/select";
-import {
-  IconCheckOutline18 as CheckCircleIcon,
-  IconTriangleWarningOutline18 as WarningCircleIcon,
-  IconXmarkOutline18 as XCircleIcon,
-} from "nucleo-ui-essential-outline-18";
 import type { Run, PaymentMethod } from "../src/domain.ts";
 import type {
   Account,
@@ -125,11 +121,7 @@ export function PreflightDialog({
     request<Preflight>(`/api/agents/${agentId}/preflight`, "POST", input)
       .then(async (value) => {
         if (!active) return;
-        if (
-          !prepaid &&
-          value.ready &&
-          value.checks.every((check) => check.status === "pass")
-        ) {
+        if (!prepaid && value.ready) {
           setStarting(true);
           onProgress("starting");
           const run = await request<Run>(
@@ -195,8 +187,8 @@ export function PreflightDialog({
           error
             ? "Could not start the run"
             : result?.ready
-              ? "Review before starting"
-              : "Fix these items to start"
+              ? "Start run"
+              : "Cannot start run"
         }
         onClose={close}
         footer={
@@ -209,7 +201,7 @@ export function PreflightDialog({
               disabled={!result?.ready || starting}
               onClick={() => void start()}
             >
-              {starting ? "Starting…" : "Start agent"}
+              {starting ? "Starting…" : "Start run"}
             </Button>
           </>
         }
@@ -227,26 +219,25 @@ export function PreflightDialog({
         {result ? (
           <>
             <div className="preflight-list">
-              {result.checks.map((check) => {
-                const Icon =
-                  check.status === "pass"
-                    ? CheckCircleIcon
-                    : check.status === "warning"
-                      ? WarningCircleIcon
-                      : XCircleIcon;
-                return (
-                  <div
-                    className={`preflight-check ${check.status}`}
-                    key={check.label}
-                  >
-                    <Icon />
-                    <div>
-                      <strong>{check.label}</strong>
-                      <p>{check.detail}</p>
+              {result.checks
+                .filter(
+                  (check) =>
+                    check.status === "fail" ||
+                    (prepaid && check.status === "warning"),
+                )
+                .map((check) => {
+                  return (
+                    <div
+                      className={`preflight-check ${check.status}`}
+                      key={check.label}
+                    >
+                      <div>
+                        <strong>{check.label}</strong>
+                        <p>{check.detail}</p>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
             {result.checks.some(
               (check) =>
@@ -256,16 +247,18 @@ export function PreflightDialog({
                 View usage and billing
               </a>
             )}
-            <LayerCard className="reservation">
-              <strong>Reserved usage</strong>
-              <p>{`${result.reservation.minutes} minutes · ${result.reservation.actions} actions`}</p>
-              {result.reservation.remainingAfterRun === undefined ? null : (
-                <p>{`${result.reservation.remainingAfterRun} monthly minutes remaining`}</p>
-              )}
-              {result.reservation.maxCostCents ? (
-                <p>{`${prepaid && paymentMethod === "prepaid" ? "Total run budget" : "Projected cost limit"}: $${(result.reservation.maxCostCents / 100).toFixed(2)}.${prepaid && paymentMethod === "prepaid" ? "" : " Provider usage can arrive late and exceed this estimate before testing stops."}`}</p>
-              ) : null}
-            </LayerCard>
+            {prepaid ? (
+              <LayerCard className="reservation">
+                <strong>Reserved usage</strong>
+                <p>{`${result.reservation.minutes} minutes · ${result.reservation.actions} actions`}</p>
+                {result.reservation.remainingAfterRun === undefined ? null : (
+                  <p>{`${result.reservation.remainingAfterRun} monthly minutes remaining`}</p>
+                )}
+                {result.reservation.maxCostCents ? (
+                  <p>{`${prepaid && paymentMethod === "prepaid" ? "Total run budget" : "Projected cost limit"}: $${(result.reservation.maxCostCents / 100).toFixed(2)}.${prepaid && paymentMethod === "prepaid" ? "" : ` ${COST_LIMIT_NOTICE}`}`}</p>
+                ) : null}
+              </LayerCard>
+            ) : null}
           </>
         ) : null}
         {error ? (
