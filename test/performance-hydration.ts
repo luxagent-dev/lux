@@ -92,13 +92,17 @@ try {
             page.on("console", (message) => {
               if (message.type() === "error") capture(message.text());
             });
-            await page.goto(
+            const response = await page.goto(
               javaScriptEnabled ? `${app.origin}/#agents` : app.origin,
             );
             if (!javaScriptEnabled) {
-              await page
-                .getByText("No bugs found in the last run.", { exact: true })
-                .waitFor();
+              // Next streams the response through an inline reveal script.
+              // With all scripts disabled, verify server data rather than hydration.
+              assert(
+                (await response!.text()).includes(
+                  "No bugs found in the last run.",
+                ),
+              );
               await page.screenshot({
                 path: `${output}/${width}-${colorScheme}-${locale}-server-feed.png`,
                 fullPage: true,
@@ -110,7 +114,7 @@ try {
                 javaScriptEnabled,
                 locale,
                 timezoneId,
-                serverFeedVisible: true,
+                serverFeedIncluded: true,
                 errors,
               });
               continue;
