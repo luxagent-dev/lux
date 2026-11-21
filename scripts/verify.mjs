@@ -4,6 +4,9 @@ import { openSync, closeSync } from "node:fs";
 import { checkedSourceSha } from "./checked-source.mjs";
 
 const sourceSha = checkedSourceSha();
+const suite = process.argv[2] || "all";
+if (!["all", "core", "browser"].includes(suite))
+  throw new Error("Unknown validation suite.");
 
 const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
 if (engine !== "podman")
@@ -162,13 +165,24 @@ try {
   await sequence(preflight);
   if (!failureCode) {
     lanes = [
-      ...quality.map((check) => run(check)),
-      run(tests),
-      sequence(hosted),
-      sequence(browser),
-      run(worker, "test-results/worker-build.log"),
+      ...(suite !== "browser"
+        ? [
+            ...quality.map((check) => run(check)),
+            run(tests),
+            sequence(hosted),
+            run(worker, "test-results/worker-build.log"),
+          ]
+        : []),
+      ...(suite === "browser" ? [sequence(browser)] : []),
     ];
     await Promise.all(lanes);
+    if (suite === "all" && !failureCode) {
+      // Keep the complete single-host command within the same CPU budget as
+      // the isolated CI jobs. Core work must not starve browser assertions.
+      const browserLane = sequence(browser);
+      lanes.push(browserLane);
+      await browserLane;
+    }
   }
 } catch (error) {
   fail(failureCode || 1);
