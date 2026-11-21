@@ -60,6 +60,7 @@ test(
     );
     const agent = {
       ...agentSchema.parse({
+        mode: "first",
         projectId,
         name: "1sc [signed-in] bug check",
         task: "Check the site.",

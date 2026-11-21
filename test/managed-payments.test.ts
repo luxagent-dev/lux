@@ -1,3 +1,7 @@
+// Saved billing fixtures retain their original model and rates after default changes.
+import { modelPrice } from "../src/models.ts";
+const MODEL = "gpt-6-luna";
+const MODEL_PRICE = modelPrice(MODEL);
 // Failure cases: payment changes the agent or tools, prepaid falls back to
 // Responses, a large tool result fails locally, missing usage allows more work,
 // an uncertain create is repeated, or settlement charges more than the reserve.
@@ -12,9 +16,9 @@ import { accountProvider } from "../src/account-openai.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { Runner } from "../src/runner.ts";
 import { enforceCostBudget } from "../src/worker-api.ts";
-import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { Run } from "../src/domain.ts";
-import { MODEL_PRICE, recordModelUsage } from "../src/costs.ts";
+import { recordModelUsage } from "../src/costs.ts";
 import { reservePrepaid, settlePrepaid } from "../src/prepaid.ts";
 import { seal } from "../src/secrets.ts";
 
@@ -91,6 +95,7 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxCostCents: 100,

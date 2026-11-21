@@ -27,6 +27,7 @@ try {
   const agent = app.store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Model selection",
       maxMinutes: 1,
@@ -92,7 +93,7 @@ try {
   });
   let preflightError = false;
   await page.route("**/api/state*", async (route) => {
-    const r = await route.fetch();
+    const r = await route.fetch({ maxRetries: 1 });
     await route.fulfill({
       json: {
         ...(await r.json()),
@@ -108,14 +109,14 @@ try {
     await route.fulfill({
       json: {
         ready: !preflightError,
-        model: saved.model || "gpt-6-luna",
+        model: saved.model || "gpt-6.2-sol",
         checks: [
           {
             label: "OpenAI access",
             status: preflightError ? "fail" : "pass",
             detail: preflightError
               ? "Selected model access is unavailable."
-              : `${MODELS[saved.model || "gpt-6-luna"].name} is ready.`,
+              : `${MODELS[saved.model || "gpt-6.2-sol"].name} is ready.`,
           },
         ],
         reservation: {
@@ -140,7 +141,7 @@ try {
         await control.scrollIntoViewIfNeeded();
         await settle();
         await control.focus();
-        assert.equal(await control.locator("option").count(), 3);
+        assert.equal(await control.locator("option").count(), MODEL_IDS.length);
         if (width === 390 && theme === "light" && model === "gpt-6.1-sol") {
           holdModelSave = true;
           await control.selectOption(model);

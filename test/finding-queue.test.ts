@@ -45,6 +45,7 @@ test(
     const agent = await store.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Queue test",
         task: "Check the page",
@@ -100,6 +101,27 @@ test(
     const emptyPage = await listFindingQueue(store, { page: 2, pageSize: 1 });
     assert.equal(emptyPage.total, 1);
     assert.equal(emptyPage.items.length, 0);
+    assert.equal(
+      (await listFindingQueue(store, { actionableOnly: true })).total,
+      0,
+    );
+    const suggestion = {
+      ...root,
+      impact: "Customers cannot place an order.",
+      suggestedFix: "Repair the checkout route so the page loads.",
+      evidenceIds: [randomUUID()],
+    };
+    await store.update("finding", root.id, suggestion);
+    assert.equal(
+      (await listFindingQueue(store, { actionableOnly: true })).total,
+      1,
+    );
+    await store.update("finding", root.id, { status: "rejected" });
+    assert.equal(
+      (await listFindingQueue(store, { actionableOnly: true })).total,
+      0,
+    );
+    await store.update("finding", root.id, { status: "confirmed" });
     await assert.rejects(
       updateFindingQueue(store, root.id, "owner", { state: "invalid" }),
       /reason/i,

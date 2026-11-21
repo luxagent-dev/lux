@@ -265,7 +265,7 @@ export async function planQuickstart(store: PostgresStore, input: unknown) {
           ]
         : [],
       software,
-      mode: "first",
+      mode: software ? "first" : "vanilla",
       maxFindings: 1,
       maxMinutes: DEFAULT_TEST.maxMinutes,
       maxActions: 1000,

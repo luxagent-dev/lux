@@ -92,7 +92,10 @@ export function requestedAgent(text: string) {
   return { name: natural[1]!.trim() };
 }
 
-async function chatAccount(input: ChatRunInput, discordTokenOwner?: string) {
+export async function chatAccount(
+  input: ChatRunInput,
+  discordTokenOwner?: string,
+) {
   const connection = (
     await database().query(
       `SELECT id,owner FROM lux_webhooks WHERE kind=$1 AND oauth_managed=true

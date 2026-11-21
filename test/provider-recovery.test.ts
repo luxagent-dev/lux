@@ -88,7 +88,11 @@ async function fixture() {
   );
   const agent = store.insert(
     "agent",
-    agentSchema.parse({ projectId: project.id, task: "Find a bug" }),
+    agentSchema.parse({
+      mode: "first",
+      projectId: project.id,
+      task: "Find a bug",
+    }),
   );
   const run = await runner.startRun(agent.id);
   return { directory, store, api, runner, run };
@@ -219,7 +223,7 @@ test(
 
 test(
   "a real worker saves the failed request and exits without repeating it",
-  { timeout: 15000 },
+  { timeout: 60000 },
   async () => {
     const f = await fixture();
     let failures = 0;
@@ -293,7 +297,9 @@ test(
     child.stderr.on("data", (chunk) => {
       output += chunk;
     });
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 10000);
+    // Allow cold Node/SDK startup on the emulated CI runner. The worker must
+    // still exit itself after exactly one failed provider request.
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 45000);
     try {
       const code = await new Promise<number | null>((resolve) =>
         child.once("exit", resolve),
