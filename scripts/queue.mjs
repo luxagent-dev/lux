@@ -95,10 +95,23 @@ if (["submit", "retry", "status"].includes(mode)) {
       );
       process.exit(0);
     }
-    assert(
-      batchSource({ head: pull.headRefOid, headRef: pull.headRefName }),
-      "Open development pull requests against dev.",
-    );
+    const batchEnabled =
+      process.env.LUX_BATCH_RELEASE_ENABLED ||
+      execFileSync(
+        "gh",
+        [
+          "api",
+          `repos/${repository}/actions/variables/LUX_BATCH_RELEASE_ENABLED`,
+          "--jq",
+          ".value",
+        ],
+        { encoding: "utf8" },
+      ).trim();
+    if (batchEnabled === "true")
+      assert(
+        batchSource({ head: pull.headRefOid, headRef: pull.headRefName }),
+        "Open development pull requests against dev.",
+      );
     if (mode === "retry") {
       const pr = JSON.parse(
         execFileSync(
