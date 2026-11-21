@@ -4,10 +4,13 @@ import {
   batchReleaseAdmission,
   acceptanceRunLimitMicros,
 } from "./release-allowance.mjs";
-import { preAcceptanceCheckpoint } from "./queue-reconcile.mjs";
+import {
+  preAcceptanceCheckpoint,
+  rejectedAcceptanceSetup,
+} from "./queue-reconcile.mjs";
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
-/** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,error?:string}} Acceptance */
+/** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,testNotCreated?:boolean,estimatedMicros?:number,error?:string}} Acceptance */
 /** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,acceptanceReservedMicros?:number,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
 /** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
@@ -295,7 +298,13 @@ export class Queue {
           release?.passed === false &&
           release.cleanupComplete === true &&
           !release.acceptance?.runId &&
-          preAcceptanceCheckpoint(release, release.outcome),
+          (preAcceptanceCheckpoint(release, release.outcome) ||
+            (rejectedAcceptanceSetup(release.acceptance, release.sha) &&
+              release.acceptance?.testNotCreated === true &&
+              release.acceptance.cleanupComplete === true &&
+              release.acceptance.recordsRemoved === true &&
+              release.acceptance.chargeStable === true &&
+              release.acceptance.estimatedMicros === 0)),
         "Retry requires confirmed cleanup and a matching checkpoint before paid acceptance.",
       );
     }

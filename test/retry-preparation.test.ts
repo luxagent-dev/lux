@@ -11,6 +11,8 @@ import { promisify } from "node:util";
 
 for (const mode of [
   "clean",
+  "rejected-setup",
+  "uncertain-setup",
   "paid",
   "unclean",
   "foreign",
@@ -48,6 +50,22 @@ for (const mode of [
         { number: 2, head: "latest", phase: "merged" },
       ],
     };
+    if (["rejected-setup", "uncertain-setup"].includes(mode)) {
+      release.outcome.phase = "accepting";
+      release.acceptance = {
+        sha: "source",
+        passed: false,
+        testNotCreated: true,
+        cleanupComplete: true,
+        recordsRemoved: true,
+        chargeStable: true,
+        estimatedMicros: 0,
+        error:
+          mode === "rejected-setup"
+            ? "Acceptance POST /tests failed (409)."
+            : "Network response was lost.",
+      };
+    }
     if (mode === "paid") release.acceptance = { runId: "paid-run" };
     if (mode === "unclean") release.cleanupComplete = false;
     if (mode === "foreign") release.outcome.sha = "other";
@@ -92,7 +110,7 @@ for (const mode of [
           },
         },
       );
-      if (mode === "clean") {
+      if (["clean", "rejected-setup"].includes(mode)) {
         await run;
         const saved = JSON.parse(
           await readFile(join(dir, "queue-receipt.json"), "utf8"),

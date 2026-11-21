@@ -15,6 +15,30 @@ export function preAcceptanceCheckpoint(release, outcome) {
   );
 }
 
+// A rejected first test write cannot have started an agent or paid run.
+// Older receipts recorded only the exact HTTP failure; keep that proof narrow.
+export function rejectedAcceptanceSetup(acceptance, sha) {
+  if (
+    !acceptance ||
+    acceptance.sha !== sha ||
+    acceptance.passed !== false ||
+    ["testId", "projectId", "agentId", "runId"].some((key) => acceptance[key])
+  )
+    return false;
+  const legacy =
+    /^Acceptance POST \/tests failed \((400|401|403|404|409|413|415|422)\)\.$/.exec(
+      acceptance.error || "",
+    );
+  const failed =
+    acceptance.failedRequest ||
+    (legacy && { method: "POST", path: "/tests", status: Number(legacy[1]) });
+  return (
+    failed?.method === "POST" &&
+    failed.path === "/tests" &&
+    [400, 401, 403, 404, 409, 413, 415, 422].includes(failed.status)
+  );
+}
+
 export function validateReleaseIdentity(release, receipt) {
   for (const key of ["sha", "mainSha", "tree"])
     assert.equal(receipt[key], release[key], `Release ${key} differs.`);
@@ -245,6 +269,21 @@ export async function closeAuditedRelease(
     "completed",
     "The release owner is still active.",
   );
+  if (audit.setupRejected) {
+    assert(
+      rejectedAcceptanceSetup(release.acceptance, release.sha),
+      "The original acceptance may have admitted paid work.",
+    );
+    assert.deepEqual(audit.runs, []);
+    assert.deepEqual(audit.costs, []);
+    Object.assign(release.acceptance, {
+      testNotCreated: true,
+      cleanupComplete: true,
+      recordsRemoved: true,
+      chargeStable: true,
+      estimatedMicros: 0,
+    });
+  }
   release.cleanupAudit = audit;
   await queue.finishRelease(
     release.owner,

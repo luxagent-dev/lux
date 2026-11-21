@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
+import { rejectedAcceptanceSetup } from "./queue-reconcile.mjs";
 import { GithubQueue } from "./queue-github.mjs";
 const cloud = new GithubQueue({ readToken: process.env.GH_TOKEN });
 const release = (await cloud.load()).release;
@@ -52,10 +53,21 @@ const prefix = `release-${release.sha}`;
 const tests = await account("/tests");
 assert(Array.isArray(tests));
 const matching = tests.filter((t) => t.name === prefix);
+const setupRejected =
+  !matching.length && rejectedAcceptanceSetup(release.acceptance, release.sha);
 assert(
-  matching.length,
+  matching.length || setupRejected,
   "No source-bound acceptance test remains. Restore operator evidence; do not assume cleanup.",
 );
+if (setupRejected) {
+  for (const kind of ["projects", "agents"]) {
+    const records = await account(`/${kind}`);
+    assert(
+      !records.some((record) => record.name === prefix),
+      "Source-bound setup records still need cleanup.",
+    );
+  }
+}
 const reports = [];
 for (const test of matching) {
   const report = await account(`/tests/${encodeURIComponent(test.id)}`);
@@ -73,7 +85,10 @@ for (const test of matching) {
     reports.push({ testId: test.id, runId: detail.run.id });
   }
 }
-assert(reports.length, "The test has no retained run evidence.");
+assert(
+  reports.length || setupRejected,
+  "The test has no retained run evidence.",
+);
 async function costs() {
   const result = [];
   for (const report of reports) {
@@ -140,6 +155,7 @@ const audit = {
   deployedMainSha: deployment.meta.luxMainSha,
   runs: reports,
   costs: first,
+  ...(setupRejected ? { setupRejected: true } : {}),
   completedAt: new Date().toISOString(),
 };
 await writeFile(

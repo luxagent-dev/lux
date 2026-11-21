@@ -3,6 +3,7 @@ import {
   acceptanceRunLimitCents,
   acceptanceRunLimitMicros,
 } from "./release-allowance.mjs";
+import { rejectedAcceptanceSetup } from "./queue-reconcile.mjs";
 import { releasePaymentMethod } from "./release-payment.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -11,6 +12,9 @@ import { setTimeout } from "node:timers/promises";
 const release = JSON.parse(await readFile("release-receipt.json", "utf8"));
 assert.equal(release.sha, process.env.RELEASE_SHA);
 assert.equal(release.canonicalVerified, true);
+assert.match(release.url, /^https:\/\/lux-[a-z0-9-]+\.vercel\.app$/);
+const canonicalOrigin = "https://luxagent.dev";
+assert.equal(release.canonicalURL || canonicalOrigin, canonicalOrigin);
 const token = process.env.LUX_RELEASE_API_TOKEN;
 assert(
   token?.startsWith("lux_"),
@@ -49,10 +53,18 @@ async function request(path, method = "GET", body, operation) {
     signal: AbortSignal.timeout(30000),
   });
   if (method === "DELETE" && response.status === 404) return { deleted: true };
-  assert(
-    response.ok,
-    `Acceptance ${method} ${path} failed (${response.status}).`,
-  );
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    receipt.failedRequest ??= { method, path, status: response.status };
+    await save();
+    const reason =
+      typeof detail.error === "string"
+        ? `: ${detail.error.slice(0, 300)}`
+        : ".";
+    throw Error(
+      `Acceptance ${method} ${path} failed (${response.status})${reason}`,
+    );
+  }
   return response.json();
 }
 async function until(check, attempts, message) {
@@ -75,7 +87,21 @@ async function cleanup() {
     const existing = (await request("/tests")).find(
       (test) => test.name === prefix,
     );
-    if (!existing) return;
+    if (!existing) {
+      assert(
+        rejectedAcceptanceSetup(receipt, release.sha),
+        "No source-bound test remains; paid cleanup is not proved.",
+      );
+      Object.assign(receipt, {
+        testNotCreated: true,
+        cleanupComplete: true,
+        recordsRemoved: true,
+        chargeStable: true,
+        estimatedMicros: 0,
+      });
+      await save();
+      return;
+    }
     receipt.testId = existing.id;
     receipt.projectId = existing.project_id;
     await save();
@@ -152,7 +178,7 @@ if (process.argv[2] === "cleanup") {
         {
           name: prefix,
           project: {
-            origin: "https://luxagent.dev",
+            origin: release.url,
             name: prefix,
             notes:
               "Release acceptance. Public homepage only. No target writes.",
@@ -168,10 +194,11 @@ if (process.argv[2] === "cleanup") {
         "POST",
         {
           projectId: receipt.projectId,
+          additionalOrigins: [canonicalOrigin],
           name: prefix,
           mode: "coverage",
           role: "Read-only homepage tester",
-          task: "Open https://luxagent.dev/ in the browser. Inspect the main heading and navigation. Save browser evidence and one passed or failed coverage result. Continue only read-only checks on this page until the operator stops the run. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
+          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save browser evidence and one passed or failed coverage result. Continue only read-only checks on this page until the operator stops the run. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
           maxActions: 20,
           maxMinutes: 10,
           maxCostCents: acceptanceRunLimitCents,
