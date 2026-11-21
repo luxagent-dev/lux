@@ -139,3 +139,26 @@ test("durable queue history still loads when GitHub omits large Contents API bod
   };
   assert.equal((await cloud.load()).version, 1);
 });
+
+test("accepted batches remove both owned temporary source branches", async () => {
+  const cloud = new GithubQueue(),
+    removed: string[] = [];
+  cloud.api = async (path, method) => {
+    if (method === "DELETE") {
+      removed.push(path);
+      return null;
+    }
+    return { artifacts: [] };
+  };
+  await cloud.cleanupRelease([
+    {
+      integrationRunId: 1,
+      devSha: "b".repeat(40),
+      candidate: { sha: "c".repeat(40), branch: "lux-queue/candidate/10" },
+    },
+  ]);
+  assert.deepEqual(removed, [
+    "/git/refs/heads/lux-queue/candidate/10",
+    "/git/refs/heads/lux-queue/batch/" + "b".repeat(40),
+  ]);
+});
