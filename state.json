@@ -1927,7 +1927,7 @@
       "dd68dd19195dd9fe88a3fdadf66d0b157bab1423"
     ],
     "selectedAt": "2026-11-21T17:31:33.678Z",
-    "phase": "blocked",
+    "phase": "failed",
     "receipt": {
       "sha": "950d82dd8f3cb819ff1f401693e97e0997955a6f",
       "image": "registry.fly.io/lux-gholtzap-workers@sha256:a87180c27ab075f7a2370f0bcaa67f0b518f2ef175e97197a2803f26b1a75999",
@@ -1959,7 +1959,12 @@
       "passed": false,
       "paymentMethod": "customer_key",
       "approvedAllowanceCents": 100,
-      "error": "Acceptance POST /tests failed (409)."
+      "error": "Acceptance POST /tests failed (409).",
+      "testNotCreated": true,
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "chargeStable": true,
+      "estimatedMicros": 0
     },
     "outcome": {
       "owner": "44930481815",
@@ -1971,9 +1976,27 @@
       "at": "2026-11-21T17:36:45.815Z"
     },
     "passed": false,
-    "cleanupComplete": false,
+    "cleanupComplete": true,
     "error": "Acceptance POST /tests failed (409).",
-    "alertId": 136927836735
+    "alertId": 136927836735,
+    "cleanupAudit": {
+      "owner": "44930481815",
+      "sha": "950d82dd8f3cb819ff1f401693e97e0997955a6f",
+      "mainSha": "fa02453653634656c1e79fd3b174e133802e4d04",
+      "tree": "b81e18a679a7b4e53b1532f5d601423c024bc6b8",
+      "integrationRunId": 44929273312,
+      "auditRunId": "44935112341",
+      "passed": false,
+      "cleanupComplete": true,
+      "usageStable": true,
+      "deploymentId": "dpl_9zdDDcSfkpKifZWcHWk86kMReRb6",
+      "deployedSourceSha": "950d82dd8f3cb819ff1f401693e97e0997955a6f",
+      "deployedMainSha": "fa02453653634656c1e79fd3b174e133802e4d04",
+      "runs": [],
+      "costs": [],
+      "setupRejected": true,
+      "completedAt": "2026-11-21T18:23:25.146Z"
+    }
   },
   "deployed": {
     "owner": "40583660166",
