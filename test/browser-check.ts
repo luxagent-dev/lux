@@ -823,7 +823,7 @@ try {
   assert(run.prompts?.explore.includes(run.snapshot.agent.task));
   assert(run.prompts?.verify.includes("You are the verifier"));
   app.store.update("agent", run.agentId, { task: "A later assignment" });
-  seedRunState(app.store, run.id, "completed");
+  await seedRunState(app.store, run.id, "completed");
   await page.reload();
   delete process.env.OPENAI_API_KEY;
   await page.route("**/api/agents/*/preflight", async (route) => {

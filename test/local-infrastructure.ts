@@ -29,6 +29,7 @@ import { saveLogin } from "../src/login-credentials.ts";
 import { until } from "../scripts/local.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { changeAllowance } from "../src/account-allowances.ts";
+import { seedRunState } from "./run-fixture.ts";
 
 assert.equal(process.env.LUX_RUNTIME, "local");
 process.env.LUX_MONTHLY_MINUTES = "2000";
@@ -726,10 +727,11 @@ try {
   const continuationErrors = errors.length;
   const priorEvidence = await store.forRun("evidence", continuedRun.id);
   const priorActions = (await store.get("run", continuedRun.id)).actions;
+  await seedRunState(store, continuedRun.id, "blocked");
   await store.update("run", continuedRun.id, {
-    state: "blocked",
     error: "Worker provider.retrieve failed (HTTP 502).",
   });
+  assert.equal((await store.get("run", continuedRun.id)).state, "blocked");
   await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
     continuedRun.id,
     randomUUID(),

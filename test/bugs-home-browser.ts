@@ -115,7 +115,7 @@ try {
     .waitFor();
   await page.getByRole("button", { name: "Run again", exact: true }).waitFor();
   await audit("completed");
-  seedRunState(app.store, run.id, "failed");
+  await seedRunState(app.store, run.id, "failed");
   await page.reload();
   await page
     .getByRole("heading", {
