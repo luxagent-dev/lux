@@ -1279,6 +1279,13 @@
         "head": "7235d02869f58bbe5b4a968ac594dbb1b4a9f275",
         "branch": "lux-queue/candidate/179-7235d02869f5-f32f1aed8d51"
       }
+    },
+    {
+      "number": 179,
+      "head": "9083b7269f24cdf0d37ccda44672a956e0e5abd3",
+      "phase": "queued",
+      "queuedAt": "2026-11-21T16:13:00.318Z",
+      "separateRelease": false
     }
   ],
   "release": null,
