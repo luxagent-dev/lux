@@ -169,10 +169,11 @@ const agentFields = {
     .enum(MODEL_IDS)
     .optional()
     .describe(
-      "OpenAI model for new runs. Defaults to gpt-6-luna. Existing runs keep their saved model and prices.",
+      "OpenAI model for new runs. Defaults to gpt-6.2-sol. Existing runs keep their saved model and prices.",
     ),
   name: short.default("Find any bug"),
   task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),
+  systemPrompt: z.string().trim().max(12000).optional(),
   role: short.default("Customer"),
   expectations: z.array(contractExpectationSchema).max(100).default([]),
   additionalOrigins: z
@@ -211,7 +212,7 @@ const agentFields = {
     .max(50)
     .default([]),
   software: softwarePlanSchema.optional(),
-  mode: z.enum(["first", "coverage", "vanilla"]).default("first"),
+  mode: z.enum(["first", "coverage", "vanilla"]).default("vanilla"),
   maxFindings: z.number().int().min(1).max(50).default(5),
   maxActions: z.number().int().min(5).max(1000).default(1000),
   maxMinutes: z
@@ -667,6 +668,8 @@ export interface Finding extends RecordBase {
   basis: string;
   actual: string;
   steps: string;
+  impact?: string;
+  suggestedFix?: string;
   evidenceIds: string[];
   assertion?: Assertion;
   status:

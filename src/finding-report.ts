@@ -162,6 +162,8 @@ export function findingReportFields(finding: Finding) {
     basis: finding.basis,
     actual: finding.actual,
     steps: finding.steps,
+    ...(finding.impact ? { impact: finding.impact } : {}),
+    ...(finding.suggestedFix ? { suggestedFix: finding.suggestedFix } : {}),
     evidenceIds: finding.evidenceIds,
     verification: finding.verification,
   });

@@ -67,6 +67,7 @@ type Draft = {
   mcps: string;
   agentName: string;
   task: string;
+  systemPrompt: string;
   expectations: ContractExpectation[];
   role: string;
   rules: ScopeRow[];
@@ -114,7 +115,7 @@ const effectItems = { resource: "Resource", session: "Session" };
 const modeItems = {
   first: "First issue report",
   coverage: "Complete scoped coverage",
-  vanilla: "Vanilla agent",
+  vanilla: "Autonomous",
 };
 
 const marker = (text: string, required: boolean): ReactNode => (
@@ -160,6 +161,7 @@ function draftFor(editor: EditorState, state: State): Draft {
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
     task: source?.task ?? DEFAULT_TEST.task,
+    systemPrompt: source?.systemPrompt ?? "",
     expectations: source?.expectations ?? [],
     role: source?.role ?? "Customer",
     rules,
@@ -167,7 +169,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     requireCleanup: source ? source.requireCleanup !== false : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
     software: source?.software,
-    mode: source?.mode ?? "first",
+    mode: source?.mode ?? (state.hosted ? "vanilla" : "first"),
     maxFindings: String(
       source?.maxFindings ?? (editor.type === "setup" ? 3 : 5),
     ),
@@ -517,6 +519,7 @@ export function EditorDialog({
       const agent = {
         name: draft.agentName.trim() || suggestedAgentName(draft.task),
         task: draft.task.trim() || DEFAULT_TEST.task,
+        systemPrompt: draft.systemPrompt.trim() || undefined,
         expectations: draft.expectations,
         role,
         strictBrowserScope: draft.strictBrowserScope,
@@ -820,6 +823,17 @@ export function EditorDialog({
                   onValueChange={(value) => update("task", value)}
                   placeholder="Check that a user cannot sign in with the wrong password."
                 />
+                <details>
+                  <summary>Additional instructions</summary>
+                  <InputArea
+                    id="f-systemPrompt"
+                    label="Instructions"
+                    rows={3}
+                    maxLength={12000}
+                    value={draft.systemPrompt}
+                    onValueChange={(value) => update("systemPrompt", value)}
+                  />
+                </details>
               </section>
               <Input
                 id="f-maxCostDollars"
@@ -861,14 +875,7 @@ export function EditorDialog({
                       onValueChange={(value) => update("agentName", value)}
                       placeholder={suggestedAgentName(draft.task)}
                     />
-                    {draft.mode === "vanilla" ? (
-                      <p className="hint">
-                        The agent uses a hosted sandbox with shell and network
-                        access. It follows the assignment and can read saved
-                        test login values. Lux does not apply test scope or
-                        coverage rules in this mode.
-                      </p>
-                    ) : (
+                    {draft.mode === "vanilla" ? null : (
                       <>
                         <Collapsible.Root>
                           <Collapsible.DefaultTrigger>
@@ -1052,7 +1059,6 @@ export function EditorDialog({
                             keepMounted
                           >
                             <InputArea
-                              id="f-additionalOrigins"
                               label="Additional approved origins"
                               rows={3}
                               value={draft.additionalOrigins}
@@ -1780,7 +1786,7 @@ function AgentOptions({
       <Collapsible.DefaultTrigger>
         Agent options <small>Optional</small>
       </Collapsible.DefaultTrigger>
-      <Collapsible.DefaultPanel className="options-panel">
+      <Collapsible.DefaultPanel className="options-panel" keepMounted>
         <Input
           label={marker("User role", false)}
           placeholder={defaults.role}
@@ -1794,28 +1800,28 @@ function AgentOptions({
           onValueChange={(value) => update("mode", value as Draft["mode"])}
           items={modeItems}
         />
-        {draft.mode !== "vanilla" ? (
-          <div className="field-row">
-            {draft.mode === "coverage" ? (
-              <Input
-                label={marker("Maximum findings", false)}
-                type="number"
-                min={1}
-                max={50}
-                placeholder={defaults.maxFindings}
-                value={draft.maxFindings}
-                onValueChange={(value) => update("maxFindings", value)}
-              />
-            ) : null}
+        <div className="field-row">
+          {draft.mode !== "first" ? (
             <Input
-              label={marker("Time limit (minutes)", false)}
+              label={marker("Maximum findings", false)}
               type="number"
               min={1}
-              max={MAX_RUN_MINUTES}
-              placeholder={defaults.maxMinutes}
-              value={draft.maxMinutes}
-              onValueChange={(value) => update("maxMinutes", value)}
+              max={50}
+              placeholder={defaults.maxFindings}
+              value={draft.maxFindings}
+              onValueChange={(value) => update("maxFindings", value)}
             />
+          ) : null}
+          <Input
+            label={marker("Time limit (minutes)", false)}
+            type="number"
+            min={1}
+            max={MAX_RUN_MINUTES}
+            placeholder={defaults.maxMinutes}
+            value={draft.maxMinutes}
+            onValueChange={(value) => update("maxMinutes", value)}
+          />
+          {draft.mode !== "vanilla" ? (
             <Input
               label={marker("Action limit", false)}
               type="number"
@@ -1825,15 +1831,23 @@ function AgentOptions({
               value={draft.maxActions}
               onValueChange={(value) => update("maxActions", value)}
             />
-          </div>
+          ) : null}
+        </div>
+        {draft.mode === "vanilla" ? (
+          <InputArea
+            label="Additional approved origins"
+            rows={2}
+            value={draft.additionalOrigins}
+            onValueChange={(value) => update("additionalOrigins", value)}
+            description="One URL per line. These sites can receive the test credentials."
+          />
         ) : null}
-        {includeMcp && draft.mode !== "vanilla" ? (
+        {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}
             rows={2}
             value={draft.mcpTools}
             onValueChange={(value) => update("mcpTools", value)}
-            placeholder="logs/search"
             description="One connection and tool per line. Select only tools configured for the project."
           />
         ) : null}
