@@ -977,7 +977,8 @@ export function ContinueRunDialog({
           </p>
           <Input
             id="continue-cost"
-            label="Total spending limit ($)"
+            label="Total projected cost limit ($)"
+            description={COST_LIMIT_NOTICE}
             type="number"
             min={runCostLimit(run) / 100}
             max={1000}

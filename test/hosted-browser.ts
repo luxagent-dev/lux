@@ -399,6 +399,7 @@ try {
           mode: "first",
           maxFindings: 1,
           maxMinutes: 30,
+          maxCostCents: 25,
           maxActions: 120,
           intervalMinutes: 0,
           software: {
@@ -424,6 +425,10 @@ try {
     .fill("Find a bug in Directory https://docs.example.test/directory");
   await page.getByRole("button", { name: "Prepare test" }).click();
   await page.getByRole("heading", { name: "Review test plan" }).waitFor();
+  const review = await page.locator("#quickstart-review").innerText();
+  assert(review.includes("Projected cost limit: $0.25"));
+  assert(review.includes("Final cost may exceed this limit."));
+  assert(!review.includes("NaN"));
   await page.getByText("example-cli@1.2.3").waitFor();
   await page.getByText("example search …").waitFor();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();

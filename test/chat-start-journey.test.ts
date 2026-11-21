@@ -171,6 +171,17 @@ test(
         ]);
         assert.equal(first.runId, second.runId);
         assert.equal((await store.list("run")).length, 1);
+        const costResponse = await hostedAPI(
+          new Request(`https://lux.example/api/v1/runs/${first.runId}/cost`),
+          owner,
+          access,
+          store,
+        );
+        assert.equal(costResponse.status, 200);
+        const cost = await costResponse.json();
+        assert.equal(cost.budgetKind, "projected");
+        assert.equal(cost.budgetMicros, 1000000);
+
         const count = await pool.query(
           "SELECT count(*)::int AS n FROM lux_sessions WHERE owner=$1",
           [owner],
@@ -199,6 +210,7 @@ test(
           createdRuns: 1,
           staleApprovalRejected: true,
           modelSessions: 0,
+          costLimit: { amountMicros: cost.budgetMicros, kind: cost.budgetKind },
           card,
         });
       }

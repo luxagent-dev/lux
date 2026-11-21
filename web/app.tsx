@@ -3328,7 +3328,7 @@ function RunDetails({ detail }: { detail: Detail }) {
             ...(run.snapshot.agent.mode === "vanilla"
               ? [
                   [
-                    "Cost limit",
+                    "Projected cost limit",
                     `$${(run.snapshot.agent.maxCostCents / 100).toFixed(2)}`,
                   ] as [string, string],
                 ]

@@ -1721,9 +1721,9 @@ function ScheduleSettings({
               (Number(draft.maxMinutes || 0) + 10)
             ).toLocaleString()}{" "}
             hosted minutes at this monthly limit. Total limits can stop the
-            schedule earlier. The cost capacity adds per-run limits; actual
-            charges can be lower. Failed and stopped runs count. Manual runs do
-            not use scheduled limits.
+            schedule earlier. Cost capacity sums projected per-run limits. Final
+            charges may exceed that capacity. Failed and stopped runs count.
+            Manual runs do not use scheduled limits.
           </p>
           {frequency !== "cron" ? (
             <details>

@@ -1,3 +1,4 @@
+import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { DEFAULT_MODEL, MODEL_IDS, MODELS } from "./models.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
@@ -189,6 +190,8 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         "Projected cost limit in cents",
         String(agent.maxCostCents ?? 100),
         6,
+        true,
+        COST_LIMIT_NOTICE,
       ),
       select(
         "mode",
