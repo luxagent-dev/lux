@@ -184,12 +184,22 @@ try {
           MODELS[model].input,
         );
         app.store.update("run", run.id, { state: "completed" });
+        const checked = page.waitForResponse(
+          (response) =>
+            response.url().endsWith(`/api/agents/${agent.id}/preflight`) &&
+            response.request().method() === "POST",
+        );
         await page
           .getByRole("button", { name: "Run now", exact: true })
           .click();
-        await page
-          .getByText(`${MODELS[model].name} is ready.`, { exact: true })
-          .waitFor();
+        assert.equal((await (await checked).json()).model, model);
+        await page.locator("#preflight-dialog").waitFor();
+        assert(await page.locator("#confirm-start").isEnabled());
+        assert(
+          await page
+            .getByText(`${MODELS[model].name} is ready.`, { exact: true })
+            .isHidden(),
+        );
         await audit(`${width}-${theme}-${model}-preflight`);
         await page.keyboard.press("Escape");
         await page.getByRole("dialog").waitFor({ state: "hidden" });
