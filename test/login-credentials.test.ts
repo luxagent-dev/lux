@@ -104,6 +104,7 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           name: "Login",
           task: "Use {{login:username}} and {{login:password}}",
@@ -330,6 +331,7 @@ test("saved login resolves only in login fields, keeps sessions, and redacts evi
     const agent = store.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Login",
         task: "Test login",

@@ -162,6 +162,12 @@ test("Every editable agent field has a native form and preserves other fields", 
   });
   assert.equal(s.agent.task.length, 12000);
   assert.equal(s.agent.role, "Administrator");
+  await s.save("instructions", {
+    systemPrompt0: "Focus on checkout.",
+    systemPrompt1: "",
+    systemPrompt2: "",
+  });
+  assert.equal(s.agent.systemPrompt, "Focus on checkout.");
   await s.save(
     "budget",
     { minutes: "7", actions: "90", findings: "8", costCents: "100" },
@@ -309,6 +315,7 @@ test("Every editable agent field has a native form and preserves other fields", 
     [
       "name",
       "task",
+      "systemPrompt",
       "role",
       "rules",
       "additionalOrigins",

@@ -1,3 +1,4 @@
+import "./offline-openai.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -513,6 +514,7 @@ try {
   const agent = await store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       name: "Login",
       projectId: project.id,
       task: "Invalid credentials must return HTTP 401.",
@@ -904,6 +906,7 @@ try {
   const reportAgent = await store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Report recovery",
       task: "Try the login and independently verify a defect",

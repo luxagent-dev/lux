@@ -5,6 +5,7 @@ import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 import { findingResolutions } from "./fix-check.ts";
+import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 
 export const workflowStateSchema = z.object({
   key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
@@ -42,6 +43,7 @@ export const findingQueueQuerySchema = z
     page: z.number().int().min(1).max(10000).default(1),
     pageSize: z.number().int().min(1).max(100).default(50),
     includeClosed: z.boolean().default(false),
+    actionableOnly: z.boolean().default(false),
     workspaceOwner: z.string().max(200).optional(),
   })
   .strict();
@@ -107,6 +109,7 @@ export async function listFindingQueue(
   raw: unknown = {},
 ) {
   const query = findingQueueQuerySchema.parse(raw) as QueueQuery;
+  const actionable = ACTIONABLE_FINDING_SQL;
   const { states } = await getFindingWorkflow(store);
   const closedKeys = states
     .filter((state: WorkflowState) => state.category !== "open")
@@ -122,7 +125,8 @@ export async function listFindingQueue(
          AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
          AND ($6::text IS NULL OR data->>'severity'=$6)
          AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
-         AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))`,
+         AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
+         AND (NOT $10::boolean OR (${actionable}))`,
       [
         store.owner,
         query.projectId || "",
@@ -133,6 +137,7 @@ export async function listFindingQueue(
         query.assigneeId === undefined ? null : query.assigneeId,
         query.includeClosed,
         closedKeys,
+        query.actionableOnly,
       ],
     ),
     store.query(
@@ -146,6 +151,7 @@ export async function listFindingQueue(
        AND ($6::text IS NULL OR data->>'severity'=$6)
        AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
        AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
+       AND (NOT $12::boolean OR (${actionable}))
      ORDER BY CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
        coalesce(data->>'updatedAt',data->>'createdAt') DESC,id DESC
      LIMIT $10 OFFSET $11`,
@@ -161,6 +167,7 @@ export async function listFindingQueue(
         closedKeys,
         query.pageSize,
         (query.page - 1) * query.pageSize,
+        query.actionableOnly,
       ],
     ),
     store.list("project"),

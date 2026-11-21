@@ -32,8 +32,11 @@ try {
     execFileSync(
       process.execPath,
       [
+        "--import",
+        "./test/offline-openai.ts",
         "--test",
-        `--test-concurrency=${availableParallelism()}`,
+        // Database fixtures share advisory locks; browser fixtures are independent.
+        `--test-concurrency=${kind === "unit" ? 1 : availableParallelism()}`,
         `--test-random-seed=${seed}`,
         `--test-timeout=${kind === "unit" ? 60000 : 600000}`,
         "--test-reporter=spec",
