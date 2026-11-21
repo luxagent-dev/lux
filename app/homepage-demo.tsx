@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { IconHalfDottedCirclePlayOutline18 as PlayIcon } from "nucleo-ui-essential-outline-18";
 import styles from "./homepage.module.css";
 
 const actions = [
@@ -68,7 +67,7 @@ export default function HomepageDemo() {
                 title="Run example"
                 onClick={start}
               >
-                <PlayIcon aria-hidden="true" />
+                Run example
               </button>
             </div>
           </>

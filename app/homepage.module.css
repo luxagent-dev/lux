@@ -6,7 +6,7 @@
   min-height: 100svh;
   color: var(--home-text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 15px;
+  font-size: 13px;
   background: var(--home-bg);
 }
 .home h1,
@@ -30,7 +30,7 @@
     );
   width: 100%;
   min-height: 100svh;
-  background: url("/homepage_gradient.png") center / cover no-repeat;
+  background: var(--home-bg);
 }
 .sidebar,
 .rightRail {
@@ -44,8 +44,8 @@
   align-items: center;
   gap: 10px;
   width: fit-content;
-  font-size: 32px;
-  letter-spacing: -1.5px;
+  font-size: 24px;
+  letter-spacing: -0.5px;
 }
 .logo img {
   width: 40px;
@@ -74,22 +74,23 @@
 }
 .home h1 {
   margin: 0;
-  font-size: clamp(36px, 3.3vw, 58px);
+  font-size: 24px;
   font-weight: 400;
-  letter-spacing: -1.4px;
+  letter-spacing: -0.5px;
   line-height: 1.12;
 }
 .heroIntro {
   max-width: 530px;
   margin: 20px 0 32px;
-  font-size: 17px;
+  font-size: 16px;
   line-height: 1.6;
 }
 .demo {
   width: 100%;
 }
 .demo button {
-  font: inherit;
+  font-family: inherit;
+  font-size: 13px;
   cursor: pointer;
 }
 .stage {
@@ -177,7 +178,7 @@
 }
 .promptText {
   margin: 0;
-  font-size: 19px;
+  font-size: 18px;
   line-height: 1.6;
   letter-spacing: -0.25px;
 }
@@ -199,7 +200,7 @@
 .stageTitle {
   max-width: 520px;
   margin: 0;
-  font-size: 24px;
+  font-size: 18px;
   font-weight: 500;
   letter-spacing: -0.5px;
   line-height: 1.35;
@@ -218,7 +219,7 @@
   align-items: center;
   gap: 10px;
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.5;
 }
@@ -283,6 +284,9 @@
   padding-left: 14px;
   font-size: 12px;
 }
+.trace:not([open]) .toolLine {
+  display: none;
+}
 .toolLine code {
   overflow-wrap: anywhere;
   color: #d8deea;
@@ -313,9 +317,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
+  min-width: 44px;
   height: 44px;
-  padding: 0;
+  padding: 9px 14px;
 }
 .quietButton {
   border: 0;
@@ -376,7 +380,7 @@
     padding: 25px 23px 30px;
   }
   .logo {
-    font-size: 29px;
+    font-size: 24px;
   }
   .nav {
     flex-direction: row;
@@ -389,7 +393,7 @@
     padding: 20px 20px 36px;
   }
   .home h1 {
-    font-size: 42px;
+    font-size: 24px;
   }
   .heroIntro {
     font-size: 16px;
@@ -415,7 +419,7 @@
 }
 
 .stageBody code {
-  font-size: 0.85em;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 import type { AgentToolParam } from "openai/resources/beta/agents/agents";
 

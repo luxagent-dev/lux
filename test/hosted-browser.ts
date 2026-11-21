@@ -357,16 +357,9 @@ try {
       .click();
   };
   page.on("pageerror", (e) => errors.push(e.message));
-  let releaseSettings!: () => void, requestStarted!: () => void;
-  const settings = new Promise<void>((resolve) => {
-    releaseSettings = resolve;
-  });
-  const requested = new Promise<void>((resolve) => {
-    requestStarted = resolve;
-  });
+  let initialStateReads = 0;
   await page.route("**/api/state", async (route) => {
-    requestStarted();
-    await settings;
+    initialStateReads++;
     await route.continue();
   });
   await page.goto(`${origin}/pricing`, { waitUntil: "domcontentloaded" });
@@ -376,10 +369,9 @@ try {
     .getByRole("heading", { name: "Find bugs in your web app.", exact: true })
     .waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
-  await requested;
-  await page.getByText(/Loading your Lux workspace/).waitFor();
-  releaseSettings();
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
+  assert.equal(initialStateReads, 0, "The first view uses server state.");
+  assert(await page.getByText(/Loading your Lux workspace/).isHidden());
   assert(await page.getByText("Your workspace", { exact: true }).isHidden());
   assert(
     await page.getByText("API key configured", { exact: true }).isHidden(),
@@ -547,6 +539,7 @@ try {
   );
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await openSetting("Connections");
+  await page.locator(".chat-destination").nth(3).waitFor();
   assert.equal(await page.locator(".chat-destination").count(), 4);
   await page.getByRole("heading", { name: "Run after deployment" }).waitFor();
   await page.getByText("Other destinations").click();
@@ -887,6 +880,9 @@ try {
     owner,
   ]);
   await page.reload({ waitUntil: "domcontentloaded" });
+  await page
+    .getByRole("heading", { name: "Hosted login", exact: true })
+    .waitFor();
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByText("OpenAI access", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Start agent", exact: true }).click();

@@ -1,4 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
+import "@cloudflare/kumo/styles/standalone";
+import AuthProvider from "../../auth-provider";
 import {
   appOrigin,
   authorizationRequest,
@@ -46,15 +48,17 @@ export default async function Page({
   const owner = `clerk:${session.userId}`;
   await requireActiveAccount(owner);
   return (
-    <OAuthConsent
-      prepaid={process.env.LUX_BILLING_MODE === "prepaid"}
-      name={authorization.name}
-      callback={new URL(authorization.redirect).origin}
-      ticket={consentTicket(owner, authorization)}
-      csrf={csrf(owner)}
-      permissions={authorization.scopes.map(
-        (scope) => permissionLabels[scope as keyof typeof permissionLabels],
-      )}
-    />
+    <AuthProvider>
+      <OAuthConsent
+        prepaid={process.env.LUX_BILLING_MODE === "prepaid"}
+        name={authorization.name}
+        callback={new URL(authorization.redirect).origin}
+        ticket={consentTicket(owner, authorization)}
+        csrf={csrf(owner)}
+        permissions={authorization.scopes.map(
+          (scope) => permissionLabels[scope as keyof typeof permissionLabels],
+        )}
+      />
+    </AuthProvider>
   );
 }

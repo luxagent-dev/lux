@@ -23,6 +23,9 @@
     "test": "node scripts/test-suite.mjs unit test/*.test.ts",
     "test:browser": "node scripts/test-suite.mjs browser test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/bug-feed-browser.ts test/agent-instructions-browser.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
+    "test:performance": "node test/performance-browser.ts",
+    "test:performance-recovery": "node test/performance-recovery.ts && node test/deferred-browser.ts && node test/performance-render.ts && node test/performance-hydration.ts",
+    "test:performance-ui": "node test/performance-ui.mjs && node test/deferred-browser.ts --ui",
     "test:live": "node --env-file-if-exists=.env.local test/live-check.ts",
     "demo": "node test/target.ts",
     "doctor": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/doctor.ts",
@@ -47,7 +50,6 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
-    "@base-ui/react": "1.8.0",
     "@clerk/nextjs": "^7.9.2",
     "@cloudflare/kumo": "^2.13.2",
     "@modelcontextprotocol/sdk": "^1.27.1",

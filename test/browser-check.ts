@@ -147,9 +147,11 @@ try {
     await page.getByText("API key configured", { exact: true }).isHidden(),
   );
   await page.locator("#new-agent").click();
+  await page
+    .getByLabel("Projected cost limit (USD)")
+    .waitFor({ state: "visible" });
   assert(await page.getByLabel("Agent name").isHidden());
   assert(await page.getByLabel("Run frequency").isHidden());
-  assert(await page.getByLabel("Projected cost limit (USD)").isVisible());
   const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
   const setupReports: unknown[] = [];
   for (const width of [390, 1440]) {
@@ -357,6 +359,13 @@ try {
       .getByRole("button", { name: "Schedule agent", exact: true })
       .count(),
     0,
+  );
+  await waitForMotion();
+  assert(
+    await page
+      .getByLabel("Time limit (minutes)")
+      .evaluate((input) => input === document.activeElement),
+    "The invalid field must receive focus after its section opens.",
   );
   await page.getByLabel("Time limit (minutes)").fill("1440");
   await page.getByLabel("Minimum interval (minutes)").fill("120");

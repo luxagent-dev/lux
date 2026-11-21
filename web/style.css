@@ -1520,6 +1520,9 @@ pre {
 .connection-controls[open] > * + * {
   margin-top: 12px;
 }
+.connection-controls:not([open]) > :not(summary) {
+  display: none;
+}
 .chat-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1594,11 +1597,15 @@ pre {
   gap: 10px;
 }
 .label-copy small,
+button small,
 [data-project-options] small,
 [data-agent-options] small {
   color: var(--color-kumo-subtle);
   font-size: 12px;
   font-weight: 400;
+}
+input[aria-hidden="true"][id$="-hidden-input"] {
+  visibility: hidden;
 }
 .field-row {
   display: grid;
@@ -1707,6 +1714,9 @@ pre {
 }
 
 @media (max-width: 900px) {
+  .lux-sidebar:not([data-mobile="true"]) {
+    display: none;
+  }
   .mobile-menu {
     position: fixed;
     z-index: 30;
@@ -2149,7 +2159,7 @@ textarea,
   display: inline-flex;
 }
 .control-tooltip > [role="tooltip"],
-.sidebar-tooltip {
+.portal-control-tooltip {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
@@ -2166,17 +2176,9 @@ textarea,
   display: none;
   pointer-events: none;
 }
-.sidebar-tooltip-layer {
-  z-index: 100;
-  pointer-events: none;
-}
-.sidebar-tooltip {
-  position: relative;
+.portal-control-tooltip {
+  position: fixed;
   bottom: auto;
-  display: block;
-}
-.sidebar-tooltip[data-closed] {
-  display: none;
 }
 
 .control-tooltip:not([data-dismissed]):hover > [role="tooltip"],

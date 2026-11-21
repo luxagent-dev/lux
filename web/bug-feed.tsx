@@ -4,8 +4,8 @@ import { Button } from "@cloudflare/kumo/components/button";
 import type { BugSuggestion } from "../src/autonomous-findings.ts";
 import type { RequestFn, RunSummary } from "./model.ts";
 
-type Feed = {
-  items: (BugSuggestion & { projectName: string })[];
+export type BugFeedResult = {
+  items: Pick<BugSuggestion, "id" | "title" | "impact" | "suggestedFix">[];
   total: number;
   pageSize: number;
 };
@@ -17,6 +17,7 @@ export function BugFeed({
   revision,
   runs,
   empty,
+  initialFeed,
 }: {
   request: RequestFn;
   search: string;
@@ -24,15 +25,16 @@ export function BugFeed({
   revision?: string;
   runs: RunSummary[];
   empty?: ReactNode;
+  initialFeed?: BugFeedResult;
 }) {
-  const [feed, setFeed] = useState<Feed>();
+  const [feed, setFeed] = useState<BugFeedResult | undefined>(initialFeed);
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {
-      void request<Feed>("/api/findings/search", "POST", {
+      void request<BugFeedResult>("/api/findings/search", "POST", {
         actionableOnly: true,
         search,
         projectId: projectId || undefined,
