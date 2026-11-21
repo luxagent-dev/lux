@@ -46,11 +46,15 @@ export async function checkPage(
     }
     return document
       .getAnimations()
-      .filter((animation) =>
-        Number.isFinite(
-          Number(animation.effect?.getComputedTiming().iterations),
-        ),
-      )
+      .filter((animation) => {
+        const target = (animation.effect as KeyframeEffect | null)?.target;
+        return (
+          (!target || visible(target)) &&
+          Number.isFinite(
+            Number(animation.effect?.getComputedTiming().iterations),
+          )
+        );
+      })
       .every((animation) => animation.playState === "finished");
   });
   return checker.checkPage(page, policy);

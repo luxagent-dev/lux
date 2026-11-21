@@ -105,7 +105,7 @@ test("saved run terms survive a billing mode and model price change", async () =
     const byok = {
       id: randomUUID(),
       state: "completed",
-      snapshot: { agent: {} },
+      snapshot: { agent: { maxCostCents: 100 } },
       billing: { mode: "customer_key", markupPercent: 0, modelPrice: price },
     } as Run;
     const prepaid = {
@@ -118,6 +118,7 @@ test("saved run terms survive a billing mode and model price change", async () =
     } as Run;
     process.env.LUX_BILLING_MODE = "prepaid";
     assert.equal((await runCost(store, byok)).model.estimatedMicros, 1000);
+    assert.equal((await runCost(store, byok)).budgetKind, "projected");
     process.env.LUX_BILLING_MODE = "";
     const report = await runCost(store, prepaid);
     assert.equal(report.model.estimatedMicros, 1300);

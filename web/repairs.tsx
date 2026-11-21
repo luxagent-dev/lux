@@ -167,7 +167,7 @@ export function Repairs({
               }
             />
             <Input
-              label="Cost limit per fix (cents)"
+              label="Projected cost limit per fix (cents)"
               type="number"
               min={1}
               max={500}
