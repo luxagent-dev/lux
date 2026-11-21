@@ -43,12 +43,11 @@ const deployment = await vercel(
 );
 assert.equal(deployment.projectId, process.env.VERCEL_PROJECT_ID);
 assert.equal(deployment.readyState, "READY");
-assert.equal(deployment.meta.luxSourceSha, release.sha);
-assert.equal(
-  deployment.meta.luxMainSha,
-  release.mainSha,
-  "Audit the selected production source before closing its release.",
-);
+assert.match(deployment.meta.luxSourceSha, /^[a-f0-9]{40}$/);
+assert.match(deployment.meta.luxMainSha, /^[a-f0-9]{40}$/);
+if (deployment.meta.luxSourceSha === release.sha)
+  assert.equal(deployment.meta.luxMainSha, release.mainSha);
+// A different deployed source cannot prove acceptance; only original-run cleanup can close this failed lease.
 const prefix = `release-${release.sha}`;
 const tests = await account("/tests");
 assert(Array.isArray(tests));
@@ -134,6 +133,8 @@ const audit = {
   cleanupComplete: true,
   usageStable: true,
   deploymentId: deployment.id,
+  deployedSourceSha: deployment.meta.luxSourceSha,
+  deployedMainSha: deployment.meta.luxMainSha,
   runs: reports,
   costs: first,
   completedAt: new Date().toISOString(),

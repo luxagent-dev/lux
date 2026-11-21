@@ -11,6 +11,7 @@ test("the lost-receipt audit checks live production and cleanup using GET reques
   for (const failure of [
     "none",
     "unrelated-worker",
+    "superseded",
     "source",
     "active",
     "cleanup",
@@ -30,7 +31,7 @@ test("the lost-receipt audit checks live production and cleanup using GET reques
  GithubQueue.prototype.load=async()=>({release});GithubQueue.prototype.api=async(path)=>path.startsWith('/actions/')?{status:'${failure === "active" ? "in_progress" : "completed"}'}:{status:'identical'};
  let costs=0;globalThis.fetch=async(input,options={})=>{
  assert.equal(options.method||'GET','GET');const u=new URL(input);
- if(u.origin==='https://api.vercel.com')return Response.json(u.pathname.includes('/aliases/')?{projectId:'project',deploymentId:'deployment'}:{id:'deployment',projectId:'project',readyState:'READY',meta:{luxMainSha:'${failure === "source" ? "d" : "b"}'.repeat(40),luxSourceSha:'a'.repeat(40)}});
+ if(u.origin==='https://api.vercel.com')return Response.json(u.pathname.includes('/aliases/')?{projectId:'project',deploymentId:'deployment'}:{id:'deployment',projectId:'project',readyState:'READY',meta:{luxMainSha:'${failure === "source" ? "d" : "b"}'.repeat(40),luxSourceSha:'${failure === "superseded" ? "e" : "a"}'.repeat(40)}});
  if(u.origin==='https://api.machines.dev')return Response.json(${failure === "machines" ? '[{id:"still-running",config:{metadata:{lux_run:"run"}}}]' : failure === "unrelated-worker" ? '[{id:"customer-worker",config:{metadata:{lux_run:"another-run"}}}]' : "[]"});
  assert.equal(u.origin,'https://luxagent.dev');const path=u.pathname.replace('/api/v1','');
  if(path==='/tests')return Response.json(${failure === "missing" ? "[]" : "[{id:'test',name:'release-'+'a'.repeat(40)}]"});
@@ -63,7 +64,7 @@ test("the lost-receipt audit checks live production and cleanup using GET reques
             timeout: 10000,
           },
         );
-      if (["none", "unrelated-worker"].includes(failure)) {
+      if (["none", "unrelated-worker", "superseded"].includes(failure)) {
         await run();
         const audit = JSON.parse(
           await readFile(join(dir, "release-cleanup-audit.json"), "utf8"),
@@ -72,6 +73,8 @@ test("the lost-receipt audit checks live production and cleanup using GET reques
         assert.equal(audit.passed, false);
         assert.equal(audit.owner, "123");
         assert.equal(audit.auditRunId, "456");
+        if (failure === "superseded")
+          assert.equal(audit.deployedSourceSha, "e".repeat(40));
       } else await assert.rejects(run());
     } finally {
       await rm(dir, { recursive: true, force: true });
