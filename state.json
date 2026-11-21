@@ -1818,10 +1818,18 @@
       "number": 190,
       "head": "c2235369374f7bab20093cf177cdf97ecbf48021",
       "devSha": "c2235369374f7bab20093cf177cdf97ecbf48021",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-21T17:13:24.938Z",
       "separateRelease": true,
-      "checkId": 136920839413
+      "checkId": 136920839413,
+      "base": "66afdadbf4bdff3f1dd231040d8f74cf8f9a4acd",
+      "candidate": {
+        "sha": "7b2a354406b7a3abc03a2c252c2d8b3a8c83db9e",
+        "tree": "af1adb12507ce23e34a82750a3395edccd180c65",
+        "base": "66afdadbf4bdff3f1dd231040d8f74cf8f9a4acd",
+        "head": "c2235369374f7bab20093cf177cdf97ecbf48021",
+        "branch": "lux-queue/candidate/190-c2235369374f-66afdadbf4bd"
+      }
     }
   ],
   "release": null,
