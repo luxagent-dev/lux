@@ -116,7 +116,7 @@ function validTarget(kind: WebhookKind, value: string) {
           url.protocol === "http:" &&
           (url.hostname === "localhost" ||
             url.hostname === "[::1]" ||
-            /^127\./.test(url.hostname))),
+            url.hostname.startsWith("127."))),
       "Webhook URLs must use HTTPS.",
     );
   return url.toString();
@@ -572,6 +572,8 @@ function eventPayload(delivery: DeliveryRow, finding: Finding, run: Run) {
       expected: finding.expected,
       basis: finding.basis,
       actual: finding.actual,
+      ...(finding.impact ? { impact: finding.impact } : {}),
+      ...(finding.suggestedFix ? { suggestedFix: finding.suggestedFix } : {}),
       reproduction: finding.steps,
       verification: finding.verification,
     },
@@ -600,7 +602,10 @@ type AlertEvent =
   | {
       id: string;
       type:
-        "webhook.test" | "run.failed" | "schedule.completed" | "cost.threshold";
+        | "webhook.test"
+        | "run.failed"
+        | "schedule.completed"
+        | "cost.threshold";
       createdAt: string;
       summary?: string;
       run?: { id: string };
@@ -632,11 +637,13 @@ export function chatAlert(
         ? `${origin}/#agent/${event.agent.id}`
         : undefined);
   const title = finding
-    ? event.type === "finding.reopened"
-      ? "Bug returned"
-      : event.type === "finding.suspected"
-        ? "Suspected issue"
-        : "Confirmed bug"
+    ? finding.suggestedFix && finding.impact
+      ? "Suggested fix"
+      : event.type === "finding.reopened"
+        ? "Bug returned"
+        : event.type === "finding.suspected"
+          ? "Suspected issue"
+          : "Confirmed bug"
     : event.type === "run.failed"
       ? "Run failed"
       : event.type === "schedule.completed"
@@ -645,7 +652,9 @@ export function chatAlert(
           ? "Cost alert"
           : "Lux test notification";
   const detail =
-    finding?.title ||
+    (finding?.impact && finding.suggestedFix
+      ? `${finding.title}\n${finding.impact}\nSuggested fix: ${finding.suggestedFix}`
+      : finding?.title) ||
     ("summary" in event ? event.summary : undefined) ||
     summary.split("\n")[0] ||
     title;
@@ -676,7 +685,7 @@ export function chatAlert(
         },
       },
     ];
-    if (finding)
+    if (finding && !finding.suggestedFix)
       blocks.push({
         type: "context",
         elements: [
@@ -726,14 +735,14 @@ export function chatAlert(
     };
   }
   const clean = (value: string) =>
-    value.replace(/([\\*_~|`>\[\]()])/g, "\\$1").replaceAll("@", "＠");
+    value.replace(/([\\*_~|`>[\]()])/g, "\\$1").replaceAll("@", "＠");
   const components: Record<string, unknown>[] = [
     {
       type: 10,
       content: `${mention ? `<@${mention}>\n` : ""}**${title}**\n${clean(clip(detail, 1500))}`,
     },
   ];
-  if (finding)
+  if (finding && !finding.suggestedFix)
     components.push({
       type: 10,
       content: clean(

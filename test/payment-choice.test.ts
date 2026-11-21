@@ -99,6 +99,7 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           maxMinutes: 1,
           maxActions: 5,

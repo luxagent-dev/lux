@@ -116,6 +116,7 @@ export async function dispatch(
       await client.query("ROLLBACK");
     } catch (error) {
       client.release(true);
+      // oxlint-disable-next-line no-unsafe-finally -- A failed rollback must reject and discard the connection.
       throw error;
     }
     client.release();
@@ -456,12 +457,10 @@ async function dispatchCurrent(
       );
     }
   }
-  if (startWork) {
-    try {
-      await dispatchVanilla();
-    } catch {
-      console.error("Hosted agent dispatch needs another attempt.");
-    }
+  try {
+    await dispatchVanilla(5, startWork, injectedAPI);
+  } catch {
+    console.error("Hosted agent dispatch needs another attempt.");
   }
   // Reconcile workers first. Rotate failed test cleanups so one unresolved
   // target cannot prevent other tests from being cleaned up.

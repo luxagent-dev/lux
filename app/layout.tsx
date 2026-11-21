@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import "../web/style.css";
 export const metadata = {
-  title: "Lux · Agents",
+  title: "Lux · Bugs",
   description: "Scoped software tests with verified findings.",
   icons: { icon: { url: "/logo.png", type: "image/png" }, apple: "/logo.png" },
 };

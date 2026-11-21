@@ -36,6 +36,7 @@ test("finding attachments preserve private evidence and expose only selected fie
     const agent = app.store.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Test",
         task: "Check login",

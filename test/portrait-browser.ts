@@ -1,13 +1,14 @@
+import { checkPage, profileUi } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { chromium } from "playwright";
 import { portraitPreview } from "./portrait-fixture.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-portrait-"));
 const output = "artifacts/reviews/portrait";
+const measure = profileUi(output);
 await mkdir(output, { recursive: true });
 for (const phase of ["before", "after"])
   execFileSync("ffmpeg", [
@@ -24,14 +25,6 @@ for (const phase of ["before", "after"])
     join(directory, phase + ".mp4"),
   ]);
 const app = await portraitPreview(directory, directory);
-const lintBin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const reports: unknown[] = [];
@@ -50,16 +43,18 @@ try {
       const audit = async (name: string) => {
         await page.mouse.move(0, 0);
         await page.waitForTimeout(250);
-        const report = await checkPage(page, policy);
+        const report = await measure("audit", () => checkPage(page, policy));
         reports.push({ width, colorScheme, name, ...report });
         await writeFile(
           output + "/report.json",
           JSON.stringify(reports, null, 2),
         );
-        await page.screenshot({
-          path: `${output}/${width}-${colorScheme}-${name}.png`,
-          fullPage: true,
-        });
+        await measure("screenshot", () =>
+          page.screenshot({
+            path: `${output}/${width}-${colorScheme}-${name}.png`,
+            fullPage: true,
+          }),
+        );
         if (report.findings.length)
           findings.push({
             width,

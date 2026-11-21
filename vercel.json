@@ -1,6 +1,6 @@
 {
   "framework": "nextjs",
-  "buildCommand": "npm run deploy:build",
+  "buildCommand": "bun run deploy:build",
   "crons": [
     {
       "path": "/api/cron",
@@ -11,5 +11,6 @@
     "deploymentEnabled": {
       "main": false
     }
-  }
+  },
+  "installCommand": "bun install --frozen-lockfile"
 }

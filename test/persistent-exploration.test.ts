@@ -42,7 +42,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
     if (req.method === "POST") writes++;
     res.setHeader("content-type", "text/html");
     res.end(
-      '<button id="save" onclick="document.querySelector(\"#result\").textContent=\"Saved\"">Save</button><p id="result">Changes were lost</p>',
+      '<button id="save" onclick="document.querySelector("#result").textContent="Saved"">Save</button><p id="result">Changes were lost</p>',
     );
   });
   await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
@@ -57,6 +57,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
   const agent = store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       task: "Try document operations",
       stopOnFinding: true,
@@ -207,7 +208,11 @@ test("an unresolved independent review returns to the same explorer", async () =
   );
   const agent = store.insert(
     "agent",
-    agentSchema.parse({ projectId: project.id, task: "Find an issue" }),
+    agentSchema.parse({
+      mode: "first",
+      projectId: project.id,
+      task: "Find an issue",
+    }),
   );
   let run = await runner.startRun(agent.id);
   const evidence = store.insert("evidence", {

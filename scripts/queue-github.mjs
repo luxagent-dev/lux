@@ -141,7 +141,12 @@ export class GithubQueue {
   async load() {
     const ref = await this.api("/git/ref/heads/lux-queue-state");
     this.parent = ref.object.sha;
-    const file = await this.api(`/contents/state.json?ref=${this.parent}`);
+    let file = await this.api(`/contents/state.json?ref=${this.parent}`);
+    if (file.encoding === "none") {
+      assert.match(file.sha, /^[a-f0-9]{40}$/);
+      file = await this.api(`/git/blobs/${file.sha}`);
+      assert.equal(file.encoding, "base64");
+    }
     const state = JSON.parse(Buffer.from(file.content, "base64").toString());
     assert.equal(state.version, 1);
     assert(Array.isArray(state.entries));
@@ -271,10 +276,10 @@ export class GithubQueue {
       },
     );
   }
-  async download(runId, name) {
+  async downloadFiles(runId, name, names) {
     const directory = await mkdtemp(join(tmpdir(), "lux-queue-artifact-"));
     try {
-      const { QUEUE_APP_PRIVATE_KEY: unusedKey, ...environment } = process.env;
+      const { QUEUE_APP_PRIVATE_KEY: _unusedKey, ...environment } = process.env;
       execFileSync(
         "gh",
         [
@@ -294,12 +299,85 @@ export class GithubQueue {
           timeout: 60000,
         },
       );
-      return JSON.parse(
-        await readFile(join(directory, "receipt.json"), "utf8"),
-      );
+      const result = {};
+      for (const name of names) {
+        try {
+          result[name] = JSON.parse(
+            await readFile(join(directory, name), "utf8"),
+          );
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+      }
+      return result;
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
+  }
+  async download(runId, name) {
+    const files = await this.downloadFiles(runId, name, ["receipt.json"]);
+    assert(files["receipt.json"], "The integration receipt is missing.");
+    return files["receipt.json"];
+  }
+  async downloadRelease(runId, name) {
+    const files = await this.downloadFiles(runId, name, [
+      "release-receipt.json",
+      "release-acceptance.json",
+      "release-outcome.json",
+    ]);
+    return {
+      receipt: files["release-receipt.json"],
+      acceptance: files["release-acceptance.json"],
+      outcome: files["release-outcome.json"],
+    };
+  }
+  async cleanupRelease(entries) {
+    for (const entry of entries) {
+      const artifacts = await this.api(
+        `/actions/runs/${entry.integrationRunId}/artifacts?per_page=100`,
+      );
+      for (const artifact of artifacts.artifacts.filter(
+        (a) => a.name === `queue-worker-${entry.candidate.sha}`,
+      ))
+        await this.api(`/actions/artifacts/${artifact.id}`, "DELETE");
+      if (entry.candidate.branch)
+        await this.api(
+          `/git/refs/heads/${entry.candidate.branch}`,
+          "DELETE",
+          undefined,
+          true,
+        );
+    }
+  }
+  async resolveReleaseAlert(release) {
+    if (release.alertId)
+      await this.api(`/check-runs/${release.alertId}`, "PATCH", {
+        status: "completed",
+        conclusion: "success",
+        output: {
+          title: "Production release recovered",
+          summary:
+            "Matching deployment, billing, and cleanup evidence is saved in the queue state.",
+        },
+      });
+  }
+  async releaseAlert(release, message) {
+    const output = {
+      title: "Production release needs recovery",
+      summary: `${message}\nRelease: https://github.com/${repository}/actions/runs/${release.owner}\nUse bun run queue:reconcile-release to recover saved evidence. Paid testing is never retried by this controller.`,
+    };
+    const check = {
+      name: "Production release",
+      head_sha: release.mainSha,
+      status: "completed",
+      conclusion: "failure",
+      output,
+    };
+    if (release.alertId) {
+      delete check.head_sha;
+      await this.api(`/check-runs/${release.alertId}`, "PATCH", check);
+    } else release.alertId = (await this.api("/check-runs", "POST", check)).id;
+    console.error(`::error::${message}`);
   }
   async integration(entry) {
     const names = [
@@ -367,7 +445,7 @@ export class GithubQueue {
         : "in_progress",
       output: {
         title: message,
-        summary: `State: ${phase}. Queue entry: #${entry.number} at ${entry.head}. Use npm run queue:status for the durable record.`,
+        summary: `State: ${phase}. Queue entry: #${entry.number} at ${entry.head}. Use bun run queue:status for the durable record.`,
       },
     };
     if (check.status === "completed")

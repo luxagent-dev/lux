@@ -1,3 +1,4 @@
+import "./offline-openai.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -15,7 +16,7 @@ import { Podman, podman } from "../src/podman.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { enqueue, command, continueRun } from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
-import { failure, hostedAPI, csrf } from "../src/hosted-api.ts";
+import { failure, hostedAPI } from "../src/hosted-api.ts";
 import { seal, digest } from "../src/secrets.ts";
 import {
   MODEL,
@@ -514,6 +515,7 @@ try {
   const agent = await store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       name: "Login",
       projectId: project.id,
       task: "Invalid credentials must return HTTP 401.",
@@ -904,6 +906,7 @@ try {
   const reportAgent = await store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Report recovery",
       task: "Try the login and independently verify a defect",
@@ -977,7 +980,7 @@ try {
     "/tmp/lux-worker-24-hours.json",
     JSON.stringify(
       {
-        command: "npm run test:local",
+        command: "bun run test:local",
         maxMinutes: run.snapshot.agent.maxMinutes,
         deadline: run.deadline,
         workerExpiresAt,

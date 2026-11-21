@@ -1,0 +1,379 @@
+// Failure cases: completed jobs retain ownership; missing evidence implies safe
+// cleanup; another source/owner is accepted; a later empty retry hides success;
+// notifications lose committed state; holds acquire ownership; retries pay twice.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { Queue, emptyState } from "../scripts/queue-core.mjs";
+import {
+  reconcileRelease,
+  validateReleaseReceipts,
+} from "../scripts/queue-reconcile.mjs";
+
+const selected = () => ({
+  owner: "123",
+  sha: "a".repeat(40),
+  mainSha: "b".repeat(40),
+  tree: "c".repeat(40),
+  integrationRunId: 10,
+  prs: [1],
+  heads: ["head"],
+  selectedAt: "2026-10-27T00:00:00Z",
+});
+function fixture() {
+  const release = selected(),
+    state = emptyState();
+  state.release = release;
+  state.entries.push({
+    number: 1,
+    head: "head",
+    phase: "releasing",
+    queuedAt: "now",
+    separateRelease: false,
+  });
+  const receipt = {
+    sha: release.sha,
+    mainSha: release.mainSha,
+    tree: release.tree,
+    queueOwner: release.owner,
+    checkRunId: 10,
+    promoted: true,
+    canonicalVerified: true,
+  };
+  const acceptance = {
+    sha: release.sha,
+    runId: "paid-once",
+    passed: true,
+    cleanupComplete: true,
+    recordsRemoved: true,
+    chargeStable: true,
+  };
+  const bundles = new Map<string, object>();
+  let saves = 0,
+    alerts = 0;
+  const cloud = {
+    save: async () => {
+      saves++;
+    },
+    status: async () => {},
+    releaseAlert: async () => {
+      alerts++;
+    },
+    api: async (path: string) =>
+      path.includes("/artifacts")
+        ? {
+            artifacts: [...bundles.keys()].map((name, id) => ({
+              id,
+              name,
+              expired: false,
+            })),
+          }
+        : {
+            id: 123,
+            status: "completed",
+            run_attempt: 2,
+            event: "workflow_dispatch",
+            path: ".github/workflows/queue-release.yml",
+            head_branch: "main",
+            head_repository: { full_name: "gholtzap/lux" },
+          },
+    downloadRelease: async (_id: string, name: string) => bundles.get(name),
+  };
+  const queue = new Queue(cloud, state);
+  return {
+    release,
+    state,
+    receipt,
+    acceptance,
+    bundles,
+    cloud,
+    queue,
+    counts: () => ({ saves, alerts }),
+  };
+}
+test("completed release recovers an earlier success, persists evidence, and releases ownership once", async () => {
+  const f = fixture();
+  f.bundles.set("queue-production-123-1", {
+    receipt: f.receipt,
+    acceptance: f.acceptance,
+  });
+  f.bundles.set("queue-production-123-2", {});
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "verified");
+  assert.equal(f.state.release, null);
+  assert.equal(f.state.deployed?.acceptance?.runId, "paid-once");
+  assert.equal(f.state.entries[0]?.phase, "verified");
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "idle");
+  await mkdir("test-results/release-lifecycle", { recursive: true });
+  await writeFile(
+    "test-results/release-lifecycle/recovery.json",
+    JSON.stringify(
+      {
+        command: "node --test test/release-lifecycle.test.ts",
+        paidCalls: 0,
+        state: f.state,
+      },
+      null,
+      2,
+    ),
+  );
+});
+test("missing or foreign evidence blocks visibly and never implies cleanup", async () => {
+  for (const kind of ["missing", "owner", "source", "cleanup", "billing"]) {
+    const f = fixture();
+    if (kind !== "missing")
+      f.bundles.set("queue-production-123-1", {
+        receipt: {
+          ...f.receipt,
+          ...(kind === "owner"
+            ? { queueOwner: "other" }
+            : kind === "source"
+              ? { sha: "other" }
+              : {}),
+        },
+        acceptance: {
+          ...f.acceptance,
+          ...(kind === "cleanup"
+            ? { cleanupComplete: false }
+            : kind === "billing"
+              ? { chargeStable: false }
+              : {}),
+        },
+      });
+    assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "blocked");
+    assert.equal(f.state.release?.phase, "blocked");
+    assert.equal(f.state.release?.cleanupComplete, false);
+    assert(f.state.release?.error);
+    assert.equal(f.counts().alerts, 1);
+  }
+});
+test("durable evidence survives expired artifacts and notification failure", async () => {
+  const f = fixture();
+  Object.assign(f.release, { receipt: f.receipt, acceptance: f.acceptance });
+  f.cloud.status = async () => {
+    throw Error("check service unavailable");
+  };
+  await assert.rejects(reconcileRelease(f.cloud, f.queue, f.state));
+  assert.equal(f.state.release, null);
+  assert.equal(f.state.deployed?.acceptance?.runId, "paid-once");
+  assert(f.counts().saves > 0);
+});
+test("confirmed failed acceptance releases its lease without retrying paid work", async () => {
+  const f = fixture();
+  f.bundles.set("queue-production-123-1", {
+    receipt: f.receipt,
+    acceptance: { ...f.acceptance, passed: false, error: "homepage failed" },
+  });
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "failed");
+  assert.equal(f.state.release, null);
+  assert.equal(f.state.entries[0]?.phase, "release-failed");
+  assert.equal(f.state.entries[0]?.release?.acceptance?.runId, "paid-once");
+});
+test("active runs and holds do not acquire or displace release ownership", async () => {
+  const f = fixture();
+  f.cloud.api = async () => ({ status: "in_progress" }) as never;
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "running");
+  assert.equal(f.counts().saves, 0);
+  const g = fixture();
+  g.state.release = null;
+  g.state.entries[0]!.phase = "merged";
+  assert.equal(await g.queue.selectRelease("456", { held: true }), null);
+  assert.equal(g.state.release, null);
+});
+test("receipt identity and successful billing/cleanup are required independently", () => {
+  const f = fixture();
+  validateReleaseReceipts(f.release, f.receipt, f.acceptance);
+  for (const key of [
+    "sha",
+    "mainSha",
+    "tree",
+    "queueOwner",
+    "checkRunId",
+    "promoted",
+    "canonicalVerified",
+  ])
+    assert.throws(() =>
+      validateReleaseReceipts(
+        f.release,
+        { ...f.receipt, [key]: null },
+        f.acceptance,
+      ),
+    );
+  for (const key of [
+    "sha",
+    "passed",
+    "cleanupComplete",
+    "recordsRemoved",
+    "chargeStable",
+  ])
+    assert.throws(() =>
+      validateReleaseReceipts(f.release, f.receipt, {
+        ...f.acceptance,
+        [key]: null,
+      }),
+    );
+});
+test("a first-attempt failure before paid acceptance releases ownership with its failure evidence", async () => {
+  const f = fixture();
+  f.cloud.api = async (path: string) =>
+    path.includes("/artifacts")
+      ? {
+          artifacts: [
+            { id: 1, name: "queue-production-123-1", expired: false },
+          ],
+        }
+      : {
+          id: 123,
+          status: "completed",
+          run_attempt: 1,
+          event: "workflow_dispatch",
+          path: ".github/workflows/queue-release.yml",
+          head_branch: "main",
+          head_repository: { full_name: "gholtzap/lux" },
+        };
+  f.bundles.set("queue-production-123-1", {
+    outcome: {
+      owner: "123",
+      sha: f.release.sha,
+      mainSha: f.release.mainSha,
+      tree: f.release.tree,
+      attempt: 1,
+      phase: "selected",
+    },
+  });
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "failed");
+  assert.equal(f.state.release, null);
+  assert.equal(f.state.entries[0]?.release?.cleanupComplete, true);
+});
+test("a later retry cannot use a pre-acceptance marker to erase uncertain paid work", async () => {
+  const f = fixture();
+  f.bundles.set("queue-production-123-2", {
+    outcome: {
+      owner: "123",
+      sha: f.release.sha,
+      mainSha: f.release.mainSha,
+      tree: f.release.tree,
+      attempt: 2,
+      phase: "selected",
+    },
+  });
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "blocked");
+  assert.equal(f.state.release?.cleanupComplete, false);
+});
+test("one successful receipt cannot hide another paid run with uncertain cleanup", async () => {
+  const f = fixture();
+  f.bundles.set("queue-production-123-1", {
+    receipt: f.receipt,
+    acceptance: f.acceptance,
+  });
+  f.bundles.set("queue-production-123-2", {
+    receipt: f.receipt,
+    acceptance: {
+      ...f.acceptance,
+      runId: "another-paid-run",
+      passed: false,
+      cleanupComplete: false,
+    },
+  });
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "blocked");
+  assert.equal(f.state.release?.cleanupComplete, false);
+});
+test("closing an audited lease requires matching identity, a current audit, and a completed owner", async () => {
+  const { closeAuditedRelease } =
+    await import("../scripts/queue-reconcile.mjs");
+  for (const failure of [
+    "none",
+    "owner",
+    "source",
+    "cleanup",
+    "usage",
+    "audit-run",
+    "stale",
+    "active",
+  ]) {
+    const f = fixture();
+    const audit = {
+      ...f.release,
+      auditRunId: "456",
+      cleanupComplete: true,
+      usageStable: true,
+      passed: false,
+      completedAt: new Date().toISOString(),
+    };
+    if (failure === "owner") audit.owner = "other";
+    if (failure === "source") audit.sha = "other";
+    if (failure === "cleanup") audit.cleanupComplete = false;
+    if (failure === "usage") audit.usageStable = false;
+    if (failure === "audit-run") audit.auditRunId = "other";
+    if (failure === "stale") audit.completedAt = "2020-01-01T00:00:00Z";
+    if (failure === "active")
+      f.cloud.api = async () => ({ status: "in_progress" }) as never;
+    if (failure === "none") {
+      await closeAuditedRelease(f.cloud, f.queue, f.state, audit, "456");
+      assert.equal(f.state.release, null);
+      assert.equal(f.state.entries[0]?.phase, "release-failed");
+    } else {
+      await assert.rejects(
+        closeAuditedRelease(f.cloud, f.queue, f.state, audit, "456"),
+      );
+      assert.equal(f.state.release?.owner, "123");
+    }
+  }
+});
+test("a stalled live workflow raises an alert while retaining ownership and cleanup uncertainty", async () => {
+  const f = fixture();
+  f.cloud.api = async () =>
+    ({ status: "waiting", run_started_at: "2026-01-01T00:00:00Z" }) as never;
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "stalled");
+  assert.equal(f.state.release?.phase, "blocked");
+  assert.equal(f.state.release?.cleanupComplete, false);
+  assert.equal(f.counts().alerts, 1);
+});
+test("a hold applied after selection defers work only when GitHub proves the first deployment job was skipped", async () => {
+  const f = fixture();
+  f.cloud.api = async (path: string) =>
+    path.includes("/artifacts")
+      ? ({ artifacts: [] } as never)
+      : path.includes("/jobs?")
+        ? ({ jobs: [{ name: "deploy", conclusion: "skipped" }] } as never)
+        : ({
+            id: 123,
+            status: "completed",
+            run_attempt: 1,
+            event: "workflow_dispatch",
+            path: ".github/workflows/queue-release.yml",
+            head_branch: "main",
+            head_repository: { full_name: "gholtzap/lux" },
+          } as never);
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "deferred");
+  assert.equal(f.state.release, null);
+  assert.equal(f.state.entries[0]?.phase, "merged");
+  assert.equal(await f.queue.selectRelease("123"), null);
+});
+test("an old workflow retry cannot claim new changes after its deferred lease was replaced", async () => {
+  const f = fixture();
+  f.state.release = null;
+  const entry = f.state.entries[0]!;
+  entry.phase = "merged";
+  entry.release = { ...f.release, owner: "successor" };
+  entry.candidate = { sha: "new", tree: "tree", base: "base", head: "head" };
+  entry.mainSha = "new-main";
+  assert.equal(await f.queue.selectRelease("old-owner", { attempt: 2 }), null);
+});
+test("durable recovery keeps run identity and proof without copying page bodies into queue history", async () => {
+  const f = fixture();
+  f.bundles.set("queue-production-123-1", {
+    receipt: f.receipt,
+    acceptance: {
+      ...f.acceptance,
+      observation: { body: "page text" },
+      coverage: [{ evidenceIds: ["browser"] }],
+      cleanup: [{ sessions: [] }],
+    },
+  });
+  await reconcileRelease(f.cloud, f.queue, f.state);
+  const saved = f.state.deployed!.acceptance!;
+  assert.equal(saved.runId, "paid-once");
+  assert.equal(saved.chargeStable, true);
+  assert.equal(Object.hasOwn(saved, "observation"), false);
+  assert.equal(Object.hasOwn(saved, "coverage"), false);
+});

@@ -105,6 +105,7 @@ test("approved software command records evidence and rejects other commands", as
     const agent = store.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Directory",
         task: "Find a bug in Stripe Directory",

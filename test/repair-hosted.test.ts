@@ -50,6 +50,8 @@ test(
     let comments: any[] = [];
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init);
+      if (req.url.startsWith("https://api.openai.com/"))
+        return originalFetch(input, init);
       if (req.url.startsWith("https://api.github.com/")) {
         githubCalls.push({
           path: new URL(req.url).pathname,
@@ -106,6 +108,7 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           maxMinutes: 5,
           maxActions: 40,
@@ -240,7 +243,7 @@ test(
       assert.equal(repair.snapshot.agent.maxMinutes, 6);
       assert.equal(repair.snapshot.agent.maxCostCents, 50);
       assert.equal(repair.repair!.baseSha, base);
-      assert.equal(repair.model, "gpt-6-luna");
+      assert.equal(repair.model, "gpt-6.2-sol");
       assert(repair.prompts!.explore.includes("fix one confirmed bug"));
       assert.equal(
         (await request(`/findings/${finding.id}/repair`, "POST", {})).status,

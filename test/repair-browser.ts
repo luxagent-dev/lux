@@ -1,8 +1,8 @@
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
-import { join, dirname, resolve } from "node:path";
-import { realpathSync } from "node:fs";
-import { execFile, execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
@@ -16,7 +16,11 @@ const project = app.store.insert(
 );
 const agent = app.store.insert(
   "agent",
-  agentSchema.parse({ projectId: project.id, name: "Find Hexmix bugs" }),
+  agentSchema.parse({
+    mode: "first",
+    projectId: project.id,
+    name: "Find Hexmix bugs",
+  }),
 );
 const { repairSettingsSchema } = await import("../src/repair-plan.ts");
 let settings = repairSettingsSchema.parse({ enabled: false });
@@ -101,14 +105,6 @@ const browser = await chromium.launch(
 );
 const reports: any[] = [];
 // Lintapple is resolved from the installed CLI package without adding a dependency.
-const lintBin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 try {
   for (const width of [390, 1440])
@@ -144,15 +140,17 @@ try {
         .check();
       await page.getByLabel("Minutes per fix").fill("5");
       await page.getByLabel("Cost limit per fix (cents)").fill("50");
-      const saved = page.waitForResponse(
+      const savedSettings = page.waitForResponse(
         (response) =>
-          response.url() ===
-            `${app.origin}/api/projects/${project.id}/repairs` &&
-          response.request().method() === "PUT",
+          response.request().method() === "PUT" &&
+          new URL(response.url()).pathname ===
+            `/api/projects/${project.id}/repairs`,
       );
       await page.getByRole("button", { name: "Save fix settings" }).click();
-      assert.equal((await saved).status(), 200);
-      await page.waitForLoadState("networkidle");
+      assert.equal((await savedSettings).status(), 200);
+      await page
+        .locator('.repair-settings button[type="submit"]:enabled')
+        .waitFor();
       assert.equal(settings.enabled, true);
       assert.equal(settings.maxMinutes, 5);
       assert.equal(settings.maxCostCents, 50);
@@ -173,7 +171,7 @@ try {
         {
           id: agent.id,
           state: "completed",
-          repair: { findingId: project.id },
+          repair: { findingId: project.id, repository: "gholtzap/hexmix" },
           result: {
             number: 123,
             url: "https://github.com/gholtzap/hexmix/pull/123",
@@ -188,7 +186,7 @@ try {
         await page
           .getByRole("link", { name: "Review fix" })
           .getAttribute("href"),
-        "#reviews",
+        "/reviews/gholtzap/hexmix/pull/123",
       );
       await audit("draft");
       attempts = [];
@@ -229,16 +227,8 @@ try {
     ["finding", `#finding/${finding.id}`],
   ]) {
     const value = await promisify(execFile)(
-      "npm",
-      [
-        "run",
-        "--silent",
-        "lint:ui",
-        "--",
-        "--ready",
-        ".repair-panel",
-        "--json",
-      ],
+      "bun",
+      ["run", "--silent", "lint:ui", "--ready", ".repair-panel", "--json"],
       {
         env: { ...process.env, LUX_UI_URL: app.origin + "/" + hash },
         timeout: 60000,

@@ -3,9 +3,9 @@ import { pathToFileURL } from "node:url";
 
 export function deploymentCommands(environment: string | undefined) {
   return [
-    ["npm", ["run", "build"]] as const,
+    ["bun", ["run", "build"]] as const,
     ...(environment === "production"
-      ? ([["npm", ["run", "migrate"]]] as const)
+      ? ([["bun", ["run", "migrate"]]] as const)
       : []),
   ];
 }

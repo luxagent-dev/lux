@@ -5,7 +5,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { migrate } from "../scripts/migrate.ts";
-import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
+import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { customerRequest } from "../src/customer-requests.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { workerAPI } from "../src/worker-api.ts";
@@ -66,6 +66,8 @@ test(
     const pool = database();
     await migrate(pool);
     const objects = new Map<string, Buffer>();
+    let activeReads = 0;
+    let peakReads = 0;
     const s3 = createServer(async (req, res) => {
       assert.match(req.headers.authorization || "", /^AWS4-HMAC-SHA256 /);
       const key = req.url!.split("?")[0]!;
@@ -77,6 +79,10 @@ test(
         objects.set(key, Buffer.concat(chunks));
         res.writeHead(200, { ETag: '"test"' }).end();
       } else if (req.method === "GET") {
+        activeReads++;
+        peakReads = Math.max(peakReads, activeReads);
+        res.once("finish", () => activeReads--);
+        await new Promise((resolve) => setTimeout(resolve, 10));
         const body = objects.get(key);
         if (!body) {
           res.writeHead(404).end();
@@ -182,6 +188,7 @@ test(
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
+          mode: "first",
           projectId: project.id,
           name: "Account access",
           task: "Anonymous access must return 401.",
@@ -197,6 +204,24 @@ test(
         url: targetOrigin + "/account",
         method: "GET",
       });
+      // A large evidence list must preserve order and contents without an
+      // unbounded burst of storage downloads. No provider calls are involved.
+      for (let i = 0; i < 17; i++) {
+        const { id: _id, createdAt: _createdAt, ...copy } = first;
+        await store.insert("evidence", copy);
+      }
+      peakReads = 0;
+      const hydrated = await store.forRun("evidence", source.id);
+      assert.equal(hydrated.length, 18);
+      assert.equal(hydrated[0]!.id, first.id);
+      assert(
+        hydrated.every((e) => e.observation.body === first.observation.body),
+      );
+      assert(
+        peakReads <= 8,
+        `Evidence hydration started ${peakReads} simultaneous downloads.`,
+      );
+      const bulkHydration = { records: hydrated.length, peakReads };
       await runner.tool(source, "coverage", {
         key: "account",
         description: "Anonymous access",
@@ -614,6 +639,7 @@ test(
             ],
             modelCalls: 0,
             receipts,
+            bulkHydration,
           },
           null,
           2,

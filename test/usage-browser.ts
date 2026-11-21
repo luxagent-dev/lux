@@ -1,9 +1,9 @@
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import type { RequestListener } from "node:http";
-import { execFileSync, execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
@@ -20,7 +20,7 @@ const project = app.store.insert(
 );
 const agent = app.store.insert(
   "agent",
-  agentSchema.parse({ projectId: project.id }),
+  agentSchema.parse({ mode: "first", projectId: project.id }),
 );
 let starts = 0;
 const state: State = await (await fetch(app.origin + "/api/state")).json();
@@ -131,14 +131,6 @@ app.server.on("request", async (req, res) => {
     return json({ configured: true, installations: [] });
   return original(req, res);
 });
-const lintBin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
@@ -174,25 +166,7 @@ try {
             .filter((a) => a.effect?.getTiming().iterations !== Infinity)
             .every((a) => a.playState === "finished");
         });
-        let report = await checkPage(page, policy);
-        if (
-          report.findings.length &&
-          report.findings.every(
-            (finding: { status: string }) => finding.status === "unresolved",
-          )
-        ) {
-          await writeFile(
-            `${output}/${width}-${theme}-${name}-initial.json`,
-            JSON.stringify(report, null, 2),
-          );
-          await page.waitForFunction(async () => {
-            await new Promise<void>((done) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => done())),
-            );
-            return true;
-          });
-          report = await checkPage(page, policy);
-        }
+        const report = await checkPage(page, policy);
         reports.push({ width, theme, name, ...report });
         await writeFile(
           `${output}/${width}-${theme}-${name}.json`,
@@ -434,16 +408,8 @@ try {
   costs = estimate();
   state.usage = ledger();
   const result = await promisify(execFile)(
-    "npm",
-    [
-      "run",
-      "--silent",
-      "lint:ui",
-      "--",
-      "--ready",
-      "[data-usage-ready]",
-      "--json",
-    ],
+    "bun",
+    ["run", "--silent", "lint:ui", "--ready", "[data-usage-ready]", "--json"],
     {
       env: { ...process.env, LUX_UI_URL: app.origin + "/#usage" },
       timeout: 60000,

@@ -16,7 +16,7 @@ import type { PostgresStore } from "./postgres.ts";
 
 export const mcpOperations = customerGuide.operations.map(
   ([method, path, permission, description]) => {
-    const name = `lux_${method!.toLowerCase()}_${path === "/" ? "guide" : path!.slice(1).replaceAll("{id}", "by_id").replaceAll(/[/\-]/g, "_")}`;
+    const name = `lux_${method!.toLowerCase()}_${path === "/" ? "guide" : path!.slice(1).replaceAll("{id}", "by_id").replaceAll(/[/-]/g, "_")}`;
     const properties: Record<string, unknown> = {};
     const required: string[] = [];
     if (path!.includes("{id}")) {

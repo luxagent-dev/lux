@@ -10,20 +10,22 @@ import { createLux } from "./local-server.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-contract-"));
 const app = await createLux({ directory, worker: false, port: 0 });
 const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const browser = await chromium.launch({
-  ...(process.platform === "darwin" && existsSync(chrome)
+const browser = await chromium.launch(
+  process.platform === "darwin" && existsSync(chrome)
     ? { executablePath: chrome }
-    : {}),
-});
+    : {},
+);
 try {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 900 },
   });
-  await page.goto(app.origin);
+  await page.goto(app.origin + "/#agents");
   await page.locator("#new-agent").click();
+  await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Application URL").fill("https://staging.example.test");
   await page
-    .getByLabel("Assignment")
+    .locator("#editor")
+    .getByLabel("What should Lux test?")
     .fill("Check documented account behavior.");
   await page.getByLabel("Agent name").fill("Account contract");
   await page.getByRole("button", { name: "Import product contract" }).click();

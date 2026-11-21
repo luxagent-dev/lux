@@ -24,7 +24,7 @@ import {
 } from "../src/domain.ts";
 import { defaultScope, HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
 import { schemas } from "../src/tools.ts";
-import type { Evidence, Run } from "../src/domain.ts";
+import type { Evidence } from "../src/domain.ts";
 import type { PendingAction, ToolResult } from "../src/provider.ts";
 import { isPublicAddress, safeRequest } from "../src/network.ts";
 import { createTarget } from "./target.ts";
@@ -139,6 +139,7 @@ async function setup() {
   const agent = store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       name: "Login",
       requireCleanup: true,
@@ -293,15 +294,17 @@ test("new agents have a cost limit and maximum technical ceilings", () => {
     task: "Check the target",
   };
   const agent = agentSchema.parse(input);
-  assert.equal(agent.maxCostCents, 100);
-  assert.equal(agent.maxMinutes, 1440);
+  assert.equal(agent.maxCostCents, 25);
+  assert.equal(agent.maxMinutes, 15);
   assert.equal(agent.maxActions, 1000);
-  assert.throws(() => agentSchema.parse({ ...input, maxCostCents: 0 }));
+  assert.throws(() =>
+    agentSchema.parse({ mode: "first", ...input, maxCostCents: 0 }),
+  );
   assert.equal(
     agentSchema.parse({ ...input, mode: "vanilla" }).mode,
     "vanilla",
   );
-  assert.throws(() =>
+  assert.doesNotThrow(() =>
     agentSchema.parse({ ...input, mode: "vanilla", intervalMinutes: 5 }),
   );
 });
@@ -384,7 +387,10 @@ test("optional scope allows the project domain and retains execution safeguards"
   try {
     const { rules: _rules, ...input } = s.agent;
     for (const supplied of [undefined, []]) {
-      const agent = agentSchema.parse({ ...input, rules: supplied });
+      const agent = agentSchema.parse({
+        ...input,
+        rules: supplied,
+      });
       assert(isDefaultScope(agent.rules));
       assert.deepEqual(
         agentDraftSchema.parse({ ...input, rules: supplied }).rules,
@@ -456,7 +462,10 @@ test("optional scope allows the project domain and retains execution safeguards"
       }),
     );
     assert.throws(() =>
-      agentSchema.parse({ ...input, rules: [{ path: "/", methods: [] }] }),
+      agentSchema.parse({
+        ...input,
+        rules: [{ path: "/", methods: [] }],
+      }),
     );
     assert.throws(() => agentSchema.parse({ ...input, rules: null }));
     const first = defaultScope();
@@ -1273,6 +1282,7 @@ test("control server rejects cross-origin writes and saves valid assignments", a
     const luxAgent = app.store.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: luxProject.id,
         name: "Lux test",
         task: "Check Lux.",
@@ -2075,6 +2085,7 @@ test("browser dependencies load outside path rules without consuming actions; re
         ),
     );
     const defaults = agentSchema.parse({
+      mode: "first",
       projectId: s.project.id,
       name: "Default",
       task: "Test",

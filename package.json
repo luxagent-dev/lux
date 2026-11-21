@@ -3,13 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=24.0.0"
-  },
   "scripts": {
     "queue:submit": "node scripts/queue.mjs submit",
     "queue:retry": "node scripts/queue.mjs retry",
     "queue:abandon-release": "node scripts/queue.mjs abandon",
+    "queue:audit-release": "node scripts/queue.mjs audit",
+    "queue:reconcile-release": "node scripts/queue.mjs reconcile",
     "queue:status": "node scripts/queue.mjs status",
     "start": "next start",
     "dev": "node scripts/local.ts up",
@@ -17,12 +16,12 @@
     "worker": "node src/worker.ts",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
     "deploy:build": "node scripts/vercel-build.ts",
-    "check": "tsc --noEmit",
-    "build": "node scripts/build-web.mjs && next build",
-    "build:local": "tsc -p tsconfig.local.json && node scripts/build-web.mjs",
-    "format:check": "prettier --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github/workflows/check.yml",
-    "test": "node --test --test-concurrency=1 test/*.test.ts",
-    "test:browser": "node test/queue-register-browser.ts && node test/review-description-browser.ts && node test/portrait-browser.ts && node test/browser-check.ts && node test/finding-history-browser.ts && node test/product-contract-browser.ts && node test/payment-choice-browser.ts && node test/repair-browser.ts && node test/review-browser.ts && node test/usage-browser.ts && node test/model-selection-browser.ts",
+    "check": "bun check --no-script",
+    "build": "next build",
+    "build:local": "node scripts/build-web.mjs",
+    "format:check": "oxfmt --ignore-path /dev/null --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
+    "test": "node scripts/test-suite.mjs unit test/*.test.ts",
+    "test:browser": "node scripts/test-suite.mjs browser test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/bug-feed-browser.ts test/agent-instructions-browser.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
     "test:performance": "node test/performance-browser.ts",
     "test:performance-recovery": "node test/performance-recovery.ts && node test/deferred-browser.ts && node test/performance-render.ts && node test/performance-hydration.ts",
@@ -39,10 +38,15 @@
     "discord:configure": "node --env-file-if-exists=.env scripts/discord-configure.ts",
     "discord:deploy": "node --env-file-if-exists=.env scripts/discord-deploy.ts",
     "test:regression": "node --test test/regression-tests.test.ts test/regression-hosted.test.ts",
-    "lint:ui": "npm exec --yes --package=lintapple@0.1.17 -- lintapple \"${LUX_UI_URL:-http://127.0.0.1:3100}\"",
-    "lint:ui:reviews": "LUX_UI_URL=\"${LUX_UI_URL:-http://127.0.0.1:3100/#reviews}\" npm run --silent lint:ui -- --ready '[data-review-ready]' --interactions test/review-tooltip-interactions.json",
+    "lint:ui": "lintapple \"${LUX_UI_URL:-http://127.0.0.1:3100}\"",
+    "lint:ui:reviews": "LUX_UI_URL=\"${LUX_UI_URL:-http://127.0.0.1:3100/#reviews}\" bun run --silent lint:ui -- --ready '[data-review-ready]' --interactions test/review-tooltip-interactions.json",
     "test:repair": "node --test test/repair.test.ts test/repair-hosted.test.ts && node test/repair-browser.ts && node test/review-browser.ts",
-    "test:models:browser": "node test/model-selection-browser.ts"
+    "test:models:browser": "node test/model-selection-browser.ts",
+    "pretest:browser": "node -e \"require('node:fs').mkdirSync('test-results', {recursive:true})\"",
+    "lint": "oxlint --deny-warnings src web app scripts test",
+    "prepare": "node scripts/install-hooks.mjs",
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "check:push": "node scripts/pre-push.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
@@ -56,7 +60,7 @@
     "discord.js": "14.27.0",
     "next": "^16.3.5",
     "nucleo-ui-essential-outline-18": "1.1.8",
-    "openai": "^7.15.0",
+    "openai": "7.60.0",
     "pg": "^8.23.0",
     "playwright": "^1.58.2",
     "react": "^19.3.0",
@@ -73,7 +77,13 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.25.10",
-    "prettier": "^3.9.6",
+    "lintapple": "0.1.17",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
     "typescript": "^5.9.3"
-  }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "packageManager": "bun@1.4.5"
 }

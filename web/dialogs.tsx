@@ -18,7 +18,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Loader } from "@cloudflare/kumo/components/loader";
-import { Select } from "@cloudflare/kumo/components/select";
+import "@cloudflare/kumo/components/select";
 import {
   IconCheckOutline18 as CheckCircleIcon,
   IconTriangleWarningOutline18 as WarningCircleIcon,

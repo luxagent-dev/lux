@@ -15,7 +15,6 @@ import {
   containTabFocus,
 } from "./ui.tsx";
 import {
-  IconCheckOutline18 as Check,
   IconPlusOutline18 as Plus,
   IconMagnifierOutline18 as Magnifier,
   IconMinusOutline18 as Minus,

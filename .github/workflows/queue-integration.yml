@@ -16,11 +16,8 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && 'mini-linux' || (vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-amd64' || 'ubuntu-24.04') }}
-    timeout-minutes: 240
-    concurrency:
-      group: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && 'lux-mini-validation' || (vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook-validation' || format('lux-validation-{0}', github.run_id)) }}
-      queue: max
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -44,26 +41,39 @@ jobs:
         with:
           ref: ${{ inputs.candidate }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - name: Restore the Next.js compiler cache
+        id: next-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          node-version: 24.19.0
-          cache: npm
-      - run: npm ci
-      - name: Install worker and browser tools
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            if [ -f /etc/apt/apt-mirrors.txt ]; then
-              sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
-            fi
-            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman passt slirp4netns
-          fi
-          scripts/ci-browser-tools.sh
-      - name: Start the local container host
-        id: local-host
-        run: bash scripts/ci-podman-machine.sh start
+          path: .next/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-${{ github.sha }}-${{ inputs.candidate }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-
+      - uses: ./.github/actions/browser-tools
       - run: scripts/ci-clean-local.sh
-      - run: npm run test:local
+      - run: bun run test:local
+      - name: Save the Next.js compiler cache
+        if: always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
+      - name: Require payment and cleanup receipts
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          const read = async name => JSON.parse(await readFile(`test-results/${name}/receipt.json`, 'utf8'));
+          assert.equal((await read('managed-payments')).passed, true);
+          const admission = await read('payment-choice');
+          assert.equal(admission.prepaidStartsBlocked, true);
+          assert.equal(admission.ownKeyStartsWithManagedApi, true);
+          assert.equal((await read('managed-cleanup')).passed, true);
+          assert.equal((await read('prepaid-settlement')).laterRunSettled, true);
+          JS
       - name: Save the checked worker and source receipt
         env:
           CANDIDATE: ${{ inputs.candidate }}
@@ -97,24 +107,28 @@ jobs:
           overwrite: true
           path: receipt.json
           retention-days: 30
-      - run: npm run local:stop
+      - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - name: Stop the local container host when it is idle
-        if: always() && steps.local-host.outcome == 'success'
-        run: bash scripts/ci-podman-machine.sh stop
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
           name: queue-acceptance-${{ inputs.candidate }}
           overwrite: true
           path: |
+            test-results/worker-build.log
+            test-results/verification.json
+            test-results/browser.xml
+            test-results/suite-*.xml
+            test-results/suite-*.json
+            test-results/durations-*.json
+            test-results/ci-*.json
+            artifacts/reviews/
+            artifacts/repair/
+            artifacts/usage/
             test-results/prepaid-usage/
             test-results/prepaid-settlement/
             test-results/provider-billing/
             test-results/queue/
           retention-days: 14
-      - name: Remove generated job build files
-        if: always() && runner.environment == 'self-hosted'
-        run: bash scripts/ci-clean-local.sh build

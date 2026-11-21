@@ -1,0 +1,125 @@
+// Failure cases: warm runners reinstall packages; stale indexes loop; missing
+// libraries are never repaired; unrelated Chromium failures trigger apt work;
+// a failed repair is reported as success.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  rm,
+  symlink,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+
+async function run(
+  options: {
+    missing?: boolean;
+    stale?: boolean;
+    browser?: string;
+    repairFails?: boolean;
+    browserOnly?: boolean;
+  } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "lux-ci-tools-"));
+  const bin = join(root, "bin"),
+    log = join(root, "calls");
+  await mkdir(bin);
+  for (const [name, target] of Object.entries({
+    touch: "/usr/bin/touch",
+    mktemp: "/usr/bin/mktemp",
+    rm: "/bin/rm",
+    cat: "/bin/cat",
+    grep: "/usr/bin/grep",
+  }))
+    await symlink(target, join(bin, name));
+  const stub = async (name: string, body: string) =>
+    writeFile(join(bin, name), `#!/bin/bash\nset -eu\n${body}\n`, {
+      mode: 0o755,
+    });
+  await stub("uname", "echo Linux");
+  for (const name of [
+    "podman",
+    "slirp4netns",
+    "ffmpeg",
+    ...(options.missing ? [] : ["pasta"]),
+  ])
+    await stub(name, ":");
+  await stub(
+    "sudo",
+    `echo "sudo $*" >> "$LOG"\nif [[ "$*" == *install* && "$*" != *install-deps* && "\${STALE:-}" == 1 && ! -e "$STATE/updated" ]]; then exit 100; fi\nif [[ "$*" == *update* ]]; then touch "$STATE/updated"; fi`,
+  );
+  await stub(
+    "npx",
+    `echo "npx $*" >> "$LOG"\nif [[ "$*" == *install-deps* ]]; then touch "$STATE/repaired"; fi`,
+  );
+  await stub(
+    "node",
+    `if [[ "$*" == node_modules/playwright/cli.js* ]]; then echo "playwright $*" >> "$LOG"; if [[ "$*" == *install-deps* ]]; then touch "$STATE/repaired"; fi; exit 0; fi\necho "browser" >> "$LOG"\nif [[ -n "\${BROWSER:-}" ]] && { [[ ! -e "$STATE/repaired" ]] || [[ "\${REPAIR_FAILS:-}" == 1 ]]; }; then echo "$BROWSER" >&2; exit 1; fi`,
+  );
+  try {
+    const result = spawnSync(
+      "/bin/bash",
+      [
+        resolve("scripts/ci-browser-tools.sh"),
+        ...(options.browserOnly ? ["browser"] : []),
+      ],
+      {
+        env: {
+          ...process.env,
+          PATH: bin,
+          STATE: root,
+          LOG: log,
+          STALE: options.stale ? "1" : "",
+          BROWSER: options.browser || "",
+          REPAIR_FAILS: options.repairFails ? "1" : "",
+        },
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    );
+    const calls = await readFile(log, "utf8");
+    return { ...result, calls };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("a ready native runner launches Chromium without apt work", async () => {
+  const result = await run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.calls, /apt-get|install-deps/);
+  assert.match(result.calls, /browser/);
+});
+test("missing tools refresh indexes and install once", async () => {
+  for (const stale of [false, true]) {
+    const result = await run({ missing: true, stale });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal((result.calls.match(/apt-get.* update/g) || []).length, 1);
+    assert.match(result.calls, /install.*passt/);
+    assert.doesNotMatch(result.calls, /install.*podman/);
+  }
+});
+test("only missing Chromium libraries permit one repair, whose result must pass", async () => {
+  for (const repairFails of [false, true]) {
+    const result = await run({
+      browser: "Host system is missing dependencies",
+      repairFails,
+    });
+    assert.equal(result.status, repairFails ? 1 : 0, result.stderr);
+    assert.equal((result.calls.match(/install-deps/g) || []).length, 1);
+    assert.equal((result.calls.match(/browser/g) || []).length, 2);
+  }
+  const result = await run({ browser: "Browser crashed unexpectedly" });
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.calls, /apt-get|install-deps/);
+});
+
+test("browser-only jobs do not install container networking tools", async () => {
+  const result = await run({ missing: true, browserOnly: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.calls, /apt-get.*(passt|podman|slirp)/);
+});

@@ -1,10 +1,12 @@
+FROM oven/bun:1.4.5 AS bun
 FROM node:24-bookworm-slim
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json bun.lock ./
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ffmpeg && rm -rf /var/lib/apt/lists/*
-RUN npm ci --omit=dev && npm cache clean --force
-RUN npx playwright install --with-deps --only-shell chromium \
+RUN bun install --frozen-lockfile --production --ignore-scripts
+RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
 COPY src ./src
 USER node

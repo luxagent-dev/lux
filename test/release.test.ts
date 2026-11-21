@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+// Failure cases: a legacy release bypasses queue ownership; a promotion rebuilds;
+// denied access, a changed worker/source, or another owner moves traffic.
 // Run the real scripts with simulated cloud transport and no cloud credentials.
 test("release checks access, prepares the tested image, then promotes the saved build", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-release-check-"));
@@ -20,7 +22,11 @@ test("release checks access, prepares the tested image, then promotes the saved 
     GITHUB_ACTIONS: "true",
     GITHUB_EVENT_PATH: event,
     GITHUB_REPOSITORY: "gholtzap/lux",
-    GITHUB_EVENT_NAME: "push",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    QUEUE_RELEASE: "true",
+    QUEUE_INTEGRATION_RUN_ID: "123",
+    RELEASE_MAIN_SHA: sha,
+    GH_TOKEN: "read-only",
     GITHUB_REF: "refs/heads/main",
     GITHUB_SHA: sha,
     GITHUB_RUN_ID: "123",
@@ -32,21 +38,10 @@ test("release checks access, prepares the tested image, then promotes the saved 
     VERCEL_ORG_ID: "team_test",
     VERCEL_PROJECT_ID: "prj_test",
     LUX_RELEASE_API_TOKEN: "lux_local_test",
+    LUX_RELEASE_PAYMENT_METHOD: "prepaid",
+    LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: "10",
   };
-  await writeFile(
-    event,
-    JSON.stringify({
-      workflow_run: {
-        name: "Check",
-        conclusion: "success",
-        event: "push",
-        head_branch: "main",
-        head_repository: { full_name: "gholtzap/lux" },
-        head_sha: sha,
-        id: 123,
-      },
-    }),
-  );
+  await writeFile(event, "{}");
   await writeFile(
     hook,
     `
@@ -62,13 +57,23 @@ child.execFileSync=(command,args)=>{
     if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],${JSON.stringify(digest)});
     return '';
   }
-  assert.notEqual(process.env.GITHUB_EVENT_NAME,'workflow_run','Promotion must not build or deploy');
+  assert.notEqual(process.env.RELEASE_TEST_MODE,'promote','Promotion must not build or deploy');
   assert.equal(command,'vercel');assert.equal(args[0],'deploy');assert(!args.includes('--scope'));
   assert(args.includes('FLY_IMAGE='+${JSON.stringify(image)}));
   assert(args.includes('--build-env'),'The build must use the tested image too'); return 'https://lux-test.vercel.app';
 };syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{
   const url=new URL(input);
+  if(url.origin==='https://api.github.com'){
+    const p=url.pathname;
+    assert.equal(options.headers.authorization,'Bearer read-only');
+    if(p.endsWith('/git/ref/heads/lux-queue-state'))return Response.json({object:{sha:'state'}});
+    if(p.endsWith('/contents/state.json'))return Response.json({content:Buffer.from(JSON.stringify({version:1,entries:[],release:{owner:'123',sha:'${sha}',mainSha:'${sha}',tree:'tree'}})).toString('base64')});
+    if(p.includes('/git/commits/'))return Response.json({tree:{sha:'tree'}});
+    if(p.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:'${sha}'}});
+    if(p.includes('/compare/'))return Response.json({status:'identical'});
+    throw Error(p);
+  }
   if(process.env.DENY_ACCESS)return new Response('',{status:403});
   if(url.origin==='https://api.machines.dev')return Response.json({name:'lux-test'});
   if(url.origin==='https://luxagent.dev') {
@@ -78,10 +83,10 @@ globalThis.fetch=async(input,options={})=>{
   assert.equal(url.origin,'https://api.vercel.com');assert.equal(url.searchParams.get('teamId'),'team_test');
   assert.equal(options.headers.authorization,'Bearer local-test');
   if(url.pathname==='/v9/projects/prj_test')return Response.json({id:'prj_test',accountId:'team_test'});
-  if(url.pathname.startsWith('/v13/deployments/'))return Response.json({id:'dpl_test',readyState:'READY',projectId:'prj_test',meta:{luxSourceSha:${JSON.stringify(sha)},luxWorkerImage:${JSON.stringify(image)}}});
+  if(url.pathname.startsWith('/v13/deployments/'))return Response.json({id:'dpl_test',readyState:'READY',projectId:'prj_test',meta:{luxSourceSha:${JSON.stringify(sha)},luxMainSha:${JSON.stringify(sha)},luxWorkerImage:${JSON.stringify(image)}}});
   if(url.pathname==='/v10/projects/prj_test/promote/dpl_test'){assert.equal(options.method,'POST');promoted=true;return new Response(null,{status:201});}
-  assert.equal(url.pathname,'/v4/aliases/luxagent.dev');assert(promoted);
-  return Response.json({alias:'luxagent.dev',projectId:'prj_test',deploymentId:'dpl_test'});
+  assert.equal(url.pathname,'/v4/aliases/luxagent.dev');
+  return Response.json({alias:'luxagent.dev',projectId:'prj_test',deploymentId:promoted?'dpl_test':'dpl_old'});
 };`,
   );
   const run = (script: string, mode?: string, overrides = {}) =>
@@ -93,7 +98,11 @@ globalThis.fetch=async(input,options={})=>{
         fileURLToPath(new URL(`../scripts/${script}`, import.meta.url)),
         ...(mode ? [mode] : []),
       ],
-      { cwd: directory, env: { ...env, ...overrides }, timeout: 15000 },
+      {
+        cwd: directory,
+        env: { ...env, RELEASE_TEST_MODE: mode, ...overrides },
+        timeout: 15000,
+      },
     );
   try {
     await assert.rejects(
@@ -105,13 +114,17 @@ globalThis.fetch=async(input,options={})=>{
       join(directory, "test-results/checked-worker.json"),
       JSON.stringify({ sha, image: "sha256:" + "c".repeat(64) }),
     );
+    await assert.rejects(
+      run("release.mjs", "prepare", { QUEUE_RELEASE: "false" }),
+      /Only queued production releases/,
+    );
     await run("release.mjs", "prepare");
     const prepared = JSON.parse(
       await readFile(join(directory, "release-receipt.json"), "utf8"),
     );
     assert.equal(prepared.promoted, false);
     assert.equal(prepared.testedWorkerId, "sha256:" + "c".repeat(64));
-    await run("release.mjs", "promote", { GITHUB_EVENT_NAME: "workflow_run" });
+    await run("release.mjs", "promote");
     const receipt = JSON.parse(
       await readFile(join(directory, "release-receipt.json"), "utf8"),
     );
@@ -123,7 +136,7 @@ globalThis.fetch=async(input,options={})=>{
       JSON.stringify({ sha, image: "c".repeat(64) }),
     );
     await run("release.mjs", "prepare", { IMAGE_PREFIX: "" });
-    await run("release.mjs", "promote", { GITHUB_EVENT_NAME: "workflow_run" });
+    await run("release.mjs", "promote");
     assert.equal(
       JSON.parse(
         await readFile(join(directory, "release-receipt.json"), "utf8"),
@@ -134,9 +147,7 @@ globalThis.fetch=async(input,options={})=>{
       join(directory, "release-receipt.json"),
       JSON.stringify({ ...prepared, sha: "d".repeat(40) }),
     );
-    await assert.rejects(
-      run("release.mjs", "promote", { GITHUB_EVENT_NAME: "workflow_run" }),
-    );
+    await assert.rejects(run("release.mjs", "promote"));
     await mkdir("test-results/release", { recursive: true });
     await writeFile(
       "test-results/release/offline-receipt.json",

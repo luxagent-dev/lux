@@ -53,12 +53,13 @@ export function repairFilePath(path: string) {
           (part) =>
             !part || part === "." || part === ".." || part.startsWith("."),
         ) &&
+      // oxlint-disable-next-line no-control-regex -- Reject control characters in untrusted paths or commands.
       !/[\\\u0000-\u001f]/.test(path),
     "Invalid repair file path.",
   );
   ensure(
     path === "scripts/lux-regression.mts" ||
-      /^(src|browser)\/[A-Za-z0-9_/@.\[\]-]+$/.test(path),
+      /^(src|browser)\/[A-Za-z0-9_/@.[\]-]+$/.test(path),
     "Only source files and the regression check can change.",
   );
   return path;
