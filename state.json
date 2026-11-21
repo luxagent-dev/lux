@@ -1180,7 +1180,7 @@
     {
       "number": 184,
       "head": "5f2b10ef541d3338c984a4f4ed840d51a3dc30aa",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-11-21T14:58:21.511Z",
       "separateRelease": true,
       "checkId": 136883654444,
@@ -1191,7 +1191,10 @@
         "base": "e4d2d8c1b9c05b9605a66a63c8df4e938b6df9f2",
         "head": "5f2b10ef541d3338c984a4f4ed840d51a3dc30aa",
         "branch": "lux-queue/candidate/184-5f2b10ef541d-e4d2d8c1b9c0"
-      }
+      },
+      "integrationRunId": 44918520745,
+      "integrationConclusion": "failure",
+      "error": "Integration checks failed."
     },
     {
       "number": 150,
