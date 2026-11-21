@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { Queue } from "./queue-core.mjs";
 import { GithubQueue, repository } from "./queue-github.mjs";
-import { reconcileRelease } from "./queue-reconcile.mjs";
 
 const mode = process.argv[2];
 if (mode === "abandon") {
@@ -68,7 +67,7 @@ if (["submit", "retry", "status"].includes(mode)) {
       { stdio: "inherit" },
     );
     console.log(
-      "Submitted. Use npm run queue:status to read merge and production results.",
+      "Submitted. Use bun run queue:status to read merge and production results.",
     );
   } else {
     const file = JSON.parse(
@@ -190,11 +189,6 @@ if (mode === "controller") {
       ref: "main",
     });
   }
-} else if (mode === "reconcile-release") {
-  await reconcileRelease(cloud, queue, state);
-  await cloud.api("/actions/workflows/queue.yml/dispatches", "POST", {
-    ref: "main",
-  });
 } else if (mode === "abandon-release") {
   await queue.abandonRelease();
   await cloud.api("/actions/workflows/queue.yml/dispatches", "POST", {

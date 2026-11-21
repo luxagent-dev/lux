@@ -1,10 +1,11 @@
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import "node:child_process";
+import "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -15,14 +16,6 @@ await mkdir(output, { recursive: true });
 const app = await createLux({ directory, port: 0, worker: false });
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
-);
-const bin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(bin)), "../src/index.js")
 );
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const reports: unknown[] = [];

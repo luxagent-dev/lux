@@ -339,11 +339,13 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         autonomousReportSchema.parse(JSON.parse(safeAnswer)),
       );
     } catch (error) {
-      if (!(
-        error instanceof SyntaxError ||
-        error instanceof ZodError ||
-        (error instanceof UserError && error.status === 400)
-      ))
+      if (
+        !(
+          error instanceof SyntaxError ||
+          error instanceof ZodError ||
+          (error instanceof UserError && error.status === 400)
+        )
+      )
         throw error;
       reportError =
         "The agent report could not be saved as actionable findings. Review the saved output.";

@@ -1,9 +1,10 @@
+import { checkPage } from "./ui-audit.ts";
 import { chromium, type Locator } from "playwright";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import "node:child_process";
+import "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createLux } from "./local-server.ts";
 import { isDefaultScope } from "../src/scope.ts";
@@ -148,14 +149,6 @@ try {
   assert(await page.getByLabel("Agent name").isHidden());
   assert(await page.getByLabel("Run frequency").isHidden());
   assert(await page.getByLabel("Projected cost limit (USD)").isVisible());
-  const lintBin = execFileSync(
-    "npm",
-    ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-    { encoding: "utf8" },
-  ).trim();
-  const { checkPage } = await import(
-    resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-  );
   const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
   const setupReports: unknown[] = [];
   for (const width of [390, 1440]) {
@@ -1614,6 +1607,7 @@ try {
     .click();
   assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
   await scopeToggle.click();
+  await waitForMotion();
   assert.equal(await page.getByLabel("Request path").count(), 0);
   await page.getByRole("button", { name: "Add scope rule" }).click();
   await page.getByLabel("Request path").fill("/restricted");

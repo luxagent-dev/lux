@@ -10,7 +10,7 @@ import { settlePrepaid } from "../src/prepaid.ts";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { agentSchema, projectSchema } from "../src/domain.ts";
+import { projectSchema } from "../src/domain.ts";
 import { enqueue } from "../src/hosted-runs.ts";
 import { accountProvider, checkModelAccess } from "../src/account-openai.ts";
 import { savedPrepaidRun } from "./saved-prepaid-run.ts";

@@ -1,4 +1,3 @@
-import { releasePaymentMethod } from "./release-payment.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 
@@ -12,7 +11,6 @@ for (const key of [
 ])
   assert(process.env[key], `Missing ${key}.`);
 assert.match(process.env.FLY_APP, /^lux-[a-z0-9-]+$/);
-const paymentMethod = releasePaymentMethod();
 const checks = [
   [
     "Vercel project",
@@ -26,7 +24,7 @@ const checks = [
   ],
   [
     "Acceptance account",
-    `https://luxagent.dev/api/v1/account/${paymentMethod === "prepaid" ? "billing" : "openai-key"}`,
+    "https://luxagent.dev/api/v1/account/billing",
     process.env.LUX_RELEASE_API_TOKEN,
   ],
 ];
@@ -43,13 +41,7 @@ await Promise.all(
       assert.equal(detail.id, process.env.VERCEL_PROJECT_ID);
       assert.equal(detail.accountId, process.env.VERCEL_ORG_ID);
     }
-    if (name === "Acceptance account" && paymentMethod === "customer_key") {
-      assert(
-        detail.configured && detail.validated && !detail.managed,
-        "Save a validated OpenAI key in the acceptance account and enable customer-key billing before release. No key is copied automatically.",
-      );
-    }
-    if (name === "Acceptance account" && paymentMethod === "prepaid") {
+    if (name === "Acceptance account") {
       assert.equal(detail.enabled, true, "Prepaid billing is unavailable.");
       assert.equal(
         detail.cardPresent,

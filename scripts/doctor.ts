@@ -37,7 +37,7 @@ console.log(
 console.log(
   localMissing.length
     ? `Local run missing: ${localMissing.join(", ")}`
-    : "Local sign-in settings: present. Run npm run start:local to check local services.",
+    : "Local sign-in settings: present. Run bun run start:local to check local services.",
 );
 console.log(
   hostedMissing.length

@@ -116,7 +116,7 @@ function validTarget(kind: WebhookKind, value: string) {
           url.protocol === "http:" &&
           (url.hostname === "localhost" ||
             url.hostname === "[::1]" ||
-            /^127\./.test(url.hostname))),
+            url.hostname.startsWith("127."))),
       "Webhook URLs must use HTTPS.",
     );
   return url.toString();
@@ -602,7 +602,10 @@ type AlertEvent =
   | {
       id: string;
       type:
-        "webhook.test" | "run.failed" | "schedule.completed" | "cost.threshold";
+        | "webhook.test"
+        | "run.failed"
+        | "schedule.completed"
+        | "cost.threshold";
       createdAt: string;
       summary?: string;
       run?: { id: string };
@@ -732,7 +735,7 @@ export function chatAlert(
     };
   }
   const clean = (value: string) =>
-    value.replace(/([\\*_~|`>\[\]()])/g, "\\$1").replaceAll("@", "＠");
+    value.replace(/([\\*_~|`>[\]()])/g, "\\$1").replaceAll("@", "＠");
   const components: Record<string, unknown>[] = [
     {
       type: 10,

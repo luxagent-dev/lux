@@ -1,0 +1,45 @@
+name: Locked dependencies
+description: Restore the exact dependency tree seeded by main
+outputs:
+  cache-hit:
+    description: Whether the exact locked dependency tree was restored
+    value: ${{ steps.dependencies.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: 1.4.5
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24.19.0
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      id: dependencies
+      with:
+        path: node_modules
+        key: deps-v2-bun1.4.5-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock') }}
+    - if: steps.dependencies.outputs.cache-hit != 'true'
+      shell: bash
+      run: bun install --frozen-lockfile
+    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+      with:
+        path: node_modules
+        key: ${{ steps.dependencies.outputs.cache-primary-key }}
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+      with:
+        path: node_modules
+        key: ${{ steps.dependencies.outputs.cache-primary-key }}
+        lookup-only: true
+        fail-on-cache-miss: true
+    - shell: bash
+      run: |
+        mkdir -p test-results
+        node --input-type=module - <<'JS'
+        import {writeFileSync} from 'node:fs';
+        writeFileSync('test-results/ci-dependencies.json',JSON.stringify({hit:process.env.CACHE_HIT==='true',key:process.env.CACHE_KEY,node:process.version},null,2)+'\n');
+        JS
+      env:
+        CACHE_HIT: ${{ steps.dependencies.outputs.cache-hit }}
+        CACHE_KEY: ${{ steps.dependencies.outputs.cache-primary-key }}

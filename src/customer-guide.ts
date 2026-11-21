@@ -180,19 +180,12 @@ export const customerGuide = {
       "write",
       "Set {thresholdCents} to a positive USD cent amount, or null to disable. Estimates include model and worker use for runs started in the UTC month. One alert is sent per month to connected destinations.",
     ],
-    ...[
-      [
-        "PUT",
-        "/account/openai-key",
-        "credentials",
-        "Validate and save {apiKey}",
-      ],
-      [
-        "DELETE",
-        "/account/openai-key",
-        "credentials",
-        "Remove the saved key after run cleanup",
-      ],
+    ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
+    [
+      "DELETE",
+      "/account/openai-key",
+      "credentials",
+      "Remove the saved key after run cleanup",
     ],
     [
       "GET",

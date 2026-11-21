@@ -1,10 +1,11 @@
+import { checkPage } from "./ui-audit.ts";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, mkdir, readFile, writeFile } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import "node:child_process";
+import "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -73,14 +74,6 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 960 },
   });
-  const lintBin = execFileSync(
-    "npm",
-    ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-    { encoding: "utf8" },
-  ).trim();
-  const { checkPage } = await import(
-    resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-  );
   const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
   const output = "test-results/evidence-first";
   await mkdir(output, { recursive: true });

@@ -1,8 +1,8 @@
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
-import { join, dirname, resolve } from "node:path";
-import { realpathSync } from "node:fs";
-import { execFile, execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
@@ -105,14 +105,6 @@ const browser = await chromium.launch(
 );
 const reports: any[] = [];
 // Lintapple is resolved from the installed CLI package without adding a dependency.
-const lintBin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 try {
   for (const width of [390, 1440])
@@ -235,16 +227,8 @@ try {
     ["finding", `#finding/${finding.id}`],
   ]) {
     const value = await promisify(execFile)(
-      "npm",
-      [
-        "run",
-        "--silent",
-        "lint:ui",
-        "--",
-        "--ready",
-        ".repair-panel",
-        "--json",
-      ],
+      "bun",
+      ["run", "--silent", "lint:ui", "--ready", ".repair-panel", "--json"],
       {
         env: { ...process.env, LUX_UI_URL: app.origin + "/" + hash },
         timeout: 60000,

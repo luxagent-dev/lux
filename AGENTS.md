@@ -9,8 +9,6 @@
 ## Agent Parity
 
 - Ensure that all new user-facing functionality you add is accessible by agents, unless there is a good reason not to make it agent-accessible.
-- Treat every surface as a first-class interface: web, Discord, Slack, CLI, API, and any others. Provide the same capabilities, rules, results, and run controls across them, with a clear experience suited to each surface.
-- Keep shared behavior in one implementation so surfaces cannot drift. Verify affected surfaces together when changing shared functionality; do not leave a surface with missing features or inconsistent behavior.
 
 ## Language
 
@@ -69,22 +67,6 @@ Do not refactor for its own sake. Refactor only when it supports the current tas
 - If you must test a system in isolation, first write down all the ways it could fail, then write the code.
 
 ## Lux-specific rules
-
-### Product direction
-
-- Lux's purpose is to autonomously find reproducible bugs in software with minimal setup.
-- Use a standard Codex agent session, a short Lux system prompt, and optional user instructions as the foundation.
-- Let the agent choose how to investigate. Add custom orchestration only when real runs demonstrate a need.
-- Focus infrastructure on access, accounts, credentials, execution, evidence, and run controls. Reuse provider capabilities.
-- Keep setup simple: a target, necessary access, and optional instructions. Avoid requiring users to describe every endpoint or workflow.
-- Judge effectiveness by useful, reproducible findings and their evidence. Do not claim complete coverage.
-- Prefer removing unnecessary machinery over adding abstractions, configuration, or dependencies.
-- Keep the interface ruthlessly simple: a feed of suggested bug fixes showing only what the user immediately needs to understand the problem, its impact, the evidence, and the proposed fix. Remove filler, decorative metadata, redundant explanations, and AI slop.
-- Report only actionable, user-facing bugs with a demonstrated problem, tangible user impact, and a concrete fix worth making. Prefer simple fixes supported by strong evidence. Omit speculative issues, subjective preferences, and cleanup without user benefit.
-- Develop and test locally without paid calls wherever possible. Before paid testing, agree on a spending allowance; an available balance is not permission to spend it.
-- Keep paid tests short and sequential. Record usage, avoid duplicate sessions and unnecessary reruns, and release paid resources promptly.
-
-### Development constraints
 
 Never create or edit any .MD files.
 

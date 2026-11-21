@@ -264,7 +264,8 @@ export class Store {
         "SELECT state,result FROM calls WHERE run_id=? AND phase=? AND call_id=?",
       )
       .get(runId, phase, callId) as
-      { state: string; result: string | null } | undefined;
+      | { state: string; result: string | null }
+      | undefined;
   }
   beginCall(runId: string, phase: string, callId: string) {
     this.db

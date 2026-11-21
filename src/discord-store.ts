@@ -64,7 +64,8 @@ export class DiscordStore {
   setting(key: string) {
     return (
       this.db.prepare("SELECT value FROM settings WHERE key=?").get(key) as
-        { value: string } | undefined
+        | { value: string }
+        | undefined
     )?.value;
   }
   set(key: string, value: string) {

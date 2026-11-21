@@ -4,6 +4,7 @@ const argument = z
   .string()
   .min(1)
   .max(500)
+  // oxlint-disable-next-line no-control-regex -- Reject control characters in untrusted paths or commands.
   .refine((value) => !/[\u0000-\u001f]/.test(value));
 const program = z.string().regex(/^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/);
 const packageName = z

@@ -274,7 +274,7 @@ export class GithubQueue {
   async download(runId, name) {
     const directory = await mkdtemp(join(tmpdir(), "lux-queue-artifact-"));
     try {
-      const { QUEUE_APP_PRIVATE_KEY: unusedKey, ...environment } = process.env;
+      const { QUEUE_APP_PRIVATE_KEY: _unusedKey, ...environment } = process.env;
       execFileSync(
         "gh",
         [
@@ -367,7 +367,7 @@ export class GithubQueue {
         : "in_progress",
       output: {
         title: message,
-        summary: `State: ${phase}. Queue entry: #${entry.number} at ${entry.head}. Use npm run queue:status for the durable record.`,
+        summary: `State: ${phase}. Queue entry: #${entry.number} at ${entry.head}. Use bun run queue:status for the durable record.`,
       },
     };
     if (check.status === "completed")

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
-import { agentSchema, projectSchema } from "../src/domain.ts";
+import { agentSchema } from "../src/domain.ts";
 import type { Finding, Run } from "../src/domain.ts";
 import { AgentsAPI } from "../src/provider.ts";
 

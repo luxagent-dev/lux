@@ -42,7 +42,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
     if (req.method === "POST") writes++;
     res.setHeader("content-type", "text/html");
     res.end(
-      '<button id="save" onclick="document.querySelector(\"#result\").textContent=\"Saved\"">Save</button><p id="result">Changes were lost</p>',
+      '<button id="save" onclick="document.querySelector("#result").textContent="Saved"">Save</button><p id="result">Changes were lost</p>',
     );
   });
   await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));

@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import { APIConnectionTimeoutError } from "openai";
 import assert from "node:assert/strict";
-import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { isDefaultScope } from "../src/scope.ts";
 import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
@@ -112,14 +113,19 @@ test("Fly retries one uncertain creation with the same machine name", async () =
 test(
   "hosted storage, admission, worker boundaries, evidence and lifecycle",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
-  async () => {
+  async (t) => {
     const url = process.env.LUX_TEST_DATABASE_URL!;
     assert.match(
       new URL(url).pathname,
       /^\/lux_test_[a-z0-9_]+$/,
       "Use a disposable test database.",
     );
-    process.env.DATABASE_URL = url;
+    const admin = new Pool({ connectionString: url });
+    const schema = `hosted_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const isolated = new URL(url);
+    isolated.searchParams.set("options", `-c search_path=${schema}`);
+    process.env.DATABASE_URL = isolated.toString();
     process.env.LUX_TEST_TRANSPORT = "1";
     process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "local-test";
@@ -136,25 +142,23 @@ test(
     process.env.AWS_SECRET_ACCESS_KEY = "local-test-only";
     process.env.S3_BUCKET = "lux-test";
     const pool = database();
-    await pool.query(
-      await readFile(
-        new URL("../migrations/001_hosted.sql", import.meta.url),
-        "utf8",
-      ),
+    t.after(async () => {
+      try {
+        await pool.end();
+      } finally {
+        try {
+          await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+        } finally {
+          await admin.end();
+        }
+      }
+    });
+    assert.equal(
+      (await pool.query("SELECT current_schema() AS schema")).rows[0].schema,
+      schema,
     );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/003_openai_keys.sql", import.meta.url),
-        "utf8",
-      ),
-    );
+    await migrate(pool);
     const objects = new Map<string, Buffer>();
-    await pool.query(
-      await readFile(
-        new URL("../migrations/002_customer_access.sql", import.meta.url),
-        "utf8",
-      ),
-    );
     let objectReads = 0;
     const s3 = createServer(async (req, res) => {
       assert.match(req.headers.authorization || "", /^AWS4-HMAC-SHA256 /);
@@ -267,138 +271,6 @@ test(
     const webhookAddress = webhookServer.address();
     assert(webhookAddress && typeof webhookAddress === "object");
     const webhookUrl = `http://127.0.0.1:${webhookAddress.port}/findings?private=value`;
-    await pool.query(
-      await readFile(
-        new URL("../migrations/004_agent_connections.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/005_account_allowances.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/006_outgoing_webhooks.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/007_finding_history.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/008_linear.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/009_retired_rpc.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/010_webhook_notifications.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/011_finding_queue.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/012_cost_observability.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/013_multiple_webhooks.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/014_chat_connections.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/015_run_webhook_events.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/016_state_revision.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/017_discord_run_threads.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/018_prepaid_credits.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/019_slack_action_identity.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/020_github_deployments.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/021_slack_run_threads.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/022_evidence_retention.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/023_cost_alerts.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/024_slack_mentions.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await pool.query(
-      await readFile(
-        new URL("../migrations/025_agent_traces.sql", import.meta.url),
-        "utf8",
-      ),
-    );
     const owner = `test:${randomUUID()}`,
       alice = new PostgresStore(owner),
       bob = new PostgresStore(`test:${randomUUID()}`);
@@ -3318,7 +3190,6 @@ test(
       await new Promise<void>((r) => server.close(() => r()));
       await new Promise<void>((r) => webhookServer.close(() => r()));
       await new Promise<void>((r) => s3.close(() => r()));
-      await pool.end();
     }
   },
 );

@@ -1,8 +1,8 @@
+import { checkPage, expectUI, profileUi } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
-import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import { execFileSync, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
@@ -10,6 +10,7 @@ import { createLux } from "./local-server.ts";
 import { listReviews, decideReview } from "../src/reviews.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-reviews-"));
 const output = "artifacts/reviews/ui";
+const measure = profileUi(output);
 const headingOnly = process.argv.includes("--heading-only");
 const tooltipsOnly = process.argv.includes("--tooltips-only");
 const recordFindings = process.argv.includes("--record-findings");
@@ -215,17 +216,6 @@ app.server.on("request", async (req, res) => {
   }
   return original(req, res);
 });
-const lintBin = execFileSync(
-  "npm",
-  ["exec", "--yes", "--package=lintapple@0.1.17", "--", "which", "lintapple"],
-  { encoding: "utf8" },
-).trim();
-const { checkPage } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/index.js")
-);
-const { expectUI } = await import(
-  resolve(dirname(realpathSync(lintBin)), "../src/playwright.js")
-);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
@@ -282,34 +272,18 @@ try {
             .filter((a) => a.effect?.getTiming().iterations !== Infinity)
             .every((a) => a.playState === "finished");
         });
-        let report = await checkPage(page, policy);
-        if (
-          report.findings.length &&
-          report.findings.every(
-            (finding: any) => finding.status === "unresolved",
-          )
-        ) {
-          await writeFile(
-            `${output}/${width}-${theme}-${state}-initial.json`,
-            JSON.stringify(report, null, 2),
-          );
-          await page.waitForFunction(async () => {
-            await new Promise((r) =>
-              requestAnimationFrame(() => requestAnimationFrame(r)),
-            );
-            return true;
-          });
-          report = await checkPage(page, policy);
-        }
+        const report = await measure("audit", () => checkPage(page, policy));
         reports.push({ width, theme, state, ...report });
         await writeFile(
           `${output}/${width}-${theme}-${state}.json`,
           JSON.stringify(report, null, 2),
         );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
+        await measure("screenshot", () =>
+          page.screenshot({
+            path: `${output}/${width}-${theme}-${state}.png`,
+            fullPage: true,
+          }),
+        );
         if (!headingOnly && !tooltipsOnly && !recordFindings)
           assert.deepEqual(
             report.findings,
@@ -1352,12 +1326,11 @@ try {
   reset();
   if (!headingOnly && !tooltipsOnly && !recordFindings) {
     const result = await promisify(execFile)(
-      "npm",
+      "bun",
       [
         "run",
         "--silent",
         "lint:ui",
-        "--",
         "--ready",
         "[data-review-ready]",
         "--interactions",

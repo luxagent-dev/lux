@@ -9,7 +9,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [controller, abandon-release, reconcile-release]
+        options: [controller, abandon-release]
         default: controller
 concurrency:
   group: lux-queue-control
@@ -19,7 +19,7 @@ permissions:
 jobs:
   control:
     if: vars.QUEUE_ENABLED == 'true'
-    runs-on: ${{ vars.CI_RUNNER_PROVIDER == 'mini' && 'mini-linux' || (vars.CI_RUNNER_PROVIDER == 'macbook' && 'lux-macbook' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: Queue control
     steps:

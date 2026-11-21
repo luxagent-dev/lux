@@ -24,7 +24,7 @@ import {
 } from "../src/domain.ts";
 import { defaultScope, HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
 import { schemas } from "../src/tools.ts";
-import type { Evidence, Run } from "../src/domain.ts";
+import type { Evidence } from "../src/domain.ts";
 import type { PendingAction, ToolResult } from "../src/provider.ts";
 import { isPublicAddress, safeRequest } from "../src/network.ts";
 import { createTarget } from "./target.ts";

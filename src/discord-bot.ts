@@ -929,11 +929,13 @@ export async function runDiscordBot() {
                 `ack-${response.id}`,
               );
           } catch (error) {
-            if (!(
-              error instanceof Error &&
-              "code" in error &&
-              error.code === 10008
-            ))
+            if (
+              !(
+                error instanceof Error &&
+                "code" in error &&
+                error.code === 10008
+              )
+            )
               throw error;
             const reply = await send(
               decodeDiscordResponse(response.response),
@@ -965,11 +967,13 @@ export async function runDiscordBot() {
               await edit(watch.progress_id, result, `ack-${watch.id}`);
               store.progress(watch.id, state);
             } catch (error) {
-              if (!(
-                error instanceof Error &&
-                "code" in error &&
-                error.code === 10008
-              ))
+              if (
+                !(
+                  error instanceof Error &&
+                  "code" in error &&
+                  error.code === 10008
+                )
+              )
                 throw error;
               // A deleted progress card must not prevent the final report.
             }
