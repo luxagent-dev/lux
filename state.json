@@ -2231,10 +2231,18 @@
       "number": 200,
       "head": "28d1528bc748497d3f5fece11e5b5ef25a3e0afe",
       "devSha": "28d1528bc748497d3f5fece11e5b5ef25a3e0afe",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-21T23:44:51.055Z",
       "separateRelease": false,
-      "checkId": 137026600350
+      "checkId": 137026600350,
+      "base": "691b15fce2f0270ba6d8058faec6b60584aba3b8",
+      "candidate": {
+        "sha": "6900783cd147abb3bd6f2a197b85e88d7a96c369",
+        "tree": "7dcd6d38c80de6449aa395b5fe36a308cabc6502",
+        "base": "691b15fce2f0270ba6d8058faec6b60584aba3b8",
+        "head": "28d1528bc748497d3f5fece11e5b5ef25a3e0afe",
+        "branch": "lux-queue/candidate/200-28d1528bc748-691b15fce2f0"
+      }
     }
   ],
   "release": null,
