@@ -1344,10 +1344,12 @@
     {
       "number": 181,
       "head": "e61eeb85919f4209259cace290a56829acb76d5f",
-      "phase": "queued",
+      "phase": "failed",
       "queuedAt": "2026-11-21T16:26:46.318Z",
       "separateRelease": true,
-      "checkId": 136907862494
+      "checkId": 136907862494,
+      "base": "a8646a5aabcdb782178f63eee83f4c6322ef88c1",
+      "error": "GitHub POST /merges failed (409)."
     }
   ],
   "release": null,
