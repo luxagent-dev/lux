@@ -1097,10 +1097,11 @@
     {
       "number": 181,
       "head": "b5299ccd2494a011418db51d1127dac8b5602465",
-      "phase": "queued",
+      "phase": "failed",
       "queuedAt": "2026-11-21T01:33:58.549Z",
       "separateRelease": true,
-      "checkId": 136681821523
+      "checkId": 136681821523,
+      "error": "The submitted pull request head changed or closed. Submit its new head."
     },
     {
       "number": 150,
