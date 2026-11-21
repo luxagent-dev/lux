@@ -9,8 +9,13 @@ on:
     inputs:
       operation:
         type: choice
-        options: [controller, abandon-release, reconcile-release]
+        options:
+          [controller, abandon-release, reconcile-release, retry-preparation]
         default: controller
+      release_run_id:
+        description: Failed preparation workflow run to return to pending
+        type: string
+        required: false
 concurrency:
   group: lux-queue-control
   queue: max
@@ -37,6 +42,7 @@ jobs:
         env:
           LUX_BATCH_RELEASE_ENABLED: ${{ vars.LUX_BATCH_RELEASE_ENABLED }}
           QUEUE_OPERATION: ${{ inputs.operation || 'controller' }}
+          QUEUE_RETRY_RELEASE_OWNER: ${{ inputs.release_run_id }}
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
           QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
           QUEUE_APP_SLUG: ${{ vars.QUEUE_APP_SLUG }}
