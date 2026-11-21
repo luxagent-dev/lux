@@ -1,3 +1,4 @@
+import { acceptanceRunLimitMicros } from "./release-allowance.mjs";
 import { requireAcceptanceAllowance } from "./release-allowance.mjs";
 import { releasePaymentMethod } from "./release-payment.mjs";
 import assert from "node:assert/strict";
@@ -59,7 +60,7 @@ await Promise.all(
         "The acceptance account needs a payment card.",
       );
       assert(
-        detail.availableUsdMicros >= 100000,
+        detail.availableUsdMicros >= acceptanceRunLimitMicros,
         "The acceptance account needs $0.10. No automatic purchase is made.",
       );
     }

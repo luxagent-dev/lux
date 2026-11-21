@@ -46,7 +46,9 @@
     "lint": "oxlint --deny-warnings src web app scripts test",
     "prepare": "node scripts/install-hooks.mjs",
     "hooks:install": "node scripts/install-hooks.mjs",
-    "check:push": "node scripts/pre-push.mjs"
+    "check:push": "node scripts/pre-push.mjs",
+    "release:now": "node scripts/queue.mjs release-now",
+    "release:status": "node scripts/queue.mjs release-status"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
