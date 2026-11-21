@@ -533,8 +533,12 @@ try {
         await page.getByRole("button", { name: "More", exact: true }).click();
         await audit("mobile-navigation");
       }
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page
-        .getByRole("button", { name: "Review queue", exact: true })
+        .getByRole(width === 390 ? "button" : "menuitem", {
+          name: "Pull requests",
+          exact: true,
+        })
         .click();
       await page
         .getByRole("heading", {

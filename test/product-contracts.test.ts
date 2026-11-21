@@ -80,6 +80,7 @@ paths:
     },
   });
   const agent = agentSchema.parse({
+    mode: "first",
     projectId: "project",
     name: "Orders",
     task: "Check orders",
@@ -445,6 +446,7 @@ test("HTTP tool saves a contract mismatch with the response evidence", async () 
     const agent = store.insert(
       "agent",
       agentSchema.parse({
+        mode: "first",
         projectId: project.id,
         name: "Session check",
         task: "Check the session response",
@@ -572,6 +574,7 @@ test("contract expectations cannot escape agent scope", () => {
   assert.throws(
     () =>
       agentSchema.parse({
+        mode: "first",
         ...base,
         rules: [{ path: "/public", methods: ["GET"] }],
         expectations: [expectation],
@@ -588,6 +591,7 @@ test("contract expectations cannot escape agent scope", () => {
   assert.throws(
     () =>
       agentSchema.parse({
+        mode: "first",
         ...base,
         rules: [{ path: "/private", methods: ["GET"] }],
         expectations: Array.from({ length: 100 }, () => ({

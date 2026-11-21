@@ -409,8 +409,9 @@ try {
       }),
     }),
   );
+  await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await page
-    .locator(".quickstart-card")
+    .getByRole("region", { name: "Start a test from context" })
     .getByLabel("What should Lux test?")
     .fill("Find a bug in Directory https://docs.example.test/directory");
   await page.getByRole("button", { name: "Prepare test" }).click();
@@ -751,6 +752,7 @@ try {
       body: "Channel picker opened.",
     }),
   );
+  await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await page.locator("#new-agent").click();
   await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Agent name").fill("Alert setup");
@@ -782,6 +784,11 @@ try {
     .locator("#editor")
     .getByLabel("What should Lux test?")
     .fill("Invalid credentials must return 401.");
+  await page.getByRole("button", { name: /^Agent options/ }).click();
+  await choose(
+    page.getByLabel("Stop rule", { exact: true }),
+    "First issue report",
+  );
   await page.getByRole("button", { name: /^Limit test scope/ }).click();
   await page.getByRole("button", { name: "Add scope rule" }).click();
   const rule = page.locator(".scope-row").first();
@@ -789,7 +796,6 @@ try {
   await rule.getByLabel("Request path").fill("/api/login");
   await rule.getByRole("button", { name: "Options", exact: true }).click();
   await choose(rule.getByLabel("Write effect"), "Session");
-  await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.getByLabel("User role").fill("");
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
@@ -833,7 +839,7 @@ try {
   await page
     .getByRole("heading", { name: "Your OpenAI key", exact: true })
     .waitFor();
-  await page.getByText(/Validation checks access to gpt-6-luna\./).waitFor();
+  await page.getByText(/Validation checks access to gpt-6.2-sol\./).waitFor();
   assert.equal(
     (await pool.query("SELECT 1 FROM lux_jobs WHERE owner=$1", [owner]))
       .rowCount,
@@ -861,10 +867,9 @@ try {
       "sk-test-browser-openai",
     ),
   );
-  await pool.query(
-    "UPDATE lux_limits SET monthly_minutes=1450 WHERE owner=$1",
-    [owner],
-  );
+  await pool.query("UPDATE lux_limits SET monthly_minutes=25 WHERE owner=$1", [
+    owner,
+  ]);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByText("OpenAI access", { exact: true }).waitFor();
@@ -872,7 +877,7 @@ try {
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
-  await pool.query("UPDATE lux_limits SET monthly_minutes=30 WHERE owner=$1", [
+  await pool.query("UPDATE lux_limits SET monthly_minutes=25 WHERE owner=$1", [
     owner,
   ]);
   await openSetting("Credentials");
@@ -905,19 +910,36 @@ try {
     /0 \/ 1000 actions/,
   );
   const stoppingRunUrl = page.url();
+  let releaseUsage!: () => void, usageRequested!: () => void;
+  const usageHeld = new Promise<void>((resolve) => {
+    releaseUsage = resolve;
+  });
+  const usageStarted = new Promise<void>((resolve) => {
+    usageRequested = resolve;
+  });
+  await page.route(
+    "**/api/state",
+    async (route) => {
+      const response = await route.fetch();
+      usageRequested();
+      await usageHeld;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
   await openSetting("Usage and billing");
   await page.locator("#usage-ledger").waitFor();
   assert.equal(
     await page
       .getByRole("meter", { name: "Monthly minutes", exact: true })
       .getAttribute("aria-valuemax"),
-    "30",
+    "25",
   );
   assert.equal(
     await page
       .getByRole("meter", { name: "Monthly minutes", exact: true })
       .getAttribute("aria-valuenow"),
-    "30",
+    "25",
   );
   assert.equal(
     await page
@@ -927,7 +949,21 @@ try {
       .innerText(),
     "0",
   );
+  await usageStarted;
+  const refreshedRun = page.waitForResponse(
+    (response) =>
+      response
+        .url()
+        .endsWith(`/api/runs/${new URL(stoppingRunUrl).hash.split("/")[1]}`) &&
+      response.request().method() === "GET",
+  );
   await page.goto(stoppingRunUrl, { waitUntil: "domcontentloaded" });
+  // A completed Usage refresh may already have removed the cached run. Let
+  // that navigation load; otherwise retain the menu across the delayed read.
+  if (!(await page.getByText("Stopping", { exact: true }).isVisible())) {
+    releaseUsage();
+    await (await refreshedRun).finished();
+  }
   await page.getByText("Stopping", { exact: true }).waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(
@@ -935,7 +971,30 @@ try {
       .getByRole("menuitem", { name: "Stop and clean up", exact: true })
       .isHidden(),
   );
-  await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
+  try {
+    await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
+    releaseUsage();
+    await (await refreshedRun).finished();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    assert(
+      await page
+        .getByRole("menuitem", { name: "Export", exact: true })
+        .isVisible(),
+      "An older Usage response must not replace the current run or close its menu.",
+    );
+  } catch (error) {
+    await page.screenshot({ path: "test-results/hosted-run-menu-failure.png" });
+    await writeFile(
+      "test-results/hosted-run-menu-failure.html",
+      await page.content(),
+    );
+    throw error;
+  }
   await page.keyboard.press("Escape");
   await openSetting("OpenAI key");
   assert.equal(

@@ -15,6 +15,7 @@ import { enqueue } from "../src/hosted-runs.ts";
 import { accountProvider, checkModelAccess } from "../src/account-openai.ts";
 import { savedPrepaidRun } from "./saved-prepaid-run.ts";
 import { hostedAPI, csrf } from "../src/hosted-api.ts";
+import { seal } from "../src/secrets.ts";
 
 test(
   "model selection reaches admission, provider sessions, and saved prices",
@@ -121,10 +122,10 @@ test(
         "project",
         projectSchema.parse({ origin: "https://example.com" }),
       );
-      const api = async (path: string, body: unknown) =>
+      const api = async (path: string, body: unknown, method = "POST") =>
         hostedAPI(
           new Request(`https://lux.test/api${path}`, {
-            method: "POST",
+            method,
             headers: {
               origin: "https://lux.test",
               "content-type": "application/json",
@@ -141,11 +142,13 @@ test(
       assert(invalid instanceof Error || invalid.status >= 400);
       for (const [model, input, cached, output] of [
         ["gpt-6-luna", 100000, 10000, 500000],
+        ["gpt-6.2-sol", 2000000, 100000, 10000000],
         ["gpt-6.1-sol", 2000000, 100000, 10000000],
         ["gpt-6.1-terra", 1000000, 50000, 5000000],
       ] as const) {
         const response = await api("/agents", {
           projectId: project.id,
+          mode: "first",
           model,
           maxMinutes: 1,
           maxCostCents: 100,
@@ -157,7 +160,7 @@ test(
           "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
           [store.owner],
         );
-        if (model !== "gpt-6-luna") {
+        {
           rejected = model;
           const preflight = await (
             await api(`/agents/${agent.id}/preflight`, {})
@@ -266,6 +269,81 @@ test(
           Math.ceil(((2 * 100 * (input + output)) / 1000000) * 1.3),
         );
       }
+      // Exercise the real Lux API contract used by release acceptance. Creating
+      // an agent leaves model unset; preflight resolves it, and PUT replaces
+      // the full agent settings. Admission must preserve the cheaper model.
+      process.env.LUX_BILLING_MODE = "customer_key";
+      await store.query(
+        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+        [store.owner, seal("sk-test-release", `${store.owner}:openai`)],
+      );
+      const created = await api("/agents", {
+        projectId: project.id,
+        mode: "coverage",
+        maxMinutes: 10,
+        maxActions: 20,
+        maxCostCents: 10,
+        intervalMinutes: 0,
+        requireCleanup: true,
+        notificationEvents: [],
+      });
+      assert.equal(created.status, 201);
+      const acceptanceAgent = await created.json();
+      assert.equal(acceptanceAgent.model, undefined);
+      const defaultPreflight = await (
+        await api(`/agents/${acceptanceAgent.id}/preflight`, {
+          paymentMethod: "customer_key",
+        })
+      ).json();
+      assert.equal(defaultPreflight.ready, true);
+      assert.equal(defaultPreflight.model, "gpt-6.2-sol");
+      const edited = await api(
+        `/agents/${acceptanceAgent.id}`,
+        { ...acceptanceAgent, model: "gpt-6-luna" },
+        "PUT",
+      );
+      assert.equal(edited.status, 200);
+      const cheapAgent = await edited.json();
+      for (const field of [
+        "projectId",
+        "mode",
+        "maxMinutes",
+        "maxActions",
+        "maxCostCents",
+        "intervalMinutes",
+        "requireCleanup",
+      ])
+        assert.equal(cheapAgent[field], acceptanceAgent[field]);
+      assert.deepEqual(cheapAgent.notificationEvents, []);
+      const cheapPreflight = await (
+        await api(`/agents/${cheapAgent.id}/preflight`, {
+          paymentMethod: "customer_key",
+        })
+      ).json();
+      assert.equal(cheapPreflight.ready, true);
+      assert.equal(cheapPreflight.model, "gpt-6-luna");
+      const inferenceCalls = requests.length;
+      const admitted = await api(`/agents/${cheapAgent.id}/runs`, {
+        paymentMethod: "customer_key",
+      });
+      assert.equal(admitted.status, 201);
+      const cheapRun = await admitted.json();
+      assert.equal(cheapRun.model, "gpt-6-luna");
+      assert.equal(cheapRun.snapshot.agent.maxCostCents, 10);
+      assert.equal(cheapRun.snapshot.agent.maxMinutes, 10);
+      assert.equal(
+        requests.length,
+        inferenceCalls,
+        "Model checks and admission must not start inference.",
+      );
+      const releaseModelTransition = {
+        passed: true,
+        defaultModel: defaultPreflight.model,
+        acceptanceModel: cheapRun.model,
+        maxCostCents: 10,
+        maxMinutes: 10,
+        additionalInferenceCalls: 0,
+      };
       await mkdir("test-results/model-selection", { recursive: true });
       await writeFile(
         "test-results/model-selection/acceptance.json",
@@ -274,6 +352,7 @@ test(
             command: "node --test test/model-selection.test.ts",
             passed: true,
             models: rows,
+            releaseModelTransition,
             requests,
           },
           null,

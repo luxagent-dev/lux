@@ -64,6 +64,7 @@ test("browser evidence reaches the provider and reports require fresh verificati
   const agent = store.insert(
     "agent",
     agentSchema.parse({
+      mode: "first",
       projectId: project.id,
       task: "Find a real document defect",
       maxActions: 50,

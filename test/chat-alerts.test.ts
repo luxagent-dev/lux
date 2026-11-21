@@ -58,6 +58,35 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
       origin: "https://example.com",
     },
   };
+  const suggested = {
+    ...event,
+    type: "finding.suspected" as const,
+    finding: {
+      ...finding,
+      status: "suspected" as const,
+      impact: "Customers cannot sign in.",
+      suggestedFix: "Return the saved session after successful sign-in.",
+    },
+  };
+  for (const kind of ["slack", "discord"] as const) {
+    const rendered = JSON.stringify(
+      chatAlert(
+        {
+          id: webhookId,
+          kind,
+          oauth_managed: false,
+          connected_user_id: null,
+          slack_team_id: null,
+          slack_channel_id: null,
+        },
+        suggested,
+        "",
+      ),
+    );
+    assert(rendered.includes(suggested.finding.impact));
+    assert(rendered.includes(suggested.finding.suggestedFix));
+    assert(!rendered.includes("Suspected issue"));
+  }
   const slack = chatAlert(
     {
       id: webhookId,
