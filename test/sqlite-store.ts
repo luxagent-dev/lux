@@ -157,8 +157,10 @@ export class Store {
       const patch = { ...changes } as Partial<Run>;
       if (
         !canTransitionRun(this.get("run", id), patch.state!, patch.continuation)
-      )
+      ) {
         delete patch.state;
+        delete patch.completedAt;
+      }
       changes = patch as typeof changes;
     }
     const row = {

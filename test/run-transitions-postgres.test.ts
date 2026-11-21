@@ -79,7 +79,10 @@ test(
         "cleaning",
       );
       const ended = await store.update("run", run.id, { state: "stopped" });
-      const stale = await other.update("run", run.id, { state: "running" });
+      const stale = await other.update("run", run.id, {
+        state: "running",
+        completedAt: new Date(Date.now() + 60000).toISOString(),
+      });
       assert.equal(stale.state, "stopped");
       assert.equal(stale.completedAt, ended.completedAt);
       const continuation = {

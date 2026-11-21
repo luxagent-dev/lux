@@ -265,8 +265,10 @@ export class PostgresStore implements Storage {
         : undefined;
     if (current) {
       const patch = { ...changes } as Partial<Run>;
-      if (!canTransitionRun(current, patch.state!, patch.continuation))
+      if (!canTransitionRun(current, patch.state!, patch.continuation)) {
         delete patch.state;
+        delete patch.completedAt;
+      }
       changes = patch as typeof changes;
     }
     const clean = { ...changes } as Record<string, unknown>;
