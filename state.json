@@ -2014,7 +2014,54 @@
       "d03454dc6af7c913cc55dd871964ed44f9e4faf6"
     ],
     "selectedAt": "2026-11-21T18:26:31.890Z",
-    "phase": "selected"
+    "phase": "selected",
+    "receipt": {
+      "sha": "1d030662ba21603b14758ff53f5aa2508f442200",
+      "image": "registry.fly.io/lux-gholtzap-workers@sha256:d03c8526bded7fab2a39b10a8f2cb09effa3ae4f642afea8868fa2ff9f188137",
+      "url": "https://lux-ef63m8txz-gholtzaps-projects.vercel.app",
+      "testedWorkerId": "d32c6b31a6360be9d70a6bb02ae0e47c5aed913e6c4d86db7994bafe485c6ea4",
+      "checkRunId": 44933861560,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "9086b66136aea1b18e5415f5c108c19ceabf2114",
+      "queueOwner": "44935523178",
+      "tree": "8c2c9f05d777609e56d49d1558e875311bd2bfc8",
+      "deploymentId": "dpl_9bXz1JPKbpPMR23HdmX6z9ViK3gT",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_9bXz1JPKbpPMR23HdmX6z9ViK3gT"
+    },
+    "acceptance": {
+      "sha": "1d030662ba21603b14758ff53f5aa2508f442200",
+      "passed": true,
+      "paymentMethod": "customer_key",
+      "approvedAllowanceCents": 100,
+      "testId": "baf6381c-7b6e-410d-8aa0-cf25c5958c5e",
+      "projectId": "6e17551f-f4fc-43ee-8cae-00198a5d0c99",
+      "agentId": "c563bb41-3fdf-424a-950a-538522ef8e64",
+      "runId": "60ae2f19-afb8-47e1-a614-2624494e37cf",
+      "workerImage": {
+        "machineId": "8d99224b236ed8",
+        "digest": "sha256:d03c8526bded7fab2a39b10a8f2cb09effa3ae4f642afea8868fa2ff9f188137",
+        "sourceSha": "1d030662ba21603b14758ff53f5aa2508f442200"
+      },
+      "evidenceId": "f417cbf0-4ea4-4d13-849b-581118843413",
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "estimatedMicros": 42823,
+      "chargeStable": true,
+      "usageStable": true,
+      "completedAt": "2026-11-21T18:34:31.345Z"
+    },
+    "outcome": {
+      "owner": "44935523178",
+      "sha": "1d030662ba21603b14758ff53f5aa2508f442200",
+      "mainSha": "9086b66136aea1b18e5415f5c108c19ceabf2114",
+      "tree": "8c2c9f05d777609e56d49d1558e875311bd2bfc8",
+      "attempt": 1,
+      "phase": "accepting",
+      "at": "2026-11-21T18:29:18.634Z"
+    }
   },
   "deployed": {
     "owner": "40583660166",
