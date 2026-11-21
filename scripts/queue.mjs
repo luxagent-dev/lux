@@ -289,6 +289,18 @@ if (["controller", "schedule"].includes(mode)) {
     admission.state === "ready"
   )
     await cloud.dispatchRelease();
+} else if (mode === "retry-preparation") {
+  assert.equal(
+    process.env.GITHUB_EVENT_NAME,
+    "workflow_dispatch",
+    "Retry preparation through its manual workflow.",
+  );
+  assert.equal(
+    process.env.QUEUE_PRODUCTION_HOLD,
+    "true",
+    "Keep production held while retrying preparation.",
+  );
+  await queue.retryPreparation(process.env.QUEUE_RETRY_RELEASE_OWNER);
 } else if (mode === "select-release") {
   const selected = await queue.selectRelease(process.env.GITHUB_RUN_ID, {
     held: admission.state === "held",

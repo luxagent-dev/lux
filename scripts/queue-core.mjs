@@ -4,10 +4,11 @@ import {
   batchReleaseAdmission,
   acceptanceRunLimitMicros,
 } from "./release-allowance.mjs";
+import { preAcceptanceCheckpoint } from "./queue-reconcile.mjs";
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
 /** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,error?:string}} Acceptance */
-/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,acceptanceReservedMicros?:number,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string}} Release */
+/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,acceptanceReservedMicros?:number,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
 /** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
@@ -273,6 +274,38 @@ export class Queue {
       "An operator requested one integration retry.",
     );
     return entry;
+  }
+  async retryPreparation(owner) {
+    assert(
+      /^\d+$/.test(owner || ""),
+      "Provide the failed preparation workflow run ID.",
+    );
+    assert(
+      !this.state.release,
+      "A production release still owns the release slot.",
+    );
+    const entries = this.state.entries.filter(
+      (entry) => entry.release?.owner === owner,
+    );
+    assert(entries.length, "No failed preparation matches this workflow run.");
+    for (const entry of entries) {
+      const release = entry.release;
+      assert(
+        entry.phase === "release-failed" &&
+          release?.passed === false &&
+          release.cleanupComplete === true &&
+          !release.acceptance?.runId &&
+          preAcceptanceCheckpoint(release, release.outcome),
+        "Retry requires confirmed cleanup and a matching checkpoint before paid acceptance.",
+      );
+    }
+    const at = new Date().toISOString();
+    for (const entry of entries) {
+      entry.phase = "merged";
+      entry.release.preparationRetryRequestedAt = at;
+    }
+    await this.save();
+    return entries;
   }
   async deferRelease(owner) {
     const release = this.state.release;
