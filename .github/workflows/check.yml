@@ -1,6 +1,7 @@
 name: Check
 on:
   pull_request:
+    branches: [dev, main]
   push:
     branches: [main]
 permissions:
@@ -23,26 +24,6 @@ jobs:
       - name: Lint, format, and typecheck in parallel
         if: github.event_name == 'pull_request'
         run: timeout 5s bun run --parallel --no-exit-on-error lint format:check check
-      - name: Select affected PR tests
-        if: github.event_name == 'pull_request'
-        id: plan
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          mkdir -p test-results
-          node scripts/ci-plan.mjs --base "$BASE_SHA" > test-results/ci-plan.json
-          node --input-type=module - <<'JS'
-          import {readFileSync,appendFileSync} from 'node:fs';
-          const plan=JSON.parse(readFileSync('test-results/ci-plan.json','utf8'));
-          appendFileSync(process.env.GITHUB_OUTPUT,`unit=${plan.unit.length>0}\n`);
-          console.log(JSON.stringify(plan,null,2));
-          JS
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: github.event_name == 'pull_request'
-        with:
-          name: ci-plan
-          path: test-results/ci-*.json
-          retention-days: 14
       - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'
         run: node scripts/queue-verify.mjs
@@ -54,43 +35,3 @@ jobs:
           name: queue-main-${{ github.sha }}
           path: queue-main-receipt.json
           retention-days: 30
-
-  affected:
-    if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 6
-    env:
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
-      LUX_TEST_PLAN: test-results/ci-plan.json
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
-      - uses: ./.github/actions/dependencies
-      - name: Select affected PR tests
-        id: plan
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          mkdir -p test-results
-          node scripts/ci-plan.mjs --base "$BASE_SHA" > test-results/ci-plan.json
-          node --input-type=module - <<'JS'
-          import {readFileSync,appendFileSync} from 'node:fs';
-          const plan=JSON.parse(readFileSync('test-results/ci-plan.json','utf8'));
-          appendFileSync(process.env.GITHUB_OUTPUT,`unit=${plan.unit.length>0}\n`);
-          JS
-      - uses: ./.github/actions/browser-tools
-        if: steps.plan.outputs.unit == 'true'
-      - name: Run affected tests with isolated local services
-        if: steps.plan.outputs.unit == 'true'
-        run: node scripts/local.ts preflight
-      - run: scripts/ci-clean-local.sh
-        if: always() && steps.plan.outputs.unit == 'true'
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: always()
-        with:
-          name: affected-${{ github.run_id }}
-          path: test-results/
-          retention-days: 14

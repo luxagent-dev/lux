@@ -6,7 +6,6 @@
       "name": "lux",
       "dependencies": {
         "@aws-sdk/client-s3": "^3.1131.0",
-        "@base-ui/react": "1.8.0",
         "@clerk/nextjs": "^7.9.2",
         "@cloudflare/kumo": "^2.13.2",
         "@modelcontextprotocol/sdk": "^1.27.1",

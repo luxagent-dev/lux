@@ -6,14 +6,10 @@ import {
   MODELS,
   type ModelId,
 } from "../src/models.ts";
-import { UsagePage } from "./usage.tsx";
-import { Reviews } from "./reviews.tsx";
-import { BugFeed } from "./bug-feed.tsx";
-
-import { Repairs } from "./repairs.tsx";
-
+import { BugFeed, type BugFeedResult } from "./bug-feed.tsx";
 import {
   Fragment,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -25,7 +21,6 @@ import {
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
@@ -38,8 +33,6 @@ import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import { Table } from "@cloudflare/kumo/components/table";
-import { Tabs } from "@cloudflare/kumo/components/tabs";
-import { Tooltip } from "@base-ui/react/tooltip";
 import {
   IconBugOutline18 as BugIcon,
   IconChevronLeftOutline18 as CaretLeftIcon,
@@ -56,14 +49,12 @@ import {
   IconPen3Outline18 as EditIcon,
 } from "nucleo-ui-essential-outline-18";
 import { regressionOutcome } from "../src/regression-result.ts";
-import { RegressionSettingsDialog } from "./regression-tests.tsx";
-import { TraceView } from "./trace.tsx";
 import {
   runLimits,
   hasCompleteRunCost,
   hasFixedRunBudget,
 } from "../src/run-limits.ts";
-import { scheduledRunLimit } from "../src/schedule.ts";
+import { scheduledRunLimit } from "../src/schedule-limits.ts";
 import type {
   Activity,
   Agent,
@@ -72,18 +63,8 @@ import type {
   Finding,
   Run,
 } from "../src/domain.ts";
-import {
-  BillingDialog,
-  ConfirmDialog,
-  ContinueRunDialog,
-  type Confirmation,
-  OpenAISettingsDialog,
-  PreflightDialog,
-  TokenDialog,
-  WorkspaceDialog,
-} from "./dialogs.tsx";
-import { ConnectionsDialog, DeploymentDialog } from "./chat-settings.tsx";
-import { EditorDialog, type EditorState } from "./editor.tsx";
+import type { Confirmation } from "./dialogs.tsx";
+import type { EditorState } from "./editor.tsx";
 import {
   confirmedFindingCounts,
   describeEvidence,
@@ -107,6 +88,7 @@ import {
 } from "./model.ts";
 import {
   EmptyState,
+  LocalDate,
   DialogFrame,
   ControlTooltip,
   StatusBadge,
@@ -116,10 +98,94 @@ import {
   type RunStartProgress,
 } from "./ui.tsx";
 
-import { AgentConnectionDialog } from "./agent-connection.tsx";
 import { QuickStart } from "./quickstart.tsx";
-import { LinearFindingDialog } from "./linear.tsx";
-import { FindingQueueSettingsDialog } from "./finding-queue-settings.tsx";
+
+import { DeferredContent } from "./deferred.tsx";
+
+const Checkbox = lazy(() =>
+  import("@cloudflare/kumo/components/checkbox").then((module) => ({
+    default: module.Checkbox,
+  })),
+);
+const Tabs = lazy(() =>
+  import("@cloudflare/kumo/components/tabs").then((module) => ({
+    default: module.Tabs,
+  })),
+);
+const UsagePage = lazy(() =>
+  import("./usage.tsx").then((module) => ({ default: module.UsagePage })),
+);
+const Reviews = lazy(() =>
+  import("./reviews.tsx").then((module) => ({ default: module.Reviews })),
+);
+const Repairs = lazy(() =>
+  import("./repairs.tsx").then((module) => ({ default: module.Repairs })),
+);
+const RegressionSettingsDialog = lazy(() =>
+  import("./regression-tests.tsx").then((module) => ({
+    default: module.RegressionSettingsDialog,
+  })),
+);
+const TraceView = lazy(() =>
+  import("./trace.tsx").then((module) => ({ default: module.TraceView })),
+);
+const BillingDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({ default: module.BillingDialog })),
+);
+const ConfirmDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({ default: module.ConfirmDialog })),
+);
+const ContinueRunDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({
+    default: module.ContinueRunDialog,
+  })),
+);
+const OpenAISettingsDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({
+    default: module.OpenAISettingsDialog,
+  })),
+);
+const PreflightDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({
+    default: module.PreflightDialog,
+  })),
+);
+const TokenDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({ default: module.TokenDialog })),
+);
+const WorkspaceDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({
+    default: module.WorkspaceDialog,
+  })),
+);
+const ConnectionsDialog = lazy(() =>
+  import("./chat-settings.tsx").then((module) => ({
+    default: module.ConnectionsDialog,
+  })),
+);
+const DeploymentDialog = lazy(() =>
+  import("./chat-settings.tsx").then((module) => ({
+    default: module.DeploymentDialog,
+  })),
+);
+const EditorDialog = lazy(() =>
+  import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
+);
+const AgentConnectionDialog = lazy(() =>
+  import("./agent-connection.tsx").then((module) => ({
+    default: module.AgentConnectionDialog,
+  })),
+);
+const LinearFindingDialog = lazy(() =>
+  import("./linear.tsx").then((module) => ({
+    default: module.LinearFindingDialog,
+  })),
+);
+const FindingQueueSettingsDialog = lazy(() =>
+  import("./finding-queue-settings.tsx").then((module) => ({
+    default: module.FindingQueueSettingsDialog,
+  })),
+);
 
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
@@ -135,15 +201,25 @@ type DialogName =
   | "deployment"
   | "connections";
 
-export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
-  const [state, setState] = useState<State>();
+export function Dashboard({
+  accountAction,
+  initialState,
+  initialError,
+  initialFeed,
+}: {
+  accountAction?: ReactElement;
+  initialState?: State;
+  initialError?: string;
+  initialFeed?: BugFeedResult;
+}) {
+  const [state, setState] = useState<State | undefined>(initialState);
   const [detail, setDetail] = useState<Detail>();
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
   const [route, setRoute] = useState<Route>({ name: "feed" });
   const routeRef = useRef(route);
   routeRef.current = route;
   const [notice, setNoticeState] = useState({
-    message: "",
+    message: initialError || "",
     variant: "error" as "error" | "default",
   });
   const setNotice = useCallback(
@@ -169,6 +245,10 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
     }
   }, []);
   const [alertAgentId, setAlertAgentId] = useState<string>();
+  const closeConnections = () => {
+    setDialog(undefined);
+    setAlertAgentId(undefined);
+  };
   const [deploymentAgentId, setDeploymentAgentId] = useState<string>();
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
@@ -176,7 +256,9 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const loading = useRef<Promise<void> | undefined>(undefined);
-  const stateRevision = useRef<string | undefined>(undefined);
+  const csrf = useRef<string | undefined>(initialState?.csrf);
+  const stateRevision = useRef<string | undefined>(initialState?.revision);
+  const initialRead = useRef(Boolean(initialState || initialError));
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
   );
@@ -190,7 +272,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
         method,
         headers: {
           "Content-Type": "application/json",
-          ...(state?.csrf ? { "X-Lux-Csrf": state.csrf } : {}),
+          ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
         },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
@@ -198,7 +280,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
       if (!response.ok) throw new Error(result.error || "Request failed.");
       return result;
     },
-    [state?.csrf],
+    [],
   );
 
   const refresh = useCallback(
@@ -216,6 +298,7 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           );
           if (!("unchanged" in next)) {
             stateRevision.current = next.revision;
+            csrf.current = next.csrf;
             // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
             setState(next);
           }
@@ -356,7 +439,10 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
           "",
           "/" + window.location.search + window.location.hash,
         );
-      setRoute(routeFromLocation(window.location));
+      const next = routeFromLocation(window.location);
+      setRoute((previous) =>
+        JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+      );
       setRunPage(1);
       setRunTab("overview");
     };
@@ -375,6 +461,10 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   }, []);
 
   useEffect(() => {
+    if (initialRead.current) {
+      initialRead.current = false;
+      return;
+    }
     void refresh(false, false, false);
   }, [refresh]);
 
@@ -516,8 +606,24 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
   if (!state)
     return (
       <main className="boot-screen">
-        <Loader />
-        <p>Loading your Lux workspace…</p>
+        {notice.message ? (
+          <>
+            <Banner title={notice.message} variant="error" />
+            <Button
+              onClick={() => {
+                setNotice("");
+                void refresh();
+              }}
+            >
+              Try again
+            </Button>
+          </>
+        ) : (
+          <>
+            <Loader />
+            <p>Loading your Lux workspace…</p>
+          </>
+        )}
       </main>
     );
 
@@ -629,188 +735,231 @@ export function Dashboard({ accountAction }: { accountAction?: ReactElement }) {
             </div>
           ) : null}
           <div id="content">
-            {route.name === "usage" ? (
-              <UsagePage
-                state={state}
-                request={request}
-                manageCredits={() => setDialog("billing")}
-                manageLimits={() => setDialog("workspace")}
-              />
-            ) : (
-              <WorkspaceView
-                route={route}
-                state={state}
-                detail={detail}
-                queueFinding={queueFinding}
-                search={search}
-                projectFilter={projectFilter}
-                setProjectFilter={setProjectFilter}
-                runPage={runPage}
-                setRunPage={setRunPage}
-                runTab={runTab}
-                setRunTab={setRunTab}
-                request={request}
-                act={act}
-                refresh={refresh}
-                openEditor={openEditor}
-                start={start}
-                startProgress={
-                  preflightAgent
-                    ? { agentId: preflightAgent, phase: startPhase }
-                    : undefined
-                }
-                notify={notify}
-                confirmChoice={confirmChoice}
-                openDeploymentConnection={(id) => {
-                  void request<{
-                    configured: boolean;
-                    installations: { installation_id: number }[];
-                  }>("/api/deployments/github")
-                    .then((settings) => {
-                      if (
-                        settings.configured &&
-                        !settings.installations.length
-                      ) {
-                        window.location.assign(
-                          `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
-                        );
-                      } else {
-                        setDeploymentAgentId(id);
-                        setDialog("deployment");
-                      }
-                    })
-                    .catch((cause) =>
-                      setNotice(
-                        cause instanceof Error
-                          ? cause.message
-                          : "Could not load GitHub deployments.",
-                      ),
-                    );
-                }}
-                resumeLinearFindingId={resumeLinearFindingId}
-                clearResumeLinearFinding={() =>
-                  setResumeLinearFindingId(undefined)
-                }
-              />
-            )}
+            <DeferredContent
+              key={route.name}
+              suspend={!["agents", "runs"].includes(route.name)}
+            >
+              {route.name === "usage" ? (
+                <UsagePage
+                  state={state}
+                  request={request}
+                  manageCredits={() => setDialog("billing")}
+                  manageLimits={() => setDialog("workspace")}
+                />
+              ) : (
+                <WorkspaceView
+                  route={route}
+                  state={state}
+                  initialFeed={
+                    !search &&
+                    !projectFilter &&
+                    state.revision === initialState?.revision
+                      ? initialFeed
+                      : undefined
+                  }
+                  detail={detail}
+                  queueFinding={queueFinding}
+                  search={search}
+                  projectFilter={projectFilter}
+                  setProjectFilter={setProjectFilter}
+                  runPage={runPage}
+                  setRunPage={setRunPage}
+                  runTab={runTab}
+                  setRunTab={setRunTab}
+                  request={request}
+                  act={act}
+                  refresh={refresh}
+                  openEditor={openEditor}
+                  start={start}
+                  startProgress={
+                    preflightAgent
+                      ? { agentId: preflightAgent, phase: startPhase }
+                      : undefined
+                  }
+                  notify={notify}
+                  confirmChoice={confirmChoice}
+                  openDeploymentConnection={(id) => {
+                    void request<{
+                      configured: boolean;
+                      installations: { installation_id: number }[];
+                    }>("/api/deployments/github")
+                      .then((settings) => {
+                        if (
+                          settings.configured &&
+                          !settings.installations.length
+                        ) {
+                          window.location.assign(
+                            `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+                          );
+                        } else {
+                          setDeploymentAgentId(id);
+                          setDialog("deployment");
+                        }
+                      })
+                      .catch((cause) =>
+                        setNotice(
+                          cause instanceof Error
+                            ? cause.message
+                            : "Could not load GitHub deployments.",
+                        ),
+                      );
+                  }}
+                  resumeLinearFindingId={resumeLinearFindingId}
+                  clearResumeLinearFinding={() =>
+                    setResumeLinearFindingId(undefined)
+                  }
+                />
+              )}
+            </DeferredContent>
           </div>
         </div>
       </main>
       {regressionEditorId &&
       state.agents.find((agent) => agent.id === regressionEditorId) ? (
-        <RegressionSettingsDialog
-          agent={state.agents.find((agent) => agent.id === regressionEditorId)!}
-          request={request}
-          refresh={refresh}
-          close={() => setRegressionEditorId(undefined)}
-        />
+        <DeferredContent close={() => setRegressionEditorId(undefined)}>
+          <RegressionSettingsDialog
+            agent={state.agents.find(
+              (agent) => agent.id === regressionEditorId,
+            )!}
+            request={request}
+            refresh={refresh}
+            close={() => setRegressionEditorId(undefined)}
+          />
+        </DeferredContent>
       ) : null}
       {editor ? (
-        <EditorDialog
-          key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
-          editor={editor}
-          state={state}
-          request={request}
-          close={() => setEditor(undefined)}
-          refresh={refresh}
-          start={start}
-          notify={notify}
-          confirmChoice={confirmChoice}
-          onCreated={(agentId) => {
-            void request<WebhookStatus[]>("/api/account/webhooks")
-              .then((statuses) => {
-                if (
-                  statuses.some(
-                    (status) =>
-                      (status.kind === "slack" || status.kind === "discord") &&
-                      status.configured,
+        <DeferredContent close={() => setEditor(undefined)}>
+          <EditorDialog
+            key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
+            editor={editor}
+            state={state}
+            request={request}
+            close={() => setEditor(undefined)}
+            refresh={refresh}
+            start={start}
+            notify={notify}
+            confirmChoice={confirmChoice}
+            onCreated={(agentId) => {
+              void request<WebhookStatus[]>("/api/account/webhooks")
+                .then((statuses) => {
+                  if (
+                    statuses.some(
+                      (status) =>
+                        (status.kind === "slack" ||
+                          status.kind === "discord") &&
+                        status.configured,
+                    )
                   )
-                )
-                  return;
-                setAlertAgentId(agentId);
-                setDialog("integrations");
-              })
-              .catch(() =>
-                setNotice(
-                  "Agent saved. Open Connections to connect a channel.",
-                ),
-              );
-          }}
-        />
+                    return;
+                  setAlertAgentId(agentId);
+                  setDialog("integrations");
+                })
+                .catch(() =>
+                  setNotice(
+                    "Agent saved. Open Connections to connect a channel.",
+                  ),
+                );
+            }}
+          />
+        </DeferredContent>
       ) : null}
       {dialog === "workspace" ? (
-        <WorkspaceDialog
-          state={state}
-          request={request}
-          close={() => setDialog(undefined)}
-          refresh={refresh}
-          notify={notify}
-          confirmChoice={confirmChoice}
-        />
+        <DeferredContent close={() => setDialog(undefined)}>
+          <WorkspaceDialog
+            state={state}
+            request={request}
+            close={() => setDialog(undefined)}
+            refresh={refresh}
+            notify={notify}
+            confirmChoice={confirmChoice}
+          />
+        </DeferredContent>
       ) : null}
       {dialog === "connections" ? (
-        <AgentConnectionDialog
-          request={request}
-          prepaid={!!state?.prepaid}
-          close={() => setDialog(undefined)}
-        />
+        <DeferredContent close={() => setDialog(undefined)}>
+          <AgentConnectionDialog
+            request={request}
+            prepaid={!!state?.prepaid}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
       ) : null}
       {dialog === "tokens" ? (
-        <TokenDialog request={request} close={() => setDialog(undefined)} />
+        <DeferredContent close={() => setDialog(undefined)}>
+          <TokenDialog request={request} close={() => setDialog(undefined)} />
+        </DeferredContent>
       ) : null}
       {dialog === "openai" ? (
-        <OpenAISettingsDialog
-          model={state.model}
-          request={request}
-          close={() => setDialog(undefined)}
-          refresh={refresh}
-        />
+        <DeferredContent close={() => setDialog(undefined)}>
+          <OpenAISettingsDialog
+            model={state.model}
+            request={request}
+            close={() => setDialog(undefined)}
+            refresh={refresh}
+          />
+        </DeferredContent>
       ) : null}
       {dialog === "billing" ? (
-        <BillingDialog request={request} close={() => setDialog(undefined)} />
+        <DeferredContent close={() => setDialog(undefined)}>
+          <BillingDialog request={request} close={() => setDialog(undefined)} />
+        </DeferredContent>
       ) : null}
       {dialog === "integrations" ? (
-        <ConnectionsDialog
-          request={request}
-          agents={state?.agents || []}
-          projects={state?.projects || []}
-          hosted={!!state?.hosted}
-          close={() => {
-            setDialog(undefined);
-            setAlertAgentId(undefined);
-          }}
-          notify={notify}
-          agentId={alertAgentId}
-        />
+        <DeferredContent close={closeConnections}>
+          <ConnectionsDialog
+            request={request}
+            agents={state?.agents || []}
+            projects={state?.projects || []}
+            hosted={!!state?.hosted}
+            close={closeConnections}
+            notify={notify}
+            agentId={alertAgentId}
+          />
+        </DeferredContent>
       ) : null}
       {dialog === "deployment" && deploymentAgentId ? (
-        <DeploymentDialog
-          request={request}
-          agents={state?.agents || []}
-          projects={state?.projects || []}
-          agentId={deploymentAgentId}
-          close={() => {
-            setDialog(undefined);
-            setDeploymentAgentId(undefined);
-          }}
-          notify={notify}
-        />
+        <DeferredContent close={() => setDialog(undefined)}>
+          <DeploymentDialog
+            request={request}
+            agents={state?.agents || []}
+            projects={state?.projects || []}
+            agentId={deploymentAgentId}
+            close={() => {
+              setDialog(undefined);
+              setDeploymentAgentId(undefined);
+            }}
+            notify={notify}
+          />
+        </DeferredContent>
       ) : null}
       {preflightAgent ? (
-        <PreflightDialog
-          agentId={preflightAgent}
-          prepaid={!!state.hosted && !!state.prepaid}
-          onProgress={setStartPhase}
-          request={request}
+        <DeferredContent
           close={() => {
             preflightRef.current = "";
             setPreflightAgent("");
             setNotice("");
           }}
-        />
+        >
+          <PreflightDialog
+            agentId={preflightAgent}
+            prepaid={!!state.hosted && !!state.prepaid}
+            onProgress={setStartPhase}
+            request={request}
+            close={() => {
+              preflightRef.current = "";
+              setPreflightAgent("");
+              setNotice("");
+            }}
+          />
+        </DeferredContent>
       ) : null}
       {confirmation ? (
-        <ConfirmDialog confirmation={confirmation} close={closeConfirmation} />
+        <DeferredContent close={() => closeConfirmation(false)}>
+          <ConfirmDialog
+            confirmation={confirmation}
+            close={closeConfirmation}
+          />
+        </DeferredContent>
       ) : null}
     </Sidebar.Provider>
   );
@@ -895,31 +1044,9 @@ function WorkspaceSidebar({
         <Sidebar.Menu>
           <Sidebar.MenuItem>{children}</Sidebar.MenuItem>
         </Sidebar.Menu>
-        <span className="control-tooltip">
-          <Tooltip.Root>
-            <Tooltip.Trigger
-              delay={0}
-              render={
-                <Sidebar.Trigger data-ui-tooltip="sidebar-toggle-tooltip" />
-              }
-            />
-            <Tooltip.Portal keepMounted>
-              <Tooltip.Positioner
-                className="sidebar-tooltip-layer"
-                side="right"
-                sideOffset={8}
-              >
-                <Tooltip.Popup
-                  id="sidebar-toggle-tooltip"
-                  role="tooltip"
-                  className="sidebar-tooltip"
-                >
-                  Toggle sidebar
-                </Tooltip.Popup>
-              </Tooltip.Positioner>
-            </Tooltip.Portal>
-          </Tooltip.Root>
-        </span>
+        <ControlTooltip label="Toggle sidebar" portal>
+          <Sidebar.Trigger />
+        </ControlTooltip>
       </Sidebar.Footer>
     </Sidebar>
   );
@@ -1195,6 +1322,7 @@ function WorkspaceSettings({
 function WorkspaceView(props: {
   route: Route;
   state: State;
+  initialFeed?: BugFeedResult;
   detail?: Detail;
   queueFinding?: FindingQueueDetail;
   search: string;
@@ -1232,6 +1360,7 @@ function WorkspaceView(props: {
         projectId={props.projectFilter}
         revision={props.state.revision}
         runs={props.state.runs}
+        initialFeed={props.initialFeed}
         empty={<BugFeedEmpty {...props} />}
       />
     );
@@ -1388,7 +1517,7 @@ function AgentRow({
             <span className="sub">
               {confirmed
                 ? `${confirmed} confirmed ${confirmed === 1 ? "finding" : "findings"}`
-                : run.stopReason || date(run.createdAt)}
+                : run.stopReason || <LocalDate value={run.createdAt} />}
             </span>
           </>
         ) : (
@@ -1521,7 +1650,9 @@ function AgentView({
           title={`Schedule disabled: ${agent.scheduleDisabledReason}`}
         />
       ) : null}
-      <Repairs projectId={agent.projectId} request={request} />
+      <DeferredContent>
+        <Repairs projectId={agent.projectId} request={request} />
+      </DeferredContent>
       <div className="detail-grid">
         <LayerCard className="panel">
           <h3>Runs</h3>
@@ -2198,15 +2329,17 @@ function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
         </>
       ) : null}
       {showSettings && selectedWorkspace ? (
-        <FindingQueueSettingsDialog
-          workspace={selectedWorkspace}
-          request={props.request}
-          close={() => setShowSettings(false)}
-          saved={() => {
-            setRevision((value) => value + 1);
-            void loadWorkspaces();
-          }}
-        />
+        <DeferredContent close={() => setShowSettings(false)}>
+          <FindingQueueSettingsDialog
+            workspace={selectedWorkspace}
+            request={props.request}
+            close={() => setShowSettings(false)}
+            saved={() => {
+              setRevision((value) => value + 1);
+              void loadWorkspaces();
+            }}
+          />
+        </DeferredContent>
       ) : null}
     </div>
   );
@@ -2442,22 +2575,31 @@ function FindingView({
           ) : null}
         </div>
         {linearOpen && finding.status === "confirmed" ? (
-          <LinearFindingDialog
-            finding={finding}
-            request={request}
+          <DeferredContent
             close={() => {
               setLinearOpen(false);
               clearResumeLinearFinding();
             }}
-          />
+          >
+            <LinearFindingDialog
+              finding={finding}
+              request={request}
+              close={() => {
+                setLinearOpen(false);
+                clearResumeLinearFinding();
+              }}
+            />
+          </DeferredContent>
         ) : null}
         {canVerify && finding.status === "confirmed" ? (
-          <Repairs
-            projectId={finding.projectId}
-            findingId={finding.id}
-            request={request}
-            onChange={() => void refresh(true)}
-          />
+          <DeferredContent>
+            <Repairs
+              projectId={finding.projectId}
+              findingId={finding.id}
+              request={request}
+              onChange={() => void refresh(true)}
+            />
+          </DeferredContent>
         ) : null}
         {canVerify ? (
           <FindingResolution
@@ -2966,15 +3108,17 @@ function RunView(
         </div>
       </div>
       {showContinue ? (
-        <ContinueRunDialog
-          key={run.id}
-          run={run}
-          cost={detail.cost}
-          remainingMinutes={state.usage?.remainingMinutes}
-          request={request}
-          close={() => setShowContinue(false)}
-          done={refresh}
-        />
+        <DeferredContent close={() => setShowContinue(false)}>
+          <ContinueRunDialog
+            key={run.id}
+            run={run}
+            cost={detail.cost}
+            remainingMinutes={state.usage?.remainingMinutes}
+            request={request}
+            close={() => setShowContinue(false)}
+            done={refresh}
+          />
+        </DeferredContent>
       ) : null}
       {run.error ? <Banner variant="error" title={run.error} /> : null}
       {run.deployment ? (
@@ -3007,7 +3151,9 @@ function RunView(
           />
           <div className="tab-panel">
             {runTab === "trace" ? (
-              <TraceView detail={detail} request={request} />
+              <DeferredContent>
+                <TraceView detail={detail} request={request} />
+              </DeferredContent>
             ) : null}
             {runTab === "overview" ? (
               <RunOverview detail={detail} request={request} />

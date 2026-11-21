@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 const argument = z
   .string()
@@ -62,9 +62,7 @@ export const softwarePlanSchema = z
 
 export type SoftwarePlan = z.infer<typeof softwarePlanSchema>;
 
-export function softwareSecretName(variable: string) {
-  return `LUX_TARGET_SOFTWARE_${variable}`;
-}
+export { softwareSecretName } from "./software-secret.ts";
 
 export function allowedSoftwareCommand(
   plan: SoftwarePlan,

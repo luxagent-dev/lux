@@ -1,0 +1,16 @@
+export function cronParts(agent: { cronExpression?: string }) {
+  const value = agent.cronExpression?.trim();
+  if (!value) return;
+  const match = value.match(/^(.*?)\s+x([1-9]\d{0,3})$/i);
+  return {
+    expression: match?.[1] ?? value,
+    runs: match ? Number(match[2]) : undefined,
+  };
+}
+
+export function scheduledRunLimit(agent: {
+  cronExpression?: string;
+  maxScheduledRuns?: number;
+}) {
+  return agent.maxScheduledRuns ?? cronParts(agent)?.runs;
+}
