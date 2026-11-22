@@ -3047,6 +3047,15 @@ function RunView(
           </p>
         </div>
         <div className="actions">
+          <Button
+            variant="secondary"
+            aria-pressed={runTab === "details"}
+            onClick={() =>
+              setRunTab(runTab === "details" ? "overview" : "details")
+            }
+          >
+            Run details
+          </Button>
           {run.state === "completed" &&
           !run.fixCheck &&
           state.agents.some((agent) => agent.id === run.agentId) ? (
@@ -3165,15 +3174,32 @@ function RunView(
           <Tabs
             variant="underline"
             tabs={[
-              { value: "overview", label: "Overview" },
-              { value: "trace", label: "Trace" },
+              { value: "overview", label: "Findings" },
               { value: "activity", label: "Activity" },
-              { value: "evidence", label: "Evidence" },
-              { value: "details", label: "Details" },
             ]}
-            value={runTab}
+            value={
+              runTab === "details"
+                ? ""
+                : runTab === "overview"
+                  ? "overview"
+                  : "activity"
+            }
             onValueChange={setRunTab}
           />
+          {["activity", "trace", "evidence"].includes(runTab) ? (
+            <div className="run-activity-modes">
+              <Tabs
+                variant="segmented"
+                tabs={[
+                  { value: "activity", label: "Timeline" },
+                  { value: "trace", label: "Trace" },
+                  { value: "evidence", label: "Evidence" },
+                ]}
+                value={runTab}
+                onValueChange={setRunTab}
+              />
+            </div>
+          ) : null}
           <div className="tab-panel">
             {runTab === "trace" ? (
               <DeferredContent>

@@ -96,6 +96,17 @@ try {
       ),
       false,
     );
+    assert.equal(await page.getByRole("tab").count(), 2);
+    await page.getByRole("tab", { name: "Activity", exact: true }).click();
+    await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+    await page.getByRole("tab", { name: "Trace", exact: true }).click();
+    await page.locator(".trace-workspace").waitFor();
+    reports.push({ width, state: "trace", ...(await checkPage(page, policy)) });
+    await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .click();
+    await page.getByRole("heading", { name: "Task", exact: true }).waitFor();
+    await page.getByRole("tab", { name: "Findings", exact: true }).click();
     const report = await checkPage(page, policy);
     reports.push({ width, ...report });
     await page.screenshot({

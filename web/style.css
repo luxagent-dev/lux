@@ -3567,3 +3567,22 @@ textarea,
 .run-target {
   overflow-wrap: anywhere;
 }
+
+.run-activity-modes {
+  margin-top: 16px;
+}
+.run-activity-modes [role="tablist"] {
+  display: flex;
+  width: fit-content;
+  gap: 8px;
+}
+
+.run-trace .evidence-filters {
+  gap: 8px;
+}
+.trace-inspector a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin-right: 8px;
+}

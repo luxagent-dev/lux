@@ -502,7 +502,20 @@ try {
   releaseStart();
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
   for (const tab of ["Activity", "Evidence", "Details", "Overview"]) {
-    await page.getByRole("tab", { name: tab, exact: true }).click();
+    if (tab === "Details")
+      await page
+        .getByRole("button", { name: "Run details", exact: true })
+        .click();
+    else {
+      if (tab === "Evidence")
+        await page.getByRole("tab", { name: "Activity", exact: true }).click();
+      await page
+        .getByRole("tab", {
+          name: tab === "Overview" ? "Findings" : tab,
+          exact: true,
+        })
+        .click();
+    }
     assert(
       await page
         .getByRole("button", { name: "Pause", exact: true })
@@ -610,7 +623,7 @@ try {
     fullPage: true,
     animations: "disabled",
   });
-  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Findings", exact: true }).click();
   assert.equal(app.store.list("run").length, 1);
   await page.unroute("**/api/agents/*/preflight");
   await page
@@ -792,8 +805,8 @@ try {
     "true",
   );
   await page.getByRole("button", { name: /^Cleanup complete/ }).click();
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
-  await page.getByRole("tab", { name: "Details", exact: true }).focus();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
+  await page.getByRole("button", { name: "Run details", exact: true }).focus();
   app.store.update("run", run.id, { cleanPasses: 3 });
   await refreshVisiblePage();
   await page
@@ -802,10 +815,10 @@ try {
     .waitFor();
   assert(
     await page
-      .getByRole("tab", { name: "Details", exact: true })
+      .getByRole("button", { name: "Run details", exact: true })
       .evaluate((el) => el === document.activeElement),
   );
-  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Findings", exact: true }).click();
   assert(
     await page
       .getByRole("button", { name: "Run again", exact: true })
@@ -1077,7 +1090,7 @@ try {
   assert(await page.getByText("Login page", { exact: true }).isVisible());
 
   assert(await page.getByText("gpt-6.2-sol", { exact: true }).isHidden());
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   await page.getByText("gpt-6.2-sol", { exact: true }).waitFor();
   assert(
     await page.getByRole("heading", { name: "Task", exact: true }).isVisible(),
@@ -1093,7 +1106,7 @@ try {
     .getAttribute("href");
   assert.equal((await page.request.get(app.origin + exportPath)).status(), 200);
   await page.keyboard.press("Escape");
-  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Findings", exact: true }).click();
   assert(
     !(await page
       .locator("#content")
@@ -1177,7 +1190,9 @@ try {
   await page.getByRole("heading", { name: "Inputs", exact: true }).waitFor();
   assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   await page.goto(`${app.origin}/#run/${run.id}`);
+  await page.getByRole("tab", { name: "Activity", exact: true }).click();
   await page.getByRole("tab", { name: "Evidence", exact: true }).waitFor();
+  await page.getByRole("tab", { name: "Activity", exact: true }).click();
   await page.getByRole("tab", { name: "Evidence", exact: true }).click();
   assert(await page.getByText("1 record", { exact: true }).isVisible());
   await page.getByRole("button", { name: "All records", exact: true }).click();
@@ -1251,7 +1266,7 @@ try {
     fullPage: true,
     animations: "disabled",
   });
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   await page
     .getByRole("heading", { name: "Technical details", exact: true })
     .waitFor();
@@ -1289,7 +1304,7 @@ try {
     fullPage: true,
     animations: "disabled",
   });
-  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Findings", exact: true }).click();
   await mkdir("test-results", { recursive: true });
   await page.screenshot({
     path: "test-results/run-desktop.png",
@@ -1541,7 +1556,7 @@ try {
   );
   app.store.update("run", run.id, { prompts: undefined, model: undefined });
   await page.reload();
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   await page.getByText("Not recorded", { exact: true }).waitFor();
   await page.getByText("System prompts", { exact: true }).click();
   await page
@@ -1767,6 +1782,7 @@ try {
     ),
     "All run tabs must fit and remain usable on a narrow phone.",
   );
+  await mobile.getByRole("tab", { name: "Activity", exact: true }).click();
   await mobile.getByRole("tab", { name: "Evidence" }).click();
   assert(
     await mobile
