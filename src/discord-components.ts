@@ -91,7 +91,7 @@ export type DiscordCard =
       mention?: string;
     }
   | { kind: "projects"; projects: Project[] }
-  | { kind: "run"; run: Run; report?: RunReport };
+  | { kind: "run"; run: Run; report?: RunReport; mention?: string };
 const text = (value: string) => new TextDisplayBuilder().setContent(value);
 const button = (
   label: string,
@@ -566,12 +566,44 @@ export function renderDiscord(
       report?.findings.filter((f) => f.status === "suspected") || [];
     card.addTextDisplayComponents(
       text(
-        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
+        `${view.mention ? `<@${view.mention}>\n` : ""}### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
       ),
     );
     const compactComplete =
       run.state === "completed" && !run.fixCheck && !!report;
-    if (compactComplete) {
+    if (run.state === "blocked") {
+      card.addTextDisplayComponents(
+        text(
+          `**${clean(run.error || run.stopReason || "The run needs attention.", 700)}**`,
+        ),
+      );
+      const canReplay = run.snapshot.agent.mode !== "vanilla" || !!run.fixCheck;
+      const resumable =
+        canReplay &&
+        !!report?.worker &&
+        ["queued", "launching", "active"].includes(report.worker.state);
+      const closable = canReplay && report?.worker?.state === "retired";
+      card.addTextDisplayComponents(
+        text(
+          resumable
+            ? "Review access and the blocker before resuming."
+            : "Review the run and cleanup before starting again.",
+        ),
+      );
+      card.addActionRowComponents(
+        row(
+          link("Update access", `${origin}/#agent/${run.agentId}`),
+          ...(resumable
+            ? [button("Resume", `resume:${run.id}`, ButtonStyle.Primary)]
+            : []),
+          ...(closable
+            ? [button("Close run", `close:${run.id}`, ButtonStyle.Danger)]
+            : []),
+        ),
+      );
+      if (closable)
+        card.addTextDisplayComponents(text("Closing does not verify cleanup."));
+    } else if (compactComplete) {
       const actionable = report!.findings.filter(
         (f) =>
           f.status === "suspected" &&
@@ -599,7 +631,7 @@ export function renderDiscord(
           ].join("\n"),
         ),
       );
-    } else if (!ended && report && run.state !== "blocked") {
+    } else if (!ended && report) {
       const events = recordedRunActivity(report.events).slice(0, 3);
       const history = new SectionBuilder().addTextDisplayComponents(
         text(
@@ -668,17 +700,15 @@ export function renderDiscord(
     const available =
       !report?.worker ||
       ["queued", "launching", "active"].includes(report.worker.state);
-    if (!ended && available)
+    if (!ended && available && run.state !== "blocked")
       card.addActionRowComponents(
         row(
           ...(run.snapshot.agent.mode === "vanilla"
             ? []
             : [
                 button(
-                  run.state === "paused" || run.state === "blocked"
-                    ? "Resume"
-                    : "Pause",
-                  `${run.state === "paused" || run.state === "blocked" ? "resume" : "pause"}:${run.id}`,
+                  run.state === "paused" ? "Resume" : "Pause",
+                  `${run.state === "paused" ? "resume" : "pause"}:${run.id}`,
                   ButtonStyle.Secondary,
                   ![
                     "queued",
@@ -863,6 +893,7 @@ export function componentCommand(
       "pause",
       "resume",
       "stop",
+      "close",
       "verify-fix",
       "settings",
       "agent",

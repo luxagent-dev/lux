@@ -145,7 +145,7 @@ test(
         if (body.flags === 1 << 15) {
           assert.match(
             JSON.stringify(body.components),
-            /activity|Confirmed issue/,
+            /activity|Confirmed issue|Blocked/,
           );
         } else {
           assert.equal(body.components[0].components[0].label, "View run");
@@ -329,10 +329,14 @@ test(
     });
     assert.equal(await deliverDiscordRunThreads(1, send), 1);
     const blockedThread = messages.get(messages.get(channel)![0]!.id)!;
-    assert.match(blockedThread[0]!.content, /Blocked:/);
+    assert.match(JSON.stringify(blockedThread[0]!.components), /Blocked/);
     assert.match(
-      blockedThread[0]!.content,
-      /usage_limit_exceeded: Provider billing limit reached/,
+      JSON.stringify(blockedThread[0]!.components),
+      /<@222222222222222222>/,
+    );
+    assert.match(
+      JSON.stringify(blockedThread[0]!.components),
+      /Provider billing limit reached/,
     );
     assert(!blockedThread[0]!.content.includes("about $0.00"));
     await store.update("run", blocked.id, {
