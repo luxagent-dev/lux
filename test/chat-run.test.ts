@@ -21,7 +21,7 @@ test("chat requests select one saved agent without changing its task", () => {
   assert.deepEqual(requestedAgent("agents"), { all: true });
   assert.deepEqual(requestedAgent("run"), { all: true });
   assert.match(slackChatHelp, /@Lux agents/);
-  assert.match(slackChatHelp, /Start agent/);
+  assert.match(slackChatHelp, /@Lux test/);
   assert.throws(() => requestedAgent("create a new unlimited agent"));
   assert.throws(() => requestedAgent("start somebody-else"));
 });
@@ -38,7 +38,9 @@ test("chat preview offers a Start control and stale requests cannot start", asyn
   };
   const slack = slackChatPreview(agent, "1234567890.123456");
   assert.match(slack.text, /1sc signed-in access check/);
-  assert.match(slack.text, /\$1\.00/);
+  assert.match(slack.text, /Projected cost limit: \$1\.00/);
+  assert.match(slack.text, /Final cost may exceed this limit/);
+  assert.doesNotMatch(slack.text, /estimated cost/i);
   assert.match(JSON.stringify(slack.blocks), /lux_chat_start/);
   const discord = renderDiscord(
     {
@@ -114,12 +116,11 @@ test("Discord approval separates the brief and limits without a Help row", () =>
   );
   assert.match(encoded, /Find any user facing bugs you can find/);
   assert.match(encoded, /24 hours/);
-  assert.match(encoded, /Estimated cost/);
+  assert.match(encoded, /Projected cost limit/);
+  assert.match(encoded, /Final cost may exceed this limit/);
+  assert.doesNotMatch(encoded, /Estimated cost/);
   assert.match(encoded, /\$1\.00/);
-  assert.doesNotMatch(
-    encoded,
-    /1440 minutes|projected cost|Start agent|"Help"/,
-  );
+  assert.doesNotMatch(encoded, /1440 minutes|Start agent|"Help"/);
   const parts = payload.components[0]!.components;
   assert(parts.some((part) => part.type === 14));
   assert.equal(parts.filter((part) => part.type === 1).length, 1);
@@ -136,7 +137,7 @@ test("Discord approval separates the brief and limits without a Help row", () =>
   assert.match(JSON.stringify(render({ maxMinutes: 1 })), /1 minute/);
   const missing = JSON.stringify(render({ maxCostCents: 0 }));
   assert.doesNotMatch(missing, /chat-start/);
-  assert.match(missing, /Set this agent's run limits/);
+  assert.match(missing, /Set run limits/);
   assert.match(missing, /chat-cancel/);
   const unsafe = JSON.stringify(
     render({
@@ -186,7 +187,7 @@ test("legacy saved agents can appear in a stable preview", () => {
     0,
   );
   const slack = slackChatPreview(option, "1234567890.123456");
-  assert.match(slack.text, /Set this agent's run limits/);
+  assert.match(slack.text, /Set run limits/);
   assert.doesNotMatch(JSON.stringify(slack.blocks), /lux_chat_start/);
   const discord = renderDiscord(
     {

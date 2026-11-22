@@ -1,3 +1,8 @@
+import {
+  COST_LIMIT_LABEL,
+  COST_LIMIT_NOTICE,
+  runDuration,
+} from "./run-cost-copy.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
   ActionRowBuilder,
@@ -19,7 +24,12 @@ import type { ChatAgent } from "./chat-run.ts";
 import { chatAgentHasLimits } from "./chat-preview.ts";
 
 export type DiscordCard =
-  | { kind: "chat-preview"; agent: ChatAgent; messageId: string }
+  | {
+      kind: "chat-preview";
+      agent: ChatAgent;
+      messageId: string;
+      editable?: boolean;
+    }
   | {
       kind: "chat-choices";
       agents: ChatAgent[];
@@ -95,23 +105,14 @@ export function renderDiscord(
       text(clean(agent.task, 1800)),
     );
     if (ready) {
-      const hours = Math.floor(agent.maxMinutes / 60);
-      const minutes = agent.maxMinutes % 60;
-      const duration = [
-        ...(hours ? [`${hours} ${hours === 1 ? "hour" : "hours"}`] : []),
-        ...(minutes
-          ? [`${minutes} ${minutes === 1 ? "minute" : "minutes"}`]
-          : []),
-      ].join(" ");
+      const duration = runDuration(agent.maxMinutes);
       card.addTextDisplayComponents(
         text(
-          `**Time limit**\n${duration}\n\n**Estimated cost**\n$${(agent.maxCostCents / 100).toFixed(2)}`,
+          `**Time limit**\n${duration}\n\n**${COST_LIMIT_LABEL}**\n$${(agent.maxCostCents / 100).toFixed(2)}\n${COST_LIMIT_NOTICE}`,
         ),
       );
     } else {
-      card.addTextDisplayComponents(
-        text("Set this agent's run limits in Lux before starting."),
-      );
+      card.addTextDisplayComponents(text("Set run limits in Lux to start."));
     }
     card.addSeparatorComponents((separator) => separator);
     card.addActionRowComponents(
@@ -125,6 +126,7 @@ export function renderDiscord(
               ),
             ]
           : []),
+        ...(view.editable ? [button("Edit", `settings:${agent.id}`)] : []),
         // The cancel control carries the delivery receipt without a Help row.
         button("Cancel", `chat-cancel:${view.messageId}:${receipt}`),
       ),
@@ -133,8 +135,8 @@ export function renderDiscord(
     card.addTextDisplayComponents(
       text(
         view.more
-          ? "Which saved agent should Lux use? Showing the first 25."
-          : "Which saved agent should Lux use?",
+          ? "Choose an agent. Showing the first 25."
+          : "Choose an agent",
       ),
     );
     card.addActionRowComponents(
@@ -199,7 +201,7 @@ export function renderDiscord(
       const records = a.rules.slice(page * 25, (page + 1) * 25);
       card.addTextDisplayComponents(
         text(
-          `### Scope rules\nSelect a rule to edit its path, HTTP methods, purpose, and write effect. Use /* for all paths on this target. Page ${page + 1} of ${Math.max(1, Math.ceil(a.rules.length / 25))}.`,
+          `### Scope rules${a.rules.length > 25 ? `\n${page + 1} of ${Math.ceil(a.rules.length / 25)}` : ""}`,
         ),
       );
       if (records.length)
@@ -225,18 +227,22 @@ export function renderDiscord(
             ButtonStyle.Primary,
             a.rules.length >= 100,
           ),
-          button(
-            "Previous",
-            `rules:${a.id}:${page - 1}`,
-            ButtonStyle.Secondary,
-            page === 0,
-          ),
-          button(
-            "Next",
-            `rules:${a.id}:${page + 1}`,
-            ButtonStyle.Secondary,
-            (page + 1) * 25 >= a.rules.length,
-          ),
+          ...(a.rules.length > 25
+            ? [
+                button(
+                  "Previous",
+                  `rules:${a.id}:${page - 1}`,
+                  ButtonStyle.Secondary,
+                  page === 0,
+                ),
+                button(
+                  "Next",
+                  `rules:${a.id}:${page + 1}`,
+                  ButtonStyle.Secondary,
+                  (page + 1) * 25 >= a.rules.length,
+                ),
+              ]
+            : []),
         ),
       );
     } else {
@@ -251,25 +257,29 @@ export function renderDiscord(
                   .slice(page * 5, (page + 1) * 5)
                   .map((t) => clean(t, 610))
                   .join("\n")
-              : "This project has no MCP tools. Add a connection in Lux project settings first."
-          }\n${a.mcpTools.length} tools allowed. Page ${page + 1} of ${Math.max(1, Math.ceil(tools.length / 5))}.`,
+              : "No tools connected."
+          }${tools.length > 5 ? `\n${page + 1} of ${Math.ceil(tools.length / 5)}` : ""}`,
         ),
       );
       card.addActionRowComponents(
         row(
           button("Edit permissions", `tools:${a.id}`),
-          button(
-            "Previous",
-            `tool-list:${a.id}:${page - 1}`,
-            ButtonStyle.Secondary,
-            page === 0,
-          ),
-          button(
-            "Next",
-            `tool-list:${a.id}:${page + 1}`,
-            ButtonStyle.Secondary,
-            (page + 1) * 5 >= tools.length,
-          ),
+          ...(tools.length > 5
+            ? [
+                button(
+                  "Previous",
+                  `tool-list:${a.id}:${page - 1}`,
+                  ButtonStyle.Secondary,
+                  page === 0,
+                ),
+                button(
+                  "Next",
+                  `tool-list:${a.id}:${page + 1}`,
+                  ButtonStyle.Secondary,
+                  (page + 1) * 5 >= tools.length,
+                ),
+              ]
+            : []),
         ),
       );
     }
@@ -283,21 +293,19 @@ export function renderDiscord(
     const a = view.agent;
     card.addTextDisplayComponents(
       text(
-        `### ${clean(a.name, 150)}\n${clean(a.task, 650)}\n**Target:** ${clean(view.origin)}\n**Scope:** ${a.rules
-          .slice(0, 5)
-          .map(
-            (r) =>
-              `${r.methods.join("/")} ${clean(r.path, 100)} (${r.purpose})`,
-          )
-          .join(
-            "; ",
-          )}${a.rules.length > 5 ? "; more rules in Edit > Scope" : ""}\n**Role:** ${clean(a.role, 200)} · **Mode:** ${a.mode === "first" ? "First confirmed bug" : a.mode === "vanilla" ? "Vanilla agent" : "Scoped coverage"}\n**Limits:** ${a.mode === "vanilla" ? `$${(a.maxCostCents / 100).toFixed(2)} projected cost` : `${a.maxMinutes} minutes · ${a.maxActions} actions · ${a.maxFindings} findings`}\n${a.cronExpression ? `Cron: ${clean(a.cronExpression, 100)} (${clean(a.scheduleTimeZone ?? "UTC", 100)}).` : a.intervalMinutes ? `Scheduled every ${a.intervalMinutes} minutes.` : "Manual runs only."} ${a.scheduledRunsTotal ?? 0}${a.maxScheduledRuns ? ` of ${a.maxScheduledRuns}` : ""} scheduled runs completed.`,
+        `### ${clean(a.name, 150)}\n${clean(view.origin)}\n${clean(a.task, 650)}\n**Time limit:** ${runDuration(a.maxMinutes)}\n**${COST_LIMIT_LABEL}:** $${(a.maxCostCents / 100).toFixed(2)}\n${COST_LIMIT_NOTICE}${
+          a.mode !== "vanilla" && a.rules.length
+            ? `\n**Scope:** ${a.rules
+                .slice(0, 5)
+                .map((r) => `${r.methods.join("/")} ${clean(r.path, 100)}`)
+                .join("; ")}`
+            : ""
+        }`,
       ),
     );
     card.addActionRowComponents(
       row(
         button("Start run", `start:${a.id}`, ButtonStyle.Primary),
-        button("Check readiness", `preflight:${a.id}`),
         button("Edit", `settings:${a.id}`),
         link("Open in Lux", `${origin}/#agent/${a.id}`),
       ),
@@ -307,7 +315,7 @@ export function renderDiscord(
     const records = agents ? view.agents : view.runs;
     card.addTextDisplayComponents(
       text(
-        `### ${agents ? "Your agents" : "Your runs"}\n${view.total ? `Select a record. Page ${view.page + 1} of ${Math.ceil(view.total / 25)}.` : "No records yet. Create an agent to begin."}`,
+        `### ${agents ? "Agents" : "Runs"}${view.total > 25 ? `\n${view.page + 1} of ${Math.ceil(view.total / 25)}` : view.total ? "" : agents ? "\nNo agents yet." : "\nNo runs yet."}`,
       ),
     );
     if (records.length) {
@@ -321,7 +329,7 @@ export function renderDiscord(
             description:
               "name" in r
                 ? r.mode === "vanilla"
-                  ? `$${(r.maxCostCents / 100).toFixed(2)} projected cost`
+                  ? `$${(r.maxCostCents / 100).toFixed(2)} projected cost limit`
                   : `${r.maxMinutes} minutes · ${r.maxActions} actions`
                 : `${r.state} · ${r.createdAt}`,
           })),
@@ -329,22 +337,23 @@ export function renderDiscord(
       card.addActionRowComponents(
         new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu),
       );
-      card.addActionRowComponents(
-        row(
-          button(
-            "Previous",
-            `${view.kind}:${view.page - 1}`,
-            ButtonStyle.Secondary,
-            view.page === 0,
+      if (view.total > 25)
+        card.addActionRowComponents(
+          row(
+            button(
+              "Previous",
+              `${view.kind}:${view.page - 1}`,
+              ButtonStyle.Secondary,
+              view.page === 0,
+            ),
+            button(
+              "Next",
+              `${view.kind}:${view.page + 1}`,
+              ButtonStyle.Secondary,
+              (view.page + 1) * 25 >= view.total,
+            ),
           ),
-          button(
-            "Next",
-            `${view.kind}:${view.page + 1}`,
-            ButtonStyle.Secondary,
-            (view.page + 1) * 25 >= view.total,
-          ),
-        ),
-      );
+        );
     }
   } else if (view.kind === "projects") {
     card.addTextDisplayComponents(
@@ -492,7 +501,10 @@ export function renderDiscord(
     card.addActionRowComponents(
       row(
         button("Help", `receipt:${receipt}`),
-        ...(view?.kind === "help" || view?.kind === "chat-choices"
+        ...(view?.kind === "help" ||
+        view?.kind === "chat-choices" ||
+        view?.kind === "settings" ||
+        view?.kind === "run"
           ? []
           : [button("Agents", "agents:0"), button("Create agent", "create")]),
       ),

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { lookup } from "node:dns/promises";
 import { spawn } from "node:child_process";
 import {
   randomBytes,
@@ -91,7 +92,14 @@ const child = spawn(
     stdio: ["ignore", "ignore", "inherit"],
   },
 );
-const browser = await chromium.launch({ headless: true });
+// Next binds the first Node-resolved localhost address. Pin Chromium to that
+// same address so DNS cache failures cannot interrupt a local navigation.
+const loopback = (await lookup("localhost")).address;
+const resolverAddress = loopback.includes(":") ? `[${loopback}]` : loopback;
+const browser = await chromium.launch({
+  headless: true,
+  args: [`--host-resolver-rules=MAP localhost ${resolverAddress}`],
+});
 let releaseSDK!: () => void;
 const externalSDK = new Promise<void>((resolve) => {
   releaseSDK = resolve;
@@ -399,6 +407,7 @@ try {
           mode: "first",
           maxFindings: 1,
           maxMinutes: 30,
+          maxCostCents: 25,
           maxActions: 120,
           intervalMinutes: 0,
           software: {
@@ -424,6 +433,10 @@ try {
     .fill("Find a bug in Directory https://docs.example.test/directory");
   await page.getByRole("button", { name: "Prepare test" }).click();
   await page.getByRole("heading", { name: "Review test plan" }).waitFor();
+  const review = await page.locator("#quickstart-review").innerText();
+  assert(review.includes("Projected cost limit: $0.25"));
+  assert(review.includes("Final cost may exceed this limit."));
+  assert(!review.includes("NaN"));
   await page.getByText("example-cli@1.2.3").waitFor();
   await page.getByText("example search …").waitFor();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -884,8 +897,8 @@ try {
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
   await page.getByRole("button", { name: "Run now", exact: true }).click();
-  await page.getByText("OpenAI access", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Start agent", exact: true }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  assert(await page.locator("#preflight-dialog").isHidden());
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();

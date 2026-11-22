@@ -417,6 +417,7 @@ export async function runCost(store: PostgresStore, run: Run) {
     ],
     meteringUnknown: unknownModel || unknownWorker || fundedUnknown,
     budgetMicros: budgetCents ? budgetCents * 10000 : null,
+    budgetKind: budgetCents ? ("projected" as const) : null,
   };
 }
 

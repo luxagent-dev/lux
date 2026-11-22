@@ -1656,25 +1656,10 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   gap: 8px;
 }
 .preflight-check {
-  display: grid;
-  grid-template-columns: 19px 1fr;
-  gap: 10px;
-  padding: 11px;
+  background: var(--color-kumo-elevated);
+  padding: 12px;
   border: 1px solid var(--color-kumo-line);
   border-radius: 8px;
-}
-.preflight-check > svg {
-  width: 18px;
-  height: 18px;
-}
-.preflight-check.pass > svg {
-  color: var(--color-kumo-success);
-}
-.preflight-check.warning > svg {
-  color: var(--color-kumo-warning);
-}
-.preflight-check.fail > svg {
-  color: var(--color-kumo-danger);
 }
 .preflight-check p {
   margin: 2px 0 0;
@@ -1741,14 +1726,14 @@ input[aria-hidden="true"][id$="-hidden-input"] {
     padding: 24px 15px calc(112px + env(safe-area-inset-bottom));
   }
   .run-layout [role="tablist"] {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    display: flex;
     gap: 8px;
     height: auto;
-    overflow: hidden;
+    overflow-x: auto;
   }
   .run-layout [role="tab"] {
-    min-width: 0;
+    flex: 0 0 auto;
+    min-width: 44px;
     min-height: 44px;
     justify-content: center;
     padding-inline: 2px;
@@ -2005,8 +1990,13 @@ textarea,
   *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    animation: none !important;
+  }
+  svg[role="status"] circle:has(animate) {
+    visibility: hidden;
+  }
+  svg[role="status"] circle:last-child {
+    opacity: 1;
   }
 }
 #scope-fields[aria-invalid="true"] {
@@ -3557,4 +3547,10 @@ textarea,
 }
 .bug-feed-empty {
   padding: 24px 0;
+}
+
+@media (max-width: 360px) {
+  .run-layout [role="tab"] {
+    font-size: 12px;
+  }
 }
