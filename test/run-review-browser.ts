@@ -236,6 +236,66 @@ try {
     .getByRole("button", { name: "All linked evidence", exact: true })
     .waitFor();
   await screenshotPage.close();
+  await seedRunState(app.store, run.id, "blocked");
+  app.store.update("run", run.id, {
+    error: "The saved sign-in session expired.",
+  });
+  const resource = app.store.insert("resource", {
+    runId: run.id,
+    label: "Test order",
+    method: "DELETE",
+    url: "https://example.com/orders/test-1",
+    verifyUrl: "https://example.com/orders/test-1",
+    absentStatus: 404,
+    identity: "test-1",
+    contextId: run.id,
+    phase: "explore",
+    state: "failed",
+    error: "Removal returned 403.",
+  });
+  for (const width of [390, 1440]) {
+    const recovery = await browser.newPage({
+      viewport: { width, height: 960 },
+    });
+    await recovery.goto(`${app.origin}/#run/${run.id}`);
+    await recovery
+      .getByText("Removal returned 403.", { exact: true })
+      .waitFor();
+    assert(
+      await recovery
+        .getByRole("button", { name: "Resume", exact: true })
+        .isDisabled(),
+    );
+    assert(
+      await recovery
+        .getByRole("button", { name: "Stop and clean up", exact: true })
+        .isVisible(),
+    );
+    await recovery
+      .getByRole("button", { name: "Review activity", exact: true })
+      .click();
+    await recovery
+      .getByRole("tab", { name: "Timeline", exact: true })
+      .waitFor();
+    assert(
+      await recovery
+        .getByText("Removal returned 403.", { exact: true })
+        .isVisible(),
+    );
+    await recovery.screenshot({
+      path: `${output}/recovery-${width}.png`,
+      fullPage: true,
+    });
+    reports.push({
+      width,
+      state: "blocked-cleanup",
+      ...(await checkPage(recovery, policy)),
+    });
+    await recovery.close();
+  }
+  app.store.remove("resource", resource.id);
+  await seedRunState(app.store, run.id, "completed");
+  app.store.update("run", run.id, { error: undefined });
   await app.store.remove("finding", finding.id);
   for (const item of app.store.list("finding"))
     await app.store.remove("finding", item.id);

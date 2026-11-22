@@ -527,7 +527,7 @@ try {
     assert(
       await page
         .getByRole("button", { name: "Stop and clean up", exact: true })
-        .isHidden(),
+        .isVisible(),
     );
   }
   assert(await page.locator("#preflight-dialog").isHidden());
@@ -648,17 +648,12 @@ try {
   ]);
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
   await page
-    .locator(".detail-head")
-    .getByRole("button", { name: "More", exact: true })
-    .click();
-  await page
-    .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+    .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(app.store.get("run", run.id).state, "queued");
-  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+    .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
   await Promise.all([
     page.waitForResponse(
@@ -1101,7 +1096,7 @@ try {
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(
     await page
-      .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+      .getByRole("button", { name: "Stop and clean up", exact: true })
       .isHidden(),
   );
   const exportPath = await page

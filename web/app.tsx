@@ -3066,6 +3066,15 @@ function RunView(
   const canResume =
     ["paused", "blocked"].includes(run.state) &&
     (!detail.worker || detail.worker.state === "active");
+  const resumeBlocker = run.sessionCreating
+    ? "Session creation needs reconciliation. Stop this run before starting another."
+    : run.uncertainWrite
+      ? "An external write has an unknown result. Review the activity before stopping this run."
+      : detail.resources.some((resource) => resource.state === "failed")
+        ? "Cleanup is unfinished. Review the remaining resources before retrying Stop."
+        : detail.worker && detail.worker.state !== "active"
+          ? "The worker is unavailable. Review cleanup before starting another run."
+          : "";
   const control = async (command: string) => {
     if (
       command === "stop" &&
@@ -3174,8 +3183,21 @@ function RunView(
             </Button>
           ) : null}
           {canResume ? (
-            <Button variant="secondary" onClick={() => void control("resume")}>
+            <Button
+              variant="secondary"
+              disabled={Boolean(resumeBlocker)}
+              onClick={() => void control("resume")}
+            >
               Resume
+            </Button>
+          ) : null}
+          {!terminal && !["stopping", "cleaning"].includes(run.state) ? (
+            <Button
+              variant="secondary"
+              icon={<StopIcon />}
+              onClick={() => void control("stop")}
+            >
+              Stop and clean up
             </Button>
           ) : null}
           <DropdownMenu>
@@ -3186,14 +3208,7 @@ function RunView(
               <DropdownMenu.Item href={`/api/runs/${run.id}/export`}>
                 Export
               </DropdownMenu.Item>
-              {!terminal && !["stopping", "cleaning"].includes(run.state) ? (
-                <DropdownMenu.Item
-                  icon={<StopIcon />}
-                  onClick={() => void control("stop")}
-                >
-                  Stop and clean up
-                </DropdownMenu.Item>
-              ) : null}
+
               {detail.worker?.state === "retired" && run.state === "blocked" ? (
                 <DropdownMenu.Item onClick={() => void control("close")}>
                   Close after manual review
@@ -3216,7 +3231,42 @@ function RunView(
           />
         </DeferredContent>
       ) : null}
-      {run.error ? <Banner variant="error" title={run.error} /> : null}
+      {run.error ||
+      run.state === "blocked" ||
+      (run.state === "paused" && resumeBlocker) ? (
+        <section
+          className="run-recovery"
+          aria-label="Run recovery"
+          role="alert"
+        >
+          <p>
+            {run.error ||
+              run.stopReason ||
+              "Testing needs attention before it can continue."}
+          </p>
+          {resumeBlocker && resumeBlocker !== run.error ? (
+            <p>{resumeBlocker}</p>
+          ) : null}
+          <div className="actions">
+            <Button variant="secondary" onClick={() => setRunTab("activity")}>
+              Review activity
+            </Button>
+            {state.agents.some((agent) => agent.id === run.agentId) ? (
+              <Button
+                variant="secondary"
+                onClick={() => openEditor({ type: "agent", id: run.agentId })}
+              >
+                Review agent settings
+              </Button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+      {detail.resources.length ||
+      detail.worker ||
+      ["stopping", "cleaning"].includes(run.state) ? (
+        <RunCleanup detail={detail} />
+      ) : null}
       {run.deployment ? (
         <p className="hint">
           Started after the {run.deployment.environment} deployment of{" "}
@@ -3572,7 +3622,7 @@ function RunOverview({
   detail: Detail;
   request: RequestFn;
 }) {
-  const { run, findings, coverage, resources, evidence } = detail;
+  const { run, findings, coverage, evidence } = detail;
   if (run.fixCheck) {
     const comparison = run.fixResult?.comparison;
     return (
@@ -3659,19 +3709,6 @@ function RunOverview({
   const pending = findings.filter((finding) =>
     ["candidate", "unresolved"].includes(finding.status),
   );
-  const resourceCleanup = resources.filter(
-    (resource) => resource.state !== "complete",
-  );
-  const lifecycleCleanup =
-    !terminalRun(run.state) ||
-    Boolean(detail.worker && detail.worker.state !== "retired");
-  const cleanupStatus =
-    resources.some((resource) => resource.state === "failed") ||
-    detail.worker?.state === "blocked"
-      ? "Needs attention"
-      : resourceCleanup.length || lifecycleCleanup
-        ? "Pending"
-        : "Complete";
   return (
     <div className="run-overview">
       {run.stopReason &&
@@ -3772,47 +3809,82 @@ function RunOverview({
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : null}
-      {resources.length ||
-      detail.worker ||
-      ["stopping", "cleaning"].includes(run.state) ? (
-        <Collapsible.Root className="run-disclosure cleanup-disclosure">
-          <Collapsible.DefaultTrigger>
-            Cleanup {cleanupStatus.toLowerCase()}
-            {resourceCleanup.length
-              ? ` · ${resourceCleanup.length} pending`
-              : ""}
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="options-panel">
-            {detail.worker ? (
-              <p>
-                Worker allocation: {detail.worker.state}.{" "}
-                {detail.worker.error || ""}
-              </p>
-            ) : null}
-            {resources.length ? (
-              resources.map((resource) => (
-                <LayerCard key={resource.id} className="finding">
-                  <h3>
-                    {resource.label} <StatusBadge value={resource.state} />
-                  </h3>
-                  <p className="scope">
-                    {resource.method} {resource.url}
-                  </p>
-                  <p>
-                    {resource.error ||
-                      (resource.state === "complete"
-                        ? "Removal confirmed."
-                        : "Removal must be confirmed.")}
-                  </p>
-                </LayerCard>
-              ))
-            ) : (
-              <p>No resources to clean up.</p>
-            )}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
-      ) : null}
     </div>
+  );
+}
+
+function cleanupNeedsAttention(detail: Detail) {
+  return (
+    detail.resources.some(
+      (resource) =>
+        resource.state === "failed" ||
+        (terminalRun(detail.run.state) && resource.state !== "complete"),
+    ) || detail.worker?.state === "blocked"
+  );
+}
+
+function RunCleanup({ detail }: { detail: Detail }) {
+  const { run, resources } = detail;
+  const attention = cleanupNeedsAttention(detail);
+  const [open, setOpen] = useState(attention);
+  const previousAttention = useRef(attention);
+  useEffect(() => {
+    if (attention && !previousAttention.current) setOpen(true);
+    previousAttention.current = attention;
+  }, [attention]);
+  const resourceCleanup = resources.filter(
+    (resource) => resource.state !== "complete",
+  );
+  const lifecycleCleanup =
+    !terminalRun(run.state) ||
+    Boolean(detail.worker && detail.worker.state !== "retired");
+  const cleanupStatus =
+    resources.some((resource) => resource.state === "failed") ||
+    detail.worker?.state === "blocked"
+      ? "Needs attention"
+      : resourceCleanup.length || lifecycleCleanup
+        ? "Pending"
+        : "Complete";
+  return (
+    <Collapsible.Root
+      className="run-disclosure cleanup-disclosure"
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <Collapsible.DefaultTrigger>
+        Cleanup {cleanupStatus.toLowerCase()}
+        {resourceCleanup.length ? ` · ${resourceCleanup.length} pending` : ""}
+      </Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel className="options-panel">
+        {detail.worker ? (
+          <p>
+            Worker allocation: {detail.worker.state}.{" "}
+            {detail.worker.error || ""}
+          </p>
+        ) : null}
+        {resources.length ? (
+          resources.map((resource) => (
+            <LayerCard key={resource.id} className="finding">
+              <div className="cleanup-resource-heading">
+                <h3>{resource.label}</h3>
+                <StatusBadge value={resource.state} />
+              </div>
+              <p className="resource-url">
+                {resource.method} {resource.url}
+              </p>
+              <p>
+                {resource.error ||
+                  (resource.state === "complete"
+                    ? "Removal confirmed."
+                    : "Removal must be confirmed.")}
+              </p>
+            </LayerCard>
+          ))
+        ) : (
+          <p>No resources to clean up.</p>
+        )}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 

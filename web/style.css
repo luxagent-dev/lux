@@ -3668,3 +3668,28 @@ textarea,
 .run-cost-summary .run-cost-card {
   margin: 16px 0 8px;
 }
+
+.run-recovery {
+  padding: 16px;
+  margin: 16px 0;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 6px;
+  background: var(--color-kumo-base);
+  overflow-wrap: anywhere;
+}
+.run-recovery p {
+  margin-bottom: 12px;
+}
+
+.cleanup-resource-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cleanup-resource-heading h3 {
+  margin: 0;
+}
+.resource-url {
+  overflow-wrap: anywhere;
+}
