@@ -1171,6 +1171,9 @@ try {
   );
   await findingLink.click();
   await page.getByText("Submit invalid credentials", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "All linked evidence", exact: true })
+    .click();
   await page.locator(".trace-detail .facts").waitFor();
   await page.screenshot({
     path: "test-results/readable-evidence.png",
@@ -1184,6 +1187,9 @@ try {
   assert.equal(page.url(), `${app.origin}/#finding/${reportFinding.id}`);
   assert.equal(await page.locator(".evidence-list > *").count(), 1);
   await page.reload();
+  await page
+    .getByRole("button", { name: "All linked evidence", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Technical details", exact: true })
     .click();
