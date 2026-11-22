@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { ensure } from "./domain.ts";
 
 export type Inbox = {
+  channel_id: string | null;
   id: string;
   content: string;
   reply_id: string | null;
@@ -15,6 +16,7 @@ export type Inbox = {
   reply_attempt_at: number | null;
 };
 export type Watch = {
+  channel_id: string | null;
   id: string;
   run_id: string;
   reply_id: string | null;
@@ -48,12 +50,20 @@ export class DiscordStore {
     const columns = this.db.prepare("PRAGMA table_info(inbox)").all() as {
       name: string;
     }[];
-    for (const column of ["source_message_id", "request_key"])
+    for (const column of ["source_message_id", "request_key", "channel_id"])
       if (!columns.some((c) => c.name === column))
         this.db.exec(`ALTER TABLE inbox ADD COLUMN ${column} TEXT`);
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS inbox_request_key ON inbox(request_key) WHERE request_key IS NOT NULL",
     );
+    if (
+      !(
+        this.db.prepare("PRAGMA table_info(watches)").all() as {
+          name: string;
+        }[]
+      ).some((c) => c.name === "channel_id")
+    )
+      this.db.exec("ALTER TABLE watches ADD COLUMN channel_id TEXT");
     const fingerprint = createHash("sha256").update(identity).digest("hex");
     ensure(
       !this.setting("identity") || this.setting("identity") === fingerprint,
@@ -88,6 +98,7 @@ export class DiscordStore {
     now = Date.now(),
     source?: string,
     requestKey?: string,
+    channelId?: string,
   ) {
     if (
       this.db
@@ -107,9 +118,16 @@ export class DiscordStore {
     );
     this.db
       .prepare(
-        "INSERT INTO inbox(id,content,created_at,source_message_id,request_key) VALUES(?,?,?,?,?)",
+        "INSERT INTO inbox(id,content,created_at,source_message_id,request_key,channel_id) VALUES(?,?,?,?,?,?)",
       )
-      .run(id, content, now, source ?? null, requestKey ?? null);
+      .run(
+        id,
+        content,
+        now,
+        source ?? null,
+        requestKey ?? null,
+        channelId ?? null,
+      );
     return true;
   }
   next(now = Date.now()) {
@@ -147,7 +165,7 @@ export class DiscordStore {
       .prepare("UPDATE inbox SET next_at=? WHERE id=?")
       .run(Date.now() + 30000, id);
   }
-  finish(id: string, response: string, runId?: string) {
+  finish(id: string, response: string, runId?: string, channelId?: string) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db
@@ -156,9 +174,9 @@ export class DiscordStore {
       if (runId)
         this.db
           .prepare(
-            "INSERT INTO watches(id,run_id) VALUES(?,?) ON CONFLICT(run_id) DO NOTHING",
+            "INSERT INTO watches(id,run_id,channel_id) VALUES(?,?,?) ON CONFLICT(run_id) DO NOTHING",
           )
-          .run(id, runId);
+          .run(id, runId, channelId ?? null);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -187,11 +205,12 @@ export class DiscordStore {
   pendingResponses(id?: string) {
     return this.db
       .prepare(
-        "SELECT id,reply_id,response,reply_attempt_at,source_message_id FROM inbox WHERE done=1 AND response IS NOT NULL AND reply_id IS NOT NULL AND (? IS NULL OR id=?) LIMIT 20",
+        "SELECT id,reply_id,response,reply_attempt_at,source_message_id,channel_id FROM inbox WHERE done=1 AND response IS NOT NULL AND (? IS NULL OR id=?) LIMIT 20",
       )
       .all(id ?? null, id ?? null) as {
       id: string;
-      reply_id: string;
+      channel_id: string | null;
+      reply_id: string | null;
       response: string;
       reply_attempt_at: number;
       source_message_id: string | null;

@@ -40,6 +40,7 @@ export async function queueDiscordRunThread(
   run: Run,
   created = false,
 ) {
+  if (run.fixCheck) return;
   if (
     run.source !== "discord" &&
     !run.snapshot.agent.notificationEvents?.includes("run.thread")
@@ -70,7 +71,7 @@ export async function queueDiscordRunThread(
 
 export async function discordRunThreadUrl(store: PostgresStore, runId: string) {
   const result = await store.query(
-    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.run_id=$2",
+    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND (t.run_id=$2 OR t.run_id=(SELECT (data->'fixCheck'->>'sourceRunId')::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2::uuid)) ORDER BY (t.run_id=$2) DESC LIMIT 1",
     [store.owner, runId],
   );
   const row = result.rows[0];

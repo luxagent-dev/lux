@@ -332,6 +332,8 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
     RunReport["run"]["fixCheck"]
   >;
   report.run.fixResult = { status: "still_failing", evidenceId: "evidence" };
+  assert.match(reportText(report, "https://lux.test"), /no final verdict yet/);
+  report.run.state = "completed";
   assert.match(reportText(report, "https://lux.test"), /bug is still present/);
   assert(!reportText(report, "https://lux.test").includes("No confirmed bugs"));
 });

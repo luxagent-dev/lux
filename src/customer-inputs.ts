@@ -47,6 +47,14 @@ export const runControlSchema = z
     message: z.string().max(10000).optional(),
   })
   .strict();
+export const verifyFixInputSchema = z
+  .object({
+    revision: z
+      .string()
+      .regex(/^[a-f0-9]{24}$/)
+      .optional(),
+  })
+  .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /reviews/search": reviewSearchSchema,
@@ -73,7 +81,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /agents/{id}/preflight": runStartSchema,
   "POST /runs/{id}/control": runControlSchema,
   "POST /runs/{id}/continue": continuationSchema,
-  "POST /findings/{id}/verify-fix": empty,
+  "POST /findings/{id}/verify-fix": verifyFixInputSchema,
   "POST /findings/{id}/repair": repairRequestSchema,
   "PUT /projects/{id}/repairs": repairSettingsSchema,
   "POST /findings/{id}/regression": empty,

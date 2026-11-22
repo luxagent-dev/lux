@@ -11,7 +11,7 @@ import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { projectSchema, agentSchema, redact, inScope } from "../src/domain.ts";
 import type { Records, Run } from "../src/domain.ts";
-import { findingResolutions, prepareFix } from "../src/fix-check.ts";
+import { findingResolutions, prepareFix, fixReview } from "../src/fix-check.ts";
 
 class NoModel extends AgentsAPI {
   override async create(): Promise<never> {
@@ -404,7 +404,9 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("link", { name: /Login failure/ }).click();
     await page.getByRole("button", { name: "Verify fix", exact: true }).click();
-    await page.getByRole("heading", { name: "Fix verification" }).waitFor();
+    await page
+      .getByRole("heading", { name: "Fix verification", level: 2 })
+      .waitFor();
     const run = f.store.list("run")[0]!;
     assert.equal(run.fixCheck?.findingId, f.finding.id);
     await page.goto(f.origin + "/#findings");
@@ -487,6 +489,42 @@ test("saved worker actions accept null optionals but reject missing required inp
       action: { ...action, headers: "invalid" },
     });
     await assert.rejects(() => prepareFix(f.store, f.finding.id));
+  } finally {
+    await f.close();
+  }
+});
+
+test("Fix review binds the saved procedure and limits without replaying it", async () => {
+  const f = await fixture();
+  try {
+    const before = f.requests.length;
+    const prepared = await prepareFix(f.store, f.finding.id);
+    const review = fixReview(prepared);
+    assert.equal(f.requests.length, before);
+    assert.equal(review.maxMinutes, 10);
+    assert.equal(review.maxActions, 40);
+    assert.equal(review.sourceRunId, f.source.id);
+    assert.equal(
+      review.target,
+      new URL(f.evidence.observation.url as string).origin,
+    );
+    assert.match(review.revision, /^[a-f0-9]{24}$/);
+    assert.equal(
+      fixReview(await prepareFix(f.store, f.finding.id)).revision,
+      review.revision,
+    );
+    f.store.update("run", f.source.id, {
+      snapshot: {
+        ...f.source.snapshot,
+        agent: { ...f.source.snapshot.agent, maxMinutes: 5 },
+      },
+    });
+    assert.notEqual(
+      fixReview(await prepareFix(f.store, f.finding.id)).revision,
+      review.revision,
+    );
+    const changed = await prepareFix(f.store, f.finding.id);
+    assert.throws(() => fixReview(changed, review.revision), /changed/);
   } finally {
     await f.close();
   }

@@ -33,7 +33,7 @@ test("customer token validation and every published operation's permission", () 
 test(
   "customer access, retries, limits, durable records, and cleanup",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
-  async () => {
+  async (t) => {
     const url = process.env.LUX_TEST_DATABASE_URL!;
     assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
     const schema = `customer_${randomUUID().replaceAll("-", "")}`;
@@ -58,6 +58,27 @@ test(
     ])
       process.env[name] = "local-test";
     process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString("base64");
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const request = new Request(input, init);
+        assert.equal(
+          request.method,
+          "GET",
+          "The customer fixture must not create paid resources",
+        );
+        const target = new URL(request.url);
+        assert.equal(target.hostname, "api.openai.com");
+        assert.match(target.pathname, /^\/v1\/models\//);
+        return Response.json({
+          id: target.pathname.split("/").at(-1),
+          object: "model",
+          created: 1,
+          owned_by: "test",
+        });
+      },
+    );
     const pool = database();
     await migrate(pool);
     const owner = `clerk:customer_${randomUUID()}`,
