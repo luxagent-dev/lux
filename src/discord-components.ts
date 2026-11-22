@@ -1,4 +1,9 @@
 import {
+  discordActivityReceipt,
+  recordedRunActivity,
+  discordThreadChannel,
+} from "./discord-run-activity.ts";
+import {
   COST_LIMIT_LABEL,
   COST_LIMIT_NOTICE,
   runDuration,
@@ -31,13 +36,20 @@ import {
   selectedSettingsSection,
 } from "./discord-forms.ts";
 import { ensure } from "./domain.ts";
-import type { Agent, Project, Run } from "./domain.ts";
-import { safeText } from "./discord-commands.ts";
+import type { Agent, Project, Run, Activity } from "./domain.ts";
+import { safeText } from "./discord-text.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import type { ChatAgent } from "./chat-run.ts";
 import { chatAgentHasLimits } from "./chat-preview.ts";
 
 export type DiscordCard =
+  | {
+      kind: "activity";
+      run: Run;
+      events: Activity[];
+      page: number;
+      total: number;
+    }
   | {
       kind: "chat-preview";
       agent: ChatAgent;
@@ -424,6 +436,44 @@ export function renderDiscord(
           ),
         );
     }
+  } else if (view.kind === "activity") {
+    card.addTextDisplayComponents(
+      text(
+        `### ${clean(view.run.snapshot.agent.name, 150)} activity${view.total > 8 ? `\n${view.page + 1} of ${Math.ceil(view.total / 8)}` : ""}`,
+      ),
+    );
+    card.addTextDisplayComponents(
+      text(
+        view.events.length
+          ? view.events
+              .map(
+                (event) =>
+                  `${Number.isFinite(Date.parse(event.createdAt)) ? `<t:${Math.floor(Date.parse(event.createdAt) / 1000)}:t>` : "Time unavailable"} · ${clean(event.message, 240)}`,
+              )
+              .join("\n")
+          : "No recorded activity yet.",
+      ),
+    );
+    if (view.total > 8)
+      card.addActionRowComponents(
+        row(
+          button(
+            "Newer",
+            `activity:${view.run.id}:${view.page - 1}`,
+            ButtonStyle.Secondary,
+            view.page === 0,
+          ),
+          button(
+            "Older",
+            `activity:${view.run.id}:${view.page + 1}`,
+            ButtonStyle.Secondary,
+            (view.page + 1) * 8 >= view.total,
+          ),
+        ),
+      );
+    card.addActionRowComponents(
+      row(link("View report", `${origin}/#run/${view.run.id}`)),
+    );
   } else if (view.kind === "projects") {
     card.addTextDisplayComponents(
       text(
@@ -446,10 +496,30 @@ export function renderDiscord(
       report?.findings.filter((f) => f.status === "suspected") || [];
     card.addTextDisplayComponents(
       text(
-        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
+        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
       ),
     );
-    if (run.snapshot.agent.mode === "vanilla") {
+    if (!ended && report && run.state !== "blocked") {
+      const events = recordedRunActivity(report.events).slice(0, 3);
+      const history = new SectionBuilder().addTextDisplayComponents(
+        text(
+          `**Recent activity**\n${events.length ? events.map((event) => `${Number.isFinite(Date.parse(event.createdAt)) ? `<t:${Math.floor(Date.parse(event.createdAt) / 1000)}:t>` : "Time unavailable"} · ${clean(event.message, 180)}`).join("\n") : "No recorded activity yet."}`,
+        ),
+      );
+      if (discordThreadChannel(report.threadUrl))
+        history.setButtonAccessory(link("Open activity", report.threadUrl!));
+      else
+        history.setButtonAccessory(
+          link("View report", `${origin}/#run/${run.id}`),
+        );
+      card.addSectionComponents(history);
+      const started = Date.parse(run.createdAt);
+      card.addTextDisplayComponents(
+        text(
+          `${Number.isFinite(started) ? `Started <t:${Math.floor(started / 1000)}:R> · ` : ""}${report.cost && !report.cost.meteringUnknown && Number.isFinite(report.cost.totalEstimatedMicros) ? `$${(report.cost.totalEstimatedMicros / 1000000).toFixed(2)} estimated` : "Cost unavailable"}`,
+        ),
+      );
+    } else if (run.snapshot.agent.mode === "vanilla") {
       card.addTextDisplayComponents(
         text(
           run.vanillaResult
@@ -539,7 +609,7 @@ export function renderDiscord(
         button("Run again", `start:${run.agentId}`, ButtonStyle.Primary),
       );
     card.addActionRowComponents(row(...actions));
-    for (const f of bugs.slice(0, 3)) {
+    for (const f of (ended ? bugs : []).slice(0, 3)) {
       card.addSeparatorComponents((s) => s);
       card.addTextDisplayComponents(
         text(
@@ -569,7 +639,10 @@ export function renderDiscord(
   if (view?.kind !== "chat-preview")
     card.addActionRowComponents(
       row(
-        button("Help", `receipt:${receipt}`),
+        button(
+          "Help",
+          `receipt:${receipt}${view?.kind === "activity" ? `:${discordActivityReceipt(view.run.id)}` : ""}`,
+        ),
         ...(view?.kind === "help" ||
         view?.kind === "chat-choices" ||
         view?.kind === "settings" ||
@@ -599,7 +672,8 @@ export function hasDiscordReceipt(
     if (!value || typeof value !== "object") return false;
     const c = value as { custom_id?: string; components?: unknown[] };
     return (
-      c.custom_id === `lux:receipt:${receipt}` ||
+      (c.custom_id?.startsWith("lux:receipt:") &&
+        c.custom_id.slice(12).split(":").includes(receipt)) ||
       c.custom_id === `lux:choose-agent:${receipt}` ||
       (c.custom_id?.startsWith("lux:settings:") &&
         c.custom_id.endsWith(`:${receipt}`)) ||
@@ -638,7 +712,10 @@ export function componentCommand(
       rest[0],
     );
   }
-  if (prefix === "lux" && ["rules", "tool-list"].includes(action || "")) {
+  if (
+    prefix === "lux" &&
+    ["rules", "tool-list", "activity"].includes(action || "")
+  ) {
     ensure(rest.length === 1, "Invalid page control.");
     return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;
   }

@@ -910,3 +910,125 @@ test("Recent runs are visible and saved searches preserve date zone and paginati
   );
   store.close();
 });
+
+// Live cards must show saved public activity only, preserve unknown-cost honesty,
+// avoid clock-driven duplicate edits, and open history in the owned run thread.
+test("Live run cards show the latest three recorded actions with complete thread history", async () => {
+  const { renderDiscord, componentCommand } =
+    await import("../src/discord-components.ts");
+  const agent = {
+    ...createInput("https://target.test | Sign-in | Test sign-in").agent,
+    id: agentId,
+    projectId,
+    createdAt: "2026-11-22T12:00:00Z",
+  };
+  const run = {
+    id: runId,
+    agentId,
+    state: "running",
+    actions: 4,
+    snapshot: { agent },
+    createdAt: "2026-11-22T12:00:00Z",
+  } as RunReport["run"];
+  const events = Array.from({ length: 4 }, (_, i) => ({
+    id: `event-${i}`,
+    runId,
+    createdAt: `2026-11-22T12:0${i}:00Z`,
+    message: `Recorded action ${i}`,
+    details: {
+      tool: "browser" as const,
+      phase: "explore" as const,
+      outcome: "recorded" as const,
+      evidenceIds: [],
+    },
+  }));
+  const report: RunReport = {
+    run,
+    findings: [],
+    coverage: [],
+    resources: [],
+    worker: { state: "active" },
+    events,
+    cost: { totalEstimatedMicros: 180000, meteringUnknown: false },
+    threadUrl:
+      "https://discord.com/channels/111111111111111111/222222222222222222",
+  };
+  const payload = renderDiscord(
+    { text: "", card: { kind: "run", run, report } },
+    "https://lux.test",
+    "live-1",
+  );
+  const json = JSON.stringify(payload);
+  assert.match(json, /Recent activity/);
+  assert.match(json, /Recorded action 3/);
+  assert(!json.includes("Recorded action 0"));
+  assert.match(json, /0.18/);
+  assert.match(json, /Open activity/);
+  assert.equal(
+    JSON.stringify(
+      renderDiscord(
+        { text: "", card: { kind: "run", run, report } },
+        "https://lux.test",
+        "live-1",
+      ),
+    ),
+    json,
+  );
+  const unknown = JSON.stringify(
+    renderDiscord(
+      {
+        text: "",
+        card: {
+          kind: "run",
+          run,
+          report: {
+            ...report,
+            cost: { totalEstimatedMicros: 0, meteringUnknown: true },
+          },
+        },
+      },
+      "https://lux.test",
+      "live-2",
+    ),
+  );
+  assert.match(unknown, /Cost unavailable/);
+  assert(!unknown.includes("0.00"));
+  const command = componentCommand(`lux:activity:${runId}:0`);
+  const api = {
+    origin: "https://lux.test",
+    async request<T>(path: string) {
+      assert.equal(path, `/runs/${runId}`);
+      return report as T;
+    },
+  };
+  const history = await executeDiscordCommand(
+    api,
+    parseDiscordCommand(command),
+    "history-1",
+  );
+  assert.equal(history.channelId, "222222222222222222");
+  const all = JSON.stringify(renderDiscord(history, api.origin, "history-1"));
+  assert.match(all, /Recorded action 0/);
+  assert(
+    allowedMessage(
+      { guildId: "guild", channelId: "parent", userId: "owner" },
+      {
+        guildId: "guild",
+        channelId: "thread",
+        parentId: "parent",
+        author: { id: "owner", bot: false },
+      },
+    ),
+  );
+  assert(
+    !allowedMessage(
+      { guildId: "guild", channelId: "parent", userId: "owner" },
+      {
+        guildId: "guild",
+        channelId: "thread",
+        parentId: "parent",
+        author: { id: "other", bot: false },
+      },
+    ),
+  );
+});

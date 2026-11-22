@@ -71,12 +71,14 @@ export function allowedMessage(
   message: {
     guildId: string | null;
     channelId: string;
+    parentId?: string | null;
     author: { id: string; bot: boolean };
   },
 ) {
   return (
     message.guildId === config.guildId &&
-    message.channelId === config.channelId &&
+    (message.channelId === config.channelId ||
+      message.parentId === config.channelId) &&
     message.author.id === config.userId &&
     !message.author.bot
   );
@@ -310,13 +312,17 @@ export async function runDiscordBot() {
       ...(run.connected ? {} : { runId: run.runId }),
     };
   }
-  async function previousMessage(nonce: string, since: number) {
+  async function previousMessage(
+    nonce: string,
+    since: number,
+    channelId = config.channelId,
+  ) {
     const after = String(
       (BigInt(Math.max(1420070400000, since - 5000)) - 1420070400000n) << 22n,
     );
     const messages = await discordHistory(
       async (query) =>
-        (await rest.get(Routes.channelMessages(config.channelId), {
+        (await rest.get(Routes.channelMessages(channelId), {
           query,
         })) as ChannelMessage[],
       after,
@@ -334,10 +340,15 @@ export async function runDiscordBot() {
     since?: number | null,
   ) {
     if (since) {
-      const previous = await previousMessage(nonce, since);
+      const previous = await previousMessage(
+        nonce,
+        since,
+        result.channelId || config.channelId,
+      );
       if (previous) return previous;
     }
-    const data = (await rest.post(Routes.channelMessages(config.channelId), {
+    const channelId = result.channelId || config.channelId;
+    const data = (await rest.post(Routes.channelMessages(channelId), {
       body: {
         ...renderDiscord(result, config.origin, nonce),
         nonce: nonce.slice(0, 25),
@@ -347,13 +358,16 @@ export async function runDiscordBot() {
     return data.id;
   }
   async function edit(id: string, result: CommandResult, receipt: string) {
-    await rest.patch(Routes.channelMessage(config.channelId, id), {
-      body: {
-        ...renderDiscord(result, config.origin, receipt),
-        content: null,
-        embeds: [],
+    await rest.patch(
+      Routes.channelMessage(result.channelId || config.channelId, id),
+      {
+        body: {
+          ...renderDiscord(result, config.origin, receipt),
+          content: null,
+          embeds: [],
+        },
       },
-    });
+    );
   }
   function ingest(message: {
     id: string;
@@ -484,6 +498,9 @@ export async function runDiscordBot() {
         const useToken = allowedMessage(config, {
           guildId: interaction.guildId,
           channelId: interaction.channelId!,
+          parentId: interaction.channel?.isThread()
+            ? interaction.channel.parentId
+            : undefined,
           author: interaction.user,
         });
         await interaction.deferUpdate();
@@ -641,6 +658,9 @@ export async function runDiscordBot() {
         !allowedMessage(config, {
           guildId: interaction.guildId,
           channelId: interaction.channelId || "",
+          parentId: interaction.channel?.isThread()
+            ? interaction.channel.parentId
+            : undefined,
           author: interaction.user,
         }) ||
         ((interaction.isButton() || interaction.isStringSelectMenu()) &&
@@ -760,11 +780,13 @@ export async function runDiscordBot() {
         return;
       }
       const source =
-        interaction.isButton() ||
-        interaction.isStringSelectMenu() ||
-        (interaction.isModalSubmit() && interaction.isFromMessage())
-          ? interaction.message.id
-          : undefined;
+        command.startsWith("activity ") && !interaction.channel?.isThread()
+          ? undefined
+          : interaction.isButton() ||
+              interaction.isStringSelectMenu() ||
+              (interaction.isModalSubmit() && interaction.isFromMessage())
+            ? interaction.message.id
+            : undefined;
       const requestKey =
         source && /^(start|verify-fix) /.test(command)
           ? createHash("sha256")

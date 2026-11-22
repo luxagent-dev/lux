@@ -7,7 +7,10 @@ import {
   saveConnectedWebhook,
   setWebhookMention,
 } from "../src/outgoing-webhook.ts";
-import { deliverDiscordRunThreads } from "../src/discord-run-threads.ts";
+import {
+  deliverDiscordRunThreads,
+  discordRunThreadUrl,
+} from "../src/discord-run-threads.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { safeRequest } from "../src/network.ts";
 
@@ -91,7 +94,12 @@ test(
     const channel = "333333333333333333";
     const messages = new Map<
       string,
-      { id: string; content: string; author: { id: string } }[]
+      {
+        id: string;
+        content: string;
+        components?: unknown[];
+        author: { id: string };
+      }[]
     >();
     const threads = new Set<string>();
     let lostRoot = true;
@@ -127,22 +135,28 @@ test(
         const row = rows.find((item) => item.id === messageMatch[2]);
         assert(row);
         const body = JSON.parse(String(options.body));
-        assert.equal(body.flags, 1 << 2);
-        row.content = body.content;
+        assert([1 << 2, 1 << 15].includes(body.flags));
+        row.content = body.content || "";
+        row.components = body.components || row.components;
         return response(200, row);
       }
       if (options.method === "POST") {
         const body = JSON.parse(String(options.body));
-        assert.equal(body.components[0].components[0].label, "View run");
-        assert.match(
-          body.components[0].components[0].url,
-          /^https:\/\/luxagent\.dev\/#run\/[0-9a-f-]{36}$/,
-        );
-        assert(body.content.includes(body.components[0].components[0].url));
+        if (body.flags === 1 << 15) {
+          assert.match(JSON.stringify(body.components), /activity/);
+        } else {
+          assert.equal(body.components[0].components[0].label, "View run");
+          assert.match(
+            body.components[0].components[0].url,
+            /^https:\/\/luxagent\.dev\/#run\/[0-9a-f-]{36}$/,
+          );
+          assert(body.content.includes(body.components[0].components[0].url));
+        }
         if (key === channel) assert.equal(body.flags, 1 << 2);
         const row = {
           id: String((BigInt(Date.now() - 1420070400000) << 22n) + counter++),
-          content: body.content,
+          content: body.content || "",
+          components: body.components,
           author: { id: process.env.DISCORD_APPLICATION_ID! },
         };
         rows.unshift(row);
@@ -153,7 +167,7 @@ test(
         }
         if (
           key !== channel &&
-          body.content.includes("Run result:") &&
+          (body.content || "").includes("Run result:") &&
           lostFinal
         ) {
           lostFinal = false;
@@ -184,6 +198,57 @@ test(
       messages.get(channel)![0]!.content,
       `[Running: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
     );
+    const activityMessage = messages.get(messages.get(channel)![0]!.id)![0]!;
+    const historyId = activityMessage.id;
+    assert.match(
+      JSON.stringify(activityMessage.components),
+      /No recorded activity yet/,
+    );
+    await store.insert("event", {
+      runId: run.id,
+      message: "Opened sign-in",
+      details: {
+        tool: "browser",
+        phase: "explore",
+        outcome: "recorded",
+        evidenceIds: [],
+      },
+    });
+    await store.update("run", run.id, { actions: 1 });
+    assert.equal(
+      await deliverDiscordRunThreads(1, send),
+      1,
+      JSON.stringify(
+        (
+          await store.query(
+            "SELECT last_error FROM lux_discord_run_threads WHERE run_id=$1",
+            [run.id],
+          )
+        ).rows,
+      ),
+    );
+    assert.equal(activityMessage.id, historyId);
+    assert.match(JSON.stringify(activityMessage.components), /Opened sign-in/);
+    // Native paging is owned by the reader; a live update must not reset it.
+    activityMessage.components = [
+      ...activityMessage.components!,
+      {
+        type: 1,
+        components: [
+          {
+            type: 2,
+            label: "Newer",
+            disabled: false,
+            custom_id: `lux:activity:${run.id}:0`,
+          },
+        ],
+      },
+    ];
+    const pagedHistory = JSON.stringify(activityMessage.components);
+    await store.update("run", run.id, { actions: 2, state: "running" });
+    assert.equal(await deliverDiscordRunThreads(1, send), 1);
+    assert.match(JSON.stringify(activityMessage.components), /Newer/);
+    assert.equal(JSON.stringify(activityMessage.components), pagedHistory);
     const findingId = randomUUID();
     await store.query(
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
@@ -217,13 +282,24 @@ test(
     );
     assert.equal(await deliverDiscordRunThreads(1, send), 1);
     const thread = messages.get(messages.get(channel)![0]!.id)!;
-    assert.equal(thread.length, 1);
+    assert.equal(
+      await discordRunThreadUrl(store, run.id),
+      `https://discord.com/channels/111111111111111111/${messages.get(channel)![0]!.id}`,
+    );
+    assert.equal(
+      await discordRunThreadUrl(new PostgresStore("other-owner"), run.id),
+      null,
+    );
+    assert.equal(thread.length, 2);
+    assert(
+      thread.some((m) => JSON.stringify(m.components).includes("activity")),
+    );
     assert.match(thread[0]!.content, /Run result: Completed/);
     assert.match(thread[0]!.content, /Confirmed issue/);
     assert.match(thread[0]!.content, /<@222222222222222222>/);
     await store.update("run", run.id, { state: "completed" });
     assert.equal(await deliverDiscordRunThreads(1, send), 0);
-    assert.equal(thread.length, 1);
+    assert.equal(thread.length, 2);
     const blocked = await store.insert("run", {
       agentId,
       source: "discord",
@@ -253,7 +329,7 @@ test(
       error: "Worker could not recover.",
     });
     assert.equal(await deliverDiscordRunThreads(1, send), 1);
-    assert.equal(blockedThread.length, 2);
+    assert.equal(blockedThread.length, 3);
     assert.match(blockedThread[0]!.content, /Run result: Failed/);
     assert.equal(
       (

@@ -223,6 +223,14 @@ export class PostgresStore implements Storage {
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
       [this.owner, kind, row.id, JSON.stringify(saved)],
     );
+    if (
+      kind === "event" &&
+      (row as Records["event"]).details?.outcome === "recorded"
+    )
+      await queueDiscordRunThread(
+        this,
+        await this.get("run", (row as Records["event"]).runId),
+      );
     if (kind === "run") {
       await queueDiscordRunThread(this, row as Records["run"], true);
       await queueSlackRunThread(this, row as Records["run"], true);

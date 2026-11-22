@@ -1,4 +1,8 @@
 import {
+  recordedRunActivity,
+  discordThreadChannel,
+} from "./discord-run-activity.ts";
+import {
   DISCORD_RUN_PAGE_SIZE,
   filterRunSummaries,
   runSearchSchema,
@@ -22,6 +26,7 @@ import type {
   Finding,
   Coverage,
   Resource,
+  Activity,
 } from "./domain.ts";
 
 export const discordHelp = `Use /lux to choose a command:
@@ -86,6 +91,9 @@ export function createAgentInput(
   return { origin: url.origin, agent };
 }
 export type RunReport = {
+  events?: Activity[];
+  cost?: { totalEstimatedMicros: number; meteringUnknown: boolean };
+  threadUrl?: string | null;
   run: Run;
   findings: Finding[];
   coverage: Coverage[];
@@ -209,6 +217,7 @@ export class LuxRequestError extends Error {
   }
 }
 export type CommandResult = {
+  channelId?: string;
   text: string;
   runId?: string;
   card?: DiscordCard;
@@ -546,6 +555,31 @@ export async function executeDiscordCommand(
       text: `Run accepted: ${run.id}\nState: ${run.state}. I will post the final results here.\n${api.origin}/#run/${run.id}`,
       runId: run.id,
       card: { kind: "run", run },
+    };
+  }
+  if (name === "activity") {
+    const [runId, rawPage = "0", ...extra] = argument.split(/\s+/);
+    ensure(!extra.length, "Invalid activity request.");
+    const report = await api.request<RunReport>(`/runs/${uuid.parse(runId)}`);
+    const events = recordedRunActivity(report.events);
+    const page = Math.min(
+      z.coerce.number().int().min(0).max(100000).parse(rawPage),
+      Math.max(0, Math.ceil(events.length / 8) - 1),
+    );
+    return {
+      text:
+        events
+          .slice(page * 8, (page + 1) * 8)
+          .map((e) => safeText(e.message))
+          .join("\n") || "No recorded activity yet.",
+      channelId: discordThreadChannel(report.threadUrl),
+      card: {
+        kind: "activity",
+        run: report.run,
+        events: events.slice(page * 8, (page + 1) * 8),
+        page,
+        total: events.length,
+      },
     };
   }
   if (name === "status" || name === "results") {
