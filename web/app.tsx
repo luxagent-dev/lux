@@ -3230,6 +3230,7 @@ function RunView(
           .
         </p>
       ) : null}
+      {detail.cost ? <RunCostSummary cost={detail.cost} /> : null}
       <div className="run-layout">
         <div>
           <Tabs
@@ -3288,8 +3289,55 @@ function RunView(
           ) : null}
         </div>
       </div>
-      {detail.cost ? <RunCostCard cost={detail.cost} /> : null}
     </>
+  );
+}
+
+function RunCostSummary({ cost }: { cost: CostReport }) {
+  const [open, setOpen] = useState(false);
+  const settled = Boolean(cost.prepaid?.settledAt);
+  const unknown =
+    !settled && (cost.meteringUnknown || cost.status === "incomplete");
+  const amount = settled
+    ? dollars(cost.prepaid!.chargedMicros || 0)
+    : dollars(cost.totalEstimatedMicros);
+  return (
+    <Collapsible.Root
+      className="run-cost-summary"
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <section aria-label="Run cost summary">
+        <div className="run-cost-line">
+          <p>
+            {unknown
+              ? "Cost unknown"
+              : `${settled ? "Charged" : "Estimated cost"} ${amount}`}
+          </p>
+          {cost.budgetMicros !== null ? (
+            <p className="hint">
+              Projected cost limit: {dollars(cost.budgetMicros)}
+            </p>
+          ) : null}
+          <Collapsible.DefaultTrigger>
+            Cost breakdown
+          </Collapsible.DefaultTrigger>
+        </div>
+        {!open && unknown ? (
+          <p className="hint" role="status">
+            Some usage is missing. The final cost is unknown.
+          </p>
+        ) : null}
+        {!open && !unknown && !settled && cost.status === "pending" ? (
+          <p className="hint" role="status">
+            Billing data is pending.
+          </p>
+        ) : null}
+      </section>
+      <Collapsible.DefaultPanel>
+        <RunCostCard cost={cost} />
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 

@@ -93,6 +93,9 @@ try {
         .first()
         .waitFor();
       await page
+        .getByRole("button", { name: "Cost breakdown", exact: true })
+        .click();
+      await page
         .getByText("Some usage is missing. The final cost is unknown.", {
           exact: true,
         })
@@ -125,6 +128,9 @@ try {
     }
     cost = { ...evidence.knownZero, status: "estimated" };
     await page.reload();
+    await page
+      .getByRole("button", { name: "Cost breakdown", exact: true })
+      .click();
     await page
       .getByText("This is not an invoice charge.", { exact: true })
       .waitFor();
