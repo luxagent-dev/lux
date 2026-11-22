@@ -256,8 +256,36 @@ export async function executeDiscordCommand(
     const state = await api.request<{
       projects: Project[];
       agents: Agent[];
-      runs: (Pick<Run, "id" | "state" | "createdAt"> & { agentName: string })[];
+      runs: (Pick<Run, "id" | "state" | "createdAt"> & {
+        agentName: string;
+        agentId?: string;
+      })[];
     }>("/state");
+    if (name === "agents" && !argument && state.agents.length) {
+      const recent = [...state.runs]
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+        .find((run) => state.agents.some((agent) => agent.id === run.agentId));
+      const agent =
+        (recent && state.agents.find((agent) => agent.id === recent.agentId)) ||
+        [...state.agents].sort(
+          (a, b) =>
+            (b.lastRunAt || Date.parse(b.createdAt)) -
+            (a.lastRunAt || Date.parse(a.createdAt)),
+        )[0]!;
+      const project =
+        state.projects.find((project) => project.id === agent.projectId) ||
+        (await api.request<Project>(`/projects/${agent.projectId}`));
+      const option = chatAgentOption(agent, project);
+      return {
+        text: previewText(option),
+        card: {
+          kind: "chat-preview",
+          agent: option,
+          messageId: id,
+          chooseAnother: true,
+        },
+      };
+    }
     const records =
       name === "projects"
         ? state.projects
