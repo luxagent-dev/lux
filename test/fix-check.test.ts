@@ -406,7 +406,7 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page.getByRole("button", { name: "Verify fix", exact: true }).click();
     await page
-      .getByRole("heading", { name: "Fix verification", level: 2 })
+      .getByRole("heading", { name: "Checking the fix", level: 2 })
       .waitFor();
     const run = f.store.list("run")[0]!;
     assert.equal(run.fixCheck?.findingId, f.finding.id);
