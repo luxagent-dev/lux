@@ -63,7 +63,8 @@ const agent={id:'00000000-0000-4000-8000-000000000001',name:'Dailyο',target:'ht
 const payload=renderDiscord({text:'',card:{kind:'chat-preview',agent,messageId:'123456789012345678'}},'https://luxagent.dev','release-check');
 const value=JSON.stringify(payload);
 assert.match(value,/Start run/);assert.match(value,/24 hours/);
-assert.match(value,/Estimated cost/);assert.doesNotMatch(value,/'Help'|projected cost/);
+assert.match(value,/Projected cost limit/);assert.match(value,/Final cost may exceed this limit[.]/);
+assert.doesNotMatch(value,/'Help'|Estimated cost|Page 1 of 1|Select a record/);
 assert(hasDiscordReceipt(payload,'release-check'));
 console.log(JSON.stringify({sha256:createHash('sha256').update(readFileSync('/app/src/discord-components.ts')).digest('hex'),payload}));
 `;
