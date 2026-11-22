@@ -129,12 +129,14 @@ test(
         body?: unknown,
         key = randomUUID(),
         permissions = access.scopes,
+        extraHeaders: Record<string, string> = {},
       ) => {
         const request = new Request(`https://lux.test/api/v1${path}`, {
           method,
           headers: {
             "content-type": "application/json",
             "idempotency-key": key,
+            ...extraHeaders,
           },
           body: body === undefined ? undefined : JSON.stringify(body),
         });
@@ -206,6 +208,35 @@ test(
           maxActions: 40,
           intervalMinutes: 0,
         }),
+      );
+      const settingsRead = await api(`/agents/${agent.id}`);
+      const etag = settingsRead.headers.get("etag");
+      assert.match(etag!, /^"[a-f0-9]{12}"$/);
+      const reviewed = agentSchema.parse({
+        ...agent,
+        task: "Reviewed assignment",
+      });
+      const editKey = randomUUID();
+      const edit = () =>
+        api(`/agents/${agent.id}`, "PUT", reviewed, editKey, access.scopes, {
+          "if-match": etag!,
+        });
+      assert.equal((await edit()).status, 200);
+      assert.equal((await edit()).headers.get("Idempotency-Replayed"), "true");
+      await assert.rejects(
+        api(
+          `/agents/${agent.id}`,
+          "PUT",
+          agentSchema.parse(agent),
+          randomUUID(),
+          access.scopes,
+          { "if-match": etag! },
+        ),
+        /changed/,
+      );
+      assert.equal(
+        (await store.get("agent", agent.id)).task,
+        "Reviewed assignment",
       );
       await store.update("agent", agent.id, { maxActions: 41 });
       await assert.rejects(

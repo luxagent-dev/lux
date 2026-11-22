@@ -70,20 +70,27 @@ function setup() {
       parseDiscordCommand(command),
       "test-command-123456789",
     );
-  const save = (
+  const save = async (
     section: (typeof formSections)[number],
     fields: Record<string, string>,
     selected: Record<string, string[]> = {},
     index = 0,
   ) => {
     const modal = agentForm(section, agent, index).toJSON();
-    return execute(
-      agentFormCommand(
-        modal.custom_id,
-        (id) => fields[id] ?? "",
-        (id) => selected[id] ?? [],
-      ),
+    const command = agentFormCommand(
+      modal.custom_id,
+      (id) => fields[id] ?? "",
+      (id) => selected[id] ?? [],
     );
+    const result = await execute(command);
+    if (result.card?.kind !== "schedule-review") return result;
+    // This comprehensive editor journey explicitly confirms each schedule review.
+    const payload = JSON.stringify(
+      renderDiscord(result, api.origin, "test-command-123456789"),
+    );
+    const match = /"custom_id":"(lux:confirm-schedule:[^"]+)"/.exec(payload);
+    assert(match);
+    return execute(componentCommand(match[1]!, [], () => command));
   };
   return {
     get agent() {
@@ -446,7 +453,7 @@ test("Every editable agent field has a native form and preserves other fields", 
     "Scope",
     "Limits and mode",
     "Schedule",
-    "Cron and end",
+    "Interval and windows",
     "Schedule limits",
     "Notifications",
     "MCP tools",
