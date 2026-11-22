@@ -3949,7 +3949,9 @@ function ActivityEntry({
         </span>
         {event.details ? (
           <Collapsible.Root>
-            <Collapsible.DefaultTrigger>Details</Collapsible.DefaultTrigger>
+            <Collapsible.DefaultTrigger>
+              {event.details.evidenceIds.length ? "View evidence" : "Details"}
+            </Collapsible.DefaultTrigger>
             <Collapsible.DefaultPanel className="event-details">
               {event.details.description ? (
                 <p>{event.details.description}</p>
@@ -4179,7 +4181,7 @@ function EvidenceCard({
               {facts.target}
             </span>
           ) : null}
-          {tableRow || !open ? (
+          {facts.result && (tableRow || !open) ? (
             <span className={tableRow ? "evidence-result" : "sub"}>
               {facts.result}
             </span>
@@ -4196,7 +4198,7 @@ function EvidenceCard({
           <p className="form-error">{error}</p>
         ) : loaded ? (
           <>
-            <Facts items={[["Result", facts.result]]} />
+            {facts.result ? <Facts items={[["Result", facts.result]]} /> : null}
             {loaded.observation.url &&
             loaded.observation.url !== facts.target ? (
               <Facts items={[["Page", loaded.observation.url]]} />

@@ -422,6 +422,7 @@ export function describeEvidence(
       text(action.action) ||
       (kind === "mcp" ? "Call tool" : "Recorded action"),
     target:
+      text(observation.targetLabel) ||
       text(action.selector) ||
       text(action.url) ||
       text(observation.url) ||
@@ -435,7 +436,7 @@ export function describeEvidence(
           ? `Exit code ${observation.exitCode}`
           : observation.blocked?.length
             ? `${observation.blocked.length} ${observation.blocked.length === 1 ? "request" : "requests"} blocked`
-            : "Action recorded",
+            : "",
   };
 }
 
