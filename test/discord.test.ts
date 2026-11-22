@@ -1099,3 +1099,82 @@ test("Completed run cards stay compact and finish in the original message", asyn
     store.close();
   }
 });
+
+test("Findings open inside the original thread with reproduction and evidence on demand", async () => {
+  const { renderDiscord, componentCommand } =
+    await import("../src/discord-components.ts");
+  const run = {
+    id: runId,
+    agentId,
+    state: "completed",
+    snapshot: { agent: { name: "Checkout" } },
+  } as RunReport["run"];
+  const finding = {
+    id: projectId,
+    runId,
+    title: "Total drops shipping",
+    severity: "high",
+    status: "confirmed",
+    impact: "Customers pay the wrong total",
+    steps: "Add a product, then select shipping",
+    expected: "Shipping is included",
+    actual: "Shipping disappears",
+    suggestedFix: "Keep shipping in the total",
+    evidenceIds: [agentId],
+  } as RunReport["findings"][number];
+  const report: RunReport = {
+    run,
+    findings: [finding, { ...finding, id: agentId, status: "suspected" }],
+    coverage: [],
+    resources: [],
+    worker: null,
+    threadUrl:
+      "https://discord.com/channels/111111111111111111/222222222222222222",
+  };
+  const api = {
+    origin: "https://lux.test",
+    async request<T>(path: string) {
+      assert.equal(path, `/runs/${runId}`);
+      return report as T;
+    },
+  };
+  const result = await executeDiscordCommand(
+    api,
+    parseDiscordCommand(componentCommand(`lux:findings:${runId}:0`)),
+    "find-1",
+  );
+  assert.equal(result.channelId, "222222222222222222");
+  const json = JSON.stringify(renderDiscord(result, api.origin, "find-1"));
+  for (const content of [
+    finding.impact!,
+    finding.steps,
+    finding.expected,
+    finding.suggestedFix!,
+    "View evidence",
+    "Verify fix",
+    "Next finding",
+  ])
+    assert(json.includes(content));
+  assert(json.includes(`/#finding/${finding.id}`));
+  const { hasDiscordReceipt } = await import("../src/discord-components.ts");
+  const { createHash } = await import("node:crypto");
+  const finalReceipt = createHash("sha256")
+    .update(`${runId}:final`)
+    .digest("hex")
+    .slice(0, 25);
+  assert(
+    hasDiscordReceipt(
+      renderDiscord(result, api.origin, "find-1"),
+      finalReceipt,
+    ),
+  );
+  const next = await executeDiscordCommand(
+    api,
+    parseDiscordCommand(componentCommand(`lux:findings:${runId}:1`)),
+    "find-2",
+  );
+  assert.match(
+    JSON.stringify(renderDiscord(next, api.origin, "find-2")),
+    /Suggested fix/,
+  );
+});
