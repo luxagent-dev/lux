@@ -26,6 +26,7 @@ import {
   secretInput,
 } from "./discord-components.ts";
 import { pathToFileURL } from "node:url";
+import type { Watch } from "./discord-store.ts";
 import { DiscordStore } from "./discord-store.ts";
 import {
   LuxDiscordAPI,
@@ -118,6 +119,51 @@ export function finalReport(report: RunReport) {
         ["retired", "blocked"].includes(report.worker.state))) ||
     (report.run.state === "blocked" &&
       (!report.worker || ["retired", "blocked"].includes(report.worker.state)))
+  );
+}
+// Watching -> final: update the existing card, then finish. Only a deleted card
+// needs a replacement; transient transport failures retain the pending watch.
+export async function deliverDiscordWatch(
+  store: DiscordStore,
+  watch: Watch,
+  report: RunReport,
+  origin: string,
+  delivery: {
+    edit(id: string, result: CommandResult, receipt: string): Promise<unknown>;
+    send(
+      result: CommandResult,
+      receipt: string,
+      since: number | null,
+    ): Promise<string>;
+  },
+) {
+  const result: CommandResult = {
+    text: reportText(report, origin),
+    card: { kind: "run", run: report.run, report },
+  };
+  const state = JSON.stringify(
+    renderDiscord(result, origin, `ack-${watch.id}`),
+  );
+  let progress = watch.progress_id;
+  if (progress && watch.last_state !== state) {
+    try {
+      await delivery.edit(progress, result, `ack-${watch.id}`);
+      store.progress(watch.id, state);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 10008))
+        throw error;
+      progress = null;
+    }
+  }
+  if (!finalReport(report)) return;
+  if (progress) {
+    store.notified(watch.id, progress);
+    return;
+  }
+  store.watchAttempt(watch.id);
+  store.notified(
+    watch.id,
+    await delivery.send(result, `end-${watch.id}`, watch.attempt_at),
   );
 }
 export async function immediateDiscordResponse(
@@ -1015,37 +1061,10 @@ export async function runDiscordBot() {
       for (const watch of store.watches()) {
         try {
           const report = await api.request<RunReport>(`/runs/${watch.run_id}`);
-          const result: CommandResult = {
-            text: reportText(report, config.origin),
-            card: { kind: "run", run: report.run, report },
-          };
-          const state = JSON.stringify(
-            renderDiscord(result, config.origin, `ack-${watch.id}`),
-          );
-          if (watch.progress_id && watch.last_state !== state) {
-            try {
-              await edit(watch.progress_id, result, `ack-${watch.id}`);
-              store.progress(watch.id, state);
-            } catch (error) {
-              if (
-                !(
-                  error instanceof Error &&
-                  "code" in error &&
-                  error.code === 10008
-                )
-              )
-                throw error;
-              // A deleted progress card must not prevent the final report.
-            }
-          }
-          if (!finalReport(report)) continue;
-          store.watchAttempt(watch.id);
-          const message = await send(
-            result,
-            `end-${watch.id}`,
-            watch.attempt_at,
-          );
-          store.notified(watch.id, message);
+          await deliverDiscordWatch(store, watch, report, config.origin, {
+            edit,
+            send,
+          });
         } catch {
           console.error("Discord final report pending", watch.run_id);
         }

@@ -499,7 +499,37 @@ export function renderDiscord(
         `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
       ),
     );
-    if (!ended && report && run.state !== "blocked") {
+    const compactComplete =
+      run.state === "completed" && !run.fixCheck && !!report;
+    if (compactComplete) {
+      const actionable = report!.findings.filter(
+        (f) =>
+          f.status === "suspected" &&
+          f.impact &&
+          f.suggestedFix &&
+          f.evidenceIds?.length,
+      );
+      const untested = report!.coverage.filter(
+        (c) => c.status === "planned",
+      ).length;
+      const outstanding = report!.resources.filter(
+        (r) => r.state !== "complete",
+      ).length;
+      card.addTextDisplayComponents(
+        text(
+          [
+            bugs.length
+              ? `${bugs.length} confirmed ${bugs.length === 1 ? "bug" : "bugs"}.`
+              : actionable.length
+                ? `${actionable.length} suggested ${actionable.length === 1 ? "fix" : "fixes"}.`
+                : "No confirmed bugs found in the recorded tests.",
+            ...(untested ? [`${untested} untested.`] : []),
+            ...(outstanding ? [`${outstanding} resources outstanding.`] : []),
+            ...(run.stopReason ? [clean(run.stopReason, 180)] : []),
+          ].join("\n"),
+        ),
+      );
+    } else if (!ended && report && run.state !== "blocked") {
       const events = recordedRunActivity(report.events).slice(0, 3);
       const history = new SectionBuilder().addTextDisplayComponents(
         text(
@@ -603,13 +633,17 @@ export function renderDiscord(
           ),
         ),
       );
-    const actions = [link("View report", `${origin}/#run/${run.id}`)];
+    const actions = [
+      compactComplete && discordThreadChannel(report?.threadUrl)
+        ? link("Open run thread", report!.threadUrl!)
+        : link("View report", `${origin}/#run/${run.id}`),
+    ];
     if (ended)
       actions.push(
         button("Run again", `start:${run.agentId}`, ButtonStyle.Primary),
       );
     card.addActionRowComponents(row(...actions));
-    for (const f of (ended ? bugs : []).slice(0, 3)) {
+    for (const f of (ended && !compactComplete ? bugs : []).slice(0, 3)) {
       card.addSeparatorComponents((s) => s);
       card.addTextDisplayComponents(
         text(
@@ -628,7 +662,7 @@ export function renderDiscord(
         ),
       );
     }
-    if (bugs.length > 3)
+    if (!compactComplete && bugs.length > 3)
       card.addTextDisplayComponents(
         text(
           `Showing 3 of ${bugs.length} bugs. Open the report for all findings.`,
