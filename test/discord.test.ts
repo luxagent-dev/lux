@@ -637,7 +637,7 @@ test("agent menus paginate and repeated start controls remain consumed after res
   };
   const first = await executeDiscordCommand(
     api,
-    parseDiscordCommand("agents"),
+    parseDiscordCommand("agents 0"),
     "first",
   );
   const second = await executeDiscordCommand(
@@ -725,4 +725,58 @@ test("run menus use the public summary contract without a private snapshot", asy
   const payload = renderDiscord(result, api.origin, "ack-menu");
   assert.match(JSON.stringify(payload), /Saved run/);
   assert.match(JSON.stringify(payload), /lux:select-runs/);
+});
+
+// Last-used selection must use saved run identity, skip deleted agents, remain
+// read-only, and preserve a way to choose another agent and recover delivery.
+test("Discord opens the last-used saved agent and keeps the full list reachable", async () => {
+  const agents = [
+    {
+      ...createInput("https://target.test | First | Test first").agent,
+      id: agentId,
+      projectId,
+      createdAt: "2026-01-01",
+    },
+    {
+      ...createInput("https://target.test | Recent | Test recent").agent,
+      id: runId,
+      projectId,
+      createdAt: "2026-01-02",
+    },
+  ];
+  const api = {
+    origin: "https://lux.test",
+    async request<T>(path: string, method = "GET"): Promise<T> {
+      assert.equal(method, "GET");
+      assert.equal(path, "/state");
+      return {
+        agents,
+        projects: [{ id: projectId, origin: "https://target.test" }],
+        runs: [
+          { agentId: "deleted", createdAt: "2026-11-22T15:00:00Z" },
+          { agentId: agentId, createdAt: "2026-11-22T14:00:00Z" },
+          { agentId: runId, createdAt: "2026-11-21T14:00:00Z" },
+        ],
+      } as T;
+    },
+  };
+  const result = await executeDiscordCommand(
+    api,
+    parseDiscordCommand("agents"),
+    "recent-1",
+  );
+  assert(result.card?.kind === "chat-preview");
+  assert.equal(result.card.agent.id, agentId);
+  const { renderDiscord, componentCommand, hasDiscordReceipt } =
+    await import("../src/discord-components.ts");
+  const payload = renderDiscord(result, api.origin, "recent-1");
+  assert.match(JSON.stringify(payload), /Choose another/);
+  assert(hasDiscordReceipt(payload, "recent-1"));
+  assert.equal(componentCommand("lux:choose-agent:recent-1"), "agents 0");
+  const list = await executeDiscordCommand(
+    api,
+    parseDiscordCommand("agents 0"),
+    "list-1",
+  );
+  assert.equal(list.card?.kind, "agents");
 });

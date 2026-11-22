@@ -37,6 +37,7 @@ export type DiscordCard =
       agent: ChatAgent;
       messageId: string;
       editable?: boolean;
+      chooseAnother?: boolean;
     }
   | {
       kind: "chat-choices";
@@ -134,11 +135,13 @@ export function renderDiscord(
               ),
             ]
           : []),
-        ...(view.editable
+        ...(view.editable && !view.chooseAnother
           ? [button("Advanced settings", `settings:${agent.id}`)]
           : []),
         // The cancel control carries the delivery receipt without a Help row.
-        button("Cancel", `chat-cancel:${view.messageId}:${receipt}`),
+        ...(view.chooseAnother
+          ? [button("Choose another", `choose-agent:${receipt}`)]
+          : [button("Cancel", `chat-cancel:${view.messageId}:${receipt}`)]),
       ),
     );
   } else if (view.kind === "chat-choices") {
@@ -168,7 +171,7 @@ export function renderDiscord(
     );
     card.addActionRowComponents(
       row(
-        button("Run an agent", "agents:0", ButtonStyle.Primary),
+        button("Run an agent", "agents-latest", ButtonStyle.Primary),
         button("Create agent", "create", ButtonStyle.Primary),
         button("Runs", "runs:0"),
       ),
@@ -510,7 +513,10 @@ export function renderDiscord(
         view?.kind === "settings" ||
         view?.kind === "run"
           ? []
-          : [button("Agents", "agents:0"), button("Create agent", "create")]),
+          : [
+              button("Agents", "agents-latest"),
+              button("Create agent", "create"),
+            ]),
       ),
     );
   return {
@@ -532,6 +538,7 @@ export function hasDiscordReceipt(
     const c = value as { custom_id?: string; components?: unknown[] };
     return (
       c.custom_id === `lux:receipt:${receipt}` ||
+      c.custom_id === `lux:choose-agent:${receipt}` ||
       (c.custom_id?.startsWith("lux:chat-cancel:") &&
         c.custom_id.endsWith(`:${receipt}`)) ||
       !!c.components?.some(contains)
@@ -561,6 +568,14 @@ export function componentCommand(customId: string, values: string[] = []) {
     return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;
   }
   ensure(prefix === "lux" && !rest.length, "Invalid Lux control.");
+  if (action === "agents-latest") {
+    ensure(!target, "Invalid control.");
+    return "agents";
+  }
+  if (action === "choose-agent") {
+    z.string().min(1).max(64).parse(target);
+    return "agents 0";
+  }
   if (action === "select-settings") {
     const section = selectedSettingsSection(values);
     ensure(
