@@ -1,3 +1,8 @@
+import {
+  DISCORD_RUN_PAGE_SIZE,
+  filterRunSummaries,
+  runSearchSchema,
+} from "./discord-run-list.ts";
 import { DISCORD_RULE_PAGE_SIZE } from "./discord-forms.ts";
 import { chatAgentOption } from "./chat-agent.ts";
 import { previewText } from "./chat-preview.ts";
@@ -249,10 +254,21 @@ export async function executeDiscordCommand(
       ...(name === "help" ? { card: { kind: "help" as const } } : {}),
     };
   }
-  if (name === "projects" || name === "agents" || name === "runs") {
-    const page = argument
-      ? z.coerce.number().int().min(0).max(100000).parse(argument)
-      : 0;
+  if (
+    name === "projects" ||
+    name === "agents" ||
+    name === "runs" ||
+    name === "runs-search"
+  ) {
+    const search =
+      name === "runs-search"
+        ? runSearchSchema.parse(JSON.parse(argument))
+        : undefined;
+    const page = search
+      ? search.page
+      : argument
+        ? z.coerce.number().int().min(0).max(100000).parse(argument)
+        : 0;
     const state = await api.request<{
       projects: Project[];
       agents: Agent[];
@@ -286,13 +302,15 @@ export async function executeDiscordCommand(
         },
       };
     }
+    const runs = filterRunSummaries(state.runs, search);
+    const pageSize = name === "runs" || search ? DISCORD_RUN_PAGE_SIZE : 25;
     const records =
       name === "projects"
         ? state.projects
         : name === "agents"
           ? state.agents
-          : state.runs;
-    const pageCount = Math.max(1, Math.ceil(records.length / 25));
+          : runs;
+    const pageCount = Math.max(1, Math.ceil(records.length / pageSize));
     const currentPage = Math.min(page, pageCount - 1);
     return {
       card:
@@ -302,30 +320,31 @@ export async function executeDiscordCommand(
             ? {
                 kind: "agents",
                 agents: state.agents.slice(
-                  currentPage * 25,
-                  (currentPage + 1) * 25,
+                  currentPage * pageSize,
+                  (currentPage + 1) * pageSize,
                 ),
                 page: currentPage,
                 total: records.length,
               }
             : {
                 kind: "runs",
-                runs: state.runs.slice(
-                  currentPage * 25,
-                  (currentPage + 1) * 25,
+                runs: runs.slice(
+                  currentPage * pageSize,
+                  (currentPage + 1) * pageSize,
                 ),
                 page: currentPage,
                 total: records.length,
+                ...(search ? { query: search, queryId: id } : {}),
               },
       text: records.length
         ? records
-            .slice(currentPage * 25, (currentPage + 1) * 25)
+            .slice(currentPage * pageSize, (currentPage + 1) * pageSize)
             .map((r) => `${r.id} — ${safeText("name" in r ? r.name : r.state)}`)
             .join("\n") +
-          (records.length > (currentPage + 1) * 25
-            ? `\nMore: @Lux ${name} ${currentPage + 1}`
+          (records.length > (currentPage + 1) * pageSize
+            ? `\nMore: @Lux ${search ? `runs-search ${JSON.stringify({ ...search, page: currentPage + 1 })}` : `${name} ${currentPage + 1}`}`
             : "")
-        : `No ${name} yet.`,
+        : `No ${name === "runs-search" ? "runs" : name} yet.`,
     };
   }
   if (["settings", "rules", "tool-list"].includes(name)) {
