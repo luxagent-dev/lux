@@ -10,6 +10,7 @@ import {
   allowedMessage,
   connectedMention,
   finalReport,
+  deliverDiscordWatch,
   discordConfigSchema,
   immediateDiscordResponse,
 } from "../src/discord-bot.ts";
@@ -331,6 +332,8 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
     RunReport["run"]["fixCheck"]
   >;
   report.run.fixResult = { status: "still_failing", evidenceId: "evidence" };
+  assert.match(reportText(report, "https://lux.test"), /no final verdict yet/);
+  report.run.state = "completed";
   assert.match(reportText(report, "https://lux.test"), /bug is still present/);
   assert(!reportText(report, "https://lux.test").includes("No confirmed bugs"));
 });
@@ -462,7 +465,8 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
   assert.match(encoded, /1 confirmed bug/);
   assert.match(encoded, /1 untested/);
   assert.match(encoded, /1 resources outstanding/);
-  assert.match(encoded, /Verify fix/);
+  assert(!encoded.includes("Verify fix"));
+  assert(!encoded.includes("Wrong total"));
   assert(!encoded.includes("@everyone"));
   assert(hasDiscordReceipt(payload, "end-123"));
   assert(!hasDiscordReceipt(payload, "end-456"));
@@ -505,7 +509,7 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
     const data = JSON.stringify(output);
     assert.equal(
       data.includes('"label":"Run again"'),
-      ["completed", "failed", "stopped"].includes(state),
+      ["completed", "stopped"].includes(state),
     );
     assert.equal(
       data.includes('"label":"Resume"'),
@@ -909,4 +913,412 @@ test("Recent runs are visible and saved searches preserve date zone and paginati
     ),
   );
   store.close();
+});
+
+// Live cards must show saved public activity only, preserve unknown-cost honesty,
+// avoid clock-driven duplicate edits, and open history in the owned run thread.
+test("Live run cards show the latest three recorded actions with complete thread history", async () => {
+  const { renderDiscord, componentCommand } =
+    await import("../src/discord-components.ts");
+  const agent = {
+    ...createInput("https://target.test | Sign-in | Test sign-in").agent,
+    id: agentId,
+    projectId,
+    createdAt: "2026-11-22T12:00:00Z",
+  };
+  const run = {
+    id: runId,
+    agentId,
+    state: "running",
+    actions: 4,
+    snapshot: { agent },
+    createdAt: "2026-11-22T12:00:00Z",
+  } as RunReport["run"];
+  const events = Array.from({ length: 4 }, (_, i) => ({
+    id: `event-${i}`,
+    runId,
+    createdAt: `2026-11-22T12:0${i}:00Z`,
+    message: `Recorded action ${i}`,
+    details: {
+      tool: "browser" as const,
+      phase: "explore" as const,
+      outcome: "recorded" as const,
+      evidenceIds: [],
+    },
+  }));
+  const report: RunReport = {
+    run,
+    findings: [],
+    coverage: [],
+    resources: [],
+    worker: { state: "active" },
+    events,
+    cost: { totalEstimatedMicros: 180000, meteringUnknown: false },
+    threadUrl:
+      "https://discord.com/channels/111111111111111111/222222222222222222",
+  };
+  const payload = renderDiscord(
+    { text: "", card: { kind: "run", run, report } },
+    "https://lux.test",
+    "live-1",
+  );
+  const json = JSON.stringify(payload);
+  assert.match(json, /Recent activity/);
+  assert.match(json, /Recorded action 3/);
+  assert(!json.includes("Recorded action 0"));
+  assert.match(json, /0.18/);
+  assert.match(json, /Open activity/);
+  assert.equal(
+    JSON.stringify(
+      renderDiscord(
+        { text: "", card: { kind: "run", run, report } },
+        "https://lux.test",
+        "live-1",
+      ),
+    ),
+    json,
+  );
+  const unknown = JSON.stringify(
+    renderDiscord(
+      {
+        text: "",
+        card: {
+          kind: "run",
+          run,
+          report: {
+            ...report,
+            cost: { totalEstimatedMicros: 0, meteringUnknown: true },
+          },
+        },
+      },
+      "https://lux.test",
+      "live-2",
+    ),
+  );
+  assert.match(unknown, /Cost unavailable/);
+  assert(!unknown.includes("0.00"));
+  const command = componentCommand(`lux:activity:${runId}:0`);
+  const api = {
+    origin: "https://lux.test",
+    async request<T>(path: string) {
+      assert.equal(path, `/runs/${runId}`);
+      return report as T;
+    },
+  };
+  const history = await executeDiscordCommand(
+    api,
+    parseDiscordCommand(command),
+    "history-1",
+  );
+  assert.equal(history.channelId, "222222222222222222");
+  const all = JSON.stringify(renderDiscord(history, api.origin, "history-1"));
+  assert.match(all, /Recorded action 0/);
+  assert(
+    allowedMessage(
+      { guildId: "guild", channelId: "parent", userId: "owner" },
+      {
+        guildId: "guild",
+        channelId: "thread",
+        parentId: "parent",
+        author: { id: "owner", bot: false },
+      },
+    ),
+  );
+  assert(
+    !allowedMessage(
+      { guildId: "guild", channelId: "parent", userId: "owner" },
+      {
+        guildId: "guild",
+        channelId: "thread",
+        parentId: "parent",
+        author: { id: "other", bot: false },
+      },
+    ),
+  );
+});
+
+test("Completed run cards stay compact and finish in the original message", async () => {
+  const { renderDiscord } = await import("../src/discord-components.ts");
+  const run = {
+    id: runId,
+    agentId,
+    state: "completed",
+    snapshot: {
+      agent: {
+        ...createInput("https://target.test | Sign-in | Check sign-in").agent,
+        id: agentId,
+      },
+    },
+    createdAt: "2026-11-22T12:00:00Z",
+  } as RunReport["run"];
+  const report: RunReport = {
+    run,
+    findings: [],
+    coverage: [],
+    resources: [],
+    worker: { state: "retired" },
+    threadUrl:
+      "https://discord.com/channels/111111111111111111/222222222222222222",
+  };
+  const json = JSON.stringify(
+    renderDiscord(
+      { text: "", card: { kind: "run", run, report } },
+      "https://lux.test",
+      "done",
+    ),
+  );
+  assert.match(json, /Open run thread/);
+  assert.match(json, /No confirmed bugs/);
+  assert(!json.includes("0 checks passed"));
+  for (const deleted of [false, true]) {
+    const store = new DiscordStore(":memory:", "completion");
+    store.add("start", "start " + agentId);
+    store.finish("start", "{}", runId);
+    store.reply("start", "original");
+    let edits = 0,
+      sends = 0;
+    await deliverDiscordWatch(
+      store,
+      store.watches()[0]!,
+      report,
+      "https://lux.test",
+      {
+        async edit(id) {
+          assert.equal(id, "original");
+          edits++;
+          if (deleted)
+            throw Object.assign(new Error("Deleted"), { code: 10008 });
+        },
+        async send() {
+          sends++;
+          return "replacement";
+        },
+      },
+    );
+    assert.equal(edits, 1);
+    assert.equal(sends, deleted ? 1 : 0);
+    assert.equal(store.watches().length, 0);
+    store.close();
+  }
+});
+
+test("Findings open inside the original thread with reproduction and evidence on demand", async () => {
+  const { renderDiscord, componentCommand } =
+    await import("../src/discord-components.ts");
+  const run = {
+    id: runId,
+    agentId,
+    state: "completed",
+    snapshot: { agent: { name: "Checkout" } },
+  } as RunReport["run"];
+  const finding = {
+    id: projectId,
+    runId,
+    title: "Total drops shipping",
+    severity: "high",
+    status: "confirmed",
+    impact: "Customers pay the wrong total",
+    steps: "Add a product, then select shipping",
+    expected: "Shipping is included",
+    actual: "Shipping disappears",
+    suggestedFix: "Keep shipping in the total",
+    evidenceIds: [agentId],
+  } as RunReport["findings"][number];
+  const report: RunReport = {
+    run,
+    findings: [finding, { ...finding, id: agentId, status: "suspected" }],
+    coverage: [],
+    resources: [],
+    worker: null,
+    threadUrl:
+      "https://discord.com/channels/111111111111111111/222222222222222222",
+  };
+  const api = {
+    origin: "https://lux.test",
+    async request<T>(path: string) {
+      assert.equal(path, `/runs/${runId}`);
+      return report as T;
+    },
+  };
+  const result = await executeDiscordCommand(
+    api,
+    parseDiscordCommand(componentCommand(`lux:findings:${runId}:0`)),
+    "find-1",
+  );
+  assert.equal(result.channelId, "222222222222222222");
+  const json = JSON.stringify(renderDiscord(result, api.origin, "find-1"));
+  for (const content of [
+    finding.impact!,
+    finding.steps,
+    finding.expected,
+    finding.suggestedFix!,
+    "View evidence",
+    "Verify fix",
+    "Next finding",
+  ])
+    assert(json.includes(content));
+  assert(json.includes(`/#finding/${finding.id}`));
+  const { hasDiscordReceipt } = await import("../src/discord-components.ts");
+  const { createHash } = await import("node:crypto");
+  const finalReceipt = createHash("sha256")
+    .update(`${runId}:final`)
+    .digest("hex")
+    .slice(0, 25);
+  assert(
+    hasDiscordReceipt(
+      renderDiscord(result, api.origin, "find-1"),
+      finalReceipt,
+    ),
+  );
+  const next = await executeDiscordCommand(
+    api,
+    parseDiscordCommand(componentCommand(`lux:findings:${runId}:1`)),
+    "find-2",
+  );
+  assert.match(
+    JSON.stringify(renderDiscord(next, api.origin, "find-2")),
+    /Suggested fix/,
+  );
+});
+
+test("Blocked run cards show recovery controls only when the backend supports them", async () => {
+  const { renderDiscord, componentCommand } =
+    await import("../src/discord-components.ts");
+  const run = {
+    id: runId,
+    agentId,
+    state: "blocked",
+    error: "Sign-in expired",
+    snapshot: { agent: { name: "Checkout", mode: "first" } },
+  } as RunReport["run"];
+  const render = (worker: string, mode = "first") =>
+    JSON.stringify(
+      renderDiscord(
+        {
+          text: "",
+          card: {
+            kind: "run",
+            run: {
+              ...run,
+              snapshot: {
+                ...run.snapshot,
+                agent: { ...run.snapshot.agent, mode: mode as "first" },
+              },
+            },
+            report: {
+              run,
+              findings: [],
+              coverage: [],
+              resources: [],
+              worker: { state: worker },
+            },
+          },
+        },
+        "https://lux.test",
+        "blocked",
+      ),
+    );
+  const active = render("active");
+  assert.match(active, /Sign-in expired/);
+  assert.match(active, /Update access/);
+  assert.match(active, /Resume/);
+  assert(!active.includes("Close run"));
+  assert(!active.includes("checks passed"));
+  const retired = render("retired");
+  assert.match(retired, /Close run/);
+  assert.match(retired, /does not verify cleanup/);
+  assert(!retired.includes('"label":"Resume"'));
+  assert(!render("active", "vanilla").includes('"label":"Resume"'));
+  assert(!render("retired", "vanilla").includes("Close run"));
+  assert.equal(componentCommand(`lux:close:${runId}`), `close ${runId}`);
+});
+
+test("Failed runs preserve findings and review the next target before retrying", async () => {
+  const { renderDiscord, componentCommand } =
+    await import("../src/discord-components.ts");
+  const run = {
+    id: runId,
+    agentId,
+    state: "failed",
+    error: "Worker could not connect",
+    snapshot: { agent: { name: "Checkout", mode: "first" } },
+  } as RunReport["run"];
+  const report = {
+    run,
+    findings: (["confirmed", "unresolved"] as const).map((status) => ({
+      status,
+      id: projectId,
+      runId,
+      projectId,
+      title: "Saved issue",
+      severity: "high",
+      surface: "https://target.test",
+      expected: "Correct result",
+      actual: "Wrong result",
+      steps: "Open checkout",
+      basis: "Recorded behavior",
+      evidenceIds: [],
+      fingerprint: "checkout",
+      createdAt: "2026-11-22T12:00:00Z",
+    })),
+    resources: [
+      {
+        id: agentId,
+        runId,
+        state: "pending",
+        label: "Test account",
+        method: "DELETE",
+        url: "https://target.test/account",
+        verifyUrl: "https://target.test/account",
+        absentStatus: 404,
+        identity: "test",
+        contextId: projectId,
+        phase: "explore",
+        createdAt: "2026-11-22T12:00:00Z",
+      },
+    ],
+    coverage: [],
+    worker: { state: "retired" },
+  } as RunReport;
+  const json = JSON.stringify(
+    renderDiscord(
+      { text: "", card: { kind: "run", run, report } },
+      "https://lux.test",
+      "failed",
+    ),
+  );
+  for (const content of [
+    "Worker could not connect",
+    "2 saved findings",
+    "1 resources outstanding",
+    "Review retry",
+    "Open findings",
+  ])
+    assert(json.includes(content));
+  assert(!json.includes('"label":"Run again"'));
+  assert(!json.includes("checks passed"));
+  assert.equal(componentCommand(`lux:agent:${agentId}`), `agent ${agentId}`);
+  const agent = {
+    ...createInput("https://target.test | Checkout | Check totals").agent,
+    id: agentId,
+    projectId,
+  };
+  let writes = 0;
+  const review = await executeDiscordCommand(
+    {
+      origin: "https://lux.test",
+      async request<T>(path: string, method?: string) {
+        if (method && method !== "GET") writes++;
+        return (
+          path.startsWith("/agents/")
+            ? agent
+            : { id: projectId, origin: "https://target.test" }
+        ) as T;
+      },
+    },
+    parseDiscordCommand(`agent ${agentId}`),
+    "retry-review",
+  );
+  assert.equal(writes, 0);
+  assert.equal(review.card?.kind, "chat-preview");
 });

@@ -1,3 +1,4 @@
+import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { MODELS } from "./models.ts";
 import {
@@ -25,7 +26,11 @@ import {
 } from "./regression-tests.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { groupFinding, groupingSchema } from "./finding-history.ts";
-import { credentialSchema, runControlSchema } from "./customer-inputs.ts";
+import {
+  credentialSchema,
+  runControlSchema,
+  verifyFixInputSchema,
+} from "./customer-inputs.ts";
 import {
   accountLimits,
   changeAllowance,
@@ -97,7 +102,7 @@ import {
   saveOpenAIKey,
   deleteOpenAIKey,
 } from "./account-openai.ts";
-import { findingResolutions } from "./fix-check.ts";
+import { findingResolutions, prepareFix, fixReview } from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
@@ -965,14 +970,29 @@ export async function hostedAPI(
   const fixFinding = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
   )?.[1];
+  if (fixFinding && method === "GET") {
+    const prepared = await prepareFix(store, fixFinding);
+    return send({
+      ...fixReview(prepared),
+      findingId: fixFinding,
+      threadUrl: await discordRunThreadUrl(store, prepared.check.sourceRunId),
+    });
+  }
   if (fixFinding && method === "POST") {
-    z.object({})
-      .strict()
-      .parse(await jsonBody(request));
+    const input = verifyFixInputSchema.parse(await jsonBody(request));
     const finding = await store.get("finding", fixFinding);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(store, source.agentId, false, finding.id, runSource),
+      await enqueue(
+        store,
+        source.agentId,
+        false,
+        finding.id,
+        runSource,
+        undefined,
+        undefined,
+        input.revision,
+      ),
       201,
     );
   }
@@ -1601,13 +1621,14 @@ export async function hostedAPI(
       return send(await runCost(store, run));
     if (method === "GET") {
       const cost = await runCost(store, run);
-      const [savedEvents, evidence, findings, coverage, resources] =
+      const [savedEvents, evidence, findings, coverage, resources, threadUrl] =
         await Promise.all([
           store.forRun("event", id),
           store.forRun("evidence", id, false),
           store.forRun("finding", id),
           store.forRun("coverage", id),
           store.forRun("resource", id),
+          discordRunThreadUrl(store, id),
         ]);
       const events = displayActivity(savedEvents, evidence);
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
@@ -1686,6 +1707,7 @@ export async function hostedAPI(
         worker,
         sessionsStarted,
         cost,
+        threadUrl,
         evidenceExpired: await evidenceExpired(store, id),
         run,
         events,

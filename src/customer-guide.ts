@@ -132,6 +132,12 @@ export const customerGuide = {
       "Continue a stopped run with an explicit new allowance; see continuation.",
     ],
     [
+      "GET",
+      "/findings/{id}/verify-fix",
+      "read",
+      "Review the saved replay target, limits and revision without starting. POST the revision to reject a changed review; omit it for the existing explicit-start contract.",
+    ],
+    [
       "POST",
       "/findings/{id}/verify-fix",
       "run",

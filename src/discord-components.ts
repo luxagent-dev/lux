@@ -1,3 +1,10 @@
+import type { FixReview } from "./fix-check.ts";
+import {
+  discordActivityReceipt,
+  discordFindingReceipt,
+  recordedRunActivity,
+  discordThreadChannel,
+} from "./discord-run-activity.ts";
 import {
   COST_LIMIT_LABEL,
   COST_LIMIT_NOTICE,
@@ -31,13 +38,20 @@ import {
   selectedSettingsSection,
 } from "./discord-forms.ts";
 import { ensure } from "./domain.ts";
-import type { Agent, Project, Run } from "./domain.ts";
-import { safeText } from "./discord-commands.ts";
+import type { Agent, Project, Run, Activity, Finding } from "./domain.ts";
+import { safeText } from "./discord-text.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import type { ChatAgent } from "./chat-run.ts";
 import { chatAgentHasLimits } from "./chat-preview.ts";
 
 export type DiscordCard =
+  | {
+      kind: "activity";
+      run: Run;
+      events: Activity[];
+      page: number;
+      total: number;
+    }
   | {
       kind: "chat-preview";
       agent: ChatAgent;
@@ -51,6 +65,8 @@ export type DiscordCard =
       messageId: string;
       more: boolean;
     }
+  | { kind: "fix-review"; review: FixReview }
+  | { kind: "notice" }
   | { kind: "help" }
   | {
       kind: "settings";
@@ -69,8 +85,16 @@ export type DiscordCard =
       page: number;
       total: number;
     }
+  | {
+      kind: "findings";
+      run: Run;
+      finding?: Finding;
+      page: number;
+      total: number;
+      mention?: string;
+    }
   | { kind: "projects"; projects: Project[] }
-  | { kind: "run"; run: Run; report?: RunReport };
+  | { kind: "run"; run: Run; report?: RunReport; mention?: string };
 const text = (value: string) => new TextDisplayBuilder().setContent(value);
 const button = (
   label: string,
@@ -103,7 +127,27 @@ export function renderDiscord(
   const view = result.card;
   if (!view)
     card.addTextDisplayComponents(text(safeText(result.text).slice(0, 3300)));
-  else if (view.kind === "chat-preview") {
+  else if (view.kind === "notice")
+    card.addTextDisplayComponents(text(safeText(result.text)));
+  else if (view.kind === "fix-review") {
+    const r = view.review;
+    card.addTextDisplayComponents(
+      text(
+        `### Verify fix\n${clean(r.name, 150)}\n${clean(r.target, 300)}\n${runDuration(r.maxMinutes)} · ${COST_LIMIT_LABEL}: ${r.maxCostCents ? `$${(r.maxCostCents / 100).toFixed(2)}` : "Not configured"}\n${COST_LIMIT_NOTICE}\nReplay up to ${r.maxActions} saved actions.`,
+      ),
+    );
+    card.addActionRowComponents(
+      row(
+        button(
+          "Start verification",
+          `confirm-fix:${r.findingId}:${r.revision}`,
+          ButtonStyle.Primary,
+          !r.maxCostCents,
+        ),
+        button("Cancel", `cancel-fix:${r.findingId}`),
+      ),
+    );
+  } else if (view.kind === "chat-preview") {
     const agent = view.agent;
     const ready = chatAgentHasLimits(agent);
     const target = new URL(agent.target);
@@ -424,6 +468,105 @@ export function renderDiscord(
           ),
         );
     }
+  } else if (view.kind === "findings") {
+    const finding = view.finding;
+    card.addTextDisplayComponents(
+      text(
+        `${view.mention ? `<@${view.mention}>\n` : ""}${view.run.state.charAt(0).toUpperCase() + view.run.state.slice(1)} · ${clean(view.run.snapshot.agent.name, 150)}${view.total ? ` · ${view.page + 1} of ${view.total}` : ""}`,
+      ),
+    );
+    if (finding) {
+      card.addTextDisplayComponents(
+        text(
+          `### ${clean(finding.title, 200)}\n${clean(finding.severity)} · ${finding.status === "confirmed" ? "Confirmed bug" : finding.status === "duplicate" ? "Recurrence" : "Suggested fix"}`,
+        ),
+      );
+      card.addTextDisplayComponents(
+        text(
+          [
+            ...(finding.impact ? [clean(finding.impact, 400)] : []),
+            `**Reproduce**\n${clean(finding.steps || "See the saved report for reproduction.", 800)}`,
+            `**Actual**\n${clean(finding.actual || "See report", 350)}`,
+            `**Expected**\n${clean(finding.expected || "See report", 350)}`,
+            ...(finding.suggestedFix
+              ? [`**Suggested fix**\n${clean(finding.suggestedFix, 500)}`]
+              : []),
+          ].join("\n\n"),
+        ),
+      );
+      card.addActionRowComponents(
+        row(
+          link(
+            "View evidence",
+            `${origin}/#finding/${finding.duplicateOf || finding.id}`,
+          ),
+          button(
+            "Verify fix",
+            `verify-fix:${finding.duplicateOf || finding.id}`,
+            ButtonStyle.Secondary,
+            !finishedRun(view.run) || finding.status !== "confirmed",
+          ),
+        ),
+      );
+    } else card.addTextDisplayComponents(text("No actionable findings saved."));
+    if (view.total > 1)
+      card.addActionRowComponents(
+        row(
+          button(
+            "Previous finding",
+            `findings:${view.run.id}:${Math.max(0, view.page - 1)}`,
+            ButtonStyle.Secondary,
+            view.page === 0,
+          ),
+          button(
+            "Next finding",
+            `findings:${view.run.id}:${view.page + 1}`,
+            ButtonStyle.Secondary,
+            view.page + 1 >= view.total,
+          ),
+        ),
+      );
+    card.addActionRowComponents(
+      row(link("View report", `${origin}/#run/${view.run.id}`)),
+    );
+  } else if (view.kind === "activity") {
+    card.addTextDisplayComponents(
+      text(
+        `### ${clean(view.run.snapshot.agent.name, 150)} activity${view.total > 8 ? `\n${view.page + 1} of ${Math.ceil(view.total / 8)}` : ""}`,
+      ),
+    );
+    card.addTextDisplayComponents(
+      text(
+        view.events.length
+          ? view.events
+              .map(
+                (event) =>
+                  `${Number.isFinite(Date.parse(event.createdAt)) ? `<t:${Math.floor(Date.parse(event.createdAt) / 1000)}:t>` : "Time unavailable"} · ${clean(event.message, 240)}`,
+              )
+              .join("\n")
+          : "No recorded activity yet.",
+      ),
+    );
+    if (view.total > 8)
+      card.addActionRowComponents(
+        row(
+          button(
+            "Newer",
+            `activity:${view.run.id}:${view.page - 1}`,
+            ButtonStyle.Secondary,
+            view.page === 0,
+          ),
+          button(
+            "Older",
+            `activity:${view.run.id}:${view.page + 1}`,
+            ButtonStyle.Secondary,
+            (view.page + 1) * 8 >= view.total,
+          ),
+        ),
+      );
+    card.addActionRowComponents(
+      row(link("View report", `${origin}/#run/${view.run.id}`)),
+    );
   } else if (view.kind === "projects") {
     card.addTextDisplayComponents(
       text(
@@ -446,10 +589,144 @@ export function renderDiscord(
       report?.findings.filter((f) => f.status === "suspected") || [];
     card.addTextDisplayComponents(
       text(
-        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
+        `${view.mention ? `<@${view.mention}>\n` : ""}### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
       ),
     );
-    if (run.snapshot.agent.mode === "vanilla") {
+    const compactComplete =
+      run.state === "completed" && !run.fixCheck && !!report;
+    const failure = run.state === "failed" && !run.fixCheck;
+    const verification = !!run.fixCheck;
+    if (verification) {
+      const verdict =
+        run.state === "completed" && !run.uncertainWrite
+          ? run.fixResult?.status
+          : undefined;
+      card.addTextDisplayComponents(
+        text(
+          ended
+            ? verdict === "fixed"
+              ? "**Fixed**\nSaved assertion passed."
+              : verdict === "still_failing"
+                ? "**Still failing**\nThe recorded bug is still present."
+                : "**Inconclusive**\nThe saved procedure did not produce a verified verdict."
+            : "Replaying the saved procedure.",
+        ),
+      );
+      if (run.error || run.stopReason)
+        card.addTextDisplayComponents(
+          text(clean(run.error || run.stopReason!, 500)),
+        );
+      card.addActionRowComponents(
+        row(
+          link(
+            "Original finding",
+            `${origin}/#finding/${run.fixCheck!.findingId}`,
+          ),
+        ),
+      );
+    } else if (failure) {
+      card.addTextDisplayComponents(
+        text(
+          `**${clean(run.error || run.stopReason || "The run ended before it could finish.", 700)}**`,
+        ),
+      );
+      const saved = report?.findings.length;
+      const outstanding = report?.resources.filter(
+        (r) => r.state !== "complete",
+      ).length;
+      if (saved !== undefined)
+        card.addTextDisplayComponents(
+          text(
+            `${saved} saved ${saved === 1 ? "finding" : "findings"}.${outstanding ? `\n${outstanding} resources outstanding.` : ""}`,
+          ),
+        );
+      card.addActionRowComponents(
+        row(
+          button("Review retry", `agent:${run.agentId}`, ButtonStyle.Primary),
+          ...(saved ? [button("Open findings", `findings:${run.id}:0`)] : []),
+        ),
+      );
+    } else if (run.state === "blocked") {
+      card.addTextDisplayComponents(
+        text(
+          `**${clean(run.error || run.stopReason || "The run needs attention.", 700)}**`,
+        ),
+      );
+      const canReplay = run.snapshot.agent.mode !== "vanilla" || !!run.fixCheck;
+      const resumable =
+        canReplay &&
+        !!report?.worker &&
+        ["queued", "launching", "active"].includes(report.worker.state);
+      const closable = canReplay && report?.worker?.state === "retired";
+      card.addTextDisplayComponents(
+        text(
+          resumable
+            ? "Review access and the blocker before resuming."
+            : "Review the run and cleanup before starting again.",
+        ),
+      );
+      card.addActionRowComponents(
+        row(
+          link("Update access", `${origin}/#agent/${run.agentId}`),
+          ...(resumable
+            ? [button("Resume", `resume:${run.id}`, ButtonStyle.Primary)]
+            : []),
+          ...(closable
+            ? [button("Close run", `close:${run.id}`, ButtonStyle.Danger)]
+            : []),
+        ),
+      );
+      if (closable)
+        card.addTextDisplayComponents(text("Closing does not verify cleanup."));
+    } else if (compactComplete) {
+      const actionable = report!.findings.filter(
+        (f) =>
+          f.status === "suspected" &&
+          f.impact &&
+          f.suggestedFix &&
+          f.evidenceIds?.length,
+      );
+      const untested = report!.coverage.filter(
+        (c) => c.status === "planned",
+      ).length;
+      const outstanding = report!.resources.filter(
+        (r) => r.state !== "complete",
+      ).length;
+      card.addTextDisplayComponents(
+        text(
+          [
+            bugs.length
+              ? `${bugs.length} confirmed ${bugs.length === 1 ? "bug" : "bugs"}.`
+              : actionable.length
+                ? `${actionable.length} suggested ${actionable.length === 1 ? "fix" : "fixes"}.`
+                : "No confirmed bugs found in the recorded tests.",
+            ...(untested ? [`${untested} untested.`] : []),
+            ...(outstanding ? [`${outstanding} resources outstanding.`] : []),
+            ...(run.stopReason ? [clean(run.stopReason, 180)] : []),
+          ].join("\n"),
+        ),
+      );
+    } else if (!ended && report) {
+      const events = recordedRunActivity(report.events).slice(0, 3);
+      const history = new SectionBuilder().addTextDisplayComponents(
+        text(
+          `**Recent activity**\n${events.length ? events.map((event) => `${Number.isFinite(Date.parse(event.createdAt)) ? `<t:${Math.floor(Date.parse(event.createdAt) / 1000)}:t>` : "Time unavailable"} · ${clean(event.message, 180)}`).join("\n") : "No recorded activity yet."}`,
+        ),
+      );
+      if (discordThreadChannel(report.threadUrl))
+        history.setButtonAccessory(link("Open activity", report.threadUrl!));
+      else
+        history.setButtonAccessory(
+          link("View report", `${origin}/#run/${run.id}`),
+        );
+      card.addSectionComponents(history);
+      const started = Date.parse(run.createdAt);
+      card.addTextDisplayComponents(
+        text(
+          `${Number.isFinite(started) ? `Started <t:${Math.floor(started / 1000)}:R> · ` : ""}${report.cost && !report.cost.meteringUnknown && Number.isFinite(report.cost.totalEstimatedMicros) ? `$${(report.cost.totalEstimatedMicros / 1000000).toFixed(2)} estimated` : "Cost unavailable"}`,
+        ),
+      );
+    } else if (run.snapshot.agent.mode === "vanilla") {
       card.addTextDisplayComponents(
         text(
           run.vanillaResult
@@ -498,17 +775,15 @@ export function renderDiscord(
     const available =
       !report?.worker ||
       ["queued", "launching", "active"].includes(report.worker.state);
-    if (!ended && available)
+    if (!ended && available && run.state !== "blocked")
       card.addActionRowComponents(
         row(
           ...(run.snapshot.agent.mode === "vanilla"
             ? []
             : [
                 button(
-                  run.state === "paused" || run.state === "blocked"
-                    ? "Resume"
-                    : "Pause",
-                  `${run.state === "paused" || run.state === "blocked" ? "resume" : "pause"}:${run.id}`,
+                  run.state === "paused" ? "Resume" : "Pause",
+                  `${run.state === "paused" ? "resume" : "pause"}:${run.id}`,
                   ButtonStyle.Secondary,
                   ![
                     "queued",
@@ -533,13 +808,20 @@ export function renderDiscord(
           ),
         ),
       );
-    const actions = [link("View report", `${origin}/#run/${run.id}`)];
-    if (ended)
+    const actions = [
+      compactComplete && discordThreadChannel(report?.threadUrl)
+        ? link("Open run thread", report!.threadUrl!)
+        : link("View report", `${origin}/#run/${run.id}`),
+    ];
+    if (ended && !failure && !verification)
       actions.push(
         button("Run again", `start:${run.agentId}`, ButtonStyle.Primary),
       );
     card.addActionRowComponents(row(...actions));
-    for (const f of bugs.slice(0, 3)) {
+    for (const f of (ended && !compactComplete && !failure && !verification
+      ? bugs
+      : []
+    ).slice(0, 3)) {
       card.addSeparatorComponents((s) => s);
       card.addTextDisplayComponents(
         text(
@@ -558,7 +840,7 @@ export function renderDiscord(
         ),
       );
     }
-    if (bugs.length > 3)
+    if (!compactComplete && !failure && !verification && bugs.length > 3)
       card.addTextDisplayComponents(
         text(
           `Showing 3 of ${bugs.length} bugs. Open the report for all findings.`,
@@ -569,11 +851,18 @@ export function renderDiscord(
   if (view?.kind !== "chat-preview")
     card.addActionRowComponents(
       row(
-        button("Help", `receipt:${receipt}`),
+        button(
+          "Help",
+          `receipt:${receipt}${view?.kind === "activity" ? `:${discordActivityReceipt(view.run.id)}` : view?.kind === "findings" ? `:${discordFindingReceipt(view.run.id)}` : ""}`,
+        ),
         ...(view?.kind === "help" ||
         view?.kind === "chat-choices" ||
         view?.kind === "settings" ||
-        view?.kind === "run"
+        view?.kind === "run" ||
+        view?.kind === "fix-review" ||
+        view?.kind === "notice" ||
+        view?.kind === "activity" ||
+        view?.kind === "findings"
           ? []
           : [
               button("Agents", "agents-latest"),
@@ -599,7 +888,8 @@ export function hasDiscordReceipt(
     if (!value || typeof value !== "object") return false;
     const c = value as { custom_id?: string; components?: unknown[] };
     return (
-      c.custom_id === `lux:receipt:${receipt}` ||
+      (c.custom_id?.startsWith("lux:receipt:") &&
+        c.custom_id.slice(12).split(":").includes(receipt)) ||
       c.custom_id === `lux:choose-agent:${receipt}` ||
       (c.custom_id?.startsWith("lux:settings:") &&
         c.custom_id.endsWith(`:${receipt}`)) ||
@@ -631,6 +921,13 @@ export function componentCommand(
   savedCommand?: (id: string) => string | undefined,
 ) {
   const [prefix, action, target, ...rest] = customId.split(":");
+  if (prefix === "lux" && action === "confirm-fix") {
+    ensure(rest.length === 1, "Invalid fix confirmation.");
+    return `confirm-fix ${z.uuid().parse(target)} ${z
+      .string()
+      .regex(/^[a-f0-9]{24}$/)
+      .parse(rest[0])}`;
+  }
   if (prefix === "lux" && action === "runs-query") {
     ensure(rest.length === 1, "Invalid search page.");
     return runSearchPageCommand(
@@ -638,7 +935,10 @@ export function componentCommand(
       rest[0],
     );
   }
-  if (prefix === "lux" && ["rules", "tool-list"].includes(action || "")) {
+  if (
+    prefix === "lux" &&
+    ["rules", "tool-list", "activity", "findings"].includes(action || "")
+  ) {
     ensure(rest.length === 1, "Invalid page control.");
     return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;
   }
@@ -682,7 +982,9 @@ export function componentCommand(
       "pause",
       "resume",
       "stop",
+      "close",
       "verify-fix",
+      "cancel-fix",
       "settings",
       "agent",
     ].includes(action || ""),

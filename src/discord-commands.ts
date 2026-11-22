@@ -1,3 +1,8 @@
+import type { FixReview } from "./fix-check.ts";
+import {
+  recordedRunActivity,
+  discordThreadChannel,
+} from "./discord-run-activity.ts";
 import {
   DISCORD_RUN_PAGE_SIZE,
   filterRunSummaries,
@@ -10,6 +15,7 @@ import { z } from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
 import { parseFormSave } from "./agent-settings.ts";
 import { safeText } from "./discord-text.ts";
+import { reportableFinding } from "./bug-suggestions.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export { safeText } from "./discord-text.ts";
 import type { DiscordCard } from "./discord-components.ts";
@@ -22,6 +28,7 @@ import type {
   Finding,
   Coverage,
   Resource,
+  Activity,
 } from "./domain.ts";
 
 export const discordHelp = `Use /lux to choose a command:
@@ -86,6 +93,9 @@ export function createAgentInput(
   return { origin: url.origin, agent };
 }
 export type RunReport = {
+  events?: Activity[];
+  cost?: { totalEstimatedMicros: number; meteringUnknown: boolean };
+  threadUrl?: string | null;
   run: Run;
   findings: Finding[];
   coverage: Coverage[];
@@ -103,7 +113,7 @@ export function reportText(report: RunReport, origin: string) {
     `${safeText(run.snapshot.agent.name)}: ${run.state}.`,
     `Run: ${run.id}`,
     run.fixCheck
-      ? `Fix check: ${run.fixResult?.status === "fixed" ? "fixed; saved assertions passed" : run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
+      ? `Fix check: ${run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "fixed" ? "fixed; saved assertions passed" : run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
       : confirmed.length
         ? `${confirmed.length} confirmed bug(s):\n${confirmed
             .slice(0, 5)
@@ -209,6 +219,7 @@ export class LuxRequestError extends Error {
   }
 }
 export type CommandResult = {
+  channelId?: string;
   text: string;
   runId?: string;
   card?: DiscordCard;
@@ -532,12 +543,51 @@ export async function executeDiscordCommand(
       text: `${previewText(chatAgentOption(configured, project))}\nAgent: ${configured.id}\n${api.origin}/#agent/${configured.id}`,
     };
   }
-  if (name === "start" || name === "verify-fix") {
+  if (name === "verify-fix") {
+    const findingId = uuid.parse(argument);
+    const review = await api.request<FixReview>(
+      `/findings/${findingId}/verify-fix`,
+    );
+    ensure(
+      discordThreadChannel(review.threadUrl),
+      "The original run thread is not ready. Open the finding in Lux to review verification.",
+      409,
+    );
+    return {
+      text: `Verify the saved procedure on ${safeText(review.target)}.`,
+      channelId: discordThreadChannel(review.threadUrl),
+      card: { kind: "fix-review", review: { ...review, findingId } },
+    };
+  }
+  if (name === "cancel-fix") {
+    uuid.parse(argument);
+    return { text: "Fix check not started.", card: { kind: "notice" } };
+  }
+  if (name === "confirm-fix") {
+    const [findingId, revision, ...extra] = argument.split(/\s+/);
+    uuid.parse(findingId);
+    ensure(!extra.length, "Invalid fix check confirmation.");
+    z.string()
+      .regex(/^[a-f0-9]{24}$/)
+      .parse(revision);
+    const run = await api.request<Run>(
+      `/findings/${findingId}/verify-fix`,
+      "POST",
+      { revision },
+      key("run"),
+    );
+    const report = await api.request<RunReport>(`/runs/${run.id}`);
+    return {
+      text: "Fix verification queued.",
+      runId: run.id,
+      channelId: discordThreadChannel(report.threadUrl),
+      card: { kind: "run", run, report },
+    };
+  }
+  if (name === "start") {
     const target = uuid.parse(argument);
     const run = await api.request<Run>(
-      name === "start"
-        ? `/agents/${target}/runs`
-        : `/findings/${target}/verify-fix`,
+      `/agents/${target}/runs`,
       "POST",
       {},
       key("run"),
@@ -546,6 +596,52 @@ export async function executeDiscordCommand(
       text: `Run accepted: ${run.id}\nState: ${run.state}. I will post the final results here.\n${api.origin}/#run/${run.id}`,
       runId: run.id,
       card: { kind: "run", run },
+    };
+  }
+  if (name === "findings") {
+    const [id, rawPage = "0", ...extra] = argument.split(/\s+/);
+    ensure(!extra.length, "Invalid findings request.");
+    const report = await api.request<RunReport>(`/runs/${uuid.parse(id)}`);
+    const findings = report.findings.filter(reportableFinding);
+    const page = Math.min(
+      z.coerce.number().int().min(0).max(100000).parse(rawPage),
+      Math.max(0, findings.length - 1),
+    );
+    return {
+      text: findings[page]?.title || "No actionable findings saved.",
+      channelId: discordThreadChannel(report.threadUrl),
+      card: {
+        kind: "findings",
+        run: report.run,
+        finding: findings[page],
+        page,
+        total: findings.length,
+      },
+    };
+  }
+  if (name === "activity") {
+    const [runId, rawPage = "0", ...extra] = argument.split(/\s+/);
+    ensure(!extra.length, "Invalid activity request.");
+    const report = await api.request<RunReport>(`/runs/${uuid.parse(runId)}`);
+    const events = recordedRunActivity(report.events);
+    const page = Math.min(
+      z.coerce.number().int().min(0).max(100000).parse(rawPage),
+      Math.max(0, Math.ceil(events.length / 8) - 1),
+    );
+    return {
+      text:
+        events
+          .slice(page * 8, (page + 1) * 8)
+          .map((e) => safeText(e.message))
+          .join("\n") || "No recorded activity yet.",
+      channelId: discordThreadChannel(report.threadUrl),
+      card: {
+        kind: "activity",
+        run: report.run,
+        events: events.slice(page * 8, (page + 1) * 8),
+        page,
+        total: events.length,
+      },
     };
   }
   if (name === "status" || name === "results") {

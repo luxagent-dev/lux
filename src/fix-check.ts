@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   canAssert,
   checkAssertion,
@@ -14,6 +15,34 @@ export interface FixPreparation {
   snapshot: Snapshot;
   check: NonNullable<Run["fixCheck"]>;
 }
+
+// A read-only review names the exact saved replay; confirmation rejects a changed
+// procedure or limit before reserving money or creating a worker.
+export function fixReview(prepared: FixPreparation, expectedRevision?: string) {
+  const { snapshot, check } = prepared;
+  const revision = createHash("sha256")
+    .update(JSON.stringify(prepared))
+    .digest("hex")
+    .slice(0, 24);
+  ensure(
+    !expectedRevision || revision === expectedRevision,
+    "This fix check changed. Review the target and limits again.",
+    409,
+  );
+  return {
+    findingId: check.findingId,
+    sourceRunId: check.sourceRunId,
+    name: snapshot.agent.name,
+    target: snapshot.project.origin,
+    maxMinutes: snapshot.agent.maxMinutes,
+    maxActions: snapshot.agent.maxActions,
+    maxCostCents: snapshot.agent.maxCostCents,
+    revision,
+  };
+}
+export type FixReview = ReturnType<typeof fixReview> & {
+  threadUrl?: string | null;
+};
 
 type ResolutionFinding = Pick<
   Finding,
