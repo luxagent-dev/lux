@@ -1239,7 +1239,7 @@ pre {
   flex-direction: row;
   font-family: var(--font-sans);
 }
-.evidence-summary-row .scope {
+.evidence-summary .scope {
   font-family: var(--font-sans);
   font-size: 13px;
 }

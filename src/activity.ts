@@ -1,4 +1,4 @@
-import type { Activity, Run } from "./domain.ts";
+import type { Activity, Evidence, Run } from "./domain.ts";
 import type { ToolResult } from "./provider.ts";
 
 const labels: Record<string, string> = {
@@ -68,30 +68,7 @@ export function toolActivity(
       output
     ) {
       details.evidenceIds = [output.id];
-      const action =
-        tool === "http_request"
-          ? output.action?.method
-          : tool === "computer"
-            ? output.action?.program
-            : output.action?.action;
-      const status = output.observation?.status;
-      let path = "";
-      try {
-        const url = new URL(output.observation?.url);
-        if (["http:", "https:"].includes(url.protocol))
-          path = ` ${url.pathname}`;
-      } catch {
-        /* MCP results need not have a URL. */
-      }
-      message = `${label}${action ? ` (${action})` : ""}${path} recorded${status ? `: HTTP ${status}` : "."}`;
-      if (
-        output.observation?.contractChecks?.some(
-          (check: { result: string }) => check.result === "mismatch",
-        )
-      )
-        message += " Possible OpenAPI contract mismatch.";
-      details.description =
-        "An action was recorded. This does not mean the test passed. Open the evidence to inspect the request, result, and any contract check.";
+      message = evidenceActivityMessage(tool, output);
     }
   }
   return {
@@ -99,4 +76,112 @@ export function toolActivity(
     message,
     details,
   };
+}
+
+// Use only saved, redacted observations. Never include entered values or raw selectors.
+function evidenceActivityMessage(
+  tool: string,
+  evidence: Pick<Evidence, "action" | "observation">,
+): string {
+  const { action, observation } = evidence;
+  let path = "";
+  try {
+    const url = new URL(observation.url!);
+    if (["http:", "https:"].includes(url.protocol)) path = url.pathname;
+  } catch {
+    /* Some actions have no page URL. */
+  }
+  const target =
+    typeof observation.targetLabel === "string" && observation.targetLabel
+      ? `“${observation.targetLabel}”`
+      : "";
+  let message: string;
+  if (tool === "browser") {
+    const page = path || "the page";
+    const control =
+      target || (path ? `a control on ${path}` : "a page control");
+    const messages: Record<string, string> = {
+      navigate: `Opened ${page}`,
+      click: `Clicked ${control}`,
+      fill: `Filled ${control}`,
+      select: `Selected an option in ${control}`,
+      hover: `Hovered over ${control}`,
+      inspect: `Inspected ${page}`,
+      accessibility: `Inspected accessibility on ${page}`,
+      screenshot: `Captured a screenshot of ${page}`,
+      reload: `Reloaded ${page}`,
+      press: `Pressed a key on ${page}`,
+      scroll: `Scrolled ${page}`,
+      wait: `Finished waiting on ${page}`,
+      resize: `Resized the browser`,
+      clipboard: "Read the clipboard",
+      tab: `Switched to ${page}`,
+      close_tab: "Closed a browser tab",
+      accept_dialog: "Accepted the browser dialog",
+      dismiss_dialog: "Dismissed the browser dialog",
+    };
+    message = messages[String(action.action)] || `Used the browser on ${page}`;
+  } else if (tool === "http_request") {
+    message = `${action.method || "Requested"} ${path || "the endpoint"}${observation.status !== undefined ? ` returned HTTP ${observation.status}` : ""}`;
+  } else if (tool === "computer") {
+    message = `Ran ${action.program || "a command"}${observation.exitCode !== undefined ? ` (exit code ${observation.exitCode})` : ""}`;
+  } else {
+    message = action.tool ? `Called ${action.tool}` : "Called a connected tool";
+  }
+  if (observation.contractChecks?.some((check) => check.result === "mismatch"))
+    message += ". Response differs from the API specification.";
+  return message;
+}
+
+// Present older runs with the same language without rewriting saved evidence.
+export function displayActivity(
+  events: Activity[],
+  evidence: Evidence[],
+): Activity[] {
+  const byId = new Map(evidence.map((item) => [item.id, item]));
+  return events.map((event) => {
+    const legacy =
+      /^(Browser action|HTTP request|MCP tool call|Software command)(?: \(([^)]*)\))?(?: (\/\S*))? recorded(?:\.|: HTTP (\d+))/.exec(
+        event.message,
+      );
+    if (!legacy) return event;
+    const tool =
+      event.details?.tool ||
+      (
+        {
+          "Browser action": "browser",
+          "HTTP request": "http_request",
+          "MCP tool call": "mcp",
+          "Software command": "computer",
+        } as Record<string, string>
+      )[legacy[1]!]!;
+    const saved = event.details?.evidenceIds
+      .map((id) => byId.get(id))
+      .find(Boolean);
+    const fallback = {
+      action: { action: legacy[2], method: legacy[2], program: legacy[2] },
+      observation: {
+        url: legacy[3] ? `https://activity.invalid${legacy[3]}` : undefined,
+        ...(legacy[4] ? { status: Number(legacy[4]) } : {}),
+      },
+    };
+    const details = event.details ? { ...event.details } : undefined;
+    if (
+      details?.description?.startsWith(
+        "An action was recorded. This does not mean the test passed.",
+      )
+    )
+      delete details.description;
+    let message = evidenceActivityMessage(tool, saved || fallback);
+    if (
+      event.message.includes("Possible OpenAPI contract mismatch.") &&
+      !message.includes("Response differs from the API specification.")
+    )
+      message += ". Response differs from the API specification.";
+    return {
+      ...event,
+      message,
+      ...(details ? { details } : {}),
+    };
+  });
 }
