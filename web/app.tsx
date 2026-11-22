@@ -2523,7 +2523,9 @@ function FindingView({
             </p>
           </div>
         </header>
-        <p className="finding-impact">{finding.impact || finding.actual}</p>
+        {finding.impact ? (
+          <p className="finding-impact">{finding.impact}</p>
+        ) : null}
         <div className="queue-facts">
           <StatusBadge value={finding.status} />
           <StatusBadge value={finding.severity} />
