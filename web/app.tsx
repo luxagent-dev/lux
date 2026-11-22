@@ -2979,6 +2979,28 @@ function RunView(
   const { run } = detail;
   const [showContinue, setShowContinue] = useState(false);
   const terminal = terminalRun(run.state);
+  const confirmedCount = detail.findings.filter(
+    (finding) => finding.status === "confirmed",
+  ).length;
+  const outcome = run.fixCheck
+    ? run.snapshot.agent.regression
+      ? "Regression test"
+      : "Fix verification"
+    : confirmedCount
+      ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}`
+      : run.state === "completed"
+        ? "No confirmed bugs found"
+        : run.state === "failed"
+          ? "Testing failed"
+          : run.state === "blocked"
+            ? "Testing blocked"
+            : run.state === "stopped"
+              ? "Testing stopped"
+              : run.state === "queued"
+                ? "Waiting to start"
+                : run.state === "paused"
+                  ? "Testing paused"
+                  : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     ["paused", "blocked"].includes(run.state) &&
@@ -3013,7 +3035,11 @@ function RunView(
     <>
       <div className="detail-head">
         <div>
-          <h2>{run.state.charAt(0).toUpperCase() + run.state.slice(1)}</h2>
+          <div className="run-outcome-heading">
+            <h2>{outcome}</h2>
+            <StatusBadge value={run.state} />
+          </div>
+          <p className="run-target">{run.snapshot.project.origin}</p>
           <p>
             {run.snapshot.agent.mode === "vanilla"
               ? `$${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected cost limit`
@@ -3134,7 +3160,6 @@ function RunView(
           .
         </p>
       ) : null}
-      {detail.cost ? <RunCostCard cost={detail.cost} /> : null}
       <div className="run-layout">
         <div>
           <Tabs
@@ -3176,6 +3201,7 @@ function RunView(
           ) : null}
         </div>
       </div>
+      {detail.cost ? <RunCostCard cost={detail.cost} /> : null}
     </>
   );
 }
@@ -3523,20 +3549,25 @@ function RunOverview({
       !run.stopReason ? (
         <p>No confirmed findings.</p>
       ) : null}
-      {suspected.map((finding) => (
+      {confirmed.map((finding) => (
         <FindingSummaryCard key={finding.id} finding={finding} />
       ))}
-      {pending.length ? (
-        <p>
-          {pending.length}{" "}
-          {pending.length === 1 ? "finding needs" : "findings need"} review.
-        </p>
+      {suspected.length || pending.length ? (
+        <Collapsible.Root className="run-disclosure">
+          <Collapsible.DefaultTrigger>
+            {suspected.length + pending.length}{" "}
+            {suspected.length + pending.length === 1
+              ? "observation"
+              : "observations"}{" "}
+            awaiting verification
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel>
+            {[...suspected, ...pending].map((finding) => (
+              <FindingSummaryCard key={finding.id} finding={finding} />
+            ))}
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
       ) : null}
-      {confirmed.length
-        ? confirmed.map((finding) => (
-            <FindingSummaryCard key={finding.id} finding={finding} />
-          ))
-        : null}
       {findings.some((f) => f.status === "duplicate") ? (
         <Collapsible.Root className="run-disclosure">
           <Collapsible.DefaultTrigger>
