@@ -916,9 +916,8 @@ try {
   await page
     .getByRole("button", { name: "Close Save target credential", exact: true })
     .click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+    .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
@@ -993,7 +992,7 @@ try {
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(
     await page
-      .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+      .getByRole("button", { name: "Stop and clean up", exact: true })
       .isHidden(),
   );
   try {
