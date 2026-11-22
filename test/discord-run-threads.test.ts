@@ -143,7 +143,10 @@ test(
       if (options.method === "POST") {
         const body = JSON.parse(String(options.body));
         if (body.flags === 1 << 15) {
-          assert.match(JSON.stringify(body.components), /activity/);
+          assert.match(
+            JSON.stringify(body.components),
+            /activity|Confirmed issue/,
+          );
         } else {
           assert.equal(body.components[0].components[0].label, "View run");
           assert.match(
@@ -167,7 +170,8 @@ test(
         }
         if (
           key !== channel &&
-          (body.content || "").includes("Run result:") &&
+          ((body.content || "").includes("Run result:") ||
+            JSON.stringify(body.components).includes("Confirmed issue")) &&
           lostFinal
         ) {
           lostFinal = false;
@@ -259,6 +263,10 @@ test(
           runId: run.id,
           status: "confirmed",
           title: "Confirmed issue",
+          severity: "high",
+          expected: "Expected result",
+          actual: "Observed failure",
+          steps: "Reproduce the issue",
           id: findingId,
         }),
       ],
@@ -294,9 +302,12 @@ test(
     assert(
       thread.some((m) => JSON.stringify(m.components).includes("activity")),
     );
-    assert.match(thread[0]!.content, /Run result: Completed/);
-    assert.match(thread[0]!.content, /Confirmed issue/);
-    assert.match(thread[0]!.content, /<@222222222222222222>/);
+    assert.match(JSON.stringify(thread[0]!.components), /Completed/);
+    assert.match(JSON.stringify(thread[0]!.components), /Confirmed issue/);
+    assert.match(
+      JSON.stringify(thread[0]!.components),
+      /<@222222222222222222>/,
+    );
     await store.update("run", run.id, { state: "completed" });
     assert.equal(await deliverDiscordRunThreads(1, send), 0);
     assert.equal(thread.length, 2);

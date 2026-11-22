@@ -826,7 +826,8 @@ export async function runDiscordBot() {
         return;
       }
       const source =
-        command.startsWith("activity ") && !interaction.channel?.isThread()
+        (command.startsWith("activity ") || command.startsWith("findings ")) &&
+        !interaction.channel?.isThread()
           ? undefined
           : interaction.isButton() ||
               interaction.isStringSelectMenu() ||

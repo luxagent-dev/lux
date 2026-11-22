@@ -14,6 +14,7 @@ import { z } from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
 import { parseFormSave } from "./agent-settings.ts";
 import { safeText } from "./discord-text.ts";
+import { reportableFinding } from "./bug-suggestions.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export { safeText } from "./discord-text.ts";
 import type { DiscordCard } from "./discord-components.ts";
@@ -555,6 +556,27 @@ export async function executeDiscordCommand(
       text: `Run accepted: ${run.id}\nState: ${run.state}. I will post the final results here.\n${api.origin}/#run/${run.id}`,
       runId: run.id,
       card: { kind: "run", run },
+    };
+  }
+  if (name === "findings") {
+    const [id, rawPage = "0", ...extra] = argument.split(/\s+/);
+    ensure(!extra.length, "Invalid findings request.");
+    const report = await api.request<RunReport>(`/runs/${uuid.parse(id)}`);
+    const findings = report.findings.filter(reportableFinding);
+    const page = Math.min(
+      z.coerce.number().int().min(0).max(100000).parse(rawPage),
+      Math.max(0, findings.length - 1),
+    );
+    return {
+      text: findings[page]?.title || "No actionable findings saved.",
+      channelId: discordThreadChannel(report.threadUrl),
+      card: {
+        kind: "findings",
+        run: report.run,
+        finding: findings[page],
+        page,
+        total: findings.length,
+      },
     };
   }
   if (name === "activity") {

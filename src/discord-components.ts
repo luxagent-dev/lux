@@ -36,7 +36,7 @@ import {
   selectedSettingsSection,
 } from "./discord-forms.ts";
 import { ensure } from "./domain.ts";
-import type { Agent, Project, Run, Activity } from "./domain.ts";
+import type { Agent, Project, Run, Activity, Finding } from "./domain.ts";
 import { safeText } from "./discord-text.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import type { ChatAgent } from "./chat-run.ts";
@@ -80,6 +80,14 @@ export type DiscordCard =
       runs: (Pick<Run, "id" | "state" | "createdAt"> & { agentName: string })[];
       page: number;
       total: number;
+    }
+  | {
+      kind: "findings";
+      run: Run;
+      finding?: Finding;
+      page: number;
+      total: number;
+      mention?: string;
     }
   | { kind: "projects"; projects: Project[] }
   | { kind: "run"; run: Run; report?: RunReport };
@@ -436,6 +444,67 @@ export function renderDiscord(
           ),
         );
     }
+  } else if (view.kind === "findings") {
+    const finding = view.finding;
+    card.addTextDisplayComponents(
+      text(
+        `${view.mention ? `<@${view.mention}>\n` : ""}${view.run.state.charAt(0).toUpperCase() + view.run.state.slice(1)} · ${clean(view.run.snapshot.agent.name, 150)}${view.total ? ` · ${view.page + 1} of ${view.total}` : ""}`,
+      ),
+    );
+    if (finding) {
+      card.addTextDisplayComponents(
+        text(
+          `### ${clean(finding.title, 200)}\n${clean(finding.severity)} · ${finding.status === "confirmed" ? "Confirmed bug" : finding.status === "duplicate" ? "Recurrence" : "Suggested fix"}`,
+        ),
+      );
+      card.addTextDisplayComponents(
+        text(
+          [
+            ...(finding.impact ? [clean(finding.impact, 400)] : []),
+            `**Reproduce**\n${clean(finding.steps || "See the saved report for reproduction.", 800)}`,
+            `**Actual**\n${clean(finding.actual || "See report", 350)}`,
+            `**Expected**\n${clean(finding.expected || "See report", 350)}`,
+            ...(finding.suggestedFix
+              ? [`**Suggested fix**\n${clean(finding.suggestedFix, 500)}`]
+              : []),
+          ].join("\n\n"),
+        ),
+      );
+      card.addActionRowComponents(
+        row(
+          link(
+            "View evidence",
+            `${origin}/#finding/${finding.duplicateOf || finding.id}`,
+          ),
+          button(
+            "Verify fix",
+            `verify-fix:${finding.duplicateOf || finding.id}`,
+            ButtonStyle.Secondary,
+            !finishedRun(view.run) || finding.status !== "confirmed",
+          ),
+        ),
+      );
+    } else card.addTextDisplayComponents(text("No actionable findings saved."));
+    if (view.total > 1)
+      card.addActionRowComponents(
+        row(
+          button(
+            "Previous finding",
+            `findings:${view.run.id}:${Math.max(0, view.page - 1)}`,
+            ButtonStyle.Secondary,
+            view.page === 0,
+          ),
+          button(
+            "Next finding",
+            `findings:${view.run.id}:${view.page + 1}`,
+            ButtonStyle.Secondary,
+            view.page + 1 >= view.total,
+          ),
+        ),
+      );
+    card.addActionRowComponents(
+      row(link("View report", `${origin}/#run/${view.run.id}`)),
+    );
   } else if (view.kind === "activity") {
     card.addTextDisplayComponents(
       text(
@@ -748,7 +817,7 @@ export function componentCommand(
   }
   if (
     prefix === "lux" &&
-    ["rules", "tool-list", "activity"].includes(action || "")
+    ["rules", "tool-list", "activity", "findings"].includes(action || "")
   ) {
     ensure(rest.length === 1, "Invalid page control.");
     return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;

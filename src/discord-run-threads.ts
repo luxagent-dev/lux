@@ -439,10 +439,10 @@ async function processThread(
   if (terminal.has(run.state) && !row.final_sent) {
     const findings = (
       await store.query(
-        `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND (data->>'status'='confirmed' OR (${ACTIONABLE_FINDING_SQL}) OR (data->>'status'='duplicate' AND data ? 'regressionOf')) ORDER BY sequence LIMIT 50`,
+        `SELECT data,count(*) OVER() AS total FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND (data->>'status'='confirmed' OR (${ACTIONABLE_FINDING_SQL}) OR (data->>'status'='duplicate' AND data ? 'regressionOf')) ORDER BY sequence LIMIT 1`,
         [row.owner, run.id],
       )
-    ).rows as { data: Finding }[];
+    ).rows as { data: Finding; total: string }[];
     const mention =
       run.state === "failed" || findings.length
         ? hook.mention_id || undefined
@@ -476,15 +476,53 @@ async function processThread(
         ? [run.error || run.stopReason || ""]
         : []),
     ];
-    await sendOnce(
-      thread,
-      run,
-      "final",
-      lines.join("\n"),
-      row.created_at,
-      mention,
-      send,
-    );
+    if (findings.length) {
+      const prior = await existingMessage(
+        thread,
+        run,
+        "final",
+        row.created_at,
+        send,
+      );
+      if (!prior)
+        await request(
+          `/channels/${thread}/messages`,
+          "POST",
+          {
+            ...renderDiscord(
+              {
+                text: "",
+                card: {
+                  kind: "findings",
+                  run,
+                  finding: findings[0]!.data,
+                  page: 0,
+                  total: Number(findings[0]!.total),
+                  mention,
+                },
+              },
+              origin,
+              nonce(run.id, "final"),
+            ),
+            nonce: nonce(run.id, "final"),
+            enforce_nonce: true,
+            allowed_mentions: {
+              parse: [],
+              ...(mention ? { users: [mention] } : {}),
+            },
+          },
+          send,
+        );
+    } else
+      await sendOnce(
+        thread,
+        run,
+        "final",
+        lines.join("\n"),
+        row.created_at,
+        mention,
+        send,
+      );
     await store.query(
       "UPDATE lux_discord_run_threads SET final_sent=true WHERE run_id=$1",
       [run.id],
