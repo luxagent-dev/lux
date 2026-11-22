@@ -92,6 +92,14 @@ export function Repairs({
       (a) => !findingId || a.repair.findingId === findingId,
     ) || [];
   const latest = attempts[0];
+  const canRetry = Boolean(
+    findingId &&
+    latest &&
+    !latest.result &&
+    !latest.publicationPending &&
+    ["completed", "stopped", "failed", "blocked"].includes(latest.state) &&
+    latest.repair.revision < 3,
+  );
   return (
     <LayerCard className="panel repair-panel">
       <h3>{findingId ? "Fix" : "Hexmix fixes"}</h3>
@@ -206,13 +214,15 @@ export function Repairs({
       ) : !error ? (
         <p>Loading fix settings…</p>
       ) : null}
+      {status &&
+      ((!latest && findingId && status.settings.enabled) || canRetry) ? (
+        <p className="hint">
+          {status.settings.maxMinutes}-minute limit · $
+          {(status.settings.maxCostCents / 100).toFixed(2)} projected cost limit
+        </p>
+      ) : null}
       {findingId && status?.settings.enabled && !latest ? (
         <div className="repair-create-action">
-          <p className="hint">
-            {status.settings.maxMinutes}-minute limit · $
-            {(status.settings.maxCostCents / 100).toFixed(2)} projected cost
-            limit
-          </p>
           <Button
             disabled={busy}
             onClick={() =>
@@ -229,13 +239,7 @@ export function Repairs({
         <div className="repair-result">
           <StatusBadge value={latest.result?.state || latest.state} />
           <a href={`#run/${latest.id}`}>View fix run</a>
-          {findingId &&
-          !latest.result &&
-          !latest.publicationPending &&
-          ["completed", "stopped", "failed", "blocked"].includes(
-            latest.state,
-          ) &&
-          latest.repair.revision < 3 ? (
+          {canRetry ? (
             <Button
               disabled={busy}
               onClick={() =>
