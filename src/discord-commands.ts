@@ -57,8 +57,8 @@ export function createInput(argument: string) {
 }
 export function createAgentInput(
   rawUrl: string,
-  rawName: string,
-  rawTask: string,
+  rawName?: string,
+  rawTask?: string,
   rule?: z.infer<typeof ruleSchema>,
 ) {
   const url = new URL(rawUrl.trim().replace(/^<|>$/g, ""));
@@ -70,11 +70,9 @@ export function createAgentInput(
       !url.hash,
     "Use an HTTP(S) URL without credentials, query, or fragment.",
   );
-  const name = rawName.trim(),
-    task = rawTask.trim();
   const agent = agentDraftSchema.parse({
-    name,
-    task,
+    name: rawName === undefined ? url.hostname.slice(0, 200) : rawName.trim(),
+    ...(rawTask === undefined ? {} : { task: rawTask.trim() }),
     rules: rule ? [rule] : [],
     maxFindings: 3,
     intervalMinutes: 0,
@@ -343,28 +341,43 @@ export async function executeDiscordCommand(
     const form =
       name === "create-form"
         ? z
-            .object({
-              url: z.string(),
-              name: z.string(),
-              task: z.string(),
-              path: z.string(),
-              methods: ruleSchema.shape.methods,
-            })
-            .strict()
+            .union([
+              z
+                .object({
+                  url: z.string(),
+                  instructions: z.string().max(4000).default(""),
+                })
+                .strict(),
+              z
+                .object({
+                  url: z.string(),
+                  name: z.string(),
+                  task: z.string(),
+                  path: z.string(),
+                  methods: ruleSchema.shape.methods,
+                })
+                .strict(),
+            ])
             .parse(JSON.parse(argument))
         : undefined;
     const { origin, agent } = form
-      ? createAgentInput(
-          form.url,
-          form.name,
-          form.task,
-          ruleSchema.parse({
-            path: form.path.trim() || "/*",
-            methods: form.methods,
-            purpose: "test",
-            effect: "resource",
-          }),
-        )
+      ? "instructions" in form
+        ? createAgentInput(
+            form.url,
+            undefined,
+            form.instructions.trim() || undefined,
+          )
+        : createAgentInput(
+            form.url,
+            form.name,
+            form.task,
+            ruleSchema.parse({
+              path: form.path.trim() || "/*",
+              methods: form.methods,
+              purpose: "test",
+              effect: "resource",
+            }),
+          )
       : createInput(argument);
     const projects = await api.request<Project[]>("/projects");
     const project =

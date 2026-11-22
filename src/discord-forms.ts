@@ -18,6 +18,26 @@ import type { FormSection } from "./agent-settings.ts";
 export { formSections, formVersion, parseFormSave } from "./agent-settings.ts";
 export type { FormSection } from "./agent-settings.ts";
 
+export const settingsSections = [
+  { value: "basics", label: "Name, role, task" },
+  { value: "instructions", label: "Instructions" },
+  { value: "rules", label: "Scope" },
+  { value: "guardrails", label: "Guardrails" },
+  { value: "budget", label: "Limits and mode" },
+  { value: "model", label: "Model" },
+  { value: "tool-list", label: "MCP tools" },
+  { value: "schedule", label: "Schedule" },
+  { value: "timing", label: "Cron and end" },
+  { value: "schedule_limits", label: "Schedule limits" },
+  { value: "notifications", label: "Notifications" },
+] as const;
+export function selectedSettingsSection(values: readonly string[]) {
+  return z
+    .array(z.enum(settingsSections.map((section) => section.value)))
+    .length(1)
+    .parse(values)[0]!;
+}
+
 export function discordField(
   id: string,
   label: string,
@@ -75,21 +95,11 @@ const methods = (selected: readonly string[]) =>
   );
 export function createAgentModal() {
   return new ModalBuilder()
-    .setCustomId("lux:form-create-v2")
+    .setCustomId("lux:form-create-v3")
     .setTitle("Create agent")
     .addLabelComponents(
       discordField("url", "Target URL", "", 500),
-      discordField("name", "Agent name"),
-      discordField("task", "What should this agent test?", "", 4000),
-      discordField(
-        "path",
-        "Allowed path (optional)",
-        "",
-        1000,
-        false,
-        "Blank permits all paths. /payments/* permits a prefix. Add more rules in Edit.",
-      ),
-      methods(HTTP_METHODS),
+      discordField("instructions", "Instructions (optional)", "", 4000, false),
     );
 }
 export function agentForm(section: FormSection, agent: Agent, index = 0) {
@@ -423,6 +433,8 @@ export function agentFormCommand(
   get: (id: string) => string,
   selections: (id: string) => readonly string[],
 ) {
+  if (customId === "lux:form-create-v3")
+    return `create-form ${JSON.stringify({ url: get("url"), instructions: get("instructions") })}`;
   if (customId === "lux:form-create-v2")
     return `create-form ${JSON.stringify({ url: get("url"), name: get("name"), task: get("task"), path: get("path"), methods: selections("methods") })}`;
   const [prefix, action, target, version, rawIndex, ...extra] =

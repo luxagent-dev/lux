@@ -1,3 +1,4 @@
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agentSchema, inScope, projectSchema } from "../src/domain.ts";
@@ -8,6 +9,7 @@ import {
   createAgentModal,
   formSections,
   formVersion,
+  selectedSettingsSection,
 } from "../src/discord-forms.ts";
 import {
   createInput,
@@ -93,6 +95,151 @@ function setup() {
     save,
   };
 }
+// Failure cases: optional instructions accidentally become required; creation starts a
+// run; old open forms lose scope; invalid URLs write; a section routes to the wrong
+// editor; editing one section resets saved values or enables a schedule.
+test("Simple creation saves manual agents and advanced settings reuse every detailed editor", async () => {
+  const receipts: unknown[] = [];
+  for (const instructions of [
+    "",
+    "  ",
+    "Check expired sign-in links | and logout.",
+  ]) {
+    const s = setup();
+    const modal = createAgentModal().toJSON();
+    assert.equal(modal.custom_id, "lux:form-create-v3");
+    assert.equal(modal.components.length, 2);
+    const ids = modal.components.map((label) => {
+      assert(label.type === 18 && label.component.type === 4);
+      return label.component.custom_id;
+    });
+    assert.deepEqual(ids, ["url", "instructions"]);
+    const command = agentFormCommand(
+      modal.custom_id,
+      (id) => {
+        if (id === "url") return "https://target.test/login";
+        assert.equal(id, "instructions");
+        return instructions;
+      },
+      () => {
+        throw new Error("Simple creation must not read a select field");
+      },
+    );
+    const created = await s.execute(command);
+    assert.equal(s.agent.name, "target.test");
+    assert.equal(s.agent.task, instructions.trim() || "Find any bug.");
+    assert.equal(s.agent.intervalMinutes, 0);
+    assert.equal(s.agent.cronExpression, undefined);
+    assert.equal(s.agent.maxCostCents, DEFAULT_TEST.maxCostCents);
+    assert.deepEqual(s.writes, [{ path: "/agents", method: "POST" }]);
+    const card = renderDiscord(created, "https://lux.test", "test");
+    assert.match(JSON.stringify(card), /Advanced settings/);
+    assert.equal(
+      componentCommand(`lux:settings:${agentId}`),
+      `settings ${agentId}`,
+    );
+    const settings = await s.execute(`settings ${agentId}`);
+    const menuCard = renderDiscord(settings, "https://lux.test", "test");
+    const all = (value: unknown): Record<string, unknown>[] => {
+      if (!value || typeof value !== "object") return [];
+      return [
+        value as Record<string, unknown>,
+        ...Object.values(value).flatMap(all),
+      ];
+    };
+    const menu = all(menuCard).find(
+      (c) => c.custom_id === `lux:select-settings:${agentId}`,
+    );
+    assert(menu);
+    const options = menu.options as { value: string }[];
+    assert.deepEqual(
+      options.map((o) => o.value).sort(),
+      [
+        "basics",
+        "instructions",
+        "rules",
+        "budget",
+        "model",
+        "schedule",
+        "timing",
+        "schedule_limits",
+        "notifications",
+        "tool-list",
+        "guardrails",
+      ].sort(),
+    );
+    for (const option of options) {
+      const section = selectedSettingsSection([option.value]);
+      if (section === "rules" || section === "tool-list") {
+        const destination = componentCommand(`lux:select-settings:${agentId}`, [
+          section,
+        ]);
+        const result = await s.execute(destination);
+        assert.equal(result.card?.kind, "settings");
+      } else {
+        assert(agentForm(section, s.agent).toJSON().components.length <= 5);
+      }
+    }
+    await s.save("basics", {
+      name: "Sign-in",
+      role: s.agent.role,
+      task0: s.agent.task,
+    });
+    await s.save(
+      "rule",
+      { path: "/login" },
+      {
+        methods: ["GET", "HEAD"],
+        purpose: ["test"],
+        effect: ["resource"],
+        operation: ["save"],
+      },
+    );
+    assert.equal(s.agent.name, "Sign-in");
+    assert.equal(s.agent.task, instructions.trim() || "Find any bug.");
+    assert.equal(s.agent.rules[0]!.path, "/login");
+    assert.deepEqual(s.agent.rules[0]!.methods, ["GET", "HEAD"]);
+    assert.equal(s.agent.maxCostCents, DEFAULT_TEST.maxCostCents);
+    assert.equal(s.agent.intervalMinutes, 0);
+    assert(
+      s.writes.every(
+        (w) => w.path === "/agents" || w.path === `/agents/${agentId}`,
+      ),
+    );
+    receipts.push({
+      input: { url: "https://target.test/login", instructions },
+      create: card,
+      settings: menuCard,
+      saved: s.agent,
+      writes: s.writes,
+    });
+  }
+  if (process.env.LUX_DISCORD_FORM_EVIDENCE) {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(
+      process.env.LUX_DISCORD_FORM_EVIDENCE,
+      JSON.stringify(receipts, null, 2),
+    );
+  }
+  for (const values of [[], ["unknown"], ["basics", "budget"]])
+    assert.throws(() => selectedSettingsSection(values));
+  assert.throws(() =>
+    componentCommand(`lux:select-settings:${agentId}:extra`, ["rules"]),
+  );
+  assert.throws(() => componentCommand("lux:select-settings:bad", ["rules"]));
+  const s = setup();
+  for (const url of [
+    "https://a:b@target.test",
+    "file:///tmp/test",
+    "https://target.test?secret=x",
+  ]) {
+    await assert.rejects(
+      s.execute(`create-form ${JSON.stringify({ url, instructions: "" })}`),
+    );
+  }
+  assert.equal(s.writes.length, 0);
+});
+
 test("Create chooses exact, prefix, or all paths and explicit methods without starting a run", async () => {
   for (const [path, allowed, denied] of [
     ["", "/payments", "https://other.test/"],
@@ -107,8 +254,7 @@ test("Create chooses exact, prefix, or all paths and explicit methods without st
       task: "Check | the page",
       path: path!,
     };
-    const modal = createAgentModal().toJSON();
-    assert.equal(modal.components.length, 5);
+    const modal = { custom_id: "lux:form-create-v2" };
     await s.execute(
       agentFormCommand(
         modal.custom_id,
