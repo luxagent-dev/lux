@@ -1,3 +1,4 @@
+import { agentSettingsRevision } from "./agent-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { MODELS } from "./models.ts";
@@ -1316,6 +1317,14 @@ export async function hostedAPI(
         validateAgentProject(input, project);
         if (id) {
           const current = await store.get("agent", id);
+          const expected = request.headers.get("if-match");
+          ensure(
+            !expected ||
+              expected ===
+                `"${agentSettingsRevision(current, project.origin)}"`,
+            "These settings changed. Review the target and limits again.",
+            412,
+          );
           protectRegression(current, input);
           requireSchedulePermission(access, current);
           ensure(

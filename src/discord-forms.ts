@@ -27,8 +27,8 @@ export const settingsSections = [
   { value: "budget", label: "Limits and mode" },
   { value: "model", label: "Model" },
   { value: "tool-list", label: "MCP tools" },
-  { value: "schedule", label: "Schedule" },
-  { value: "timing", label: "Cron and end" },
+  { value: "timing", label: "Schedule" },
+  { value: "schedule", label: "Interval and windows" },
   { value: "schedule_limits", label: "Schedule limits" },
   { value: "notifications", label: "Notifications" },
 ] as const;

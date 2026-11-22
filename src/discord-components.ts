@@ -1,3 +1,9 @@
+import {
+  scheduleFrequency,
+  scheduleReviewZone,
+} from "./discord-schedule-review.ts";
+import type { DiscordScheduleReview } from "./discord-schedule-review.ts";
+import { scheduledRunLimit } from "./schedule-limits.ts";
 import type { FixReview } from "./fix-check.ts";
 import {
   discordActivityReceipt,
@@ -65,6 +71,7 @@ export type DiscordCard =
       messageId: string;
       more: boolean;
     }
+  | { kind: "schedule-review"; review: DiscordScheduleReview }
   | { kind: "fix-review"; review: FixReview }
   | { kind: "notice" }
   | { kind: "help" }
@@ -129,7 +136,64 @@ export function renderDiscord(
     card.addTextDisplayComponents(text(safeText(result.text).slice(0, 3300)));
   else if (view.kind === "notice")
     card.addTextDisplayComponents(text(safeText(result.text)));
-  else if (view.kind === "fix-review") {
+  else if (view.kind === "schedule-review") {
+    const r = view.review,
+      a = r.agent,
+      limit = scheduledRunLimit(a);
+    card.addTextDisplayComponents(
+      text(
+        `### Review schedule\n${clean(a.name, 150)}\n${clean(r.target, 250)}\n**${clean(scheduleFrequency(a), 150)}** · ${clean(scheduleReviewZone(a))}${a.cronExpression ? `\nCron: ${clean(a.cronExpression, 150)}` : ""}`,
+      ),
+    );
+    card.addTextDisplayComponents(
+      text(
+        [
+          ...(r.wasEnabled
+            ? ["Current schedule stays active until you save."]
+            : []),
+          `${runDuration(a.maxMinutes)} per run · ${COST_LIMIT_LABEL}: ${a.maxCostCents ? `$${(a.maxCostCents / 100).toFixed(2)}` : "Not configured"}\n${COST_LIMIT_NOTICE}`,
+          ...(limit ? [`At most ${limit} total scheduled runs.`] : []),
+          `${a.scheduleWindow.maxRunsPerMonth} runs per month.`,
+          ...(!a.cronExpression
+            ? [
+                `Window: ${a.scheduleWindow.days.map((day) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]).join(", ")} ${a.scheduleWindow.start}–${a.scheduleWindow.end} UTC.`,
+              ]
+            : []),
+          ...(a.scheduleStartAt
+            ? [
+                `Starts <t:${Math.floor(Date.parse(a.scheduleStartAt) / 1000)}:F>.`,
+              ]
+            : []),
+          ...(a.scheduleEndAt
+            ? [`Ends <t:${Math.floor(Date.parse(a.scheduleEndAt) / 1000)}:F>.`]
+            : !limit
+              ? ["Runs until disabled."]
+              : []),
+          ...(a.maxScheduledMinutes
+            ? [`Schedule time capacity: ${a.maxScheduledMinutes} min.`]
+            : []),
+          ...(a.maxScheduledCostCents
+            ? [
+                `Schedule projected cost capacity: $${(a.maxScheduledCostCents / 100).toFixed(2)}.`,
+              ]
+            : []),
+          ...(a.stopOnFinding ? ["Stops after a finding."] : []),
+          `**Next runs**\n${r.nextRuns.map((time) => `<t:${Math.floor(time / 1000)}:F>`).join("\n")}`,
+        ].join("\n"),
+      ),
+    );
+    card.addActionRowComponents(
+      row(
+        button(
+          r.wasEnabled ? "Save schedule" : "Enable schedule",
+          `confirm-schedule:${r.reviewId}:${r.base}.${r.revision}`,
+          ButtonStyle.Primary,
+          !a.maxCostCents,
+        ),
+        button("Cancel", `cancel-schedule:${a.id}`),
+      ),
+    );
+  } else if (view.kind === "fix-review") {
     const r = view.review;
     card.addTextDisplayComponents(
       text(
@@ -234,7 +298,7 @@ export function renderDiscord(
     const { agent: a, project, section, page } = view;
     card.addTextDisplayComponents(
       text(
-        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs. Stop an active run before editing. Saving an interval or cron expression enables repeated runs.`,
+        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs. Stop an active run before editing.`,
       ),
     );
     if (section === "menu") {
@@ -860,6 +924,7 @@ export function renderDiscord(
         view?.kind === "settings" ||
         view?.kind === "run" ||
         view?.kind === "fix-review" ||
+        view?.kind === "schedule-review" ||
         view?.kind === "notice" ||
         view?.kind === "activity" ||
         view?.kind === "findings"
@@ -921,6 +986,21 @@ export function componentCommand(
   savedCommand?: (id: string) => string | undefined,
 ) {
   const [prefix, action, target, ...rest] = customId.split(":");
+  if (prefix === "lux" && action === "confirm-schedule") {
+    ensure(rest.length === 1, "Invalid schedule confirmation.");
+    const [base, revision, ...extra] = rest[0]!.split(".");
+    ensure(!extra.length, "Invalid schedule review.");
+    z.string()
+      .regex(/^[a-f0-9]{12}$/)
+      .parse(base);
+    z.string()
+      .regex(/^[a-f0-9]{12}$/)
+      .parse(revision);
+    const source = savedCommand?.(z.string().min(1).max(40).parse(target));
+    const match = /^save-form ([a-f0-9-]{36}) ([\s\S]+)$/.exec(source || "");
+    ensure(match, "This schedule review expired. Open Schedule again.");
+    return `apply-schedule ${z.uuid().parse(match[1])} ${JSON.stringify({ form: JSON.parse(match[2]!), base, revision })}`;
+  }
   if (prefix === "lux" && action === "confirm-fix") {
     ensure(rest.length === 1, "Invalid fix confirmation.");
     return `confirm-fix ${z.uuid().parse(target)} ${z
@@ -985,6 +1065,7 @@ export function componentCommand(
       "close",
       "verify-fix",
       "cancel-fix",
+      "cancel-schedule",
       "settings",
       "agent",
     ].includes(action || ""),

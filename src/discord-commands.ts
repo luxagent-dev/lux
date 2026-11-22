@@ -1,3 +1,8 @@
+import { scheduleEnabled, previewSchedule } from "./schedule.ts";
+import {
+  scheduleReviewZone,
+  scheduleFrequency,
+} from "./discord-schedule-review.ts";
 import type { FixReview } from "./fix-check.ts";
 import {
   recordedRunActivity,
@@ -13,7 +18,11 @@ import { chatAgentOption } from "./chat-agent.ts";
 import { previewText } from "./chat-preview.ts";
 import { z } from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
-import { parseFormSave } from "./agent-settings.ts";
+import {
+  parseFormSave,
+  formVersion,
+  agentSettingsRevision,
+} from "./agent-settings.ts";
 import { safeText } from "./discord-text.ts";
 import { reportableFinding } from "./bug-suggestions.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
@@ -44,7 +53,7 @@ export type DiscordCommand = { name: string; argument: string };
 export function parseDiscordCommand(text: string): DiscordCommand {
   ensure(
     text.length <=
-      (/^(save-form|create-form|configure) /i.test(text.trim())
+      (/^(save-form|create-form|configure|apply-schedule) /i.test(text.trim())
         ? 100000
         : 12000),
     "Command is too long.",
@@ -188,6 +197,7 @@ export class LuxDiscordAPI {
     method = "GET",
     body?: unknown,
     key?: string,
+    headers: Record<string, string> = {},
   ): Promise<T> {
     const response = await fetch(`${this.origin}/api/v1${path}`, {
       method,
@@ -195,6 +205,7 @@ export class LuxDiscordAPI {
         authorization: `Bearer ${this.token}`,
         "content-type": "application/json",
         ...(key ? { "idempotency-key": key } : {}),
+        ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
@@ -227,10 +238,11 @@ export type CommandResult = {
 export async function executeDiscordCommand(
   api: Pick<LuxDiscordAPI, "request" | "origin">,
   input: DiscordCommand,
-  id: string,
+  requestId: string,
 ): Promise<CommandResult> {
   const { name, argument } = input;
-  const key = (step: string) => `discord-${id}-${step}`;
+  const id = requestId;
+  const key = (step: string) => `discord-${requestId}-${step}`;
   const noArgument = () =>
     ensure(!argument, "This command takes no arguments.");
   if (name === "feed") {
@@ -463,16 +475,47 @@ export async function executeDiscordCommand(
       text: `${previewText(chatAgentOption(created, project))}\nAgent: ${created.id}\n${api.origin}/#agent/${created.id}`,
     };
   }
-  if (name === "configure" || name === "save-form") {
+  if (
+    name === "configure" ||
+    name === "save-form" ||
+    name === "apply-schedule"
+  ) {
     const boundary = argument.indexOf(" ");
     ensure(boundary > 0, "Use configure <agent ID> <JSON>.");
     const id = uuid.parse(argument.slice(0, boundary));
     const current = await api.request<Agent>(`/agents/${id}`);
+    const application =
+      name === "apply-schedule"
+        ? z
+            .object({
+              form: z.unknown(),
+              base: z.string().regex(/^[a-f0-9]{12}$/),
+              revision: z.string().regex(/^[a-f0-9]{12}$/),
+            })
+            .strict()
+            .parse(JSON.parse(argument.slice(boundary).trim()))
+        : undefined;
+    const formText = application
+      ? JSON.stringify(application.form)
+      : argument.slice(boundary).trim();
+    // The reviewed base is checked atomically by If-Match. Reconstructing the
+    // same input also lets the API receipt recover a save whose response was lost.
+    let appliedForm: unknown;
+    if (application) {
+      const form = z.record(z.string(), z.unknown()).parse(application.form);
+      const section = z
+        .enum(["schedule", "timing", "schedule_limits", "budget"])
+        .parse(form.section);
+      appliedForm = { ...form, version: formVersion(current, section) };
+    }
     let patch: unknown;
     try {
       patch =
-        name === "save-form"
-          ? parseFormSave(argument.slice(boundary).trim(), current)
+        name === "save-form" || application
+          ? parseFormSave(
+              application ? JSON.stringify(appliedForm) : formText,
+              current,
+            )
           : JSON.parse(
               argument
                 .slice(boundary)
@@ -519,19 +562,68 @@ export async function executeDiscordCommand(
       "An agent cannot move to another project.",
     );
 
-    const configured = await api.request<Agent>(
-      `/agents/${id}`,
-      "PUT",
-      agentSchema.parse(
-        Object.fromEntries(
-          Object.entries({ ...current, ...changes }).filter(
-            ([key]) => !cleared.includes(key),
-          ),
+    const input = agentSchema.parse(
+      Object.fromEntries(
+        Object.entries({ ...current, ...changes }).filter(
+          ([key]) => !cleared.includes(key),
         ),
       ),
     );
     const project = await api.request<Project>(
-      `/projects/${configured.projectId}`,
+      `/projects/${current.projectId}`,
+    );
+    const candidate = {
+      ...current,
+      ...input,
+      cronExpression: input.cronExpression,
+      scheduleStartAt: input.scheduleStartAt,
+      scheduleEndAt: input.scheduleEndAt,
+      maxScheduledRuns: input.maxScheduledRuns,
+      maxScheduledMinutes: input.maxScheduledMinutes,
+      maxScheduledCostCents: input.maxScheduledCostCents,
+    };
+    const base = agentSettingsRevision(current, project.origin),
+      revision = agentSettingsRevision(candidate, project.origin);
+    if (application)
+      ensure(
+        application.revision === revision,
+        "These settings changed. Review the schedule again.",
+        409,
+      );
+    if (
+      name === "save-form" &&
+      ["schedule", "timing", "schedule_limits", "budget"].includes(
+        JSON.parse(formText).section,
+      ) &&
+      scheduleEnabled(candidate)
+    ) {
+      const nextRuns = previewSchedule(candidate, Date.now(), 3).map(
+        Date.parse,
+      );
+      ensure(nextRuns.length, "This schedule has no future run.");
+      const confirmation = `apply-schedule ${current.id} ${JSON.stringify({ form: JSON.parse(formText), base, revision })}`;
+      return {
+        text: `${scheduleFrequency(candidate)} · ${scheduleReviewZone(candidate)}\nTarget: ${safeText(project.origin)}\nPer run: ${candidate.maxMinutes} min; projected cost limit $${((candidate.maxCostCents || 0) / 100).toFixed(2)}. Final cost may exceed this limit.\nTo ${scheduleEnabled(current) ? "save" : "enable"}, send: ${confirmation}`,
+        card: {
+          kind: "schedule-review",
+          review: {
+            agent: candidate,
+            target: project.origin,
+            reviewId: requestId,
+            base,
+            revision,
+            nextRuns,
+            wasEnabled: scheduleEnabled(current),
+          },
+        },
+      };
+    }
+    const configured = await api.request<Agent>(
+      `/agents/${id}`,
+      "PUT",
+      input,
+      application ? key("schedule") : undefined,
+      application ? { "if-match": `"${application.base}"` } : undefined,
     );
     return {
       card: {
@@ -542,6 +634,10 @@ export async function executeDiscordCommand(
       },
       text: `${previewText(chatAgentOption(configured, project))}\nAgent: ${configured.id}\n${api.origin}/#agent/${configured.id}`,
     };
+  }
+  if (name === "cancel-schedule") {
+    uuid.parse(argument);
+    return { text: "Schedule not changed.", card: { kind: "notice" } };
   }
   if (name === "verify-fix") {
     const findingId = uuid.parse(argument);

@@ -906,7 +906,7 @@ export async function runDiscordBot() {
         !!interaction.channel?.isThread(),
       );
       const requestKey =
-        source && /^(start|confirm-fix) /.test(command)
+        source && /^(start|confirm-fix|apply-schedule) /.test(command)
           ? createHash("sha256")
               .update(`${source}:${command}`)
               .digest("hex")

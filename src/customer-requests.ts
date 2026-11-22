@@ -23,9 +23,14 @@ export async function customerRequest(
   const replayControl =
     /^\/api\/v1\/runs\/[a-f0-9-]{36}\/control$/.test(path) &&
     request.headers.has("idempotency-key");
+  const replayAgentEdit =
+    request.method === "PUT" &&
+    /^\/api\/v1\/agents\/[a-f0-9-]{36}$/.test(path) &&
+    request.headers.has("idempotency-key");
   if (
-    request.method !== "POST" ||
+    (request.method !== "POST" && !replayAgentEdit) ||
     (!replayControl &&
+      !replayAgentEdit &&
       !/^\/api\/v1\/(projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/runs|findings\/[a-f0-9-]{36}\/(?:verify-fix|regression|repair))$/.test(
         path,
       ))
@@ -53,7 +58,14 @@ export async function customerRequest(
         ? undefined
         : JSON.stringify(body),
   });
-  const fingerprint = digest(JSON.stringify([request.method, path, body]));
+  const fingerprint = digest(
+    JSON.stringify([
+      request.method,
+      path,
+      body,
+      ...(replayAgentEdit ? [request.headers.get("if-match")] : []),
+    ]),
+  );
   const store = sharedStore || new PostgresStore(owner);
   // The handler must use this store so admission and the receipt commit together.
   return store.transaction(async () => {
