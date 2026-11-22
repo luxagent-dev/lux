@@ -2358,7 +2358,64 @@
       "39ddfb4d9a73814f8b0c84be21353930a4eadcb2"
     ],
     "selectedAt": "2026-11-22T00:46:12.547Z",
-    "phase": "selected"
+    "phase": "selected",
+    "receipt": {
+      "sha": "f6864f50bf5338c3a4982cbdc36aabeb29ee2f53",
+      "image": "registry.fly.io/lux-gholtzap-workers@sha256:6f97326cdbd6be03dbafbbaedb6eeacd0a74029c20221ccaae091b63643ba653",
+      "url": "https://lux-ad7jsfm7p-gholtzaps-projects.vercel.app",
+      "testedWorkerId": "ada9b8771a0eee6d4ed9615414d6637667af2a8400297418a1efd007a80e547c",
+      "checkRunId": 44967389565,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "b86243e6a24ae89379593e66b81acdb330aebcb7",
+      "queueOwner": "44968210267",
+      "tree": "0ebc914c16a1c8bd0b54e5d7f5c45f28aeaf0455",
+      "deploymentId": "dpl_EBdYogcR2aaC6vvsrZ5ySxQxpecu",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_EBdYogcR2aaC6vvsrZ5ySxQxpecu",
+      "devSha": "39ddfb4d9a73814f8b0c84be21353930a4eadcb2",
+      "discord": {
+        "commit": "f6864f50bf5338c3a4982cbdc36aabeb29ee2f53",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:28e2049fa6a72032265c9c487a657f216f6b542d62b8d720bd4cc59542406445",
+        "sourceSha256": "776ffbe3ef6aeb2791cf46ca8e5282e0b865a1e65724c19e2096f9dbcf4307bf",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "acceptance": {
+      "sha": "f6864f50bf5338c3a4982cbdc36aabeb29ee2f53",
+      "passed": true,
+      "paymentMethod": "customer_key",
+      "approvedAllowanceCents": 95,
+      "testId": "96b19b04-067f-49ef-82b7-59d9a698bb10",
+      "projectId": "63711774-54c2-4081-a933-ee39714d7bd7",
+      "agentId": "94fcfc8a-3b03-4598-a9f8-4676f2ede823",
+      "runId": "3f27a2cc-554a-451d-b175-d3090c15ce51",
+      "workerImage": {
+        "machineId": "81117edb9e4698",
+        "digest": "sha256:6f97326cdbd6be03dbafbbaedb6eeacd0a74029c20221ccaae091b63643ba653",
+        "sourceSha": "f6864f50bf5338c3a4982cbdc36aabeb29ee2f53"
+      },
+      "evidenceId": "e5954ae6-cc8c-48a4-b898-7912ec81582b",
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "estimatedMicros": 45094,
+      "chargeStable": true,
+      "usageStable": true,
+      "completedAt": "2026-11-22T00:55:29.907Z"
+    },
+    "outcome": {
+      "owner": "44968210267",
+      "sha": "f6864f50bf5338c3a4982cbdc36aabeb29ee2f53",
+      "mainSha": "b86243e6a24ae89379593e66b81acdb330aebcb7",
+      "tree": "0ebc914c16a1c8bd0b54e5d7f5c45f28aeaf0455",
+      "attempt": 1,
+      "phase": "accepting",
+      "at": "2026-11-22T00:50:48.999Z"
+    }
   },
   "deployed": {
     "owner": "44937310314",
