@@ -8,7 +8,12 @@ import {
 } from "discord.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { agentForm, agentFormCommand, formSections } from "./discord-forms.ts";
+import {
+  agentForm,
+  agentFormCommand,
+  formSections,
+  selectedSettingsSection,
+} from "./discord-forms.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import {
@@ -658,10 +663,16 @@ export async function runDiscordBot() {
       if (interaction.isButton() || interaction.isStringSelectMenu()) {
         const [prefix, action, target, rawIndex, ...extra] =
           interaction.customId.split(":");
+        const selectedAction =
+          action === "select-settings"
+            ? selectedSettingsSection(
+                interaction.isStringSelectMenu() ? interaction.values : [],
+              )
+            : action;
         const section =
-          action === "select-rule"
+          selectedAction === "select-rule"
             ? "rule"
-            : formSections.find((s) => s === action);
+            : formSections.find((s) => s === selectedAction);
         if (action === "create" || action === "message" || section) {
           ensure(prefix === "lux" && !extra.length, "Invalid form control.");
           if (action !== "create") z.uuid().parse(target);
@@ -710,7 +721,9 @@ export async function runDiscordBot() {
       const command = interaction.isChatInputCommand()
         ? discordSlashCommand(interaction.options)
         : interaction.isModalSubmit()
-          ? interaction.customId === "lux:form-create-v2" ||
+          ? ["lux:form-create-v2", "lux:form-create-v3"].includes(
+              interaction.customId,
+            ) ||
             formSections.some((s) =>
               interaction.customId.startsWith(`lux:form-${s}:`),
             )
