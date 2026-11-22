@@ -789,7 +789,9 @@ try {
   });
   await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup pending · 1 pending/).waitFor();
-  await page.getByRole("button", { name: /^Cleanup pending/ }).click();
+  const cleanupTrigger = page.getByRole("button", { name: /^Cleanup pending/ });
+  if ((await cleanupTrigger.getAttribute("aria-expanded")) !== "true")
+    await cleanupTrigger.click();
   app.store.update("resource", resource.id, { state: "failed" });
   await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup needs attention/).waitFor();

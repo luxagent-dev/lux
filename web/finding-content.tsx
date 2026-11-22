@@ -1,0 +1,75 @@
+import type { ReactNode } from "react";
+import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import type { Evidence, Finding } from "../src/domain.ts";
+import { FindingEvidence } from "./finding-evidence.tsx";
+import { StatusBadge } from "./ui.tsx";
+
+export function FindingContent({
+  finding,
+  evidence,
+  evidenceExpired,
+  children,
+}: {
+  finding: Finding;
+  evidence?: Evidence[];
+  evidenceExpired?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="finding-content">
+      {finding.impact ? (
+        <p className="finding-impact">{finding.impact}</p>
+      ) : null}
+      <div className="queue-facts">
+        <StatusBadge value={finding.status} />
+        <StatusBadge value={finding.severity} />
+        {finding.resolution ? <StatusBadge value={finding.resolution} /> : null}
+      </div>
+      {evidence ? (
+        <FindingEvidence
+          finding={finding}
+          evidence={evidence}
+          expired={evidenceExpired}
+        />
+      ) : (
+        children
+      )}
+      <div className="finding-comparison">
+        <section>
+          <h3>Expected behavior</h3>
+          <p>{finding.expected || "Not recorded."}</p>
+        </section>
+        <section>
+          <h3>Observed behavior</h3>
+          <p>{finding.actual || "Not recorded."}</p>
+        </section>
+      </div>
+      <section>
+        <h3>Steps to reproduce</h3>
+        <p className="reproduction-steps">{finding.steps || "Not recorded."}</p>
+      </section>
+      {finding.suggestedFix ? (
+        <section>
+          <h3>Suggested fix</h3>
+          <p>{finding.suggestedFix}</p>
+        </section>
+      ) : null}
+      {finding.verification ? (
+        <section>
+          <h3>Verification</h3>
+          <p>{finding.verification}</p>
+        </section>
+      ) : null}
+      {finding.basis ? (
+        <Collapsible.Root>
+          <Collapsible.DefaultTrigger>
+            Supporting rationale
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel>
+            <p>{finding.basis}</p>
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      ) : null}
+    </div>
+  );
+}
