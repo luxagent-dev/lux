@@ -6,6 +6,7 @@ import {
   MODELS,
   type ModelId,
 } from "../src/models.ts";
+import { FindingEvidence } from "./finding-evidence.tsx";
 import { BugFeed, type BugFeedResult } from "./bug-feed.tsx";
 import {
   Fragment,
@@ -3576,7 +3577,11 @@ function RunOverview({
         <p>No confirmed findings.</p>
       ) : null}
       {confirmed.map((finding) => (
-        <FindingSummaryCard key={finding.id} finding={finding} />
+        <FindingSummaryCard
+          key={finding.id}
+          finding={finding}
+          detail={detail}
+        />
       ))}
       {suspected.length || pending.length ? (
         <Collapsible.Root className="run-disclosure">
@@ -3589,7 +3594,11 @@ function RunOverview({
           </Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel>
             {[...suspected, ...pending].map((finding) => (
-              <FindingSummaryCard key={finding.id} finding={finding} />
+              <FindingSummaryCard
+                key={finding.id}
+                finding={finding}
+                detail={detail}
+              />
             ))}
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
@@ -3815,7 +3824,13 @@ function FindingAttachments({
   );
 }
 
-function FindingSummaryCard({ finding }: { finding: Finding }) {
+function FindingSummaryCard({
+  finding,
+  detail,
+}: {
+  finding: Finding;
+  detail: Detail;
+}) {
   return (
     <section className="finding-summary">
       <div className="finding-summary-heading">
@@ -3827,7 +3842,20 @@ function FindingSummaryCard({ finding }: { finding: Finding }) {
           <StatusBadge value="suspected" />
         ) : null}
       </div>
-      <p>{finding.actual}</p>
+      <p>{finding.impact || finding.actual}</p>
+      <FindingEvidence
+        finding={finding}
+        evidence={detail.evidence}
+        expired={detail.evidenceExpired}
+      />
+      <div className="finding-summary-footer">
+        <span className="hint">
+          {finding.status === "confirmed"
+            ? "Confirmed"
+            : "Awaiting verification"}
+        </span>
+        <Link href={`#finding/${finding.id}`}>Review finding</Link>
+      </div>
     </section>
   );
 }

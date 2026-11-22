@@ -96,6 +96,23 @@ try {
       ),
       false,
     );
+    const summary = page.locator(".finding-summary").filter({
+      has: page.getByRole("heading", { name: finding.title, exact: true }),
+    });
+    assert(
+      await summary.getByText(finding.impact!, { exact: true }).isVisible(),
+    );
+    assert(
+      await summary
+        .getByText("HTTP 500 · Internal server error", { exact: true })
+        .isVisible(),
+    );
+    assert.equal(
+      await summary
+        .getByRole("link", { name: "Review finding", exact: true })
+        .getAttribute("href"),
+      `#finding/${finding.id}`,
+    );
     assert.equal(await page.getByRole("tab").count(), 2);
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
     await page.getByRole("tab", { name: "Evidence", exact: true }).click();
@@ -116,6 +133,61 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  const screenshotPage = await browser.newPage({
+    viewport: { width: 480, height: 280 },
+  });
+  await screenshotPage.setContent(
+    '<html><body style="font:16px system-ui;padding:24px"><h1>Complete your order</h1><p>Saved address selected</p><p>We could not place your order.</p></body></html>',
+  );
+  const screenshot = await screenshotPage.screenshot({ type: "jpeg" });
+  const captured = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "browser",
+    contextId: run.id,
+    action: { action: "click" },
+    observation: {
+      url: finding.surface,
+      screenshot: {
+        mediaType: "image/jpeg",
+        data: screenshot.toString("base64"),
+      },
+    },
+  });
+  app.store.update("finding", finding.id, {
+    evidenceIds: [captured.id, evidence.id],
+  });
+  await screenshotPage.setViewportSize({ width: 480, height: 960 });
+  await screenshotPage.goto(`${app.origin}/#run/${run.id}`);
+  const preview = screenshotPage.getByRole("img", {
+    name: `Saved evidence for ${finding.title}`,
+    exact: true,
+  });
+  await preview.waitFor();
+  await preview.evaluate((image: HTMLImageElement) => image.decode());
+  await screenshotPage.screenshot({
+    path: `${output}/screenshot-preview.png`,
+    fullPage: true,
+  });
+  reports.push({
+    state: "screenshot",
+    ...(await checkPage(screenshotPage, policy)),
+  });
+  await screenshotPage.route(
+    `**/api/evidence/${captured.id}/screenshot`,
+    (route) => route.fulfill({ status: 404 }),
+  );
+  await screenshotPage.reload();
+  await screenshotPage
+    .getByRole("status")
+    .filter({ hasText: "Screenshot unavailable." })
+    .waitFor();
+  assert(
+    await screenshotPage
+      .getByRole("heading", { name: finding.title, exact: true })
+      .isVisible(),
+  );
+  await screenshotPage.close();
   await app.store.remove("finding", finding.id);
   for (const item of app.store.list("finding"))
     await app.store.remove("finding", item.id);

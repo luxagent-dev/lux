@@ -3586,3 +3586,44 @@ textarea,
   min-height: 28px;
   margin-right: 8px;
 }
+
+.finding-evidence-preview {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 6px;
+  background: var(--color-kumo-base);
+  overflow: hidden;
+}
+.finding-evidence-preview figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  color: var(--color-kumo-subtle);
+  font-size: 12px;
+}
+.finding-evidence-preview p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.finding-evidence-preview img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  object-position: left top;
+}
+.finding-evidence-preview a,
+.finding-summary-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+.finding-summary-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
