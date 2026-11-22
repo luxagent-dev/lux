@@ -3567,3 +3567,11 @@ textarea,
 .run-target {
   overflow-wrap: anywhere;
 }
+
+.run-activity-modes {
+  margin-top: 16px;
+}
+.run-activity-modes [role="tablist"] {
+  display: flex;
+  width: fit-content;
+}

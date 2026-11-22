@@ -147,6 +147,7 @@ paths:
     },
   });
   await page.goto(`${app.origin}/#run/${run.id}`);
+  await page.getByRole("tab", { name: "Activity", exact: true }).click();
   await page.getByRole("tab", { name: "Evidence", exact: true }).click();
   await page
     .getByText("Contract mismatch · HTTP 200", { exact: false })

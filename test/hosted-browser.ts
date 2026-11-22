@@ -926,7 +926,7 @@ try {
   assert(
     await page.getByText("Model sessions started", { exact: true }).isHidden(),
   );
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   await refreshVisiblePage();
@@ -1038,9 +1038,9 @@ try {
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.run-row").first().click();
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Run details", exact: true }).click();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
-  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Findings", exact: true }).click();
   const records = await pool.query(
     "SELECT data FROM lux_records WHERE owner=$1 AND kind='run'",
     [owner],

@@ -233,6 +233,7 @@ try {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${app.origin}/#run/${run.id}`);
+  await page.getByRole("tab", { name: "Activity", exact: true }).click();
   await page.getByRole("tab", { name: "Trace", exact: true }).click();
   await page.getByRole("button", { name: /Agent message/ }).click();
   await page
@@ -452,6 +453,7 @@ try {
     isMobile: true,
   });
   await touch.goto(`${app.origin}/#run/${run.id}`);
+  await touch.getByRole("tab", { name: "Activity", exact: true }).click();
   await touch.getByRole("tab", { name: "Trace", exact: true }).tap();
   const touchExport = touch.getByRole("link", {
     name: "Export trace",
