@@ -1115,12 +1115,15 @@ try {
   );
   assert.equal(
     await page
-      .getByRole("link", { name: "Invalid login returns success", exact: true })
+      .getByRole("link", { name: /Invalid login returns success/ })
       .getAttribute("href"),
     `#finding/${reportFinding.id}`,
   );
   await page
-    .getByRole("link", { name: "Invalid login returns success", exact: true })
+    .getByRole("link", { name: /Invalid login returns success/ })
+    .click();
+  await page
+    .getByRole("link", { name: "Open full report", exact: true })
     .click();
   await page.getByRole("button", { name: "Copy bug report" }).click();
   assert(
