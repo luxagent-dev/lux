@@ -662,3 +662,55 @@ test("Run limits keep all five controls and save decimal dollars exactly", async
   );
   assert.equal(s.agent.maxCostCents, 29);
 });
+
+// A visible summary must not hide non-read methods, edit the wrong indexed rule,
+// omit guardrails, exceed native limits, or make later rules unreachable.
+test("Scope lists show permissions directly and paginate five editable rules", async () => {
+  const s = setup();
+  const rules = Array.from({ length: 6 }, (_, i) => ({
+    ...s.agent.rules[0]!,
+    path: `/area${i}/*`,
+    methods: i === 0 ? ["GET", "POST"] : ["GET"],
+  }));
+  await s.execute(
+    `configure ${agentId} ${JSON.stringify({ rules, requireCleanup: true })}`,
+  );
+  const first = await s.execute(`rules ${agentId}`);
+  assert(first.card?.kind === "settings");
+  const payload = renderDiscord(first, "https://lux.test", "scope-1");
+  const json = JSON.stringify(payload);
+  assert.match(json, /GET, POST/);
+  assert.match(json, /cleanup registration required/);
+  assert.match(json, /Guardrails/);
+  assert(!json.includes("select-rule"));
+  for (let i = 0; i < 5; i++) assert(json.includes(`lux:rule:${agentId}:${i}`));
+  assert(!json.includes(`/area5/`));
+  const next = renderDiscord(
+    await s.execute(`rules ${agentId} 1`),
+    "https://lux.test",
+    "scope-2",
+  );
+  assert(JSON.stringify(next).includes(`lux:rule:${agentId}:5`));
+  assert(!JSON.stringify(next).includes(`/area0/`));
+  assert.equal(
+    componentCommand(`lux:rules:${agentId}:1`),
+    `rules ${agentId} 1`,
+  );
+  const modal = agentForm("rule", s.agent, 5).toJSON();
+  const vals = { path: "/changed/*" };
+  await s.execute(
+    agentFormCommand(
+      modal.custom_id,
+      (id) => vals[id as keyof typeof vals],
+      (id) =>
+        ({
+          methods: ["GET"],
+          purpose: ["test"],
+          effect: ["resource"],
+          operation: ["save"],
+        })[id]!,
+    ),
+  );
+  assert.equal(s.agent.rules[5]!.path, "/changed/*");
+  assert.equal(s.agent.rules[0]!.path, "/area0/*");
+});

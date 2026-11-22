@@ -18,6 +18,7 @@ import type { FormSection } from "./agent-settings.ts";
 export { formSections, formVersion, parseFormSave } from "./agent-settings.ts";
 export type { FormSection } from "./agent-settings.ts";
 
+export const DISCORD_RULE_PAGE_SIZE = 5;
 export const settingsSections = [
   { value: "basics", label: "Name, role, task" },
   { value: "instructions", label: "Instructions" },

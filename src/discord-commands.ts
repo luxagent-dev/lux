@@ -1,3 +1,4 @@
+import { DISCORD_RULE_PAGE_SIZE } from "./discord-forms.ts";
 import { chatAgentOption } from "./chat-agent.ts";
 import { previewText } from "./chat-preview.ts";
 import { z } from "zod";
@@ -306,7 +307,7 @@ export async function executeDiscordCommand(
     const project = await api.request<Project>(`/projects/${agent.projectId}`);
     const size =
       name === "rules"
-        ? Math.ceil(agent.rules.length / 25)
+        ? Math.ceil(agent.rules.length / DISCORD_RULE_PAGE_SIZE)
         : Math.ceil(project.mcps.flatMap((c) => c.tools).length / 5);
     const page = Math.min(
       z.coerce.number().int().min(0).max(100000).parse(rawPage),

@@ -9,6 +9,7 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
+  SectionBuilder,
   MessageFlags,
   ModalBuilder,
   StringSelectMenuBuilder,
@@ -20,6 +21,7 @@ import {
   agentForm,
   discordField,
   settingsSections,
+  DISCORD_RULE_PAGE_SIZE,
   selectedSettingsSection,
 } from "./discord-forms.ts";
 import { ensure } from "./domain.ts";
@@ -195,27 +197,31 @@ export function renderDiscord(
         ),
       );
     } else if (section === "rules") {
-      const records = a.rules.slice(page * 25, (page + 1) * 25);
+      const records = a.rules.slice(
+        page * DISCORD_RULE_PAGE_SIZE,
+        (page + 1) * DISCORD_RULE_PAGE_SIZE,
+      );
       card.addTextDisplayComponents(
         text(
-          `### Scope rules${a.rules.length > 25 ? `\n${page + 1} of ${Math.ceil(a.rules.length / 25)}` : ""}`,
+          `### Scope rules${a.rules.length > DISCORD_RULE_PAGE_SIZE ? `\n${page + 1} of ${Math.ceil(a.rules.length / DISCORD_RULE_PAGE_SIZE)}` : ""}`,
         ),
       );
-      if (records.length)
-        card.addActionRowComponents(
-          new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-            new StringSelectMenuBuilder()
-              .setCustomId(`lux:select-rule:${a.id}`)
-              .setPlaceholder("Choose a scope rule")
-              .addOptions(
-                records.map((r, i) => ({
-                  label: `${page * 25 + i + 1}. ${r.path}`.slice(0, 100),
-                  description: `${r.methods.join(", ")} · ${r.purpose} · ${r.effect}`,
-                  value: String(page * 25 + i),
-                })),
+      for (const [index, rule] of records.entries()) {
+        card.addSectionComponents(
+          new SectionBuilder()
+            .addTextDisplayComponents(
+              text(
+                `**${clean(rule.path, 160)}**\n${rule.methods.join(", ")} · ${rule.purpose === "test" ? "Test" : "Support only"}\n${rule.effect === "session" ? "Session changes" : "Resource changes"}${a.requireCleanup && rule.effect === "resource" ? "; cleanup registration required" : ""}`,
               ),
-          ),
+            )
+            .setButtonAccessory(
+              button(
+                "Edit rule",
+                `rule:${a.id}:${page * DISCORD_RULE_PAGE_SIZE + index}`,
+              ),
+            ),
         );
+      }
       card.addActionRowComponents(
         row(
           button(
@@ -224,7 +230,8 @@ export function renderDiscord(
             ButtonStyle.Primary,
             a.rules.length >= 100,
           ),
-          ...(a.rules.length > 25
+          button("Guardrails", `guardrails:${a.id}`),
+          ...(a.rules.length > DISCORD_RULE_PAGE_SIZE
             ? [
                 button(
                   "Previous",
@@ -236,7 +243,7 @@ export function renderDiscord(
                   "Next",
                   `rules:${a.id}:${page + 1}`,
                   ButtonStyle.Secondary,
-                  (page + 1) * 25 >= a.rules.length,
+                  (page + 1) * DISCORD_RULE_PAGE_SIZE >= a.rules.length,
                 ),
               ]
             : []),
