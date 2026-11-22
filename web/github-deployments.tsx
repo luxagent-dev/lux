@@ -260,7 +260,7 @@ export function GitHubDeployments({
                   {selectedProject?.origin || "Project unavailable"} · Up to{" "}
                   {selectedAgent.maxMinutes} minutes per run ·{" "}
                   {selectedAgent.maxCostCents
-                    ? `$${(selectedAgent.maxCostCents / 100).toFixed(2)} estimated model cost limit`
+                    ? `$${(selectedAgent.maxCostCents / 100).toFixed(2)} projected cost limit`
                     : "Set an agent cost limit before you enable this rule"}
                   .
                 </p>

@@ -185,12 +185,12 @@ try {
   await page.getByRole("button", { name: /^Agent options/ }).click();
   const findingLimit = page.getByLabel("Maximum findings");
   assert(await findingLimit.isHidden());
-  await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
+  await choose(page.getByLabel("Stop rule"), "Follow the saved scope");
   assert(await findingLimit.isVisible());
   await findingLimit.fill("7");
   await choose(page.getByLabel("Stop rule"), "First issue report");
   assert(await findingLimit.isHidden());
-  await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
+  await choose(page.getByLabel("Stop rule"), "Follow the saved scope");
   assert.equal(await findingLimit.inputValue(), "7");
   await findingLimit.fill("");
   await page.getByLabel("User role").fill("   ");
@@ -256,32 +256,19 @@ try {
   await page
     .getByRole("button", { name: "Start testing", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Start agent", exact: true })
-    .waitFor();
-  assert(
-    await page
-      .getByRole("button", { name: "Start agent", exact: true })
-      .isEnabled(),
-  );
+  await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
   assert.equal(app.store.list("agent")[0]!.intervalMinutes, 0);
   assert.equal(app.store.list("agent")[0]!.maxCostCents, 25);
-  assert.equal(app.store.list("run").length, 0);
-  assert(
-    (await page.locator("#preflight-dialog").innerText()).includes(
-      "Projected cost limit: $0.25",
-    ),
-  );
-  await page
-    .locator("#preflight-dialog")
-    .getByRole("button", { name: "Cancel", exact: true })
-    .click();
+  assert.equal(app.store.list("run").length, 1);
+  assert(await page.locator("#preflight-dialog").isHidden());
+  app.store.remove("run", app.store.list("run")[0]!.id);
+  await page.goto(`${app.origin}/#agent/${app.store.list("agent")[0]!.id}`);
   delete process.env.OPENAI_API_KEY;
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.locator("#preflight-dialog").waitFor({ state: "visible" });
   assert(
     await page
-      .getByRole("button", { name: "Start agent", exact: true })
+      .getByRole("button", { name: "Start run", exact: true })
       .isDisabled(),
   );
   assert.equal(app.store.list("run").length, 0);
@@ -412,7 +399,7 @@ try {
     .click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
   assert(await findingLimit.isHidden());
-  await choose(page.getByLabel("Stop rule"), "Complete scoped coverage");
+  await choose(page.getByLabel("Stop rule"), "Follow the saved scope");
   assert(await findingLimit.isVisible());
   await findingLimit.fill("7");
   assert.equal(
@@ -490,7 +477,10 @@ try {
         ready: true,
         checks: result.checks.map((check: object) => ({
           ...check,
-          status: "pass",
+          status:
+            "label" in check && check.label === "Target access"
+              ? "warning"
+              : "pass",
         })),
       },
     });
@@ -1212,7 +1202,7 @@ try {
   await page
     .getByRole("searchbox", { name: "Search evidence" })
     .fill("missing-page");
-  assert(await page.getByText("No records match this filter.").isVisible());
+  assert(await page.getByText("No evidence matches this filter.").isVisible());
   await page.getByRole("searchbox", { name: "Search evidence" }).fill("");
   await page
     .getByRole("button", { name: /POST https:\/\/example\.test\/api\/login/ })
@@ -1470,10 +1460,8 @@ try {
     .getByRole("button", { name: "Start testing", exact: true })
     .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  await page
-    .locator("#preflight-dialog")
-    .getByRole("button", { name: "Cancel", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  assert(await page.locator("#preflight-dialog").isHidden());
   const copied = app.store.list("agent").find((a) => a.id !== source.id)!;
   assert(copied);
   assert.equal(copied.projectId, source.projectId);
@@ -1496,9 +1484,18 @@ try {
   assert.equal(copied.intervalMinutes, 0);
   assert.equal(copied.nextRunAt, undefined);
   assert.deepEqual(app.store.get("agent", source.id), source);
-  assert.equal(app.store.list("run").length, 1);
+  assert.equal(app.store.list("run").length, 2);
+  assert.equal(
+    app.store.list("run").filter((item) => item.agentId === copied.id).length,
+    1,
+  );
+  await page.goto(`${app.origin}/#agent/${copied.id}`);
   await page.getByRole("heading", { name: copied.name, exact: true }).waitFor();
-  await page.getByText("No runs yet.", { exact: true }).waitFor();
+  assert(await page.getByText("No runs yet.", { exact: true }).isHidden());
+  for (const copiedRun of app.store
+    .list("run")
+    .filter((item) => item.agentId === copied.id))
+    app.store.remove("run", copiedRun.id);
   assert.equal(app.store.get("agent", source.id).task, source.task);
   await page.goto(`${app.origin}/#agent/${run.agentId}`);
   await page.getByRole("button", { name: "Delete agent" }).click();

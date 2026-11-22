@@ -120,7 +120,17 @@ export class DiscordStore {
       .run(Date.now(), id);
   }
   reply(id: string, reply: string) {
-    this.db.prepare("UPDATE inbox SET reply_id=? WHERE id=?").run(reply, id);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare("UPDATE inbox SET response=NULL WHERE reply_id=? AND id<>?")
+        .run(reply, id);
+      this.db.prepare("UPDATE inbox SET reply_id=? WHERE id=?").run(reply, id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   begin(id: string) {
     this.db.prepare("UPDATE inbox SET attempts=attempts+1 WHERE id=?").run(id);
@@ -148,12 +158,24 @@ export class DiscordStore {
       throw error;
     }
   }
+  // Current  | Event           | Condition        | Next     | Effect
+  // pending  | start confirmed | saved run ID     | consumed | clear preview, watch run
+  // consumed | repeated start  | same run ID      | consumed | preserve existing watch
+  // consumed | delivery retry  | no response left | consumed | no approval reappears
   watchRun(id: string, runId: string) {
-    this.db
-      .prepare(
-        "INSERT INTO watches(id,run_id) VALUES(?,?) ON CONFLICT(run_id) DO NOTHING",
-      )
-      .run(id, runId);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("UPDATE inbox SET response=NULL WHERE id=?").run(id);
+      this.db
+        .prepare(
+          "INSERT INTO watches(id,run_id) VALUES(?,?) ON CONFLICT(run_id) DO NOTHING",
+        )
+        .run(id, runId);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   pendingResponses(id?: string) {
     return this.db

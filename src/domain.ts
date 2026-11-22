@@ -226,7 +226,10 @@ const agentFields = {
     .int()
     .min(1)
     .max(100000)
-    .default(DEFAULT_TEST.maxCostCents),
+    .default(DEFAULT_TEST.maxCostCents)
+    .describe(
+      "Projected usage limit in cents. A configured stop threshold, not a cost forecast or guaranteed cap; delayed usage may exceed it.",
+    ),
   scheduleWindow: scheduleWindowSchema.prefault({}),
   intervalMinutes: z.number().int().min(0).max(10080).default(0),
   cronExpression: z.string().trim().max(100).optional(),

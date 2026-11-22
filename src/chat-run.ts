@@ -1,9 +1,9 @@
+import { chatAgentOption, chatAgentRevision } from "./chat-agent.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { ensure, UserError } from "./domain.ts";
-import type { Agent, Project } from "./domain.ts";
 import { hostedAPI } from "./hosted-api.ts";
 import { database, PostgresStore } from "./postgres.ts";
 
@@ -27,51 +27,7 @@ export type ChatAgent = {
   revision: string;
 };
 
-export function chatAgentRevision(agent: Agent, project: Project) {
-  const settings = { ...agent } as Record<string, unknown>;
-  for (const key of [
-    "createdAt",
-    "updatedAt",
-    "lastRunAt",
-    "nextRunAt",
-    "scheduleDisabledReason",
-    "scheduledMonth",
-    "scheduledRuns",
-    "scheduledRunsTotal",
-    "scheduledReservedMinutes",
-    "scheduledCostCapacityCents",
-    "skippedScheduledRuns",
-    "lastScheduleSkipReason",
-  ])
-    delete settings[key];
-  const target = { ...project } as Record<string, unknown>;
-  delete target.createdAt;
-  delete target.updatedAt;
-  delete target.findingRevision;
-  return createHash("sha256")
-    .update(JSON.stringify([settings, target]))
-    .digest("hex")
-    .slice(0, 12);
-}
-
-export function chatAgentOption(agent: Agent, project: Project): ChatAgent {
-  return {
-    id: agent.id,
-    name: agent.name,
-    target: project.origin,
-    task: taskSummary(agent.task),
-    maxMinutes: agent.maxMinutes ?? 0,
-    maxCostCents: agent.maxCostCents ?? 0,
-    revision: chatAgentRevision(agent, project),
-  };
-}
-
-function taskSummary(task: string) {
-  const sentence = task.trim().split(/(?<=[.!?])\s/)[0]!;
-  if (sentence.length <= 200) return sentence;
-  const prefix = sentence.slice(0, 197);
-  return `${prefix.replace(/\s+\S*$/, "") || prefix}…`;
-}
+export { chatAgentOption, chatAgentRevision } from "./chat-agent.ts";
 
 export function requestedAgent(text: string) {
   const value = text
@@ -253,6 +209,7 @@ export async function startChatRun(
     const check = await hostedAPI(
       new Request(`${appOrigin()}/api/v1/agents/${agent.id}/preflight`, {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: "{}",
       }),
       owner,
