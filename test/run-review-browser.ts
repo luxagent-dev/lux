@@ -55,7 +55,7 @@ try {
     status: "confirmed",
     fingerprint: "saved-address",
   });
-  app.store.insert("finding", {
+  const cartFinding = app.store.insert("finding", {
     ...finding,
     title: "Cart total does not update",
     severity: "medium",
@@ -96,9 +96,15 @@ try {
       ),
       false,
     );
-    const summary = page.locator(".finding-summary").filter({
-      has: page.getByRole("heading", { name: finding.title, exact: true }),
-    });
+    const summary =
+      width >= 1100
+        ? page.locator(".run-finding-detail")
+        : page.locator(".finding-summary").filter({
+            has: page.getByRole("heading", {
+              name: finding.title,
+              exact: true,
+            }),
+          });
     assert(
       await summary.getByText(finding.impact!, { exact: true }).isVisible(),
     );
@@ -109,10 +115,64 @@ try {
     );
     assert.equal(
       await summary
-        .getByRole("link", { name: "Review finding", exact: true })
+        .getByRole("link", {
+          name: width >= 1100 ? "Open full report" : "Review finding",
+          exact: true,
+        })
         .getAttribute("href"),
       `#finding/${finding.id}`,
     );
+    if (width >= 1100) {
+      await page
+        .getByRole("link", { name: /Cart total does not update/ })
+        .click();
+      await page
+        .getByRole("region", { name: "Selected finding" })
+        .getByRole("heading", {
+          name: "Cart total does not update",
+          exact: true,
+        })
+        .waitFor();
+      const cartLink = page.getByRole("link", {
+        name: /Cart total does not update/,
+      });
+      await cartLink.focus();
+      app.store.update("finding", cartFinding.id, {
+        actual: "The previous cart amount remains after an item is removed.",
+      });
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await page
+        .getByRole("region", { name: "Selected finding" })
+        .getByText(
+          "The previous cart amount remains after an item is removed.",
+          { exact: true },
+        )
+        .waitFor();
+      assert(
+        await cartLink.evaluate(
+          (element) => element === document.activeElement,
+        ),
+      );
+      await page.getByRole("tab", { name: "Activity", exact: true }).click();
+      await page.getByRole("tab", { name: "Findings", exact: true }).click();
+      assert(
+        await page
+          .getByRole("region", { name: "Selected finding" })
+          .getByRole("heading", {
+            name: "Cart total does not update",
+            exact: true,
+          })
+          .isVisible(),
+      );
+      await page.getByRole("link", { name: new RegExp(finding.title) }).focus();
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("region", { name: "Selected finding" })
+        .getByRole("heading", { name: finding.title, exact: true })
+        .waitFor();
+    }
     assert.equal(await page.getByRole("tab").count(), 2);
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
     await page.getByRole("tab", { name: "Evidence", exact: true }).click();

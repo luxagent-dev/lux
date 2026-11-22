@@ -789,7 +789,9 @@ try {
   });
   await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup pending · 1 pending/).waitFor();
-  await page.getByRole("button", { name: /^Cleanup pending/ }).click();
+  const cleanupTrigger = page.getByRole("button", { name: /^Cleanup pending/ });
+  if ((await cleanupTrigger.getAttribute("aria-expanded")) !== "true")
+    await cleanupTrigger.click();
   app.store.update("resource", resource.id, { state: "failed" });
   await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup needs attention/).waitFor();
@@ -1113,12 +1115,15 @@ try {
   );
   assert.equal(
     await page
-      .getByRole("link", { name: "Invalid login returns success", exact: true })
+      .getByRole("link", { name: /Invalid login returns success/ })
       .getAttribute("href"),
     `#finding/${reportFinding.id}`,
   );
   await page
-    .getByRole("link", { name: "Invalid login returns success", exact: true })
+    .getByRole("link", { name: /Invalid login returns success/ })
+    .click();
+  await page
+    .getByRole("link", { name: "Open full report", exact: true })
     .click();
   await page.getByRole("button", { name: "Copy bug report" }).click();
   assert(

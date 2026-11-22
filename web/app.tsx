@@ -6,6 +6,7 @@ import {
   MODELS,
   type ModelId,
 } from "../src/models.ts";
+import { FindingContent } from "./finding-content.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { BugFeed, type BugFeedResult } from "./bug-feed.tsx";
 import {
@@ -2523,73 +2524,25 @@ function FindingView({
             </p>
           </div>
         </header>
-        {finding.impact ? (
-          <p className="finding-impact">{finding.impact}</p>
-        ) : null}
-        <div className="queue-facts">
-          <StatusBadge value={finding.status} />
-          <StatusBadge value={finding.severity} />
-          {finding.resolution ? (
-            <StatusBadge value={finding.resolution} />
-          ) : null}
-        </div>
-        {runDetail ? (
-          <FindingEvidence
-            finding={finding}
-            evidence={runDetail.evidence}
-            expired={runDetail.evidenceExpired}
-          />
-        ) : evidenceState.state === "failed" ? (
-          <div role="alert">
-            <p>{evidenceState.message}</p>
-            <Button
-              variant="secondary"
-              onClick={() => setEvidenceAttempt((value) => value + 1)}
-            >
-              Retry evidence
-            </Button>
-          </div>
-        ) : (
-          <p role="status">Loading evidence…</p>
-        )}
-        <div className="finding-comparison">
-          <section>
-            <h3>Expected behavior</h3>
-            <p>{finding.expected || "Not recorded."}</p>
-          </section>
-          <section>
-            <h3>Observed behavior</h3>
-            <p>{finding.actual || "Not recorded."}</p>
-          </section>
-        </div>
-        <section>
-          <h3>Steps to reproduce</h3>
-          <p className="reproduction-steps">
-            {finding.steps || "Not recorded."}
-          </p>
-        </section>
-        {finding.suggestedFix ? (
-          <section>
-            <h3>Suggested fix</h3>
-            <p>{finding.suggestedFix}</p>
-          </section>
-        ) : null}
-        {finding.verification ? (
-          <section>
-            <h3>Verification</h3>
-            <p>{finding.verification}</p>
-          </section>
-        ) : null}
-        {finding.basis ? (
-          <Collapsible.Root>
-            <Collapsible.DefaultTrigger>
-              Supporting rationale
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel>
-              <p>{finding.basis}</p>
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
-        ) : null}
+        <FindingContent
+          finding={finding}
+          evidence={runDetail?.evidence}
+          evidenceExpired={runDetail?.evidenceExpired}
+        >
+          {evidenceState.state === "failed" ? (
+            <div role="alert">
+              <p>{evidenceState.message}</p>
+              <Button
+                variant="secondary"
+                onClick={() => setEvidenceAttempt((value) => value + 1)}
+              >
+                Retry evidence
+              </Button>
+            </div>
+          ) : (
+            <p role="status">Loading evidence…</p>
+          )}
+        </FindingContent>
         {runDetail &&
         !runDetail.evidenceExpired &&
         runDetail.evidence.some((item) =>
@@ -3039,6 +2992,7 @@ function RunView(
   } = props;
   const { run } = detail;
   const [showContinue, setShowContinue] = useState(false);
+  const [selectedFindingId, setSelectedFindingId] = useState("");
   const terminal = terminalRun(run.state);
   const confirmedCount = detail.findings.filter(
     (finding) => finding.status === "confirmed",
@@ -3319,7 +3273,12 @@ function RunView(
               </DeferredContent>
             ) : null}
             {runTab === "overview" ? (
-              <RunOverview detail={detail} request={request} />
+              <RunOverview
+                detail={detail}
+                request={request}
+                selectedFindingId={selectedFindingId}
+                selectFinding={setSelectedFindingId}
+              />
             ) : null}
             {runTab === "activity" ? (
               <ActivityView detail={detail} request={request} />
@@ -3618,9 +3577,13 @@ function RunDetails({ detail }: { detail: Detail }) {
 function RunOverview({
   detail,
   request,
+  selectedFindingId,
+  selectFinding,
 }: {
   detail: Detail;
   request: RequestFn;
+  selectedFindingId: string;
+  selectFinding: (id: string) => void;
 }) {
   const { run, findings, coverage, evidence } = detail;
   if (run.fixCheck) {
@@ -3700,9 +3663,16 @@ function RunOverview({
       </LayerCard>
     );
   }
-  const confirmed = findings.filter(
-    (finding) => finding.status === "confirmed",
-  );
+  const severityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
+  const confirmed = findings
+    .filter((finding) => finding.status === "confirmed")
+    .toSorted(
+      (left, right) =>
+        severityOrder[left.severity] - severityOrder[right.severity],
+    );
+  const selected =
+    confirmed.find((finding) => finding.id === selectedFindingId) ||
+    confirmed[0];
   const suspected = findings.filter(
     (finding) => finding.status === "suspected",
   );
@@ -3715,19 +3685,68 @@ function RunOverview({
       (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
-      {terminalRun(run.state) &&
-      !confirmed.length &&
-      !suspected.length &&
-      !run.stopReason ? (
-        <p>No confirmed findings.</p>
+      {confirmed.length ? (
+        <div className="run-findings-workspace">
+          <nav className="run-findings-list" aria-label="Run findings">
+            {confirmed.map((finding) => (
+              <Link
+                key={finding.id}
+                className="run-finding-option"
+                href={`#finding/${finding.id}`}
+                aria-current={selected?.id === finding.id ? "true" : undefined}
+                onClick={(event) => {
+                  if (
+                    window.matchMedia("(min-width: 1100px)").matches &&
+                    event.button === 0 &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.shiftKey &&
+                    !event.altKey
+                  ) {
+                    event.preventDefault();
+                    selectFinding(finding.id);
+                  }
+                }}
+              >
+                <span>{finding.title}</span>
+                <span className="hint">
+                  {finding.severity.charAt(0).toUpperCase() +
+                    finding.severity.slice(1)}{" "}
+                  · Confirmed
+                </span>
+              </Link>
+            ))}
+          </nav>
+          {selected ? (
+            <section
+              className="run-finding-detail"
+              aria-label="Selected finding"
+            >
+              <h3>{selected.title}</h3>
+              <FindingContent
+                finding={selected}
+                evidence={evidence}
+                evidenceExpired={detail.evidenceExpired}
+              />
+              <Link
+                className="finding-full-report"
+                href={`#finding/${selected.id}`}
+              >
+                Open full report
+              </Link>
+            </section>
+          ) : null}
+          <div className="run-findings-mobile">
+            {confirmed.map((finding) => (
+              <FindingSummaryCard
+                key={finding.id}
+                finding={finding}
+                detail={detail}
+              />
+            ))}
+          </div>
+        </div>
       ) : null}
-      {confirmed.map((finding) => (
-        <FindingSummaryCard
-          key={finding.id}
-          finding={finding}
-          detail={detail}
-        />
-      ))}
       {suspected.length || pending.length ? (
         <Collapsible.Root className="run-disclosure">
           <Collapsible.DefaultTrigger>
@@ -3770,7 +3789,7 @@ function RunOverview({
       {!terminalRun(run.state) ? (
         <RunProgress detail={detail} request={request} />
       ) : null}
-      {coverage.length || terminalRun(run.state) ? (
+      {coverage.length ? (
         <Collapsible.Root className="coverage-checks run-disclosure">
           <Collapsible.DefaultTrigger>
             Checks ({coverage.length})
