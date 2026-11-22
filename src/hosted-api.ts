@@ -1,3 +1,4 @@
+import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { MODELS } from "./models.ts";
 import {
@@ -1601,13 +1602,14 @@ export async function hostedAPI(
       return send(await runCost(store, run));
     if (method === "GET") {
       const cost = await runCost(store, run);
-      const [savedEvents, evidence, findings, coverage, resources] =
+      const [savedEvents, evidence, findings, coverage, resources, threadUrl] =
         await Promise.all([
           store.forRun("event", id),
           store.forRun("evidence", id, false),
           store.forRun("finding", id),
           store.forRun("coverage", id),
           store.forRun("resource", id),
+          discordRunThreadUrl(store, id),
         ]);
       const events = displayActivity(savedEvents, evidence);
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
@@ -1686,6 +1688,7 @@ export async function hostedAPI(
         worker,
         sessionsStarted,
         cost,
+        threadUrl,
         evidenceExpired: await evidenceExpired(store, id),
         run,
         events,

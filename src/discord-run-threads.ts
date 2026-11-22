@@ -6,6 +6,9 @@ import type { Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { runCost } from "./costs.ts";
+import { displayActivity } from "./activity.ts";
+import { renderDiscord, hasDiscordReceipt } from "./discord-components.ts";
+import { recordedRunActivity } from "./discord-run-activity.ts";
 import { safeText } from "./discord-text.ts";
 
 type ThreadRow = {
@@ -22,7 +25,12 @@ type ThreadRow = {
   attempts: number;
   created_at: Date;
 };
-type DiscordMessage = { id: string; content: string; author: { id: string } };
+type DiscordMessage = {
+  id: string;
+  content: string;
+  components?: unknown[];
+  author: { id: string };
+};
 const api = "https://discord.com/api/v10";
 const terminal = new Set(["completed", "stopped", "failed"]);
 
@@ -57,6 +65,19 @@ export async function queueDiscordRunThread(
      WHERE run_id=$1 AND owner=$2 AND final_sent=false`,
     [run.id, store.owner],
   );
+}
+
+export async function discordRunThreadUrl(store: PostgresStore, runId: string) {
+  const result = await store.query(
+    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.run_id=$2",
+    [store.owner, runId],
+  );
+  const row = result.rows[0];
+  return row &&
+    /^\d{17,22}$/.test(row.discord_guild_id || "") &&
+    /^\d{17,22}$/.test(row.thread_id || "")
+    ? `https://discord.com/channels/${row.discord_guild_id}/${row.thread_id}`
+    : null;
 }
 
 async function request(
@@ -126,14 +147,16 @@ async function existingMessage(
     const match = messages.find(
       (message) =>
         message.author.id === appId &&
-        message.content.includes(`/#run/${run.id}`) &&
-        (stage === "final"
-          ? message.content.includes(prefix)
-          : message.content.startsWith(prefix) ||
-            message.content.startsWith(`[${prefix}`) ||
-            message.content.includes(`\n${prefix}`)),
+        (hasDiscordReceipt(message, nonce(run.id, stage)) ||
+          (stage !== "activity" &&
+            (message.content || "").includes(`/#run/${run.id}`) &&
+            (stage === "final"
+              ? message.content.includes(prefix)
+              : message.content.startsWith(prefix) ||
+                message.content.startsWith(`[${prefix}`) ||
+                message.content.includes(`\n${prefix}`)))),
     );
-    if (match) return match.id;
+    if (match) return match;
     if (messages.length < 100) return undefined;
     before = messages[messages.length - 1]!.id;
     if (BigInt(before) <= BigInt(after)) return undefined;
@@ -154,7 +177,7 @@ async function sendOnce(
   send: typeof safeRequest = safeRequest,
 ) {
   const previous = await existingMessage(channel, run, stage, since, send);
-  if (previous) return previous;
+  if (previous) return previous.id;
   const message = await request(
     `/channels/${channel}/messages`,
     "POST",
@@ -186,6 +209,81 @@ async function sendOnce(
     502,
   );
   return message.id;
+}
+
+// Compare presentation fields only: Discord assigns component IDs on delivery.
+function presentation(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(presentation);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => key !== "id")
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, item]) => [key, presentation(item)]),
+  );
+}
+async function updateActivity(
+  store: PostgresStore,
+  run: Run,
+  thread: string,
+  since: Date,
+  origin: string,
+  send: typeof safeRequest,
+) {
+  const previous = await existingMessage(thread, run, "activity", since, send);
+  // A reader paging through history keeps their place until they return to Newest.
+  const olderPage = (value: unknown): boolean => {
+    if (!value || typeof value !== "object") return false;
+    const item = value as {
+      label?: string;
+      disabled?: boolean;
+      custom_id?: string;
+      components?: unknown[];
+    };
+    return (
+      (item.label === "Newer" &&
+        item.disabled !== true &&
+        item.custom_id?.startsWith(`lux:activity:${run.id}:`) === true) ||
+      !!item.components?.some(olderPage)
+    );
+  };
+  if (previous?.components?.some(olderPage)) return;
+  const [events, evidence] = await Promise.all([
+    store.forRun("event", run.id),
+    store.forRun("evidence", run.id),
+  ]);
+  const activity = recordedRunActivity(displayActivity(events, evidence));
+  const payload = renderDiscord(
+    {
+      text: "",
+      card: {
+        kind: "activity",
+        run,
+        events: activity.slice(0, 8),
+        page: 0,
+        total: activity.length,
+      },
+    },
+    origin,
+    nonce(run.id, "activity"),
+  );
+  if (
+    previous &&
+    JSON.stringify(presentation(previous.components)) ===
+      JSON.stringify(presentation(payload.components))
+  )
+    return;
+  await request(
+    `/channels/${thread}/messages${previous ? `/${previous.id}` : ""}`,
+    previous ? "PATCH" : "POST",
+    {
+      ...payload,
+      ...(!previous
+        ? { nonce: nonce(run.id, "activity"), enforce_nonce: true }
+        : {}),
+    },
+    send,
+  );
 }
 
 async function processThread(
@@ -295,6 +393,7 @@ async function processThread(
       [run.id, thread],
     );
   }
+  await updateActivity(store, run, thread, row.created_at, origin, send);
   if (
     !row.running_sent &&
     [
