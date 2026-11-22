@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { lookup } from "node:dns/promises";
 import { spawn } from "node:child_process";
 import {
   randomBytes,
@@ -91,7 +92,14 @@ const child = spawn(
     stdio: ["ignore", "ignore", "inherit"],
   },
 );
-const browser = await chromium.launch({ headless: true });
+// Next binds the first Node-resolved localhost address. Pin Chromium to that
+// same address so DNS cache failures cannot interrupt a local navigation.
+const loopback = (await lookup("localhost")).address;
+const resolverAddress = loopback.includes(":") ? `[${loopback}]` : loopback;
+const browser = await chromium.launch({
+  headless: true,
+  args: [`--host-resolver-rules=MAP localhost ${resolverAddress}`],
+});
 let releaseSDK!: () => void;
 const externalSDK = new Promise<void>((resolve) => {
   releaseSDK = resolve;
