@@ -507,7 +507,7 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
     const data = JSON.stringify(output);
     assert.equal(
       data.includes('"label":"Run again"'),
-      ["completed", "failed", "stopped"].includes(state),
+      ["completed", "stopped"].includes(state),
     );
     assert.equal(
       data.includes('"label":"Resume"'),
@@ -1229,4 +1229,94 @@ test("Blocked run cards show recovery controls only when the backend supports th
   assert(!render("active", "vanilla").includes('"label":"Resume"'));
   assert(!render("retired", "vanilla").includes("Close run"));
   assert.equal(componentCommand(`lux:close:${runId}`), `close ${runId}`);
+});
+
+test("Failed runs preserve findings and review the next target before retrying", async () => {
+  const { renderDiscord, componentCommand } =
+    await import("../src/discord-components.ts");
+  const run = {
+    id: runId,
+    agentId,
+    state: "failed",
+    error: "Worker could not connect",
+    snapshot: { agent: { name: "Checkout", mode: "first" } },
+  } as RunReport["run"];
+  const report = {
+    run,
+    findings: (["confirmed", "unresolved"] as const).map((status) => ({
+      status,
+      id: projectId,
+      runId,
+      projectId,
+      title: "Saved issue",
+      severity: "high",
+      surface: "https://target.test",
+      expected: "Correct result",
+      actual: "Wrong result",
+      steps: "Open checkout",
+      basis: "Recorded behavior",
+      evidenceIds: [],
+      fingerprint: "checkout",
+      createdAt: "2026-11-22T12:00:00Z",
+    })),
+    resources: [
+      {
+        id: agentId,
+        runId,
+        state: "pending",
+        label: "Test account",
+        method: "DELETE",
+        url: "https://target.test/account",
+        verifyUrl: "https://target.test/account",
+        absentStatus: 404,
+        identity: "test",
+        contextId: projectId,
+        phase: "explore",
+        createdAt: "2026-11-22T12:00:00Z",
+      },
+    ],
+    coverage: [],
+    worker: { state: "retired" },
+  } as RunReport;
+  const json = JSON.stringify(
+    renderDiscord(
+      { text: "", card: { kind: "run", run, report } },
+      "https://lux.test",
+      "failed",
+    ),
+  );
+  for (const content of [
+    "Worker could not connect",
+    "2 saved findings",
+    "1 resources outstanding",
+    "Review retry",
+    "Open findings",
+  ])
+    assert(json.includes(content));
+  assert(!json.includes('"label":"Run again"'));
+  assert(!json.includes("checks passed"));
+  assert.equal(componentCommand(`lux:agent:${agentId}`), `agent ${agentId}`);
+  const agent = {
+    ...createInput("https://target.test | Checkout | Check totals").agent,
+    id: agentId,
+    projectId,
+  };
+  let writes = 0;
+  const review = await executeDiscordCommand(
+    {
+      origin: "https://lux.test",
+      async request<T>(path: string, method?: string) {
+        if (method && method !== "GET") writes++;
+        return (
+          path.startsWith("/agents/")
+            ? agent
+            : { id: projectId, origin: "https://target.test" }
+        ) as T;
+      },
+    },
+    parseDiscordCommand(`agent ${agentId}`),
+    "retry-review",
+  );
+  assert.equal(writes, 0);
+  assert.equal(review.card?.kind, "chat-preview");
 });

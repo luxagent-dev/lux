@@ -571,7 +571,30 @@ export function renderDiscord(
     );
     const compactComplete =
       run.state === "completed" && !run.fixCheck && !!report;
-    if (run.state === "blocked") {
+    const failure = run.state === "failed" && !run.fixCheck;
+    if (failure) {
+      card.addTextDisplayComponents(
+        text(
+          `**${clean(run.error || run.stopReason || "The run ended before it could finish.", 700)}**`,
+        ),
+      );
+      const saved = report?.findings.length;
+      const outstanding = report?.resources.filter(
+        (r) => r.state !== "complete",
+      ).length;
+      if (saved !== undefined)
+        card.addTextDisplayComponents(
+          text(
+            `${saved} saved ${saved === 1 ? "finding" : "findings"}.${outstanding ? `\n${outstanding} resources outstanding.` : ""}`,
+          ),
+        );
+      card.addActionRowComponents(
+        row(
+          button("Review retry", `agent:${run.agentId}`, ButtonStyle.Primary),
+          ...(saved ? [button("Open findings", `findings:${run.id}:0`)] : []),
+        ),
+      );
+    } else if (run.state === "blocked") {
       card.addTextDisplayComponents(
         text(
           `**${clean(run.error || run.stopReason || "The run needs attention.", 700)}**`,
@@ -738,12 +761,15 @@ export function renderDiscord(
         ? link("Open run thread", report!.threadUrl!)
         : link("View report", `${origin}/#run/${run.id}`),
     ];
-    if (ended)
+    if (ended && !failure)
       actions.push(
         button("Run again", `start:${run.agentId}`, ButtonStyle.Primary),
       );
     card.addActionRowComponents(row(...actions));
-    for (const f of (ended && !compactComplete ? bugs : []).slice(0, 3)) {
+    for (const f of (ended && !compactComplete && !failure ? bugs : []).slice(
+      0,
+      3,
+    )) {
       card.addSeparatorComponents((s) => s);
       card.addTextDisplayComponents(
         text(
@@ -762,7 +788,7 @@ export function renderDiscord(
         ),
       );
     }
-    if (!compactComplete && bugs.length > 3)
+    if (!compactComplete && !failure && bugs.length > 3)
       card.addTextDisplayComponents(
         text(
           `Showing 3 of ${bugs.length} bugs. Open the report for all findings.`,

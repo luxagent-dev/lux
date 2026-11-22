@@ -525,7 +525,19 @@ async function processThread(
         ? [run.error || run.stopReason || ""]
         : []),
     ];
-    if (findings.length) {
+    if (run.state === "failed") {
+      const report = await threadReport(store, run);
+      await sendNativeOnce(
+        thread,
+        run,
+        "final",
+        { text: "", card: { kind: "run", run, report, mention } },
+        row.created_at,
+        origin,
+        send,
+        mention,
+      );
+    } else if (findings.length) {
       await sendNativeOnce(
         thread,
         run,
