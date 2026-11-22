@@ -724,6 +724,7 @@ export async function runDiscordBot() {
           ? ["lux:form-create-v2", "lux:form-create-v3"].includes(
               interaction.customId,
             ) ||
+            interaction.customId.startsWith("lux:form-budget-dollars:") ||
             formSections.some((s) =>
               interaction.customId.startsWith(`lux:form-${s}:`),
             )

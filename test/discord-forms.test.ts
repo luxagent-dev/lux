@@ -316,7 +316,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.systemPrompt, "Focus on checkout.");
   await s.save(
     "budget",
-    { minutes: "7", actions: "90", findings: "8", costCents: "100" },
+    { minutes: "7", actions: "90", findings: "8", costDollars: "1.00" },
     { mode: ["coverage"] },
   );
   assert.equal(s.agent.mode, "coverage");
@@ -375,7 +375,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.intervalMinutes, 60);
   await s.save(
     "budget",
-    { minutes: "8", actions: "90", findings: "8", costCents: "100" },
+    { minutes: "8", actions: "90", findings: "8", costDollars: "1.00" },
     { mode: ["coverage"] },
   );
   assert.equal(
@@ -398,7 +398,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.maxScheduledRuns, 4);
   await s.save(
     "budget",
-    { minutes: "8", actions: "90", findings: "8", costCents: "100" },
+    { minutes: "8", actions: "90", findings: "8", costDollars: "1.00" },
     { mode: ["coverage"] },
   );
   await s.save(
@@ -611,4 +611,54 @@ test("Discord trimming cannot alter an unchanged task when saving the name or ro
     task1: "Second paragraph.",
   });
   assert.equal(s.agent.task, "First paragraph.\nSecond paragraph.");
+});
+
+// Money fields must never silently multiply legacy cents, round a fractional cent,
+// reset another limit, or enable recurring runs.
+test("Run limits keep all five controls and save decimal dollars exactly", async () => {
+  const s = setup();
+  const modal = agentForm("budget", s.agent).toJSON();
+  assert.match(modal.custom_id, /form-budget-dollars:/);
+  assert.equal(modal.components.length, 5);
+  for (const [input, cents] of [
+    ["0.29", 29],
+    [".50", 50],
+    ["1000.00", 100000],
+  ] as const) {
+    await s.save(
+      "budget",
+      { minutes: "20", actions: "100", findings: "3", costDollars: input },
+      { mode: ["first"] },
+    );
+    assert.equal(s.agent.maxCostCents, cents);
+    assert.equal(s.agent.maxMinutes, 20);
+    assert.equal(s.agent.maxActions, 100);
+    assert.equal(s.agent.maxFindings, 3);
+    assert.equal(s.agent.intervalMinutes, 0);
+  }
+  const saved = s.writes.length;
+  for (const input of ["0", "-1", "0.001", "1e2", "1,00", "NaN", "1000.01"]) {
+    await assert.rejects(async () =>
+      s.save(
+        "budget",
+        { minutes: "20", actions: "100", findings: "3", costDollars: input },
+        { mode: ["first"] },
+      ),
+    );
+  }
+  assert.equal(s.writes.length, saved);
+  const legacy = agentForm("budget", s.agent)
+    .toJSON()
+    .custom_id.replace("form-budget-dollars:", "form-budget:");
+  await s.execute(
+    agentFormCommand(
+      legacy,
+      (id) =>
+        ({ minutes: "20", actions: "100", findings: "3", costCents: "29" })[
+          id
+        ]!,
+      () => ["first"],
+    ),
+  );
+  assert.equal(s.agent.maxCostCents, 29);
 });

@@ -104,7 +104,7 @@ export function createAgentModal() {
 }
 export function agentForm(section: FormSection, agent: Agent, index = 0) {
   const modal = new ModalBuilder().setCustomId(
-    `lux:form-${section}:${agent.id}:${formVersion(agent, section)}:${index}`,
+    `lux:form-${section === "budget" ? "budget-dollars" : section}:${agent.id}:${formVersion(agent, section)}:${index}`,
   );
   if (section === "basics") {
     modal
@@ -176,7 +176,7 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
       ),
     );
   } else if (section === "budget") {
-    modal.setTitle("Edit run limits and test mode").addLabelComponents(
+    modal.setTitle("Run limits and mode").addLabelComponents(
       discordField(
         "minutes",
         "Maximum minutes (scoped runs)",
@@ -196,10 +196,10 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         2,
       ),
       discordField(
-        "costCents",
-        "Projected cost limit in cents",
-        String(agent.maxCostCents ?? 100),
-        6,
+        "costDollars",
+        "Projected cost limit ($)",
+        (agent.maxCostCents / 100).toFixed(2),
+        7,
         true,
         COST_LIMIT_NOTICE,
       ),
@@ -440,7 +440,13 @@ export function agentFormCommand(
   const [prefix, action, target, version, rawIndex, ...extra] =
     customId.split(":");
   ensure(prefix === "lux" && !extra.length, "Invalid Lux form.");
-  const section = z.enum(formSections).parse(action?.replace(/^form-/, ""));
+  const section = z
+    .enum(formSections)
+    .parse(
+      action === "form-budget-dollars"
+        ? "budget"
+        : action?.replace(/^form-/, ""),
+    );
   z.uuid().parse(target);
   z.string()
     .regex(/^[a-f0-9]{12}$/)
@@ -448,6 +454,20 @@ export function agentFormCommand(
   const index = z.coerce.number().int().min(0).max(99).parse(rawIndex);
   const number = (id: string, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(get(id));
+  const costDollars = () => {
+    const input = get("costDollars").trim();
+    ensure(
+      /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(input),
+      "Enter a dollar amount with at most two decimal places.",
+    );
+    const [dollars = "0", cents = ""] = input.split(".");
+    return z
+      .number()
+      .int()
+      .min(1)
+      .max(100000)
+      .parse(Number(dollars) * 100 + Number(cents.padEnd(2, "0")));
+  };
   const optionalNumber = (id: string, max: number) =>
     get(id).trim() ? number(id, 1, max) : null;
   const one = (id: string) =>
@@ -484,7 +504,10 @@ export function agentFormCommand(
                 maxMinutes: number("minutes", 1, MAX_RUN_MINUTES),
                 maxActions: number("actions", 5, 1000),
                 maxFindings: number("findings", 1, 50),
-                maxCostCents: number("costCents", 1, 100000),
+                maxCostCents:
+                  action === "form-budget-dollars"
+                    ? costDollars()
+                    : number("costCents", 1, 100000),
                 mode: one("mode"),
               }
             : section === "rule"
