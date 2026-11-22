@@ -780,3 +780,43 @@ test("Discord opens the last-used saved agent and keeps the full list reachable"
   );
   assert.equal(list.card?.kind, "agents");
 });
+
+// Compact reviews must keep spending context, a deliberate Start, native settings,
+// and delivery recovery even after removing an unrelated cancel control.
+test("Compact agent reviews show limits and keep settings as a receipt-bearing control", async () => {
+  const { renderDiscord, componentCommand, hasDiscordReceipt } =
+    await import("../src/discord-components.ts");
+  const result = {
+    text: "",
+    card: {
+      kind: "chat-preview" as const,
+      agent: {
+        id: agentId,
+        name: "Sign-in",
+        target: "https://target.test",
+        task: "Test sign-in.",
+        maxMinutes: 15,
+        maxCostCents: 25,
+        revision: "123456789abc",
+      },
+      messageId: "123456789012345678",
+      editable: true,
+    },
+  };
+  const payload = renderDiscord(result, "https://lux.test", "review-1");
+  const json = JSON.stringify(payload);
+  assert.match(json, /### Sign-in/);
+  assert(!json.includes("### Start"));
+  assert.match(json, /15 minutes/);
+  assert.match(json, /0.25/);
+  assert.match(json, /Final cost may exceed this limit/);
+  assert.match(json, /Start run/);
+  assert.match(json, /Advanced settings/);
+  assert(!json.includes('"label":"Cancel"'));
+  assert(hasDiscordReceipt(payload, "review-1"));
+  assert.equal(
+    componentCommand(`lux:settings:${agentId}:review-1`),
+    `settings ${agentId}`,
+  );
+  assert.throws(() => componentCommand(`lux:settings:bad:review-1`));
+});

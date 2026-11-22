@@ -108,22 +108,21 @@ export function renderDiscord(
       500,
     );
     card.addTextDisplayComponents(
-      text(
-        `### ${ready ? "Start" : "Review"} ${clean(agent.name, 150)}?\n[${label}](${destination})`,
-      ),
+      text(`### ${clean(agent.name, 150)}`),
       text(clean(agent.task, 1800)),
     );
     if (ready) {
       const duration = runDuration(agent.maxMinutes);
       card.addTextDisplayComponents(
         text(
-          `**Time limit**\n${duration}\n\n**${COST_LIMIT_LABEL}**\n$${(agent.maxCostCents / 100).toFixed(2)}\n${COST_LIMIT_NOTICE}`,
+          `[${label}](${destination})\n${duration} · **${COST_LIMIT_LABEL}:** $${(agent.maxCostCents / 100).toFixed(2)}\n${COST_LIMIT_NOTICE}`,
         ),
       );
     } else {
-      card.addTextDisplayComponents(text("Set run limits in Lux to start."));
+      card.addTextDisplayComponents(
+        text(`[${label}](${destination})\nSet run limits in Lux to start.`),
+      );
     }
-    card.addSeparatorComponents((separator) => separator);
     card.addActionRowComponents(
       row(
         ...(ready
@@ -136,12 +135,14 @@ export function renderDiscord(
             ]
           : []),
         ...(view.editable && !view.chooseAnother
-          ? [button("Advanced settings", `settings:${agent.id}`)]
+          ? [button("Advanced settings", `settings:${agent.id}:${receipt}`)]
           : []),
-        // The cancel control carries the delivery receipt without a Help row.
+        // A contextual control carries the delivery receipt without a separate Help row.
         ...(view.chooseAnother
           ? [button("Choose another", `choose-agent:${receipt}`)]
-          : [button("Cancel", `chat-cancel:${view.messageId}:${receipt}`)]),
+          : view.editable
+            ? []
+            : [button("Cancel", `chat-cancel:${view.messageId}:${receipt}`)]),
       ),
     );
   } else if (view.kind === "chat-choices") {
@@ -539,6 +540,8 @@ export function hasDiscordReceipt(
     return (
       c.custom_id === `lux:receipt:${receipt}` ||
       c.custom_id === `lux:choose-agent:${receipt}` ||
+      (c.custom_id?.startsWith("lux:settings:") &&
+        c.custom_id.endsWith(`:${receipt}`)) ||
       (c.custom_id?.startsWith("lux:chat-cancel:") &&
         c.custom_id.endsWith(`:${receipt}`)) ||
       !!c.components?.some(contains)
@@ -566,6 +569,10 @@ export function componentCommand(customId: string, values: string[] = []) {
   if (prefix === "lux" && ["rules", "tool-list"].includes(action || "")) {
     ensure(rest.length === 1, "Invalid page control.");
     return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;
+  }
+  if (prefix === "lux" && action === "settings" && rest.length === 1) {
+    z.string().min(1).max(40).parse(rest[0]);
+    return `settings ${z.uuid().parse(target)}`;
   }
   ensure(prefix === "lux" && !rest.length, "Invalid Lux control.");
   if (action === "agents-latest") {
