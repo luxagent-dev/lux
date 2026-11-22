@@ -10,6 +10,7 @@ import {
   allowedMessage,
   connectedMention,
   finalReport,
+  deliverDiscordWatch,
   discordConfigSchema,
   immediateDiscordResponse,
 } from "../src/discord-bot.ts";
@@ -462,7 +463,8 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
   assert.match(encoded, /1 confirmed bug/);
   assert.match(encoded, /1 untested/);
   assert.match(encoded, /1 resources outstanding/);
-  assert.match(encoded, /Verify fix/);
+  assert(!encoded.includes("Verify fix"));
+  assert(!encoded.includes("Wrong total"));
   assert(!encoded.includes("@everyone"));
   assert(hasDiscordReceipt(payload, "end-123"));
   assert(!hasDiscordReceipt(payload, "end-456"));
@@ -1031,4 +1033,69 @@ test("Live run cards show the latest three recorded actions with complete thread
       },
     ),
   );
+});
+
+test("Completed run cards stay compact and finish in the original message", async () => {
+  const { renderDiscord } = await import("../src/discord-components.ts");
+  const run = {
+    id: runId,
+    agentId,
+    state: "completed",
+    snapshot: {
+      agent: {
+        ...createInput("https://target.test | Sign-in | Check sign-in").agent,
+        id: agentId,
+      },
+    },
+    createdAt: "2026-11-22T12:00:00Z",
+  } as RunReport["run"];
+  const report: RunReport = {
+    run,
+    findings: [],
+    coverage: [],
+    resources: [],
+    worker: { state: "retired" },
+    threadUrl:
+      "https://discord.com/channels/111111111111111111/222222222222222222",
+  };
+  const json = JSON.stringify(
+    renderDiscord(
+      { text: "", card: { kind: "run", run, report } },
+      "https://lux.test",
+      "done",
+    ),
+  );
+  assert.match(json, /Open run thread/);
+  assert.match(json, /No confirmed bugs/);
+  assert(!json.includes("0 checks passed"));
+  for (const deleted of [false, true]) {
+    const store = new DiscordStore(":memory:", "completion");
+    store.add("start", "start " + agentId);
+    store.finish("start", "{}", runId);
+    store.reply("start", "original");
+    let edits = 0,
+      sends = 0;
+    await deliverDiscordWatch(
+      store,
+      store.watches()[0]!,
+      report,
+      "https://lux.test",
+      {
+        async edit(id) {
+          assert.equal(id, "original");
+          edits++;
+          if (deleted)
+            throw Object.assign(new Error("Deleted"), { code: 10008 });
+        },
+        async send() {
+          sends++;
+          return "replacement";
+        },
+      },
+    );
+    assert.equal(edits, 1);
+    assert.equal(sends, deleted ? 1 : 0);
+    assert.equal(store.watches().length, 0);
+    store.close();
+  }
 });
