@@ -230,6 +230,9 @@ try {
         .click();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await page.goto(`${app.origin}/#run/${run.id}`);
+      await page
+        .getByRole("button", { name: "Cost breakdown", exact: true })
+        .click();
       await page.getByText("Worker, paid by you:", { exact: false }).waitFor();
       await audit(`${width}-${theme}-run-cost`);
     }

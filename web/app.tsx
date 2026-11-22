@@ -2483,6 +2483,12 @@ function FindingView({
   const runDetail =
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [linearOpen, setLinearOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const closeActions = () => {
+    setActionsOpen(false);
+    actionsTrigger.current?.focus();
+  };
   useEffect(() => {
     if (resumeLinearFindingId === id) setLinearOpen(true);
   }, [resumeLinearFindingId, id]);
@@ -2548,6 +2554,65 @@ function FindingView({
               {finding.projectName} · {finding.surface}
             </p>
           </div>
+          <Collapsible.Root
+            className="finding-action-menu"
+            open={actionsOpen}
+            onOpenChange={setActionsOpen}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && actionsOpen) {
+                event.preventDefault();
+                closeActions();
+              }
+            }}
+          >
+            <Collapsible.Trigger
+              render={<Button variant="secondary" ref={actionsTrigger} />}
+            >
+              Actions
+            </Collapsible.Trigger>
+            <Collapsible.Panel
+              className="finding-action-list"
+              role="group"
+              aria-label="Finding actions"
+            >
+              <Button
+                variant="ghost"
+                icon={<ClipboardTextIcon />}
+                onClick={() => {
+                  closeActions();
+                  void copyFindingReport(finding, notify);
+                }}
+              >
+                Copy bug report
+              </Button>
+              <Link
+                href={`/api/findings/${finding.id}/report`}
+                onClick={closeActions}
+              >
+                Download report
+              </Link>
+              {finding.status === "confirmed" ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    closeActions();
+                    setLinearOpen(true);
+                  }}
+                >
+                  Linear issue
+                </Button>
+              ) : null}
+              {canVerify && finding.status === "confirmed" ? (
+                <FindingResolution
+                  finding={finding}
+                  state={state}
+                  request={request}
+                  act={act}
+                  closeActions={closeActions}
+                />
+              ) : null}
+            </Collapsible.Panel>
+          </Collapsible.Root>
         </header>
         <FindingContent
           finding={finding}
@@ -2596,23 +2661,6 @@ function FindingView({
             refresh={() => refresh(true)}
           />
         ) : null}
-        <div className="finding-actions">
-          <Link href={`/api/findings/${finding.id}/report`}>
-            Download report
-          </Link>
-          <Button
-            variant="secondary"
-            icon={<ClipboardTextIcon />}
-            onClick={() => void copyFindingReport(finding, notify)}
-          >
-            Copy bug report
-          </Button>
-          {finding.status === "confirmed" ? (
-            <Button variant="secondary" onClick={() => setLinearOpen(true)}>
-              Linear issue
-            </Button>
-          ) : null}
-        </div>
         {linearOpen && finding.status === "confirmed" ? (
           <DeferredContent
             close={() => {
@@ -2633,6 +2681,7 @@ function FindingView({
         {canVerify && finding.status === "confirmed" ? (
           <DeferredContent>
             <Repairs
+              key={finding.id}
               projectId={finding.projectId}
               findingId={finding.id}
               request={request}
@@ -2640,14 +2689,7 @@ function FindingView({
             />
           </DeferredContent>
         ) : null}
-        {canVerify ? (
-          <FindingResolution
-            finding={finding}
-            state={state}
-            request={request}
-            act={act}
-          />
-        ) : null}
+
         <Collapsible.Root>
           <Collapsible.DefaultTrigger>Manage bug</Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel className="options-panel" keepMounted>
@@ -2939,11 +2981,13 @@ function FindingResolution({
   state,
   request,
   act,
+  closeActions,
 }: {
   finding: Finding;
   state: State;
   request: RequestFn;
   act: (action: () => Promise<void>) => Promise<void>;
+  closeActions: () => void;
 }) {
   if (finding.status !== "confirmed") return null;
   const regression = state.agents.find(
@@ -2952,13 +2996,13 @@ function FindingResolution({
   const latest = state.runs.find((run) => run.id === finding.fixRunId);
   const active = latest && !terminalRun(latest.state);
   return (
-    <div className="actions">
-      <StatusBadge value={finding.resolution || "open"} />
+    <>
       <Button
-        variant="secondary"
+        variant="ghost"
         icon={<WrenchIcon />}
         disabled={Boolean(active)}
-        onClick={() =>
+        onClick={() => {
+          closeActions();
           void act(async () => {
             const run = await request<Run>(
               `/api/findings/${finding.id}/verify-fix`,
@@ -2966,18 +3010,21 @@ function FindingResolution({
               {},
             );
             navigate(`run/${run.id}`);
-          })
-        }
+          });
+        }}
       >
         Verify fix
       </Button>
       {regression ? (
-        <Link href={`#agent/${regression.id}`}>Open regression test</Link>
+        <Link href={`#agent/${regression.id}`} onClick={closeActions}>
+          Open regression test
+        </Link>
       ) : (
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={Boolean(active)}
-          onClick={() =>
+          onClick={() => {
+            closeActions();
             void act(async () => {
               const agent = await request<Agent>(
                 `/api/findings/${finding.id}/regression`,
@@ -2985,16 +3032,18 @@ function FindingResolution({
                 {},
               );
               navigate(`agent/${agent.id}`);
-            })
-          }
+            });
+          }}
         >
           Save as regression test
         </Button>
       )}
       {finding.fixRunId ? (
-        <Link href={`#run/${finding.fixRunId}`}>Latest fix check</Link>
+        <Link href={`#run/${finding.fixRunId}`} onClick={closeActions}>
+          Latest fix check
+        </Link>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -3031,8 +3080,20 @@ function RunView(
   ).length;
   const outcome = run.fixCheck
     ? run.snapshot.agent.regression
-      ? "Regression test"
-      : "Fix verification"
+      ? `Regression ${regressionOutcome(run)}`
+      : run.fixResult?.status === "fixed"
+        ? "Fix verified"
+        : run.fixResult?.status === "still_failing"
+          ? "Bug still reproduces"
+          : run.state === "failed"
+            ? "Fix check failed"
+            : run.state === "blocked"
+              ? "Fix check blocked"
+              : run.state === "paused"
+                ? "Fix check paused"
+                : terminalRun(run.state)
+                  ? "Fix check completed"
+                  : "Checking the fix"
     : confirmedCount
       ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}`
       : run.state === "completed"
@@ -3995,7 +4056,18 @@ function copyFindingReport(
 ) {
   return navigator.clipboard
     .writeText(
-      `${finding.title}\n\nExpected: ${finding.expected}\nActual: ${finding.actual}\nSurface: ${finding.surface}\nSteps: ${finding.steps}\nVerification: ${finding.verification || "Pending"}`,
+      [
+        finding.title,
+        finding.impact ? `Impact: ${finding.impact}` : "",
+        `Expected: ${finding.expected}`,
+        `Actual: ${finding.actual}`,
+        `Surface: ${finding.surface}`,
+        `Steps: ${finding.steps}`,
+        finding.suggestedFix ? `Suggested fix: ${finding.suggestedFix}` : "",
+        `Verification: ${finding.verification || "Pending"}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     )
     .then(() => notify("Bug report copied."))
     .catch(() => notify("The browser did not permit clipboard access."));
