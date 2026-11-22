@@ -1,3 +1,4 @@
+import type { CommandResult, RunReport } from "./discord-commands.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import type { Finding } from "./domain.ts";
 import { createHash } from "node:crypto";
@@ -211,6 +212,52 @@ async function sendOnce(
   return message.id;
 }
 
+async function sendNativeOnce(
+  channel: string,
+  run: Run,
+  stage: string,
+  result: CommandResult,
+  since: Date,
+  origin: string,
+  send: typeof safeRequest,
+  mention?: string,
+) {
+  const prior = await existingMessage(channel, run, stage, since, send);
+  if (prior) return prior.id;
+  const message = await request(
+    `/channels/${channel}/messages`,
+    "POST",
+    {
+      ...renderDiscord(result, origin, nonce(run.id, stage)),
+      nonce: nonce(run.id, stage),
+      enforce_nonce: true,
+      allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },
+    },
+    send,
+  );
+  ensure(
+    typeof message.id === "string",
+    "Discord did not return a message ID.",
+    502,
+  );
+  return message.id;
+}
+async function threadReport(
+  store: PostgresStore,
+  run: Run,
+): Promise<RunReport> {
+  const [findings, coverage, resources, worker] = await Promise.all([
+    store.forRun("finding", run.id),
+    store.forRun("coverage", run.id),
+    store.forRun("resource", run.id),
+    store.query("SELECT state FROM lux_jobs WHERE owner=$1 AND run_id=$2", [
+      store.owner,
+      run.id,
+    ]),
+  ]);
+  return { run, findings, coverage, resources, worker: worker.rows[0] || null };
+}
+
 // Compare presentation fields only: Discord assigns component IDs on delivery.
 function presentation(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(presentation);
@@ -422,14 +469,16 @@ async function processThread(
   }
   if (run.state === "blocked" && !row.blocked_sent) {
     const mention = hook.mention_id || undefined;
-    await sendOnce(
+    const report = await threadReport(store, run);
+    await sendNativeOnce(
       thread,
       run,
       "blocked",
-      `${mention ? `<@${mention}>\n` : ""}Blocked: ${run.snapshot.agent.name}\n${link}\n${run.error || run.stopReason || "Open the run for details."}`,
+      { text: "", card: { kind: "run", run, report, mention } },
       row.created_at,
-      mention,
+      origin,
       send,
+      mention,
     );
     await store.query(
       "UPDATE lux_discord_run_threads SET blocked_sent=true WHERE run_id=$1",
@@ -477,42 +526,26 @@ async function processThread(
         : []),
     ];
     if (findings.length) {
-      const prior = await existingMessage(
+      await sendNativeOnce(
         thread,
         run,
         "final",
-        row.created_at,
-        send,
-      );
-      if (!prior)
-        await request(
-          `/channels/${thread}/messages`,
-          "POST",
-          {
-            ...renderDiscord(
-              {
-                text: "",
-                card: {
-                  kind: "findings",
-                  run,
-                  finding: findings[0]!.data,
-                  page: 0,
-                  total: Number(findings[0]!.total),
-                  mention,
-                },
-              },
-              origin,
-              nonce(run.id, "final"),
-            ),
-            nonce: nonce(run.id, "final"),
-            enforce_nonce: true,
-            allowed_mentions: {
-              parse: [],
-              ...(mention ? { users: [mention] } : {}),
-            },
+        {
+          text: "",
+          card: {
+            kind: "findings",
+            run,
+            finding: findings[0]!.data,
+            page: 0,
+            total: Number(findings[0]!.total),
+            mention,
           },
-          send,
-        );
+        },
+        row.created_at,
+        origin,
+        send,
+        mention,
+      );
     } else
       await sendOnce(
         thread,

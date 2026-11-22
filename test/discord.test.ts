@@ -1178,3 +1178,55 @@ test("Findings open inside the original thread with reproduction and evidence on
     /Suggested fix/,
   );
 });
+
+test("Blocked run cards show recovery controls only when the backend supports them", async () => {
+  const { renderDiscord, componentCommand } =
+    await import("../src/discord-components.ts");
+  const run = {
+    id: runId,
+    agentId,
+    state: "blocked",
+    error: "Sign-in expired",
+    snapshot: { agent: { name: "Checkout", mode: "first" } },
+  } as RunReport["run"];
+  const render = (worker: string, mode = "first") =>
+    JSON.stringify(
+      renderDiscord(
+        {
+          text: "",
+          card: {
+            kind: "run",
+            run: {
+              ...run,
+              snapshot: {
+                ...run.snapshot,
+                agent: { ...run.snapshot.agent, mode: mode as "first" },
+              },
+            },
+            report: {
+              run,
+              findings: [],
+              coverage: [],
+              resources: [],
+              worker: { state: worker },
+            },
+          },
+        },
+        "https://lux.test",
+        "blocked",
+      ),
+    );
+  const active = render("active");
+  assert.match(active, /Sign-in expired/);
+  assert.match(active, /Update access/);
+  assert.match(active, /Resume/);
+  assert(!active.includes("Close run"));
+  assert(!active.includes("checks passed"));
+  const retired = render("retired");
+  assert.match(retired, /Close run/);
+  assert.match(retired, /does not verify cleanup/);
+  assert(!retired.includes('"label":"Resume"'));
+  assert(!render("active", "vanilla").includes('"label":"Resume"'));
+  assert(!render("retired", "vanilla").includes("Close run"));
+  assert.equal(componentCommand(`lux:close:${runId}`), `close ${runId}`);
+});
