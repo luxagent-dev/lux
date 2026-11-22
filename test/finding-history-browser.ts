@@ -406,7 +406,8 @@ try {
     });
   });
   await page.goto(`${app.origin}/#finding/${original.id}`);
-  await page.getByRole("button", { name: "Linear issue" }).click();
+  await page.getByRole("button", { name: "Actions", exact: true }).click();
+  await page.getByRole("button", { name: "Linear issue", exact: true }).click();
   await page.getByLabel("Search issues").waitFor();
   await page.getByText("Team: Docs").waitFor();
   assert.equal(

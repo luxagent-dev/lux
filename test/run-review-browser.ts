@@ -15,6 +15,25 @@ const app = await createLux({ directory, worker: false, port: 0 });
 const browser = await chromium.launch();
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const reports: unknown[] = [];
+// The local server has no hosted repair integration; seed its disabled UI contract.
+const newPage = async (options?: Parameters<typeof browser.newPage>[0]) => {
+  const page = await browser.newPage(options);
+  await page.route("**/api/projects/*/repairs", (route) =>
+    route.fulfill({
+      json: {
+        settings: {
+          enabled: false,
+          maxMinutes: 5,
+          maxCostCents: 50,
+          installationId: null,
+        },
+        reviewUrl: null,
+        attempts: [],
+      },
+    }),
+  );
+  return page;
+};
 try {
   const project = app.store.insert(
     "project",
@@ -68,7 +87,7 @@ try {
     fingerprint: "coupon",
   });
   for (const width of [390, 1440]) {
-    const page = await browser.newPage({
+    const page = await newPage({
       viewport: { width, height: 960 },
       colorScheme: "dark",
     });
@@ -245,7 +264,7 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  const screenshotPage = await browser.newPage({
+  const screenshotPage = await newPage({
     viewport: { width: 480, height: 280 },
   });
   await screenshotPage.setContent(
@@ -330,6 +349,73 @@ try {
     state: "finding-review",
     ...(await checkPage(screenshotPage, policy)),
   });
+  await screenshotPage
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.origin,
+    });
+  await screenshotPage
+    .getByRole("button", { name: "Actions", exact: true })
+    .click();
+  await screenshotPage
+    .getByRole("button", { name: "Copy bug report", exact: true })
+    .waitFor();
+  await screenshotPage.screenshot({
+    path: `${output}/finding-actions.png`,
+    fullPage: true,
+  });
+  for (const action of [
+    "Copy bug report",
+    "Download report",
+    "Linear issue",
+    "Verify fix",
+    "Save as regression test",
+  ])
+    assert(
+      await screenshotPage
+        .getByRole(action === "Download report" ? "link" : "button", {
+          name: action,
+          exact: true,
+        })
+        .isVisible(),
+      action,
+    );
+  await screenshotPage.screenshot({
+    path: `${output}/finding-actions.png`,
+    fullPage: true,
+  });
+  reports.push({
+    state: "finding-actions",
+    ...(await checkPage(screenshotPage, policy)),
+  });
+  await screenshotPage
+    .getByRole("button", { name: "Actions", exact: true })
+    .press("Tab");
+  assert(
+    await screenshotPage
+      .getByRole("button", { name: "Copy bug report", exact: true })
+      .evaluate((element) => element === document.activeElement),
+  );
+  await screenshotPage.keyboard.press("Escape");
+  assert(
+    await screenshotPage
+      .getByRole("button", { name: "Actions", exact: true })
+      .evaluate((element) => element === document.activeElement),
+  );
+  await screenshotPage
+    .getByRole("button", { name: "Actions", exact: true })
+    .click();
+  await screenshotPage
+    .getByRole("button", { name: "Copy bug report", exact: true })
+    .click();
+  await screenshotPage
+    .getByText("Bug report copied.", { exact: true })
+    .waitFor();
+  const copied = await screenshotPage.evaluate(() =>
+    navigator.clipboard.readText(),
+  );
+  assert(copied.includes(finding.impact!));
+  assert(copied.includes(finding.suggestedFix!));
   await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
     route.fulfill({
       status: 503,
@@ -366,7 +452,7 @@ try {
     error: "Removal returned 403.",
   });
   for (const width of [390, 1440]) {
-    const recovery = await browser.newPage({
+    const recovery = await newPage({
       viewport: { width, height: 960 },
     });
     await recovery.goto(`${app.origin}/#run/${run.id}`);
@@ -411,7 +497,7 @@ try {
   await app.store.remove("finding", finding.id);
   for (const item of app.store.list("finding"))
     await app.store.remove("finding", item.id);
-  const page = await browser.newPage();
+  const page = await newPage();
   await page.goto(`${app.origin}/#run/${run.id}`);
   await page
     .getByRole("heading", { name: "No confirmed bugs found", exact: true })

@@ -403,12 +403,14 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.goto(f.origin + "/#findings");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("link", { name: /Login failure/ }).click();
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page.getByRole("button", { name: "Verify fix", exact: true }).click();
     await page.getByRole("heading", { name: "Fix verification" }).waitFor();
     const run = f.store.list("run")[0]!;
     assert.equal(run.fixCheck?.findingId, f.finding.id);
     await page.goto(f.origin + "/#findings");
     await page.getByRole("link", { name: /Login failure/ }).click();
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page
       .getByRole("button", { name: "Verify fix", exact: true })
       .waitFor();
@@ -427,7 +429,10 @@ test("Verify fix button starts the saved check and shows its result", async () =
       ),
       true,
     );
-    await page.getByRole("link", { name: "Latest fix check" }).click();
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
+    await page
+      .getByRole("link", { name: "Latest fix check", exact: true })
+      .click();
     await page.getByRole("heading", { name: "Assertion result" }).waitFor();
     assert.equal(f.requests.length, 2);
   } finally {

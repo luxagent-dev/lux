@@ -23,7 +23,9 @@ export function FindingContent({
       <div className="queue-facts">
         <StatusBadge value={finding.status} />
         <StatusBadge value={finding.severity} />
-        {finding.resolution ? <StatusBadge value={finding.resolution} /> : null}
+        {finding.resolution && finding.resolution !== "open" ? (
+          <StatusBadge value={finding.resolution} />
+        ) : null}
       </div>
       {evidence ? (
         <FindingEvidence

@@ -1126,7 +1126,10 @@ try {
   await page
     .getByRole("link", { name: "Open full report", exact: true })
     .click();
-  await page.getByRole("button", { name: "Copy bug report" }).click();
+  await page.getByRole("button", { name: "Actions", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Copy bug report", exact: true })
+    .click();
   assert(
     (await page.evaluate(() => navigator.clipboard.readText())).includes(
       "Invalid login returns success",
