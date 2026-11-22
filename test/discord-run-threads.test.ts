@@ -305,6 +305,33 @@ test(
         await discordRunThreadUrl(new PostgresStore("other-owner"), run.id),
         null,
       );
+      const fixRun = await store.insert("run", {
+        ...run,
+        state: "queued",
+        fixCheck: {
+          findingId,
+          sourceRunId: run.id,
+          assertion: { field: "status", operator: "equals", value: 200 },
+          sourceContext: "saved",
+          target: { kind: "http", url: "https://1sc.dev" },
+          steps: [
+            { kind: "http", action: { url: "https://1sc.dev", method: "GET" } },
+          ],
+        },
+      });
+      assert.equal(
+        (
+          await store.query(
+            "SELECT count(*)::int AS n FROM lux_discord_run_threads WHERE run_id=$1",
+            [fixRun.id],
+          )
+        ).rows[0].n,
+        0,
+      );
+      assert.equal(
+        await discordRunThreadUrl(store, fixRun.id),
+        await discordRunThreadUrl(store, run.id),
+      );
       assert.equal(thread.length, 2);
       assert(
         thread.some((m) => JSON.stringify(m.components).includes("activity")),

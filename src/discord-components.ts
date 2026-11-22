@@ -1,3 +1,4 @@
+import type { FixReview } from "./fix-check.ts";
 import {
   discordActivityReceipt,
   discordFindingReceipt,
@@ -64,6 +65,8 @@ export type DiscordCard =
       messageId: string;
       more: boolean;
     }
+  | { kind: "fix-review"; review: FixReview }
+  | { kind: "notice" }
   | { kind: "help" }
   | {
       kind: "settings";
@@ -124,7 +127,27 @@ export function renderDiscord(
   const view = result.card;
   if (!view)
     card.addTextDisplayComponents(text(safeText(result.text).slice(0, 3300)));
-  else if (view.kind === "chat-preview") {
+  else if (view.kind === "notice")
+    card.addTextDisplayComponents(text(safeText(result.text)));
+  else if (view.kind === "fix-review") {
+    const r = view.review;
+    card.addTextDisplayComponents(
+      text(
+        `### Verify fix\n${clean(r.name, 150)}\n${clean(r.target, 300)}\n${runDuration(r.maxMinutes)} · ${COST_LIMIT_LABEL}: ${r.maxCostCents ? `$${(r.maxCostCents / 100).toFixed(2)}` : "Not configured"}\n${COST_LIMIT_NOTICE}\nReplay up to ${r.maxActions} saved actions.`,
+      ),
+    );
+    card.addActionRowComponents(
+      row(
+        button(
+          "Start verification",
+          `confirm-fix:${r.findingId}:${r.revision}`,
+          ButtonStyle.Primary,
+          !r.maxCostCents,
+        ),
+        button("Cancel", `cancel-fix:${r.findingId}`),
+      ),
+    );
+  } else if (view.kind === "chat-preview") {
     const agent = view.agent;
     const ready = chatAgentHasLimits(agent);
     const target = new URL(agent.target);
@@ -572,7 +595,36 @@ export function renderDiscord(
     const compactComplete =
       run.state === "completed" && !run.fixCheck && !!report;
     const failure = run.state === "failed" && !run.fixCheck;
-    if (failure) {
+    const verification = !!run.fixCheck;
+    if (verification) {
+      const verdict =
+        run.state === "completed" && !run.uncertainWrite
+          ? run.fixResult?.status
+          : undefined;
+      card.addTextDisplayComponents(
+        text(
+          ended
+            ? verdict === "fixed"
+              ? "**Fixed**\nSaved assertion passed."
+              : verdict === "still_failing"
+                ? "**Still failing**\nThe recorded bug is still present."
+                : "**Inconclusive**\nThe saved procedure did not produce a verified verdict."
+            : "Replaying the saved procedure.",
+        ),
+      );
+      if (run.error || run.stopReason)
+        card.addTextDisplayComponents(
+          text(clean(run.error || run.stopReason!, 500)),
+        );
+      card.addActionRowComponents(
+        row(
+          link(
+            "Original finding",
+            `${origin}/#finding/${run.fixCheck!.findingId}`,
+          ),
+        ),
+      );
+    } else if (failure) {
       card.addTextDisplayComponents(
         text(
           `**${clean(run.error || run.stopReason || "The run ended before it could finish.", 700)}**`,
@@ -761,15 +813,15 @@ export function renderDiscord(
         ? link("Open run thread", report!.threadUrl!)
         : link("View report", `${origin}/#run/${run.id}`),
     ];
-    if (ended && !failure)
+    if (ended && !failure && !verification)
       actions.push(
         button("Run again", `start:${run.agentId}`, ButtonStyle.Primary),
       );
     card.addActionRowComponents(row(...actions));
-    for (const f of (ended && !compactComplete && !failure ? bugs : []).slice(
-      0,
-      3,
-    )) {
+    for (const f of (ended && !compactComplete && !failure && !verification
+      ? bugs
+      : []
+    ).slice(0, 3)) {
       card.addSeparatorComponents((s) => s);
       card.addTextDisplayComponents(
         text(
@@ -788,7 +840,7 @@ export function renderDiscord(
         ),
       );
     }
-    if (!compactComplete && !failure && bugs.length > 3)
+    if (!compactComplete && !failure && !verification && bugs.length > 3)
       card.addTextDisplayComponents(
         text(
           `Showing 3 of ${bugs.length} bugs. Open the report for all findings.`,
@@ -806,7 +858,11 @@ export function renderDiscord(
         ...(view?.kind === "help" ||
         view?.kind === "chat-choices" ||
         view?.kind === "settings" ||
-        view?.kind === "run"
+        view?.kind === "run" ||
+        view?.kind === "fix-review" ||
+        view?.kind === "notice" ||
+        view?.kind === "activity" ||
+        view?.kind === "findings"
           ? []
           : [
               button("Agents", "agents-latest"),
@@ -865,6 +921,13 @@ export function componentCommand(
   savedCommand?: (id: string) => string | undefined,
 ) {
   const [prefix, action, target, ...rest] = customId.split(":");
+  if (prefix === "lux" && action === "confirm-fix") {
+    ensure(rest.length === 1, "Invalid fix confirmation.");
+    return `confirm-fix ${z.uuid().parse(target)} ${z
+      .string()
+      .regex(/^[a-f0-9]{24}$/)
+      .parse(rest[0])}`;
+  }
   if (prefix === "lux" && action === "runs-query") {
     ensure(rest.length === 1, "Invalid search page.");
     return runSearchPageCommand(
@@ -921,6 +984,7 @@ export function componentCommand(
       "stop",
       "close",
       "verify-fix",
+      "cancel-fix",
       "settings",
       "agent",
     ].includes(action || ""),

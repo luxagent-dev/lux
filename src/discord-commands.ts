@@ -1,3 +1,4 @@
+import type { FixReview } from "./fix-check.ts";
 import {
   recordedRunActivity,
   discordThreadChannel,
@@ -112,7 +113,7 @@ export function reportText(report: RunReport, origin: string) {
     `${safeText(run.snapshot.agent.name)}: ${run.state}.`,
     `Run: ${run.id}`,
     run.fixCheck
-      ? `Fix check: ${run.fixResult?.status === "fixed" ? "fixed; saved assertions passed" : run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
+      ? `Fix check: ${run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "fixed" ? "fixed; saved assertions passed" : run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
       : confirmed.length
         ? `${confirmed.length} confirmed bug(s):\n${confirmed
             .slice(0, 5)
@@ -542,12 +543,51 @@ export async function executeDiscordCommand(
       text: `${previewText(chatAgentOption(configured, project))}\nAgent: ${configured.id}\n${api.origin}/#agent/${configured.id}`,
     };
   }
-  if (name === "start" || name === "verify-fix") {
+  if (name === "verify-fix") {
+    const findingId = uuid.parse(argument);
+    const review = await api.request<FixReview>(
+      `/findings/${findingId}/verify-fix`,
+    );
+    ensure(
+      discordThreadChannel(review.threadUrl),
+      "The original run thread is not ready. Open the finding in Lux to review verification.",
+      409,
+    );
+    return {
+      text: `Verify the saved procedure on ${safeText(review.target)}.`,
+      channelId: discordThreadChannel(review.threadUrl),
+      card: { kind: "fix-review", review: { ...review, findingId } },
+    };
+  }
+  if (name === "cancel-fix") {
+    uuid.parse(argument);
+    return { text: "Fix check not started.", card: { kind: "notice" } };
+  }
+  if (name === "confirm-fix") {
+    const [findingId, revision, ...extra] = argument.split(/\s+/);
+    uuid.parse(findingId);
+    ensure(!extra.length, "Invalid fix check confirmation.");
+    z.string()
+      .regex(/^[a-f0-9]{24}$/)
+      .parse(revision);
+    const run = await api.request<Run>(
+      `/findings/${findingId}/verify-fix`,
+      "POST",
+      { revision },
+      key("run"),
+    );
+    const report = await api.request<RunReport>(`/runs/${run.id}`);
+    return {
+      text: "Fix verification queued.",
+      runId: run.id,
+      channelId: discordThreadChannel(report.threadUrl),
+      card: { kind: "run", run, report },
+    };
+  }
+  if (name === "start") {
     const target = uuid.parse(argument);
     const run = await api.request<Run>(
-      name === "start"
-        ? `/agents/${target}/runs`
-        : `/findings/${target}/verify-fix`,
+      `/agents/${target}/runs`,
       "POST",
       {},
       key("run"),

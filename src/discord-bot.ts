@@ -121,6 +121,75 @@ export function finalReport(report: RunReport) {
       (!report.worker || ["retired", "blocked"].includes(report.worker.state)))
   );
 }
+export function discordCommandSource(
+  command: string,
+  source: string | undefined,
+  inThread: boolean,
+) {
+  if (
+    command.startsWith("verify-fix ") ||
+    ((command.startsWith("activity ") || command.startsWith("findings ")) &&
+      !inThread)
+  )
+    return undefined;
+  return source;
+}
+type DiscordDelivery = {
+  edit(id: string, result: CommandResult, receipt: string): Promise<unknown>;
+  send(
+    result: CommandResult,
+    receipt: string,
+    since: number | null,
+  ): Promise<string>;
+};
+// queued -> evaluated -> delivered. New messages wait for their owned destination;
+// edits keep the trusted source channel, and lost responses recover by receipt.
+export async function deliverDiscordResponse(
+  store: DiscordStore,
+  response: ReturnType<DiscordStore["pendingResponses"]>[number],
+  delivery: DiscordDelivery,
+) {
+  const result = decodeDiscordResponse(response.response);
+  result.channelId ||= response.channel_id || undefined;
+  store.replyAttempt(response.id);
+  if (!response.reply_id) {
+    store.reply(
+      response.id,
+      await delivery.send(
+        result,
+        `out-${response.id}`,
+        response.reply_attempt_at,
+      ),
+    );
+  } else {
+    try {
+      if (response.reply_id === response.source_message_id && !result.card)
+        store.reply(
+          response.id,
+          await delivery.send(
+            result,
+            `out-${response.id}`,
+            response.reply_attempt_at,
+          ),
+        );
+      else await delivery.edit(response.reply_id, result, `ack-${response.id}`);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 10008))
+        throw error;
+      store.reply(
+        response.id,
+        await delivery.send(
+          result,
+          `out-${response.id}`,
+          response.reply_attempt_at,
+        ),
+      );
+    }
+    if (response.reply_id === response.source_message_id)
+      store.refreshProgress(response.reply_id);
+  }
+  store.delivered(response.id);
+}
 // Watching -> final: update the existing card, then finish. Only a deleted card
 // needs a replacement; transient transport failures retain the pending watch.
 export async function deliverDiscordWatch(
@@ -137,8 +206,10 @@ export async function deliverDiscordWatch(
     ): Promise<string>;
   },
 ) {
+  if (report.run.fixCheck && !watch.progress_id) return;
   const result: CommandResult = {
     text: reportText(report, origin),
+    channelId: watch.channel_id || undefined,
     card: { kind: "run", run: report.run, report },
   };
   const state = JSON.stringify(
@@ -670,7 +741,7 @@ export async function runDiscordBot() {
             result.error || "Lux could not start the fix check.",
           );
         const link = result.link;
-        await interaction.editReply(`Fix check started: ${link}`);
+        await interaction.editReply(`Review fix check: ${link}`);
       } catch (error) {
         const message = safeText(
           error instanceof Error
@@ -825,17 +896,17 @@ export async function runDiscordBot() {
         await interaction.reply(immediate);
         return;
       }
-      const source =
-        (command.startsWith("activity ") || command.startsWith("findings ")) &&
-        !interaction.channel?.isThread()
-          ? undefined
-          : interaction.isButton() ||
-              interaction.isStringSelectMenu() ||
-              (interaction.isModalSubmit() && interaction.isFromMessage())
-            ? interaction.message.id
-            : undefined;
+      const source = discordCommandSource(
+        command,
+        interaction.isButton() ||
+          interaction.isStringSelectMenu() ||
+          (interaction.isModalSubmit() && interaction.isFromMessage())
+          ? interaction.message.id
+          : undefined,
+        !!interaction.channel?.isThread(),
+      );
       const requestKey =
-        source && /^(start|verify-fix) /.test(command)
+        source && /^(start|confirm-fix) /.test(command)
           ? createHash("sha256")
               .update(`${source}:${command}`)
               .digest("hex")
@@ -847,6 +918,7 @@ export async function runDiscordBot() {
         Date.now(),
         source,
         requestKey,
+        interaction.channelId || undefined,
       );
       if (source && !interaction.isChatInputCommand())
         await interaction.deferUpdate();
@@ -944,26 +1016,8 @@ export async function runDiscordBot() {
       const row = store.next();
       if (row) {
         try {
-          if (
-            !row.reply_id &&
-            row.source_message_id &&
-            /^(pause|resume|stop|message|agent|settings|rules|tool-list|save-form|create-form) /.test(
-              row.content,
-            )
-          ) {
-            store.replyAttempt(row.id);
+          if (!row.reply_id && row.source_message_id)
             store.reply(row.id, row.source_message_id);
-          } else if (!row.reply_id) {
-            store.replyAttempt(row.id);
-            const reply = await send(
-              {
-                text: "Checking…",
-              },
-              `ack-${row.id}`,
-              row.reply_attempt_at,
-            );
-            store.reply(row.id, reply);
-          }
           if (Date.now() - row.created_at > 10 * 60000 && row.attempts === 0) {
             store.finish(
               row.id,
@@ -992,7 +1046,12 @@ export async function runDiscordBot() {
                         command,
                         row.request_key || row.id,
                       );
-            store.finish(row.id, JSON.stringify(result), result.runId);
+            store.finish(
+              row.id,
+              JSON.stringify(result),
+              result.runId,
+              result.channelId || row.channel_id || undefined,
+            );
           }
         } catch (error) {
           const transient =
@@ -1018,42 +1077,7 @@ export async function runDiscordBot() {
         );
       for (const response of pending) {
         try {
-          try {
-            if (
-              response.reply_id === response.source_message_id &&
-              !decodeDiscordResponse(response.response).card
-            ) {
-              const reply = await send(
-                decodeDiscordResponse(response.response),
-                `out-${response.id}`,
-                response.reply_attempt_at,
-              );
-              store.reply(response.id, reply);
-            } else
-              await edit(
-                response.reply_id,
-                decodeDiscordResponse(response.response),
-                `ack-${response.id}`,
-              );
-          } catch (error) {
-            if (
-              !(
-                error instanceof Error &&
-                "code" in error &&
-                error.code === 10008
-              )
-            )
-              throw error;
-            const reply = await send(
-              decodeDiscordResponse(response.response),
-              `out-${response.id}`,
-              response.reply_attempt_at,
-            );
-            store.reply(response.id, reply);
-          }
-          if (response.reply_id === response.source_message_id)
-            store.refreshProgress(response.reply_id);
-          store.delivered(response.id);
+          await deliverDiscordResponse(store, response, { send, edit });
         } catch {
           console.error("Discord response delivery pending", response.id);
         }
