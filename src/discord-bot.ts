@@ -673,9 +673,15 @@ export async function runDiscordBot() {
           selectedAction === "select-rule"
             ? "rule"
             : formSections.find((s) => s === selectedAction);
-        if (action === "create" || action === "message" || section) {
+        if (
+          action === "create" ||
+          action === "find-runs" ||
+          action === "message" ||
+          section
+        ) {
           ensure(prefix === "lux" && !extra.length, "Invalid form control.");
-          if (action !== "create") z.uuid().parse(target);
+          if (action !== "create" && action !== "find-runs")
+            z.uuid().parse(target);
           const index =
             action === "select-rule" && interaction.isStringSelectMenu()
               ? z.coerce
@@ -710,7 +716,10 @@ export async function runDiscordBot() {
             await interaction.showModal(
               section && agent
                 ? agentForm(section, agent, index)
-                : discordModal(action as "create" | "message", target),
+                : discordModal(
+                    action as "create" | "message" | "find-runs",
+                    target,
+                  ),
             );
           } finally {
             clearTimeout(timer);
@@ -739,6 +748,7 @@ export async function runDiscordBot() {
           : componentCommand(
               interaction.customId,
               interaction.isStringSelectMenu() ? interaction.values : [],
+              (id) => store.command(id),
             );
       const immediate = await immediateDiscordResponse(
         command,

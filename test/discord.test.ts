@@ -724,7 +724,7 @@ test("run menus use the public summary contract without a private snapshot", asy
   );
   const payload = renderDiscord(result, api.origin, "ack-menu");
   assert.match(JSON.stringify(payload), /Saved run/);
-  assert.match(JSON.stringify(payload), /lux:select-runs/);
+  assert.match(JSON.stringify(payload), /lux:status:/);
 });
 
 // Last-used selection must use saved run identity, skip deleted agents, remain
@@ -819,4 +819,94 @@ test("Compact agent reviews show limits and keep settings as a receipt-bearing c
     `settings ${agentId}`,
   );
   assert.throws(() => componentCommand(`lux:settings:bad:review-1`));
+});
+
+// Run history must keep long names readable, use native local timestamps, retain
+// filters across pages, reject invalid date zones, and recover saved searches.
+test("Recent runs are visible and saved searches preserve date zone and pagination", async () => {
+  const { renderDiscord, componentCommand, discordModal, modalCommand } =
+    await import("../src/discord-components.ts");
+  const runs = Array.from({ length: 8 }, (_, i) => ({
+    id: `0000000${i}-0000-4000-8000-000000000000`,
+    agentName: "Long run " + "name ".repeat(25) + i,
+    state: "stopped",
+    createdAt: `2026-11-22T0${i}:30:00Z`,
+  }));
+  const api = {
+    origin: "https://lux.test",
+    async request<T>(path: string) {
+      assert.equal(path, "/state");
+      return { agents: [], projects: [], runs } as T;
+    },
+  };
+  const list = await executeDiscordCommand(
+    api,
+    parseDiscordCommand("runs"),
+    "runs-1",
+  );
+  assert(list.card?.kind === "runs");
+  assert.equal(list.card.runs.length, 5);
+  assert.equal(list.card.runs[0]!.id, runs[7]!.id);
+  const json = JSON.stringify(renderDiscord(list, api.origin, "runs-1"));
+  assert.match(json, /Open run/);
+  assert.match(json, /<t:/);
+  assert(!json.includes("select-runs"));
+  const form = discordModal("find-runs").toJSON();
+  const command = modalCommand(
+    form.custom_id,
+    (id) =>
+      ({
+        query: "Long run",
+        date: "2026-11-21",
+        timeZone: "America/New_York",
+      })[id]!,
+  );
+  const filtered = await executeDiscordCommand(
+    api,
+    parseDiscordCommand(command),
+    "query-1",
+  );
+  assert(filtered.card?.kind === "runs");
+  assert.equal(filtered.card.total, 5);
+  const store = new DiscordStore(":memory:", "runs-test");
+  store.add("query-1", command, Date.now());
+  store.finish("query-1", "done");
+  const next = componentCommand("lux:runs-query:query-1:1", [], (id) =>
+    store.command(id),
+  );
+  assert.match(next, /America\/New_York/);
+  const page = await executeDiscordCommand(
+    api,
+    parseDiscordCommand(next),
+    "query-2",
+  );
+  assert(page.card?.kind === "runs");
+  assert.equal(page.card.total, 5);
+  assert.throws(
+    () =>
+      componentCommand("lux:runs-query:missing:1", [], (id) =>
+        store.command(id),
+      ),
+    /expired/,
+  );
+  assert.throws(() =>
+    componentCommand("lux:runs-query:query-1:-1", [], (id) =>
+      store.command(id),
+    ),
+  );
+  await assert.rejects(
+    executeDiscordCommand(
+      api,
+      parseDiscordCommand('runs-search {"date":"2026-02-31"}'),
+      "bad",
+    ),
+  );
+  await assert.rejects(
+    executeDiscordCommand(
+      api,
+      parseDiscordCommand('runs-search {"timeZone":"Invalid/Zone"}'),
+      "bad",
+    ),
+  );
+  store.close();
 });

@@ -3,6 +3,12 @@ import {
   COST_LIMIT_NOTICE,
   runDuration,
 } from "./run-cost-copy.ts";
+import {
+  DISCORD_RUN_PAGE_SIZE,
+  runSearchPageCommand,
+  runSearchSchema,
+} from "./discord-run-list.ts";
+import type { RunSearch } from "./discord-run-list.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
   ActionRowBuilder,
@@ -57,6 +63,8 @@ export type DiscordCard =
   | { kind: "agents"; agents: Agent[]; page: number; total: number }
   | {
       kind: "runs";
+      query?: RunSearch;
+      queryId?: string;
       runs: (Pick<Run, "id" | "state" | "createdAt"> & { agentName: string })[];
       page: number;
       total: number;
@@ -318,28 +326,81 @@ export function renderDiscord(
         link("Open in Lux", `${origin}/#agent/${a.id}`),
       ),
     );
-  } else if (view.kind === "agents" || view.kind === "runs") {
-    const agents = view.kind === "agents";
-    const records = agents ? view.agents : view.runs;
+  } else if (view.kind === "runs") {
     card.addTextDisplayComponents(
       text(
-        `### ${agents ? "Agents" : "Runs"}${view.total > 25 ? `\n${view.page + 1} of ${Math.ceil(view.total / 25)}` : view.total ? "" : agents ? "\nNo agents yet." : "\nNo runs yet."}`,
+        `### Recent runs${view.total > DISCORD_RUN_PAGE_SIZE ? `\n${view.page * DISCORD_RUN_PAGE_SIZE + 1}–${Math.min(view.total, (view.page + 1) * DISCORD_RUN_PAGE_SIZE)} of ${view.total}` : ""}`,
+      ),
+    );
+    if (view.query?.query)
+      card.addTextDisplayComponents(
+        text(`Matching: ${clean(view.query.query, 200)}`),
+      );
+    if (view.query?.date)
+      card.addTextDisplayComponents(
+        text(
+          `Started on ${view.query.date} · ${clean(view.query.timeZone, 100)}`,
+        ),
+      );
+    if (!view.runs.length)
+      card.addTextDisplayComponents(
+        text(view.query ? "No matching runs." : "No runs yet."),
+      );
+    for (const run of view.runs) {
+      const time = Date.parse(run.createdAt);
+      card.addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(
+            text(
+              `**${clean(run.agentName, 200)}**\n${clean(run.state)} · ${Number.isFinite(time) ? `<t:${Math.floor(time / 1000)}:f>` : "Start time unavailable"}`,
+            ),
+          )
+          .setButtonAccessory(button("Open run", `status:${run.id}`)),
+      );
+    }
+    const pageAction = (page: number) =>
+      view.queryId ? `runs-query:${view.queryId}:${page}` : `runs:${page}`;
+    card.addActionRowComponents(
+      row(
+        ...(view.total > DISCORD_RUN_PAGE_SIZE
+          ? [
+              button(
+                "Newer",
+                pageAction(view.page - 1),
+                ButtonStyle.Secondary,
+                view.page === 0,
+              ),
+              button(
+                "Older",
+                pageAction(view.page + 1),
+                ButtonStyle.Secondary,
+                (view.page + 1) * DISCORD_RUN_PAGE_SIZE >= view.total,
+              ),
+            ]
+          : []),
+        button("Find a run", "find-runs"),
+        ...(view.query ? [button("Clear filters", "runs:0")] : []),
+      ),
+    );
+  } else if (view.kind === "agents") {
+    const records = view.agents;
+    card.addTextDisplayComponents(
+      text(
+        `### Agents${view.total > 25 ? `\n${view.page + 1} of ${Math.ceil(view.total / 25)}` : view.total ? "" : "\nNo agents yet."}`,
       ),
     );
     if (records.length) {
       const menu = new StringSelectMenuBuilder()
         .setCustomId(`lux:select-${view.kind}`)
-        .setPlaceholder(agents ? "Choose an agent" : "Choose a run")
+        .setPlaceholder("Choose an agent")
         .addOptions(
           records.map((r) => ({
-            label: safeText("name" in r ? r.name : r.agentName).slice(0, 100),
+            label: safeText(r.name).slice(0, 100),
             value: r.id,
             description:
-              "name" in r
-                ? r.mode === "vanilla"
-                  ? `$${(r.maxCostCents / 100).toFixed(2)} projected cost limit`
-                  : `${r.maxMinutes} minutes · ${r.maxActions} actions`
-                : `${r.state} · ${r.createdAt}`,
+              r.mode === "vanilla"
+                ? `$${(r.maxCostCents / 100).toFixed(2)} projected cost limit`
+                : `${r.maxMinutes} minutes · ${r.maxActions} actions`,
           })),
         );
       card.addActionRowComponents(
@@ -564,8 +625,19 @@ export function decodeDiscordResponse(value: string): CommandResult {
   return { text: value };
 }
 export { secretInput } from "./chat-secret-input.ts";
-export function componentCommand(customId: string, values: string[] = []) {
+export function componentCommand(
+  customId: string,
+  values: string[] = [],
+  savedCommand?: (id: string) => string | undefined,
+) {
   const [prefix, action, target, ...rest] = customId.split(":");
+  if (prefix === "lux" && action === "runs-query") {
+    ensure(rest.length === 1, "Invalid search page.");
+    return runSearchPageCommand(
+      savedCommand?.(z.string().min(1).max(40).parse(target)),
+      rest[0],
+    );
+  }
   if (prefix === "lux" && ["rules", "tool-list"].includes(action || "")) {
     ensure(rest.length === 1, "Invalid page control.");
     return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;
@@ -619,11 +691,32 @@ export function componentCommand(customId: string, values: string[] = []) {
   return `${action} ${z.uuid().parse(target)}`;
 }
 export function discordModal(
-  action: "create" | "edit" | "message",
+  action: "create" | "edit" | "message" | "find-runs",
   target?: string,
   agent?: Agent,
 ) {
   if (action === "create") return createAgentModal();
+  if (action === "find-runs")
+    return new ModalBuilder()
+      .setCustomId("lux:form-find-runs")
+      .setTitle("Find a run")
+      .addLabelComponents(
+        discordField(
+          "query",
+          "Agent name or run ID (optional)",
+          "",
+          200,
+          false,
+        ),
+        discordField(
+          "date",
+          "Started on, YYYY-MM-DD (optional)",
+          "",
+          10,
+          false,
+        ),
+        discordField("timeZone", "Time zone for date", "UTC", 100),
+      );
   z.uuid().parse(target);
   if (action === "edit") {
     ensure(agent, "Agent is unavailable.");
@@ -639,6 +732,10 @@ export function discordModal(
 export function modalCommand(customId: string, get: (id: string) => string) {
   const [prefix, action, target, ...rest] = customId.split(":");
   ensure(prefix === "lux" && !rest.length, "Invalid Lux form.");
+  if (action === "form-find-runs") {
+    ensure(!target, "Invalid search form.");
+    return `runs-search ${JSON.stringify(runSearchSchema.parse({ query: get("query"), date: get("date"), timeZone: get("timeZone") }))}`;
+  }
   if (action === "form-create") {
     ensure(
       !target && !/[|]/.test(get("url") + get("name")),

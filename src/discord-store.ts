@@ -75,6 +75,13 @@ export class DiscordStore {
       )
       .run(key, value);
   }
+  command(id: string) {
+    return (
+      this.db
+        .prepare("SELECT content FROM inbox WHERE id=? AND done=1")
+        .get(id) as { content: string } | undefined
+    )?.content;
+  }
   add(
     id: string,
     content: string,
