@@ -3645,3 +3645,26 @@ textarea,
     gap: 16px;
   }
 }
+
+.run-cost-summary {
+  margin: 16px 0;
+  border-block: 1px solid var(--color-kumo-line);
+  padding: 8px 0;
+}
+.run-cost-line {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.run-cost-line p {
+  margin: 0;
+}
+.run-cost-line button {
+  width: auto;
+  margin-left: auto;
+  gap: 8px;
+}
+.run-cost-summary .run-cost-card {
+  margin: 16px 0 8px;
+}

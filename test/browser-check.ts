@@ -696,6 +696,9 @@ try {
     });
   });
   await page.reload();
+  await page
+    .getByRole("button", { name: "Cost breakdown", exact: true })
+    .click();
   await page.getByRole("heading", { name: "Run cost estimate" }).waitFor();
   assert(
     (await page.locator(".run-cost-card").innerText()).includes("$0.0310"),
