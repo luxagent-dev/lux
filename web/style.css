@@ -3627,3 +3627,21 @@ textarea,
   justify-content: space-between;
   gap: 16px;
 }
+
+.finding-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.finding-comparison section {
+  margin: 0;
+}
+.finding-impact {
+  color: var(--color-kumo-default);
+}
+@media (max-width: 640px) {
+  .finding-comparison {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}

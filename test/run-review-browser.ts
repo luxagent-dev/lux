@@ -187,6 +187,54 @@ try {
       .getByRole("heading", { name: finding.title, exact: true })
       .isVisible(),
   );
+  await screenshotPage.goto(`${app.origin}/#finding/${finding.id}`);
+  await screenshotPage
+    .getByRole("button", { name: "All linked evidence", exact: true })
+    .waitFor();
+  assert.equal(
+    await screenshotPage
+      .getByRole("heading", { name: finding.title, exact: true })
+      .count(),
+    1,
+  );
+  assert.equal(
+    await screenshotPage
+      .getByRole("button", { name: "All linked evidence", exact: true })
+      .getAttribute("aria-expanded"),
+    "false",
+  );
+  await screenshotPage
+    .getByRole("button", { name: "All linked evidence", exact: true })
+    .click();
+  await screenshotPage
+    .getByRole("button", { name: "Technical details", exact: true })
+    .first()
+    .waitFor();
+  await screenshotPage.screenshot({
+    path: `${output}/finding-review.png`,
+    fullPage: true,
+  });
+  reports.push({
+    state: "finding-review",
+    ...(await checkPage(screenshotPage, policy)),
+  });
+  await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: "Evidence temporarily unavailable." },
+    }),
+  );
+  await screenshotPage.reload();
+  await screenshotPage
+    .getByRole("button", { name: "Retry evidence", exact: true })
+    .waitFor();
+  await screenshotPage.unroute(`**/api/runs/${run.id}`);
+  await screenshotPage
+    .getByRole("button", { name: "Retry evidence", exact: true })
+    .click();
+  await screenshotPage
+    .getByRole("button", { name: "All linked evidence", exact: true })
+    .waitFor();
   await screenshotPage.close();
   await app.store.remove("finding", finding.id);
   for (const item of app.store.list("finding"))

@@ -636,7 +636,10 @@ export function Dashboard({
         : route.name === "agent"
           ? "agents"
           : route.name;
-  const page = pageCopy(route, state, detail);
+  const page =
+    route.name === "finding" && queueFinding
+      ? { title: queueFinding.finding.title }
+      : pageCopy(route, state, detail);
   const canCreate =
     ["agents", "runs", "findings", "feed"].includes(route.name) &&
     (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
@@ -2445,16 +2448,39 @@ function FindingView({
     phase: "editing" | "saving";
   }>();
   const [error, setError] = useState("");
-  const [runDetail, setRunDetail] = useState<Detail>();
+  const [evidenceAttempt, setEvidenceAttempt] = useState(0);
+  const [evidenceState, setEvidenceState] = useState<
+    | { state: "loading" }
+    | { state: "ready"; detail: Detail }
+    | { state: "failed"; message: string }
+  >({ state: "loading" });
+  const runDetail =
+    evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [linearOpen, setLinearOpen] = useState(false);
   useEffect(() => {
     if (resumeLinearFindingId === id) setLinearOpen(true);
   }, [resumeLinearFindingId, id]);
   useEffect(() => {
+    let current = true;
+    setEvidenceState({ state: "loading" });
     void request<Detail>(`/api/runs/${finding.runId}`)
-      .then(setRunDetail)
-      .catch(() => setRunDetail(undefined));
-  }, [finding.runId, request]);
+      .then((detail) => {
+        if (current) setEvidenceState({ state: "ready", detail });
+      })
+      .catch((cause) => {
+        if (current)
+          setEvidenceState({
+            state: "failed",
+            message:
+              cause instanceof Error
+                ? cause.message
+                : "Evidence could not be loaded.",
+          });
+      });
+    return () => {
+      current = false;
+    };
+  }, [finding.runId, request, evidenceAttempt]);
   useEffect(() => {
     void request<{
       members: { userId: string; email: string; role: string }[];
@@ -2489,75 +2515,107 @@ function FindingView({
   );
   return (
     <div className="finding-queue-detail">
-      <Link href="#findings">Back to findings</Link>
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
           <div>
-            <h2>{finding.title}</h2>
             <p className="sub">
               {finding.projectName} · {finding.surface}
             </p>
           </div>
         </header>
-        <p className="finding-impact">{finding.actual}</p>
-        {runDetail ? (
-          <>
-            <FindingAttachments
-              finding={finding}
-              evidence={runDetail.evidence}
-              request={request}
-              refresh={() => refresh(true)}
-            />
-            <EvidenceList
-              evidence={runDetail.evidence.filter((item) =>
-                finding.evidenceIds.includes(item.id),
-              )}
-              request={request}
-              defaultOpen
-            />
-          </>
-        ) : null}
+        <p className="finding-impact">{finding.impact || finding.actual}</p>
         <div className="queue-facts">
           <StatusBadge value={finding.status} />
           <StatusBadge value={finding.severity} />
-          <span>{date(finding.createdAt)}</span>
           {finding.resolution ? (
             <StatusBadge value={finding.resolution} />
           ) : null}
         </div>
-        {finding.impact ? (
+        {runDetail ? (
+          <FindingEvidence
+            finding={finding}
+            evidence={runDetail.evidence}
+            expired={runDetail.evidenceExpired}
+          />
+        ) : evidenceState.state === "failed" ? (
+          <div role="alert">
+            <p>{evidenceState.message}</p>
+            <Button
+              variant="secondary"
+              onClick={() => setEvidenceAttempt((value) => value + 1)}
+            >
+              Retry evidence
+            </Button>
+          </div>
+        ) : (
+          <p role="status">Loading evidence…</p>
+        )}
+        <div className="finding-comparison">
           <section>
-            <h3>User impact</h3>
-            <p>{finding.impact}</p>
+            <h3>Expected behavior</h3>
+            <p>{finding.expected || "Not recorded."}</p>
           </section>
-        ) : null}
-        {finding.suggestedFix ? (
           <section>
-            <h3>Suggested fix</h3>
-            <p>{finding.suggestedFix}</p>
+            <h3>Observed behavior</h3>
+            <p>{finding.actual || "Not recorded."}</p>
           </section>
-        ) : null}
-        <section>
-          <h3>Expected behavior</h3>
-          <p>{finding.expected || "Not recorded."}</p>
-        </section>
-        <section>
-          <h3>Why this should work</h3>
-          <p>{finding.basis || "Not recorded."}</p>
-        </section>
+        </div>
         <section>
           <h3>Steps to reproduce</h3>
           <p className="reproduction-steps">
             {finding.steps || "Not recorded."}
           </p>
         </section>
-        <section>
-          <h3>Verification</h3>
-          <p>
-            {finding.verification ||
-              "No separate verification note is recorded."}
-          </p>
-        </section>
+        {finding.suggestedFix ? (
+          <section>
+            <h3>Suggested fix</h3>
+            <p>{finding.suggestedFix}</p>
+          </section>
+        ) : null}
+        {finding.verification ? (
+          <section>
+            <h3>Verification</h3>
+            <p>{finding.verification}</p>
+          </section>
+        ) : null}
+        {finding.basis ? (
+          <Collapsible.Root>
+            <Collapsible.DefaultTrigger>
+              Supporting rationale
+            </Collapsible.DefaultTrigger>
+            <Collapsible.DefaultPanel>
+              <p>{finding.basis}</p>
+            </Collapsible.DefaultPanel>
+          </Collapsible.Root>
+        ) : null}
+        {runDetail &&
+        !runDetail.evidenceExpired &&
+        runDetail.evidence.some((item) =>
+          finding.evidenceIds.includes(item.id),
+        ) ? (
+          <Collapsible.Root className="finding-linked-evidence">
+            <Collapsible.DefaultTrigger>
+              All linked evidence
+            </Collapsible.DefaultTrigger>
+            <Collapsible.DefaultPanel>
+              <EvidenceList
+                evidence={runDetail.evidence.filter((item) =>
+                  finding.evidenceIds.includes(item.id),
+                )}
+                request={request}
+                defaultOpen
+              />
+            </Collapsible.DefaultPanel>
+          </Collapsible.Root>
+        ) : null}
+        {runDetail ? (
+          <FindingAttachments
+            finding={finding}
+            evidence={runDetail.evidence}
+            request={request}
+            refresh={() => refresh(true)}
+          />
+        ) : null}
         <div className="finding-actions">
           <Link href={`/api/findings/${finding.id}/report`}>
             Download report
