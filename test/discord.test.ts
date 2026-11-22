@@ -1156,6 +1156,18 @@ test("Findings open inside the original thread with reproduction and evidence on
   ])
     assert(json.includes(content));
   assert(json.includes(`/#finding/${finding.id}`));
+  const { hasDiscordReceipt } = await import("../src/discord-components.ts");
+  const { createHash } = await import("node:crypto");
+  const finalReceipt = createHash("sha256")
+    .update(`${runId}:final`)
+    .digest("hex")
+    .slice(0, 25);
+  assert(
+    hasDiscordReceipt(
+      renderDiscord(result, api.origin, "find-1"),
+      finalReceipt,
+    ),
+  );
   const next = await executeDiscordCommand(
     api,
     parseDiscordCommand(componentCommand(`lux:findings:${runId}:1`)),

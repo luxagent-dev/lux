@@ -1,5 +1,6 @@
 import {
   discordActivityReceipt,
+  discordFindingReceipt,
   recordedRunActivity,
   discordThreadChannel,
 } from "./discord-run-activity.ts";
@@ -744,7 +745,7 @@ export function renderDiscord(
       row(
         button(
           "Help",
-          `receipt:${receipt}${view?.kind === "activity" ? `:${discordActivityReceipt(view.run.id)}` : ""}`,
+          `receipt:${receipt}${view?.kind === "activity" ? `:${discordActivityReceipt(view.run.id)}` : view?.kind === "findings" ? `:${discordFindingReceipt(view.run.id)}` : ""}`,
         ),
         ...(view?.kind === "help" ||
         view?.kind === "chat-choices" ||

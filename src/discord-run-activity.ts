@@ -18,3 +18,6 @@ export function discordThreadChannel(url?: string | null) {
 
 export const discordActivityReceipt = (runId: string) =>
   createHash("sha256").update(`${runId}:activity`).digest("hex").slice(0, 25);
+
+export const discordFindingReceipt = (runId: string) =>
+  createHash("sha256").update(`${runId}:final`).digest("hex").slice(0, 25);
