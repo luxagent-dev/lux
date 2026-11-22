@@ -159,6 +159,10 @@ try {
         colorScheme,
       });
       await page.goto(`${app.origin}/#run/${run.id}`);
+      assert.equal(
+        await page.locator("html").getAttribute("data-mode"),
+        "dark",
+      );
       await page.getByRole("tab", { name: "Activity", exact: true }).click();
       await page
         .getByRole("button", { name: /browser and network actions/ })
@@ -170,7 +174,8 @@ try {
       await entry.waitFor();
       reports.push({
         width,
-        colorScheme,
+        systemColorScheme: colorScheme,
+        theme: "dark",
         state: "collapsed-evidence",
         ...(await checkPage(page, policy)),
       });
@@ -199,7 +204,8 @@ try {
       );
       reports.push({
         width,
-        colorScheme,
+        systemColorScheme: colorScheme,
+        theme: "dark",
         state: "expanded-evidence",
         ...(await checkPage(page, policy)),
       });
