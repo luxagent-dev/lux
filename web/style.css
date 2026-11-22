@@ -3554,3 +3554,16 @@ textarea,
     font-size: 12px;
   }
 }
+
+.run-outcome-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.run-outcome-heading h2 {
+  margin: 0;
+}
+.run-target {
+  overflow-wrap: anywhere;
+}
