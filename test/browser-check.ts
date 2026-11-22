@@ -1297,6 +1297,10 @@ try {
   await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
   await page.keyboard.press("ArrowDown");
   await page.waitForFunction(
+    () => document.activeElement?.textContent === "Edit and rerun",
+  );
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(
     () => document.activeElement?.textContent === "Export",
   );
   await page.screenshot({
