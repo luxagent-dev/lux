@@ -852,8 +852,9 @@ try {
       },
     });
   });
+  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByRole("button", { name: "Edit and rerun", exact: true })
+    .getByRole("menuitem", { name: "Edit and rerun", exact: true })
     .click();
   await page.getByRole("heading", { name: "Edit and rerun" }).waitFor();
   assert.equal(
@@ -1294,6 +1295,10 @@ try {
     .getByRole("button", { name: "More", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(
+    () => document.activeElement?.textContent === "Edit and rerun",
+  );
   await page.keyboard.press("ArrowDown");
   await page.waitForFunction(
     () => document.activeElement?.textContent === "Export",

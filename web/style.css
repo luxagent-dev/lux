@@ -3761,3 +3761,31 @@ textarea,
     display: none;
   }
 }
+
+.finding-evidence-preview img {
+  height: 240px;
+}
+@media (max-width: 900px) {
+  .detail-head .actions {
+    gap: 8px;
+  }
+  .mobile-menu {
+    bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--color-kumo-canvas);
+  }
+  .mobile-menu-shell[data-view="closed"] {
+    width: 100%;
+    border-radius: 0;
+    border-inline: 0;
+    border-bottom: 0;
+    box-shadow: none;
+  }
+  .mobile-menu-shell:not([data-view="closed"]) {
+    margin-bottom: 8px;
+  }
+  .finding-review-link,
+  .finding-evidence-preview a {
+    min-height: 44px;
+  }
+}

@@ -6,6 +6,7 @@ import {
   MODELS,
   type ModelId,
 } from "../src/models.ts";
+import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { BugFeed, type BugFeedResult } from "./bug-feed.tsx";
@@ -234,6 +235,19 @@ export function Dashboard({
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
+  const { rememberRoute, returnFindingId, returnDisclosures } =
+    useWorkspaceNavigation(
+      route,
+      Boolean(
+        state &&
+        (route.name === "run"
+          ? detail?.run.id === route.id
+          : route.name === "finding"
+            ? queueFinding?.finding.id === route.id
+            : true),
+      ),
+      runTab,
+    );
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [dialog, setDialog] = useState<DialogName>();
@@ -442,11 +456,12 @@ export function Dashboard({
           "/" + window.location.search + window.location.hash,
         );
       const next = routeFromLocation(window.location);
+      const saved = rememberRoute(next);
       setRoute((previous) =>
         JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
       );
       setRunPage(1);
-      setRunTab("overview");
+      setRunTab(saved?.tab || "overview");
     };
     if (!window.location.hash && window.location.pathname === "/")
       window.location.hash = "feed";
@@ -667,7 +682,13 @@ export function Dashboard({
             {route.name === "run" ? (
               <BackLink href="#runs">All runs</BackLink>
             ) : route.name === "finding" ? (
-              <BackLink href="#feed">All fixes</BackLink>
+              queueFinding ? (
+                <BackLink href={`#run/${queueFinding.finding.runId}`}>
+                  Back to run
+                </BackLink>
+              ) : (
+                <BackLink href="#feed">All fixes</BackLink>
+              )
             ) : route.name === "agent" ? (
               <BackLink href="#agents">All agents</BackLink>
             ) : null}
@@ -754,6 +775,8 @@ export function Dashboard({
               ) : (
                 <WorkspaceView
                   route={route}
+                  returnFindingId={returnFindingId}
+                  returnDisclosures={returnDisclosures}
                   state={state}
                   initialFeed={
                     !search &&
@@ -1326,6 +1349,8 @@ function WorkspaceSettings({
 
 function WorkspaceView(props: {
   route: Route;
+  returnFindingId?: string;
+  returnDisclosures?: Record<string, boolean>;
   state: State;
   initialFeed?: BugFeedResult;
   detail?: Detail;
@@ -2992,7 +3017,14 @@ function RunView(
   } = props;
   const { run } = detail;
   const [showContinue, setShowContinue] = useState(false);
-  const [selectedFindingId, setSelectedFindingId] = useState("");
+  const [selectedFindingId, setSelectedFindingId] = useState(
+    props.returnFindingId || "",
+  );
+  const [disclosures, setDisclosures] = useState<Record<string, boolean>>(
+    props.returnDisclosures || {},
+  );
+  const setDisclosure = (name: string, open: boolean) =>
+    setDisclosures((current) => ({ ...current, [name]: open }));
   const terminal = terminalRun(run.state);
   const confirmedCount = detail.findings.filter(
     (finding) => finding.status === "confirmed",
@@ -3064,11 +3096,12 @@ function RunView(
             <StatusBadge value={run.state} />
           </div>
           <p className="run-target">{run.snapshot.project.origin}</p>
-          <p>
-            {run.snapshot.agent.mode === "vanilla"
-              ? `$${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected cost limit`
-              : `${runLimits(run).minutes}-minute limit · ${run.actions} / ${runLimits(run).actionLimit} actions`}
-          </p>
+          {run.snapshot.agent.mode === "vanilla" && !detail.cost ? (
+            <p>
+              ${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected
+              cost limit
+            </p>
+          ) : null}
         </div>
         <div className="actions">
           <Button
@@ -3091,19 +3124,6 @@ function RunView(
               >
                 Run again
               </RunButton>
-              <Button
-                variant="secondary"
-                icon={<EditIcon />}
-                onClick={() =>
-                  openEditor({
-                    type: "agent",
-                    id: run.agentId,
-                    rerun: run.snapshot.agent,
-                  })
-                }
-              >
-                Edit and rerun
-              </Button>
             </>
           ) : null}
           {["stopped", "blocked"].includes(run.state) &&
@@ -3159,6 +3179,22 @@ function RunView(
               render={<Button variant="secondary">More</Button>}
             />
             <DropdownMenu.Content align="end">
+              {run.state === "completed" &&
+              !run.fixCheck &&
+              state.agents.some((agent) => agent.id === run.agentId) ? (
+                <DropdownMenu.Item
+                  icon={<EditIcon />}
+                  onClick={() =>
+                    openEditor({
+                      type: "agent",
+                      id: run.agentId,
+                      rerun: run.snapshot.agent,
+                    })
+                  }
+                >
+                  Edit and rerun
+                </DropdownMenu.Item>
+              ) : null}
               <DropdownMenu.Item href={`/api/runs/${run.id}/export`}>
                 Export
               </DropdownMenu.Item>
@@ -3219,7 +3255,11 @@ function RunView(
       {detail.resources.length ||
       detail.worker ||
       ["stopping", "cleaning"].includes(run.state) ? (
-        <RunCleanup detail={detail} />
+        <RunCleanup
+          detail={detail}
+          open={disclosures.cleanup}
+          onOpenChange={(open) => setDisclosure("cleanup", open)}
+        />
       ) : null}
       {run.deployment ? (
         <p className="hint">
@@ -3234,7 +3274,13 @@ function RunView(
           .
         </p>
       ) : null}
-      {detail.cost ? <RunCostSummary cost={detail.cost} /> : null}
+      {detail.cost ? (
+        <RunCostSummary
+          cost={detail.cost}
+          open={disclosures.cost || false}
+          onOpenChange={(open) => setDisclosure("cost", open)}
+        />
+      ) : null}
       <div className="run-layout">
         <div>
           <Tabs
@@ -3278,6 +3324,8 @@ function RunView(
                 request={request}
                 selectedFindingId={selectedFindingId}
                 selectFinding={setSelectedFindingId}
+                disclosures={disclosures}
+                setDisclosure={setDisclosure}
               />
             ) : null}
             {runTab === "activity" ? (
@@ -3302,8 +3350,15 @@ function RunView(
   );
 }
 
-function RunCostSummary({ cost }: { cost: CostReport }) {
-  const [open, setOpen] = useState(false);
+function RunCostSummary({
+  cost,
+  open,
+  onOpenChange,
+}: {
+  cost: CostReport;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const settled = Boolean(cost.prepaid?.settledAt);
   const unknown =
     !settled && (cost.meteringUnknown || cost.status === "incomplete");
@@ -3313,8 +3368,9 @@ function RunCostSummary({ cost }: { cost: CostReport }) {
   return (
     <Collapsible.Root
       className="run-cost-summary"
+      data-run-disclosure="cost"
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={onOpenChange}
     >
       <section aria-label="Run cost summary">
         <div className="run-cost-line">
@@ -3579,11 +3635,15 @@ function RunOverview({
   request,
   selectedFindingId,
   selectFinding,
+  disclosures,
+  setDisclosure,
 }: {
   detail: Detail;
   request: RequestFn;
   selectedFindingId: string;
   selectFinding: (id: string) => void;
+  disclosures: Record<string, boolean>;
+  setDisclosure: (name: string, open: boolean) => void;
 }) {
   const { run, findings, coverage, evidence } = detail;
   if (run.fixCheck) {
@@ -3692,6 +3752,7 @@ function RunOverview({
               <Link
                 key={finding.id}
                 className="run-finding-option"
+                data-finding-id={finding.id}
                 href={`#finding/${finding.id}`}
                 aria-current={selected?.id === finding.id ? "true" : undefined}
                 onClick={(event) => {
@@ -3720,6 +3781,7 @@ function RunOverview({
           {selected ? (
             <section
               className="run-finding-detail"
+              data-finding-id={selected.id}
               aria-label="Selected finding"
             >
               <h3>{selected.title}</h3>
@@ -3748,7 +3810,12 @@ function RunOverview({
         </div>
       ) : null}
       {suspected.length || pending.length ? (
-        <Collapsible.Root className="run-disclosure">
+        <Collapsible.Root
+          className="run-disclosure"
+          data-run-disclosure="observations"
+          open={disclosures.observations || false}
+          onOpenChange={(open) => setDisclosure("observations", open)}
+        >
           <Collapsible.DefaultTrigger>
             {suspected.length + pending.length}{" "}
             {suspected.length + pending.length === 1
@@ -3790,7 +3857,12 @@ function RunOverview({
         <RunProgress detail={detail} request={request} />
       ) : null}
       {coverage.length ? (
-        <Collapsible.Root className="coverage-checks run-disclosure">
+        <Collapsible.Root
+          className="coverage-checks run-disclosure"
+          data-run-disclosure="checks"
+          open={disclosures.checks || false}
+          onOpenChange={(open) => setDisclosure("checks", open)}
+        >
           <Collapsible.DefaultTrigger>
             Checks ({coverage.length})
           </Collapsible.DefaultTrigger>
@@ -3842,15 +3914,24 @@ function cleanupNeedsAttention(detail: Detail) {
   );
 }
 
-function RunCleanup({ detail }: { detail: Detail }) {
+function RunCleanup({
+  detail,
+  open: savedOpen,
+  onOpenChange,
+}: {
+  detail: Detail;
+  open?: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const { run, resources } = detail;
   const attention = cleanupNeedsAttention(detail);
-  const [open, setOpen] = useState(attention);
+  const open = savedOpen ?? attention;
   const previousAttention = useRef(attention);
   useEffect(() => {
-    if (attention && !previousAttention.current) setOpen(true);
+    if (attention && (!previousAttention.current || savedOpen === undefined))
+      onOpenChange(true);
     previousAttention.current = attention;
-  }, [attention]);
+  }, [attention, onOpenChange, savedOpen]);
   const resourceCleanup = resources.filter(
     (resource) => resource.state !== "complete",
   );
@@ -3867,8 +3948,9 @@ function RunCleanup({ detail }: { detail: Detail }) {
   return (
     <Collapsible.Root
       className="run-disclosure cleanup-disclosure"
+      data-run-disclosure="cleanup"
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={onOpenChange}
     >
       <Collapsible.DefaultTrigger>
         Cleanup {cleanupStatus.toLowerCase()}
@@ -4031,7 +4113,7 @@ function FindingSummaryCard({
   detail: Detail;
 }) {
   return (
-    <section className="finding-summary">
+    <section className="finding-summary" data-finding-id={finding.id}>
       <div className="finding-summary-heading">
         <h3>
           <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
@@ -4053,7 +4135,9 @@ function FindingSummaryCard({
             ? "Confirmed"
             : "Awaiting verification"}
         </span>
-        <Link href={`#finding/${finding.id}`}>Review finding</Link>
+        <Link className="finding-review-link" href={`#finding/${finding.id}`}>
+          Review finding
+        </Link>
       </div>
     </section>
   );

@@ -166,12 +166,64 @@ try {
           })
           .isVisible(),
       );
+      await page
+        .getByRole("link", { name: "Open full report", exact: true })
+        .click();
+      await page
+        .getByRole("heading", {
+          name: "Cart total does not update",
+          exact: true,
+        })
+        .waitFor();
+      await page
+        .getByRole("link", { name: "Back to run", exact: true })
+        .click();
+      await page
+        .getByRole("region", { name: "Selected finding" })
+        .getByRole("heading", {
+          name: "Cart total does not update",
+          exact: true,
+        })
+        .waitFor();
       await page.getByRole("link", { name: new RegExp(finding.title) }).focus();
       await page.keyboard.press("Enter");
       await page
         .getByRole("region", { name: "Selected finding" })
         .getByRole("heading", { name: finding.title, exact: true })
         .waitFor();
+    }
+    if (width === 390) {
+      await page.setViewportSize({ width: 390, height: 640 });
+      const review = page
+        .locator(".finding-summary")
+        .filter({ hasText: "Cart total does not update" })
+        .getByRole("link", { name: "Review finding", exact: true });
+      await review.scrollIntoViewIfNeeded();
+      const top = await page.evaluate(() => window.scrollY);
+      assert(top > 0);
+      await review.click();
+      await page
+        .getByRole("heading", {
+          name: "Cart total does not update",
+          exact: true,
+        })
+        .waitFor();
+      await page
+        .getByRole("link", { name: "Back to run", exact: true })
+        .click();
+      await page
+        .getByRole("heading", { name: "2 confirmed bugs", exact: true })
+        .waitFor();
+      await page.waitForFunction(
+        (expected) => Math.abs(window.scrollY - expected) <= 3,
+        top,
+      );
+      assert(
+        await page.evaluate(() =>
+          document.activeElement?.classList.contains("finding-review-link"),
+        ),
+      );
+      await page.setViewportSize({ width: 390, height: 960 });
     }
     assert.equal(await page.getByRole("tab").count(), 2);
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
