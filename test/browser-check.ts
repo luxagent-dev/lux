@@ -563,7 +563,7 @@ try {
   }
   await page
     .locator(".run-progress")
-    .getByText("Browser action (inspect) /login recorded.", { exact: true })
+    .getByText("Inspected /login", { exact: true })
     .waitFor();
   await page
     .locator(".run-progress")
@@ -571,24 +571,16 @@ try {
     .click();
   await page
     .locator(".run-progress")
-    .getByText("Browser action (navigate) /login recorded.", { exact: true })
+    .getByText("Opened /login", { exact: true })
     .waitFor();
   await page.getByRole("tab", { name: "Activity", exact: true }).click();
   const actionGroup = page.getByRole("button", {
     name: /2 browser and network actions/,
   });
   await actionGroup.waitFor();
-  assert(
-    await page
-      .getByText("Browser action (navigate) /login recorded.")
-      .isHidden(),
-  );
+  assert(await page.getByText("Opened /login").isHidden());
   await actionGroup.click();
-  assert(
-    await page
-      .getByText("Browser action (navigate) /login recorded.")
-      .isVisible(),
-  );
+  assert(await page.getByText("Opened /login").isVisible());
   const activity = page
     .locator(".event")
     .filter({ hasText: "Added to test plan: Login and session persistence" });

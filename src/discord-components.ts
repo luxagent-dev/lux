@@ -15,7 +15,13 @@ import {
   TextDisplayBuilder,
 } from "discord.js";
 import { z } from "zod";
-import { createAgentModal, agentForm, discordField } from "./discord-forms.ts";
+import {
+  createAgentModal,
+  agentForm,
+  discordField,
+  settingsSections,
+  selectedSettingsSection,
+} from "./discord-forms.ts";
 import { ensure } from "./domain.ts";
 import type { Agent, Project, Run } from "./domain.ts";
 import { safeText } from "./discord-commands.ts";
@@ -126,7 +132,9 @@ export function renderDiscord(
               ),
             ]
           : []),
-        ...(view.editable ? [button("Edit", `settings:${agent.id}`)] : []),
+        ...(view.editable
+          ? [button("Advanced settings", `settings:${agent.id}`)]
+          : []),
         // The cancel control carries the delivery receipt without a Help row.
         button("Cancel", `chat-cancel:${view.messageId}:${receipt}`),
       ),
@@ -172,28 +180,17 @@ export function renderDiscord(
       ),
     );
     if (section === "menu") {
-      card.addTextDisplayComponents(
-        text(
-          `Choose a section. All agent settings are available below. The project target stays fixed; create another agent to use another target. Store credentials and project connections in Lux settings.`,
+      card.addActionRowComponents(
+        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+          new StringSelectMenuBuilder()
+            .setCustomId(`lux:select-settings:${a.id}`)
+            .setPlaceholder("Choose a section")
+            .addOptions(settingsSections.map((section) => ({ ...section }))),
         ),
       );
       card.addActionRowComponents(
         row(
-          button("Name, role, task", `basics:${a.id}`),
-          button("Instructions", `instructions:${a.id}`),
-          button("Scope", `rules:${a.id}:0`),
-          button("Limits and mode", `budget:${a.id}`),
-          button("Model", `model:${a.id}`),
-        ),
-        row(
-          button("Schedule", `schedule:${a.id}`),
-          button("Cron and end", `timing:${a.id}`),
-          button("Schedule limits", `schedule_limits:${a.id}`),
-          button("Notifications", `notifications:${a.id}`),
-        ),
-        row(
-          button("MCP tools", `tool-list:${a.id}:0`),
-          button("Guardrails", `guardrails:${a.id}`),
+          button("Check readiness", `preflight:${a.id}`),
           link("Project settings", origin),
         ),
       );
@@ -306,7 +303,7 @@ export function renderDiscord(
     card.addActionRowComponents(
       row(
         button("Start run", `start:${a.id}`, ButtonStyle.Primary),
-        button("Edit", `settings:${a.id}`),
+        button("Advanced settings", `settings:${a.id}`),
         link("Open in Lux", `${origin}/#agent/${a.id}`),
       ),
     );
@@ -557,6 +554,14 @@ export function componentCommand(customId: string, values: string[] = []) {
     return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;
   }
   ensure(prefix === "lux" && !rest.length, "Invalid Lux control.");
+  if (action === "select-settings") {
+    const section = selectedSettingsSection(values);
+    ensure(
+      section === "rules" || section === "tool-list",
+      "Choose an editor from Advanced settings.",
+    );
+    return `${section} ${z.uuid().parse(target)} 0`;
+  }
   if (action === "receipt") return "help";
   if (action === "edit") return `settings ${z.uuid().parse(target)}`;
   if (["help", "commands", "limits"].includes(action || "")) {

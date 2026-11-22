@@ -11,7 +11,7 @@ test("evidence summaries use recorded facts without exposing entered values", ()
   assert.deepEqual(describeEvidence(evidence), {
     action: "Fill field",
     target: "#password",
-    result: "Action recorded",
+    result: "",
   });
   assert.equal(
     describeEvidence({ ...evidence, observation: { status: 404 } }).result,

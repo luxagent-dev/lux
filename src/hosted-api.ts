@@ -1,3 +1,4 @@
+import { displayActivity } from "./activity.ts";
 import { MODELS } from "./models.ts";
 import {
   reviewGithub,
@@ -1600,7 +1601,7 @@ export async function hostedAPI(
       return send(await runCost(store, run));
     if (method === "GET") {
       const cost = await runCost(store, run);
-      const [events, evidence, findings, coverage, resources] =
+      const [savedEvents, evidence, findings, coverage, resources] =
         await Promise.all([
           store.forRun("event", id),
           store.forRun("evidence", id, false),
@@ -1608,6 +1609,7 @@ export async function hostedAPI(
           store.forRun("coverage", id),
           store.forRun("resource", id),
         ]);
+      const events = displayActivity(savedEvents, evidence);
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
       const history = await store.findingHistory(
         run.snapshot.project.id,
