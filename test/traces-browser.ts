@@ -263,16 +263,13 @@ try {
       name: "Details",
       exact: true,
     });
-    assert.equal(await detailsControl.locator("svg").count(), 1);
-    assert.equal(await detailsControl.innerText(), "");
+    assert.equal(await detailsControl.innerText(), "Details");
     await detailsControl.focus();
-    await detailsControl.press("Tab");
-    await page.keyboard.press("Shift+Tab");
-    await page
-      .locator(".kumo-tooltip-popup")
-      .filter({ hasText: "Details" })
-      .waitFor();
-    await detailsControl.press("Escape");
+    assert(
+      await detailsControl.evaluate(
+        (element) => element === document.activeElement,
+      ),
+    );
     assert.equal(
       await inspector.getByText("Completed", { exact: true }).count(),
       0,
@@ -463,9 +460,7 @@ try {
   const touchDetails = touch
     .getByRole("region", { name: "Trace details" })
     .getByRole("button", { name: "Details", exact: true });
-  await touchDetails
-    .locator(".trace-touch-label")
-    .waitFor({ state: "visible" });
+  assert(await touchDetails.isVisible());
   await touchDetails.tap();
   await touch.locator(".trace-inspector pre").first().waitFor();
   await touchDetails.tap();
