@@ -8,7 +8,12 @@ import {
 } from "discord.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { agentForm, agentFormCommand, formSections } from "./discord-forms.ts";
+import {
+  agentForm,
+  agentFormCommand,
+  formSections,
+  selectedSettingsSection,
+} from "./discord-forms.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import {
@@ -21,6 +26,7 @@ import {
   secretInput,
 } from "./discord-components.ts";
 import { pathToFileURL } from "node:url";
+import type { Watch } from "./discord-store.ts";
 import { DiscordStore } from "./discord-store.ts";
 import {
   LuxDiscordAPI,
@@ -66,12 +72,14 @@ export function allowedMessage(
   message: {
     guildId: string | null;
     channelId: string;
+    parentId?: string | null;
     author: { id: string; bot: boolean };
   },
 ) {
   return (
     message.guildId === config.guildId &&
-    message.channelId === config.channelId &&
+    (message.channelId === config.channelId ||
+      message.parentId === config.channelId) &&
     message.author.id === config.userId &&
     !message.author.bot
   );
@@ -111,6 +119,122 @@ export function finalReport(report: RunReport) {
         ["retired", "blocked"].includes(report.worker.state))) ||
     (report.run.state === "blocked" &&
       (!report.worker || ["retired", "blocked"].includes(report.worker.state)))
+  );
+}
+export function discordCommandSource(
+  command: string,
+  source: string | undefined,
+  inThread: boolean,
+) {
+  if (
+    command.startsWith("verify-fix ") ||
+    ((command.startsWith("activity ") || command.startsWith("findings ")) &&
+      !inThread)
+  )
+    return undefined;
+  return source;
+}
+type DiscordDelivery = {
+  edit(id: string, result: CommandResult, receipt: string): Promise<unknown>;
+  send(
+    result: CommandResult,
+    receipt: string,
+    since: number | null,
+  ): Promise<string>;
+};
+// queued -> evaluated -> delivered. New messages wait for their owned destination;
+// edits keep the trusted source channel, and lost responses recover by receipt.
+export async function deliverDiscordResponse(
+  store: DiscordStore,
+  response: ReturnType<DiscordStore["pendingResponses"]>[number],
+  delivery: DiscordDelivery,
+) {
+  const result = decodeDiscordResponse(response.response);
+  result.channelId ||= response.channel_id || undefined;
+  store.replyAttempt(response.id);
+  if (!response.reply_id) {
+    store.reply(
+      response.id,
+      await delivery.send(
+        result,
+        `out-${response.id}`,
+        response.reply_attempt_at,
+      ),
+    );
+  } else {
+    try {
+      if (response.reply_id === response.source_message_id && !result.card)
+        store.reply(
+          response.id,
+          await delivery.send(
+            result,
+            `out-${response.id}`,
+            response.reply_attempt_at,
+          ),
+        );
+      else await delivery.edit(response.reply_id, result, `ack-${response.id}`);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 10008))
+        throw error;
+      store.reply(
+        response.id,
+        await delivery.send(
+          result,
+          `out-${response.id}`,
+          response.reply_attempt_at,
+        ),
+      );
+    }
+    if (response.reply_id === response.source_message_id)
+      store.refreshProgress(response.reply_id);
+  }
+  store.delivered(response.id);
+}
+// Watching -> final: update the existing card, then finish. Only a deleted card
+// needs a replacement; transient transport failures retain the pending watch.
+export async function deliverDiscordWatch(
+  store: DiscordStore,
+  watch: Watch,
+  report: RunReport,
+  origin: string,
+  delivery: {
+    edit(id: string, result: CommandResult, receipt: string): Promise<unknown>;
+    send(
+      result: CommandResult,
+      receipt: string,
+      since: number | null,
+    ): Promise<string>;
+  },
+) {
+  if (report.run.fixCheck && !watch.progress_id) return;
+  const result: CommandResult = {
+    text: reportText(report, origin),
+    channelId: watch.channel_id || undefined,
+    card: { kind: "run", run: report.run, report },
+  };
+  const state = JSON.stringify(
+    renderDiscord(result, origin, `ack-${watch.id}`),
+  );
+  let progress = watch.progress_id;
+  if (progress && watch.last_state !== state) {
+    try {
+      await delivery.edit(progress, result, `ack-${watch.id}`);
+      store.progress(watch.id, state);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 10008))
+        throw error;
+      progress = null;
+    }
+  }
+  if (!finalReport(report)) return;
+  if (progress) {
+    store.notified(watch.id, progress);
+    return;
+  }
+  store.watchAttempt(watch.id);
+  store.notified(
+    watch.id,
+    await delivery.send(result, `end-${watch.id}`, watch.attempt_at),
   );
 }
 export async function immediateDiscordResponse(
@@ -305,13 +429,17 @@ export async function runDiscordBot() {
       ...(run.connected ? {} : { runId: run.runId }),
     };
   }
-  async function previousMessage(nonce: string, since: number) {
+  async function previousMessage(
+    nonce: string,
+    since: number,
+    channelId = config.channelId,
+  ) {
     const after = String(
       (BigInt(Math.max(1420070400000, since - 5000)) - 1420070400000n) << 22n,
     );
     const messages = await discordHistory(
       async (query) =>
-        (await rest.get(Routes.channelMessages(config.channelId), {
+        (await rest.get(Routes.channelMessages(channelId), {
           query,
         })) as ChannelMessage[],
       after,
@@ -329,10 +457,15 @@ export async function runDiscordBot() {
     since?: number | null,
   ) {
     if (since) {
-      const previous = await previousMessage(nonce, since);
+      const previous = await previousMessage(
+        nonce,
+        since,
+        result.channelId || config.channelId,
+      );
       if (previous) return previous;
     }
-    const data = (await rest.post(Routes.channelMessages(config.channelId), {
+    const channelId = result.channelId || config.channelId;
+    const data = (await rest.post(Routes.channelMessages(channelId), {
       body: {
         ...renderDiscord(result, config.origin, nonce),
         nonce: nonce.slice(0, 25),
@@ -342,13 +475,16 @@ export async function runDiscordBot() {
     return data.id;
   }
   async function edit(id: string, result: CommandResult, receipt: string) {
-    await rest.patch(Routes.channelMessage(config.channelId, id), {
-      body: {
-        ...renderDiscord(result, config.origin, receipt),
-        content: null,
-        embeds: [],
+    await rest.patch(
+      Routes.channelMessage(result.channelId || config.channelId, id),
+      {
+        body: {
+          ...renderDiscord(result, config.origin, receipt),
+          content: null,
+          embeds: [],
+        },
       },
-    });
+    );
   }
   function ingest(message: {
     id: string;
@@ -479,6 +615,9 @@ export async function runDiscordBot() {
         const useToken = allowedMessage(config, {
           guildId: interaction.guildId,
           channelId: interaction.channelId!,
+          parentId: interaction.channel?.isThread()
+            ? interaction.channel.parentId
+            : undefined,
           author: interaction.user,
         });
         await interaction.deferUpdate();
@@ -602,7 +741,7 @@ export async function runDiscordBot() {
             result.error || "Lux could not start the fix check.",
           );
         const link = result.link;
-        await interaction.editReply(`Fix check started: ${link}`);
+        await interaction.editReply(`Review fix check: ${link}`);
       } catch (error) {
         const message = safeText(
           error instanceof Error
@@ -636,6 +775,9 @@ export async function runDiscordBot() {
         !allowedMessage(config, {
           guildId: interaction.guildId,
           channelId: interaction.channelId || "",
+          parentId: interaction.channel?.isThread()
+            ? interaction.channel.parentId
+            : undefined,
           author: interaction.user,
         }) ||
         ((interaction.isButton() || interaction.isStringSelectMenu()) &&
@@ -658,13 +800,25 @@ export async function runDiscordBot() {
       if (interaction.isButton() || interaction.isStringSelectMenu()) {
         const [prefix, action, target, rawIndex, ...extra] =
           interaction.customId.split(":");
+        const selectedAction =
+          action === "select-settings"
+            ? selectedSettingsSection(
+                interaction.isStringSelectMenu() ? interaction.values : [],
+              )
+            : action;
         const section =
-          action === "select-rule"
+          selectedAction === "select-rule"
             ? "rule"
-            : formSections.find((s) => s === action);
-        if (action === "create" || action === "message" || section) {
+            : formSections.find((s) => s === selectedAction);
+        if (
+          action === "create" ||
+          action === "find-runs" ||
+          action === "message" ||
+          section
+        ) {
           ensure(prefix === "lux" && !extra.length, "Invalid form control.");
-          if (action !== "create") z.uuid().parse(target);
+          if (action !== "create" && action !== "find-runs")
+            z.uuid().parse(target);
           const index =
             action === "select-rule" && interaction.isStringSelectMenu()
               ? z.coerce
@@ -699,7 +853,10 @@ export async function runDiscordBot() {
             await interaction.showModal(
               section && agent
                 ? agentForm(section, agent, index)
-                : discordModal(action as "create" | "message", target),
+                : discordModal(
+                    action as "create" | "message" | "find-runs",
+                    target,
+                  ),
             );
           } finally {
             clearTimeout(timer);
@@ -710,7 +867,10 @@ export async function runDiscordBot() {
       const command = interaction.isChatInputCommand()
         ? discordSlashCommand(interaction.options)
         : interaction.isModalSubmit()
-          ? interaction.customId === "lux:form-create-v2" ||
+          ? ["lux:form-create-v2", "lux:form-create-v3"].includes(
+              interaction.customId,
+            ) ||
+            interaction.customId.startsWith("lux:form-budget-dollars:") ||
             formSections.some((s) =>
               interaction.customId.startsWith(`lux:form-${s}:`),
             )
@@ -725,6 +885,7 @@ export async function runDiscordBot() {
           : componentCommand(
               interaction.customId,
               interaction.isStringSelectMenu() ? interaction.values : [],
+              (id) => store.command(id),
             );
       const immediate = await immediateDiscordResponse(
         command,
@@ -735,14 +896,17 @@ export async function runDiscordBot() {
         await interaction.reply(immediate);
         return;
       }
-      const source =
+      const source = discordCommandSource(
+        command,
         interaction.isButton() ||
-        interaction.isStringSelectMenu() ||
-        (interaction.isModalSubmit() && interaction.isFromMessage())
+          interaction.isStringSelectMenu() ||
+          (interaction.isModalSubmit() && interaction.isFromMessage())
           ? interaction.message.id
-          : undefined;
+          : undefined,
+        !!interaction.channel?.isThread(),
+      );
       const requestKey =
-        source && /^(start|verify-fix) /.test(command)
+        source && /^(start|confirm-fix|apply-schedule) /.test(command)
           ? createHash("sha256")
               .update(`${source}:${command}`)
               .digest("hex")
@@ -754,6 +918,7 @@ export async function runDiscordBot() {
         Date.now(),
         source,
         requestKey,
+        interaction.channelId || undefined,
       );
       if (source && !interaction.isChatInputCommand())
         await interaction.deferUpdate();
@@ -851,26 +1016,8 @@ export async function runDiscordBot() {
       const row = store.next();
       if (row) {
         try {
-          if (
-            !row.reply_id &&
-            row.source_message_id &&
-            /^(pause|resume|stop|message|agent|settings|rules|tool-list|save-form|create-form) /.test(
-              row.content,
-            )
-          ) {
-            store.replyAttempt(row.id);
+          if (!row.reply_id && row.source_message_id)
             store.reply(row.id, row.source_message_id);
-          } else if (!row.reply_id) {
-            store.replyAttempt(row.id);
-            const reply = await send(
-              {
-                text: "Checking…",
-              },
-              `ack-${row.id}`,
-              row.reply_attempt_at,
-            );
-            store.reply(row.id, reply);
-          }
           if (Date.now() - row.created_at > 10 * 60000 && row.attempts === 0) {
             store.finish(
               row.id,
@@ -899,7 +1046,12 @@ export async function runDiscordBot() {
                         command,
                         row.request_key || row.id,
                       );
-            store.finish(row.id, JSON.stringify(result), result.runId);
+            store.finish(
+              row.id,
+              JSON.stringify(result),
+              result.runId,
+              result.channelId || row.channel_id || undefined,
+            );
           }
         } catch (error) {
           const transient =
@@ -925,42 +1077,7 @@ export async function runDiscordBot() {
         );
       for (const response of pending) {
         try {
-          try {
-            if (
-              response.reply_id === response.source_message_id &&
-              !decodeDiscordResponse(response.response).card
-            ) {
-              const reply = await send(
-                decodeDiscordResponse(response.response),
-                `out-${response.id}`,
-                response.reply_attempt_at,
-              );
-              store.reply(response.id, reply);
-            } else
-              await edit(
-                response.reply_id,
-                decodeDiscordResponse(response.response),
-                `ack-${response.id}`,
-              );
-          } catch (error) {
-            if (
-              !(
-                error instanceof Error &&
-                "code" in error &&
-                error.code === 10008
-              )
-            )
-              throw error;
-            const reply = await send(
-              decodeDiscordResponse(response.response),
-              `out-${response.id}`,
-              response.reply_attempt_at,
-            );
-            store.reply(response.id, reply);
-          }
-          if (response.reply_id === response.source_message_id)
-            store.refreshProgress(response.reply_id);
-          store.delivered(response.id);
+          await deliverDiscordResponse(store, response, { send, edit });
         } catch {
           console.error("Discord response delivery pending", response.id);
         }
@@ -969,37 +1086,10 @@ export async function runDiscordBot() {
       for (const watch of store.watches()) {
         try {
           const report = await api.request<RunReport>(`/runs/${watch.run_id}`);
-          const result: CommandResult = {
-            text: reportText(report, config.origin),
-            card: { kind: "run", run: report.run, report },
-          };
-          const state = JSON.stringify(
-            renderDiscord(result, config.origin, `ack-${watch.id}`),
-          );
-          if (watch.progress_id && watch.last_state !== state) {
-            try {
-              await edit(watch.progress_id, result, `ack-${watch.id}`);
-              store.progress(watch.id, state);
-            } catch (error) {
-              if (
-                !(
-                  error instanceof Error &&
-                  "code" in error &&
-                  error.code === 10008
-                )
-              )
-                throw error;
-              // A deleted progress card must not prevent the final report.
-            }
-          }
-          if (!finalReport(report)) continue;
-          store.watchAttempt(watch.id);
-          const message = await send(
-            result,
-            `end-${watch.id}`,
-            watch.attempt_at,
-          );
-          store.notified(watch.id, message);
+          await deliverDiscordWatch(store, watch, report, config.origin, {
+            edit,
+            send,
+          });
         } catch {
           console.error("Discord final report pending", watch.run_id);
         }

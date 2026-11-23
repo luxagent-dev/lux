@@ -1,9 +1,30 @@
+import { scheduleEnabled, previewSchedule } from "./schedule.ts";
+import {
+  scheduleReviewZone,
+  scheduleFrequency,
+} from "./discord-schedule-review.ts";
+import type { FixReview } from "./fix-check.ts";
+import {
+  recordedRunActivity,
+  discordThreadChannel,
+} from "./discord-run-activity.ts";
+import {
+  DISCORD_RUN_PAGE_SIZE,
+  filterRunSummaries,
+  runSearchSchema,
+} from "./discord-run-list.ts";
+import { DISCORD_RULE_PAGE_SIZE } from "./discord-forms.ts";
 import { chatAgentOption } from "./chat-agent.ts";
 import { previewText } from "./chat-preview.ts";
 import { z } from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
-import { parseFormSave } from "./agent-settings.ts";
+import {
+  parseFormSave,
+  formVersion,
+  agentSettingsRevision,
+} from "./agent-settings.ts";
 import { safeText } from "./discord-text.ts";
+import { reportableFinding } from "./bug-suggestions.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export { safeText } from "./discord-text.ts";
 import type { DiscordCard } from "./discord-components.ts";
@@ -16,6 +37,7 @@ import type {
   Finding,
   Coverage,
   Resource,
+  Activity,
 } from "./domain.ts";
 
 export const discordHelp = `Use /lux to choose a command:
@@ -31,7 +53,7 @@ export type DiscordCommand = { name: string; argument: string };
 export function parseDiscordCommand(text: string): DiscordCommand {
   ensure(
     text.length <=
-      (/^(save-form|create-form|configure) /i.test(text.trim())
+      (/^(save-form|create-form|configure|apply-schedule) /i.test(text.trim())
         ? 100000
         : 12000),
     "Command is too long.",
@@ -57,8 +79,8 @@ export function createInput(argument: string) {
 }
 export function createAgentInput(
   rawUrl: string,
-  rawName: string,
-  rawTask: string,
+  rawName?: string,
+  rawTask?: string,
   rule?: z.infer<typeof ruleSchema>,
 ) {
   const url = new URL(rawUrl.trim().replace(/^<|>$/g, ""));
@@ -70,11 +92,9 @@ export function createAgentInput(
       !url.hash,
     "Use an HTTP(S) URL without credentials, query, or fragment.",
   );
-  const name = rawName.trim(),
-    task = rawTask.trim();
   const agent = agentDraftSchema.parse({
-    name,
-    task,
+    name: rawName === undefined ? url.hostname.slice(0, 200) : rawName.trim(),
+    ...(rawTask === undefined ? {} : { task: rawTask.trim() }),
     rules: rule ? [rule] : [],
     maxFindings: 3,
     intervalMinutes: 0,
@@ -82,6 +102,9 @@ export function createAgentInput(
   return { origin: url.origin, agent };
 }
 export type RunReport = {
+  events?: Activity[];
+  cost?: { totalEstimatedMicros: number; meteringUnknown: boolean };
+  threadUrl?: string | null;
   run: Run;
   findings: Finding[];
   coverage: Coverage[];
@@ -99,7 +122,7 @@ export function reportText(report: RunReport, origin: string) {
     `${safeText(run.snapshot.agent.name)}: ${run.state}.`,
     `Run: ${run.id}`,
     run.fixCheck
-      ? `Fix check: ${run.fixResult?.status === "fixed" ? "fixed; saved assertions passed" : run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
+      ? `Fix check: ${run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "fixed" ? "fixed; saved assertions passed" : run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
       : confirmed.length
         ? `${confirmed.length} confirmed bug(s):\n${confirmed
             .slice(0, 5)
@@ -174,6 +197,7 @@ export class LuxDiscordAPI {
     method = "GET",
     body?: unknown,
     key?: string,
+    headers: Record<string, string> = {},
   ): Promise<T> {
     const response = await fetch(`${this.origin}/api/v1${path}`, {
       method,
@@ -181,6 +205,7 @@ export class LuxDiscordAPI {
         authorization: `Bearer ${this.token}`,
         "content-type": "application/json",
         ...(key ? { "idempotency-key": key } : {}),
+        ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
@@ -205,6 +230,7 @@ export class LuxRequestError extends Error {
   }
 }
 export type CommandResult = {
+  channelId?: string;
   text: string;
   runId?: string;
   card?: DiscordCard;
@@ -212,10 +238,11 @@ export type CommandResult = {
 export async function executeDiscordCommand(
   api: Pick<LuxDiscordAPI, "request" | "origin">,
   input: DiscordCommand,
-  id: string,
+  requestId: string,
 ): Promise<CommandResult> {
   const { name, argument } = input;
-  const key = (step: string) => `discord-${id}-${step}`;
+  const id = requestId;
+  const key = (step: string) => `discord-${requestId}-${step}`;
   const noArgument = () =>
     ensure(!argument, "This command takes no arguments.");
   if (name === "feed") {
@@ -250,22 +277,63 @@ export async function executeDiscordCommand(
       ...(name === "help" ? { card: { kind: "help" as const } } : {}),
     };
   }
-  if (name === "projects" || name === "agents" || name === "runs") {
-    const page = argument
-      ? z.coerce.number().int().min(0).max(100000).parse(argument)
-      : 0;
+  if (
+    name === "projects" ||
+    name === "agents" ||
+    name === "runs" ||
+    name === "runs-search"
+  ) {
+    const search =
+      name === "runs-search"
+        ? runSearchSchema.parse(JSON.parse(argument))
+        : undefined;
+    const page = search
+      ? search.page
+      : argument
+        ? z.coerce.number().int().min(0).max(100000).parse(argument)
+        : 0;
     const state = await api.request<{
       projects: Project[];
       agents: Agent[];
-      runs: (Pick<Run, "id" | "state" | "createdAt"> & { agentName: string })[];
+      runs: (Pick<Run, "id" | "state" | "createdAt"> & {
+        agentName: string;
+        agentId?: string;
+      })[];
     }>("/state");
+    if (name === "agents" && !argument && state.agents.length) {
+      const recent = [...state.runs]
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+        .find((run) => state.agents.some((agent) => agent.id === run.agentId));
+      const agent =
+        (recent && state.agents.find((agent) => agent.id === recent.agentId)) ||
+        [...state.agents].sort(
+          (a, b) =>
+            (b.lastRunAt || Date.parse(b.createdAt)) -
+            (a.lastRunAt || Date.parse(a.createdAt)),
+        )[0]!;
+      const project =
+        state.projects.find((project) => project.id === agent.projectId) ||
+        (await api.request<Project>(`/projects/${agent.projectId}`));
+      const option = chatAgentOption(agent, project);
+      return {
+        text: previewText(option),
+        card: {
+          kind: "chat-preview",
+          agent: option,
+          messageId: id,
+          chooseAnother: true,
+        },
+      };
+    }
+    const runs = filterRunSummaries(state.runs, search);
+    const pageSize = name === "runs" || search ? DISCORD_RUN_PAGE_SIZE : 25;
     const records =
       name === "projects"
         ? state.projects
         : name === "agents"
           ? state.agents
-          : state.runs;
-    const pageCount = Math.max(1, Math.ceil(records.length / 25));
+          : runs;
+    const pageCount = Math.max(1, Math.ceil(records.length / pageSize));
     const currentPage = Math.min(page, pageCount - 1);
     return {
       card:
@@ -275,30 +343,31 @@ export async function executeDiscordCommand(
             ? {
                 kind: "agents",
                 agents: state.agents.slice(
-                  currentPage * 25,
-                  (currentPage + 1) * 25,
+                  currentPage * pageSize,
+                  (currentPage + 1) * pageSize,
                 ),
                 page: currentPage,
                 total: records.length,
               }
             : {
                 kind: "runs",
-                runs: state.runs.slice(
-                  currentPage * 25,
-                  (currentPage + 1) * 25,
+                runs: runs.slice(
+                  currentPage * pageSize,
+                  (currentPage + 1) * pageSize,
                 ),
                 page: currentPage,
                 total: records.length,
+                ...(search ? { query: search, queryId: id } : {}),
               },
       text: records.length
         ? records
-            .slice(currentPage * 25, (currentPage + 1) * 25)
+            .slice(currentPage * pageSize, (currentPage + 1) * pageSize)
             .map((r) => `${r.id} — ${safeText("name" in r ? r.name : r.state)}`)
             .join("\n") +
-          (records.length > (currentPage + 1) * 25
-            ? `\nMore: @Lux ${name} ${currentPage + 1}`
+          (records.length > (currentPage + 1) * pageSize
+            ? `\nMore: @Lux ${search ? `runs-search ${JSON.stringify({ ...search, page: currentPage + 1 })}` : `${name} ${currentPage + 1}`}`
             : "")
-        : `No ${name} yet.`,
+        : `No ${name === "runs-search" ? "runs" : name} yet.`,
     };
   }
   if (["settings", "rules", "tool-list"].includes(name)) {
@@ -308,7 +377,7 @@ export async function executeDiscordCommand(
     const project = await api.request<Project>(`/projects/${agent.projectId}`);
     const size =
       name === "rules"
-        ? Math.ceil(agent.rules.length / 25)
+        ? Math.ceil(agent.rules.length / DISCORD_RULE_PAGE_SIZE)
         : Math.ceil(project.mcps.flatMap((c) => c.tools).length / 5);
     const page = Math.min(
       z.coerce.number().int().min(0).max(100000).parse(rawPage),
@@ -343,28 +412,43 @@ export async function executeDiscordCommand(
     const form =
       name === "create-form"
         ? z
-            .object({
-              url: z.string(),
-              name: z.string(),
-              task: z.string(),
-              path: z.string(),
-              methods: ruleSchema.shape.methods,
-            })
-            .strict()
+            .union([
+              z
+                .object({
+                  url: z.string(),
+                  instructions: z.string().max(4000).default(""),
+                })
+                .strict(),
+              z
+                .object({
+                  url: z.string(),
+                  name: z.string(),
+                  task: z.string(),
+                  path: z.string(),
+                  methods: ruleSchema.shape.methods,
+                })
+                .strict(),
+            ])
             .parse(JSON.parse(argument))
         : undefined;
     const { origin, agent } = form
-      ? createAgentInput(
-          form.url,
-          form.name,
-          form.task,
-          ruleSchema.parse({
-            path: form.path.trim() || "/*",
-            methods: form.methods,
-            purpose: "test",
-            effect: "resource",
-          }),
-        )
+      ? "instructions" in form
+        ? createAgentInput(
+            form.url,
+            undefined,
+            form.instructions.trim() || undefined,
+          )
+        : createAgentInput(
+            form.url,
+            form.name,
+            form.task,
+            ruleSchema.parse({
+              path: form.path.trim() || "/*",
+              methods: form.methods,
+              purpose: "test",
+              effect: "resource",
+            }),
+          )
       : createInput(argument);
     const projects = await api.request<Project[]>("/projects");
     const project =
@@ -391,16 +475,47 @@ export async function executeDiscordCommand(
       text: `${previewText(chatAgentOption(created, project))}\nAgent: ${created.id}\n${api.origin}/#agent/${created.id}`,
     };
   }
-  if (name === "configure" || name === "save-form") {
+  if (
+    name === "configure" ||
+    name === "save-form" ||
+    name === "apply-schedule"
+  ) {
     const boundary = argument.indexOf(" ");
     ensure(boundary > 0, "Use configure <agent ID> <JSON>.");
     const id = uuid.parse(argument.slice(0, boundary));
     const current = await api.request<Agent>(`/agents/${id}`);
+    const application =
+      name === "apply-schedule"
+        ? z
+            .object({
+              form: z.unknown(),
+              base: z.string().regex(/^[a-f0-9]{12}$/),
+              revision: z.string().regex(/^[a-f0-9]{12}$/),
+            })
+            .strict()
+            .parse(JSON.parse(argument.slice(boundary).trim()))
+        : undefined;
+    const formText = application
+      ? JSON.stringify(application.form)
+      : argument.slice(boundary).trim();
+    // The reviewed base is checked atomically by If-Match. Reconstructing the
+    // same input also lets the API receipt recover a save whose response was lost.
+    let appliedForm: unknown;
+    if (application) {
+      const form = z.record(z.string(), z.unknown()).parse(application.form);
+      const section = z
+        .enum(["schedule", "timing", "schedule_limits", "budget"])
+        .parse(form.section);
+      appliedForm = { ...form, version: formVersion(current, section) };
+    }
     let patch: unknown;
     try {
       patch =
-        name === "save-form"
-          ? parseFormSave(argument.slice(boundary).trim(), current)
+        name === "save-form" || application
+          ? parseFormSave(
+              application ? JSON.stringify(appliedForm) : formText,
+              current,
+            )
           : JSON.parse(
               argument
                 .slice(boundary)
@@ -447,19 +562,68 @@ export async function executeDiscordCommand(
       "An agent cannot move to another project.",
     );
 
-    const configured = await api.request<Agent>(
-      `/agents/${id}`,
-      "PUT",
-      agentSchema.parse(
-        Object.fromEntries(
-          Object.entries({ ...current, ...changes }).filter(
-            ([key]) => !cleared.includes(key),
-          ),
+    const input = agentSchema.parse(
+      Object.fromEntries(
+        Object.entries({ ...current, ...changes }).filter(
+          ([key]) => !cleared.includes(key),
         ),
       ),
     );
     const project = await api.request<Project>(
-      `/projects/${configured.projectId}`,
+      `/projects/${current.projectId}`,
+    );
+    const candidate = {
+      ...current,
+      ...input,
+      cronExpression: input.cronExpression,
+      scheduleStartAt: input.scheduleStartAt,
+      scheduleEndAt: input.scheduleEndAt,
+      maxScheduledRuns: input.maxScheduledRuns,
+      maxScheduledMinutes: input.maxScheduledMinutes,
+      maxScheduledCostCents: input.maxScheduledCostCents,
+    };
+    const base = agentSettingsRevision(current, project.origin),
+      revision = agentSettingsRevision(candidate, project.origin);
+    if (application)
+      ensure(
+        application.revision === revision,
+        "These settings changed. Review the schedule again.",
+        409,
+      );
+    if (
+      name === "save-form" &&
+      ["schedule", "timing", "schedule_limits", "budget"].includes(
+        JSON.parse(formText).section,
+      ) &&
+      scheduleEnabled(candidate)
+    ) {
+      const nextRuns = previewSchedule(candidate, Date.now(), 3).map(
+        Date.parse,
+      );
+      ensure(nextRuns.length, "This schedule has no future run.");
+      const confirmation = `apply-schedule ${current.id} ${JSON.stringify({ form: JSON.parse(formText), base, revision })}`;
+      return {
+        text: `${scheduleFrequency(candidate)} · ${scheduleReviewZone(candidate)}\nTarget: ${safeText(project.origin)}\nPer run: ${candidate.maxMinutes} min; projected cost limit $${((candidate.maxCostCents || 0) / 100).toFixed(2)}. Final cost may exceed this limit.\nTo ${scheduleEnabled(current) ? "save" : "enable"}, send: ${confirmation}`,
+        card: {
+          kind: "schedule-review",
+          review: {
+            agent: candidate,
+            target: project.origin,
+            reviewId: requestId,
+            base,
+            revision,
+            nextRuns,
+            wasEnabled: scheduleEnabled(current),
+          },
+        },
+      };
+    }
+    const configured = await api.request<Agent>(
+      `/agents/${id}`,
+      "PUT",
+      input,
+      application ? key("schedule") : undefined,
+      application ? { "if-match": `"${application.base}"` } : undefined,
     );
     return {
       card: {
@@ -471,12 +635,55 @@ export async function executeDiscordCommand(
       text: `${previewText(chatAgentOption(configured, project))}\nAgent: ${configured.id}\n${api.origin}/#agent/${configured.id}`,
     };
   }
-  if (name === "start" || name === "verify-fix") {
+  if (name === "cancel-schedule") {
+    uuid.parse(argument);
+    return { text: "Schedule not changed.", card: { kind: "notice" } };
+  }
+  if (name === "verify-fix") {
+    const findingId = uuid.parse(argument);
+    const review = await api.request<FixReview>(
+      `/findings/${findingId}/verify-fix`,
+    );
+    ensure(
+      discordThreadChannel(review.threadUrl),
+      "The original run thread is not ready. Open the finding in Lux to review verification.",
+      409,
+    );
+    return {
+      text: `Verify the saved procedure on ${safeText(review.target)}.`,
+      channelId: discordThreadChannel(review.threadUrl),
+      card: { kind: "fix-review", review: { ...review, findingId } },
+    };
+  }
+  if (name === "cancel-fix") {
+    uuid.parse(argument);
+    return { text: "Fix check not started.", card: { kind: "notice" } };
+  }
+  if (name === "confirm-fix") {
+    const [findingId, revision, ...extra] = argument.split(/\s+/);
+    uuid.parse(findingId);
+    ensure(!extra.length, "Invalid fix check confirmation.");
+    z.string()
+      .regex(/^[a-f0-9]{24}$/)
+      .parse(revision);
+    const run = await api.request<Run>(
+      `/findings/${findingId}/verify-fix`,
+      "POST",
+      { revision },
+      key("run"),
+    );
+    const report = await api.request<RunReport>(`/runs/${run.id}`);
+    return {
+      text: "Fix verification queued.",
+      runId: run.id,
+      channelId: discordThreadChannel(report.threadUrl),
+      card: { kind: "run", run, report },
+    };
+  }
+  if (name === "start") {
     const target = uuid.parse(argument);
     const run = await api.request<Run>(
-      name === "start"
-        ? `/agents/${target}/runs`
-        : `/findings/${target}/verify-fix`,
+      `/agents/${target}/runs`,
       "POST",
       {},
       key("run"),
@@ -485,6 +692,52 @@ export async function executeDiscordCommand(
       text: `Run accepted: ${run.id}\nState: ${run.state}. I will post the final results here.\n${api.origin}/#run/${run.id}`,
       runId: run.id,
       card: { kind: "run", run },
+    };
+  }
+  if (name === "findings") {
+    const [id, rawPage = "0", ...extra] = argument.split(/\s+/);
+    ensure(!extra.length, "Invalid findings request.");
+    const report = await api.request<RunReport>(`/runs/${uuid.parse(id)}`);
+    const findings = report.findings.filter(reportableFinding);
+    const page = Math.min(
+      z.coerce.number().int().min(0).max(100000).parse(rawPage),
+      Math.max(0, findings.length - 1),
+    );
+    return {
+      text: findings[page]?.title || "No actionable findings saved.",
+      channelId: discordThreadChannel(report.threadUrl),
+      card: {
+        kind: "findings",
+        run: report.run,
+        finding: findings[page],
+        page,
+        total: findings.length,
+      },
+    };
+  }
+  if (name === "activity") {
+    const [runId, rawPage = "0", ...extra] = argument.split(/\s+/);
+    ensure(!extra.length, "Invalid activity request.");
+    const report = await api.request<RunReport>(`/runs/${uuid.parse(runId)}`);
+    const events = recordedRunActivity(report.events);
+    const page = Math.min(
+      z.coerce.number().int().min(0).max(100000).parse(rawPage),
+      Math.max(0, Math.ceil(events.length / 8) - 1),
+    );
+    return {
+      text:
+        events
+          .slice(page * 8, (page + 1) * 8)
+          .map((e) => safeText(e.message))
+          .join("\n") || "No recorded activity yet.",
+      channelId: discordThreadChannel(report.threadUrl),
+      card: {
+        kind: "activity",
+        run: report.run,
+        events: events.slice(page * 8, (page + 1) * 8),
+        page,
+        total: events.length,
+      },
     };
   }
   if (name === "status" || name === "results") {

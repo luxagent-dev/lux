@@ -33,7 +33,7 @@ test("customer token validation and every published operation's permission", () 
 test(
   "customer access, retries, limits, durable records, and cleanup",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
-  async () => {
+  async (t) => {
     const url = process.env.LUX_TEST_DATABASE_URL!;
     assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
     const schema = `customer_${randomUUID().replaceAll("-", "")}`;
@@ -58,6 +58,27 @@ test(
     ])
       process.env[name] = "local-test";
     process.env.LUX_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString("base64");
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const request = new Request(input, init);
+        assert.equal(
+          request.method,
+          "GET",
+          "The customer fixture must not create paid resources",
+        );
+        const target = new URL(request.url);
+        assert.equal(target.hostname, "api.openai.com");
+        assert.match(target.pathname, /^\/v1\/models\//);
+        return Response.json({
+          id: target.pathname.split("/").at(-1),
+          object: "model",
+          created: 1,
+          owned_by: "test",
+        });
+      },
+    );
     const pool = database();
     await migrate(pool);
     const owner = `clerk:customer_${randomUUID()}`,
@@ -108,12 +129,14 @@ test(
         body?: unknown,
         key = randomUUID(),
         permissions = access.scopes,
+        extraHeaders: Record<string, string> = {},
       ) => {
         const request = new Request(`https://lux.test/api/v1${path}`, {
           method,
           headers: {
             "content-type": "application/json",
             "idempotency-key": key,
+            ...extraHeaders,
           },
           body: body === undefined ? undefined : JSON.stringify(body),
         });
@@ -185,6 +208,35 @@ test(
           maxActions: 40,
           intervalMinutes: 0,
         }),
+      );
+      const settingsRead = await api(`/agents/${agent.id}`);
+      const etag = settingsRead.headers.get("etag");
+      assert.match(etag!, /^"[a-f0-9]{12}"$/);
+      const reviewed = agentSchema.parse({
+        ...agent,
+        task: "Reviewed assignment",
+      });
+      const editKey = randomUUID();
+      const edit = () =>
+        api(`/agents/${agent.id}`, "PUT", reviewed, editKey, access.scopes, {
+          "if-match": etag!,
+        });
+      assert.equal((await edit()).status, 200);
+      assert.equal((await edit()).headers.get("Idempotency-Replayed"), "true");
+      await assert.rejects(
+        api(
+          `/agents/${agent.id}`,
+          "PUT",
+          agentSchema.parse(agent),
+          randomUUID(),
+          access.scopes,
+          { "if-match": etag! },
+        ),
+        /changed/,
+      );
+      assert.equal(
+        (await store.get("agent", agent.id)).task,
+        "Reviewed assignment",
       );
       await store.update("agent", agent.id, { maxActions: 41 });
       await assert.rejects(

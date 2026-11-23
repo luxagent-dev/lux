@@ -1,34 +1,69 @@
 import {
+  scheduleFrequency,
+  scheduleReviewZone,
+} from "./discord-schedule-review.ts";
+import type { DiscordScheduleReview } from "./discord-schedule-review.ts";
+import { scheduledRunLimit } from "./schedule-limits.ts";
+import type { FixReview } from "./fix-check.ts";
+import {
+  discordActivityReceipt,
+  discordFindingReceipt,
+  recordedRunActivity,
+  discordThreadChannel,
+} from "./discord-run-activity.ts";
+import {
   COST_LIMIT_LABEL,
   COST_LIMIT_NOTICE,
   runDuration,
 } from "./run-cost-copy.ts";
+import {
+  DISCORD_RUN_PAGE_SIZE,
+  runSearchPageCommand,
+  runSearchSchema,
+} from "./discord-run-list.ts";
+import type { RunSearch } from "./discord-run-list.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
+  SectionBuilder,
   MessageFlags,
   ModalBuilder,
   StringSelectMenuBuilder,
   TextDisplayBuilder,
 } from "discord.js";
 import { z } from "zod";
-import { createAgentModal, agentForm, discordField } from "./discord-forms.ts";
+import {
+  createAgentModal,
+  agentForm,
+  discordField,
+  settingsSections,
+  DISCORD_RULE_PAGE_SIZE,
+  selectedSettingsSection,
+} from "./discord-forms.ts";
 import { ensure } from "./domain.ts";
-import type { Agent, Project, Run } from "./domain.ts";
-import { safeText } from "./discord-commands.ts";
+import type { Agent, Project, Run, Activity, Finding } from "./domain.ts";
+import { safeText } from "./discord-text.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import type { ChatAgent } from "./chat-run.ts";
 import { chatAgentHasLimits } from "./chat-preview.ts";
 
 export type DiscordCard =
   | {
+      kind: "activity";
+      run: Run;
+      events: Activity[];
+      page: number;
+      total: number;
+    }
+  | {
       kind: "chat-preview";
       agent: ChatAgent;
       messageId: string;
       editable?: boolean;
+      chooseAnother?: boolean;
     }
   | {
       kind: "chat-choices";
@@ -36,6 +71,9 @@ export type DiscordCard =
       messageId: string;
       more: boolean;
     }
+  | { kind: "schedule-review"; review: DiscordScheduleReview }
+  | { kind: "fix-review"; review: FixReview }
+  | { kind: "notice" }
   | { kind: "help" }
   | {
       kind: "settings";
@@ -48,12 +86,22 @@ export type DiscordCard =
   | { kind: "agents"; agents: Agent[]; page: number; total: number }
   | {
       kind: "runs";
+      query?: RunSearch;
+      queryId?: string;
       runs: (Pick<Run, "id" | "state" | "createdAt"> & { agentName: string })[];
       page: number;
       total: number;
     }
+  | {
+      kind: "findings";
+      run: Run;
+      finding?: Finding;
+      page: number;
+      total: number;
+      mention?: string;
+    }
   | { kind: "projects"; projects: Project[] }
-  | { kind: "run"; run: Run; report?: RunReport };
+  | { kind: "run"; run: Run; report?: RunReport; mention?: string };
 const text = (value: string) => new TextDisplayBuilder().setContent(value);
 const button = (
   label: string,
@@ -86,7 +134,84 @@ export function renderDiscord(
   const view = result.card;
   if (!view)
     card.addTextDisplayComponents(text(safeText(result.text).slice(0, 3300)));
-  else if (view.kind === "chat-preview") {
+  else if (view.kind === "notice")
+    card.addTextDisplayComponents(text(safeText(result.text)));
+  else if (view.kind === "schedule-review") {
+    const r = view.review,
+      a = r.agent,
+      limit = scheduledRunLimit(a);
+    card.addTextDisplayComponents(
+      text(
+        `### Review schedule\n${clean(a.name, 150)}\n${clean(r.target, 250)}\n**${clean(scheduleFrequency(a), 150)}** · ${clean(scheduleReviewZone(a))}${a.cronExpression ? `\nCron: ${clean(a.cronExpression, 150)}` : ""}`,
+      ),
+    );
+    card.addTextDisplayComponents(
+      text(
+        [
+          ...(r.wasEnabled
+            ? ["Current schedule stays active until you save."]
+            : []),
+          `${runDuration(a.maxMinutes)} per run · ${COST_LIMIT_LABEL}: ${a.maxCostCents ? `$${(a.maxCostCents / 100).toFixed(2)}` : "Not configured"}\n${COST_LIMIT_NOTICE}`,
+          ...(limit ? [`At most ${limit} total scheduled runs.`] : []),
+          `${a.scheduleWindow.maxRunsPerMonth} runs per month.`,
+          ...(!a.cronExpression
+            ? [
+                `Window: ${a.scheduleWindow.days.map((day) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]).join(", ")} ${a.scheduleWindow.start}–${a.scheduleWindow.end} UTC.`,
+              ]
+            : []),
+          ...(a.scheduleStartAt
+            ? [
+                `Starts <t:${Math.floor(Date.parse(a.scheduleStartAt) / 1000)}:F>.`,
+              ]
+            : []),
+          ...(a.scheduleEndAt
+            ? [`Ends <t:${Math.floor(Date.parse(a.scheduleEndAt) / 1000)}:F>.`]
+            : !limit
+              ? ["Runs until disabled."]
+              : []),
+          ...(a.maxScheduledMinutes
+            ? [`Schedule time capacity: ${a.maxScheduledMinutes} min.`]
+            : []),
+          ...(a.maxScheduledCostCents
+            ? [
+                `Schedule projected cost capacity: $${(a.maxScheduledCostCents / 100).toFixed(2)}.`,
+              ]
+            : []),
+          ...(a.stopOnFinding ? ["Stops after a finding."] : []),
+          `**Next runs**\n${r.nextRuns.map((time) => `<t:${Math.floor(time / 1000)}:F>`).join("\n")}`,
+        ].join("\n"),
+      ),
+    );
+    card.addActionRowComponents(
+      row(
+        button(
+          r.wasEnabled ? "Save schedule" : "Enable schedule",
+          `confirm-schedule:${r.reviewId}:${r.base}.${r.revision}`,
+          ButtonStyle.Primary,
+          !a.maxCostCents,
+        ),
+        button("Cancel", `cancel-schedule:${a.id}`),
+      ),
+    );
+  } else if (view.kind === "fix-review") {
+    const r = view.review;
+    card.addTextDisplayComponents(
+      text(
+        `### Verify fix\n${clean(r.name, 150)}\n${clean(r.target, 300)}\n${runDuration(r.maxMinutes)} · ${COST_LIMIT_LABEL}: ${r.maxCostCents ? `$${(r.maxCostCents / 100).toFixed(2)}` : "Not configured"}\n${COST_LIMIT_NOTICE}\nReplay up to ${r.maxActions} saved actions.`,
+      ),
+    );
+    card.addActionRowComponents(
+      row(
+        button(
+          "Start verification",
+          `confirm-fix:${r.findingId}:${r.revision}`,
+          ButtonStyle.Primary,
+          !r.maxCostCents,
+        ),
+        button("Cancel", `cancel-fix:${r.findingId}`),
+      ),
+    );
+  } else if (view.kind === "chat-preview") {
     const agent = view.agent;
     const ready = chatAgentHasLimits(agent);
     const target = new URL(agent.target);
@@ -99,22 +224,21 @@ export function renderDiscord(
       500,
     );
     card.addTextDisplayComponents(
-      text(
-        `### ${ready ? "Start" : "Review"} ${clean(agent.name, 150)}?\n[${label}](${destination})`,
-      ),
+      text(`### ${clean(agent.name, 150)}`),
       text(clean(agent.task, 1800)),
     );
     if (ready) {
       const duration = runDuration(agent.maxMinutes);
       card.addTextDisplayComponents(
         text(
-          `**Time limit**\n${duration}\n\n**${COST_LIMIT_LABEL}**\n$${(agent.maxCostCents / 100).toFixed(2)}\n${COST_LIMIT_NOTICE}`,
+          `[${label}](${destination})\n${duration} · **${COST_LIMIT_LABEL}:** $${(agent.maxCostCents / 100).toFixed(2)}\n${COST_LIMIT_NOTICE}`,
         ),
       );
     } else {
-      card.addTextDisplayComponents(text("Set run limits in Lux to start."));
+      card.addTextDisplayComponents(
+        text(`[${label}](${destination})\nSet run limits in Lux to start.`),
+      );
     }
-    card.addSeparatorComponents((separator) => separator);
     card.addActionRowComponents(
       row(
         ...(ready
@@ -126,9 +250,15 @@ export function renderDiscord(
               ),
             ]
           : []),
-        ...(view.editable ? [button("Edit", `settings:${agent.id}`)] : []),
-        // The cancel control carries the delivery receipt without a Help row.
-        button("Cancel", `chat-cancel:${view.messageId}:${receipt}`),
+        ...(view.editable && !view.chooseAnother
+          ? [button("Advanced settings", `settings:${agent.id}:${receipt}`)]
+          : []),
+        // A contextual control carries the delivery receipt without a separate Help row.
+        ...(view.chooseAnother
+          ? [button("Choose another", `choose-agent:${receipt}`)]
+          : view.editable
+            ? []
+            : [button("Cancel", `chat-cancel:${view.messageId}:${receipt}`)]),
       ),
     );
   } else if (view.kind === "chat-choices") {
@@ -158,7 +288,7 @@ export function renderDiscord(
     );
     card.addActionRowComponents(
       row(
-        button("Run an agent", "agents:0", ButtonStyle.Primary),
+        button("Run an agent", "agents-latest", ButtonStyle.Primary),
         button("Create agent", "create", ButtonStyle.Primary),
         button("Runs", "runs:0"),
       ),
@@ -168,57 +298,50 @@ export function renderDiscord(
     const { agent: a, project, section, page } = view;
     card.addTextDisplayComponents(
       text(
-        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs. Stop an active run before editing. Saving an interval or cron expression enables repeated runs.`,
+        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs. Stop an active run before editing.`,
       ),
     );
     if (section === "menu") {
-      card.addTextDisplayComponents(
-        text(
-          `Choose a section. All agent settings are available below. The project target stays fixed; create another agent to use another target. Store credentials and project connections in Lux settings.`,
+      card.addActionRowComponents(
+        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+          new StringSelectMenuBuilder()
+            .setCustomId(`lux:select-settings:${a.id}`)
+            .setPlaceholder("Choose a section")
+            .addOptions(settingsSections.map((section) => ({ ...section }))),
         ),
       );
       card.addActionRowComponents(
         row(
-          button("Name, role, task", `basics:${a.id}`),
-          button("Instructions", `instructions:${a.id}`),
-          button("Scope", `rules:${a.id}:0`),
-          button("Limits and mode", `budget:${a.id}`),
-          button("Model", `model:${a.id}`),
-        ),
-        row(
-          button("Schedule", `schedule:${a.id}`),
-          button("Cron and end", `timing:${a.id}`),
-          button("Schedule limits", `schedule_limits:${a.id}`),
-          button("Notifications", `notifications:${a.id}`),
-        ),
-        row(
-          button("MCP tools", `tool-list:${a.id}:0`),
-          button("Guardrails", `guardrails:${a.id}`),
+          button("Check readiness", `preflight:${a.id}`),
           link("Project settings", origin),
         ),
       );
     } else if (section === "rules") {
-      const records = a.rules.slice(page * 25, (page + 1) * 25);
+      const records = a.rules.slice(
+        page * DISCORD_RULE_PAGE_SIZE,
+        (page + 1) * DISCORD_RULE_PAGE_SIZE,
+      );
       card.addTextDisplayComponents(
         text(
-          `### Scope rules${a.rules.length > 25 ? `\n${page + 1} of ${Math.ceil(a.rules.length / 25)}` : ""}`,
+          `### Scope rules${a.rules.length > DISCORD_RULE_PAGE_SIZE ? `\n${page + 1} of ${Math.ceil(a.rules.length / DISCORD_RULE_PAGE_SIZE)}` : ""}`,
         ),
       );
-      if (records.length)
-        card.addActionRowComponents(
-          new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-            new StringSelectMenuBuilder()
-              .setCustomId(`lux:select-rule:${a.id}`)
-              .setPlaceholder("Choose a scope rule")
-              .addOptions(
-                records.map((r, i) => ({
-                  label: `${page * 25 + i + 1}. ${r.path}`.slice(0, 100),
-                  description: `${r.methods.join(", ")} · ${r.purpose} · ${r.effect}`,
-                  value: String(page * 25 + i),
-                })),
+      for (const [index, rule] of records.entries()) {
+        card.addSectionComponents(
+          new SectionBuilder()
+            .addTextDisplayComponents(
+              text(
+                `**${clean(rule.path, 160)}**\n${rule.methods.join(", ")} · ${rule.purpose === "test" ? "Test" : "Support only"}\n${rule.effect === "session" ? "Session changes" : "Resource changes"}${a.requireCleanup && rule.effect === "resource" ? "; cleanup registration required" : ""}`,
               ),
-          ),
+            )
+            .setButtonAccessory(
+              button(
+                "Edit rule",
+                `rule:${a.id}:${page * DISCORD_RULE_PAGE_SIZE + index}`,
+              ),
+            ),
         );
+      }
       card.addActionRowComponents(
         row(
           button(
@@ -227,7 +350,8 @@ export function renderDiscord(
             ButtonStyle.Primary,
             a.rules.length >= 100,
           ),
-          ...(a.rules.length > 25
+          button("Guardrails", `guardrails:${a.id}`),
+          ...(a.rules.length > DISCORD_RULE_PAGE_SIZE
             ? [
                 button(
                   "Previous",
@@ -239,7 +363,7 @@ export function renderDiscord(
                   "Next",
                   `rules:${a.id}:${page + 1}`,
                   ButtonStyle.Secondary,
-                  (page + 1) * 25 >= a.rules.length,
+                  (page + 1) * DISCORD_RULE_PAGE_SIZE >= a.rules.length,
                 ),
               ]
             : []),
@@ -306,32 +430,85 @@ export function renderDiscord(
     card.addActionRowComponents(
       row(
         button("Start run", `start:${a.id}`, ButtonStyle.Primary),
-        button("Edit", `settings:${a.id}`),
+        button("Advanced settings", `settings:${a.id}`),
         link("Open in Lux", `${origin}/#agent/${a.id}`),
       ),
     );
-  } else if (view.kind === "agents" || view.kind === "runs") {
-    const agents = view.kind === "agents";
-    const records = agents ? view.agents : view.runs;
+  } else if (view.kind === "runs") {
     card.addTextDisplayComponents(
       text(
-        `### ${agents ? "Agents" : "Runs"}${view.total > 25 ? `\n${view.page + 1} of ${Math.ceil(view.total / 25)}` : view.total ? "" : agents ? "\nNo agents yet." : "\nNo runs yet."}`,
+        `### Recent runs${view.total > DISCORD_RUN_PAGE_SIZE ? `\n${view.page * DISCORD_RUN_PAGE_SIZE + 1}–${Math.min(view.total, (view.page + 1) * DISCORD_RUN_PAGE_SIZE)} of ${view.total}` : ""}`,
+      ),
+    );
+    if (view.query?.query)
+      card.addTextDisplayComponents(
+        text(`Matching: ${clean(view.query.query, 200)}`),
+      );
+    if (view.query?.date)
+      card.addTextDisplayComponents(
+        text(
+          `Started on ${view.query.date} · ${clean(view.query.timeZone, 100)}`,
+        ),
+      );
+    if (!view.runs.length)
+      card.addTextDisplayComponents(
+        text(view.query ? "No matching runs." : "No runs yet."),
+      );
+    for (const run of view.runs) {
+      const time = Date.parse(run.createdAt);
+      card.addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(
+            text(
+              `**${clean(run.agentName, 200)}**\n${clean(run.state)} · ${Number.isFinite(time) ? `<t:${Math.floor(time / 1000)}:f>` : "Start time unavailable"}`,
+            ),
+          )
+          .setButtonAccessory(button("Open run", `status:${run.id}`)),
+      );
+    }
+    const pageAction = (page: number) =>
+      view.queryId ? `runs-query:${view.queryId}:${page}` : `runs:${page}`;
+    card.addActionRowComponents(
+      row(
+        ...(view.total > DISCORD_RUN_PAGE_SIZE
+          ? [
+              button(
+                "Newer",
+                pageAction(view.page - 1),
+                ButtonStyle.Secondary,
+                view.page === 0,
+              ),
+              button(
+                "Older",
+                pageAction(view.page + 1),
+                ButtonStyle.Secondary,
+                (view.page + 1) * DISCORD_RUN_PAGE_SIZE >= view.total,
+              ),
+            ]
+          : []),
+        button("Find a run", "find-runs"),
+        ...(view.query ? [button("Clear filters", "runs:0")] : []),
+      ),
+    );
+  } else if (view.kind === "agents") {
+    const records = view.agents;
+    card.addTextDisplayComponents(
+      text(
+        `### Agents${view.total > 25 ? `\n${view.page + 1} of ${Math.ceil(view.total / 25)}` : view.total ? "" : "\nNo agents yet."}`,
       ),
     );
     if (records.length) {
       const menu = new StringSelectMenuBuilder()
         .setCustomId(`lux:select-${view.kind}`)
-        .setPlaceholder(agents ? "Choose an agent" : "Choose a run")
+        .setPlaceholder("Choose an agent")
         .addOptions(
           records.map((r) => ({
-            label: safeText("name" in r ? r.name : r.agentName).slice(0, 100),
+            label: safeText(r.name).slice(0, 100),
             value: r.id,
             description:
-              "name" in r
-                ? r.mode === "vanilla"
-                  ? `$${(r.maxCostCents / 100).toFixed(2)} projected cost limit`
-                  : `${r.maxMinutes} minutes · ${r.maxActions} actions`
-                : `${r.state} · ${r.createdAt}`,
+              r.mode === "vanilla"
+                ? `$${(r.maxCostCents / 100).toFixed(2)} projected cost limit`
+                : `${r.maxMinutes} minutes · ${r.maxActions} actions`,
           })),
         );
       card.addActionRowComponents(
@@ -355,6 +532,105 @@ export function renderDiscord(
           ),
         );
     }
+  } else if (view.kind === "findings") {
+    const finding = view.finding;
+    card.addTextDisplayComponents(
+      text(
+        `${view.mention ? `<@${view.mention}>\n` : ""}${view.run.state.charAt(0).toUpperCase() + view.run.state.slice(1)} · ${clean(view.run.snapshot.agent.name, 150)}${view.total ? ` · ${view.page + 1} of ${view.total}` : ""}`,
+      ),
+    );
+    if (finding) {
+      card.addTextDisplayComponents(
+        text(
+          `### ${clean(finding.title, 200)}\n${clean(finding.severity)} · ${finding.status === "confirmed" ? "Confirmed bug" : finding.status === "duplicate" ? "Recurrence" : "Suggested fix"}`,
+        ),
+      );
+      card.addTextDisplayComponents(
+        text(
+          [
+            ...(finding.impact ? [clean(finding.impact, 400)] : []),
+            `**Reproduce**\n${clean(finding.steps || "See the saved report for reproduction.", 800)}`,
+            `**Actual**\n${clean(finding.actual || "See report", 350)}`,
+            `**Expected**\n${clean(finding.expected || "See report", 350)}`,
+            ...(finding.suggestedFix
+              ? [`**Suggested fix**\n${clean(finding.suggestedFix, 500)}`]
+              : []),
+          ].join("\n\n"),
+        ),
+      );
+      card.addActionRowComponents(
+        row(
+          link(
+            "View evidence",
+            `${origin}/#finding/${finding.duplicateOf || finding.id}`,
+          ),
+          button(
+            "Verify fix",
+            `verify-fix:${finding.duplicateOf || finding.id}`,
+            ButtonStyle.Secondary,
+            !finishedRun(view.run) || finding.status !== "confirmed",
+          ),
+        ),
+      );
+    } else card.addTextDisplayComponents(text("No actionable findings saved."));
+    if (view.total > 1)
+      card.addActionRowComponents(
+        row(
+          button(
+            "Previous finding",
+            `findings:${view.run.id}:${Math.max(0, view.page - 1)}`,
+            ButtonStyle.Secondary,
+            view.page === 0,
+          ),
+          button(
+            "Next finding",
+            `findings:${view.run.id}:${view.page + 1}`,
+            ButtonStyle.Secondary,
+            view.page + 1 >= view.total,
+          ),
+        ),
+      );
+    card.addActionRowComponents(
+      row(link("View report", `${origin}/#run/${view.run.id}`)),
+    );
+  } else if (view.kind === "activity") {
+    card.addTextDisplayComponents(
+      text(
+        `### ${clean(view.run.snapshot.agent.name, 150)} activity${view.total > 8 ? `\n${view.page + 1} of ${Math.ceil(view.total / 8)}` : ""}`,
+      ),
+    );
+    card.addTextDisplayComponents(
+      text(
+        view.events.length
+          ? view.events
+              .map(
+                (event) =>
+                  `${Number.isFinite(Date.parse(event.createdAt)) ? `<t:${Math.floor(Date.parse(event.createdAt) / 1000)}:t>` : "Time unavailable"} · ${clean(event.message, 240)}`,
+              )
+              .join("\n")
+          : "No recorded activity yet.",
+      ),
+    );
+    if (view.total > 8)
+      card.addActionRowComponents(
+        row(
+          button(
+            "Newer",
+            `activity:${view.run.id}:${view.page - 1}`,
+            ButtonStyle.Secondary,
+            view.page === 0,
+          ),
+          button(
+            "Older",
+            `activity:${view.run.id}:${view.page + 1}`,
+            ButtonStyle.Secondary,
+            (view.page + 1) * 8 >= view.total,
+          ),
+        ),
+      );
+    card.addActionRowComponents(
+      row(link("View report", `${origin}/#run/${view.run.id}`)),
+    );
   } else if (view.kind === "projects") {
     card.addTextDisplayComponents(
       text(
@@ -377,10 +653,144 @@ export function renderDiscord(
       report?.findings.filter((f) => f.status === "suspected") || [];
     card.addTextDisplayComponents(
       text(
-        `### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
+        `${view.mention ? `<@${view.mention}>\n` : ""}### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
       ),
     );
-    if (run.snapshot.agent.mode === "vanilla") {
+    const compactComplete =
+      run.state === "completed" && !run.fixCheck && !!report;
+    const failure = run.state === "failed" && !run.fixCheck;
+    const verification = !!run.fixCheck;
+    if (verification) {
+      const verdict =
+        run.state === "completed" && !run.uncertainWrite
+          ? run.fixResult?.status
+          : undefined;
+      card.addTextDisplayComponents(
+        text(
+          ended
+            ? verdict === "fixed"
+              ? "**Fixed**\nSaved assertion passed."
+              : verdict === "still_failing"
+                ? "**Still failing**\nThe recorded bug is still present."
+                : "**Inconclusive**\nThe saved procedure did not produce a verified verdict."
+            : "Replaying the saved procedure.",
+        ),
+      );
+      if (run.error || run.stopReason)
+        card.addTextDisplayComponents(
+          text(clean(run.error || run.stopReason!, 500)),
+        );
+      card.addActionRowComponents(
+        row(
+          link(
+            "Original finding",
+            `${origin}/#finding/${run.fixCheck!.findingId}`,
+          ),
+        ),
+      );
+    } else if (failure) {
+      card.addTextDisplayComponents(
+        text(
+          `**${clean(run.error || run.stopReason || "The run ended before it could finish.", 700)}**`,
+        ),
+      );
+      const saved = report?.findings.length;
+      const outstanding = report?.resources.filter(
+        (r) => r.state !== "complete",
+      ).length;
+      if (saved !== undefined)
+        card.addTextDisplayComponents(
+          text(
+            `${saved} saved ${saved === 1 ? "finding" : "findings"}.${outstanding ? `\n${outstanding} resources outstanding.` : ""}`,
+          ),
+        );
+      card.addActionRowComponents(
+        row(
+          button("Review retry", `agent:${run.agentId}`, ButtonStyle.Primary),
+          ...(saved ? [button("Open findings", `findings:${run.id}:0`)] : []),
+        ),
+      );
+    } else if (run.state === "blocked") {
+      card.addTextDisplayComponents(
+        text(
+          `**${clean(run.error || run.stopReason || "The run needs attention.", 700)}**`,
+        ),
+      );
+      const canReplay = run.snapshot.agent.mode !== "vanilla" || !!run.fixCheck;
+      const resumable =
+        canReplay &&
+        !!report?.worker &&
+        ["queued", "launching", "active"].includes(report.worker.state);
+      const closable = canReplay && report?.worker?.state === "retired";
+      card.addTextDisplayComponents(
+        text(
+          resumable
+            ? "Review access and the blocker before resuming."
+            : "Review the run and cleanup before starting again.",
+        ),
+      );
+      card.addActionRowComponents(
+        row(
+          link("Update access", `${origin}/#agent/${run.agentId}`),
+          ...(resumable
+            ? [button("Resume", `resume:${run.id}`, ButtonStyle.Primary)]
+            : []),
+          ...(closable
+            ? [button("Close run", `close:${run.id}`, ButtonStyle.Danger)]
+            : []),
+        ),
+      );
+      if (closable)
+        card.addTextDisplayComponents(text("Closing does not verify cleanup."));
+    } else if (compactComplete) {
+      const actionable = report!.findings.filter(
+        (f) =>
+          f.status === "suspected" &&
+          f.impact &&
+          f.suggestedFix &&
+          f.evidenceIds?.length,
+      );
+      const untested = report!.coverage.filter(
+        (c) => c.status === "planned",
+      ).length;
+      const outstanding = report!.resources.filter(
+        (r) => r.state !== "complete",
+      ).length;
+      card.addTextDisplayComponents(
+        text(
+          [
+            bugs.length
+              ? `${bugs.length} confirmed ${bugs.length === 1 ? "bug" : "bugs"}.`
+              : actionable.length
+                ? `${actionable.length} suggested ${actionable.length === 1 ? "fix" : "fixes"}.`
+                : "No confirmed bugs found in the recorded tests.",
+            ...(untested ? [`${untested} untested.`] : []),
+            ...(outstanding ? [`${outstanding} resources outstanding.`] : []),
+            ...(run.stopReason ? [clean(run.stopReason, 180)] : []),
+          ].join("\n"),
+        ),
+      );
+    } else if (!ended && report) {
+      const events = recordedRunActivity(report.events).slice(0, 3);
+      const history = new SectionBuilder().addTextDisplayComponents(
+        text(
+          `**Recent activity**\n${events.length ? events.map((event) => `${Number.isFinite(Date.parse(event.createdAt)) ? `<t:${Math.floor(Date.parse(event.createdAt) / 1000)}:t>` : "Time unavailable"} · ${clean(event.message, 180)}`).join("\n") : "No recorded activity yet."}`,
+        ),
+      );
+      if (discordThreadChannel(report.threadUrl))
+        history.setButtonAccessory(link("Open activity", report.threadUrl!));
+      else
+        history.setButtonAccessory(
+          link("View report", `${origin}/#run/${run.id}`),
+        );
+      card.addSectionComponents(history);
+      const started = Date.parse(run.createdAt);
+      card.addTextDisplayComponents(
+        text(
+          `${Number.isFinite(started) ? `Started <t:${Math.floor(started / 1000)}:R> · ` : ""}${report.cost && !report.cost.meteringUnknown && Number.isFinite(report.cost.totalEstimatedMicros) ? `$${(report.cost.totalEstimatedMicros / 1000000).toFixed(2)} estimated` : "Cost unavailable"}`,
+        ),
+      );
+    } else if (run.snapshot.agent.mode === "vanilla") {
       card.addTextDisplayComponents(
         text(
           run.vanillaResult
@@ -429,17 +839,15 @@ export function renderDiscord(
     const available =
       !report?.worker ||
       ["queued", "launching", "active"].includes(report.worker.state);
-    if (!ended && available)
+    if (!ended && available && run.state !== "blocked")
       card.addActionRowComponents(
         row(
           ...(run.snapshot.agent.mode === "vanilla"
             ? []
             : [
                 button(
-                  run.state === "paused" || run.state === "blocked"
-                    ? "Resume"
-                    : "Pause",
-                  `${run.state === "paused" || run.state === "blocked" ? "resume" : "pause"}:${run.id}`,
+                  run.state === "paused" ? "Resume" : "Pause",
+                  `${run.state === "paused" ? "resume" : "pause"}:${run.id}`,
                   ButtonStyle.Secondary,
                   ![
                     "queued",
@@ -464,13 +872,20 @@ export function renderDiscord(
           ),
         ),
       );
-    const actions = [link("View report", `${origin}/#run/${run.id}`)];
-    if (ended)
+    const actions = [
+      compactComplete && discordThreadChannel(report?.threadUrl)
+        ? link("Open run thread", report!.threadUrl!)
+        : link("View report", `${origin}/#run/${run.id}`),
+    ];
+    if (ended && !failure && !verification)
       actions.push(
         button("Run again", `start:${run.agentId}`, ButtonStyle.Primary),
       );
     card.addActionRowComponents(row(...actions));
-    for (const f of bugs.slice(0, 3)) {
+    for (const f of (ended && !compactComplete && !failure && !verification
+      ? bugs
+      : []
+    ).slice(0, 3)) {
       card.addSeparatorComponents((s) => s);
       card.addTextDisplayComponents(
         text(
@@ -489,7 +904,7 @@ export function renderDiscord(
         ),
       );
     }
-    if (bugs.length > 3)
+    if (!compactComplete && !failure && !verification && bugs.length > 3)
       card.addTextDisplayComponents(
         text(
           `Showing 3 of ${bugs.length} bugs. Open the report for all findings.`,
@@ -500,13 +915,24 @@ export function renderDiscord(
   if (view?.kind !== "chat-preview")
     card.addActionRowComponents(
       row(
-        button("Help", `receipt:${receipt}`),
+        button(
+          "Help",
+          `receipt:${receipt}${view?.kind === "activity" ? `:${discordActivityReceipt(view.run.id)}` : view?.kind === "findings" ? `:${discordFindingReceipt(view.run.id)}` : ""}`,
+        ),
         ...(view?.kind === "help" ||
         view?.kind === "chat-choices" ||
         view?.kind === "settings" ||
-        view?.kind === "run"
+        view?.kind === "run" ||
+        view?.kind === "fix-review" ||
+        view?.kind === "schedule-review" ||
+        view?.kind === "notice" ||
+        view?.kind === "activity" ||
+        view?.kind === "findings"
           ? []
-          : [button("Agents", "agents:0"), button("Create agent", "create")]),
+          : [
+              button("Agents", "agents-latest"),
+              button("Create agent", "create"),
+            ]),
       ),
     );
   return {
@@ -527,7 +953,11 @@ export function hasDiscordReceipt(
     if (!value || typeof value !== "object") return false;
     const c = value as { custom_id?: string; components?: unknown[] };
     return (
-      c.custom_id === `lux:receipt:${receipt}` ||
+      (c.custom_id?.startsWith("lux:receipt:") &&
+        c.custom_id.slice(12).split(":").includes(receipt)) ||
+      c.custom_id === `lux:choose-agent:${receipt}` ||
+      (c.custom_id?.startsWith("lux:settings:") &&
+        c.custom_id.endsWith(`:${receipt}`)) ||
       (c.custom_id?.startsWith("lux:chat-cancel:") &&
         c.custom_id.endsWith(`:${receipt}`)) ||
       !!c.components?.some(contains)
@@ -550,13 +980,69 @@ export function decodeDiscordResponse(value: string): CommandResult {
   return { text: value };
 }
 export { secretInput } from "./chat-secret-input.ts";
-export function componentCommand(customId: string, values: string[] = []) {
+export function componentCommand(
+  customId: string,
+  values: string[] = [],
+  savedCommand?: (id: string) => string | undefined,
+) {
   const [prefix, action, target, ...rest] = customId.split(":");
-  if (prefix === "lux" && ["rules", "tool-list"].includes(action || "")) {
+  if (prefix === "lux" && action === "confirm-schedule") {
+    ensure(rest.length === 1, "Invalid schedule confirmation.");
+    const [base, revision, ...extra] = rest[0]!.split(".");
+    ensure(!extra.length, "Invalid schedule review.");
+    z.string()
+      .regex(/^[a-f0-9]{12}$/)
+      .parse(base);
+    z.string()
+      .regex(/^[a-f0-9]{12}$/)
+      .parse(revision);
+    const source = savedCommand?.(z.string().min(1).max(40).parse(target));
+    const match = /^save-form ([a-f0-9-]{36}) ([\s\S]+)$/.exec(source || "");
+    ensure(match, "This schedule review expired. Open Schedule again.");
+    return `apply-schedule ${z.uuid().parse(match[1])} ${JSON.stringify({ form: JSON.parse(match[2]!), base, revision })}`;
+  }
+  if (prefix === "lux" && action === "confirm-fix") {
+    ensure(rest.length === 1, "Invalid fix confirmation.");
+    return `confirm-fix ${z.uuid().parse(target)} ${z
+      .string()
+      .regex(/^[a-f0-9]{24}$/)
+      .parse(rest[0])}`;
+  }
+  if (prefix === "lux" && action === "runs-query") {
+    ensure(rest.length === 1, "Invalid search page.");
+    return runSearchPageCommand(
+      savedCommand?.(z.string().min(1).max(40).parse(target)),
+      rest[0],
+    );
+  }
+  if (
+    prefix === "lux" &&
+    ["rules", "tool-list", "activity", "findings"].includes(action || "")
+  ) {
     ensure(rest.length === 1, "Invalid page control.");
     return `${action} ${z.uuid().parse(target)} ${z.coerce.number().int().min(0).max(100000).parse(rest[0])}`;
   }
+  if (prefix === "lux" && action === "settings" && rest.length === 1) {
+    z.string().min(1).max(40).parse(rest[0]);
+    return `settings ${z.uuid().parse(target)}`;
+  }
   ensure(prefix === "lux" && !rest.length, "Invalid Lux control.");
+  if (action === "agents-latest") {
+    ensure(!target, "Invalid control.");
+    return "agents";
+  }
+  if (action === "choose-agent") {
+    z.string().min(1).max(64).parse(target);
+    return "agents 0";
+  }
+  if (action === "select-settings") {
+    const section = selectedSettingsSection(values);
+    ensure(
+      section === "rules" || section === "tool-list",
+      "Choose an editor from Advanced settings.",
+    );
+    return `${section} ${z.uuid().parse(target)} 0`;
+  }
   if (action === "receipt") return "help";
   if (action === "edit") return `settings ${z.uuid().parse(target)}`;
   if (["help", "commands", "limits"].includes(action || "")) {
@@ -576,7 +1062,10 @@ export function componentCommand(customId: string, values: string[] = []) {
       "pause",
       "resume",
       "stop",
+      "close",
       "verify-fix",
+      "cancel-fix",
+      "cancel-schedule",
       "settings",
       "agent",
     ].includes(action || ""),
@@ -585,11 +1074,32 @@ export function componentCommand(customId: string, values: string[] = []) {
   return `${action} ${z.uuid().parse(target)}`;
 }
 export function discordModal(
-  action: "create" | "edit" | "message",
+  action: "create" | "edit" | "message" | "find-runs",
   target?: string,
   agent?: Agent,
 ) {
   if (action === "create") return createAgentModal();
+  if (action === "find-runs")
+    return new ModalBuilder()
+      .setCustomId("lux:form-find-runs")
+      .setTitle("Find a run")
+      .addLabelComponents(
+        discordField(
+          "query",
+          "Agent name or run ID (optional)",
+          "",
+          200,
+          false,
+        ),
+        discordField(
+          "date",
+          "Started on, YYYY-MM-DD (optional)",
+          "",
+          10,
+          false,
+        ),
+        discordField("timeZone", "Time zone for date", "UTC", 100),
+      );
   z.uuid().parse(target);
   if (action === "edit") {
     ensure(agent, "Agent is unavailable.");
@@ -605,6 +1115,10 @@ export function discordModal(
 export function modalCommand(customId: string, get: (id: string) => string) {
   const [prefix, action, target, ...rest] = customId.split(":");
   ensure(prefix === "lux" && !rest.length, "Invalid Lux form.");
+  if (action === "form-find-runs") {
+    ensure(!target, "Invalid search form.");
+    return `runs-search ${JSON.stringify(runSearchSchema.parse({ query: get("query"), date: get("date"), timeZone: get("timeZone") }))}`;
+  }
   if (action === "form-create") {
     ensure(
       !target && !/[|]/.test(get("url") + get("name")),

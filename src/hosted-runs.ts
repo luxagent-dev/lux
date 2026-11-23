@@ -37,7 +37,7 @@ import {
   runBillingMode,
 } from "./prepaid.ts";
 import { requireBillingCard } from "./billing.ts";
-import { prepareFix } from "./fix-check.ts";
+import { prepareFix, fixReview } from "./fix-check.ts";
 import {
   nextEligibleScheduleTime,
   scheduleDue,
@@ -333,6 +333,7 @@ export async function enqueue(
   source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment",
   paymentMethod?: PaymentMethod,
   repairRequest?: RepairRequest,
+  expectedFixReview?: string,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -344,6 +345,14 @@ export async function enqueue(
       : findingId
         ? await prepareFix(store, findingId)
         : undefined;
+    if (expectedFixReview) {
+      ensure(
+        fix && "check" in fix,
+        "Only a fix check accepts a review revision.",
+        400,
+      );
+      fixReview(fix, expectedFixReview);
+    }
     await requireBillingCard(store);
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     agentSchema.parse(agent);

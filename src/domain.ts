@@ -522,6 +522,7 @@ export function canSendRunInput(
 }
 
 export interface Observation {
+  targetLabel?: string;
   status?: number;
   body?: string;
   url?: string;
@@ -610,6 +611,9 @@ export function evidenceSummary(e: Evidence): Evidence {
     observation: {
       url: e.observation.url,
       status: e.observation.status,
+      ...(e.observation.targetLabel
+        ? { targetLabel: e.observation.targetLabel }
+        : {}),
       ...(e.observation.contractChecks
         ? {
             contractChecks: e.observation.contractChecks.map((check) => ({

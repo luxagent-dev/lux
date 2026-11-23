@@ -132,6 +132,12 @@ export const customerGuide = {
       "Continue a stopped run with an explicit new allowance; see continuation.",
     ],
     [
+      "GET",
+      "/findings/{id}/verify-fix",
+      "read",
+      "Review the saved replay target, limits and revision without starting. POST the revision to reject a changed review; omit it for the existing explicit-start contract.",
+    ],
+    [
       "POST",
       "/findings/{id}/verify-fix",
       "run",
@@ -257,13 +263,13 @@ export const customerGuide = {
       "Remove credential: {name}; stop active runs first",
     ],
     ["GET", "/agents", "read", "List agents"],
-    ["GET", "/agents/{id}", "read", "Get an agent"],
+    ["GET", "/agents/{id}", "read", "Get an agent and its configuration ETag"],
     ["POST", "/agents", "write", "Create using agent schema"],
     [
       "PUT",
       "/agents/{id}",
       "write",
-      "Replace configuration using agent schema; stop active runs first",
+      "Replace configuration using agent schema; stop active runs first. Send the GET configuration ETag in If-Match to reject changed settings, and an optional Idempotency-Key to recover a lost save response.",
     ],
     [
       "DELETE",
