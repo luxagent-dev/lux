@@ -4,7 +4,71 @@ import { setTimeout } from "node:timers/promises";
 import { rejectedAcceptanceSetup } from "./queue-reconcile.mjs";
 import { GithubQueue } from "./queue-github.mjs";
 const cloud = new GithubQueue({ readToken: process.env.GH_TOKEN });
-const release = (await cloud.load()).release;
+const state = await cloud.load();
+const diagnosticRunId = process.env.RELEASE_DIAGNOSTIC_RUN_ID;
+if (diagnosticRunId) {
+  assert.match(
+    diagnosticRunId,
+    /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,
+  );
+  const source = [
+    ...state.entries.map((entry) => entry.release),
+    state.release,
+    state.deployed,
+  ].find((release) => release?.acceptance?.runId === diagnosticRunId);
+  assert(source, "Only a recorded acceptance run can be diagnosed.");
+  const token = process.env.LUX_RELEASE_API_TOKEN;
+  assert(token?.startsWith("lux_"), "Missing the acceptance account token.");
+  const origin = `https://luxagent.dev/api/v1/runs/${diagnosticRunId}`;
+  const detail = await get(origin, token);
+  assert.equal(detail.run.id, diagnosticRunId);
+  assert.equal(detail.run.snapshot.agent.name, `release-${source.sha}`);
+  const run = Object.fromEntries(
+    [
+      "id",
+      "state",
+      "stopReason",
+      "error",
+      "createdAt",
+      "deadline",
+      "vanillaStartedAt",
+      "completedAt",
+      "sessionId",
+      "sessionCreating",
+      "nativeArtifactsSaved",
+      "nativeCleanupAttempts",
+      "vanillaResult",
+      "remoteClosed",
+    ].map((key) => [key, detail.run[key]]),
+  );
+  const [cost, trace] = await Promise.all([
+    get(`${origin}/cost`, token),
+    get(`${origin}/trace`, token),
+  ]);
+  await writeFile(
+    "release-cleanup-audit.json",
+    JSON.stringify(
+      {
+        kind: "acceptance_run_diagnostics",
+        readOnly: true,
+        sourceSha: source.sha,
+        run,
+        events: detail.events,
+        evidence: detail.evidence,
+        cost,
+        trace,
+        inspectedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  console.log(
+    "Read-only acceptance diagnostics saved. No sessions or resources were created.",
+  );
+  process.exit(0);
+}
+const release = state.release;
 assert(release, "No release needs auditing.");
 assert.equal(
   (await cloud.api(`/actions/runs/${release.owner}`)).status,
