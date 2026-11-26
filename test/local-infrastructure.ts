@@ -926,14 +926,15 @@ try {
   );
   // Recover and drain an already-created worker after its creation reply was lost.
   heldRun = scheduled.id;
-  releaseBootstrap = undefined;
+  const previousBootstrap = releaseBootstrap;
   const historicalSchedule = await historicalWorker(store, scheduled);
   await assert.rejects(
     launchHistorical(historicalSchedule, new LostCreate()),
     /lost creation response/,
   );
   await until(
-    async () => Boolean(releaseBootstrap),
+    async () =>
+      Boolean(releaseBootstrap && releaseBootstrap !== previousBootstrap),
     30000,
     "Lost-reply fixture did not bootstrap.",
   );
