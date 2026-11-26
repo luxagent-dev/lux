@@ -181,6 +181,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
     app.store.update("run", source.id, { completionRequested: true });
     await finish(app.store.get("run", source.id));
     await page.goto(`${app.origin}/#finding/${candidate.id}`);
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page
       .getByRole("button", { name: "Save as regression test", exact: true })
       .click();

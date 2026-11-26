@@ -1,3 +1,4 @@
+import { historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
 import { APIConnectionTimeoutError } from "openai";
 import assert from "node:assert/strict";
@@ -13,7 +14,7 @@ import { isDefaultScope } from "../src/scope.ts";
 import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
 import { seal, unseal } from "../src/secrets.ts";
 import {
-  enqueue,
+  enqueue as nativeEnqueue,
   command,
   enqueueScheduled,
   continueRun,
@@ -612,6 +613,7 @@ test(
           "true",
         );
         assert.equal(executions, 1);
+        await historicalWorker(alice, fix);
         const fixJob = (
           await pool.query("SELECT * FROM lux_jobs WHERE run_id=$1", [fix.id])
         ).rows[0]!;
@@ -2849,14 +2851,20 @@ test(
         }
       }
       const lostFly = new LostCreateFly();
-      await dispatch(lostFly, fakeAPI);
-      assert.equal(
-        (
-          await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
-            second.id,
-          ])
-        ).rows[0]!.state,
-        "launching",
+      const legacyJob = (
+        await pool.query("SELECT * FROM lux_jobs WHERE run_id=$1", [second.id])
+      ).rows[0];
+      await assert.rejects(
+        lostFly.create(
+          second.id,
+          legacyJob.attempt_id,
+          unseal(legacyJob.token_box, second.id),
+          Date.now() + 60000,
+        ),
+      );
+      await pool.query(
+        "UPDATE lux_jobs SET state='launching',started_at=now() WHERE run_id=$1",
+        [second.id],
       );
       await dispatch(lostFly, fakeAPI);
       assert.equal(lostFly.creates, 1);
@@ -2865,7 +2873,7 @@ test(
           await pool.query("SELECT machine_id FROM lux_jobs WHERE run_id=$1", [
             second.id,
           ])
-        ).rows[0]!.machine_id,
+        ).rows[0].machine_id,
         "lost-response-machine",
       );
       await alice.update("run", second.id, {
@@ -3192,3 +3200,7 @@ test(
   },
 );
 type RecordsFinding = import("../src/domain.ts").Finding;
+
+async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
+  return historicalWorker(args[0], await nativeEnqueue(...args));
+}

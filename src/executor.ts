@@ -724,6 +724,54 @@ export class Executor {
         ].includes(args.action),
       "Accept or dismiss the open dialog before another page action.",
     );
+    // Capture the control name before a click can navigate away or remove it.
+    // Input values and private content must never become activity labels.
+    const targetLabel =
+      args.selector &&
+      ["click", "fill", "select", "hover"].includes(args.action)
+        ? await page
+            .locator(args.selector)
+            .evaluate((element) => {
+              if (element.closest("[data-private]")) return "";
+              const labelText = (node: Element) => {
+                const copy = node.cloneNode(true) as Element;
+                copy
+                  .querySelectorAll(
+                    "[data-private],input,textarea,select,script,style",
+                  )
+                  .forEach((child) => child.remove());
+                return copy.textContent || "";
+              };
+              const labelledBy = element
+                .getAttribute("aria-labelledby")
+                ?.split(/\s+/)
+                .map((id) => document.getElementById(id))
+                .filter((label) => label && !label.closest("[data-private]"))
+                .map((label) => labelText(label!))
+                .join(" ");
+              const labels =
+                "labels" in element
+                  ? Array.from((element as HTMLInputElement).labels || [])
+                      .filter((label) => !label.closest("[data-private]"))
+                      .map((label) => labelText(label))
+                      .join(" ")
+                  : "";
+              const text = element.matches("input,textarea,select")
+                ? ""
+                : labelText(element);
+              return (
+                labelledBy ||
+                element.getAttribute("aria-label") ||
+                labels ||
+                text ||
+                ""
+              )
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 100);
+            })
+            .catch(() => "")
+        : undefined;
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
       const url = await this.guard(run, args.url, "GET");
@@ -873,6 +921,7 @@ export class Executor {
         args,
         {
           url: page.url(),
+          ...(targetLabel ? { targetLabel } : {}),
           dialog: {
             type: dialog.type(),
             message: dialog.message(),
@@ -966,6 +1015,7 @@ export class Executor {
       args,
       {
         url: page.url(),
+        ...(targetLabel ? { targetLabel } : {}),
         body: body.slice(0, 20000),
         bodyTruncated: body.length > 20000,
         controls,

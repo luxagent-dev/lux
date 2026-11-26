@@ -31,6 +31,7 @@ export async function executeChatCommand(input: ChatRunInput) {
         method = "GET",
         body?: unknown,
         key?: string,
+        headers: Record<string, string> = {},
       ): Promise<T> {
         ensure(
           path.startsWith("/") && !path.startsWith("//"),
@@ -41,6 +42,7 @@ export async function executeChatCommand(input: ChatRunInput) {
           headers: {
             "content-type": "application/json",
             ...(key ? { "idempotency-key": key } : {}),
+            ...headers,
           },
           body: body === undefined ? undefined : JSON.stringify(body),
         });

@@ -144,3 +144,15 @@ export function parseFormSave(argument: string, agent: Agent) {
     ),
   ]);
 }
+
+// The editable configuration and target reviewed by the caller, excluding live
+// schedule counters. Conditional saves check this under the account lock.
+export function agentSettingsRevision(
+  agent: Agent | z.infer<typeof agentSchema>,
+  origin: string,
+) {
+  return createHash("sha256")
+    .update(JSON.stringify([agentSchema.parse(agent), origin]))
+    .digest("hex")
+    .slice(0, 12);
+}

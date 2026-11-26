@@ -212,7 +212,7 @@ test(
       );
       await assert.rejects(
         enqueue(store, agent.id, false, undefined, undefined, "customer_key"),
-        /prepaid|credits/i,
+        /OpenAI key/i,
       );
       const unfunded = await store.insert(
         "agent",
@@ -225,7 +225,7 @@ test(
         }),
       );
       await assert.rejects(
-        enqueue(store, unfunded.id),
+        enqueue(store, unfunded.id, false, undefined, undefined, "prepaid"),
         /prepaid.*unavailable|spending limit/i,
       );
       assert.equal(requests, 0);

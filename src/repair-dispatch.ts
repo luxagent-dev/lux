@@ -6,7 +6,9 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
   const findings = (await store.list("finding"))
     .filter(
       (f) =>
-        f.status === "confirmed" && !f.duplicateOf && !f.repairAutoAttemptedAt,
+        ["confirmed", "suspected"].includes(f.status) &&
+        !f.duplicateOf &&
+        !f.repairAutoAttemptedAt,
     )
     .slice(0, 20);
   const runs = await store.list("run");

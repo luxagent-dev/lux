@@ -142,7 +142,7 @@ export class PostgresStore implements Storage {
     const runs = (
       await this.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-       AND (id=ANY($2::uuid[]) OR data->'fixCheck'->>'findingId'=ANY($3::text[])) ORDER BY sequence DESC`,
+       AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[])) ORDER BY sequence DESC`,
         [this.owner, findings.map((f) => f.runId), findings.map((f) => f.id)],
       )
     ).rows.map((row) => row.data as Records["run"]);
@@ -223,6 +223,14 @@ export class PostgresStore implements Storage {
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
       [this.owner, kind, row.id, JSON.stringify(saved)],
     );
+    if (
+      kind === "event" &&
+      (row as Records["event"]).details?.outcome === "recorded"
+    )
+      await queueDiscordRunThread(
+        this,
+        await this.get("run", (row as Records["event"]).runId),
+      );
     if (kind === "run") {
       await queueDiscordRunThread(this, row as Records["run"], true);
       await queueSlackRunThread(this, row as Records["run"], true);
@@ -301,7 +309,7 @@ export class PostgresStore implements Storage {
       )
         await queueRunNotifications(this, run);
       if (
-        run.fixCheck &&
+        (run.fixCheck || run.nativeCheck) &&
         run.fixResult &&
         "state" in changes &&
         changes.state === "completed" &&
