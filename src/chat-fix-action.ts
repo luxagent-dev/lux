@@ -4,20 +4,23 @@ import { appOrigin } from "./agent-oauth.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { ensure } from "./domain.ts";
 import { hostedAPI } from "./hosted-api.ts";
-import { database } from "./postgres.ts";
+import { database, PostgresStore } from "./postgres.ts";
 import { unseal } from "./secrets.ts";
 
 const uuid = z.uuid();
-export async function startChatFix(input: {
-  kind: "slack" | "discord";
-  webhookId: string;
-  findingId: string;
-  userId: string;
-  channelId: string;
-  workspaceId: string;
-  messageId: string;
-  sourceWebhookId?: string;
-}) {
+export async function startChatFix(
+  input: {
+    kind: "slack" | "discord";
+    webhookId: string;
+    findingId: string;
+    userId: string;
+    channelId: string;
+    workspaceId: string;
+    messageId: string;
+    sourceWebhookId?: string;
+  },
+  reviewOnly = false,
+) {
   const webhookId = uuid.parse(input.webhookId);
   const findingId = uuid.parse(input.findingId);
   const row = (
@@ -44,6 +47,18 @@ export async function startChatFix(input: {
       "This control did not come from the connected Lux webhook.",
       403,
     );
+  }
+  if (reviewOnly) {
+    const finding = await new PostgresStore(row.owner).get(
+      "finding",
+      findingId,
+    );
+    ensure(
+      finding.status === "confirmed",
+      "Only confirmed findings can be checked.",
+      409,
+    );
+    return `${appOrigin()}/#finding/${findingId}`;
   }
   const key = `chat_${createHash("sha256")
     .update(JSON.stringify([input.kind, webhookId, findingId, input.messageId]))

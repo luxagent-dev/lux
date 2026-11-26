@@ -1,3 +1,4 @@
+import type { NativeCheck } from "./native-execution.ts";
 import type {
   RepairPlan,
   RepairResult,
@@ -365,6 +366,7 @@ export type Project = ProjectInput &
   };
 export type Agent = AgentInput &
   RecordBase & {
+    nativeRegression?: NativeCheck & { origin: string };
     regression?: NonNullable<Run["fixCheck"]> & { origin: string };
     nextRunAt?: number;
     scheduleDisabledReason?: string;
@@ -413,6 +415,10 @@ export const ACTIVE: RunState[] = [
   "blocked",
 ];
 export interface Run extends RecordBase {
+  execution?: "openai_hosted";
+  nativeCheck?: NativeCheck;
+  nativeArtifactsSaved?: string;
+  nativeCleanupAttempts?: number;
   repair?: RepairPlan;
   repairResult?: RepairResult;
   repairPublishing?: boolean;
@@ -522,6 +528,7 @@ export function canSendRunInput(
 }
 
 export interface Observation {
+  targetLabel?: string;
   status?: number;
   body?: string;
   url?: string;
@@ -610,6 +617,9 @@ export function evidenceSummary(e: Evidence): Evidence {
     observation: {
       url: e.observation.url,
       status: e.observation.status,
+      ...(e.observation.targetLabel
+        ? { targetLabel: e.observation.targetLabel }
+        : {}),
       ...(e.observation.contractChecks
         ? {
             contractChecks: e.observation.contractChecks.map((check) => ({

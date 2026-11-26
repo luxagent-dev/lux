@@ -3,7 +3,7 @@ const config: NextConfig = {
   agentRules: false,
   // Missing keys must not provision an unclaimed Clerk application.
   env: { NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: "true" },
-  serverExternalPackages: ["playwright", "pg"],
+  serverExternalPackages: ["playwright", "pg", "discord.js"],
   async headers() {
     return [
       {

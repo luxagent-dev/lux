@@ -1,251 +1,143 @@
-import { checkPage, expectUI } from "./ui-audit.ts";
+import { seedRunState } from "./run-fixture.ts";
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import "node:path";
-import { mkdtemp, rm, writeFile, mkdir, readFile } from "node:fs/promises";
+import { chromium } from "playwright";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-
-const directory = await mkdtemp(join(tmpdir(), "lux-payment-ui-"));
+const directory = await mkdtemp(join(tmpdir(), "lux-native-payment-"));
 const app = await createLux({ directory, port: 0, worker: false });
-const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
-const output = "test-results/prepaid-usage/ui";
-await mkdir(output, { recursive: true });
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
+const output = "test-results/native-payment";
+await mkdir(output, { recursive: true });
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const reports: unknown[] = [];
 try {
   const project = app.store.insert(
     "project",
     projectSchema.parse({
-      name: "Payment check",
       origin: "https://example.com",
+      name: "Native payment",
     }),
   );
   const agent = app.store.insert(
     "agent",
-    agentSchema.parse({ mode: "first", projectId: project.id }),
+    agentSchema.parse({ projectId: project.id, name: "Native tester" }),
   );
-  const page = await browser.newPage({
-    viewport: { width: 1280, height: 900 },
-  });
-  const methods: string[] = [];
+  const run = await app.runner.startRun(agent.id);
+  app.store.update("run", run.id, { execution: "openai_hosted" });
+  await seedRunState(app.store, run.id, "completed");
+  const page = await browser.newPage();
+  let starts = 0;
+  let purchases = 0;
   await page.route("**/api/state*", async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       json: {
         ...(await response.json()),
         hosted: true,
-        prepaid: true,
+        prepaid: false,
         keyPresent: true,
         ready: true,
       },
     });
   });
-  await page.route("**/api/agents/*/preflight", async (route) => {
-    const body = route.request().postDataJSON();
-    methods.push(body.paymentMethod);
-    await route.fulfill({
+  await page.route("**/api/agents/*/preflight", (route) =>
+    route.fulfill({
       json: {
         ready: true,
-        agent,
-        checks: [{ label: "OpenAI access", status: "pass", detail: "Ready" }],
-        reservation: { minutes: 1450, actions: 1000, maxCostCents: 100 },
+        model: "gpt-6.2-sol",
+        checks: [
+          {
+            label: "OpenAI access",
+            status: "pass",
+            detail: "Your key is ready.",
+          },
+        ],
+        reservation: {
+          minutes: 25,
+          actions: 0,
+          maxCostCents: 25,
+          remainingAfterRun: 1000,
+        },
       },
-    });
-  });
-  let starts = 0;
-  let selected = "";
+    }),
+  );
   await page.route("**/api/agents/*/runs", async (route) => {
+    const body = route.request().postDataJSON();
+    assert.notEqual(body.paymentMethod, "prepaid");
     starts++;
-    selected = route.request().postDataJSON().paymentMethod;
-    await route.fulfill({
-      status: 409,
-      json: { error: "End of payment UI check." },
+    await seedRunState(app.store, run.id, "queued");
+    await route.fulfill({ json: app.store.get("run", run.id) });
+  });
+  await page.route("**/api/account/billing", (route) =>
+    route.fulfill({
+      json: {
+        enabled: false,
+        availableUsdMicros: 1250000,
+        purchases: [{ id: "old-purchase", amount_cents: 500, state: "paid" }],
+      },
+    }),
+  );
+  await page.route("**/api/account/billing/checkout", (route) => {
+    purchases++;
+    return route.fulfill({
+      status: 410,
+      json: { error: "Prepaid purchases have been removed." },
     });
   });
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 960 });
+    await page.goto(`${app.origin}/?billing=setup`);
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByRole("heading", { name: "Past credits", exact: true })
+      .waitFor();
+    await dialog.getByText("Credit balance: $1.25", { exact: true }).waitFor();
+    assert.equal(
+      await dialog
+        .getByRole("button", { name: /pay|checkout|add card/i })
+        .count(),
+      0,
+    );
+    const report = await checkPage(page, policy);
+    reports.push({ width, ...report });
+    assert.deepEqual(report.findings, []);
+    await page.screenshot({
+      path: `${output}/history-${width}.png`,
+      fullPage: true,
+    });
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  }
+  assert.equal(purchases, 0);
+  // Native preflight and the public POST consume the customer key, with no payment picker.
   await page.goto(`${app.origin}/#agent/${agent.id}`);
   await page.getByRole("button", { name: "Run now", exact: true }).click();
-  await page.locator("#confirm-start").waitFor();
-  assert.equal(
-    starts,
-    0,
-    "Opening the start dialog must not charge either account.",
-  );
-  assert.equal(methods.at(-1), "prepaid");
-  const choice = page.getByText(
-    "Lux credits pay for model and compute use, plus 30%.",
-    { exact: true },
-  );
-  await page
-    .getByText("Lux credits pay for model and compute use, plus 30%.", {
-      exact: true,
-    })
-    .waitFor();
-  assert.equal(
-    await page
-      .getByRole("option", { name: "Use my own OpenAI key", exact: true })
-      .count(),
-    0,
-  );
-  await page.waitForFunction(
-    () =>
-      !document.querySelector<HTMLButtonElement>("#confirm-start")?.disabled,
-  );
-  assert.equal(methods.at(-1), "prepaid");
-  assert.equal(starts, 0);
-  await page.screenshot({ path: "/tmp/lux-payment-choice-desktop.png" });
-  await page.setViewportSize({ width: 390, height: 844 });
-  assert(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  );
-  assert(await choice.isVisible());
-  await page.screenshot({ path: "/tmp/lux-payment-choice-mobile.png" });
-  await page.locator("#confirm-start").click();
-  await page.getByText("End of payment UI check.", { exact: true }).waitFor();
+  await page.waitForURL(`**/#run/${run.id}`);
   assert.equal(starts, 1);
-  assert.equal(selected, "prepaid");
   await writeFile(
-    "/tmp/lux-payment-choice-browser.json",
+    `${output}/receipt.json`,
     JSON.stringify(
       {
         passed: true,
-        preflightMethods: methods,
-        startMethod: selected,
+        paymentMethod: "customer_key",
         starts,
-        desktopWidth: 1280,
-        mobileWidth: 390,
+        purchases,
+        readOnlyHistory: true,
+        reports,
       },
       null,
       2,
     ),
   );
-  const run = await app.runner.startRun(agent.id);
-  app.store.update("run", run.id, { state: "completed" });
-  await page.route(`**/api/runs/${run.id}`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      json: {
-        ...(await response.json()),
-        cost: {
-          currency: "USD",
-          status: "estimated",
-          model: { estimatedMicros: 1300, payer: "customer" },
-          worker: {
-            estimatedMicros: 670,
-            payer: "customer",
-            chargedMinutes: 1,
-          },
-          totalEstimatedMicros: 1970,
-          markupPercent: 30,
-          tokens: { input: 100, cachedInput: 0, output: 100 },
-          modelUsage: [],
-          workerAttempts: [],
-          unknown: [],
-          meteringUnknown: false,
-          budgetMicros: 100000,
-        },
-      },
-    });
-  });
-  await page.route("**/api/account/billing", (route) =>
-    route.fulfill({
-      json: {
-        enabled: true,
-        cardPresent: true,
-        availableUsdMicros: 9410000,
-        purchases: [],
-      },
-    }),
-  );
-  await page.route("**/api/account/billing/checkout", (route) =>
-    route.fulfill({
-      status: 409,
-      json: { error: "Payment test ended before Checkout." },
-    }),
-  );
-  const audits: { name: string; findings: unknown[] }[] = [];
-  const audit = async (name: string) => {
-    const dialog = page.getByRole("dialog");
-    await (
-      (await dialog.count())
-        ? dialog.getByRole("heading").first()
-        : page.getByRole("heading", { level: 1 }).first()
-    ).click();
-    await page.mouse.move(0, 0);
-    await page.waitForFunction(async () => {
-      await document.fonts.ready;
-      await new Promise<void>((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => done())),
-      );
-      return document
-        .getAnimations()
-        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
-        .every((a) => a.playState === "finished");
-    });
-    const report = await checkPage(page, policy);
-    await writeFile(`${output}/${name}.json`, JSON.stringify(report, null, 2));
-    await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
-    await expectUI(
-      page,
-      {
-        attach: async (_name: string, data: { body: string }) =>
-          writeFile(`${output}/${name}-attachment.json`, data.body),
-      },
-      policy,
-    );
-    audits.push({ name, findings: report.findings });
-  };
-  for (const width of [390, 1440])
-    for (const theme of ["light", "dark"] as const) {
-      await page.setViewportSize({ width, height: 1000 });
-      await page.emulateMedia({ colorScheme: theme });
-      await page.goto(
-        `${app.origin}/?ui-check=${width}-${theme}#agent/${agent.id}`,
-      );
-      await page.getByRole("button", { name: "Run now", exact: true }).click();
-      await page.locator("#confirm-start").waitFor();
-      await audit(`${width}-${theme}-preflight`);
-      await page.locator("#confirm-start").click();
-      await page
-        .getByText("End of payment UI check.", { exact: true })
-        .waitFor();
-      await audit(`${width}-${theme}-start-error`);
-      await page.goto(`${app.origin}/?billing=setup`);
-      await page.getByRole("button", { name: "Pay $5", exact: true }).waitFor();
-      await audit(`${width}-${theme}-billing`);
-      await page.getByRole("button", { name: "Pay $5", exact: true }).click();
-      await page
-        .getByText("Payment test ended before Checkout.", { exact: true })
-        .waitFor();
-      await audit(`${width}-${theme}-payment-error`);
-      await page
-        .getByRole("button", { name: "Close Billing and credits", exact: true })
-        .click();
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
-      await page.goto(`${app.origin}/#run/${run.id}`);
-      await page.getByText("Worker, paid by you:", { exact: false }).waitFor();
-      await audit(`${width}-${theme}-run-cost`);
-    }
-  await writeFile(`${output}/report.json`, JSON.stringify(audits, null, 2));
-  const cli = await promisify(execFile)(
-    "bun",
-    ["run", "--silent", "lint:ui", "--json"],
-    {
-      env: { ...process.env, LUX_UI_URL: app.origin },
-      timeout: 60000,
-      maxBuffer: 2e6,
-    },
-  );
-  await writeFile(`${output}/lintapple-cli.json`, cli.stdout);
-  console.log(`Payment browser check passed: ${audits.length} UI states.`);
 } finally {
+  for (const context of browser.contexts())
+    for (const page of context.pages())
+      await page.unrouteAll({ behavior: "wait" });
   await browser.close();
   await app.close();
   await rm(directory, { recursive: true, force: true });

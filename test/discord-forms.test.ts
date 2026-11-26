@@ -1,3 +1,4 @@
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agentSchema, inScope, projectSchema } from "../src/domain.ts";
@@ -8,6 +9,7 @@ import {
   createAgentModal,
   formSections,
   formVersion,
+  selectedSettingsSection,
 } from "../src/discord-forms.ts";
 import {
   createInput,
@@ -68,20 +70,27 @@ function setup() {
       parseDiscordCommand(command),
       "test-command-123456789",
     );
-  const save = (
+  const save = async (
     section: (typeof formSections)[number],
     fields: Record<string, string>,
     selected: Record<string, string[]> = {},
     index = 0,
   ) => {
     const modal = agentForm(section, agent, index).toJSON();
-    return execute(
-      agentFormCommand(
-        modal.custom_id,
-        (id) => fields[id] ?? "",
-        (id) => selected[id] ?? [],
-      ),
+    const command = agentFormCommand(
+      modal.custom_id,
+      (id) => fields[id] ?? "",
+      (id) => selected[id] ?? [],
     );
+    const result = await execute(command);
+    if (result.card?.kind !== "schedule-review") return result;
+    // This comprehensive editor journey explicitly confirms each schedule review.
+    const payload = JSON.stringify(
+      renderDiscord(result, api.origin, "test-command-123456789"),
+    );
+    const match = /"custom_id":"(lux:confirm-schedule:[^"]+)"/.exec(payload);
+    assert(match);
+    return execute(componentCommand(match[1]!, [], () => command));
   };
   return {
     get agent() {
@@ -93,6 +102,151 @@ function setup() {
     save,
   };
 }
+// Failure cases: optional instructions accidentally become required; creation starts a
+// run; old open forms lose scope; invalid URLs write; a section routes to the wrong
+// editor; editing one section resets saved values or enables a schedule.
+test("Simple creation saves manual agents and advanced settings reuse every detailed editor", async () => {
+  const receipts: unknown[] = [];
+  for (const instructions of [
+    "",
+    "  ",
+    "Check expired sign-in links | and logout.",
+  ]) {
+    const s = setup();
+    const modal = createAgentModal().toJSON();
+    assert.equal(modal.custom_id, "lux:form-create-v3");
+    assert.equal(modal.components.length, 2);
+    const ids = modal.components.map((label) => {
+      assert(label.type === 18 && label.component.type === 4);
+      return label.component.custom_id;
+    });
+    assert.deepEqual(ids, ["url", "instructions"]);
+    const command = agentFormCommand(
+      modal.custom_id,
+      (id) => {
+        if (id === "url") return "https://target.test/login";
+        assert.equal(id, "instructions");
+        return instructions;
+      },
+      () => {
+        throw new Error("Simple creation must not read a select field");
+      },
+    );
+    const created = await s.execute(command);
+    assert.equal(s.agent.name, "target.test");
+    assert.equal(s.agent.task, instructions.trim() || "Find any bug.");
+    assert.equal(s.agent.intervalMinutes, 0);
+    assert.equal(s.agent.cronExpression, undefined);
+    assert.equal(s.agent.maxCostCents, DEFAULT_TEST.maxCostCents);
+    assert.deepEqual(s.writes, [{ path: "/agents", method: "POST" }]);
+    const card = renderDiscord(created, "https://lux.test", "test");
+    assert.match(JSON.stringify(card), /Advanced settings/);
+    assert.equal(
+      componentCommand(`lux:settings:${agentId}`),
+      `settings ${agentId}`,
+    );
+    const settings = await s.execute(`settings ${agentId}`);
+    const menuCard = renderDiscord(settings, "https://lux.test", "test");
+    const all = (value: unknown): Record<string, unknown>[] => {
+      if (!value || typeof value !== "object") return [];
+      return [
+        value as Record<string, unknown>,
+        ...Object.values(value).flatMap(all),
+      ];
+    };
+    const menu = all(menuCard).find(
+      (c) => c.custom_id === `lux:select-settings:${agentId}`,
+    );
+    assert(menu);
+    const options = menu.options as { value: string }[];
+    assert.deepEqual(
+      options.map((o) => o.value).sort(),
+      [
+        "basics",
+        "instructions",
+        "rules",
+        "budget",
+        "model",
+        "schedule",
+        "timing",
+        "schedule_limits",
+        "notifications",
+        "tool-list",
+        "guardrails",
+      ].sort(),
+    );
+    for (const option of options) {
+      const section = selectedSettingsSection([option.value]);
+      if (section === "rules" || section === "tool-list") {
+        const destination = componentCommand(`lux:select-settings:${agentId}`, [
+          section,
+        ]);
+        const result = await s.execute(destination);
+        assert.equal(result.card?.kind, "settings");
+      } else {
+        assert(agentForm(section, s.agent).toJSON().components.length <= 5);
+      }
+    }
+    await s.save("basics", {
+      name: "Sign-in",
+      role: s.agent.role,
+      task0: s.agent.task,
+    });
+    await s.save(
+      "rule",
+      { path: "/login" },
+      {
+        methods: ["GET", "HEAD"],
+        purpose: ["test"],
+        effect: ["resource"],
+        operation: ["save"],
+      },
+    );
+    assert.equal(s.agent.name, "Sign-in");
+    assert.equal(s.agent.task, instructions.trim() || "Find any bug.");
+    assert.equal(s.agent.rules[0]!.path, "/login");
+    assert.deepEqual(s.agent.rules[0]!.methods, ["GET", "HEAD"]);
+    assert.equal(s.agent.maxCostCents, DEFAULT_TEST.maxCostCents);
+    assert.equal(s.agent.intervalMinutes, 0);
+    assert(
+      s.writes.every(
+        (w) => w.path === "/agents" || w.path === `/agents/${agentId}`,
+      ),
+    );
+    receipts.push({
+      input: { url: "https://target.test/login", instructions },
+      create: card,
+      settings: menuCard,
+      saved: s.agent,
+      writes: s.writes,
+    });
+  }
+  if (process.env.LUX_DISCORD_FORM_EVIDENCE) {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(
+      process.env.LUX_DISCORD_FORM_EVIDENCE,
+      JSON.stringify(receipts, null, 2),
+    );
+  }
+  for (const values of [[], ["unknown"], ["basics", "budget"]])
+    assert.throws(() => selectedSettingsSection(values));
+  assert.throws(() =>
+    componentCommand(`lux:select-settings:${agentId}:extra`, ["rules"]),
+  );
+  assert.throws(() => componentCommand("lux:select-settings:bad", ["rules"]));
+  const s = setup();
+  for (const url of [
+    "https://a:b@target.test",
+    "file:///tmp/test",
+    "https://target.test?secret=x",
+  ]) {
+    await assert.rejects(
+      s.execute(`create-form ${JSON.stringify({ url, instructions: "" })}`),
+    );
+  }
+  assert.equal(s.writes.length, 0);
+});
+
 test("Create chooses exact, prefix, or all paths and explicit methods without starting a run", async () => {
   for (const [path, allowed, denied] of [
     ["", "/payments", "https://other.test/"],
@@ -107,8 +261,7 @@ test("Create chooses exact, prefix, or all paths and explicit methods without st
       task: "Check | the page",
       path: path!,
     };
-    const modal = createAgentModal().toJSON();
-    assert.equal(modal.components.length, 5);
+    const modal = { custom_id: "lux:form-create-v2" };
     await s.execute(
       agentFormCommand(
         modal.custom_id,
@@ -170,7 +323,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.systemPrompt, "Focus on checkout.");
   await s.save(
     "budget",
-    { minutes: "7", actions: "90", findings: "8", costCents: "100" },
+    { minutes: "7", actions: "90", findings: "8", costDollars: "1.00" },
     { mode: ["coverage"] },
   );
   assert.equal(s.agent.mode, "coverage");
@@ -229,7 +382,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.intervalMinutes, 60);
   await s.save(
     "budget",
-    { minutes: "8", actions: "90", findings: "8", costCents: "100" },
+    { minutes: "8", actions: "90", findings: "8", costDollars: "1.00" },
     { mode: ["coverage"] },
   );
   assert.equal(
@@ -252,7 +405,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.maxScheduledRuns, 4);
   await s.save(
     "budget",
-    { minutes: "8", actions: "90", findings: "8", costCents: "100" },
+    { minutes: "8", actions: "90", findings: "8", costDollars: "1.00" },
     { mode: ["coverage"] },
   );
   await s.save(
@@ -300,7 +453,7 @@ test("Every editable agent field has a native form and preserves other fields", 
     "Scope",
     "Limits and mode",
     "Schedule",
-    "Cron and end",
+    "Interval and windows",
     "Schedule limits",
     "Notifications",
     "MCP tools",
@@ -465,4 +618,106 @@ test("Discord trimming cannot alter an unchanged task when saving the name or ro
     task1: "Second paragraph.",
   });
   assert.equal(s.agent.task, "First paragraph.\nSecond paragraph.");
+});
+
+// Money fields must never silently multiply legacy cents, round a fractional cent,
+// reset another limit, or enable recurring runs.
+test("Run limits keep all five controls and save decimal dollars exactly", async () => {
+  const s = setup();
+  const modal = agentForm("budget", s.agent).toJSON();
+  assert.match(modal.custom_id, /form-budget-dollars:/);
+  assert.equal(modal.components.length, 5);
+  for (const [input, cents] of [
+    ["0.29", 29],
+    [".50", 50],
+    ["1000.00", 100000],
+  ] as const) {
+    await s.save(
+      "budget",
+      { minutes: "20", actions: "100", findings: "3", costDollars: input },
+      { mode: ["first"] },
+    );
+    assert.equal(s.agent.maxCostCents, cents);
+    assert.equal(s.agent.maxMinutes, 20);
+    assert.equal(s.agent.maxActions, 100);
+    assert.equal(s.agent.maxFindings, 3);
+    assert.equal(s.agent.intervalMinutes, 0);
+  }
+  const saved = s.writes.length;
+  for (const input of ["0", "-1", "0.001", "1e2", "1,00", "NaN", "1000.01"]) {
+    await assert.rejects(async () =>
+      s.save(
+        "budget",
+        { minutes: "20", actions: "100", findings: "3", costDollars: input },
+        { mode: ["first"] },
+      ),
+    );
+  }
+  assert.equal(s.writes.length, saved);
+  const legacy = agentForm("budget", s.agent)
+    .toJSON()
+    .custom_id.replace("form-budget-dollars:", "form-budget:");
+  await s.execute(
+    agentFormCommand(
+      legacy,
+      (id) =>
+        ({ minutes: "20", actions: "100", findings: "3", costCents: "29" })[
+          id
+        ]!,
+      () => ["first"],
+    ),
+  );
+  assert.equal(s.agent.maxCostCents, 29);
+});
+
+// A visible summary must not hide non-read methods, edit the wrong indexed rule,
+// omit guardrails, exceed native limits, or make later rules unreachable.
+test("Scope lists show permissions directly and paginate five editable rules", async () => {
+  const s = setup();
+  const rules = Array.from({ length: 6 }, (_, i) => ({
+    ...s.agent.rules[0]!,
+    path: `/area${i}/*`,
+    methods: i === 0 ? ["GET", "POST"] : ["GET"],
+  }));
+  await s.execute(
+    `configure ${agentId} ${JSON.stringify({ rules, requireCleanup: true })}`,
+  );
+  const first = await s.execute(`rules ${agentId}`);
+  assert(first.card?.kind === "settings");
+  const payload = renderDiscord(first, "https://lux.test", "scope-1");
+  const json = JSON.stringify(payload);
+  assert.match(json, /GET, POST/);
+  assert.match(json, /cleanup registration required/);
+  assert.match(json, /Guardrails/);
+  assert(!json.includes("select-rule"));
+  for (let i = 0; i < 5; i++) assert(json.includes(`lux:rule:${agentId}:${i}`));
+  assert(!json.includes(`/area5/`));
+  const next = renderDiscord(
+    await s.execute(`rules ${agentId} 1`),
+    "https://lux.test",
+    "scope-2",
+  );
+  assert(JSON.stringify(next).includes(`lux:rule:${agentId}:5`));
+  assert(!JSON.stringify(next).includes(`/area0/`));
+  assert.equal(
+    componentCommand(`lux:rules:${agentId}:1`),
+    `rules ${agentId} 1`,
+  );
+  const modal = agentForm("rule", s.agent, 5).toJSON();
+  const vals = { path: "/changed/*" };
+  await s.execute(
+    agentFormCommand(
+      modal.custom_id,
+      (id) => vals[id as keyof typeof vals],
+      (id) =>
+        ({
+          methods: ["GET"],
+          purpose: ["test"],
+          effect: ["resource"],
+          operation: ["save"],
+        })[id]!,
+    ),
+  );
+  assert.equal(s.agent.rules[5]!.path, "/changed/*");
+  assert.equal(s.agent.rules[0]!.path, "/area0/*");
 });

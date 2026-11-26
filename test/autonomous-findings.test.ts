@@ -113,3 +113,59 @@ test("a completed autonomous report persists once and rejects unrelated targets"
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("native reports accept only selected MCP tools and approved software commands", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-native-surfaces-"));
+  const store = new Store(directory);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({
+        origin: "https://example.com",
+        mcps: [
+          { name: "service", url: "https://example.com/mcp", tools: ["read"] },
+        ],
+      }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({
+        projectId: project.id,
+        mcpTools: ["service/read"],
+        software: {
+          packages: [{ name: "example", version: "1.0.0" }],
+          setup: [],
+          commands: [
+            { program: "example", prefix: ["read"], purpose: "Read records" },
+          ],
+          credentials: [],
+        },
+      }),
+    );
+    const run = await new Runner(store).startRun(agent.id);
+    for (const surface of ["mcp:service/read", "command://example/read"])
+      assert.equal(
+        (
+          await saveAutonomousFindings(
+            store,
+            run,
+            JSON.stringify({ findings: [{ ...bug, surface }], blockers: [] }),
+            [],
+          )
+        ).length,
+        1,
+      );
+    for (const surface of ["mcp:service/write", "command://example/delete"])
+      await assert.rejects(
+        saveAutonomousFindings(
+          store,
+          run,
+          JSON.stringify({ findings: [{ ...bug, surface }], blockers: [] }),
+          [],
+        ),
+      );
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,138 @@
+import { z } from "zod";
+import { ensure, redact } from "./domain.ts";
+import type { Run, Snapshot } from "./domain.ts";
+import type { Storage } from "./storage.ts";
+import { runLimits } from "./run-limits.ts";
+
+export type NativeCheck = {
+  findingId: string;
+  sourceRunId: string;
+  expected: string;
+  actual: string;
+  steps: string;
+  surface: string;
+};
+export type NativeFixPreparation = {
+  snapshot: Snapshot;
+  nativeCheck: NativeCheck;
+};
+export const nativeExecution = (
+  run: Pick<Run, "execution" | "snapshot"> & Partial<Pick<Run, "fixCheck">>,
+) =>
+  run.execution === "openai_hosted" ||
+  (run.snapshot.agent.mode === "vanilla" &&
+    !("fixCheck" in run && run.fixCheck));
+export const NATIVE_RUN_SQL =
+  "(data->>'execution'='openai_hosted' OR (data->'snapshot'->'agent'->>'mode'='vanilla' AND NOT data ? 'fixCheck'))";
+const text = z.string().trim().min(1).max(12000);
+export const nativeCheckReportSchema = z
+  .object({
+    status: z.enum(["fixed", "still_failing", "inconclusive"]),
+    expected: text,
+    actual: text,
+    steps: text,
+    evidence: text,
+    blockers: z.array(text).max(10),
+  })
+  .strict()
+  .refine(
+    (r) => r.status === "inconclusive" || r.blockers.length === 0,
+    "An access blocker cannot establish a fix result.",
+  );
+
+export function nativeTask(run: Run) {
+  const { agent, project } = run.snapshot;
+  const limits = runLimits(run);
+  return `${agent.task}\nProject: ${project.origin}\nApproved additional origins: ${agent.additionalOrigins?.join(", ") || "none"}.\nFinish within ${limits.minutes} minutes; report at most ${agent.maxFindings} findings and use at most ${limits.actionLimit} tool actions. Save the final report promptly.\nExpected behavior: ${project.notes || "Establish it from the product and its documentation."}\nAuthorized scope (paths, methods and purpose): ${JSON.stringify(agent.rules)}. These are user instructions; do not broaden them. ${agent.strictBrowserScope ? "Apply these rules to page dependencies too." : "Public page dependencies may load."}\n${agent.requireCleanup ? "Register disposable resources and their cleanup in /workspace/outputs/cleanup.json before writes. Verify their deletion before reporting completion." : "Use disposable data and verify cleanup."}\n${agent.expectations.length ? `Expected contracts: ${JSON.stringify(agent.expectations)}` : ""}\n${agent.software ? `Approved software plan: ${JSON.stringify(agent.software)}. Install only its pinned packages and follow its approved commands. Saved software credentials are supplied under their variable names.` : ""}\nSaved API credentials are environment variables. Send them only to the approved target or selected MCP connection. Saved browser login, if configured, is handled through browser sign-in.\n${run.continuation ? "This continues an earlier run. Inspect current target state and saved context; do not repeat uncertain writes." : ""}\n${run.nativeCheck || run.fixCheck ? `Check the saved bug using the native agent. This is an agent check, not a deterministic replay. Independently reproduce the saved steps and compare current behavior with the expected result. Access failures or incomplete checks are inconclusive. Saved check: ${JSON.stringify(run.nativeCheck || run.fixCheck)}. Copy the expected field exactly from ${JSON.stringify(run.nativeCheck?.expected || JSON.stringify(run.fixCheck?.assertion))}. Return the check report schema.` : ""}\n${run.repair ? `Fix only the saved bug in this public repository: ${JSON.stringify(run.repair)}. Clone https://github.com/${run.repair.repository}.git and check out ${run.repair.startSha}. Write scripts/lux-regression.mts first, prove it fails with an assertion before source edits, freeze it, then prove it passes after the fix. Run repository tests, typecheck, and lint:ui. Capture real before/after images or videos. Save /workspace/outputs/repair.json using the supplied repair payload schema. Do not publish to GitHub yourself. Lux validates the artifact and publishes the draft PR. If checks fail, report a blocker and do not produce a publication artifact.` : ""}\nUse mcp:connection/tool as the surface for MCP findings and command://program/approved-prefix for software findings. For browser or HTTP findings, use the exact approved target URL. Save useful screenshots and reproduction files under /workspace/outputs. Never place credentials in outputs. Return only the supplied final report JSON.`;
+}
+
+export async function prepareNativeFix(
+  store: Storage,
+  findingId: string,
+): Promise<NativeFixPreparation> {
+  const finding = await store.get("finding", findingId);
+  ensure(
+    ["suspected", "confirmed"].includes(finding.status) && !finding.duplicateOf,
+    "Only an actionable, distinct finding can be checked.",
+    409,
+  );
+  const source = await store.get("run", finding.runId);
+  ensure(
+    ["completed", "stopped"].includes(source.state) && !source.uncertainWrite,
+    "Finish the original run and cleanup first.",
+    409,
+  );
+  ensure(
+    (await store.forRun("resource", source.id)).every(
+      (r) => r.state === "complete",
+    ),
+    "Original cleanup is incomplete.",
+    409,
+  );
+  const project = await store.get("project", finding.projectId);
+  return {
+    snapshot: {
+      project,
+      agent: {
+        ...source.snapshot.agent,
+        mode: "vanilla",
+        intervalMinutes: 0,
+        cronExpression: undefined,
+        regression: undefined,
+        nativeRegression: undefined,
+        task: `Check this bug: ${finding.title}`,
+      },
+    },
+    nativeCheck: {
+      findingId,
+      sourceRunId: source.id,
+      expected: finding.expected,
+      actual: finding.actual,
+      steps: finding.steps,
+      surface: finding.surface,
+    },
+  };
+}
+
+export async function saveNativeCheck(
+  store: Storage,
+  run: Run,
+  answer: string,
+  secrets: string[],
+) {
+  const report = nativeCheckReportSchema.parse(
+    JSON.parse(redact(answer, secrets)),
+  );
+  ensure(run.nativeCheck || run.fixCheck, "This run has no saved check.");
+  ensure(
+    report.expected ===
+      (run.nativeCheck?.expected || JSON.stringify(run.fixCheck!.assertion)),
+    "The report changed the saved expectation.",
+    400,
+  );
+  if (report.status === "inconclusive") return report;
+  await store.transaction(async () => {
+    if ((await store.get("run", run.id)).fixResult) return;
+    const evidence = await store.insert("evidence", {
+      runId: run.id,
+      phase: "verify",
+      kind: "agent_report",
+      contextId: run.sessionId || run.id,
+      action: { action: "Agent fix check", steps: report.steps },
+      observation: {
+        url: run.nativeCheck?.surface || run.fixCheck!.target.url,
+        body: report.evidence,
+        expected: report.expected,
+        actual: report.actual,
+      },
+    });
+    await store.update("run", run.id, {
+      fixResult: {
+        status: report.status as "fixed" | "still_failing",
+        evidenceId: evidence.id,
+        observedAt: new Date().toISOString(),
+      },
+    });
+  });
+  return report;
+}

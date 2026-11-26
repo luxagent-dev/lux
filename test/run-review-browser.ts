@@ -1,0 +1,515 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { createLux } from "./local-server.ts";
+import { seedRunState } from "./run-fixture.ts";
+import { checkPage } from "./ui-audit.ts";
+
+const directory = await mkdtemp(join(tmpdir(), "lux-run-review-"));
+const output = "test-results/run-review";
+await mkdir(output, { recursive: true });
+const app = await createLux({ directory, worker: false, port: 0 });
+const browser = await chromium.launch();
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const reports: unknown[] = [];
+// The local server has no hosted repair integration; seed its disabled UI contract.
+const newPage = async (options?: Parameters<typeof browser.newPage>[0]) => {
+  const page = await browser.newPage(options);
+  await page.route("**/api/projects/*/repairs", (route) =>
+    route.fulfill({
+      json: {
+        settings: {
+          enabled: false,
+          maxMinutes: 5,
+          maxCostCents: 50,
+          installationId: null,
+        },
+        reviewUrl: null,
+        attempts: [],
+      },
+    }),
+  );
+  return page;
+};
+try {
+  const project = app.store.insert(
+    "project",
+    projectSchema.parse({ name: "Shop", origin: "https://example.com" }),
+  );
+  const agent = app.store.insert(
+    "agent",
+    agentSchema.parse({
+      name: "Checkout smoke test",
+      mode: "first",
+      projectId: project.id,
+    }),
+  );
+  const run = await app.runner.startRun(agent.id);
+  await seedRunState(app.store, run.id, "completed");
+  const evidence = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    contextId: run.id,
+    action: { method: "POST", url: "https://example.com/orders" },
+    observation: { status: 500, body: "Order creation failed" },
+  });
+  const finding = app.store.insert("finding", {
+    projectId: project.id,
+    runId: run.id,
+    title: "Checkout fails for returning customers",
+    impact: "Customers using a saved address cannot place an order.",
+    suggestedFix: "Resolve the saved address before creating the order.",
+    severity: "high",
+    surface: "https://example.com/checkout",
+    expected: "An order is created.",
+    actual: "Order creation returns 500.",
+    steps: "Sign in, select a saved address, and place an order.",
+    basis: "The checkout offers saved addresses.",
+    verification: "Reproduced in a fresh session.",
+    evidenceIds: [evidence.id],
+    status: "confirmed",
+    fingerprint: "saved-address",
+  });
+  const cartFinding = app.store.insert("finding", {
+    ...finding,
+    title: "Cart total does not update",
+    severity: "medium",
+    fingerprint: "cart-total",
+  });
+  app.store.insert("finding", {
+    ...finding,
+    title: "Coupon may be ignored",
+    status: "suspected",
+    fingerprint: "coupon",
+  });
+  for (const width of [390, 1440]) {
+    const page = await newPage({
+      viewport: { width, height: 960 },
+      colorScheme: "dark",
+    });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`${app.origin}/#run/${run.id}`);
+    await page
+      .getByRole("heading", { name: "2 confirmed bugs", exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("heading", { name: "Coupon may be ignored" })
+        .count(),
+      0,
+    );
+    await page
+      .getByRole("button", { name: "1 observation awaiting verification" })
+      .click();
+    await page
+      .getByRole("heading", { name: "Coupon may be ignored" })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth,
+      ),
+      false,
+    );
+    const summary =
+      width >= 1100
+        ? page.locator(".run-finding-detail")
+        : page.locator(".finding-summary").filter({
+            has: page.getByRole("heading", {
+              name: finding.title,
+              exact: true,
+            }),
+          });
+    assert(
+      await summary.getByText(finding.impact!, { exact: true }).isVisible(),
+    );
+    assert(
+      await summary
+        .getByText("HTTP 500 · Internal server error", { exact: true })
+        .isVisible(),
+    );
+    assert.equal(
+      await summary
+        .getByRole("link", {
+          name: width >= 1100 ? "Open full report" : "Review finding",
+          exact: true,
+        })
+        .getAttribute("href"),
+      `#finding/${finding.id}`,
+    );
+    if (width >= 1100) {
+      await page
+        .getByRole("link", { name: /Cart total does not update/ })
+        .click();
+      await page
+        .getByRole("region", { name: "Selected finding" })
+        .getByRole("heading", {
+          name: "Cart total does not update",
+          exact: true,
+        })
+        .waitFor();
+      const cartLink = page.getByRole("link", {
+        name: /Cart total does not update/,
+      });
+      await cartLink.focus();
+      app.store.update("finding", cartFinding.id, {
+        actual: "The previous cart amount remains after an item is removed.",
+      });
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await page
+        .getByRole("region", { name: "Selected finding" })
+        .getByText(
+          "The previous cart amount remains after an item is removed.",
+          { exact: true },
+        )
+        .waitFor();
+      assert(
+        await cartLink.evaluate(
+          (element) => element === document.activeElement,
+        ),
+      );
+      await page.getByRole("tab", { name: "Activity", exact: true }).click();
+      await page.getByRole("tab", { name: "Findings", exact: true }).click();
+      assert(
+        await page
+          .getByRole("region", { name: "Selected finding" })
+          .getByRole("heading", {
+            name: "Cart total does not update",
+            exact: true,
+          })
+          .isVisible(),
+      );
+      await page
+        .getByRole("link", { name: "Open full report", exact: true })
+        .click();
+      await page
+        .getByRole("heading", {
+          name: "Cart total does not update",
+          exact: true,
+        })
+        .waitFor();
+      await page
+        .getByRole("link", { name: "Back to run", exact: true })
+        .click();
+      await page
+        .getByRole("region", { name: "Selected finding" })
+        .getByRole("heading", {
+          name: "Cart total does not update",
+          exact: true,
+        })
+        .waitFor();
+      await page.getByRole("link", { name: new RegExp(finding.title) }).focus();
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("region", { name: "Selected finding" })
+        .getByRole("heading", { name: finding.title, exact: true })
+        .waitFor();
+    }
+    if (width === 390) {
+      await page.setViewportSize({ width: 390, height: 640 });
+      const review = page
+        .locator(".finding-summary")
+        .filter({ hasText: "Cart total does not update" })
+        .getByRole("link", { name: "Review finding", exact: true });
+      await review.scrollIntoViewIfNeeded();
+      const top = await page.evaluate(() => window.scrollY);
+      assert(top > 0);
+      await review.click();
+      await page
+        .getByRole("heading", {
+          name: "Cart total does not update",
+          exact: true,
+        })
+        .waitFor();
+      await page
+        .getByRole("link", { name: "Back to run", exact: true })
+        .click();
+      await page
+        .getByRole("heading", { name: "2 confirmed bugs", exact: true })
+        .waitFor();
+      await page.waitForFunction(
+        (expected) => Math.abs(window.scrollY - expected) <= 3,
+        top,
+      );
+      assert(
+        await page.evaluate(() =>
+          document.activeElement?.classList.contains("finding-review-link"),
+        ),
+      );
+      await page.setViewportSize({ width: 390, height: 960 });
+    }
+    assert.equal(await page.getByRole("tab").count(), 2);
+    await page.getByRole("tab", { name: "Activity", exact: true }).click();
+    await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+    await page.getByRole("tab", { name: "Trace", exact: true }).click();
+    await page.locator(".trace-workspace").waitFor();
+    reports.push({ width, state: "trace", ...(await checkPage(page, policy)) });
+    await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .click();
+    await page.getByRole("heading", { name: "Task", exact: true }).waitFor();
+    await page.getByRole("tab", { name: "Findings", exact: true }).click();
+    const report = await checkPage(page, policy);
+    reports.push({ width, ...report });
+    await page.screenshot({
+      path: `${output}/outcome-${width}.png`,
+      fullPage: true,
+    });
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  const screenshotPage = await newPage({
+    viewport: { width: 480, height: 280 },
+  });
+  await screenshotPage.setContent(
+    '<html><body style="font:16px system-ui;padding:24px"><h1>Complete your order</h1><p>Saved address selected</p><p>We could not place your order.</p></body></html>',
+  );
+  const screenshot = await screenshotPage.screenshot({ type: "jpeg" });
+  const captured = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "browser",
+    contextId: run.id,
+    action: { action: "click" },
+    observation: {
+      url: finding.surface,
+      screenshot: {
+        mediaType: "image/jpeg",
+        data: screenshot.toString("base64"),
+      },
+    },
+  });
+  app.store.update("finding", finding.id, {
+    evidenceIds: [captured.id, evidence.id],
+  });
+  await screenshotPage.setViewportSize({ width: 480, height: 960 });
+  await screenshotPage.goto(`${app.origin}/#run/${run.id}`);
+  const preview = screenshotPage.getByRole("img", {
+    name: `Saved evidence for ${finding.title}`,
+    exact: true,
+  });
+  await preview.waitFor();
+  await preview.evaluate((image: HTMLImageElement) => image.decode());
+  await screenshotPage.screenshot({
+    path: `${output}/screenshot-preview.png`,
+    fullPage: true,
+  });
+  reports.push({
+    state: "screenshot",
+    ...(await checkPage(screenshotPage, policy)),
+  });
+  await screenshotPage.route(
+    `**/api/evidence/${captured.id}/screenshot`,
+    (route) => route.fulfill({ status: 404 }),
+  );
+  await screenshotPage.reload();
+  await screenshotPage
+    .getByRole("status")
+    .filter({ hasText: "Screenshot unavailable." })
+    .waitFor();
+  assert(
+    await screenshotPage
+      .getByRole("heading", { name: finding.title, exact: true })
+      .isVisible(),
+  );
+  await screenshotPage.goto(`${app.origin}/#finding/${finding.id}`);
+  await screenshotPage
+    .getByRole("button", { name: "All linked evidence", exact: true })
+    .waitFor();
+  assert.equal(
+    await screenshotPage
+      .getByRole("heading", { name: finding.title, exact: true })
+      .count(),
+    1,
+  );
+  assert.equal(
+    await screenshotPage
+      .getByRole("button", { name: "All linked evidence", exact: true })
+      .getAttribute("aria-expanded"),
+    "false",
+  );
+  await screenshotPage
+    .getByRole("button", { name: "All linked evidence", exact: true })
+    .click();
+  await screenshotPage
+    .getByRole("button", { name: "Technical details", exact: true })
+    .first()
+    .waitFor();
+  await screenshotPage.screenshot({
+    path: `${output}/finding-review.png`,
+    fullPage: true,
+  });
+  reports.push({
+    state: "finding-review",
+    ...(await checkPage(screenshotPage, policy)),
+  });
+  await screenshotPage
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.origin,
+    });
+  await screenshotPage
+    .getByRole("button", { name: "Actions", exact: true })
+    .click();
+  await screenshotPage
+    .getByRole("button", { name: "Copy bug report", exact: true })
+    .waitFor();
+  await screenshotPage.screenshot({
+    path: `${output}/finding-actions.png`,
+    fullPage: true,
+  });
+  for (const action of [
+    "Copy bug report",
+    "Download report",
+    "Linear issue",
+    "Verify fix",
+    "Save as regression test",
+  ])
+    assert(
+      await screenshotPage
+        .getByRole(action === "Download report" ? "link" : "button", {
+          name: action,
+          exact: true,
+        })
+        .isVisible(),
+      action,
+    );
+  await screenshotPage.screenshot({
+    path: `${output}/finding-actions.png`,
+    fullPage: true,
+  });
+  reports.push({
+    state: "finding-actions",
+    ...(await checkPage(screenshotPage, policy)),
+  });
+  await screenshotPage
+    .getByRole("button", { name: "Actions", exact: true })
+    .press("Tab");
+  assert(
+    await screenshotPage
+      .getByRole("button", { name: "Copy bug report", exact: true })
+      .evaluate((element) => element === document.activeElement),
+  );
+  await screenshotPage.keyboard.press("Escape");
+  assert(
+    await screenshotPage
+      .getByRole("button", { name: "Actions", exact: true })
+      .evaluate((element) => element === document.activeElement),
+  );
+  await screenshotPage
+    .getByRole("button", { name: "Actions", exact: true })
+    .click();
+  await screenshotPage
+    .getByRole("button", { name: "Copy bug report", exact: true })
+    .click();
+  await screenshotPage
+    .getByText("Bug report copied.", { exact: true })
+    .waitFor();
+  const copied = await screenshotPage.evaluate(() =>
+    navigator.clipboard.readText(),
+  );
+  assert(copied.includes(finding.impact!));
+  assert(copied.includes(finding.suggestedFix!));
+  await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: "Evidence temporarily unavailable." },
+    }),
+  );
+  await screenshotPage.reload();
+  await screenshotPage
+    .getByRole("button", { name: "Retry evidence", exact: true })
+    .waitFor();
+  await screenshotPage.unroute(`**/api/runs/${run.id}`);
+  await screenshotPage
+    .getByRole("button", { name: "Retry evidence", exact: true })
+    .click();
+  await screenshotPage
+    .getByRole("button", { name: "All linked evidence", exact: true })
+    .waitFor();
+  await screenshotPage.close();
+  await seedRunState(app.store, run.id, "blocked");
+  app.store.update("run", run.id, {
+    error: "The saved sign-in session expired.",
+  });
+  const resource = app.store.insert("resource", {
+    runId: run.id,
+    label: "Test order",
+    method: "DELETE",
+    url: "https://example.com/orders/test-1",
+    verifyUrl: "https://example.com/orders/test-1",
+    absentStatus: 404,
+    identity: "test-1",
+    contextId: run.id,
+    phase: "explore",
+    state: "failed",
+    error: "Removal returned 403.",
+  });
+  for (const width of [390, 1440]) {
+    const recovery = await newPage({
+      viewport: { width, height: 960 },
+    });
+    await recovery.goto(`${app.origin}/#run/${run.id}`);
+    await recovery
+      .getByText("Removal returned 403.", { exact: true })
+      .waitFor();
+    assert(
+      await recovery
+        .getByRole("button", { name: "Resume", exact: true })
+        .isDisabled(),
+    );
+    assert(
+      await recovery
+        .getByRole("button", { name: "Stop and clean up", exact: true })
+        .isVisible(),
+    );
+    await recovery
+      .getByRole("button", { name: "Review activity", exact: true })
+      .click();
+    await recovery
+      .getByRole("tab", { name: "Timeline", exact: true })
+      .waitFor();
+    assert(
+      await recovery
+        .getByText("Removal returned 403.", { exact: true })
+        .isVisible(),
+    );
+    await recovery.screenshot({
+      path: `${output}/recovery-${width}.png`,
+      fullPage: true,
+    });
+    reports.push({
+      width,
+      state: "blocked-cleanup",
+      ...(await checkPage(recovery, policy)),
+    });
+    await recovery.close();
+  }
+  app.store.remove("resource", resource.id);
+  await seedRunState(app.store, run.id, "completed");
+  app.store.update("run", run.id, { error: undefined });
+  await app.store.remove("finding", finding.id);
+  for (const item of app.store.list("finding"))
+    await app.store.remove("finding", item.id);
+  const page = await newPage();
+  await page.goto(`${app.origin}/#run/${run.id}`);
+  await page
+    .getByRole("heading", { name: "No confirmed bugs found", exact: true })
+    .waitFor();
+  await page.close();
+  await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
+  assert(
+    reports.every((report: any) => report.findings.length === 0),
+    "See run-review/report.json",
+  );
+} finally {
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}

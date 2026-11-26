@@ -608,10 +608,7 @@ test("tool outputs are durable and duplicate required actions never repeat a wri
     assert.equal(s.api.results.length, 2);
     const events = s.store.forRun("event", s.run.id).filter((e) => e.details);
     assert.equal(events.length, 1);
-    assert.equal(
-      events[0]!.message,
-      "HTTP request (POST) /api/login recorded: HTTP 200",
-    );
+    assert.equal(events[0]!.message, "POST /api/login returned HTTP 200");
     assert.equal(events[0]!.details!.evidenceIds.length, 1);
     s.store.beginCall(s.run.id, "explore:explorer", "unknown");
     await assert.rejects(

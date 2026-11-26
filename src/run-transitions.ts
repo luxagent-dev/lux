@@ -11,15 +11,15 @@ const protectedTransitions: Partial<Record<RunState, readonly RunState[]>> = {
 
 export function canTransitionRun(
   run: Pick<Run, "state" | "continuation"> &
-    Partial<Pick<Run, "snapshot" | "fixCheck">>,
+    Partial<Pick<Run, "snapshot" | "fixCheck" | "execution">>,
   next: RunState,
   continuation?: Run["continuation"],
 ) {
   if (
     run.state === "stopping" &&
-    next === "completed" &&
+    ["completed", "failed"].includes(next) &&
     run.snapshot?.agent.mode === "vanilla" &&
-    !run.fixCheck
+    (run.execution === "openai_hosted" || !run.fixCheck)
   )
     return true;
   if (

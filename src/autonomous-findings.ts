@@ -1,3 +1,4 @@
+import { softwareSurface } from "./software-plan.ts";
 import { z } from "zod";
 import { ensure, fingerprint, redact } from "./domain.ts";
 import type { Run } from "./domain.ts";
@@ -23,7 +24,7 @@ export const autonomousReportSchema = z
           })
           .strict(),
       )
-      .max(10),
+      .max(50),
     blockers: z.array(text).max(10),
   })
   .strict();
@@ -60,6 +61,32 @@ export async function saveAutonomousFindings(
     ...(run.snapshot.agent.additionalOrigins ?? []),
   ]);
   for (const finding of report.findings) {
+    if (finding.surface.startsWith("mcp:")) {
+      const selected = finding.surface.slice(4);
+      ensure(
+        run.snapshot.agent.mcpTools.includes(selected) &&
+          run.snapshot.project.mcps.some((connection) =>
+            connection.tools.some(
+              (tool) => `${connection.name}/${tool}` === selected,
+            ),
+          ),
+        "The finding is outside the authorized MCP tools.",
+      );
+      continue;
+    }
+    if (finding.surface.startsWith("command://")) {
+      const plan = run.snapshot.agent.software;
+      ensure(
+        plan &&
+          plan.commands.some(
+            (command) =>
+              softwareSurface(plan, command.program, command.prefix) ===
+              finding.surface,
+          ),
+        "The finding is outside the authorized software commands.",
+      );
+      continue;
+    }
     let url: URL;
     try {
       url = new URL(finding.surface);
