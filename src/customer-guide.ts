@@ -332,6 +332,12 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/runs/{id}/diagnostics",
+      "read",
+      "Read run failures, stage timestamps, worker heartbeat, cost estimates, evidence links, and cleanup confirmations",
+    ],
+    [
+      "GET",
       "/runs/{id}/trace",
       "read",
       "Download the saved agent trace as OpenTelemetry OTLP JSON",

@@ -1,10 +1,13 @@
 import { sessionRequest } from "../../../src/customer-requests";
+import { after } from "next/server";
+import { flushTelemetry } from "../../../src/observability";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { hostedAPI, failure } from "../../../src/hosted-api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 async function handle(request: Request) {
+  after(flushTelemetry);
   try {
     const { userId } = await auth();
     if (!userId)

@@ -4,6 +4,8 @@ import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
+import { observe } from "./observability.ts";
+import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS } from "./models.ts";
 import {
   reviewGithub,
@@ -237,6 +239,19 @@ export function failure(error: unknown) {
   );
 }
 export async function hostedAPI(
+  request: Request,
+  owner: string,
+  access?: CustomerAccess,
+  sharedStore?: PostgresStore,
+  identity?: { userId: string; email?: string },
+): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
+  return observe("api.request", { runId, method: request.method }, () =>
+    handleHostedAPI(request, owner, access, sharedStore, identity),
+  );
+}
+async function handleHostedAPI(
   request: Request,
   owner: string,
   access?: CustomerAccess,
@@ -1618,7 +1633,7 @@ export async function hostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace|diagnostics))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
@@ -1651,6 +1666,8 @@ export async function hostedAPI(
       return send({ state, revision: JSON.stringify({ state, ...version }) });
     }
     const run = await store.get("run", id);
+    if (runMatch[2] === "diagnostics" && method === "GET")
+      return send(await readRunDiagnostics(store, run));
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");
       const summaries = (await store.forRun("evidence", id, false)).filter(
@@ -1693,6 +1710,12 @@ export async function hostedAPI(
           discordRunThreadUrl(store, id),
         ]);
       const events = displayActivity(savedEvents, evidence);
+      const diagnostics = await readRunDiagnostics(store, run, {
+        evidence,
+        resources,
+        findings,
+        cost,
+      });
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
       const history = await store.findingHistory(
         run.snapshot.project.id,
@@ -1702,19 +1725,15 @@ export async function hostedAPI(
         history.findings,
         history.runs,
       ).filter((f) => f.runId === id);
-      const worker =
-        (
-          await store.query(
-            "SELECT state,error,expires_at,heartbeat_at FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-            [owner, id],
-          )
-        ).rows[0] || null;
-      const sessionsStarted = (
-        await store.query(
-          "SELECT count(*)::int AS count FROM lux_sessions WHERE owner=$1 AND run_id=$2",
-          [owner, id],
-        )
-      ).rows[0]!.count as number;
+      const worker = diagnostics.worker
+        ? {
+            state: diagnostics.worker.state,
+            error: diagnostics.worker.error,
+            expires_at: diagnostics.worker.expiresAt,
+            heartbeat_at: diagnostics.worker.heartbeatAt,
+          }
+        : null;
+      const sessionsStarted = diagnostics.sessions.total;
       if (runMatch[2] === "export") {
         async function* parts() {
           yield (
@@ -1727,6 +1746,7 @@ export async function hostedAPI(
               worker,
               sessionsStarted,
               cost,
+              diagnostics,
             }).slice(0, -1) + ',"evidence":['
           );
           for (let i = 0; i < evidence.length; i += 20) {
@@ -1770,6 +1790,7 @@ export async function hostedAPI(
         sessionsStarted,
         cost,
         threadUrl,
+        diagnostics,
         evidenceExpired: await evidenceExpired(store, id),
         run,
         events,

@@ -55,6 +55,7 @@ import {
   IconPen3Outline18 as EditIcon,
 } from "nucleo-ui-essential-outline-18";
 import { regressionOutcome } from "../src/regression-result.ts";
+import { RunDiagnosticsView } from "./run-diagnostics.tsx";
 import {
   runLimits,
   hasCompleteRunCost,
@@ -3632,6 +3633,9 @@ function RunDetails({ detail }: { detail: Detail }) {
   const { run } = detail;
   return (
     <div id="run-details" className="run-details">
+      {detail.diagnostics ? (
+        <RunDiagnosticsView diagnostics={detail.diagnostics} />
+      ) : null}
       {detail.cost ? (
         <section>
           <h3>Cost records</h3>
@@ -3688,9 +3692,9 @@ function RunDetails({ detail }: { detail: Detail }) {
           ? null
           : run.snapshot.agent.rules.map((rule, index) => (
               <p key={`${rule.path}-${index}`}>
-                <span className="scope">
+                <code className="scope">
                   {rule.methods.join(", ")} {rule.path}
-                </span>
+                </code>
                 <span className="sub">
                   {rule.purpose === "test" ? "Test" : "Support"} ·{" "}
                   {rule.effect === "session" ? "Session" : "Resource"}
