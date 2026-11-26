@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { hostedAPI } from "../src/hosted-api.ts";
+import { hostedAPI, csrf } from "../src/hosted-api.ts";
 import { Runner } from "../src/runner.ts";
 import { accountProvider } from "../src/account-openai.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -124,12 +124,12 @@ test(
       );
       await assert.rejects(
         () => api(runPath, { paymentMethod: "customer_key" }),
-        /prepaid|credits/i,
+        /OpenAI key/i,
       );
       card = true;
       await assert.rejects(
         () => api(runPath, { paymentMethod: "customer_key" }),
-        /prepaid|credits/i,
+        /OpenAI key/i,
       );
       await api(
         "/account/openai-key",
@@ -141,14 +141,10 @@ test(
       ).json();
       assert.equal(status.validated, true);
       assert(!JSON.stringify(status).includes("sk-customer"));
-      await assert.rejects(
-        () => api(checkPath, { paymentMethod: "customer_key" }),
-        /prepaid|credits/i,
-      );
-      await assert.rejects(
-        () => api(runPath, { paymentMethod: "customer_key" }),
-        /prepaid|credits/i,
-      );
+      const nativePreflight = await (
+        await api(checkPath, { paymentMethod: "customer_key" })
+      ).json();
+      assert.equal(nativePreflight.ready, true);
       await store.query(
         "UPDATE lux_prepaid_accounts SET available_usd_micros=1000000 WHERE owner=$1",
         [store.owner],
@@ -156,27 +152,28 @@ test(
       for (const cardPresent of [false, true]) {
         card = cardPresent;
         await assert.rejects(
-          () => api(runPath),
+          () => api(runPath, { paymentMethod: "prepaid" }),
           /prepaid.*unavailable|spending limit/i,
         );
       }
       for (const scheduled of [false, true]) {
         await assert.rejects(
-          enqueue(store, agent.id, scheduled),
+          enqueue(store, agent.id, scheduled, undefined, undefined, "prepaid"),
           /prepaid.*unavailable|spending limit/i,
         );
         await assert.rejects(
-          new Runner(store).startRun(agent.id, scheduled),
+          new Runner(store).startRun(
+            agent.id,
+            scheduled,
+            undefined,
+            undefined,
+            "prepaid",
+          ),
           /prepaid.*unavailable|spending limit/i,
         );
       }
       const check = await (await api(checkPath)).json();
-      assert.equal(
-        check.checks.find(
-          (x: { label: string }) => x.label === "Provider spending limit",
-        ).status,
-        "fail",
-      );
+      assert.equal(check.ready, true);
       assert.equal((await store.list("run")).length, 0);
       assert.equal(
         (
@@ -207,6 +204,28 @@ test(
         1000000,
       );
       process.env.LUX_BILLING_MODE = "";
+      const history = await (
+        await api("/account/billing", undefined, "GET")
+      ).json();
+      assert.equal(history.enabled, false);
+      assert.equal(history.availableUsdMicros, 1000000);
+      await assert.rejects(
+        hostedAPI(
+          new Request("https://lux.test/api/account/billing/checkout", {
+            method: "POST",
+            headers: {
+              origin: "https://lux.test",
+              "x-lux-csrf": csrf(store.owner),
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ amountCents: 100 }),
+          }),
+          store.owner,
+          undefined,
+          store,
+        ),
+        /removed/,
+      );
       const ownKeyRun = await (
         await api(runPath, { paymentMethod: "customer_key" })
       ).json();
@@ -230,7 +249,7 @@ test(
         JSON.stringify(
           {
             passed: true,
-            ownKeyRejectedInPrepaidOnlyMode: true,
+            ownKeyWorksRegardlessOfRetiredBillingMode: true,
             ownKeyStartsWithManagedApi: true,
             prepaidStartsBlocked: true,
             scheduledStartsBlocked: true,

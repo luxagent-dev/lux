@@ -1,3 +1,7 @@
+import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
+import { agentSettingsRevision } from "./agent-settings.ts";
+import { discordRunThreadUrl } from "./discord-run-threads.ts";
+import { displayActivity } from "./activity.ts";
 import { MODELS } from "./models.ts";
 import {
   reviewGithub,
@@ -24,7 +28,11 @@ import {
 } from "./regression-tests.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { groupFinding, groupingSchema } from "./finding-history.ts";
-import { credentialSchema, runControlSchema } from "./customer-inputs.ts";
+import {
+  credentialSchema,
+  runControlSchema,
+  verifyFixInputSchema,
+} from "./customer-inputs.ts";
 import {
   accountLimits,
   changeAllowance,
@@ -42,7 +50,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
-import { billingStatus, createCheckout } from "./billing.ts";
+import { billingStatus } from "./billing.ts";
 import {
   changeDeploymentRule,
   deploymentSettings,
@@ -50,12 +58,7 @@ import {
   installationRepositories,
   saveDeploymentRule,
 } from "./github-deployments.ts";
-import {
-  prepaidReserveMicros,
-  selectedPaymentMethod,
-  PREPAID_RUN_UNAVAILABLE,
-  fundedRunMinutes,
-} from "./prepaid.ts";
+import { selectedPaymentMethod } from "./prepaid.ts";
 import {
   ensure,
   UserError,
@@ -80,6 +83,8 @@ import {
   validateTestAgent,
   usageLedger,
   activeRunCount,
+  hostedRunCount,
+  HOSTED_RUN_LIMIT,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -96,7 +101,7 @@ import {
   saveOpenAIKey,
   deleteOpenAIKey,
 } from "./account-openai.ts";
-import { findingResolutions } from "./fix-check.ts";
+import { findingResolutions, prepareFix, fixReview } from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
@@ -449,9 +454,13 @@ export async function hostedAPI(
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/billing" && method === "GET")
-    return send(await billingStatus(store));
+    return send(await billingStatus(store, true));
   if (path === "/api/account/billing/checkout" && method === "POST")
-    return send(await createCheckout(store, await jsonBody(request, 256)));
+    ensure(
+      false,
+      "Prepaid purchases have been removed. Use your OpenAI key for runs.",
+      410,
+    );
   if (path === "/api/reviews/media" && method === "GET")
     return reviewMedia(store, request);
   if (path === "/api/reviews" && method === "GET") {
@@ -775,12 +784,14 @@ export async function hostedAPI(
       if (!findings.some((item) => item.id === finding.id))
         findings.push(finding);
       const findingIds = findings
-        .filter((item) => ["confirmed", "duplicate"].includes(item.status))
+        .filter((item) =>
+          ["confirmed", "suspected", "duplicate"].includes(item.status),
+        )
         .map((item) => item.id);
       const runs = findingIds.length
         ? await workspace.query(
             `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-             AND data->'fixCheck'->>'findingId'=ANY($2::text[])`,
+             AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
             [workspace.owner, findingIds],
           )
         : { rows: [] };
@@ -799,7 +810,7 @@ export async function hostedAPI(
           .filter(
             (item) =>
               item.projectId === finding.projectId &&
-              ["confirmed", "duplicate"].includes(item.status),
+              ["confirmed", "suspected", "duplicate"].includes(item.status),
           )
           .map(
             ({
@@ -898,7 +909,9 @@ export async function hostedAPI(
   }
   if (path === "/api/regressions" && method === "GET")
     return send(
-      (await store.list("agent")).filter((agent) => agent.regression),
+      (await store.list("agent")).filter(
+        (agent) => agent.regression || agent.nativeRegression,
+      ),
     );
   const regressionId = path.match(/^\/api\/regressions\/([a-f0-9-]{36})$/)?.[1];
   if (regressionId && method === "GET")
@@ -964,14 +977,34 @@ export async function hostedAPI(
   const fixFinding = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
   )?.[1];
+  if (fixFinding && method === "GET") {
+    const finding = await store.get("finding", fixFinding);
+    const source = await store.get("run", finding.runId);
+    const prepared = await (nativeExecution(source)
+      ? prepareNativeFix(store, fixFinding)
+      : prepareFix(store, fixFinding));
+    const review = fixReview(prepared);
+    return send({
+      ...review,
+      findingId: fixFinding,
+      threadUrl: await discordRunThreadUrl(store, review.sourceRunId),
+    });
+  }
   if (fixFinding && method === "POST") {
-    z.object({})
-      .strict()
-      .parse(await jsonBody(request));
+    const input = verifyFixInputSchema.parse(await jsonBody(request));
     const finding = await store.get("finding", fixFinding);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(store, source.agentId, false, finding.id, runSource),
+      await enqueue(
+        store,
+        source.agentId,
+        false,
+        finding.id,
+        runSource,
+        undefined,
+        undefined,
+        input.revision,
+      ),
       201,
     );
   }
@@ -1011,9 +1044,9 @@ export async function hostedAPI(
           'stopReason',data->'stopReason','createdAt',data->'createdAt',
           'actions',data->'actions','projectId',data#>'{snapshot,project,id}',
           'agentName',data#>'{snapshot,agent,name}',
-          'regression',data#>'{snapshot,agent,regression,findingId}')) AS summary,
+          'regression',COALESCE(data#>'{snapshot,agent,nativeRegression,findingId}',data#>'{snapshot,agent,regression,findingId}'))) AS summary,
           data->>'updatedAt' AS updated_at,
-          data->'fixCheck'->>'findingId' AS fix_finding_id,
+          COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId') AS fix_finding_id,
           data->'fixResult' AS fix_result,
           data->>'uncertainWrite' AS uncertain_write
          FROM lux_records WHERE owner=$1 AND kind='run' ORDER BY sequence DESC`,
@@ -1064,7 +1097,7 @@ export async function hostedAPI(
       revision,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
-      prepaid: process.env.LUX_BILLING_MODE === "prepaid",
+      prepaid: false,
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
       hosted: true,
@@ -1295,6 +1328,14 @@ export async function hostedAPI(
         validateAgentProject(input, project);
         if (id) {
           const current = await store.get("agent", id);
+          const expected = request.headers.get("if-match");
+          ensure(
+            !expected ||
+              expected ===
+                `"${agentSettingsRevision(current, project.origin)}"`,
+            "These settings changed. Review the target and limits again.",
+            412,
+          );
           protectRegression(current, input);
           requireSchedulePermission(access, current);
           ensure(
@@ -1342,11 +1383,7 @@ export async function hostedAPI(
     );
     const openaiKey = await openaiKeyStatus(store, paymentMethod);
     let modelError = "";
-    if (
-      !result.agent.regression &&
-      openaiKey.configured &&
-      openaiKey.validated
-    ) {
+    if (openaiKey.configured && openaiKey.validated) {
       try {
         await checkModelAccess(
           store,
@@ -1360,71 +1397,20 @@ export async function hostedAPI(
             : "Model access is unavailable.";
       }
     }
-    if (!result.agent.regression)
-      result.checks.unshift({
-        label: "OpenAI access",
-        status:
-          openaiKey.configured && openaiKey.validated && !modelError
-            ? "pass"
-            : "fail",
-        detail:
-          modelError ||
-          (openaiKey.configured && openaiKey.validated
-            ? `${MODELS[result.agent.model || MODEL].name} is ready.`
-            : paymentMethod === "prepaid"
-              ? "Lux OpenAI access is unavailable."
-              : "Add and validate the account OpenAI key before this run."),
-      });
-    if (process.env.LUX_BILLING_MODE === "prepaid") {
-      result.checks.push({
-        label: "Provider spending limit",
-        status: "fail",
-        detail: PREPAID_RUN_UNAVAILABLE,
-      });
-      const balance = await billingStatus(store);
-      result.checks.push({
-        label: "Payment card",
-        status:
-          balance.cardPresent && !balance.paymentBlocked ? "pass" : "fail",
-        detail: balance.paymentBlocked
-          ? "Payment needs review. Contact Lux before starting another run."
-          : balance.cardPresent
-            ? "A payment card is saved."
-            : "Add a card and credits in Billing and credits before starting a run.",
-      });
-      if (paymentMethod === "prepaid") {
-        const required = prepaidReserveMicros(result.agent.maxCostCents, 0);
-        result.checks.push({
-          label: "Prepaid credits",
-          status:
-            typeof balance.availableUsdMicros === "number" &&
-            balance.availableUsdMicros >= required
-              ? "pass"
-              : "fail",
-          detail: `This run reserves $${(required / 1000000).toFixed(2)} of prepaid credits. Add credits in Billing and credits if the balance is low.`,
-        });
-      }
-    }
-    if (paymentMethod === "prepaid" && result.agent.mode !== "vanilla") {
-      try {
-        result.agent = {
-          ...result.agent,
-          maxMinutes: fundedRunMinutes(
-            result.agent.maxMinutes,
-            result.agent.maxCostCents,
-          ),
-        };
-      } catch (error) {
-        result.checks.push({
-          label: "Funded worker time",
-          status: "fail",
-          detail:
-            error instanceof Error
-              ? error.message
-              : "Increase the prepaid budget.",
-        });
-      }
-    }
+    result.checks.unshift({
+      label: "OpenAI access",
+      status:
+        openaiKey.configured && openaiKey.validated && !modelError
+          ? "pass"
+          : "fail",
+      detail:
+        modelError ||
+        (openaiKey.configured && openaiKey.validated
+          ? `${MODELS[result.agent.model || MODEL].name} is ready.`
+          : paymentMethod === "prepaid"
+            ? "Lux OpenAI access is unavailable."
+            : "Add and validate the account OpenAI key before this run."),
+    });
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);
@@ -1436,7 +1422,6 @@ export async function hostedAPI(
         )
       ).rows[0]?.minutes || 0;
     const activeRuns = await activeRunCount(store);
-    const vanilla = result.agent.mode === "vanilla";
     const reservation = result.agent.maxMinutes + 10;
     const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
     const globalReserved =
@@ -1445,12 +1430,7 @@ export async function hostedAPI(
           "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
         )
       ).rows[0]?.minutes || 0;
-    const machineLimit = Number(process.env.LUX_MAX_MACHINES || 10);
-    const activeMachines = (
-      await store.query(
-        "SELECT count(*)::int AS count FROM lux_jobs WHERE state IN ('launching','active','retiring')",
-      )
-    ).rows[0]!.count as number;
+    const activeHosted = await hostedRunCount(store);
     result.checks.push({
       label: "Account allowance",
       status:
@@ -1466,24 +1446,20 @@ export async function hostedAPI(
         Number.isInteger(globalLimit) &&
         globalLimit > 0 &&
         globalReserved + reservation <= globalLimit &&
-        Number.isInteger(machineLimit) &&
-        machineLimit > 0 &&
-        machineLimit <= 100 &&
-        (vanilla || activeMachines < machineLimit)
+        activeHosted < HOSTED_RUN_LIMIT
           ? "pass"
           : "fail",
-      detail: vanilla
-        ? "Lux checked hosted agent capacity for this run."
-        : "Lux checked the platform run-time and worker limits for this run.",
+      detail:
+        "Lux checked hosted agent capacity and the platform time allowance.",
     });
     return send({
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
-      model: result.agent.regression ? undefined : result.agent.model || MODEL,
+      model: result.agent.model || MODEL,
       checks: result.checks,
       reservation: {
         minutes: reservation,
-        actions: vanilla ? 0 : result.agent.maxActions,
+        actions: 0,
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
@@ -1600,14 +1576,16 @@ export async function hostedAPI(
       return send(await runCost(store, run));
     if (method === "GET") {
       const cost = await runCost(store, run);
-      const [events, evidence, findings, coverage, resources] =
+      const [savedEvents, evidence, findings, coverage, resources, threadUrl] =
         await Promise.all([
           store.forRun("event", id),
           store.forRun("evidence", id, false),
           store.forRun("finding", id),
           store.forRun("coverage", id),
           store.forRun("resource", id),
+          discordRunThreadUrl(store, id),
         ]);
+      const events = displayActivity(savedEvents, evidence);
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
       const history = await store.findingHistory(
         run.snapshot.project.id,
@@ -1684,6 +1662,7 @@ export async function hostedAPI(
         worker,
         sessionsStarted,
         cost,
+        threadUrl,
         evidenceExpired: await evidenceExpired(store, id),
         run,
         events,

@@ -45,7 +45,7 @@ export const discordSlashCommands: readonly Command[] = [
     fields: [page],
     hidden: true,
   },
-  { name: "agents", description: "List saved agents", fields: [page] },
+  { name: "agents", description: "Choose a saved agent", fields: [page] },
   { name: "runs", description: "List runs", fields: [page] },
   { name: "create", description: "Open the agent creation form" },
   {

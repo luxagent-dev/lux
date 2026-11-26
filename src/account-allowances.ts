@@ -165,7 +165,6 @@ export async function settleReservation(
         run &&
           run.sessionAttempt === attemptId &&
           run.snapshot.agent.mode === "vanilla" &&
-          !run.fixCheck &&
           ["completed", "stopped", "failed"].includes(run.state) &&
           !run.sessionCreating &&
           run.completedAt,

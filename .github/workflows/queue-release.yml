@@ -75,8 +75,6 @@ jobs:
           bun-version: 1.4.5
       - name: Install the release tools
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y podman
           bun add --global vercel@63.1.2
       - name: Read the selected release identity
         working-directory: source
@@ -92,16 +90,6 @@ jobs:
         run: node ../control/scripts/queue-recover.mjs
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Read the checked worker artifact
-        if: steps.recover.outputs.recovered != 'true'
-        working-directory: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$QUEUE_INTEGRATION_RUN_ID" -R gholtzap/lux --name "queue-worker-$RELEASE_SHA"
-      - name: Confirm the checked worker archive and source
-        if: steps.recover.outputs.recovered != 'true'
-        working-directory: source
-        run: node ../control/scripts/queue-worker.mjs
       - name: Check production access
         if: steps.recover.outputs.completed != 'true'
         run: node control/scripts/release-preflight.mjs

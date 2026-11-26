@@ -1,3 +1,4 @@
+import { historicalWorker } from "./historical-worker.ts";
 // Failure cases: missing usage hides a rejection, more paid input is sent,
 // credentials escape, cleanup settles before absence, or a retry refunds twice.
 import { test } from "node:test";
@@ -11,7 +12,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
 import { seal, unseal } from "../src/secrets.ts";
-import { enqueue, usageLedger } from "../src/hosted-runs.ts";
+import { enqueue as nativeEnqueue, usageLedger } from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
@@ -383,7 +384,7 @@ test(
       );
       assert(!JSON.stringify(trace).includes("sk-customer-model-private"));
       await dispatchVanilla(1);
-      assert.equal((await store.get("run", vanillaRun.id)).state, "stopped");
+      assert.equal((await store.get("run", vanillaRun.id)).state, "failed");
       assert.equal(
         (
           await store.query(
@@ -432,3 +433,7 @@ test(
     }
   },
 );
+
+async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
+  return historicalWorker(args[0], await nativeEnqueue(...args));
+}

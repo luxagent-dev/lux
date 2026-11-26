@@ -2,13 +2,12 @@ import {
   enqueueAutomaticRepairs,
   enqueueRepairFeedback,
 } from "./repair-dispatch.ts";
-import { runLimits, runCostLimit } from "./run-limits.ts";
+import { runCostLimit } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
-import { unseal } from "./secrets.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
 import { ensure, type Run } from "./domain.ts";
@@ -182,77 +181,45 @@ async function dispatchCurrent(
         await settleReservation(store, run.id, job.attempt_id);
         continue;
       }
-      const expired = new Date(job.expires_at).getTime() <= Date.now();
-      if (
-        job.state === "queued" &&
-        ["stopping", "completed", "stopped"].includes(run.state)
-      ) {
+      if (job.state === "queued") {
         await store.transaction(async () => {
           const changed = await store.query(
-            "UPDATE lux_jobs SET state='retired',token_hash='' WHERE run_id=$1 AND attempt_id=$2 AND state='queued' RETURNING run_id",
+            "UPDATE lux_jobs SET state='retired',token_hash='',token_box='' WHERE run_id=$1 AND attempt_id=$2 AND state='queued' RETURNING run_id",
             [run.id, job.attempt_id],
           );
           if (!changed.rowCount) return;
           await removeSettledRpc(store, run.id);
-          await store.update("run", run.id, { state: "stopped" });
+          if (!["completed", "stopped", "failed"].includes(run.state)) {
+            if (!["stopping", "cleaning"].includes(run.state))
+              await store.update("run", run.id, { state: "stopping" });
+            await store.update("run", run.id, {
+              state: "stopped",
+              completedAt: new Date().toISOString(),
+              stopReason: "Worker execution retired. Start a new hosted run.",
+            });
+          }
           await settleReservation(store, run.id, job.attempt_id);
         });
         continue;
       }
-      if (job.state === "queued" && !expired) {
-        if (!startWork) continue;
-        const claimed = await store.transaction(async () => {
-          if (!run.fixCheck) await accountProvider(store, false, run);
-          await store.query(
-            "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
-          );
-          const count = (
-            await store.query(
-              "SELECT count(*)::int AS count FROM lux_jobs WHERE state IN ('launching','active','retiring')",
-            )
-          ).rows[0]!.count;
-          const cap = Number(process.env.LUX_MAX_MACHINES || 10);
-          ensure(
-            Number.isInteger(cap) && cap > 0 && cap <= 100,
-            "Invalid machine limit.",
-            503,
-          );
-          if (count >= cap) return false;
-          const changed = await store.query(
-            "UPDATE lux_jobs SET state='launching',started_at=now() WHERE run_id=$1 AND state='queued' RETURNING run_id",
-            [run.id],
-          );
-          if (!changed.rowCount) return false;
-          const expiresAt = Date.now() + (runLimits(run).minutes + 10) * 60000;
-          await store.query(
-            "UPDATE lux_jobs SET expires_at=$2 WHERE run_id=$1",
-            [run.id, new Date(expiresAt)],
-          );
-          job.expires_at = new Date(expiresAt);
-          await store.update("run", run.id, {
-            deadline: Date.now() + runLimits(run).minutes * 60000,
-          });
-          return true;
+      if (
+        ![
+          "stopping",
+          "cleaning",
+          "completed",
+          "stopped",
+          "failed",
+          "blocked",
+        ].includes(run.state)
+      ) {
+        await store.update("run", run.id, {
+          state: "stopping",
+          stopReason: "Worker execution retired. Cleanup is pending.",
         });
-        if (!claimed) continue;
-        // Never retry creation after an uncertain response. Reconcile by metadata.
-        const machine = await workers.create(
-          run.id,
-          job.attempt_id,
-          unseal(job.token_box, run.id),
-          new Date(job.expires_at).getTime(),
-        );
-        await store.query(
-          "UPDATE lux_jobs SET machine_id=$2,state='active' WHERE run_id=$1",
-          [run.id, machine.id],
-        );
-        await store.query(
-          `UPDATE lux_reservations SET machine_id=$3,
-            machine_started_at=COALESCE(machine_started_at,now())
-           WHERE owner=$1 AND attempt_id=$2`,
-          [job.owner, job.attempt_id, machine.id],
-        );
-      } else {
+        run.state = "stopping";
+      }
+      const expired = new Date(job.expires_at).getTime() <= Date.now();
+      {
         let machine = job.machine_id
           ? await workers.get(job.machine_id)
           : (await workers.list()).find(

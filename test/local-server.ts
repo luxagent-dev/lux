@@ -1,3 +1,4 @@
+import { displayActivity } from "../src/activity.ts";
 import {
   saveRegression,
   regressionDetail,
@@ -568,7 +569,10 @@ export async function createLux(
             const evidence = await store.forRun("evidence", id);
             return send(response, 200, {
               run,
-              events: await store.forRun("event", id),
+              events: displayActivity(
+                await store.forRun("event", id),
+                evidence,
+              ),
               evidence:
                 runMatch[2] === "export"
                   ? evidence
