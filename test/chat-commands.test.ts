@@ -76,6 +76,44 @@ test(
       assert.equal((await store.list("project")).length, 1);
       const project = (await store.list("project"))[0]!;
       const agent = (await store.list("agent"))[0]!;
+      await executeChatCommand({
+        ...input,
+        messageId: "execution-settings",
+        text: `configure ${agent.id} {"model":"gpt-6-luna","execution":"local_worker"}`,
+      });
+      assert.equal((await store.get("agent", agent.id)).model, "gpt-6-luna");
+      assert.equal(
+        (await store.get("agent", agent.id)).execution,
+        "local_worker",
+      );
+      await saveConnectedWebhook(
+        store,
+        "discord",
+        "https://discord.com/api/webhooks/123456789012345678/secret",
+        {
+          channelName: "Test channel",
+          workspaceName: "Test server",
+          connectedUserId: "222222222222222222",
+          channelId: "333333333333333333",
+          guildId: "111111111111111111",
+          mentionMe: false,
+        },
+      );
+      const configured = await executeChatCommand({
+        kind: "discord",
+        userId: "222222222222222222",
+        channelId: "333333333333333333",
+        workspaceId: "111111111111111111",
+        messageId: "discord-execution-settings",
+        text: `configure ${agent.id} {"model":"gpt-6-luna","execution":"openai_hosted"}`,
+      });
+      assert.equal(
+        (await store.get("agent", agent.id)).execution,
+        "openai_hosted",
+      );
+      assert.equal((await store.get("agent", agent.id)).model, "gpt-6-luna");
+      assert.match(configured.text, /GPT-6 Luna/);
+      assert.match(configured.text, /OpenAI-hosted sandbox/);
       const instructions = "x".repeat(12000);
       await executeChatCommand({
         ...input,

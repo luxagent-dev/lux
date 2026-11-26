@@ -25,6 +25,8 @@ export type ChatAgent = {
   maxMinutes: number;
   maxCostCents: number;
   revision: string;
+  model?: string;
+  execution?: "openai_hosted" | "local_worker";
 };
 
 export { chatAgentOption, chatAgentRevision } from "./chat-agent.ts";

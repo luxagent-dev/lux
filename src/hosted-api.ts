@@ -1446,7 +1446,8 @@ export async function hostedAPI(
         Number.isInteger(globalLimit) &&
         globalLimit > 0 &&
         globalReserved + reservation <= globalLimit &&
-        activeHosted < HOSTED_RUN_LIMIT
+        (result.agent.execution === "local_worker" ||
+          activeHosted < HOSTED_RUN_LIMIT)
           ? "pass"
           : "fail",
       detail:

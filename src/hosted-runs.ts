@@ -47,6 +47,8 @@ import {
 } from "./schedule.ts";
 import { queueScheduleCompletion } from "./outgoing-webhook.ts";
 import { activeLuxTest } from "./self-test.ts";
+import { executionCheck } from "./execution-readiness.ts";
+import { queueLocalWorker } from "./local-worker.ts";
 
 class AllowanceError extends UserError {
   constructor(message: string) {
@@ -354,6 +356,9 @@ export async function enqueue(
     }
 
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    const local = agent.execution === "local_worker";
+    const readiness = executionCheck(agent.execution);
+    ensure(readiness.status === "pass", readiness.detail, 503);
     if (agent.nativeRegression)
       ensure(
         (await store.get("project", agent.projectId)).origin ===
@@ -366,7 +371,7 @@ export async function enqueue(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
     );
     ensure(
-      (await hostedRunCount(store)) < HOSTED_RUN_LIMIT,
+      local || (await hostedRunCount(store)) < HOSTED_RUN_LIMIT,
       "Hosted agent capacity is full. Try again later.",
       429,
     );
@@ -403,29 +408,34 @@ export async function enqueue(
       method,
     );
     const attemptId = randomUUID();
-    run = await store.update("run", run.id, {
-      execution: "openai_hosted",
-      snapshot: {
-        ...run.snapshot,
-        agent: {
-          ...run.snapshot.agent,
-          mode: "vanilla",
-          maxFindings: agent.mode === "first" ? 1 : agent.maxFindings,
+    if (local) {
+      run = await store.update("run", run.id, { execution: "local_worker" });
+      await queueLocalWorker(store, run, reservedMinutes);
+    } else {
+      run = await store.update("run", run.id, {
+        execution: "openai_hosted",
+        snapshot: {
+          ...run.snapshot,
+          agent: {
+            ...run.snapshot.agent,
+            mode: "vanilla",
+            maxFindings: agent.mode === "first" ? 1 : agent.maxFindings,
+          },
         },
-      },
-      model: agent.model || MODEL,
-      sessionAttempt: attemptId,
-      ...(agent.nativeRegression
-        ? { nativeCheck: agent.nativeRegression }
-        : {}),
-    });
-    await recordReservation(
-      store,
-      run.id,
-      attemptId,
-      reservedMinutes,
-      "hosted",
-    );
+        model: agent.model || MODEL,
+        sessionAttempt: attemptId,
+        ...(agent.nativeRegression
+          ? { nativeCheck: agent.nativeRegression }
+          : {}),
+      });
+      await recordReservation(
+        store,
+        run.id,
+        attemptId,
+        reservedMinutes,
+        "hosted",
+      );
+    }
     if (
       scheduleEnabled(agent) &&
       (limits.monthly_minutes - usage.rows[0]!.minutes < reservedMinutes ||
@@ -718,6 +728,9 @@ export async function continueRun(
     await store.get("project", run.snapshot.project.id);
     const service = hostedServiceCheck();
     ensure(service.status === "pass", service.detail, 503);
+    const local = run.execution === "local_worker";
+    const readiness = executionCheck(local ? "local_worker" : "openai_hosted");
+    ensure(readiness.status === "pass", readiness.detail, 503);
     const test = await validateTestAgent(store, run.snapshot.agent);
     if (test)
       ensure(
@@ -745,7 +758,7 @@ export async function continueRun(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
     );
     ensure(
-      (await hostedRunCount(store)) < HOSTED_RUN_LIMIT,
+      local || (await hostedRunCount(store)) < HOSTED_RUN_LIMIT,
       "Hosted agent capacity is full. Try again later.",
       429,
     );
@@ -763,7 +776,7 @@ export async function continueRun(
       maxCostCents,
     };
     await store.update("run", runId, {
-      execution: "openai_hosted",
+      execution: local ? "local_worker" : "openai_hosted",
       continuation,
       state: "queued",
       deadline: Date.now() + data.additionalMinutes * 60000,
@@ -789,11 +802,24 @@ export async function continueRun(
       nativeCleanupAttempts: 0,
       completedAt: undefined,
     });
-    await recordReservation(store, runId, attemptId, reservedMinutes, "hosted");
+    if (local)
+      await queueLocalWorker(
+        store,
+        await store.get("run", runId),
+        reservedMinutes,
+      );
+    else
+      await recordReservation(
+        store,
+        runId,
+        attemptId,
+        reservedMinutes,
+        "hosted",
+      );
     const result = await store.get("run", runId);
     await store.event(
       runId,
-      `Continuation ${continuation.number} queued in a new hosted session.`,
+      `Continuation ${continuation.number} queued with ${local ? "a local worker" : "a new hosted session"}.`,
     );
     await store.query(
       "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,201,$4)",
