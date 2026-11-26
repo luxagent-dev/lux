@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { flushTelemetry } from "../../src/observability";
 import { customerAccount } from "../../src/customer-account";
 import { customerMCP } from "../../src/customer-mcp";
 import { appOrigin, authChallenge } from "../../src/agent-oauth";
@@ -27,6 +29,7 @@ function cors(request: Request, response: Response) {
   return response;
 }
 async function handle(request: Request) {
+  after(flushTelemetry);
   try {
     ensure(
       allowedOrigin(request),

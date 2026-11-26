@@ -1,3 +1,4 @@
+import { launchDefaultsSchema } from "./launch-defaults.ts";
 import {
   reviewDecisionSchema,
   reviewSearchSchema,
@@ -9,6 +10,8 @@ import { groupingSchema } from "./finding-inputs.ts";
 import { z } from "zod";
 import {
   agentSchema,
+  agentPatchSchema,
+  agentCopySchema,
   runStartSchema,
   projectSchema,
   setupSchema,
@@ -72,6 +75,9 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /account/webhook/mention": webhookMentionSchema,
   "POST /projects": projectSchema,
   "POST /setup": setupSchema,
+  "PATCH /agents/{id}": agentPatchSchema,
+  "POST /agents/{id}/copy": agentCopySchema,
+  "PUT /account/launch-defaults": launchDefaultsSchema,
   "PUT /projects/{id}/credentials": credentialSchema,
   "DELETE /projects/{id}/credentials": credentialNameSchema,
   "PUT /projects/{id}/login-credentials": loginCredentialsSchema,

@@ -1,3 +1,4 @@
+import { observe } from "./observability.ts";
 import {
   enqueueAutomaticRepairs,
   enqueueRepairFeedback,
@@ -96,6 +97,15 @@ async function refreshPrepaidUsage(
 }
 
 export async function dispatch(
+  host?: WorkerHost,
+  injectedAPI?: AgentsAPI,
+  startWork = true,
+) {
+  return observe("dispatch", {}, () =>
+    dispatchLocked(host, injectedAPI, startWork),
+  );
+}
+async function dispatchLocked(
   host?: WorkerHost,
   injectedAPI?: AgentsAPI,
   startWork = true,
@@ -284,11 +294,17 @@ async function dispatchCurrent(
           return true;
         });
         if (!claimed) continue;
-        const machine = await workers.create(
-          run.id,
-          job.attempt_id,
-          unseal(job.token_box, run.id),
-          new Date(job.expires_at).getTime(),
+        // Never retry creation after an uncertain response. Reconcile by metadata.
+        const machine = await observe(
+          "worker.create",
+          { runId: run.id, attemptId: job.attempt_id },
+          () =>
+            workers.create(
+              run.id,
+              job.attempt_id,
+              unseal(job.token_box, run.id),
+              new Date(job.expires_at).getTime(),
+            ),
         );
         await store.query(
           "UPDATE lux_jobs SET machine_id=$2,state='active' WHERE run_id=$1",
@@ -303,7 +319,15 @@ async function dispatchCurrent(
       }
       {
         let machine = job.machine_id
-          ? await workers.get(job.machine_id)
+          ? await observe(
+              "worker.inspect",
+              {
+                runId: run.id,
+                attemptId: job.attempt_id,
+                machineId: job.machine_id,
+              },
+              () => workers.get(job.machine_id),
+            )
           : (await workers.list()).find(
               (m) =>
                 m.config.metadata?.lux_run === run.id &&
@@ -357,7 +381,16 @@ async function dispatchCurrent(
             [run.id],
           );
           // Remove compute before any model request can delay this invocation.
-          if (machine) await workers.destroy(machine, run.id, job.attempt_id);
+          if (machine)
+            await observe(
+              "worker.destroy",
+              {
+                runId: run.id,
+                attemptId: job.attempt_id,
+                machineId: machine.id,
+              },
+              () => workers.destroy(machine!, run.id, job.attempt_id),
+            );
           if (machine)
             await store.query(
               `UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,now())
