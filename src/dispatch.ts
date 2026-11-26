@@ -203,9 +203,14 @@ async function dispatchCurrent(
         continue;
       }
       if (
-        !["stopping", "cleaning", "completed", "stopped", "failed"].includes(
-          run.state,
-        )
+        ![
+          "stopping",
+          "cleaning",
+          "completed",
+          "stopped",
+          "failed",
+          "blocked",
+        ].includes(run.state)
       ) {
         await store.update("run", run.id, {
           state: "stopping",

@@ -340,27 +340,24 @@ try {
         .getByRole("button", { name: "Manage credits", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "Billing and credits", exact: true })
+        .getByRole("heading", { name: "Past credits", exact: true })
         .waitFor();
-      await page.getByText("$50.00", { exact: true }).waitFor();
-      await page.getByRole("button", { name: "$5", exact: true }).click();
+      await page.getByText("Credit balance: $50.00", { exact: true }).waitFor();
       assert.equal(
-        await page
-          .getByRole("button", { name: "$5", exact: true })
-          .getAttribute("aria-pressed"),
-        "true",
+        await page.getByRole("button", { name: /pay|add card/i }).count(),
+        0,
       );
       await audit("billing-dialog");
       await page
-        .getByRole("button", { name: "Close Billing and credits", exact: true })
+        .getByRole("button", { name: "Close Past credits", exact: true })
         .click();
       await page.goto(app.origin + "/?billing=complete");
       await page
-        .getByRole("heading", { name: "Billing and credits", exact: true })
+        .getByRole("heading", { name: "Past credits", exact: true })
         .waitFor();
       assert.match(page.url(), /#usage$/);
       await page
-        .getByRole("button", { name: "Close Billing and credits", exact: true })
+        .getByRole("button", { name: "Close Past credits", exact: true })
         .click();
       state.usage = {
         ...ledger(),
