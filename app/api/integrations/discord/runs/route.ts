@@ -1,3 +1,4 @@
+import { executeChatCommand } from "../../../../../src/chat-commands";
 import { z } from "zod";
 import { verifyDiscordRequest } from "../../../../../src/discord-action-request";
 import { prepareChatRun, startChatRun } from "../../../../../src/chat-run";
@@ -16,8 +17,8 @@ const input = z
     workspaceId: z.string().regex(/^\d{15,22}$/),
     channelId: z.string().regex(/^\d{15,22}$/),
     messageId: z.string().regex(/^\d{15,22}$/),
-    mode: z.enum(["preview", "start"]),
-    text: z.string().min(1).max(4000).optional(),
+    mode: z.enum(["preview", "start", "command"]),
+    text: z.string().min(1).max(12000).optional(),
     agentId: z.uuid().optional(),
     revision: z
       .string()
@@ -28,10 +29,14 @@ const input = z
 
 export async function POST(request: Request) {
   try {
-    const command = input.parse(await verifyDiscordRequest(request, 8192));
+    const command = input.parse(await verifyDiscordRequest(request, 32768));
     const access = request.headers.has("authorization")
       ? await authenticateCustomer(request)
       : undefined;
+    if (command.mode === "command") {
+      ensure(command.text, "Enter a command.");
+      return Response.json(await executeChatCommand(command));
+    }
     if (access)
       ensure(
         access.scopes.includes("run"),

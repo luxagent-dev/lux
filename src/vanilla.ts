@@ -10,6 +10,7 @@ import { repairPayloadSchema } from "./repair-plan.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { z } from "zod";
 import { runLimits, runCostLimit } from "./run-limits.ts";
+import { observe } from "./observability.ts";
 import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import { PostgresStore, database } from "./postgres.ts";
@@ -538,7 +539,11 @@ export async function dispatchVanilla(
       try {
         const run = await store.get("run", row.id);
         await store.update("run", run.id, { vanillaCheckedAt: Date.now() });
-        await step(store, run, injectedAPI);
+        await observe(
+          "dispatch",
+          { runId: run.id, state: run.state, phase: run.phase },
+          () => step(store, run, injectedAPI),
+        );
       } catch {
         // Keep the run for the next dispatch. A failed provider call cannot
         // authorize a second session or skip cleanup.
