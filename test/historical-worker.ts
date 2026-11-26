@@ -5,11 +5,20 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { PostgresStore } from "../src/postgres.ts";
 import type { Run } from "../src/domain.ts";
 import { digest, seal } from "../src/secrets.ts";
-export async function historicalWorker(store: PostgresStore, run: Run) {
+export async function historicalWorker(
+  store: PostgresStore,
+  run: Run,
+  replace = false,
+) {
   const exists = await store.query("SELECT 1 FROM lux_jobs WHERE run_id=$1", [
     run.id,
   ]);
-  if (exists.rowCount) return run;
+  if (exists.rowCount && !replace) return run;
+  if (exists.rowCount)
+    await store.query(
+      "DELETE FROM lux_jobs WHERE run_id=$1 AND state='retired'",
+      [run.id],
+    );
   const token = randomBytes(32).toString("base64url");
   const attempt = run.sessionAttempt || randomUUID();
   const agent = await store.get("agent", run.agentId);

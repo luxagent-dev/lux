@@ -751,6 +751,16 @@ test(
       assert.equal(input.coverage[0].id, coverage.id);
       assert.equal(input.allowance.maxCostCents, 200);
       assert.match(input.instruction, /fresh identity/);
+      assert.equal(continued.execution, "openai_hosted");
+      assert.equal(
+        (
+          await store.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+            run.id,
+          ])
+        ).rows[0].state,
+        "retired",
+      );
+      await historicalWorker(store, continued, true);
       const job = (
         await store.query("SELECT * FROM lux_jobs WHERE run_id=$1", [run.id])
       ).rows[0];
@@ -921,6 +931,7 @@ test(
       assert.equal(verificationInput.candidate.id, candidate.id);
       assert.equal(verificationInput.allowance.actionLimit, 1040);
       assert.match(verificationInput.instruction, /fresh identity/);
+      await historicalWorker(store, verifying, true);
       // An authenticated heartbeat waiting for the account lock must not cross attempts.
       let delayedHeartbeat!: Promise<void>;
       await store.update("run", run.id, { state: "stopped" });

@@ -6,22 +6,21 @@ import {
 import { prepareRepair } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
-  runLimits,
   runCostLimit,
   hasCompleteRunCost,
   hasFixedRunBudget,
 } from "./run-limits.ts";
-import { runCost, workerPrice } from "./costs.ts";
+import { runCost } from "./costs.ts";
 import { evidenceExpired } from "./evidence-retention.ts";
 import {
   accountLimits,
   recordReservation,
   settleReservation,
 } from "./account-allowances.ts";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { PostgresStore } from "./postgres.ts";
 import { Runner } from "./runner.ts";
-import { seal, digest } from "./secrets.ts";
+import { digest } from "./secrets.ts";
 import {
   ensure,
   MODEL,
@@ -704,11 +703,6 @@ export async function continueRun(
       "Run cost is not complete. Wait for confirmed usage and worker costs before continuing.",
       409,
     );
-    ensure(
-      nativeExecution(run) || workerPrice(),
-      "Worker price is unavailable. This run cannot safely continue.",
-      409,
-    );
     const maxCostCents = data.maxCostCents ?? runCostLimit(run);
     ensure(
       maxCostCents >= runCostLimit(run),
@@ -747,6 +741,14 @@ export async function continueRun(
       "An unfinished run overlaps this assignment. Stop it before continuing.",
       409,
     );
+    await store.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
+    );
+    ensure(
+      (await hostedRunCount(store)) < HOSTED_RUN_LIMIT,
+      "Hosted agent capacity is full. Try again later.",
+      429,
+    );
     const reservedMinutes = data.additionalMinutes + 10;
     await reserveAllowance(store, reservedMinutes, false, runBillingMode(run));
     const candidate = run.candidateId
@@ -760,7 +762,8 @@ export async function continueRun(
       minutes: data.additionalMinutes,
       maxCostCents,
     };
-    const updated = await store.update("run", runId, {
+    await store.update("run", runId, {
+      execution: "openai_hosted",
       continuation,
       state: "queued",
       deadline: Date.now() + data.additionalMinutes * 60000,
@@ -778,58 +781,24 @@ export async function continueRun(
       stopReason: undefined,
     });
     const attemptId = randomUUID();
-    if (nativeExecution(run)) {
-      await store.update("run", runId, {
-        sessionAttempt: attemptId,
-        vanillaStartedAt: undefined,
-        vanillaResult: undefined,
-        nativeArtifactsSaved: undefined,
-        nativeCleanupAttempts: 0,
-        completedAt: undefined,
-      });
-      await recordReservation(
-        store,
-        runId,
-        attemptId,
-        reservedMinutes,
-        "hosted",
-      );
-      const result = await store.get("run", runId);
-      await store.event(
-        runId,
-        `Continuation ${continuation.number} queued in a new hosted session.`,
-      );
-      await store.query(
-        "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,201,$4)",
-        [store.owner, key, fingerprint, JSON.stringify(result)],
-      );
-      return result;
-    }
-    const token = randomBytes(32).toString("base64url");
-    await store.query(
-      `UPDATE lux_jobs SET state='queued',token_hash=$3,token_box=$4,attempt_id=$5,machine_id=NULL,created_at=now(),started_at=NULL,compute_stopped_at=NULL,heartbeat_at=NULL,expires_at=$6,error=NULL,rpc_count=0,rpc_window=now(),rpc_window_count=0 WHERE owner=$1 AND run_id=$2 AND state='retired'`,
-      [
-        store.owner,
-        runId,
-        digest(token),
-        seal(token, runId),
-        attemptId,
-        new Date(Date.now() + (data.additionalMinutes + 15) * 60000),
-      ],
-    );
-    await recordReservation(store, runId, attemptId, reservedMinutes);
-    await store.query(
-      "UPDATE lux_commands SET state='done' WHERE owner=$1 AND run_id=$2 AND state='pending'",
-      [store.owner, runId],
-    );
+    await store.update("run", runId, {
+      sessionAttempt: attemptId,
+      vanillaStartedAt: undefined,
+      vanillaResult: undefined,
+      nativeArtifactsSaved: undefined,
+      nativeCleanupAttempts: 0,
+      completedAt: undefined,
+    });
+    await recordReservation(store, runId, attemptId, reservedMinutes, "hosted");
+    const result = await store.get("run", runId);
     await store.event(
       runId,
-      `Continuation ${continuation.number} requested by the account owner: ${data.additionalActions} additional actions, ${data.additionalMinutes} minutes, ${reservedMinutes} minutes reserved including cleanup. Total cost limit: ${maxCostCents} cents, including ${(cost.totalEstimatedMicros / 1000000).toFixed(4)} USD already recorded. Prior worker: ${job.machine_id || "none"}; prior allocation: ${JSON.stringify(runLimits(run))}; prior stop: ${run.stopReason || "stopped"}. Browser sign-in and temporary credentials must be established again.`,
+      `Continuation ${continuation.number} queued in a new hosted session.`,
     );
     await store.query(
       "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,201,$4)",
-      [store.owner, key, fingerprint, JSON.stringify(updated)],
+      [store.owner, key, fingerprint, JSON.stringify(result)],
     );
-    return updated;
+    return result;
   });
 }
