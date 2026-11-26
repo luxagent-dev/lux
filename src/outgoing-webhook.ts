@@ -504,7 +504,7 @@ export async function queueRunNotifications(store: PostgresStore, run: Run) {
   if (!agent) return;
   if (
     run.state === "failed" ||
-    (run.snapshot.agent.regression &&
+    ((run.snapshot.agent.regression || run.snapshot.agent.nativeRegression) &&
       ["failed", "blocked"].includes(regressionOutcome(run)))
   )
     await queueAgentEvent(
@@ -512,7 +512,7 @@ export async function queueRunNotifications(store: PostgresStore, run: Run) {
       agent,
       "run.failed",
       run.id,
-      run.snapshot.agent.regression
+      run.snapshot.agent.regression || run.snapshot.agent.nativeRegression
         ? `Regression ${regressionOutcome(run)}: ${agent.name}. Open the run to see the evidence.`
         : `Run failed: ${agent.name}. Open the run to see the error.`,
       run,
@@ -660,7 +660,7 @@ export function chatAlert(
     title;
   const canVerify =
     !!finding &&
-    event.type !== "finding.suspected" &&
+    (event.type !== "finding.suspected" || !!finding.suggestedFix) &&
     row.oauth_managed &&
     (row.kind === "discord" ||
       (row.kind === "slack" &&

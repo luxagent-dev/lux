@@ -76,7 +76,12 @@ async function until(check, attempts, message) {
   throw Error(message);
 }
 async function cleanup() {
-  if (receipt.runId)
+  if (
+    receipt.runId &&
+    !["completed", "stopped", "failed"].includes(
+      (await request(`/runs/${receipt.runId}`)).run.state,
+    )
+  )
     await request(
       `/runs/${receipt.runId}/control`,
       "POST",
@@ -118,7 +123,7 @@ async function cleanup() {
   assert(
     report.runs.every(
       (r) =>
-        r.worker?.state === "retired" &&
+        (!r.worker || r.worker.state === "retired") &&
         r.sessions.every((s) => s.closed) &&
         r.resources.every((r) => r.state === "complete"),
     ),
@@ -196,11 +201,11 @@ if (process.argv[2] === "cleanup") {
           projectId: receipt.projectId,
           additionalOrigins: [canonicalOrigin],
           name: prefix,
-          mode: "coverage",
+          mode: "vanilla",
           role: "Read-only homepage tester",
-          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save browser evidence and one passed or failed coverage result. Continue only read-only checks on this page until the operator stops the run. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
+          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save a small screenshot as /workspace/outputs/homepage.png and a factual observation as /workspace/outputs/homepage.txt, then return an empty findings report with any access blockers. Finish promptly. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
           maxActions: 20,
-          maxMinutes: 10,
+          maxMinutes: 1,
           maxCostCents: acceptanceRunLimitCents,
           maxFindings: 1,
           intervalMinutes: 0,
@@ -250,66 +255,24 @@ if (process.argv[2] === "cleanup") {
         async () => {
           const r = await request(`/runs/${run.id}`);
           assert(
-            !["failed", "blocked", "stopped", "completed"].includes(
-              r.run.state,
-            ),
-            `Run ended before operator Stop: ${r.run.state}.`,
+            !["failed", "blocked"].includes(r.run.state),
+            `Native acceptance failed: ${r.run.state}.`,
           );
+          assert.equal(r.run.execution, "openai_hosted");
+          assert.equal(r.cost.workerAttempts.length, 1);
           assert(
-            !r.coverage.some((c) => c.status === "failed"),
-            "The homepage check failed.",
+            r.cost.workerAttempts.every((a) => !a.machineId),
+            "A native run allocated a worker.",
           );
-          return (
-            r.coverage.some(
-              (c) => c.status === "passed" && c.evidenceIds.length,
-            ) &&
-            r.evidence.some((e) => e.kind === "browser") &&
-            r
-          );
+          return r.evidence.some((e) => e.kind === "agent_artifact") && r;
         },
-        90,
-        "No passed browser check was saved within fifteen minutes.",
+        12,
+        "No native browser artifact was retained within two minutes.",
       );
-      const machineId = report.cost.workerAttempts.at(-1)?.machineId;
-      assert(machineId, "The run has no worker identity.");
-      assert.match(process.env.FLY_APP, /^lux-[a-z0-9-]+$/);
-      assert(process.env.FLY_API_TOKEN, "Missing Fly read access.");
-      const workerResponse = await fetch(
-        `https://api.machines.dev/v1/apps/${process.env.FLY_APP}/machines/${encodeURIComponent(machineId)}`,
-        {
-          headers: { authorization: `Bearer ${process.env.FLY_API_TOKEN}` },
-          redirect: "error",
-          signal: AbortSignal.timeout(30000),
-        },
-      );
-      assert(
-        workerResponse.ok,
-        `Worker inspection failed (${workerResponse.status}).`,
-      );
-      const machine = await workerResponse.json();
-      receipt.workerImage = {
-        machineId,
-        digest: machine.image_ref?.digest,
-        sourceSha:
-          machine.image_ref?.labels?.["org.opencontainers.image.revision"],
-      };
-      await save();
-      assert.equal(
-        machine.config?.metadata?.lux_run,
-        run.id,
-        "Worker ownership does not match.",
-      );
-      assert.equal(
-        receipt.workerImage.digest,
-        release.image.split("@")[1],
-        "The worker image does not match the checked release.",
-      );
-      assert.equal(
-        receipt.workerImage.sourceSha,
-        release.sha,
-        "The worker source does not match the checked release.",
-      );
-      const evidence = report.evidence.find((e) => e.kind === "browser");
+      assert(report.run.sessionId, "The native run has no session identity.");
+      receipt.execution = report.run.execution;
+      receipt.sessionId = report.run.sessionId;
+      const evidence = report.evidence.find((e) => e.kind === "agent_artifact");
       const observed = await request(`/evidence/${evidence.id}`);
       assert.equal(
         new URL(observed.observation.url).origin,
@@ -325,8 +288,7 @@ if (process.argv[2] === "cleanup") {
     }
     if (!receipt.recordsRemoved) await cleanup();
     const stopped = await request(`/runs/${run.id}`);
-    assert.equal(stopped.run.state, "stopped");
-    assert.equal(stopped.run.stopReason, "Stopped by user");
+    assert(["stopped", "completed"].includes(stopped.run.state));
     const cost = await until(
       async () => {
         const c = await request(`/runs/${run.id}/cost`);

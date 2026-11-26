@@ -1,3 +1,4 @@
+import { historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -258,6 +259,7 @@ test(
         ).status,
         404,
       );
+      await historicalWorker(store, repair);
       const job = (
         await store.query("SELECT * FROM lux_jobs WHERE run_id=$1", [repair.id])
       ).rows[0]!;

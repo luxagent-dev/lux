@@ -1,10 +1,15 @@
+import { historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { enqueue, continueRun, usageLedger } from "../src/hosted-runs.ts";
+import {
+  enqueue as nativeEnqueue,
+  continueRun,
+  usageLedger,
+} from "../src/hosted-runs.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { createLux } from "./local-server.ts";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -982,3 +987,7 @@ test(
     }
   },
 );
+
+async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
+  return historicalWorker(args[0], await nativeEnqueue(...args));
+}

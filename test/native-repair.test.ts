@@ -1,0 +1,233 @@
+// Real PostgreSQL, encrypted GitHub access, and the actual native artifact and
+// publication boundaries. OpenAI/GitHub transports are synthetic: no paid calls,
+// external branches or PRs. An encoded credential must never be published.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { mkdir, writeFile } from "node:fs/promises";
+import { database, PostgresStore } from "../src/postgres.ts";
+import { migrate } from "../scripts/migrate.ts";
+import { seal } from "../src/secrets.ts";
+import { Runner } from "../src/runner.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import { retainNativeArtifacts } from "../src/native-artifacts.ts";
+
+test(
+  "native repair artifacts publish one validated draft and reject encoded credentials",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const admin = new Pool({
+      connectionString: process.env.LUX_TEST_DATABASE_URL,
+    });
+    const schema = `native_repair_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    Object.assign(process.env, {
+      DATABASE_URL: url.toString(),
+      LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+    });
+    const pool = database(),
+      store = new PostgresStore(`native:${randomUUID()}`);
+    const base = "a".repeat(40),
+      commit = "b".repeat(40);
+    let payload: unknown;
+    let posts = 0;
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const request = new Request(input, init),
+          u = new URL(request.url);
+        if (u.hostname === "api.openai.com")
+          return u.pathname.endsWith("/content")
+            ? new Response(JSON.stringify(payload))
+            : Response.json({
+                data: [
+                  {
+                    id: "repair-artifact",
+                    session_id: "native-session",
+                    turn_id: "turn",
+                    path: "/workspace/outputs/repair.json",
+                    size_bytes: JSON.stringify(payload).length,
+                  },
+                ],
+                has_more: false,
+              });
+        assert.equal(u.hostname, "api.github.com");
+        if (u.pathname === "/user/installations")
+          return Response.json({
+            installations: [
+              {
+                id: 42,
+                permissions: { contents: "write", pull_requests: "write" },
+              },
+            ],
+          });
+        if (u.pathname.endsWith("/git/ref/heads/main"))
+          return Response.json({ object: { sha: base } });
+        if (u.pathname.includes("/git/commits/") && request.method === "GET")
+          return Response.json({ tree: { sha: "tree" } });
+        if (request.method === "POST") {
+          posts++;
+          return Response.json(
+            u.pathname.endsWith("/pulls")
+              ? {
+                  number: 123,
+                  html_url: "https://github.com/gholtzap/hexmix/pull/123",
+                  draft: true,
+                  head: { sha: commit },
+                }
+              : { sha: commit },
+          );
+        }
+        throw Error(`Unexpected ${request.method} ${u.pathname}`);
+      },
+    );
+    try {
+      await migrate(pool);
+      await store.query(
+        "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,42,'gholtzap',1,$2)",
+        [
+          store.owner,
+          seal("private-github-access", `${store.owner}:42:github:access`),
+        ],
+      );
+      const project = await store.insert("project", {
+        ...projectSchema.parse({ origin: "https://hexmix.app" }),
+        repairSettings: {
+          enabled: true,
+          repository: "gholtzap/hexmix" as const,
+          installationId: 42,
+          maxMinutes: 10,
+          maxCostCents: 100,
+        },
+      });
+      const agent = await store.insert(
+        "agent",
+        agentSchema.parse({ projectId: project.id }),
+      );
+      let run = await new Runner(store).startRun(agent.id);
+      run = await store.update("run", run.id, {
+        execution: "openai_hosted",
+        state: "running",
+        sessionId: "native-session",
+        repair: {
+          findingId: randomUUID(),
+          repository: "gholtzap/hexmix",
+          baseSha: base,
+          startSha: base,
+          branch: `lux/fix-${randomUUID()}`,
+          title: "Keep the selected color",
+          expected: "Green stays",
+          actual: "Red appears",
+          steps: "Choose green",
+          revision: 1,
+        },
+      });
+      const png = Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        Buffer.alloc(120),
+      ]).toString("base64");
+      const file = (path: string, content: string) => ({
+        path,
+        content: Buffer.from(content).toString("base64"),
+        mode: "100644",
+      });
+      const valid = {
+        summary: "Keep the selected color",
+        description: "Choosing green retains green after reload.",
+        kind: "image",
+        focus: {
+          before: { x: 1, y: 1, width: 10, height: 10 },
+          after: { x: 1, y: 1, width: 10, height: 10 },
+        },
+        files: [
+          file("src/app.ts", "export const color='green'"),
+          file("scripts/lux-regression.mts", "throw new Error('fixture')"),
+        ],
+        media: {
+          before: {
+            path: `recordings/lux/${run.id}/before.png`,
+            content: png,
+            mode: "100644",
+          },
+          after: {
+            path: `recordings/lux/${run.id}/after.png`,
+            content: png,
+            mode: "100644",
+          },
+        },
+        checks: [
+          { name: "before", code: 1, output: "AssertionError: red !== green" },
+          ...["after", "test", "typecheck", "lint:ui"].map((name) => ({
+            name,
+            code: 0,
+            output: "passed",
+          })),
+        ],
+      };
+      payload = {
+        ...valid,
+        files: [file("src/app.ts", "private-target-value"), valid.files[1]],
+      };
+      await assert.rejects(
+        retainNativeArtifacts(
+          store,
+          run,
+          new AgentsAPI("sk-test-never-real"),
+          "turn",
+          ["private-target-value"],
+        ),
+        /credential/,
+      );
+      assert.equal(posts, 0);
+      payload = valid;
+      await retainNativeArtifacts(
+        store,
+        run,
+        new AgentsAPI("sk-test-never-real"),
+        "turn",
+        ["private-target-value"],
+      );
+      const saved = await store.get("run", run.id);
+      assert.equal(saved.repairResult?.number, 123);
+      assert.equal(saved.repairResult?.state, "draft");
+      const checks = await store.forRun("evidence", run.id, false);
+      assert.equal(
+        checks.filter((item) => item.kind === "repair_check").length,
+        5,
+      );
+      const count = posts;
+      await retainNativeArtifacts(
+        store,
+        saved,
+        new AgentsAPI("sk-test-never-real"),
+        "turn",
+        [],
+      );
+      assert.equal(posts, count);
+      await mkdir("test-results/native-repair", { recursive: true });
+      await writeFile(
+        "test-results/native-repair/receipt.json",
+        JSON.stringify(
+          {
+            passed: true,
+            paidCalls: 0,
+            publicationCount: 1,
+            encodedCredentialRejected: true,
+            runId: run.id,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    }
+  },
+);

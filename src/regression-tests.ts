@@ -1,3 +1,4 @@
+import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { agentSchema, ensure } from "./domain.ts";
@@ -26,6 +27,31 @@ export const regressionSettingsSchema = z
 export async function saveRegression(store: Storage, findingId: string) {
   return store.transaction(async () => {
     const finding = await store.get("finding", findingId);
+    const source = await store.get("run", finding.runId);
+    if (nativeExecution(source)) {
+      const existing = (await store.list("agent")).find(
+        (a) => a.nativeRegression?.findingId === findingId,
+      );
+      if (existing) return existing;
+      const prepared = await prepareNativeFix(store, findingId);
+      const input = agentSchema.parse({
+        ...prepared.snapshot.agent,
+        name: finding.title.slice(0, 200),
+        task: `Regression check: ${finding.expected}`,
+        maxMinutes: Math.min(10, prepared.snapshot.agent.maxMinutes),
+        notificationEvents: ["run.failed"],
+        mode: "vanilla",
+        intervalMinutes: 0,
+        cronExpression: undefined,
+      });
+      return store.insert("agent", {
+        ...input,
+        nativeRegression: {
+          ...prepared.nativeCheck,
+          origin: prepared.snapshot.project.origin,
+        },
+      });
+    }
     ensure(
       finding.status === "confirmed",
       "Only confirmed findings can be saved.",
@@ -72,7 +98,11 @@ export async function saveRegression(store: Storage, findingId: string) {
 
 export async function regressionDetail(store: Storage, id: string) {
   const agent = await store.get("agent", id);
-  ensure(agent.regression, "Regression test not found.", 404);
+  ensure(
+    agent.regression || agent.nativeRegression,
+    "Regression test not found.",
+    404,
+  );
   return {
     agent,
     runs: (await store.list("run"))
@@ -98,7 +128,11 @@ export async function updateRegression(
   const input = regressionSettingsSchema.parse(raw);
   return store.transaction(async () => {
     const agent = await store.get("agent", id);
-    ensure(agent.regression, "Regression test not found.", 404);
+    ensure(
+      agent.regression || agent.nativeRegression,
+      "Regression test not found.",
+      404,
+    );
     ensure(
       !(await store.active()).some((run) => run.agentId === id),
       "Stop the current run before editing.",
@@ -121,7 +155,7 @@ export async function updateRegression(
 }
 
 export function protectRegression(agent: Agent, input: AgentInput) {
-  if (!agent.regression) return;
+  if (!agent.regression && !agent.nativeRegression) return;
   const editable = new Set([
     "name",
     "intervalMinutes",

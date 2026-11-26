@@ -12,7 +12,6 @@ import {
 import { MODELS } from "./models.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 import { scopes } from "./customer-access.ts";
-import { prepaidMode, PREPAID_RUN_UNAVAILABLE } from "./prepaid.ts";
 
 export const customerGuide = {
   version: 1,
@@ -25,9 +24,8 @@ export const customerGuide = {
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
   defaults: { ...DEFAULT_TEST, intervalMinutes: 0 },
-  openaiKey: prepaidMode()
-    ? `${PREPAID_RUN_UNAVAILABLE} GET /account/billing returns balances and receipts.`
-    : "Save your own dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Validation checks model access; it does not prove quota remains. Keys stay encrypted on the server. Stop all runs and wait for cleanup before replacing or deleting a key. Hosted runs never use a platform key. OpenAI model charges use your key; Lux worker and time limits still apply. On account deletion, key removal waits for session cleanup.",
+  openaiKey:
+    "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Stop runs and wait for session cleanup before replacing or deleting the key. All new runs use native OpenAI agents and OpenAI-hosted sandboxes billed to this key. Prepaid runs and new credit purchases have been removed. Historical balances and receipts remain readable.",
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:
@@ -38,9 +36,7 @@ export const customerGuide = {
     "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix, findings/{id}/regression, and findings/{id}/repair require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
   continuation:
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-1440, maxCostCents?:1-100000}. maxCostCents is the approved total projected cost limit, including recorded spending, not an additional budget. Omit it to keep the current limit. It cannot decrease and must exceed recorded cost. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped or blocked runs with known cost, confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Fixed prepaid budgets cannot continue. Scope, assignment, counters, findings, evidence and recorded spending stay unchanged. The response contains continuation.maxCostCents; GET /runs/{id}/cost returns the effective budgetMicros and budgetKind=projected. Browser identities and target sign-in are fresh. A new request must use the current continuation number. No schedule is enabled.",
-  cost: prepaidMode()
-    ? "GET /runs/{id}/cost reports model and worker charges including the saved 30 percent service markup. Model requests have explicit input and output limits. An uncertain provider request retains its reserved funds and is not repeated. Final settlement waits for complete usage and worker removal, charges once, and returns unused credits. Hosted autonomous sandboxes cannot start with prepaid credits because their usage cannot be bounded."
-    : "GET /runs/{id}/cost reports model tokens, estimated model and worker cost, missing data, and the maxCostCents limit. budgetKind=projected identifies a configured usage limit, never a forecast or guaranteed cap. It is included in GET /runs/{id} and the run export. GET /account/costs sums account run estimates and lists provider bill records when an operator has entered them. Model use is billed by OpenAI to your own key; worker use is billed to Lux. Provider bills are grouped and do not prove an individual run charge. A cost limit is required before a hosted run starts. Lux stops new model work when the projected estimate reaches the limit or metering is unavailable; it is not a guaranteed spending cap.",
+  cost: "GET /runs/{id}/cost reports model tokens, sandbox estimates, missing data and maxCostCents. The limit is a projected stop threshold, not a guaranteed spending cap. OpenAI bills model and sandbox usage to your key. Lux reconciles usage and requests cancellation when the threshold or time limit is reached. Delayed usage can exceed the threshold. Provider account/project spending controls remain important. Historical worker and prepaid charges keep their saved terms.",
   repairs:
     "Enable Hexmix draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
   reviewQueue:
@@ -92,7 +88,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/regression",
       "write",
-      "Save the verified web procedure and assertion as a manual regression test. Body: {}. Returns an agent; use its existing preflight, runs, and DELETE endpoints. Repeated saves return the same test.",
+      "Save the reproduction steps and expected result as an agent regression check. Body: {}. Returns an agent; use its existing preflight, runs, and DELETE endpoints. Repeated saves return the same test.",
     ],
     ["GET", "/regressions", "read", "List saved regression test agents."],
     [
@@ -135,7 +131,7 @@ export const customerGuide = {
       "GET",
       "/findings/{id}/verify-fix",
       "read",
-      "Review the saved replay target, limits and revision without starting. POST the revision to reject a changed review; omit it for the existing explicit-start contract.",
+      "Review the saved check target, limits and revision without starting. POST the revision to reject a changed review; omit it for the existing explicit-start contract.",
     ],
     [
       "POST",
@@ -148,7 +144,7 @@ export const customerGuide = {
       "GET",
       "/account/billing",
       "read",
-      "Card status, available prepaid credits and the signed-in setup link. The user adds the card and credits in the browser.",
+      "Historical prepaid balances and receipts. New purchases and prepaid runs are unavailable.",
     ],
     [
       "GET",

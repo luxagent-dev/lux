@@ -121,8 +121,8 @@ export function reportText(report: RunReport, origin: string) {
   return [
     `${safeText(run.snapshot.agent.name)}: ${run.state}.`,
     `Run: ${run.id}`,
-    run.fixCheck
-      ? `Fix check: ${run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "fixed" ? "fixed; saved assertions passed" : run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
+    run.fixCheck || run.nativeCheck
+      ? `Fix check: ${run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "fixed" ? "fixed; the saved expectation passed" : run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
       : confirmed.length
         ? `${confirmed.length} confirmed bug(s):\n${confirmed
             .slice(0, 5)

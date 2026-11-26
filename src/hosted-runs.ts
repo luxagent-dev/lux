@@ -1,3 +1,8 @@
+import {
+  nativeExecution,
+  prepareNativeFix,
+  NATIVE_RUN_SQL,
+} from "./native-execution.ts";
 import { prepareRepair } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
@@ -13,7 +18,6 @@ import {
   recordReservation,
   settleReservation,
 } from "./account-allowances.ts";
-import { localRuntime } from "./runtime.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PostgresStore } from "./postgres.ts";
 import { Runner } from "./runner.ts";
@@ -30,13 +34,11 @@ import {
 import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
 import { accountProvider, checkModelAccess } from "./account-openai.ts";
 import {
-  reservePrepaid,
   requirePrepaidRunAvailability,
   fundedRunMinutes,
   selectedPaymentMethod,
   runBillingMode,
 } from "./prepaid.ts";
-import { requireBillingCard } from "./billing.ts";
 import { prepareFix, fixReview } from "./fix-check.ts";
 import {
   nextEligibleScheduleTime,
@@ -231,28 +233,9 @@ export function missingServices() {
     "CLERK_WEBHOOK_SIGNING_SECRET",
     "LUX_ENCRYPTION_KEY",
     "CRON_SECRET",
-    ...(localRuntime()
-      ? [
-          "LUX_LOCAL_INSTANCE",
-          "LUX_WORKER_IMAGE",
-          "LUX_WORKER_ORIGIN",
-          "LUX_WORKER_SECCOMP",
-        ]
-      : ["FLY_APP", "FLY_API_TOKEN", "FLY_IMAGE"]),
+
     "S3_BUCKET",
     "AWS_REGION",
-    ...(process.env.LUX_BILLING_MODE === "prepaid"
-      ? [
-          "OPENAI_API_KEY",
-          "METRONOME_API_TOKEN",
-          "STRIPE_SECRET_KEY",
-          "STRIPE_WEBHOOK_SECRET",
-          "LUX_METRONOME_RATE_CARD_ID",
-          "LUX_METRONOME_CREDIT_PRODUCT_ID",
-          "LUX_METRONOME_DELIVERY_METHOD_ID",
-          "LUX_STRIPE_CREDIT_PRODUCT_ID",
-        ]
-      : []),
   ].filter((name) => !process.env[name]);
 }
 
@@ -269,12 +252,23 @@ export function hostedServiceCheck() {
   };
 }
 
+export const HOSTED_RUN_LIMIT = 5;
+export async function hostedRunCount(store: PostgresStore) {
+  return Number(
+    (
+      await store.query(
+        `SELECT count(*)::int AS count FROM lux_records WHERE kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed')`,
+      )
+    ).rows[0].count,
+  );
+}
+
 export async function activeRunCount(store: PostgresStore) {
   return (
     await store.query(
       `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked'))
         + (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='run'
-          AND data->'snapshot'->'agent'->>'mode'='vanilla'
+          AND ${NATIVE_RUN_SQL}
           AND data->>'state' NOT IN ('completed','stopped','failed')) AS count`,
       [store.owner],
     )
@@ -343,42 +337,40 @@ export async function enqueue(
     const fix = repairRequest
       ? await prepareRepair(store, repairRequest)
       : findingId
-        ? await prepareFix(store, findingId)
+        ? await (async () => {
+            const finding = await store.get("finding", findingId);
+            const source = await store.get("run", finding.runId);
+            return nativeExecution(source)
+              ? prepareNativeFix(store, findingId)
+              : prepareFix(store, findingId);
+          })()
         : undefined;
     if (expectedFixReview) {
       ensure(
-        fix && "check" in fix,
+        fix && ("check" in fix || "nativeCheck" in fix),
         "Only a fix check accepts a review revision.",
         400,
       );
       fixReview(fix, expectedFixReview);
     }
-    await requireBillingCard(store);
+
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
-    agentSchema.parse(agent);
-    ensure(
-      method !== "prepaid" || agent.mode !== "vanilla",
-      "Prepaid tests require bounded browser, API, or software tools. Hosted autonomous sandboxes have no enforceable usage limit.",
-      409,
-    );
-    const replay = Boolean((fix && "check" in fix) || agent.regression);
-    if (agent.mode === "vanilla" && !replay) {
-      await store.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
-      );
-      const activeVanilla = (
-        await store.query(
-          `SELECT count(*)::int AS count FROM lux_records WHERE kind='run'
-           AND data->'snapshot'->'agent'->>'mode'='vanilla'
-           AND data->>'state' NOT IN ('completed','stopped','failed')`,
-        )
-      ).rows[0]!.count as number;
+    if (agent.nativeRegression)
       ensure(
-        activeVanilla < 5,
-        "Vanilla agent capacity is full. Try again later.",
-        429,
+        (await store.get("project", agent.projectId)).origin ===
+          agent.nativeRegression.origin,
+        "The regression target origin changed. Save a new test for this target.",
+        409,
       );
-    }
+    agentSchema.parse(agent);
+    await store.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
+    );
+    ensure(
+      (await hostedRunCount(store)) < HOSTED_RUN_LIMIT,
+      "Hosted agent capacity is full. Try again later.",
+      429,
+    );
     ensure(
       agent.maxCostCents && agent.maxCostCents > 0,
       "Set a projected cost limit before starting a run.",
@@ -393,7 +385,7 @@ export async function enqueue(
         409,
       );
     }
-    if (!replay) await checkModelAccess(store, agent.model || MODEL, method);
+    await checkModelAccess(store, agent.model || MODEL, method);
     const reservedMinutes =
       (method === "prepaid"
         ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
@@ -401,47 +393,40 @@ export async function enqueue(
     const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedMinutes,
-      replay,
+      false,
       method,
     );
-    const run = await reservePrepaid(
-      store,
-      await new Runner(store).startRun(
-        agent.id,
-        scheduled,
-        fix,
-        source,
-        method,
-      ),
+    let run = await new Runner(store).startRun(
+      agent.id,
+      scheduled,
+      fix,
+      source,
+      method,
     );
-    if (agent.mode === "vanilla" && !replay) {
-      const attemptId = randomUUID();
-      const hosted = await store.update("run", run.id, {
-        sessionAttempt: attemptId,
-      });
-      await recordReservation(
-        store,
-        run.id,
-        attemptId,
-        reservedMinutes,
-        "hosted",
-      );
-      return hosted;
-    }
-    const token = randomBytes(32).toString("base64url");
     const attemptId = randomUUID();
-    await store.query(
-      `INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,
-      [
-        run.id,
-        store.owner,
-        digest(token),
-        seal(token, run.id),
-        attemptId,
-        new Date(Date.now() + (agent.maxMinutes + 15) * 60000),
-      ],
+    run = await store.update("run", run.id, {
+      execution: "openai_hosted",
+      snapshot: {
+        ...run.snapshot,
+        agent: {
+          ...run.snapshot.agent,
+          mode: "vanilla",
+          maxFindings: agent.mode === "first" ? 1 : agent.maxFindings,
+        },
+      },
+      model: agent.model || MODEL,
+      sessionAttempt: attemptId,
+      ...(agent.nativeRegression
+        ? { nativeCheck: agent.nativeRegression }
+        : {}),
+    });
+    await recordReservation(
+      store,
+      run.id,
+      attemptId,
+      reservedMinutes,
+      "hosted",
     );
-    await recordReservation(store, run.id, attemptId, reservedMinutes);
     if (
       scheduleEnabled(agent) &&
       (limits.monthly_minutes - usage.rows[0]!.minutes < reservedMinutes ||
@@ -464,9 +449,14 @@ export async function command(
   message?: string,
 ) {
   const current = await store.get("run", runId);
-  if (current.snapshot.agent.mode === "vanilla" && !current.fixCheck) {
+  if (nativeExecution(current)) {
     return store.transaction(async () => {
       const run = await store.get("run", runId);
+      ensure(
+        !((run.fixCheck || run.nativeCheck) && name === "message"),
+        "A fix check cannot change its saved procedure.",
+        409,
+      );
       ensure(
         !["completed", "stopped", "failed"].includes(run.state),
         "Run has already ended.",
@@ -512,7 +502,7 @@ export async function command(
         await store.event(runId, "Run resumed.");
       } else {
         ensure(
-          name === "message" && run.state === "running" && run.sessionId,
+          name === "message" && ["queued", "running"].includes(run.state),
           "Resume the run before sending instructions.",
           409,
         );
@@ -520,10 +510,11 @@ export async function command(
           message?.trim() && message.trim().length <= 10000,
           "Enter a message of at most 10,000 characters.",
         );
-        await (
-          await accountProvider(store, false, run)
-        ).message(run.sessionId!, message!);
-        await store.event(runId, `User instruction: ${redact(message!)}`);
+        await store.query(
+          "INSERT INTO lux_commands(id,owner,run_id,command,message) VALUES($1,$2,$3,'message',$4)",
+          [randomUUID(), store.owner, runId, redact(message!)],
+        );
+        await store.event(runId, "Instruction queued.");
       }
       return store.get("run", runId);
     });
@@ -666,11 +657,17 @@ export async function continueRun(
       ])
     ).rows[0];
     ensure(
-      job?.state === "retired",
+      nativeExecution(run)
+        ? !job || job.state === "retired"
+        : job?.state === "retired",
       "Wait for confirmed worker removal before continuing.",
       409,
     );
-    await settleReservation(store, runId, job.attempt_id);
+    await settleReservation(
+      store,
+      runId,
+      job?.attempt_id || run.sessionAttempt!,
+    );
     ensure(
       !(
         await store.query(
@@ -708,7 +705,7 @@ export async function continueRun(
       409,
     );
     ensure(
-      workerPrice(),
+      nativeExecution(run) || workerPrice(),
       "Worker price is unavailable. This run cannot safely continue.",
       409,
     );
@@ -780,8 +777,35 @@ export async function continueRun(
       error: undefined,
       stopReason: undefined,
     });
-    const token = randomBytes(32).toString("base64url");
     const attemptId = randomUUID();
+    if (nativeExecution(run)) {
+      await store.update("run", runId, {
+        sessionAttempt: attemptId,
+        vanillaStartedAt: undefined,
+        vanillaResult: undefined,
+        nativeArtifactsSaved: undefined,
+        nativeCleanupAttempts: 0,
+        completedAt: undefined,
+      });
+      await recordReservation(
+        store,
+        runId,
+        attemptId,
+        reservedMinutes,
+        "hosted",
+      );
+      const result = await store.get("run", runId);
+      await store.event(
+        runId,
+        `Continuation ${continuation.number} queued in a new hosted session.`,
+      );
+      await store.query(
+        "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,201,$4)",
+        [store.owner, key, fingerprint, JSON.stringify(result)],
+      );
+      return result;
+    }
+    const token = randomBytes(32).toString("base64url");
     await store.query(
       `UPDATE lux_jobs SET state='queued',token_hash=$3,token_box=$4,attempt_id=$5,machine_id=NULL,created_at=now(),started_at=NULL,compute_stopped_at=NULL,heartbeat_at=NULL,expires_at=$6,error=NULL,rpc_count=0,rpc_window=now(),rpc_window_count=0 WHERE owner=$1 AND run_id=$2 AND state='retired'`,
       [

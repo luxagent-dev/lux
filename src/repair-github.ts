@@ -234,7 +234,7 @@ export async function publishRepair(
     summary: payload.summary,
     steps: [plan.steps],
   };
-  const body = `${payload.description}\n\nThe same regression failed before the fix and passed after it. Repository tests, type checks, and the UI check passed in the isolated repair worker. These are local checks, not deployment proof.\n\n[Before](${mediaUrl("before")}) · [After](${mediaUrl("after")})\n\nLux finding: ${plan.findingId}\n\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
+  const body = `${payload.description}\n\n${run.execution === "openai_hosted" ? "The native OpenAI agent reported a failing baseline, a passing regression after the fix, and passing repository tests, type checks, and UI checks. The supplied logs and media are available for review." : "The same regression failed before the fix and passed after it. Repository tests, type checks, and the UI check passed in the isolated repair worker."} These are local checks, not deployment proof.\n\n[Before](${mediaUrl("before")}) · [After](${mediaUrl("after")})\n\nLux finding: ${plan.findingId}\n\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
   const pr = await api(
     prefix + (plan.pullNumber ? `/pulls/${plan.pullNumber}` : "/pulls"),
     plan.pullNumber ? "PATCH" : "POST",

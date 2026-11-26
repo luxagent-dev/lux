@@ -1,3 +1,4 @@
+import { historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -110,6 +111,10 @@ test(
     const targetOrigin = `http://127.0.0.1:${(target.address() as { port: number }).port}`;
     const owner = "regression-test:" + randomUUID();
     const store = new PostgresStore(owner);
+    await store.query(
+      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+      [owner, seal("sk-test-legacy-regression", `${owner}:openai`)],
+    );
     const runner = new Runner(store, new NoModel());
     const api = new NoModel();
     const server = createServer(async (req, res) => {
@@ -307,7 +312,7 @@ test(
       assert.equal(
         (await preflight.json()).ready,
         true,
-        "Replay must not require a model key.",
+        "Native regression admission requires the saved model key.",
       );
       assert.equal(
         (
@@ -389,11 +394,22 @@ test(
             run.id,
           );
         }
+        await historicalWorker(store, run);
         const job = (
           await pool.query("SELECT * FROM lux_jobs WHERE run_id=$1", [run.id])
         ).rows[0]!;
-        if (workers) await dispatch(workers, api);
-        else
+        if (workers) {
+          const machine = await workers.create(
+            run.id,
+            job.attempt_id,
+            unseal(job.token_box, run.id),
+            new Date(job.expires_at).getTime(),
+          );
+          await pool.query(
+            "UPDATE lux_jobs SET state='active',machine_id=$2,started_at=now() WHERE run_id=$1",
+            [run.id, machine.id],
+          );
+        } else
           await pool.query(
             "UPDATE lux_jobs SET state='active' WHERE run_id=$1",
             [run.id],

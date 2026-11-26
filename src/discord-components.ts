@@ -197,7 +197,7 @@ export function renderDiscord(
     const r = view.review;
     card.addTextDisplayComponents(
       text(
-        `### Verify fix\n${clean(r.name, 150)}\n${clean(r.target, 300)}\n${runDuration(r.maxMinutes)} · ${COST_LIMIT_LABEL}: ${r.maxCostCents ? `$${(r.maxCostCents / 100).toFixed(2)}` : "Not configured"}\n${COST_LIMIT_NOTICE}\nReplay up to ${r.maxActions} saved actions.`,
+        `### Verify fix\n${clean(r.name, 150)}\n${clean(r.target, 300)}\n${runDuration(r.maxMinutes)} · ${COST_LIMIT_LABEL}: ${r.maxCostCents ? `$${(r.maxCostCents / 100).toFixed(2)}` : "Not configured"}\n${COST_LIMIT_NOTICE}\nThe native agent checks the saved steps and expected result.`,
       ),
     );
     card.addActionRowComponents(
@@ -657,9 +657,12 @@ export function renderDiscord(
       ),
     );
     const compactComplete =
-      run.state === "completed" && !run.fixCheck && !!report;
+      run.state === "completed" &&
+      !run.fixCheck &&
+      !run.nativeCheck &&
+      !!report;
     const failure = run.state === "failed" && !run.fixCheck;
-    const verification = !!run.fixCheck;
+    const verification = !!(run.fixCheck || run.nativeCheck);
     if (verification) {
       const verdict =
         run.state === "completed" && !run.uncertainWrite
@@ -669,11 +672,11 @@ export function renderDiscord(
         text(
           ended
             ? verdict === "fixed"
-              ? "**Fixed**\nSaved assertion passed."
+              ? "**Fixed**\nThe saved expectation passed."
               : verdict === "still_failing"
                 ? "**Still failing**\nThe recorded bug is still present."
                 : "**Inconclusive**\nThe saved procedure did not produce a verified verdict."
-            : "Replaying the saved procedure.",
+            : "Checking the saved steps with the native agent.",
         ),
       );
       if (run.error || run.stopReason)
@@ -684,7 +687,7 @@ export function renderDiscord(
         row(
           link(
             "Original finding",
-            `${origin}/#finding/${run.fixCheck!.findingId}`,
+            `${origin}/#finding/${(run.nativeCheck || run.fixCheck)!.findingId}`,
           ),
         ),
       );
@@ -805,8 +808,8 @@ export function renderDiscord(
       card.addTextDisplayComponents(
         text(
           [
-            run.fixCheck
-              ? `**Fix check:** ${run.fixResult?.status === "fixed" ? "Fixed. Saved assertions passed." : run.fixResult?.status === "still_failing" ? "The recorded bug is still present." : "No final verdict yet."}`
+            run.fixCheck || run.nativeCheck
+              ? `**Fix check:** ${run.fixResult?.status === "fixed" ? "Fixed. The saved expectation passed." : run.fixResult?.status === "still_failing" ? "The recorded bug is still present." : "No final verdict yet."}`
               : bugs.length
                 ? `**${bugs.length} confirmed bug${bugs.length === 1 ? "" : "s"}**`
                 : suspected.length
@@ -868,7 +871,8 @@ export function renderDiscord(
             "Send instruction",
             `message:${run.id}`,
             ButtonStyle.Secondary,
-            !!run.fixCheck || !["running", "verifying"].includes(run.state),
+            !!(run.fixCheck || run.nativeCheck) ||
+              !["running", "verifying"].includes(run.state),
           ),
         ),
       );

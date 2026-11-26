@@ -5,6 +5,7 @@ import type { PostgresStore } from "./postgres.ts";
 import { workerEstimate, workerPrice, workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
 
+// Kept for historical settlement and webhook processing, never new run admission.
 export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
 export const PREPAID_RUN_UNAVAILABLE =
   "Prepaid runs are unavailable because Lux cannot enforce a hard spending limit.";
@@ -14,17 +15,8 @@ export function requirePrepaidRunAvailability(method: PaymentMethod) {
 }
 
 export function selectedPaymentMethod(method?: PaymentMethod): PaymentMethod {
-  const selected = method ?? (prepaidMode() ? "prepaid" : "customer_key");
-  ensure(
-    !prepaidMode() || selected === "prepaid",
-    "Use prepaid credits to pay for Lux usage.",
-    409,
-  );
-  ensure(
-    selected !== "prepaid" || prepaidMode(),
-    "Lux credits are unavailable.",
-    409,
-  );
+  const selected = method ?? "customer_key";
+  ensure(selected === "customer_key", PREPAID_RUN_UNAVAILABLE, 409);
   return selected;
 }
 export const PREPAID_MARKUP_PERCENT = 30;

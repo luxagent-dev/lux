@@ -1,3 +1,4 @@
+import type { NativeFixPreparation } from "./native-execution.ts";
 import { createHash } from "node:crypto";
 import {
   canAssert,
@@ -18,8 +19,13 @@ export interface FixPreparation {
 
 // A read-only review names the exact saved replay; confirmation rejects a changed
 // procedure or limit before reserving money or creating a worker.
-export function fixReview(prepared: FixPreparation, expectedRevision?: string) {
-  const { snapshot, check } = prepared;
+export function fixReview(
+  prepared: FixPreparation | NativeFixPreparation,
+  expectedRevision?: string,
+) {
+  const { snapshot } = prepared;
+  const check =
+    "nativeCheck" in prepared ? prepared.nativeCheck : prepared.check;
   const revision = createHash("sha256")
     .update(JSON.stringify(prepared))
     .digest("hex")
@@ -51,7 +57,7 @@ type ResolutionFinding = Pick<
 type ResolutionRun = Pick<
   Run,
   "id" | "createdAt" | "updatedAt" | "state" | "uncertainWrite" | "fixResult"
-> & { fixCheck?: { findingId: string } };
+> & { fixCheck?: { findingId: string }; nativeCheck?: { findingId: string } };
 
 export function findingResolutions<T extends ResolutionFinding>(
   findings: T[],
@@ -59,7 +65,7 @@ export function findingResolutions<T extends ResolutionFinding>(
 ): (T & Partial<Finding>)[] {
   const groups = new Map<string, T[]>();
   for (const f of findings) {
-    if (!["confirmed", "duplicate"].includes(f.status)) continue;
+    if (!["confirmed", "suspected", "duplicate"].includes(f.status)) continue;
     const id = f.duplicateOf || f.id;
     const group = groups.get(id) || [];
     group.push(f);
@@ -68,8 +74,9 @@ export function findingResolutions<T extends ResolutionFinding>(
   const originals = new Map(findings.map((f) => [f.id, f.duplicateOf || f.id]));
   const checks = new Map<string, ResolutionRun[]>();
   for (const run of runs) {
-    if (!run.fixCheck) continue;
-    const id = originals.get(run.fixCheck.findingId) || run.fixCheck.findingId;
+    const check = run.nativeCheck || run.fixCheck;
+    if (!check) continue;
+    const id = originals.get(check.findingId) || check.findingId;
     const list = checks.get(id) || [];
     list.push(run);
     checks.set(id, list);
