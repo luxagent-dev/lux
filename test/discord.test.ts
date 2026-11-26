@@ -603,6 +603,11 @@ test("forms and menus route through command validation and preserve explicit bud
   fields.name = "Unsafe | name";
   assert.throws(() => modalCommand("lux:form-create", get));
   assert(secretInput("password=abcdef"));
+  assert(
+    secretInput(
+      'api PUT /projects/id/login-credentials {"username":"test","password":"abcdef"}',
+    ),
+  );
   assert(!secretInput("Check login errors"));
   for (const action of ["create", "message", "edit"] as const) {
     const agent = {

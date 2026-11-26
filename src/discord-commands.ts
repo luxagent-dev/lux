@@ -1,3 +1,4 @@
+import { resolveAdvancedCommand } from "./advanced-command.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
 import {
   scheduleReviewZone,
@@ -29,7 +30,14 @@ import type { BugSuggestion } from "./bug-suggestions.ts";
 export { safeText } from "./discord-text.ts";
 import type { DiscordCard } from "./discord-components.ts";
 import { discordSlashCommands } from "./chat-command-catalog.ts";
-import { agentSchema, agentDraftSchema, ruleSchema, ensure } from "./domain.ts";
+import {
+  agentSchema,
+  agentPatchSchema,
+  agentDraftSchema,
+  ruleSchema,
+  ensure,
+  UserError,
+} from "./domain.ts";
 import type {
   Agent,
   Project,
@@ -46,6 +54,8 @@ ${discordSlashCommands
   .map(({ name, description }) => `/lux ${name} — ${description}`)
   .join("\n")}
 
+One step: /lux command text:launch https://example.com {"model":"gpt-6-luna","maxCostCents":25}
+Other actions: api METHOD /path JSON. Start a saved agent: run <name or ID>.
 Use @Lux feed to read suggested fixes. Keep keys and passwords in Lux settings.`;
 
 const uuid = z.uuid();
@@ -245,6 +255,39 @@ export async function executeDiscordCommand(
   const key = (step: string) => `discord-${requestId}-${step}`;
   const noArgument = () =>
     ensure(!argument, "This command takes no arguments.");
+  const advanced = await resolveAdvancedCommand(`${name} ${argument}`, () =>
+    api.request<Agent[]>("/agents"),
+  ).catch((error) => {
+    if (error instanceof LuxRequestError) throw error;
+    throw new UserError(
+      error instanceof Error ? error.message : "Invalid command.",
+    );
+  });
+  if (advanced) {
+    const result = await api.request<unknown>(
+      advanced.path,
+      advanced.method,
+      advanced.body,
+      key("advanced"),
+    );
+    const run =
+      advanced.path === "/setup" ||
+      /^\/agents\/[^/]+\/copy$/.test(advanced.path)
+        ? (result as { run?: Run }).run
+        : /^\/agents\/[^/]+\/runs$/.test(advanced.path)
+          ? (result as Run)
+          : undefined;
+    if (run)
+      return {
+        text: `Run queued.\n${api.origin}/#run/${run.id}`,
+        runId: run.id,
+        card: { kind: "run", run },
+      };
+    const json = JSON.stringify(result, null, 2);
+    return {
+      text: `Command completed.\n${safeText(json).slice(0, 2800)}${json.length > 2800 ? "\nUse the API or CLI for the full response." : ""}`,
+    };
+  }
   if (name === "feed") {
     const page = argument
       ? z.coerce.number().int().min(0).max(9999).parse(argument)
@@ -527,7 +570,7 @@ export async function executeDiscordCommand(
       throw new Error("Configuration must be valid JSON.");
     }
     const requested = z.record(z.string(), z.unknown()).parse(patch);
-    // Zod defaults also apply to optional fields. Keep only explicitly supplied settings.
+    // Native forms can explicitly clear optional settings.
     const cleared = Object.keys(requested).filter(
       (key) => requested[key] === null,
     );
@@ -546,15 +589,11 @@ export async function executeDiscordCommand(
     );
     const changes = Object.fromEntries(
       Object.entries(
-        z
-          .object(agentSchema.shape)
-          .partial()
-          .strict()
-          .parse(
-            Object.fromEntries(
-              Object.entries(requested).filter(([, value]) => value !== null),
-            ),
+        agentPatchSchema.parse(
+          Object.fromEntries(
+            Object.entries(requested).filter(([, value]) => value !== null),
           ),
+        ),
       ).filter(([key]) => Object.hasOwn(requested, key)),
     );
     ensure(

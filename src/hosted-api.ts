@@ -1,7 +1,11 @@
+import { agentPatchSchema, agentCopySchema } from "./domain.ts";
+import { launchDefaults, launchDefaultsSchema } from "./launch-defaults.ts";
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
+import { observe } from "./observability.ts";
+import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS } from "./models.ts";
 import {
   reviewGithub,
@@ -240,7 +244,20 @@ export async function hostedAPI(
   access?: CustomerAccess,
   sharedStore?: PostgresStore,
   identity?: { userId: string; email?: string },
-) {
+): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
+  return observe("api.request", { runId, method: request.method }, () =>
+    handleHostedAPI(request, owner, access, sharedStore, identity),
+  );
+}
+async function handleHostedAPI(
+  request: Request,
+  owner: string,
+  access?: CustomerAccess,
+  sharedStore?: PostgresStore,
+  identity?: { userId: string; email?: string },
+): Promise<Response> {
   const store = sharedStore || new PostgresStore(owner),
     path = new URL(request.url).pathname
       .replace(/^\/api\/v1(?=\/|$)/, "/api")
@@ -1123,8 +1140,29 @@ export async function hostedAPI(
       ),
     );
   }
+  if (path === "/api/account/launch-defaults") {
+    if (method === "GET") return send(await launchDefaults(store));
+    if (method === "PUT") {
+      const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      await store.query(
+        "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
+        [owner, JSON.stringify(settings)],
+      );
+      return send(settings);
+    }
+  }
   if (path === "/api/setup" && method === "POST") {
-    const input = setupSchema.parse(await jsonBody(request));
+    const raw = await jsonBody(request);
+    const validated = setupSchema.parse(raw);
+    const input = validated.start
+      ? setupSchema.parse({
+          ...validated,
+          agent: {
+            ...(await launchDefaults(store)),
+            ...(raw as { agent?: object }).agent,
+          },
+        })
+      : validated;
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1136,22 +1174,50 @@ export async function hostedAPI(
       403,
     );
     requireSchedulePermission(access, input.agent);
+    ensure(
+      !input.start || !access || access.scopes.includes("run"),
+      "Launching an agent requires run permission as well as write permission.",
+      403,
+    );
+    ensure(
+      !input.start ||
+        /^[A-Za-z0-9_-]{16,100}$/.test(
+          request.headers.get("idempotency-key") || "",
+        ),
+      "Supply an Idempotency-Key before launching an agent.",
+    );
     return store.transaction(async () => {
       guardLuxTestSchedule(await store.active(), input.agent);
-      const project = await store.insert(
-        "project",
-        prepareProject(
-          hostedProject(input.project),
-          await store.list("project"),
-        ),
+      const projects = await store.list("project");
+      const existing = input.reuseProject
+        ? projects.find((project) => project.origin === input.project.origin)
+        : undefined;
+      ensure(
+        !existing ||
+          (!input.project.name &&
+            !input.project.notes &&
+            !input.project.credentialEnv &&
+            !input.project.mcps.length &&
+            !input.project.references.length &&
+            !input.project.allowLocal),
+        "When reusing a project, supply only its origin. Change project settings separately.",
       );
+      const project =
+        existing ||
+        (await store.insert(
+          "project",
+          prepareProject(hostedProject(input.project), projects),
+        ));
       const agentInput = { ...input.agent, projectId: project.id };
       validateAgentProject(agentInput, project);
       const agent = await store.insert("agent", {
         ...agentInput,
         nextRunAt: initialScheduleTime(agentInput),
       });
-      return send({ project, agent }, 201);
+      const run = input.start
+        ? await enqueue(store, agent.id, false, undefined, runSource)
+        : undefined;
+      return send({ project, agent, ...(run ? { run } : {}) }, 201);
     });
   }
   if (path === "/api/quickstart/plan" && method === "POST") {
@@ -1281,6 +1347,61 @@ export async function hostedAPI(
       ],
     );
     return send({ saved: true });
+  }
+  const copyMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)\/copy$/);
+  const patchMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)$/);
+  if ((copyMatch && method === "POST") || (patchMatch && method === "PATCH")) {
+    const copying = Boolean(copyMatch);
+    const input = copying
+      ? agentCopySchema.parse(await jsonBody(request))
+      : agentPatchSchema.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const source = await store.get("agent", (copyMatch || patchMatch)![1]!);
+      ensure(
+        !copying || (!source.regression && !source.nativeRegression),
+        "Save another finding to create a regression check.",
+      );
+      const { start, ...patch } = input as z.infer<typeof agentCopySchema>;
+      ensure(
+        !start || !access || access.scopes.includes("run"),
+        "Copying and starting an agent requires run permission.",
+        403,
+      );
+      const data = agentSchema.parse({
+        ...source,
+        ...(copying
+          ? {
+              name: `${source.name} copy`.slice(0, 200),
+              intervalMinutes: 0,
+              cronExpression: undefined,
+              scheduleStartAt: undefined,
+              scheduleEndAt: undefined,
+              maxScheduledRuns: undefined,
+              maxScheduledMinutes: undefined,
+              maxScheduledCostCents: undefined,
+            }
+          : {}),
+        ...patch,
+      });
+      const url = new URL(request.url);
+      if (copying) url.pathname = url.pathname.replace(/\/[^/]+\/copy$/, "");
+      const response = await hostedAPI(
+        new Request(url, {
+          method: copying ? "POST" : "PUT",
+          headers: request.headers,
+          body: JSON.stringify(data),
+          signal: request.signal,
+        }),
+        owner,
+        access,
+        store,
+        identity,
+      );
+      if (!copying || !start) return response;
+      const agent = await response.json();
+      const run = await enqueue(store, agent.id, false, undefined, runSource);
+      return send({ agent, run }, 201);
+    });
   }
   const agentMatch = path.match(/^\/api\/agents(?:\/([a-f0-9-]+)(\/runs)?)?$/);
   if (agentMatch) {
@@ -1512,7 +1633,7 @@ export async function hostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace|diagnostics))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
@@ -1545,6 +1666,8 @@ export async function hostedAPI(
       return send({ state, revision: JSON.stringify({ state, ...version }) });
     }
     const run = await store.get("run", id);
+    if (runMatch[2] === "diagnostics" && method === "GET")
+      return send(await readRunDiagnostics(store, run));
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");
       const summaries = (await store.forRun("evidence", id, false)).filter(
@@ -1587,6 +1710,12 @@ export async function hostedAPI(
           discordRunThreadUrl(store, id),
         ]);
       const events = displayActivity(savedEvents, evidence);
+      const diagnostics = await readRunDiagnostics(store, run, {
+        evidence,
+        resources,
+        findings,
+        cost,
+      });
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
       const history = await store.findingHistory(
         run.snapshot.project.id,
@@ -1596,19 +1725,15 @@ export async function hostedAPI(
         history.findings,
         history.runs,
       ).filter((f) => f.runId === id);
-      const worker =
-        (
-          await store.query(
-            "SELECT state,error,expires_at,heartbeat_at FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-            [owner, id],
-          )
-        ).rows[0] || null;
-      const sessionsStarted = (
-        await store.query(
-          "SELECT count(*)::int AS count FROM lux_sessions WHERE owner=$1 AND run_id=$2",
-          [owner, id],
-        )
-      ).rows[0]!.count as number;
+      const worker = diagnostics.worker
+        ? {
+            state: diagnostics.worker.state,
+            error: diagnostics.worker.error,
+            expires_at: diagnostics.worker.expiresAt,
+            heartbeat_at: diagnostics.worker.heartbeatAt,
+          }
+        : null;
+      const sessionsStarted = diagnostics.sessions.total;
       if (runMatch[2] === "export") {
         async function* parts() {
           yield (
@@ -1621,6 +1746,7 @@ export async function hostedAPI(
               worker,
               sessionsStarted,
               cost,
+              diagnostics,
             }).slice(0, -1) + ',"evidence":['
           );
           for (let i = 0; i < evidence.length; i += 20) {
@@ -1664,6 +1790,7 @@ export async function hostedAPI(
         sessionsStarted,
         cost,
         threadUrl,
+        diagnostics,
         evidenceExpired: await evidenceExpired(store, id),
         run,
         events,

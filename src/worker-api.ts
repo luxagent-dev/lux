@@ -1,3 +1,4 @@
+import { observe } from "./observability.ts";
 import { repairGithub, publishRepair } from "./repair-github.ts";
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
 import { MAX_RUN_SESSIONS, runLimits, runCostLimit } from "./run-limits.ts";
@@ -804,6 +805,31 @@ export async function workerAPI(
     )
   ).rows[0];
   ensure(job, "Worker authorization expired or invalid.", 401);
+  return observe(
+    "worker.rpc",
+    {
+      runId: input.runId,
+      attemptId: job.attempt_id,
+      requestId: input.requestId,
+      machineId: job.machine_id || undefined,
+      operation,
+    },
+    () => handleWorkerOperation(input, operation, job as WorkerJob, token, api),
+  );
+}
+interface WorkerJob {
+  owner: string;
+  attempt_id: string;
+  machine_id: string | null;
+  expires_at: string;
+}
+async function handleWorkerOperation(
+  input: z.infer<typeof requestSchema>,
+  operation: string,
+  job: WorkerJob,
+  token: string,
+  api?: AgentsAPI,
+) {
   const store = new PostgresStore(job.owner as string);
   const authorizeAttempt = async () => {
     const current = await store.query(

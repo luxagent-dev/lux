@@ -1,4 +1,5 @@
 import { nativeExecution } from "./native-execution.ts";
+import { observe, annotateTelemetry } from "./observability.ts";
 import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import { runCostLimit } from "./run-limits.ts";
 import { MODEL, ensure } from "./domain.ts";
@@ -191,6 +192,19 @@ type WorkerRow = {
 };
 
 export async function runCost(store: PostgresStore, run: Run) {
+  return observe("run.cost", { runId: run.id, phase: run.phase }, async () => {
+    const cost = await calculateRunCost(store, run);
+    annotateTelemetry({
+      estimatedMicros: cost.totalEstimatedMicros,
+      costStatus: cost.status,
+      missingUsageCount: cost.unknown.length,
+      inputTokens: cost.tokens.input,
+      outputTokens: cost.tokens.output,
+    });
+    return cost;
+  });
+}
+async function calculateRunCost(store: PostgresStore, run: Run) {
   const [modelRows, workerRows, sessionRows] = await Promise.all([
     store.query(
       `SELECT session_id,turn_id,phase,model,state,input_tokens,cached_input_tokens,
