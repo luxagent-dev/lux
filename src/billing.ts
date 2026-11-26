@@ -175,7 +175,25 @@ async function provision(store: PostgresStore) {
   return account;
 }
 
-export async function billingStatus(store: PostgresStore) {
+export async function billingStatus(store: PostgresStore, historyOnly = false) {
+  if (historyOnly) {
+    const [account, purchases] = await Promise.all([
+      store.query(
+        "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+        [store.owner],
+      ),
+      store.query(
+        "SELECT id,amount_cents,credited_cents,state,created_at FROM lux_prepaid_purchases WHERE owner=$1 ORDER BY created_at DESC LIMIT 10",
+        [store.owner],
+      ),
+    ]);
+    return {
+      enabled: false,
+      currency: "usd",
+      availableUsdMicros: Number(account.rows[0]?.available_usd_micros || 0),
+      purchases: purchases.rows,
+    };
+  }
   if (!prepaidMode()) return { enabled: false };
   const pendingPayment = (
     await store.query(

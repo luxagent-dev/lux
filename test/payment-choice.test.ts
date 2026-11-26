@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { hostedAPI } from "../src/hosted-api.ts";
+import { hostedAPI, csrf } from "../src/hosted-api.ts";
 import { Runner } from "../src/runner.ts";
 import { accountProvider } from "../src/account-openai.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -204,6 +204,28 @@ test(
         1000000,
       );
       process.env.LUX_BILLING_MODE = "";
+      const history = await (
+        await api("/account/billing", undefined, "GET")
+      ).json();
+      assert.equal(history.enabled, false);
+      assert.equal(history.availableUsdMicros, 1000000);
+      await assert.rejects(
+        hostedAPI(
+          new Request("https://lux.test/api/account/billing/checkout", {
+            method: "POST",
+            headers: {
+              origin: "https://lux.test",
+              "x-lux-csrf": csrf(store.owner),
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ amountCents: 100 }),
+          }),
+          store.owner,
+          undefined,
+          store,
+        ),
+        /removed/,
+      );
       const ownKeyRun = await (
         await api(runPath, { paymentMethod: "customer_key" })
       ).json();

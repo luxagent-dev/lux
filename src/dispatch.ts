@@ -202,6 +202,17 @@ async function dispatchCurrent(
         });
         continue;
       }
+      if (
+        !["stopping", "cleaning", "completed", "stopped", "failed"].includes(
+          run.state,
+        )
+      ) {
+        await store.update("run", run.id, {
+          state: "stopping",
+          stopReason: "Worker execution retired. Cleanup is pending.",
+        });
+        run.state = "stopping";
+      }
       const expired = new Date(job.expires_at).getTime() <= Date.now();
       {
         let machine = job.machine_id

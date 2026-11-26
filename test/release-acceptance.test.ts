@@ -33,10 +33,7 @@ let started=false,stopped=false,cleaned=false,balanceReads=0,drainWaited=0;
 globalThis.fetch=async(input,options={})=>{
  const url=new URL(input),path=url.pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
  const send=value=>Response.json(value);
- if(url.origin==='https://api.machines.dev'){
-   assert.equal(options.headers.authorization,'Bearer fly_test');
-   return send({config:{metadata:{lux_run:${failure === "worker-owner" ? "'another-run'" : "'run'"}}},image_ref:{digest:'sha256:'+${failure === "worker-digest" ? "'c'" : "'b'"}.repeat(64),labels:{'org.opencontainers.image.revision':${failure === "worker-source" ? "'b'" : "'a'"}.repeat(40)}}});
- }
+ if(url.origin==='https://api.machines.dev')return send([]);
  if(path==='/account/openai-key'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'customer_key');return send({configured:true,validated:true,managed:false});}
  if(path==='/account/billing'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'prepaid');return send({availableUsdMicros:balanceReads++?975000:1000000});}
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});

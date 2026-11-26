@@ -309,10 +309,11 @@ test(
         "POST",
         {},
       );
+      const preflightResult = await preflight.json();
       assert.equal(
-        (await preflight.json()).ready,
+        preflightResult.ready,
         true,
-        "Native regression admission requires the saved model key.",
+        JSON.stringify(preflightResult),
       );
       assert.equal(
         (

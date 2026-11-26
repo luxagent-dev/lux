@@ -358,6 +358,26 @@ if (process.argv[2] === "cleanup") {
         completedAt: new Date().toISOString(),
       });
     }
+    if (process.env.FLY_APP && process.env.FLY_API_TOKEN) {
+      assert.match(process.env.FLY_APP, /^lux-[a-z0-9-]+$/);
+      const response = await fetch(
+        `https://api.machines.dev/v1/apps/${process.env.FLY_APP}/machines`,
+        {
+          headers: { authorization: `Bearer ${process.env.FLY_API_TOKEN}` },
+          signal: AbortSignal.timeout(10000),
+          redirect: "error",
+        },
+      );
+      assert(response.ok, `Retired worker audit failed (${response.status}).`);
+      const machines = await response.json();
+      assert(Array.isArray(machines));
+      const workers = machines.filter(
+        (machine) =>
+          machine.state !== "destroyed" && machine.config?.metadata?.lux_run,
+      );
+      assert.equal(workers.length, 0, "Legacy Fly workers still need cleanup.");
+      receipt.remainingFlyWorkers = 0;
+    }
     await save();
     console.log(JSON.stringify(receipt));
   } catch (error) {

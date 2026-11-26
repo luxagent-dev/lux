@@ -454,7 +454,7 @@ export async function hostedAPI(
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/billing" && method === "GET")
-    return send({ ...(await billingStatus(store)), enabled: false });
+    return send(await billingStatus(store, true));
   if (path === "/api/account/billing/checkout" && method === "POST")
     ensure(
       false,

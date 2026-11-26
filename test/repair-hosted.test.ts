@@ -1,3 +1,4 @@
+import { Pool } from "pg";
 import { historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -22,8 +23,13 @@ test(
   async () => {
     const url = process.env.LUX_TEST_DATABASE_URL!;
     assert.match(new URL(url).pathname, /^\/lux_test_/);
+    const admin = new Pool({ connectionString: url });
+    const schema = `repair_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const isolated = new URL(url);
+    isolated.searchParams.set("options", `-c search_path=${schema}`);
     Object.assign(process.env, {
-      DATABASE_URL: url,
+      DATABASE_URL: isolated.toString(),
       LUX_RUNTIME: "hosted",
       LUX_TEST_TRANSPORT: "1",
       APP_ORIGIN: "https://lux.example.test",
@@ -372,6 +378,8 @@ test(
     } finally {
       globalThis.fetch = originalFetch;
       await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
     }
   },
 );
