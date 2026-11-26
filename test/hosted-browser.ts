@@ -182,8 +182,13 @@ try {
             .getAttribute("href"),
           "mailto:holtzapplegavin@gmail.com",
         );
-      if (path === "/pricing")
+      if (path === "/pricing") {
         assert.equal(await anonymous.locator("main li").count(), 3);
+        const pricing = await anonymous.locator("main").innerText();
+        assert.match(pricing, /OpenAI bills your account directly/);
+        assert.match(pricing, /not a hard billing cap/);
+        assert.doesNotMatch(pricing, /30%|Buy credits/);
+      }
       if (path === "/privacy")
         assert.equal(await anonymous.locator("main ul").count(), 3);
       assert(
