@@ -18,6 +18,7 @@ import { ensure, UserError } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import {
   renderDiscord,
+  discordMessageResponse,
   hasDiscordReceipt,
   decodeDiscordResponse,
   componentCommand,
@@ -544,30 +545,27 @@ export async function runDiscordBot() {
                 false,
               );
           await message.reply(
-            result.card
-              ? {
-                  ...renderDiscord(
-                    result,
-                    config.origin,
-                    `chat-${mention.messageId}`,
-                  ),
-                  flags: MessageFlags.IsComponentsV2,
-                  allowedMentions: { parse: [], repliedUser: false },
-                }
-              : {
-                  content: result.text,
-                  allowedMentions: { parse: [], repliedUser: false },
-                },
+            discordMessageResponse(
+              result,
+              config.origin,
+              `chat-${mention.messageId}`,
+            ),
           );
         } catch (error) {
           try {
-            await message.reply({
-              content:
-                error instanceof LuxRequestError || error instanceof UserError
-                  ? safeText(error.message)
-                  : "Lux could not start this run.",
-              allowedMentions: { parse: [], repliedUser: false },
-            });
+            await message.reply(
+              discordMessageResponse(
+                {
+                  text:
+                    error instanceof LuxRequestError ||
+                    error instanceof UserError
+                      ? error.message
+                      : "Lux could not start this run.",
+                },
+                config.origin,
+                `chat-${mention.messageId}`,
+              ),
+            );
           } catch {
             console.error("Discord mention reply failed.");
           }

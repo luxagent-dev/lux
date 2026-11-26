@@ -125,6 +125,18 @@ const clean = (value: string, limit = 300) =>
 export function finishedRun(run: Run) {
   return ["completed", "stopped", "failed"].includes(run.state);
 }
+export function discordMessageResponse(
+  result: CommandResult,
+  origin: string,
+  receipt: string,
+) {
+  return {
+    ...renderDiscord(result, origin, receipt),
+    flags: MessageFlags.IsComponentsV2 as const,
+    allowedMentions: { parse: [], repliedUser: false },
+  };
+}
+
 export function renderDiscord(
   result: CommandResult,
   origin: string,
