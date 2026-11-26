@@ -130,7 +130,11 @@ await vercelRequest(
   `/v10/projects/${encodeURIComponent(process.env.VERCEL_PROJECT_ID)}/promote/${encodeURIComponent(detail.id)}`,
   "POST",
 );
-Object.assign(receipt, { deploymentId: detail.id, promoted: true });
+Object.assign(receipt, {
+  deploymentId: detail.id,
+  promoted: true,
+  promotedAt: new Date().toISOString(),
+});
 await saveReceipt();
 let alias;
 const expiresAt = Date.now() + 60000;

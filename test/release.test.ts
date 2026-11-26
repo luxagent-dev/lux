@@ -123,10 +123,13 @@ globalThis.fetch=async(input,options={})=>{
     );
     assert.equal(prepared.promoted, false);
     assert.equal(prepared.execution, "openai_hosted");
+    const promotionStartedAt = Date.now();
     await run("release.mjs", "promote");
     const receipt = JSON.parse(
       await readFile(join(directory, "release-receipt.json"), "utf8"),
     );
+    assert(Date.parse(receipt.promotedAt) >= promotionStartedAt);
+    assert(Date.parse(receipt.promotedAt) <= Date.now());
     assert.equal(receipt.execution, "openai_hosted");
     assert.equal(receipt.canonicalVerified, true);
     assert.equal(receipt.checkRunId, 123);
