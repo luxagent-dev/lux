@@ -135,6 +135,9 @@ try {
     ),
   );
 } finally {
+  for (const context of browser.contexts())
+    for (const page of context.pages())
+      await page.unrouteAll({ behavior: "wait" });
   await browser.close();
   await app.close();
   await rm(directory, { recursive: true, force: true });
