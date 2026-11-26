@@ -205,7 +205,8 @@ if (process.argv[2] === "cleanup") {
           role: "Read-only homepage tester",
           task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save a small screenshot as /workspace/outputs/homepage.png and a factual observation including the actual browser URL and main heading as /workspace/outputs/homepage.txt, then return an empty findings report with any access blockers. Finish promptly. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
           maxActions: 20,
-          maxMinutes: 1,
+          // Creation and browser approval use separate minute-based dispatch ticks.
+          maxMinutes: 2,
           maxCostCents: acceptanceRunLimitCents,
           maxFindings: 1,
           intervalMinutes: 0,
@@ -273,8 +274,8 @@ if (process.argv[2] === "cleanup") {
           }
           return false;
         },
-        24,
-        "No native browser artifact was retained within four minutes.",
+        30,
+        "No native browser artifact was retained within five minutes.",
       );
       assert(report.run.sessionId, "The native run has no session identity.");
       receipt.execution = report.run.execution;

@@ -37,7 +37,7 @@ globalThis.fetch=async(input,options={})=>{
  if(path==='/account/openai-key'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'customer_key');return send({configured:true,validated:true,managed:false});}
  if(path==='/account/billing'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'prepaid');return send({availableUsdMicros:balanceReads++?975000:1000000});}
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
- if(path==='/agents'&&options.method==='POST'){assert.equal(body.maxCostCents,10);assert.equal(body.maxMinutes,1);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
+ if(path==='/agents'&&options.method==='POST'){assert.equal(body.maxCostCents,10);assert.equal(body.maxMinutes,2);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
  if(path==='/agents/agent/preflight'){assert.equal(body.paymentMethod,process.env.LUX_RELEASE_PAYMENT_METHOD);return send({ready:true});}
  if(path==='/agents/agent/runs'){assert(drainWaited>=60000,'Drain previous cron work before admission');assert(!started);started=true;return send({id:'run'});}
  if(path==='/runs/run/control'){assert.equal(body.command,'stop');stopped=true;return send({state:'stopping'});}
