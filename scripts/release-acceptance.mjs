@@ -264,13 +264,14 @@ if (process.argv[2] === "cleanup") {
             r.cost.workerAttempts.every((a) => !a.machineId),
             "A native run allocated a worker.",
           );
-          return (
-            r.evidence.some(
-              (e) =>
-                e.kind === "agent_artifact" &&
-                e.action?.path === "/workspace/outputs/homepage.txt",
-            ) && r
-          );
+          for (const artifact of r.evidence.filter(
+            (e) => e.kind === "agent_artifact",
+          )) {
+            const observed = await request(`/evidence/${artifact.id}`);
+            if (observed.action?.path === "/workspace/outputs/homepage.txt")
+              return { ...r, savedObservation: observed };
+          }
+          return false;
         },
         12,
         "No native browser artifact was retained within two minutes.",
@@ -278,12 +279,7 @@ if (process.argv[2] === "cleanup") {
       assert(report.run.sessionId, "The native run has no session identity.");
       receipt.execution = report.run.execution;
       receipt.sessionId = report.run.sessionId;
-      const evidence = report.evidence.find(
-        (e) =>
-          e.kind === "agent_artifact" &&
-          e.action?.path === "/workspace/outputs/homepage.txt",
-      );
-      const observed = await request(`/evidence/${evidence.id}`);
+      const observed = report.savedObservation;
       assert.equal(
         new URL(observed.observation.url).origin,
         new URL(release.url).origin,
@@ -293,7 +289,7 @@ if (process.argv[2] === "cleanup") {
           observed.observation.body.includes(canonicalOrigin),
         "The saved browser observation has no canonical URL.",
       );
-      receipt.evidenceId = evidence.id;
+      receipt.evidenceId = observed.id;
       receipt.coverage = report.coverage;
       receipt.observation = {
         url: observed.observation.url,
