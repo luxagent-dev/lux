@@ -9,7 +9,13 @@ import { fileURLToPath } from "node:url";
 
 test("production acceptance stops one bounded run, returns credits, and cleans up on failure", async () => {
   for (const payment of ["customer_key"])
-    for (const failure of ["none", "evidence", "execution", "session"]) {
+    for (const failure of [
+      "none",
+      "evidence",
+      "execution",
+      "session",
+      "workers",
+    ]) {
       const fail = failure !== "none";
       const dir = await mkdtemp(join(tmpdir(), "lux-acceptance-"));
       const sha = "a".repeat(40),
@@ -33,11 +39,11 @@ let started=false,stopped=false,cleaned=false,balanceReads=0,drainWaited=0;
 globalThis.fetch=async(input,options={})=>{
  const url=new URL(input),path=url.pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
  const send=value=>Response.json(value);
- if(url.origin==='https://api.machines.dev')return send([]);
+ if(url.origin==='https://api.machines.dev')return send(${failure === "workers" ? "[{state:'stopped',config:{metadata:{lux_run:'legacy'}}}]" : "[]"});
  if(path==='/account/openai-key'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'customer_key');return send({configured:true,validated:true,managed:false});}
  if(path==='/account/billing'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'prepaid');return send({availableUsdMicros:balanceReads++?975000:1000000});}
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
- if(path==='/agents'&&options.method==='POST'){assert.equal(body.maxCostCents,10);assert.equal(body.maxMinutes,2);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
+ if(path==='/agents'&&options.method==='POST'){assert.equal(body.maxCostCents,25);assert.equal(body.maxMinutes,2);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
  if(path==='/agents/agent/preflight'){assert.equal(body.paymentMethod,process.env.LUX_RELEASE_PAYMENT_METHOD);return send({ready:true});}
  if(path==='/agents/agent/runs'){assert(drainWaited>=60000,'Drain previous cron work before admission');assert(!started);started=true;return send({id:'run'});}
  if(path==='/runs/run/control'){assert.equal(body.command,'stop');stopped=true;return send({state:'stopping'});}
@@ -68,7 +74,7 @@ globalThis.fetch=async(input,options={})=>{
                 ...process.env,
                 RELEASE_SHA: sha,
                 LUX_RELEASE_API_TOKEN: "lux_test",
-                LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: "10",
+                LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: "25",
                 LUX_RELEASE_PAYMENT_METHOD: payment,
                 FLY_APP: "lux-test",
                 FLY_API_TOKEN: "fly_test",
@@ -88,6 +94,7 @@ globalThis.fetch=async(input,options={})=>{
           await readFile(join(dir, "release-acceptance.json"), "utf8"),
         );
         assert.equal(receipt.cleanupComplete, true);
+        assert.equal(receipt.estimatedMicros, 25000);
         assert.equal(receipt.passed, !fail);
         if (!fail) {
           if (payment === "prepaid")

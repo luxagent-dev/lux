@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-export const acceptanceRunLimitCents = 10;
+export const acceptanceRunLimitCents = 25;
 export const acceptanceRunLimitMicros = acceptanceRunLimitCents * 10000;
+const legacyAcceptanceRunLimitMicros = 100000;
 export function requireAcceptanceAllowance(
   value = process.env.LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS,
 ) {
@@ -11,7 +12,7 @@ export function requireAcceptanceAllowance(
   const cents = Number(value);
   assert(
     Number.isSafeInteger(cents) && cents >= acceptanceRunLimitCents,
-    "Production acceptance requires an approved allowance of at least 10 cents.",
+    `Production acceptance requires an approved allowance of at least ${acceptanceRunLimitCents} cents.`,
   );
   return cents;
 }
@@ -49,25 +50,29 @@ export function batchAcceptanceUsedMicros(state) {
   ]) {
     if (!release?.devSha) continue;
     const reserved =
-      release.acceptanceReservedMicros ?? acceptanceRunLimitMicros;
-    assert.equal(
-      reserved,
-      acceptanceRunLimitMicros,
+      release.acceptanceReservedMicros ?? legacyAcceptanceRunLimitMicros;
+    assert(
+      [legacyAcceptanceRunLimitMicros, acceptanceRunLimitMicros].includes(
+        reserved,
+      ),
       "Invalid acceptance reservation.",
     );
     assert(typeof release.owner === "string" && release.owner.length > 0);
     const paid = release.acceptance;
     const cost = paid?.chargedMicros ?? paid?.estimatedMicros;
+    const knownCost = Number.isSafeInteger(cost) && cost >= 0;
     const settled =
       paid?.chargeStable === true &&
       paid.cleanupComplete === true &&
       paid.recordsRemoved === true &&
-      Number.isSafeInteger(cost) &&
-      cost >= 0 &&
-      cost <= reserved;
+      knownCost;
     const deferred =
       release.phase === "deferred" && release.cleanupComplete === true;
-    const used = deferred ? 0 : settled ? cost : reserved;
+    const used = deferred
+      ? 0
+      : settled
+        ? cost
+        : Math.max(reserved, knownCost ? cost : 0);
     // Copies of one owner can occur on several PRs and on the active/deployed
     // records. Only confirmed final evidence can reduce its reservation.
     const previous = owners.get(release.owner);
@@ -98,8 +103,7 @@ export function batchReleaseAdmission(state, env = process.env) {
     ...(remainingMicros < acceptanceRunLimitMicros
       ? {
           state: "held",
-          reason:
-            "The approved acceptance budget cannot cover another $0.10 run.",
+          reason: `The approved acceptance budget cannot cover another $${(acceptanceRunLimitCents / 100).toFixed(2)} run.`,
         }
       : {}),
   };

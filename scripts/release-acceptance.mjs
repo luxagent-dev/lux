@@ -169,7 +169,7 @@ if (process.argv[2] === "cleanup") {
       ).availableUsdMicros;
       assert(
         receipt.balanceBeforeMicros >= acceptanceRunLimitMicros,
-        "Acceptance needs $0.10 in prepaid credits. No automatic purchase is made.",
+        `Acceptance needs $${(acceptanceRunLimitCents / 100).toFixed(2)} in prepaid credits. No automatic purchase is made.`,
       );
       await save();
     }
@@ -318,8 +318,12 @@ if (process.argv[2] === "cleanup") {
       assert(
         Number.isSafeInteger(cost.totalEstimatedMicros) &&
           cost.totalEstimatedMicros >= 0 &&
-          cost.totalEstimatedMicros <= acceptanceRunLimitMicros,
-        "Acceptance usage exceeded its $0.10 projected limit.",
+          cost.totalEstimatedMicros <=
+            Math.min(
+              acceptanceRunLimitMicros,
+              cost.budgetMicros ?? acceptanceRunLimitMicros,
+            ),
+        `Acceptance usage exceeded its $${(acceptanceRunLimitCents / 100).toFixed(2)} projected limit.`,
       );
       await setTimeout(35000);
       await setTimeout(35000);
@@ -393,10 +397,28 @@ if (process.argv[2] === "cleanup") {
     await save();
     console.log(JSON.stringify(receipt));
   } catch (error) {
+    receipt.passed = false;
     receipt.error = error.message;
     await save();
     throw error;
   } finally {
-    if (!receipt.recordsRemoved) await cleanup();
+    try {
+      if (!receipt.recordsRemoved) await cleanup();
+    } finally {
+      if (!receipt.passed && receipt.runId) {
+        try {
+          const cost = await request(`/runs/${receipt.runId}/cost`);
+          assert(
+            Number.isSafeInteger(cost.totalEstimatedMicros) &&
+              cost.totalEstimatedMicros >= 0,
+          );
+          receipt.estimatedMicros = cost.totalEstimatedMicros;
+          receipt.meteringUnknown = cost.meteringUnknown;
+        } catch (error) {
+          receipt.costReadError = error.message;
+        }
+        await save();
+      }
+    }
   }
 }
