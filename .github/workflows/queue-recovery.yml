@@ -1,6 +1,11 @@
 name: Recover production release
 on:
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: Read-only diagnostics for a recorded acceptance run (no paid test)
+        type: string
+        required: false
 concurrency:
   group: lux-production
   queue: max
@@ -24,6 +29,7 @@ jobs:
       - run: node scripts/release-audit.mjs
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_DIAGNOSTIC_RUN_ID: ${{ inputs.run_id }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
@@ -37,6 +43,7 @@ jobs:
           path: release-cleanup-audit.json
           retention-days: 90
   close:
+    if: inputs.run_id == ''
     needs: audit
     runs-on: ubuntu-24.04
     timeout-minutes: 5
