@@ -880,6 +880,9 @@ async function verify() {
     "First issue report",
   );
   await page.getByRole("button", { name: /^Limit test scope/ }).click();
+  // The opening panel moves this button; use the same motion barrier as the
+  // standalone browser workflow before clicking it.
+  await waitForMotion();
   await page.getByRole("button", { name: "Add scope rule" }).click();
   const rule = page.locator(".scope-row").first();
   await choose(rule.getByLabel("Request method"), "POST");
