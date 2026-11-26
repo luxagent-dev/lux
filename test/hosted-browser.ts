@@ -107,7 +107,7 @@ let releaseSDK!: () => void;
 const externalSDK = new Promise<void>((resolve) => {
   releaseSDK = resolve;
 });
-try {
+async function verify() {
   let ready = false;
   for (let i = 0; i < 100; i++) {
     try {
@@ -134,6 +134,82 @@ try {
       await route.abort();
     });
   };
+  const signedInContext = async () => {
+    const context = await browser.newContext();
+    await holdClerk(context);
+    const jwt = sessionToken(userId);
+    await context.addCookies([
+      {
+        name: "__session",
+        value: jwt,
+        url: origin,
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+      {
+        name: "__client_uat",
+        value: String(Math.floor(Date.now() / 1000)),
+        url: origin,
+      },
+    ]);
+    return context;
+  };
+  // The full hosted workflow runs in the first pass. Local mode repeats only
+  // its distinct private-network contract, with the same real app and verifier.
+  if (process.env.LUX_BROWSER_LOCAL === "1") {
+    const context = await signedInContext();
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("menuitem", { name: "Add project", exact: true })
+      .click();
+    await page.getByRole("button", { name: /^Project options/ }).click();
+    const privateNetwork = page.getByRole("checkbox", {
+      name: "Allow this target on a local or private network (optional)",
+    });
+    await privateNetwork.waitFor({ state: "visible" });
+    assert.equal(await privateNetwork.isChecked(), false);
+    await page.getByLabel("Project name").fill("Local network project");
+    await page.getByLabel("Application URL").fill("http://127.0.0.1:8080");
+    await privateNetwork.check();
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/projects") &&
+        response.request().method() === "POST",
+    );
+    await page.locator("#save-editor").click();
+    const response = await saved;
+    assert.equal(response.status(), 201);
+    const project = await response.json();
+    assert.equal(project.allowLocal, true);
+    assert.equal(project.origin, "http://127.0.0.1:8080");
+    assert.deepEqual(errors, []);
+    await mkdir("test-results", { recursive: true });
+    await page.screenshot({
+      path: "test-results/local-browser.png",
+      fullPage: true,
+    });
+    await writeFile(
+      "test-results/local-browser.json",
+      JSON.stringify(
+        {
+          passed: true,
+          privateNetworkVisible: true,
+          privateNetworkSaved: true,
+          projectId: project.id,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    console.log(
+      "Local browser checks passed: private-network visibility and project admission.",
+    );
+    return;
+  }
   const anonymous = await browser.newPage();
   await holdClerk(anonymous.context());
   await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
@@ -322,23 +398,7 @@ try {
     401,
     "Client-supplied middleware headers must not authenticate a request.",
   );
-  const context = await browser.newContext();
-  await holdClerk(context);
-  const jwt = sessionToken(userId);
-  await context.addCookies([
-    {
-      name: "__session",
-      value: jwt,
-      url: origin,
-      httpOnly: true,
-      sameSite: "Lax",
-    },
-    {
-      name: "__client_uat",
-      value: String(Math.floor(Date.now() / 1000)),
-      url: origin,
-    },
-  ]);
+  const context = await signedInContext();
   const page = await context.newPage(),
     errors: string[] = [];
   const refreshVisiblePage = () =>
@@ -820,6 +880,9 @@ try {
     "First issue report",
   );
   await page.getByRole("button", { name: /^Limit test scope/ }).click();
+  // The opening panel moves this button; use the same motion barrier as the
+  // standalone browser workflow before clicking it.
+  await waitForMotion();
   await page.getByRole("button", { name: "Add scope rule" }).click();
   const rule = page.locator(".scope-row").first();
   await choose(rule.getByLabel("Request method"), "POST");
@@ -1327,6 +1390,9 @@ try {
   console.log(
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
+}
+try {
+  await verify();
 } finally {
   releaseSDK();
   await browser.close();

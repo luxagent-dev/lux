@@ -174,9 +174,15 @@ if (process.argv[2] === "cleanup") {
       await save();
     }
     if (!receipt.runId) {
-      // A previous deployment's cron can run for 60 seconds after promotion.
-      await setTimeout(35000);
-      await setTimeout(35000);
+      // Draining -> ready once the previous cron window has elapsed. Work
+      // between promotion and acceptance counts; old receipts wait in full.
+      const promotedAt = Date.parse(release.promotedAt);
+      const elapsed = Date.now() - promotedAt;
+      const remaining =
+        Number.isFinite(elapsed) && elapsed >= 0
+          ? Math.max(0, 70000 - elapsed)
+          : 70000;
+      if (remaining) await setTimeout(remaining);
       const test = await request(
         "/tests",
         "POST",
