@@ -19,25 +19,21 @@ const pages: Record<string, PublicPage> = {
     intro: "",
     sections: [
       [
-        "Provider cost + 30%",
-        "You pay for the AI that tests your app and the computer time used to run each test. Lux adds a 30% service fee to those costs.",
-        "For example, $0.80 for AI and $0.20 for computer time cost $1.30 in credits, including the $0.30 service fee.",
+        "Use your OpenAI key",
+        "Save an OpenAI API key to run tests. OpenAI bills your account directly for model use and hosted sandbox time.",
       ],
       [
-        "Buy credits",
-        "Credits are the prepaid balance used to pay for tests.",
+        "OpenAI usage",
         [
-          "The minimum amount of credits you can buy is $1.",
-          "Payment processing fees reduce the credits you receive.",
-          "Credits do not recharge automatically.",
+          "Model usage depends on the model and tokens used.",
+          "OpenAI bills hosted sandbox time separately.",
+          "Stopping a run does not cancel charges for work already done.",
         ],
       ],
       [
-        "Set a run budget",
-        "You choose the most you can be charged for one test. This is its run budget, and it includes the service fee and the work needed to end the test.",
-        "Lux sets aside that amount from your credits before the test starts. After the test ends and its final cost is known, unused credits return to your balance.",
-        "For example, with a $2.00 budget, you can be charged up to $2.00. If the final charge is $1.30, $0.70 returns to your credit balance.",
-        "Stopping a test does not cancel charges for work already done or for the work needed to end it.",
+        "Set a projected limit",
+        "Choose a time limit and projected cost limit. Lux requests a stop when those limits are reached. Cost estimates are not a hard billing cap.",
+        "OpenAI determines the final charges.",
       ],
     ],
   },
@@ -49,9 +45,9 @@ const pages: Record<string, PublicPage> = {
         "Account and payment data",
         [
           "Clerk handles account sign-in.",
-          "Stripe handles card payments.",
-          "Lux stores account identifiers, purchase records, credit balances, and usage records.",
-          "Metronome handles billing records.",
+          "OpenAI bills new runs to your account.",
+          "Lux stores account identifiers, run usage, and past credit purchase records.",
+          "Stripe and Metronome retain records for past Lux credit purchases.",
         ],
       ],
       [
@@ -61,8 +57,8 @@ const pages: Record<string, PublicPage> = {
       [
         "Service providers",
         [
-          "Lux sends task and test information to OpenAI for model processing.",
-          "Workers run on Fly.io.",
+          "OpenAI hosts the agents and sandboxes that process test tasks, selected access credentials, and target data.",
+          "Fly.io hosts the Discord gateway and supports cleanup of historical workers.",
           "Vercel serves the app.",
           "AWS S3 stores evidence.",
         ],
@@ -70,7 +66,7 @@ const pages: Record<string, PublicPage> = {
       ],
       [
         "Credentials and access",
-        "Saved target credentials are encrypted. Workers receive credentials for their assigned project. Use test accounts with only the access the test needs.",
+        "Saved target credentials are encrypted. Agents hosted by OpenAI receive the selected credentials for their assigned project. Use test accounts with only the access the test needs.",
       ],
       [
         "Retention and requests",
@@ -93,11 +89,11 @@ const pages: Record<string, PublicPage> = {
       ],
       [
         "Results need review",
-        "Lux can miss defects or report an incorrect result. A confirmed finding means that its evidence checks passed. Review the evidence before you act.",
+        "Lux can miss defects or report an incorrect result. Review the evidence and proposed fixes before you act.",
       ],
       [
         "Payments and limits",
-        "Runs have budget, time, and action limits. Account and platform limits can prevent a run from starting. Contact support with payment or refund requests.",
+        "Cost estimates are not a hard billing cap. Account and platform limits can prevent a run from starting. Contact support with payment or refund requests.",
       ],
       [
         "Beta availability",
