@@ -308,6 +308,7 @@ export type RequestFn = <T>(
   path: string,
   method?: string,
   data?: unknown,
+  headers?: Record<string, string>,
 ) => Promise<T>;
 
 export type Route =

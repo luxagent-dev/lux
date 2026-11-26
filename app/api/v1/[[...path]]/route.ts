@@ -15,4 +15,10 @@ async function handle(request: Request) {
     return authChallenge(request, failure(error));
   }
 }
-export { handle as GET, handle as POST, handle as PUT, handle as DELETE };
+export {
+  handle as GET,
+  handle as POST,
+  handle as PUT,
+  handle as PATCH,
+  handle as DELETE,
+};

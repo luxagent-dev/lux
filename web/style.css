@@ -3830,3 +3830,70 @@ textarea,
     min-height: 44px;
   }
 }
+
+.advanced-command {
+  margin-bottom: 16px;
+}
+.advanced-command form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
+.advanced-command form > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.advanced-command p {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.advanced-command summary {
+  cursor: pointer;
+}
+.command-help {
+  grid-column: 3;
+}
+.command-help[open] {
+  grid-column: 1 / -1;
+}
+.command-help:not([open]) > div,
+.command-result:not([open]) > pre {
+  display: none;
+}
+.command-help > div {
+  margin-top: 8px;
+  padding: 16px;
+  background: var(--color-kumo-base);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.command-help code {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.command-result {
+  margin-top: 8px;
+}
+.command-result pre {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workspace-actions {
+  display: grid;
+  gap: 8px;
+}
+.command-error {
+  margin-top: 8px;
+  padding: 8px;
+  background: var(--color-kumo-base);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.command-error {
+  position: relative;
+  z-index: 1;
+}
