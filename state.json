@@ -3095,10 +3095,18 @@
       "number": 258,
       "head": "958cc6ec9f89cf97a1f7ab48972f2fc6a4e3050f",
       "devSha": "958cc6ec9f89cf97a1f7ab48972f2fc6a4e3050f",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-26T20:42:07.116Z",
       "separateRelease": true,
-      "checkId": 140159780074
+      "checkId": 140159780074,
+      "base": "562015084a8a262ac73fa5171ccc3c05d9e4f3b4",
+      "candidate": {
+        "sha": "de28f93df783e880adda134e2e7164ca0c99d164",
+        "tree": "6879d767cf4599c794978cb82809f45e4f595f43",
+        "base": "562015084a8a262ac73fa5171ccc3c05d9e4f3b4",
+        "head": "958cc6ec9f89cf97a1f7ab48972f2fc6a4e3050f",
+        "branch": "lux-queue/candidate/258-958cc6ec9f89-562015084a8a"
+      }
     }
   ],
   "release": null,
