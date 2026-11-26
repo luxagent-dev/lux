@@ -1,9 +1,13 @@
+import { reportCronHeartbeat } from "../../../src/monitoring";
+import { after } from "next/server";
+import { flushTelemetry } from "../../../src/observability";
 import { timingSafeEqual } from "node:crypto";
 import { dispatch } from "../../../src/dispatch";
 import { failure } from "../../../src/hosted-api";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 export async function GET(request: Request) {
+  after(flushTelemetry);
   const actual = Buffer.from(request.headers.get("authorization") || ""),
     expected = Buffer.from(`Bearer ${process.env.CRON_SECRET || ""}`);
   if (
@@ -13,7 +17,13 @@ export async function GET(request: Request) {
   )
     return new Response("Unauthorized", { status: 401 });
   try {
-    return Response.json(await dispatch());
+    const result = await dispatch();
+    after(async () => {
+      const heartbeat = await reportCronHeartbeat();
+      if (heartbeat === "failed" || heartbeat === "invalid")
+        console.error("Cron heartbeat could not be delivered.");
+    });
+    return Response.json(result);
   } catch (error) {
     return failure(error);
   }

@@ -21,7 +21,7 @@
     "build:local": "node scripts/build-web.mjs",
     "format:check": "bun fmt --no-script --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "node scripts/test-suite.mjs unit test/*.test.ts",
-    "test:browser": "node scripts/test-suite.mjs browser test/activity-browser.ts test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/bug-feed-browser.ts test/agent-instructions-browser.ts test/start-craft-browser.ts test/run-review-browser.ts test/run-cost-browser.ts",
+    "test:browser": "node scripts/test-suite.mjs browser test/activity-browser.ts test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/bug-feed-browser.ts test/agent-instructions-browser.ts test/start-craft-browser.ts test/run-review-browser.ts test/run-cost-browser.ts test/advanced-command-browser.ts test/diagnostics-browser.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
     "test:performance": "node test/performance-browser.ts",
     "test:performance-recovery": "node test/performance-recovery.ts && node test/deferred-browser.ts && node test/performance-render.ts && node test/performance-hydration.ts",
@@ -48,13 +48,18 @@
     "hooks:install": "node scripts/install-hooks.mjs",
     "check:push": "node scripts/pre-push.mjs",
     "release:now": "node scripts/queue.mjs release-now",
-    "release:status": "node scripts/queue.mjs release-status"
+    "release:status": "node scripts/queue.mjs release-status",
+    "test:observability": "node --test test/observability.test.ts test/monitoring.test.ts test/run-diagnostics.test.ts && node test/diagnostics-browser.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
     "@clerk/nextjs": "^7.9.2",
     "@cloudflare/kumo": "^2.13.2",
     "@modelcontextprotocol/sdk": "^1.27.1",
+    "@opentelemetry/api": "1.9.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.212.0",
+    "@opentelemetry/resources": "2.5.1",
+    "@opentelemetry/sdk-trace-base": "2.5.1",
     "@phosphor-icons/react": "^2.1.10",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",

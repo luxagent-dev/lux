@@ -1,3 +1,4 @@
+import { observe } from "./observability.ts";
 import {
   readKnownFindings,
   finalizeFinding,
@@ -47,7 +48,11 @@ export class PostgresStore implements Storage {
     this.pool = connection;
   }
   query(sql: string, values: unknown[] = []) {
-    return (this.context.getStore() || this.pool).query(sql, values);
+    return observe(
+      "db.query",
+      { operation: sql.trim().split(/\s+/, 1)[0]?.toUpperCase() },
+      () => (this.context.getStore() || this.pool).query(sql, values),
+    );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
     if (this.context.getStore()) return fn();
@@ -250,12 +255,25 @@ export class PostgresStore implements Storage {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Promise<Records[K]> {
+    if (kind === "run" && "state" in changes)
+      return observe(
+        "run.state",
+        { runId: id, state: String(changes.state) },
+        () => this.updateRecord(kind, id, changes),
+      );
+    return this.updateRecord(kind, id, changes);
+  }
+  private async updateRecord<K extends keyof Records>(
+    kind: K,
+    id: string,
+    changes: Partial<Omit<Records[K], keyof RecordBase>>,
+  ): Promise<Records[K]> {
     if (
       kind === "run" &&
       ("state" in changes || "fixResult" in changes) &&
       !this.context.getStore()
     )
-      return this.transaction(() => this.update(kind, id, changes));
+      return this.transaction(() => this.updateRecord(kind, id, changes));
     ensure(
       !["evidence", "event"].includes(kind),
       "Evidence and activity are immutable.",

@@ -1,3 +1,4 @@
+import { operationalTelemetry } from "../src/observability.ts";
 import { missingServices } from "../src/hosted-runs.ts";
 
 const mode = process.argv[2];
@@ -50,7 +51,13 @@ console.log(
     : "Cost limits: invalid. Use 1 to 100 machines and a positive whole number of monthly minutes.",
 );
 
+console.log(`Operational telemetry: ${operationalTelemetry().status().state}`);
+console.log(
+  `External cron heartbeat: ${process.env.LUX_CRON_HEARTBEAT_URL ? "configured" : "disabled"}`,
+);
+
 if (
+  operationalTelemetry().status().state === "invalid" ||
   major < 24 ||
   !limitsValid ||
   (mode === "--verify" && !testDatabaseReady) ||

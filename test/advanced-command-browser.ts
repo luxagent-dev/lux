@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright";
+import { createLux } from "./local-server.ts";
+import { checkPage } from "./ui-audit.ts";
+const directory = await mkdtemp(join(tmpdir(), "lux-command-ui-"));
+const app = await createLux({ directory, port: 0, worker: false });
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const output = "test-results/advanced-command";
+await mkdir(output, { recursive: true });
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const receipts: unknown[] = [];
+try {
+  const page = await browser.newPage();
+  const audit = async (name: string) => {
+    const report = await checkPage(page, policy);
+    await writeFile(`${output}/${name}.json`, JSON.stringify(report, null, 2));
+    await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
+    const findings = name.endsWith("-collapsed-navigation")
+      ? await page.evaluate(
+          (items) =>
+            items.filter((item) =>
+              document
+                .querySelector(item.selector)
+                ?.closest('[aria-label="Command"]'),
+            ),
+          report.findings,
+        )
+      : report.findings;
+    assert.deepEqual(findings, [], `Command UI findings in ${name}`);
+    receipts.push({ name, report });
+  };
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(app.origin);
+    if (width === 1280) {
+      await page
+        .getByRole("button", { name: "Collapse sidebar", exact: true })
+        .click();
+      await page.waitForFunction(() =>
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+          .every((a) => a.playState === "finished"),
+      );
+      const entry = page.getByRole("button", { name: "Command", exact: true });
+      assert.equal(
+        await entry.locator("svg").count(),
+        1,
+        "Collapsed navigation must retain a visible Command icon",
+      );
+      assert.equal(await entry.getAttribute("aria-label"), "Command");
+      await audit(`${width}-collapsed-navigation`);
+      await entry.hover();
+      await page
+        .getByRole("tooltip", { name: "Command", exact: true })
+        .waitFor();
+      await page.waitForFunction(() =>
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+          .every((a) => a.playState === "finished"),
+      );
+      const buttonBox = await entry.boundingBox();
+      const tipBox = await page
+        .getByRole("tooltip", { name: "Command", exact: true })
+        .boundingBox();
+      assert(
+        buttonBox && tipBox && tipBox.x >= buttonBox.x + buttonBox.width,
+        "Tooltip must follow the sidebar as it expands",
+      );
+    }
+    await page.getByRole("button", { name: "Command", exact: true }).click();
+    await page.mouse.move(0, 0);
+    const command = page.getByRole("textbox", { name: "Advanced command" });
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("aria-label") ===
+        "Advanced command",
+    );
+    await audit(`${width}-idle`);
+    await page.getByText("Syntax", { exact: true }).click();
+    await audit(`${width}-syntax`);
+    await page.getByText("Syntax", { exact: true }).click();
+    await command.fill(
+      "launch https://command-" +
+        width +
+        '.example.com {"task":"Find one bug","model":"gpt-6-luna","maxMinutes":1,"maxCostCents":25}',
+    );
+    if (width === 1280) {
+      const original = await command.inputValue();
+      let firstKey = "";
+      let fail = true;
+      let releaseFirst!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      await page.route("**/api/setup", async (route) => {
+        const key = route.request().headers()["idempotency-key"]!;
+        if (fail) {
+          fail = false;
+          firstKey = key;
+          await pending;
+          await route.abort();
+        } else {
+          assert.equal(key, firstKey);
+          await route.continue();
+        }
+      });
+      await command.press("Enter");
+      await page
+        .getByRole("button", { name: "Running…", exact: true })
+        .waitFor();
+      try {
+        await audit(`${width}-pending`);
+      } finally {
+        releaseFirst();
+      }
+      await page.getByRole("alert").waitFor();
+      const stored = await page.evaluate(() =>
+        sessionStorage.getItem("lux-command-attempt"),
+      );
+      assert(stored && !stored.includes(original));
+      await audit(`${width}-connection-error`);
+      await page.reload();
+      // A reload can finish before the app mounts and installs its shortcut.
+      // Focusing the rendered entry also keeps keyboard input in the page.
+      await page.getByRole("button", { name: "Command", exact: true }).focus();
+      await page.keyboard.press("Control+k");
+      await command.fill(original);
+    }
+    await command.press("Enter");
+    await page.waitForURL(/#run\//, { timeout: 5000 }).catch(async (error) => {
+      console.error(await page.locator("body").innerText());
+      await page.screenshot({ path: `${output}/failure.png`, fullPage: true });
+      throw error;
+    });
+    await page.unroute("**/api/setup");
+    await page.getByRole("button", { name: "Command", exact: true }).click();
+    const agents = app.store.list("agent");
+    assert.equal(agents.at(-1)?.model, "gpt-6-luna");
+    assert.equal(agents.at(-1)?.maxCostCents, 25);
+    await command.fill("api GET /agents");
+    await command.press("Enter");
+    await page
+      .getByRole("status")
+      .filter({ hasText: "Command completed" })
+      .waitFor();
+    await page
+      .getByRole("status")
+      .filter({ hasText: "Command completed" })
+      .click();
+    await audit(`${width}-result`);
+    await command.fill("api GET //evil.test");
+    await command.press("Enter");
+    await page
+      .getByRole("alert")
+      .filter({ hasText: /API path/ })
+      .waitFor();
+    assert.equal(await command.inputValue(), "api GET //evil.test");
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await audit(`${width}-error`);
+    await page
+      .getByRole("button", { name: "Close Command", exact: true })
+      .click();
+  }
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify(
+      {
+        steps: [
+          "Submit launch once",
+          "Inspect saved model and limits and queued run",
+          "Submit API command",
+          "Reject an escaped path and preserve draft",
+        ],
+        receipts,
+      },
+      null,
+      2,
+    ),
+  );
+} finally {
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}
