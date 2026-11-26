@@ -198,8 +198,8 @@ const agentFields = {
   rules: z
     .array(ruleSchema)
     .max(100)
-    .default([])
     .transform((rules) => (rules.length ? rules : defaultScope()))
+    .prefault([])
     .describe(
       "Optional. Omit or send an empty array to allow all paths and HTTP methods on the project origin and additionalOrigins. Custom rules replace this default. Cleanup registration and strict browser request scope are optional.",
     ),
@@ -285,6 +285,21 @@ export const agentSchema = z
       ctx.addIssue({ code: "custom", message: (error as Error).message });
     }
   });
+// Creation defaults must never overwrite fields omitted from a partial update.
+type AgentFields = typeof agentSchema.shape;
+const patchFields = Object.fromEntries(
+  Object.entries(agentSchema.shape).map(([key, field]) => [
+    key,
+    (field instanceof z.ZodDefault || field instanceof z.ZodPrefault
+      ? field.unwrap()
+      : field
+    ).optional(),
+  ]),
+) as unknown as { [Key in keyof AgentFields]: z.ZodOptional<AgentFields[Key]> };
+export const agentPatchSchema = z.object(patchFields).strict();
+export const agentCopySchema = agentPatchSchema.extend({
+  start: z.boolean().optional(),
+});
 export const agentDraftSchema = z
   .object(agentFields)
   .refine(hasTestSurface, "Add a test path or MCP tool.")
@@ -331,7 +346,12 @@ function validateExpectations(
   });
 }
 export const setupSchema = z
-  .object({ project: projectSchema, agent: agentDraftSchema.prefault({}) })
+  .object({
+    project: projectSchema,
+    agent: agentDraftSchema.strict().prefault({}),
+    start: z.boolean().optional(),
+    reuseProject: z.boolean().optional(),
+  })
   .strict();
 export function validateAgentProject(
   agent: Pick<AgentInput, "mcpTools">,

@@ -460,6 +460,7 @@ try {
   const touchDetails = touch
     .getByRole("region", { name: "Trace details" })
     .getByRole("button", { name: "Details", exact: true });
+  await touchDetails.waitFor({ state: "visible" });
   assert(await touchDetails.isVisible());
   await touchDetails.tap();
   await touch.locator(".trace-inspector pre").first().waitFor();

@@ -298,6 +298,10 @@ try {
     .getByRole("link", { name: repeated.title, exact: true })
     .click();
   await page.waitForURL(`**/#finding/${repeated.id}`);
+  // The hash changes before the new finding finishes loading.
+  await page
+    .getByRole("heading", { name: repeated.title, exact: true })
+    .waitFor();
   await page
     .getByRole("button", { name: "Bug history and grouping", exact: true })
     .click();

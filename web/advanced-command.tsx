@@ -1,0 +1,174 @@
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { DialogFrame } from "./ui.tsx";
+import { useRef, useState, type FormEvent } from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Input } from "@cloudflare/kumo/components/input";
+import { resolveAdvancedCommand } from "../src/advanced-command.ts";
+import type { RequestFn } from "./model.ts";
+
+type Result =
+  | { state: "idle" }
+  | { state: "pending" }
+  | { state: "success"; data: unknown }
+  | { state: "error"; message: string };
+export function AdvancedCommand({
+  request,
+  refresh,
+  onRun,
+}: {
+  request: RequestFn;
+  refresh: () => Promise<void>;
+  onRun?: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [result, setResult] = useState<Result>({ state: "idle" });
+  const attempt = useRef<{ text: string; key: string } | null>(null);
+  const busy = useRef(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy.current) return;
+    busy.current = true;
+    setResult({ state: "pending" });
+    try {
+      if (attempt.current?.text !== text) {
+        const hash = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(text),
+        );
+        const fingerprint = Array.from(new Uint8Array(hash), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join("");
+        const saved = JSON.parse(
+          sessionStorage.getItem("lux-command-attempt") || "null",
+        ) as { fingerprint: string; key: string } | null;
+        const key =
+          saved?.fingerprint === fingerprint ? saved.key : crypto.randomUUID();
+        attempt.current = { text, key };
+        sessionStorage.setItem(
+          "lux-command-attempt",
+          JSON.stringify({ fingerprint, key }),
+        );
+      }
+      const command = await resolveAdvancedCommand(text, () =>
+        request("/api/agents"),
+      );
+      if (!command)
+        throw Error(
+          "Use launch <URL> [JSON], run <agent name or ID>, or api METHOD /path [JSON].",
+        );
+      const data = await request<unknown>(
+        `/api${command.path === "/" ? "" : command.path}`,
+        command.method,
+        command.body,
+        command.method === "GET"
+          ? {}
+          : { "Idempotency-Key": attempt.current!.key },
+      );
+      setResult({ state: "success", data });
+      const run =
+        command.path === "/setup" ||
+        /^\/agents\/[^/]+\/copy$/.test(command.path)
+          ? (data as { run?: { id: string } }).run
+          : /^\/agents\/[^/]+\/runs$/.test(command.path)
+            ? (data as { id: string })
+            : undefined;
+      if (run) {
+        window.location.hash = `run/${run.id}`;
+        onRun?.();
+      }
+      attempt.current = null;
+      sessionStorage.removeItem("lux-command-attempt");
+      await refresh();
+    } catch (error) {
+      setResult({
+        state: "error",
+        message: error instanceof Error ? error.message : "Command failed.",
+      });
+    } finally {
+      busy.current = false;
+    }
+  }
+  return (
+    <section
+      className="advanced-command"
+      aria-label="Commands"
+      aria-busy={result.state === "pending"}
+    >
+      <form onSubmit={submit}>
+        <Input
+          autoFocus
+          aria-label="Advanced command"
+          placeholder="Advanced command"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          disabled={result.state === "pending"}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <Button
+          type="submit"
+          disabled={!text.trim() || result.state === "pending"}
+        >
+          {result.state === "pending" ? "Running…" : "Execute"}
+        </Button>
+        <details className="command-help">
+          <summary>Syntax</summary>
+          <div>
+            <p>
+              <code>
+                {
+                  'launch https://example.com {"model":"gpt-6-luna","maxCostCents":25}'
+                }
+              </code>
+            </p>
+            <p>
+              <code>run &lt;agent name or ID&gt;</code>
+            </p>
+            <p>
+              <code>api METHOD /path [JSON]</code>
+            </p>
+            <a href="/api" target="_blank" rel="noreferrer">
+              API operations
+            </a>
+          </div>
+        </details>
+      </form>
+      {result.state === "error" ? (
+        <div role="alert" className="command-error">
+          {result.message}
+        </div>
+      ) : null}
+      {result.state === "success" ? (
+        <details className="command-result" open>
+          <summary>
+            <span role="status">Command completed</span>
+          </summary>
+          <pre>{JSON.stringify(result.data, null, 2)}</pre>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+export function AdvancedCommandDialog({
+  request,
+  refresh,
+  close,
+}: {
+  request: RequestFn;
+  refresh: () => Promise<void>;
+  close: () => void;
+}) {
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogFrame id="command-dialog" title="Command" onClose={close}>
+        <AdvancedCommand request={request} refresh={refresh} onRun={close} />
+      </DialogFrame>
+    </Dialog.Root>
+  );
+}

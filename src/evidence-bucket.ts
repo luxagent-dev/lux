@@ -1,3 +1,4 @@
+import { observe } from "./observability.ts";
 import {
   S3Client,
   PutObjectCommand,
@@ -21,6 +22,13 @@ function bucket() {
   return process.env.S3_BUCKET;
 }
 export async function putEvidence(owner: string, evidence: Evidence) {
+  return observe(
+    "evidence.save",
+    { runId: evidence.runId, evidenceId: evidence.id, phase: evidence.phase },
+    () => saveEvidence(owner, evidence),
+  );
+}
+async function saveEvidence(owner: string, evidence: Evidence) {
   const body = JSON.stringify(evidence),
     hash = digest(body);
   const key = `evidence/${digest(owner)}/${evidence.runId}/${evidence.id}.json`;
