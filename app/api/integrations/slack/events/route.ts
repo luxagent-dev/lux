@@ -1,3 +1,4 @@
+import { normalizeSlackCommand } from "../../../../../src/advanced-command";
 import { after } from "next/server";
 import { z } from "zod";
 import { executeChatCommand } from "../../../../../src/chat-commands";
@@ -94,7 +95,9 @@ export async function POST(request: Request) {
     if (data.event.type !== "app_mention") return Response.json({ ok: true });
     const mention = event.parse(data.event);
     if (mention.bot_id) return Response.json({ ok: true });
-    const text = mention.text.replace(/^\s*<@[^>]+>\s*/, "").trim();
+    const text = normalizeSlackCommand(
+      mention.text.replace(/^\s*<@[^>]+>\s*/, "").trim(),
+    );
     after(async () => {
       let message: { text: string; blocks?: unknown[] };
       try {

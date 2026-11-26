@@ -23,9 +23,9 @@ test("typing /lux lists the main tasks and retains old command handling", () => 
   assert.equal(definition.name, "lux");
   assert.deepEqual(
     definition.options?.map((option) => option.name),
-    ["help", "run", "agents", "runs", "create", "command"],
+    ["help", "run", "agents", "runs", "create", "launch", "command"],
   );
-  assert.equal(discordSlashCommands.length, 26);
+  assert.equal(discordSlashCommands.length, 27);
   assert(
     definition.options?.every(
       (option) => option.type === ApplicationCommandOptionType.Subcommand,

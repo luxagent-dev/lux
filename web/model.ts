@@ -1,3 +1,4 @@
+import type { RunDiagnostics } from "../src/run-diagnostics.ts";
 import { reviewLocation, type ReviewLocation } from "../src/review-route.ts";
 import type {
   Agent,
@@ -73,6 +74,7 @@ export interface State {
 }
 
 export interface Detail {
+  diagnostics?: RunDiagnostics;
   evidenceExpired?: boolean;
   cost?: CostReport;
   sessionsStarted?: number;
@@ -308,6 +310,7 @@ export type RequestFn = <T>(
   path: string,
   method?: string,
   data?: unknown,
+  headers?: Record<string, string>,
 ) => Promise<T>;
 
 export type Route =

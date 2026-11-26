@@ -1,3 +1,11 @@
+import { executeChatCommand } from "../src/chat-commands.ts";
+import { parseAdvancedCommand } from "../src/advanced-command.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
+import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
+import { csrf, failure } from "../src/hosted-api.ts";
+import { createServer } from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 // Exercise the saved-agent review, authenticated start, concurrent retries and
 // stale approvals against real PostgreSQL. Provider model lookup is offline;
 // creating sessions or workers is forbidden by the test transport.
@@ -203,8 +211,121 @@ test(
           ),
           /changed/,
         );
+        const launchText =
+          'launch https://fast.example.test {"name":"Fast launch","model":"gpt-6-luna","maxMinutes":1,"maxCostCents":25}';
+        const fastInput = {
+          ...input,
+          messageId:
+            kind === "slack" ? "1234567890.222222" : "444444444444444444",
+          text: launchText,
+        };
+        const fast = await executeChatCommand(fastInput);
+        assert(fast.runId);
+        assert.equal((await executeChatCommand(fastInput)).runId, fast.runId);
+        assert.equal(
+          (await store.get("run", fast.runId)).snapshot.agent.model,
+          "gpt-6-luna",
+        );
+        const receipt = (
+          await store.query(
+            "SELECT request_key FROM lux_customer_requests WHERE owner=$1 AND response->'run'->>'id'=$2",
+            [owner, fast.runId],
+          )
+        ).rows[0];
+        const body = parseAdvancedCommand(launchText)!.body;
+        const mcp = await callCustomerTool(
+          "lux_post_setup",
+          { body, idempotencyKey: receipt.request_key },
+          access,
+        );
+        assert(!mcp.isError, JSON.stringify(mcp));
+        assert(JSON.stringify(mcp).includes(fast.runId));
+        const browserRequest = new Request("https://lux.example/api/setup", {
+          method: "POST",
+          headers: {
+            origin: "https://lux.example",
+            "x-lux-csrf": csrf(owner),
+            "idempotency-key": receipt.request_key,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        });
+        const session = await sessionRequest(
+          browserRequest,
+          owner,
+          (r, shared) => hostedAPI(r, owner, undefined, shared),
+        );
+        assert.equal((await session.json()).run.id, fast.runId);
+        const invalidSession = new Request(browserRequest.url, {
+          method: "POST",
+          headers: {
+            origin: "https://foreign.example",
+            "idempotency-key": receipt.request_key,
+          },
+          body: JSON.stringify(body),
+        });
+        await assert.rejects(
+          sessionRequest(invalidSession, owner, (r, shared) =>
+            hostedAPI(r, owner, undefined, shared),
+          ),
+          /Cross-origin/,
+        );
+        const server = createServer(async (req, res) => {
+          try {
+            assert.equal(req.headers.authorization, "Bearer test-local-token");
+            const chunks = [];
+            for await (const chunk of req) chunks.push(chunk);
+            const request = new Request(`https://lux.example${req.url}`, {
+              method: req.method,
+              headers: req.headers as Record<string, string>,
+              body: Buffer.concat(chunks).toString() || undefined,
+            });
+            const result = await customerRequest(request, access, (r, shared) =>
+              hostedAPI(r, owner, access, shared),
+            );
+            res.writeHead(result.status, Object.fromEntries(result.headers));
+            res.end(await result.text());
+          } catch (error) {
+            const result = failure(error);
+            res.writeHead(result.status);
+            res.end(await result.text());
+          }
+        });
+        await new Promise<void>((resolve) =>
+          server.listen(0, "127.0.0.1", resolve),
+        );
+        try {
+          const address = server.address() as { port: number };
+          const cli = await promisify(execFile)(
+            process.execPath,
+            [
+              "scripts/lux.mjs",
+              "launch",
+              "https://fast.example.test",
+              '{"name":"Fast launch","model":"gpt-6-luna","maxMinutes":1,"maxCostCents":25}',
+              "--idempotency-key",
+              receipt.request_key,
+            ],
+            {
+              env: {
+                ...process.env,
+                LUX_URL: `http://127.0.0.1:${address.port}`,
+                LUX_API_TOKEN: "test-local-token",
+              },
+            },
+          );
+          assert.equal(JSON.parse(cli.stdout).run.id, fast.runId);
+        } finally {
+          await new Promise<void>((resolve, reject) =>
+            server.close((error) => (error ? reject(error) : resolve())),
+          );
+        }
+        assert.equal((await store.list("run")).length, 2);
         receipts.push({
           kind,
+          launchRunId: fast.runId,
+          launchSurfaces: [kind, "API", "MCP", "CLI", "web session"],
+          launchRetryCreatedRuns: 1,
           runId: first.runId,
           concurrentClicks: 2,
           createdRuns: 1,
