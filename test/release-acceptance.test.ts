@@ -41,8 +41,8 @@ globalThis.fetch=async(input,options={})=>{
  if(path==='/agents/agent/preflight'){assert.equal(body.paymentMethod,process.env.LUX_RELEASE_PAYMENT_METHOD);return send({ready:true});}
  if(path==='/agents/agent/runs'){assert(drainWaited>=60000,'Drain previous cron work before admission');assert(!started);started=true;return send({id:'run'});}
  if(path==='/runs/run/control'){assert.equal(body.command,'stop');stopped=true;return send({state:'stopping'});}
- if(path==='/runs/run')return send({run:{id:'run',execution:${failure === "execution" ? "'legacy'" : "'openai_hosted'"},sessionId:${failure === "session" ? "null" : "'native-session'"},state:stopped?'stopped':'running',stopReason:stopped?'Stopped by user':undefined},cost:{workerAttempts:[{machineId:null}]},coverage:[],evidence:${failure === "evidence" ? "[]" : "[{id:'browser',kind:'agent_artifact'}]"}});
- if(path==='/evidence/browser')return send({kind:'agent_artifact',observation:{url:'https://luxagent.dev/',body:'Find bugs',controls:[]}});
+ if(path==='/runs/run')return send({run:{id:'run',execution:${failure === "execution" ? "'legacy'" : "'openai_hosted'"},sessionId:${failure === "session" ? "null" : "'native-session'"},state:stopped?'stopped':'running',stopReason:stopped?'Stopped by user':undefined},cost:{workerAttempts:[{machineId:null}]},coverage:[],evidence:${failure === "evidence" ? "[]" : "[{id:'browser',kind:'agent_artifact',action:{path:'/workspace/outputs/homepage.txt'}}]"}});
+ if(path==='/evidence/browser')return send({kind:'agent_artifact',observation:{url:'https://lux-checked-gholtzaps-projects.vercel.app',body:'https://luxagent.dev/ Find bugs',controls:[]}});
  if(path==='/tests/test/cleanup'){assert(stopped);cleaned=true;return send({cleanupComplete:true,runs:[{worker:null,sessions:[{closed:true}],resources:[]}]});}
  if(path==='/runs/run/cost'){assert(cleaned);return send({totalEstimatedMicros:25000,prepaid:process.env.LUX_RELEASE_PAYMENT_METHOD==='prepaid'?{reservedMicros:100000,chargedMicros:25000,settledAt:'2026-10-26T00:00:00Z'}:undefined,meteringUnknown:false});}
  if(path==='/agents'&&options.method==='GET')return send([]);
