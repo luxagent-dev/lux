@@ -141,6 +141,8 @@ export class Runner {
         project =
           fix?.snapshot.project ||
           (await this.store.get("project", agent.projectId));
+      if (agent.execution === "local_worker" && agent.mode === "vanilla")
+        agent.mode = "coverage";
       if (selectedPaymentMethod(paymentMethod) === "prepaid")
         agent.maxMinutes = fundedRunMinutes(
           agent.maxMinutes,
@@ -178,6 +180,9 @@ export class Runner {
       const model = agent.model || MODEL;
       const run = await this.store.insert("run", {
         agentId,
+        ...(agent.execution === "local_worker"
+          ? { execution: "local_worker" as const }
+          : {}),
         scheduled,
         source,
         model: replay ? "No model — saved procedure replay" : model,

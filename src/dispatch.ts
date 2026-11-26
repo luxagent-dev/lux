@@ -21,6 +21,9 @@ import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 import { deliverSlackRunThreads } from "./slack-run-threads.ts";
 import { deleteExpiredEvidence } from "./evidence-retention.ts";
 import { dispatchVanilla } from "./vanilla.ts";
+import { localRuntime } from "./runtime.ts";
+import { unseal } from "./secrets.ts";
+import { runLimits } from "./run-limits.ts";
 
 export function workerExitMessage(machine?: WorkerMachine | null) {
   const exit = machine?.events?.find((event) => event.type === "exit")?.request
@@ -181,7 +184,20 @@ async function dispatchCurrent(
         await settleReservation(store, run.id, job.attempt_id);
         continue;
       }
-      if (job.state === "queued") {
+      const local = run.execution === "local_worker";
+      if (local)
+        ensure(
+          localRuntime(),
+          "Local workers require a local Lux instance.",
+          503,
+        );
+      if (
+        job.state === "queued" &&
+        (!local ||
+          ["stopping", "cleaning", "completed", "stopped", "failed"].includes(
+            run.state,
+          ))
+      ) {
         await store.transaction(async () => {
           const changed = await store.query(
             "UPDATE lux_jobs SET state='retired',token_hash='',token_box='' WHERE run_id=$1 AND attempt_id=$2 AND state='queued' RETURNING run_id",
@@ -195,7 +211,9 @@ async function dispatchCurrent(
             await store.update("run", run.id, {
               state: "stopped",
               completedAt: new Date().toISOString(),
-              stopReason: "Worker execution retired. Start a new hosted run.",
+              stopReason: local
+                ? "Stopped by user"
+                : "Worker execution retired. Start a new hosted run.",
             });
           }
           await settleReservation(store, run.id, job.attempt_id);
@@ -203,6 +221,7 @@ async function dispatchCurrent(
         continue;
       }
       if (
+        !local &&
         ![
           "stopping",
           "cleaning",
@@ -219,6 +238,69 @@ async function dispatchCurrent(
         run.state = "stopping";
       }
       const expired = new Date(job.expires_at).getTime() <= Date.now();
+      if (local && job.state === "queued" && !expired) {
+        if (!startWork) continue;
+        // Persist the launch claim before creating compute. An uncertain response
+        // is reconciled by run/attempt metadata, never by repeating creation.
+        ensure(
+          localRuntime(),
+          "Local workers require a local Lux instance.",
+          503,
+        );
+        const claimed = await store.transaction(async () => {
+          if (!run.fixCheck) await accountProvider(store, false, run);
+          await store.query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
+          );
+          const count = Number(
+            (
+              await store.query(
+                "SELECT count(*)::int AS count FROM lux_jobs WHERE state IN ('launching','active','retiring')",
+              )
+            ).rows[0]!.count,
+          );
+          const cap = Number(process.env.LUX_MAX_MACHINES || 1);
+          ensure(
+            Number.isInteger(cap) && cap > 0 && cap <= 100,
+            "Invalid machine limit.",
+            503,
+          );
+          if (count >= cap) return false;
+          const result = await store.query(
+            "UPDATE lux_jobs SET state='launching',started_at=now() WHERE run_id=$1 AND attempt_id=$2 AND state='queued' RETURNING run_id",
+            [run.id, job.attempt_id],
+          );
+          if (!result.rowCount) return false;
+          job.expires_at = new Date(
+            Date.now() + (runLimits(run).minutes + 10) * 60000,
+          );
+          await store.query(
+            "UPDATE lux_jobs SET expires_at=$2 WHERE run_id=$1",
+            [run.id, job.expires_at],
+          );
+          await store.update("run", run.id, {
+            deadline: Date.now() + runLimits(run).minutes * 60000,
+          });
+          return true;
+        });
+        if (!claimed) continue;
+        const machine = await workers.create(
+          run.id,
+          job.attempt_id,
+          unseal(job.token_box, run.id),
+          new Date(job.expires_at).getTime(),
+        );
+        await store.query(
+          "UPDATE lux_jobs SET machine_id=$2,state='active' WHERE run_id=$1",
+          [run.id, machine.id],
+        );
+        await store.query(
+          "UPDATE lux_reservations SET machine_id=$3,machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND attempt_id=$2",
+          [job.owner, job.attempt_id, machine.id],
+        );
+        processed++;
+        continue;
+      }
       {
         let machine = job.machine_id
           ? await workers.get(job.machine_id)

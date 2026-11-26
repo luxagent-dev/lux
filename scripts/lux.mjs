@@ -13,6 +13,11 @@ const help = `Usage: node scripts/lux.mjs <command>
   message <run-id> <text>      Guide a running agent
   METHOD /path [--data JSON]   Call any public API operation
 
+To choose a model and execution, GET /agents/<ID>, then PUT /agents/<ID>
+with the saved assignment and model/execution fields in --data @agent.json.
+Use execution "local_worker" with local Lux and Podman, or "openai_hosted".
+The cheapest supported model is "gpt-6-luna". No hosted fallback is started.
+
 Set LUX_API_TOKEN to your Lux API token. LUX_URL defaults to
 https://luxagent.dev. Output is JSON. --data @file reads a JSON file.
 maxCostCents is a projected stop threshold; delayed usage can exceed it.

@@ -33,6 +33,8 @@ export function chatAgentOption(agent: Agent, project: Project): ChatAgent {
   return {
     id: agent.id,
     name: agent.name,
+    model: agent.model,
+    execution: agent.execution,
     target: project.origin,
     task: taskSummary(agent.task),
     maxMinutes: agent.maxMinutes ?? 0,

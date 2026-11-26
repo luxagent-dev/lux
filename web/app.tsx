@@ -6,6 +6,7 @@ import {
   MODELS,
   type ModelId,
 } from "../src/models.ts";
+import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
@@ -1612,10 +1613,16 @@ function AgentView({
     );
   const runs = state.runs.filter((run) => run.agentId === id);
   const changeModel = async (model: ModelId) => {
+    await changeExecutionSettings({ model });
+  };
+  const changeExecutionSettings = async (settings: {
+    model?: ModelId;
+    execution?: Execution;
+  }) => {
     setSavingModel(true);
     try {
       await act(async () => {
-        await request(`/api/agents/${id}`, "PUT", { ...agent, model });
+        await request(`/api/agents/${id}`, "PUT", { ...agent, ...settings });
       });
     } finally {
       setSavingModel(false);
@@ -1740,11 +1747,41 @@ function AgentView({
                   ))}
                 </select>
               </label>
+              <label className="model-choice">
+                Execution
+                <select
+                  value={agent.execution || "openai_hosted"}
+                  disabled={
+                    savingModel ||
+                    Boolean(startProgress) ||
+                    runs.some((run) => !terminalRun(run.state))
+                  }
+                  onChange={(event) =>
+                    void changeExecutionSettings({
+                      execution: event.target.value as Execution,
+                    })
+                  }
+                >
+                  {EXECUTION_IDS.map((execution) => (
+                    <option key={execution} value={execution}>
+                      {EXECUTIONS[execution]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {agent.execution === "local_worker" ? (
+                <p className="hint">
+                  Requires a local Lux instance with Podman. Model usage is
+                  billed to your OpenAI key.
+                </p>
+              ) : null}
               <p className="hint">
                 Standard model rates per million tokens: $
                 {MODELS[agent.model || DEFAULT_MODEL].input / 1000000} input and
-                ${MODELS[agent.model || DEFAULT_MODEL].output / 1000000} output.
-                OpenAI bills model and sandbox usage to your key.
+                ${MODELS[agent.model || DEFAULT_MODEL].output / 1000000} output.{" "}
+                {agent.execution !== "local_worker"
+                  ? "OpenAI bills model and sandbox usage to your key."
+                  : null}
               </p>
             </>
           ) : (

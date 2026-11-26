@@ -60,6 +60,9 @@ try {
     const agent = await request("/agents", "POST", {
       projectId: test.project.id,
       name: test.name,
+      model: "gpt-6-luna",
+      execution: "local_worker",
+      mode: "first",
       task: correct
         ? "Send invalid credentials to /api/correct/login. Invalid credentials must return HTTP 401. Expected validation is not a bug. Record coverage and finish the required passes."
         : "Use the browser at /login to submit invalid credentials. Invalid credentials must return HTTP 401. Record coverage and verify any defect independently through POST /api/login.",
@@ -72,6 +75,8 @@ try {
       ],
     });
     const run = await request(`/agents/${agent.id}/runs`, "POST", {});
+    assert.equal(run.model, "gpt-6-luna");
+    assert.equal(run.execution, "local_worker");
     let report;
     await until(
       async () => {

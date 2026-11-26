@@ -589,6 +589,7 @@ async function providerOperation(
         input,
         run.id,
         run.sessionAttempt,
+        run.model,
       )
       .catch(async (error: unknown) => {
         if (
