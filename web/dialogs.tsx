@@ -1016,47 +1016,21 @@ export function BillingDialog({
   close: () => void;
 }) {
   const [status, setStatus] = useState<{
-    enabled: boolean;
-    cardPresent: boolean;
     availableUsdMicros: number;
-    creditEnd: string;
     purchases: { id: string; amount_cents: number; state: string }[];
   }>();
-  const [amount, setAmount] = useState(500);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const refresh = useCallback(() => {
-    request<typeof status>("/api/account/billing")
+  useEffect(() => {
+    void request<typeof status>("/api/account/billing")
       .then(setStatus)
       .catch((cause) =>
         setError(
-          cause instanceof Error ? cause.message : "Could not load billing.",
+          cause instanceof Error
+            ? cause.message
+            : "Could not load past credits.",
         ),
       );
   }, [request]);
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-  const checkout = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const result = await request<{ url: string }>(
-        "/api/account/billing/checkout",
-        "POST",
-        { amountCents: amount },
-      );
-      const url = new URL(result.url);
-      if (url.protocol !== "https:" || url.hostname !== "checkout.stripe.com")
-        throw new Error("Checkout link is invalid.");
-      window.location.assign(result.url);
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not start checkout.",
-      );
-      setBusy(false);
-    }
-  };
   return (
     <Dialog.Root
       open
@@ -1066,68 +1040,37 @@ export function BillingDialog({
     >
       <DialogFrame
         id="billing-dialog"
-        title="Billing and credits"
-        description="Model and compute costs plus 30%."
+        title="Past credits"
+        description="New runs use your OpenAI key."
         onClose={close}
         footer={
-          <>
-            <Button variant="secondary" onClick={close}>
-              Close
-            </Button>
-            <Button
-              disabled={!status?.enabled || busy}
-              onClick={() => void checkout()}
-            >
-              {busy
-                ? "Opening checkout…"
-                : status?.cardPresent
-                  ? `Pay $${amount / 100}`
-                  : `Add card and pay $${amount / 100}`}
-            </Button>
-          </>
+          <Button variant="secondary" onClick={close}>
+            Close
+          </Button>
         }
       >
-        {status?.enabled ? (
+        {status ? (
           <>
             <p>
-              Available credits:{" "}
-              <strong>
-                {`$${(status.availableUsdMicros / 1000000).toFixed(2)}`}
-              </strong>
+              Credit balance: $
+              {(status.availableUsdMicros / 1000000).toFixed(2)}
             </p>
-            <p>Credits exclude payment fees.</p>
-            <p>Choose an amount:</p>
-            <div className="billing-amounts">
-              {[100, 500, 2000].map((cents) => (
-                <Button
-                  key={cents}
-                  variant="secondary"
-                  aria-pressed={amount === cents}
-                  onClick={() => setAmount(cents)}
-                >
-                  {`$${cents / 100}`}
-                </Button>
-              ))}
-            </div>
-            <p className="hint">
-              Lux returns unused credits after it confirms usage.
-            </p>
-            <p>No automatic recharge.</p>
-            {status.purchases.some(
-              (purchase) => purchase.state === "pending",
-            ) ? (
-              <p>
-                A payment is pending. Complete Checkout or wait for it to
-                expire.
-              </p>
-            ) : null}
-            <Button variant="secondary" onClick={refresh}>
-              Refresh balance
-            </Button>
+            {status.purchases.length ? (
+              <ul>
+                {status.purchases.map((purchase) => (
+                  <li key={purchase.id}>
+                    ${(purchase.amount_cents / 100).toFixed(2)} ·{" "}
+                    {purchase.state}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No past purchases.</p>
+            )}
           </>
-        ) : (
-          <p>Loading credit balance…</p>
-        )}
+        ) : !error ? (
+          <p>Loading past credits…</p>
+        ) : null}
         {error ? (
           <p className="form-error" role="alert">
             {error}

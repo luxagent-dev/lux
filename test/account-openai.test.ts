@@ -1,3 +1,4 @@
+import { historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -13,7 +14,7 @@ import {
   requestAccountDeletion,
 } from "../src/account-openai.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
-import { enqueue } from "../src/hosted-runs.ts";
+import { enqueue as nativeEnqueue } from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { Fly } from "../src/fly.ts";
@@ -52,12 +53,20 @@ test("prepaid access uses the Lux OpenAI key", async () => {
     process.env.OPENAI_API_KEY = "sk-platform-test";
     const store = { owner: "clerk:test" } as PostgresStore;
     assert.equal(
-      (await accountProvider(store)).client.apiKey,
+      (
+        await accountProvider(store, true, {
+          billing: { mode: "prepaid" },
+        } as any)
+      ).client.apiKey,
       "sk-platform-test",
     );
     assert.equal((await openaiKeyStatus(store, "prepaid")).configured, true);
     delete process.env.OPENAI_API_KEY;
-    await assert.rejects(() => accountProvider(store), { status: 503 });
+    await assert.rejects(
+      () =>
+        accountProvider(store, true, { billing: { mode: "prepaid" } } as any),
+      { status: 503 },
+    );
   } finally {
     if (mode === undefined) delete process.env.LUX_BILLING_MODE;
     else process.env.LUX_BILLING_MODE = mode;
@@ -392,3 +401,7 @@ test(
     }
   },
 );
+
+async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
+  return historicalWorker(args[0], await nativeEnqueue(...args));
+}

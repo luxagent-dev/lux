@@ -1,0 +1,142 @@
+import { repairPayloadSchema } from "./repair-plan.ts";
+import type { PostgresStore } from "./postgres.ts";
+import type { Run } from "./domain.ts";
+import { ensure, redact } from "./domain.ts";
+import type { AgentsAPI } from "./provider.ts";
+import { publishRepair, repairGithub } from "./repair-github.ts";
+
+// Copy bounded, immutable output before deleting the sandbox. Evidence remains
+// private in Lux storage; provider artifact links are never the only copy.
+export async function retainNativeArtifacts(
+  store: PostgresStore,
+  run: Run,
+  api: AgentsAPI,
+  turnId: string,
+  secrets: string[],
+  publish = true,
+) {
+  if (run.nativeArtifactsSaved === turnId) return;
+  const page = await api.client.beta.agents.sessions.artifacts.list(
+    run.sessionId!,
+    { limit: 100 },
+  );
+  ensure(Array.isArray(page.data), "Artifact inventory is unavailable.", 502);
+  const artifacts = page.data.filter(
+    (a) =>
+      a.session_id === run.sessionId &&
+      a.turn_id === turnId &&
+      a.path.startsWith("/workspace/outputs/"),
+  );
+  const saved = await store.forRun("evidence", run.id, false);
+  for (const artifact of artifacts
+    .filter(
+      (a) =>
+        /\.(txt|json|png)$/i.test(a.path) && !a.path.endsWith("/repair.json"),
+    )
+    .slice(0, 5)) {
+    if (saved.some((e) => e.observation.artifactId === artifact.id)) continue;
+    if (artifact.size_bytes > 120000) continue;
+    const bytes = await api.artifactFile(
+      run.sessionId!,
+      turnId,
+      artifact.path,
+      120000,
+    );
+    const png = artifact.path.endsWith(".png");
+    if (png)
+      ensure(
+        bytes
+          .subarray(0, 8)
+          .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+        "Invalid screenshot artifact.",
+        502,
+      );
+    await store.insert("evidence", {
+      runId: run.id,
+      phase: run.phase,
+      kind: "agent_artifact",
+      contextId: run.sessionId!,
+      action: { action: "Saved agent output", path: artifact.path },
+      observation: {
+        artifactId: artifact.id,
+        url: run.snapshot.project.origin,
+        ...(png
+          ? {
+              screenshot: {
+                mediaType: "image/png",
+                data: bytes.toString("base64"),
+              },
+            }
+          : { body: redact(bytes.toString("utf8"), secrets) }),
+      },
+    });
+  }
+  if (publish && run.repair && !run.repairResult) {
+    const artifact = artifacts.find(
+      (a) => a.path === "/workspace/outputs/repair.json",
+    );
+    ensure(
+      artifact,
+      "The agent did not produce a validated repair artifact.",
+      409,
+    );
+    if (artifact) {
+      // Existing publication validation owns paths, baselines, checks, media,
+      // repository/commit identity and uncertain-publication protection.
+      const payload = await api.artifactFile(
+        run.sessionId!,
+        turnId,
+        artifact.path,
+        3_500_000,
+      );
+      const raw = repairPayloadSchema.parse(
+        JSON.parse(payload.toString("utf8")),
+      );
+      const content =
+        JSON.stringify(raw) +
+        [...raw.files, raw.media.before, raw.media.after]
+          .map((file) => Buffer.from(file.content, "base64").toString("utf8"))
+          .join("\n");
+      ensure(
+        !secrets.filter(Boolean).some((secret) => content.includes(secret)),
+        "Repair output contains a credential.",
+        409,
+      );
+      for (const [index, check] of raw.checks.entries()) {
+        if (
+          saved.some(
+            (item) =>
+              item.observation.nativeRepairArtifactId === artifact.id &&
+              item.observation.nativeRepairCheckIndex === index,
+          )
+        )
+          continue;
+        await store.insert("evidence", {
+          runId: run.id,
+          phase: "verify",
+          kind: "repair_check",
+          contextId: run.sessionId!,
+          action: { action: "Native repair check", name: check.name },
+          observation: {
+            body: check.output,
+            status: check.code,
+            nativeRepairArtifactId: artifact.id,
+            nativeRepairCheckIndex: index,
+          },
+        });
+      }
+      const project = await store.get("project", run.snapshot.project.id);
+      ensure(
+        project.repairSettings?.enabled &&
+          project.repairSettings.repository === run.repair.repository &&
+          project.repairSettings.installationId ===
+            run.snapshot.project.repairSettings?.installationId,
+        "Repair access changed. Review the project before publishing.",
+        409,
+      );
+      const github = await repairGithub(store, project.repairSettings);
+      await publishRepair(store, run, raw, github);
+    }
+  }
+  await store.update("run", run.id, { nativeArtifactsSaved: turnId });
+}

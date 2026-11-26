@@ -18,6 +18,27 @@ import type { FormSection } from "./agent-settings.ts";
 export { formSections, formVersion, parseFormSave } from "./agent-settings.ts";
 export type { FormSection } from "./agent-settings.ts";
 
+export const DISCORD_RULE_PAGE_SIZE = 5;
+export const settingsSections = [
+  { value: "basics", label: "Name, role, task" },
+  { value: "instructions", label: "Instructions" },
+  { value: "rules", label: "Scope" },
+  { value: "guardrails", label: "Guardrails" },
+  { value: "budget", label: "Limits and mode" },
+  { value: "model", label: "Model" },
+  { value: "tool-list", label: "MCP tools" },
+  { value: "timing", label: "Schedule" },
+  { value: "schedule", label: "Interval and windows" },
+  { value: "schedule_limits", label: "Schedule limits" },
+  { value: "notifications", label: "Notifications" },
+] as const;
+export function selectedSettingsSection(values: readonly string[]) {
+  return z
+    .array(z.enum(settingsSections.map((section) => section.value)))
+    .length(1)
+    .parse(values)[0]!;
+}
+
 export function discordField(
   id: string,
   label: string,
@@ -75,26 +96,16 @@ const methods = (selected: readonly string[]) =>
   );
 export function createAgentModal() {
   return new ModalBuilder()
-    .setCustomId("lux:form-create-v2")
+    .setCustomId("lux:form-create-v3")
     .setTitle("Create agent")
     .addLabelComponents(
       discordField("url", "Target URL", "", 500),
-      discordField("name", "Agent name"),
-      discordField("task", "What should this agent test?", "", 4000),
-      discordField(
-        "path",
-        "Allowed path (optional)",
-        "",
-        1000,
-        false,
-        "Blank permits all paths. /payments/* permits a prefix. Add more rules in Edit.",
-      ),
-      methods(HTTP_METHODS),
+      discordField("instructions", "Instructions (optional)", "", 4000, false),
     );
 }
 export function agentForm(section: FormSection, agent: Agent, index = 0) {
   const modal = new ModalBuilder().setCustomId(
-    `lux:form-${section}:${agent.id}:${formVersion(agent, section)}:${index}`,
+    `lux:form-${section === "budget" ? "budget-dollars" : section}:${agent.id}:${formVersion(agent, section)}:${index}`,
   );
   if (section === "basics") {
     modal
@@ -166,7 +177,7 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
       ),
     );
   } else if (section === "budget") {
-    modal.setTitle("Edit run limits and test mode").addLabelComponents(
+    modal.setTitle("Run limits and mode").addLabelComponents(
       discordField(
         "minutes",
         "Maximum minutes (scoped runs)",
@@ -186,10 +197,10 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         2,
       ),
       discordField(
-        "costCents",
-        "Projected cost limit in cents",
-        String(agent.maxCostCents ?? 100),
-        6,
+        "costDollars",
+        "Projected cost limit ($)",
+        (agent.maxCostCents / 100).toFixed(2),
+        7,
         true,
         COST_LIMIT_NOTICE,
       ),
@@ -423,12 +434,20 @@ export function agentFormCommand(
   get: (id: string) => string,
   selections: (id: string) => readonly string[],
 ) {
+  if (customId === "lux:form-create-v3")
+    return `create-form ${JSON.stringify({ url: get("url"), instructions: get("instructions") })}`;
   if (customId === "lux:form-create-v2")
     return `create-form ${JSON.stringify({ url: get("url"), name: get("name"), task: get("task"), path: get("path"), methods: selections("methods") })}`;
   const [prefix, action, target, version, rawIndex, ...extra] =
     customId.split(":");
   ensure(prefix === "lux" && !extra.length, "Invalid Lux form.");
-  const section = z.enum(formSections).parse(action?.replace(/^form-/, ""));
+  const section = z
+    .enum(formSections)
+    .parse(
+      action === "form-budget-dollars"
+        ? "budget"
+        : action?.replace(/^form-/, ""),
+    );
   z.uuid().parse(target);
   z.string()
     .regex(/^[a-f0-9]{12}$/)
@@ -436,6 +455,20 @@ export function agentFormCommand(
   const index = z.coerce.number().int().min(0).max(99).parse(rawIndex);
   const number = (id: string, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(get(id));
+  const costDollars = () => {
+    const input = get("costDollars").trim();
+    ensure(
+      /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(input),
+      "Enter a dollar amount with at most two decimal places.",
+    );
+    const [dollars = "0", cents = ""] = input.split(".");
+    return z
+      .number()
+      .int()
+      .min(1)
+      .max(100000)
+      .parse(Number(dollars) * 100 + Number(cents.padEnd(2, "0")));
+  };
   const optionalNumber = (id: string, max: number) =>
     get(id).trim() ? number(id, 1, max) : null;
   const one = (id: string) =>
@@ -472,7 +505,10 @@ export function agentFormCommand(
                 maxMinutes: number("minutes", 1, MAX_RUN_MINUTES),
                 maxActions: number("actions", 5, 1000),
                 maxFindings: number("findings", 1, 50),
-                maxCostCents: number("costCents", 1, 100000),
+                maxCostCents:
+                  action === "form-budget-dollars"
+                    ? costDollars()
+                    : number("costCents", 1, 100000),
                 mode: one("mode"),
               }
             : section === "rule"

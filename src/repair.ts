@@ -14,12 +14,15 @@ export async function prepareRepair(
   injected?: RepairGithub,
 ): Promise<RepairPreparation> {
   const finding = await store.get("finding", input.findingId);
+  const source = await store.get("run", finding.runId);
   ensure(
-    finding.status === "confirmed" && !finding.duplicateOf,
-    "Only a confirmed, distinct bug can produce a fix.",
+    (finding.status === "confirmed" ||
+      (finding.status === "suspected" &&
+        source.execution === "openai_hosted")) &&
+      !finding.duplicateOf,
+    "Only an actionable, distinct bug can produce a fix.",
     409,
   );
-  const source = await store.get("run", finding.runId);
   ensure(
     ["completed", "stopped"].includes(source.state) && !source.uncertainWrite,
     "Finish the source run and reconcile its writes first.",

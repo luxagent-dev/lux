@@ -65,7 +65,7 @@ export async function preflight(
                 : ("fail" as const),
             detail:
               project.origin === agent.regression.origin
-                ? `${agent.regression.steps.length} saved actions and one fixed assertion. No model calls.`
+                ? `${agent.regression.steps.length} saved actions and one expectation, checked by a native OpenAI agent.`
                 : "The regression target origin changed. Save a new test for this target.",
           },
         ]
