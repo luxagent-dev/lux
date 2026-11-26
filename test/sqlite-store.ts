@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readKnownFindings, finalizeFinding } from "../src/finding-history.ts";
 import type {
   KnownFindingsQuery,
@@ -17,6 +18,7 @@ import { canTransitionRun } from "../src/run-transitions.ts";
 export class Store {
   db: DatabaseSync;
   private transactionQueue = Promise.resolve();
+  private transactionContext = new AsyncLocalStorage<boolean>();
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(join(directory, "lux.sqlite"));
@@ -234,6 +236,7 @@ export class Store {
     return this.list("run").filter((r) => ACTIVE.includes(r.state));
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.transactionContext.getStore()) return fn();
     const prior = this.transactionQueue;
     let release!: () => void;
     this.transactionQueue = new Promise<void>((resolve) => {
@@ -242,7 +245,7 @@ export class Store {
     await prior;
     try {
       this.db.exec("BEGIN IMMEDIATE");
-      const result = await fn();
+      const result = await this.transactionContext.run(true, fn);
       this.db.exec("COMMIT");
       return result;
     } catch (error) {

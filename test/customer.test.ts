@@ -1,3 +1,4 @@
+import { callCustomerTool } from "../src/customer-mcp.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -471,7 +472,184 @@ test(
         api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 1451 }),
         /exceed your account allowance/,
       );
-      await session(`/tokens/${created.id}`, "DELETE");
+      // Launch transitions: absent -> queued atomically; rejected -> absent;
+      // the same key -> the same queued run, never a second reservation.
+      const copySource = await (
+        await api("/setup", "POST", {
+          project: { origin: "https://copy.example.test" },
+          agent: {
+            name: "Copy source",
+            task: "Keep this task",
+            rules: [{ path: "/checkout", methods: ["GET"] }],
+            model: "gpt-6-luna",
+          },
+        })
+      ).json();
+      const patched = await (
+        await api(`/agents/${copySource.agent.id}`, "PATCH", {
+          maxCostCents: 30,
+        })
+      ).json();
+      assert.equal(patched.task, "Keep this task");
+      assert.equal(patched.model, "gpt-6-luna");
+      assert.deepEqual(patched.rules, copySource.agent.rules);
+      const patchTool = await callCustomerTool(
+        "lux_patch_agents_by_id",
+        {
+          id: patched.id,
+          body: { systemPrompt: "Use normal accounts." },
+          idempotencyKey: randomUUID(),
+        },
+        access,
+      );
+      assert(!patchTool.isError, JSON.stringify(patchTool));
+      assert.equal(
+        (await store.get("agent", patched.id)).systemPrompt,
+        "Use normal accounts.",
+      );
+      await assert.rejects(
+        api(
+          `/agents/${patched.id}`,
+          "PATCH",
+          { intervalMinutes: 15 },
+          randomUUID(),
+          ["write"],
+        ),
+        /run permission/,
+      );
+      const copyKey = randomUUID();
+      const copy = await (
+        await api(
+          `/agents/${copySource.agent.id}/copy`,
+          "POST",
+          { name: "Copied agent" },
+          copyKey,
+        )
+      ).json();
+      assert.equal(copy.task, patched.task);
+      assert.equal(copy.maxCostCents, 30);
+      assert.equal(copy.intervalMinutes, 0);
+      assert.equal(copy.model, "gpt-6-luna");
+      assert.equal(
+        (
+          await (
+            await api(
+              `/agents/${copySource.agent.id}/copy`,
+              "POST",
+              { name: "Copied agent" },
+              copyKey,
+            )
+          ).json()
+        ).id,
+        copy.id,
+      );
+      await api(`/agents/${copy.id}`, "DELETE");
+      const copyCount = (await store.list("agent")).length;
+      await assert.rejects(
+        api(
+          `/agents/${copySource.agent.id}/copy`,
+          "POST",
+          { start: true },
+          randomUUID(),
+          ["write"],
+        ),
+        /run permission/,
+      );
+      await assert.rejects(
+        api(`/agents/${copySource.agent.id}/copy`, "POST", {
+          start: true,
+          execution: "local_worker",
+        }),
+        /local|Podman/i,
+      );
+      assert.equal((await store.list("agent")).length, copyCount);
+      const copyRunKey = randomUUID();
+      const copyRun = await (
+        await api(
+          `/agents/${copySource.agent.id}/copy`,
+          "POST",
+          { name: "Copy and run", start: true },
+          copyRunKey,
+        )
+      ).json();
+      assert.equal(copyRun.run.agentId, copyRun.agent.id);
+      assert.deepEqual(
+        copyRun.run.snapshot.agent.rules,
+        copySource.agent.rules,
+      );
+      assert.equal(
+        (
+          await (
+            await api(
+              `/agents/${copySource.agent.id}/copy`,
+              "POST",
+              { name: "Copy and run", start: true },
+              copyRunKey,
+            )
+          ).json()
+        ).run.id,
+        copyRun.run.id,
+      );
+      await api("/account/launch-defaults", "PUT", {
+        model: "gpt-6-luna",
+        maxCostCents: 25,
+        maxMinutes: 1,
+      });
+      assert.equal(
+        (await (await api("/account/launch-defaults")).json()).model,
+        "gpt-6-luna",
+      );
+      await assert.rejects(
+        api("/account/launch-defaults", "PUT", { maxCostCents: 0 }),
+        /greater|small|>=|least/i,
+      );
+      await assert.rejects(
+        api("/setup", "POST", {
+          project: { origin: "https://invalid-launch.example.test" },
+          agent: { budget: 1 },
+          start: true,
+        }),
+        /unrecognized/i,
+      );
+      const beforeLaunch = (await store.list("agent")).length;
+      const launchInput = {
+        project: { origin: "https://launch.example.test" },
+        agent: { name: "One action" },
+        start: true,
+        reuseProject: true,
+      };
+      await assert.rejects(
+        api("/setup", "POST", launchInput, randomUUID(), ["write"]),
+        /run permission/,
+      );
+      assert.equal((await store.list("agent")).length, beforeLaunch);
+      const launchKey = randomUUID();
+      const launched = await (
+        await api("/setup", "POST", launchInput, launchKey)
+      ).json();
+      assert.equal(launched.run.snapshot.agent.model, "gpt-6-luna");
+      assert.equal(launched.run.state, "queued");
+      assert.equal(launched.run.snapshot.agent.maxCostCents, 25);
+      const replay = await api("/setup", "POST", launchInput, launchKey);
+      assert.equal(replay.headers.get("Idempotency-Replayed"), "true");
+      assert.equal((await replay.json()).run.id, launched.run.id);
+      await assert.rejects(
+        api("/setup", "POST", launchInput, launchKey, ["write"]),
+        /run permission/,
+      );
+      const rejectedOrigin = "https://rejected-launch.example.test";
+      await assert.rejects(
+        api("/setup", "POST", {
+          ...launchInput,
+          project: { origin: rejectedOrigin },
+          agent: { ...launchInput.agent, execution: "local_worker" },
+        }),
+        /local|Podman/i,
+      );
+      assert(
+        !(await store.list("project")).some((p) => p.origin === rejectedOrigin),
+      );
+      assert.equal((await store.list("agent")).length, beforeLaunch + 1);
       await session(`/tokens/${created.id}`, "DELETE");
       await assert.rejects(
         authenticateCustomer(
