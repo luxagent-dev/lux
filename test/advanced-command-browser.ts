@@ -20,13 +20,62 @@ try {
     const report = await checkPage(page, policy);
     await writeFile(`${output}/${name}.json`, JSON.stringify(report, null, 2));
     await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
-    assert.deepEqual(report.findings, [], `Command UI findings in ${name}`);
+    const findings = name.endsWith("-collapsed-navigation")
+      ? await page.evaluate(
+          (items) =>
+            items.filter((item) =>
+              document
+                .querySelector(item.selector)
+                ?.closest('[aria-label="Command"]'),
+            ),
+          report.findings,
+        )
+      : report.findings;
+    assert.deepEqual(findings, [], `Command UI findings in ${name}`);
     receipts.push({ name, report });
   };
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(app.origin);
+    if (width === 1280) {
+      await page
+        .getByRole("button", { name: "Collapse sidebar", exact: true })
+        .click();
+      await page.waitForFunction(() =>
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+          .every((a) => a.playState === "finished"),
+      );
+      const entry = page.getByRole("button", { name: "Command", exact: true });
+      assert.equal(
+        await entry.locator("svg").count(),
+        1,
+        "Collapsed navigation must retain a visible Command icon",
+      );
+      assert.equal(await entry.getAttribute("aria-label"), "Command");
+      await audit(`${width}-collapsed-navigation`);
+      await entry.hover();
+      await page
+        .getByRole("tooltip", { name: "Command", exact: true })
+        .waitFor();
+      await page.waitForFunction(() =>
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+          .every((a) => a.playState === "finished"),
+      );
+      const buttonBox = await entry.boundingBox();
+      const tipBox = await page
+        .getByRole("tooltip", { name: "Command", exact: true })
+        .boundingBox();
+      assert(
+        buttonBox && tipBox && tipBox.x >= buttonBox.x + buttonBox.width,
+        "Tooltip must follow the sidebar as it expands",
+      );
+    }
     await page.getByRole("button", { name: "Command", exact: true }).click();
+    await page.mouse.move(0, 0);
     const command = page.getByRole("textbox", { name: "Advanced command" });
     await page.waitForFunction(
       () =>
