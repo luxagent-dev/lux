@@ -3897,3 +3897,42 @@ textarea,
   position: relative;
   z-index: 1;
 }
+.diagnostics-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.diagnostics-heading a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.diagnostics-issues {
+  margin: 8px 0 16px;
+  padding-left: 16px;
+}
+.diagnostics-issues li + li {
+  margin-top: 8px;
+}
+.diagnostics-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+}
+.diagnostics-timeline li {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+}
+.diagnostics-timeline time {
+  color: var(--color-kumo-subtle);
+  font-size: 12px;
+}
+.diagnostics-identifiers dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

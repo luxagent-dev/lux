@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { flushTelemetry } from "../../../../src/observability";
 import { customerAccount } from "../../../../src/customer-account";
 import { customerRequest } from "../../../../src/customer-requests";
 import { hostedAPI, failure } from "../../../../src/hosted-api";
@@ -6,6 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 async function handle(request: Request) {
+  after(flushTelemetry);
   try {
     const access = await customerAccount(request);
     return await customerRequest(request, access, (bufferedRequest, store) =>
