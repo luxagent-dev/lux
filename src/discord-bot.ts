@@ -327,7 +327,7 @@ export async function runDiscordBot() {
   }
   async function chatAction(
     action: {
-      mode: "preview" | "start";
+      mode: "preview" | "start" | "command";
       text?: string;
       agentId?: string;
       revision?: string;
@@ -369,6 +369,7 @@ export async function runDiscordBot() {
           ? safeText(data.error)
           : "Lux could not prepare this agent.",
       );
+    if (action.mode === "command") return data as CommandResult;
     if (action.mode === "preview") {
       const preview = z
         .discriminatedUnion("kind", [
@@ -528,7 +529,12 @@ export async function runDiscordBot() {
                 text: "Remove credentials from this channel. Save them in Lux settings.",
               }
             : await chatAction(
-                { mode: "preview", text: command },
+                {
+                  mode: /^(?:find|test|check|start)(?:\s|$)/i.test(command)
+                    ? "preview"
+                    : "command",
+                  text: command,
+                },
                 mention.messageId,
                 {
                   userId: mention.userId,
@@ -771,6 +777,40 @@ export async function runDiscordBot() {
     )
       return;
     try {
+      if (
+        interaction.isChatInputCommand() &&
+        interaction.commandName === "lux" &&
+        interaction.guildId &&
+        !allowedMessage(config, {
+          guildId: interaction.guildId,
+          channelId: interaction.channelId,
+          author: interaction.user,
+        })
+      ) {
+        const text = discordSlashCommand(interaction.options);
+        ensure(!secretInput(text), "Keep credentials in Lux settings.");
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const result = await chatAction(
+          {
+            mode: /^(?:agents|start)(?:\s|$)/i.test(text)
+              ? "preview"
+              : "command",
+            text,
+          },
+          interaction.id,
+          {
+            userId: interaction.user.id,
+            workspaceId: interaction.guildId,
+            channelId: interaction.channelId,
+          },
+          false,
+        );
+        await interaction.editReply({
+          ...renderDiscord(result, config.origin, `chat-${interaction.id}`),
+          flags: MessageFlags.IsComponentsV2,
+        });
+        return;
+      }
       if (
         !allowedMessage(config, {
           guildId: interaction.guildId,

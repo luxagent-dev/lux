@@ -21,9 +21,11 @@ export const customerGuide = {
   models: MODELS,
   executions: EXECUTIONS,
   executionSelection:
-    'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: read GET /agents/{id}, then PUT /agents/{id} with the saved assignment and the selected model and execution. API and MCP use the same agent schema. Model usage still uses your OpenAI key.',
+    'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage still uses your OpenAI key.',
   modelSelection:
     "Set model on an agent to gpt-6.2-sol, gpt-6-luna, gpt-6.1-sol, or gpt-6.1-terra. Omit it for GPT-6.2 Sol. New runs save the model and price snapshot. Preflight checks access before a run starts.",
+  advancedCommands:
+    "Web: Command in navigation or Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux launch or /lux command text:<command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: launch <URL> [agent settings as JSON]; run <agent name or ID>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
@@ -33,7 +35,7 @@ export const customerGuide = {
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:
-    "Read GET /agents/{id}, then POST /agents with its assignment fields, a new name, the destination projectId, intervalMinutes:0, and no cronExpression. Saved regression tests keep a fixed procedure; save another confirmed finding instead of copying them as exploration agents. Use a new Idempotency-Key. Send only fields in the agent schema. The destination must belong to your account and provide the selected MCP tools. Its URL, credentials, and project notes apply to the copy. Runs and history are not copied. Review the target scope before enabling a schedule.",
+    "POST /agents/{id}/copy with optional assignment overrides. The copy retains the saved assignment, model, execution and limits; schedules are disabled unless explicitly supplied. Add start:true to create and queue the copy atomically with run permission. Reuse Idempotency-Key after a lost response. Regression checks must be saved from a finding. Destination projects must belong to your account and support the selected MCP tools.",
   scheduledAgents:
     "Choose intervalMinutes or a five-field cronExpression, not both. Cron uses scheduleTimeZone (IANA name, UTC by default); append x4 to a cron expression or set maxScheduledRuns:4 to stop after four admitted attempts. scheduleStartAt and scheduleEndAt are ISO times. Interval schedules use UTC scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). Cron schedules also use the monthly cap. Monthly counts reset in a new UTC month; total scheduled counts do not. Failed and stopped attempts count. Manual runs do not use scheduled counts. maxScheduledMinutes and maxScheduledCostCents limit reserved schedule capacity; the cost budget requires a per-run maxCostCents. stopOnFinding stops future scheduled runs after a confirmed finding or suspected issue report. Overlapping and missed times are skipped, never queued for catch-up. notificationEvents selects finding.confirmed, finding.suspected, run.failed, and schedule.completed deliveries to connected destinations. run.thread sends queued, blocked, and final run updates to connected Slack and Discord threads. Slack connections made before run threads need a reconnect. Creating or changing a scheduled agent requires both write and run permissions. A schedule can also be disabled by account or platform allowance. Check scheduleDisabledReason and nextRunAt.",
   idempotency:
@@ -45,7 +47,21 @@ export const customerGuide = {
     "Enable Hexmix draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
   reviewQueue:
     "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} returns open PRs and exact-commit visual evidence. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub. Automatic fixes remain the Hexmix pilot.",
+  launchDefaults:
+    'PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. Send {} to reset. These apply only to new agents created with POST /setup start:true; explicit agent fields win. Existing agents and guided creation keep their saved settings. Example command: api PUT /account/launch-defaults {"model":"gpt-6-luna","maxCostCents":25}.',
   operations: [
+    [
+      "GET",
+      "/account/launch-defaults",
+      "read",
+      "Read personal defaults for one-command launches",
+    ],
+    [
+      "PUT",
+      "/account/launch-defaults",
+      "write",
+      "Replace personal launch defaults: model, execution, maxMinutes, maxCostCents; {} resets",
+    ],
     [
       "GET",
       "/reviews",
@@ -242,7 +258,7 @@ export const customerGuide = {
       "POST",
       "/setup",
       "write",
-      "Create one project and its first agent as one atomic operation: {project,agent}",
+      "Create an agent atomically: {project,agent,start?:boolean,reuseProject?:boolean}. start:true also queues its first run and requires write and run permission. All creation rolls back if admission fails. reuseProject:true uses existing settings for the supplied origin; supply only origin when reusing. Reuse the Idempotency-Key after an uncertain response.",
     ],
     [
       "DELETE",
@@ -264,6 +280,18 @@ export const customerGuide = {
     ],
     ["GET", "/agents", "read", "List agents"],
     ["GET", "/agents/{id}", "read", "Get an agent and its configuration ETag"],
+    [
+      "PATCH",
+      "/agents/{id}",
+      "write",
+      "Change only supplied agent settings atomically; preserves other fields. If-Match and Idempotency-Key are supported. Scheduled agents also require run permission.",
+    ],
+    [
+      "POST",
+      "/agents/{id}/copy",
+      "write",
+      "Copy an agent in one operation, with optional assignment overrides and start:true to also queue a run. Schedules are disabled by default. Starting requires run permission. Requires Idempotency-Key.",
+    ],
     ["POST", "/agents", "write", "Create using agent schema"],
     [
       "PUT",
