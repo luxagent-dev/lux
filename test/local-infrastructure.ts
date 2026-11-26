@@ -1,3 +1,5 @@
+import { historicalWorker } from "./historical-worker.ts";
+import { runLimits } from "../src/run-limits.ts";
 import "./offline-openai.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -14,10 +16,15 @@ import { AgentsAPI } from "../src/provider.ts";
 import type { PendingAction, ToolResult } from "../src/provider.ts";
 import { Podman, podman } from "../src/podman.ts";
 import { dispatch } from "../src/dispatch.ts";
-import { enqueue, command, continueRun } from "../src/hosted-runs.ts";
+import {
+  enqueue as nativeEnqueue,
+  enqueueScheduled,
+  command,
+  continueRun,
+} from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import { failure, hostedAPI } from "../src/hosted-api.ts";
-import { seal, digest } from "../src/secrets.ts";
+import { seal, digest, unseal } from "../src/secrets.ts";
 import {
   MODEL,
   agentSchema,
@@ -56,6 +63,42 @@ await migrate(pool);
 const owner = `clerk:user_local_${randomUUID().replaceAll("-", "")}`,
   store = new PostgresStore(owner);
 const workers = new Podman();
+// The production dispatcher never launches workers. These fixtures represent
+// allocations that existed before migration and still need compatible cleanup.
+async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
+  const run = await nativeEnqueue(...args);
+  assert.equal(run.execution, "openai_hosted");
+  assert.equal(
+    (await store.query("SELECT 1 FROM lux_jobs WHERE run_id=$1", [run.id]))
+      .rowCount,
+    0,
+  );
+  return historicalWorker(store, run);
+}
+async function launchHistorical(
+  run: Awaited<ReturnType<typeof nativeEnqueue>>,
+  host = workers,
+) {
+  const job = (
+    await store.query("SELECT * FROM lux_jobs WHERE run_id=$1", [run.id])
+  ).rows[0];
+  const expiresAt = Date.now() + (runLimits(run).minutes + 10) * 60000;
+  await store.query(
+    "UPDATE lux_jobs SET state='launching',started_at=now(),expires_at=$2 WHERE run_id=$1",
+    [run.id, new Date(expiresAt)],
+  );
+  const machine = await host.create(
+    run.id,
+    job.attempt_id,
+    unseal(job.token_box, run.id),
+    expiresAt,
+  );
+  await store.query(
+    "UPDATE lux_jobs SET state='active',machine_id=$2 WHERE run_id=$1",
+    [run.id, machine.id],
+  );
+  return machine;
+}
 const testLogin = {
   username: "container-test@example.test",
   password: 'container-"<&-password',
@@ -544,11 +587,11 @@ try {
     /overlap|unfinished|active/i,
   );
   heldRun = run.id;
-  await dispatch(workers, api);
+  await launchHistorical(run);
   const machine = (await workers.list()).find(
     (m) => m.config.metadata?.lux_run === run.id,
   )!;
-  assert(machine, "Dispatcher must create a real Podman worker.");
+  assert(machine, "The historical fixture must use a real Podman worker.");
   const inspect = JSON.parse(await podman(["inspect", machine.id]))[0];
   const env = inspect.Config.Env as string[];
   const workerExpiresAt = Number(
@@ -706,7 +749,7 @@ try {
     }),
   );
   const continuedRun = await enqueue(store, continuationAgent.id);
-  await dispatch(workers, api);
+  await launchHistorical(continuedRun);
   const oldWorker = (await workers.list()).find(
     (m) => m.config.metadata?.lux_run === continuedRun.id,
   )!;
@@ -744,7 +787,22 @@ try {
     additionalActions: 20,
     additionalMinutes: 3,
   });
-  await dispatch(workers, api);
+  const nativeContinuation = await store.get("run", continuedRun.id);
+  assert.equal(nativeContinuation.execution, "openai_hosted");
+  assert.equal(
+    (
+      await store.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+        continuedRun.id,
+      ])
+    ).rows[0].state,
+    "retired",
+  );
+  const historicalContinuation = await historicalWorker(
+    store,
+    nativeContinuation,
+    true,
+  );
+  await launchHistorical(historicalContinuation);
   const newWorker = (await workers.list()).find(
     (m) => m.config.metadata?.lux_run === continuedRun.id,
   )!;
@@ -827,7 +885,7 @@ try {
   await dispatch(workers, api, false);
   assert.equal(await workers.get(newWorker.id), null);
   const stopped = await enqueue(store, agent.id);
-  await dispatch(workers, api);
+  await launchHistorical(stopped);
   await command(store, stopped.id, "stop");
   await until(
     async () => (await store.get("run", stopped.id)).state === "stopped",
@@ -857,15 +915,33 @@ try {
       throw new Error("Simulated lost creation response.");
     }
   }
-  await dispatch(new LostCreate(), api);
+  await enqueueScheduled(store, agent.id);
   const scheduled = (await store.list("run"))[0]!;
+  assert.equal(scheduled.execution, "openai_hosted");
   assert.equal((await store.list("run")).length, beforeSchedule + 1);
-  assert.equal((await workers.list()).length, 1);
-  await dispatch(workers, api);
+  assert.equal(
+    (await workers.list()).length,
+    0,
+    "Schedules must not allocate workers.",
+  );
+  // Recover and drain an already-created worker after its creation reply was lost.
+  heldRun = scheduled.id;
+  releaseBootstrap = undefined;
+  const historicalSchedule = await historicalWorker(store, scheduled);
+  await assert.rejects(
+    launchHistorical(historicalSchedule, new LostCreate()),
+    /lost creation response/,
+  );
+  await until(
+    async () => Boolean(releaseBootstrap),
+    30000,
+    "Lost-reply fixture did not bootstrap.",
+  );
+  await dispatch(workers, api, false);
   assert.equal(
     (await workers.list()).length,
     1,
-    "Uncertain creation must not launch another worker.",
+    "Reconciliation must not launch a replacement.",
   );
   assert(
     (
@@ -874,6 +950,8 @@ try {
       ])
     ).rows[0].machine_id,
   );
+  releaseBootstrap!();
+  heldRun = "";
   await command(store, scheduled.id, "stop");
   await until(
     async () => (await store.get("run", scheduled.id)).state === "stopped",
@@ -917,7 +995,7 @@ try {
   );
   const reportRun = await enqueue(store, reportAgent.id);
   await store.update("agent", agent.id, { intervalMinutes: 0 });
-  await dispatch(workers, api);
+  await launchHistorical(reportRun);
   await until(
     async () => {
       const current = await store.get("run", reportRun.id);
