@@ -3133,7 +3133,7 @@
       "number": 262,
       "head": "396fce272222fba574727ecec3131c703c53f048",
       "devSha": "396fce272222fba574727ecec3131c703c53f048",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-11-26T21:05:21.546Z",
       "separateRelease": true,
       "checkId": 140168788656,
@@ -3144,7 +3144,8 @@
         "base": "562015084a8a262ac73fa5171ccc3c05d9e4f3b4",
         "head": "396fce272222fba574727ecec3131c703c53f048",
         "branch": "lux-queue/candidate/262-396fce272222-562015084a8a"
-      }
+      },
+      "error": "The submitted pull request head changed or closed. Submit its new head."
     }
   ],
   "release": null,
