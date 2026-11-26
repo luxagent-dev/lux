@@ -134,6 +134,8 @@ jobs:
           path: |
             test-results/worker-build.log
             test-results/verification.json
+            test-results/local-browser.json
+            test-results/local-browser.png
             test-results/browser.xml
             test-results/suite-*.xml
             test-results/suite-*.json
