@@ -686,9 +686,15 @@ export function Dashboard({
       style={{ "--sidebar-width": "204px" } as React.CSSProperties}
     >
       <WorkspaceSidebar section={section}>
-        <Sidebar.MenuButton onClick={() => setDialog("command")}>
-          Command
-        </Sidebar.MenuButton>
+        <ControlTooltip label="Command" portal>
+          <Sidebar.MenuButton
+            icon={MagnifyingGlassIcon}
+            aria-label="Command"
+            onClick={() => setDialog("command")}
+          >
+            Command
+          </Sidebar.MenuButton>
+        </ControlTooltip>
         <WorkspaceSettings actions={settings} accountAction={accountAction} />
       </WorkspaceSidebar>
       <MobileNavigation
@@ -1314,6 +1320,7 @@ function MobileNavigation({
               command();
             }}
           >
+            <MagnifyingGlassIcon />
             <span>Command</span>
           </button>
           <button
