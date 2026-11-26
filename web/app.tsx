@@ -1,5 +1,7 @@
 "use client";
 
+import { AdvancedCommandDialog } from "./advanced-command.tsx";
+
 import {
   DEFAULT_MODEL,
   MODEL_IDS,
@@ -197,6 +199,7 @@ const navigationItems = [
 ] as const;
 
 type DialogName =
+  | "command"
   | "workspace"
   | "tokens"
   | "openai"
@@ -253,6 +256,18 @@ export function Dashboard({
   const [editor, setEditor] = useState<EditorState>();
   const [dialog, setDialog] = useState<DialogName>();
   useEffect(() => {
+    const open = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+          return;
+        event.preventDefault();
+        setDialog("command");
+      }
+    };
+    document.addEventListener("keydown", open);
+    return () => document.removeEventListener("keydown", open);
+  }, []);
+  useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.has("billing")) {
       setDialog("billing");
@@ -284,12 +299,18 @@ export function Dashboard({
   const queueFindingUpdatedAt = useRef(0);
 
   const request = useCallback<RequestFn>(
-    async <T,>(path: string, method = "GET", data?: unknown) => {
+    async <T,>(
+      path: string,
+      method = "GET",
+      data?: unknown,
+      headers?: Record<string, string>,
+    ) => {
       const response = await fetch(path, {
         method,
         headers: {
           "Content-Type": "application/json",
           ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
+          ...headers,
         },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
@@ -665,9 +686,13 @@ export function Dashboard({
       style={{ "--sidebar-width": "204px" } as React.CSSProperties}
     >
       <WorkspaceSidebar section={section}>
+        <Sidebar.MenuButton onClick={() => setDialog("command")}>
+          Command
+        </Sidebar.MenuButton>
         <WorkspaceSettings actions={settings} accountAction={accountAction} />
       </WorkspaceSidebar>
       <MobileNavigation
+        command={() => setDialog("command")}
         section={section}
         actions={settings}
         accountAction={accountAction}
@@ -889,6 +914,13 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
+      {dialog === "command" ? (
+        <AdvancedCommandDialog
+          request={request}
+          refresh={refresh}
+          close={() => setDialog(undefined)}
+        />
+      ) : null}
       {dialog === "workspace" ? (
         <DeferredContent close={() => setDialog(undefined)}>
           <WorkspaceDialog
@@ -1068,7 +1100,9 @@ function WorkspaceSidebar({
       </Sidebar.Content>
       <Sidebar.Footer>
         <Sidebar.Menu>
-          <Sidebar.MenuItem>{children}</Sidebar.MenuItem>
+          <Sidebar.MenuItem>
+            <div className="workspace-actions">{children}</div>
+          </Sidebar.MenuItem>
         </Sidebar.Menu>
         <ControlTooltip label="Toggle sidebar" portal>
           <Sidebar.Trigger />
@@ -1156,11 +1190,13 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
+  command,
   section,
   actions,
   accountAction,
 }: {
   section: string;
+  command: () => void;
   actions: SettingsAction[];
   accountAction?: ReactElement;
 }) {
@@ -1271,6 +1307,15 @@ function MobileNavigation({
               <span>{item.label}</span>
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => {
+              setView("closed");
+              command();
+            }}
+          >
+            <span>Command</span>
+          </button>
           <button
             type="button"
             aria-expanded={view !== "closed"}

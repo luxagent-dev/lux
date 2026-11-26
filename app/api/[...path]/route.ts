@@ -1,3 +1,4 @@
+import { sessionRequest } from "../../../src/customer-requests";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { hostedAPI, failure } from "../../../src/hosted-api";
 export const runtime = "nodejs";
@@ -18,12 +19,20 @@ async function handle(request: Request) {
         email.id === user.primaryEmailAddressId &&
         email.verification?.status === "verified",
     )?.emailAddress;
-    return await hostedAPI(request, `clerk:${userId}`, undefined, undefined, {
-      userId,
-      ...(primaryEmail ? { email: primaryEmail } : {}),
-    });
+    return await sessionRequest(request, `clerk:${userId}`, (buffered, store) =>
+      hostedAPI(buffered, `clerk:${userId}`, undefined, store, {
+        userId,
+        ...(primaryEmail ? { email: primaryEmail } : {}),
+      }),
+    );
   } catch (error) {
     return failure(error);
   }
 }
-export { handle as GET, handle as POST, handle as PUT, handle as DELETE };
+export {
+  handle as GET,
+  handle as POST,
+  handle as PUT,
+  handle as PATCH,
+  handle as DELETE,
+};

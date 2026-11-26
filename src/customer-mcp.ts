@@ -33,7 +33,7 @@ export const mcpOperations = customerGuide.operations.map(
       "/findings/team",
       "/findings/workflow",
     ].includes(path!);
-    if (method === "POST" && !readPost) {
+    if ((method === "POST" && !readPost) || method === "PATCH") {
       properties.idempotencyKey = {
         type: "string",
         minLength: 16,
@@ -63,6 +63,7 @@ export const mcpOperations = customerGuide.operations.map(
           idempotentHint:
             method === "GET" ||
             method === "PUT" ||
+            method === "PATCH" ||
             method === "DELETE" ||
             readPost,
           openWorldHint: true,

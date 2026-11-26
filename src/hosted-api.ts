@@ -1,3 +1,5 @@
+import { agentPatchSchema, agentCopySchema } from "./domain.ts";
+import { launchDefaults, launchDefaultsSchema } from "./launch-defaults.ts";
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
@@ -240,7 +242,7 @@ export async function hostedAPI(
   access?: CustomerAccess,
   sharedStore?: PostgresStore,
   identity?: { userId: string; email?: string },
-) {
+): Promise<Response> {
   const store = sharedStore || new PostgresStore(owner),
     path = new URL(request.url).pathname
       .replace(/^\/api\/v1(?=\/|$)/, "/api")
@@ -1123,8 +1125,29 @@ export async function hostedAPI(
       ),
     );
   }
+  if (path === "/api/account/launch-defaults") {
+    if (method === "GET") return send(await launchDefaults(store));
+    if (method === "PUT") {
+      const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      await store.query(
+        "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
+        [owner, JSON.stringify(settings)],
+      );
+      return send(settings);
+    }
+  }
   if (path === "/api/setup" && method === "POST") {
-    const input = setupSchema.parse(await jsonBody(request));
+    const raw = await jsonBody(request);
+    const validated = setupSchema.parse(raw);
+    const input = validated.start
+      ? setupSchema.parse({
+          ...validated,
+          agent: {
+            ...(await launchDefaults(store)),
+            ...(raw as { agent?: object }).agent,
+          },
+        })
+      : validated;
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1136,22 +1159,50 @@ export async function hostedAPI(
       403,
     );
     requireSchedulePermission(access, input.agent);
+    ensure(
+      !input.start || !access || access.scopes.includes("run"),
+      "Launching an agent requires run permission as well as write permission.",
+      403,
+    );
+    ensure(
+      !input.start ||
+        /^[A-Za-z0-9_-]{16,100}$/.test(
+          request.headers.get("idempotency-key") || "",
+        ),
+      "Supply an Idempotency-Key before launching an agent.",
+    );
     return store.transaction(async () => {
       guardLuxTestSchedule(await store.active(), input.agent);
-      const project = await store.insert(
-        "project",
-        prepareProject(
-          hostedProject(input.project),
-          await store.list("project"),
-        ),
+      const projects = await store.list("project");
+      const existing = input.reuseProject
+        ? projects.find((project) => project.origin === input.project.origin)
+        : undefined;
+      ensure(
+        !existing ||
+          (!input.project.name &&
+            !input.project.notes &&
+            !input.project.credentialEnv &&
+            !input.project.mcps.length &&
+            !input.project.references.length &&
+            !input.project.allowLocal),
+        "When reusing a project, supply only its origin. Change project settings separately.",
       );
+      const project =
+        existing ||
+        (await store.insert(
+          "project",
+          prepareProject(hostedProject(input.project), projects),
+        ));
       const agentInput = { ...input.agent, projectId: project.id };
       validateAgentProject(agentInput, project);
       const agent = await store.insert("agent", {
         ...agentInput,
         nextRunAt: initialScheduleTime(agentInput),
       });
-      return send({ project, agent }, 201);
+      const run = input.start
+        ? await enqueue(store, agent.id, false, undefined, runSource)
+        : undefined;
+      return send({ project, agent, ...(run ? { run } : {}) }, 201);
     });
   }
   if (path === "/api/quickstart/plan" && method === "POST") {
@@ -1281,6 +1332,61 @@ export async function hostedAPI(
       ],
     );
     return send({ saved: true });
+  }
+  const copyMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)\/copy$/);
+  const patchMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)$/);
+  if ((copyMatch && method === "POST") || (patchMatch && method === "PATCH")) {
+    const copying = Boolean(copyMatch);
+    const input = copying
+      ? agentCopySchema.parse(await jsonBody(request))
+      : agentPatchSchema.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const source = await store.get("agent", (copyMatch || patchMatch)![1]!);
+      ensure(
+        !copying || (!source.regression && !source.nativeRegression),
+        "Save another finding to create a regression check.",
+      );
+      const { start, ...patch } = input as z.infer<typeof agentCopySchema>;
+      ensure(
+        !start || !access || access.scopes.includes("run"),
+        "Copying and starting an agent requires run permission.",
+        403,
+      );
+      const data = agentSchema.parse({
+        ...source,
+        ...(copying
+          ? {
+              name: `${source.name} copy`.slice(0, 200),
+              intervalMinutes: 0,
+              cronExpression: undefined,
+              scheduleStartAt: undefined,
+              scheduleEndAt: undefined,
+              maxScheduledRuns: undefined,
+              maxScheduledMinutes: undefined,
+              maxScheduledCostCents: undefined,
+            }
+          : {}),
+        ...patch,
+      });
+      const url = new URL(request.url);
+      if (copying) url.pathname = url.pathname.replace(/\/[^/]+\/copy$/, "");
+      const response = await hostedAPI(
+        new Request(url, {
+          method: copying ? "POST" : "PUT",
+          headers: request.headers,
+          body: JSON.stringify(data),
+          signal: request.signal,
+        }),
+        owner,
+        access,
+        store,
+        identity,
+      );
+      if (!copying || !start) return response;
+      const agent = await response.json();
+      const run = await enqueue(store, agent.id, false, undefined, runSource);
+      return send({ agent, run }, 201);
+    });
   }
   const agentMatch = path.match(/^\/api\/agents(?:\/([a-f0-9-]+)(\/runs)?)?$/);
   if (agentMatch) {
