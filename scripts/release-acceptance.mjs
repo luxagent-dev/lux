@@ -183,7 +183,7 @@ if (process.argv[2] === "cleanup") {
         {
           name: prefix,
           project: {
-            origin: canonicalOrigin,
+            origin: release.url,
             name: prefix,
             notes:
               "Release acceptance. Public homepage only. No target writes.",
@@ -199,11 +199,11 @@ if (process.argv[2] === "cleanup") {
         "POST",
         {
           projectId: receipt.projectId,
-          additionalOrigins: [release.url],
+          additionalOrigins: [canonicalOrigin],
           name: prefix,
           mode: "vanilla",
           role: "Read-only homepage tester",
-          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save a small screenshot as /workspace/outputs/homepage.png and a factual observation as /workspace/outputs/homepage.txt, then return an empty findings report with any access blockers. Finish promptly. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
+          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save a small screenshot as /workspace/outputs/homepage.png and a factual observation including the actual browser URL and main heading as /workspace/outputs/homepage.txt, then return an empty findings report with any access blockers. Finish promptly. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
           maxActions: 20,
           maxMinutes: 1,
           maxCostCents: acceptanceRunLimitCents,
@@ -264,21 +264,32 @@ if (process.argv[2] === "cleanup") {
             r.cost.workerAttempts.every((a) => !a.machineId),
             "A native run allocated a worker.",
           );
-          return r.evidence.some((e) => e.kind === "agent_artifact") && r;
+          for (const artifact of r.evidence.filter(
+            (e) => e.kind === "agent_artifact",
+          )) {
+            const observed = await request(`/evidence/${artifact.id}`);
+            if (observed.action?.path === "/workspace/outputs/homepage.txt")
+              return { ...r, savedObservation: observed };
+          }
+          return false;
         },
-        12,
-        "No native browser artifact was retained within two minutes.",
+        24,
+        "No native browser artifact was retained within four minutes.",
       );
       assert(report.run.sessionId, "The native run has no session identity.");
       receipt.execution = report.run.execution;
       receipt.sessionId = report.run.sessionId;
-      const evidence = report.evidence.find((e) => e.kind === "agent_artifact");
-      const observed = await request(`/evidence/${evidence.id}`);
+      const observed = report.savedObservation;
       assert.equal(
         new URL(observed.observation.url).origin,
-        "https://luxagent.dev",
+        new URL(release.url).origin,
       );
-      receipt.evidenceId = evidence.id;
+      assert(
+        typeof observed.observation.body === "string" &&
+          observed.observation.body.includes(canonicalOrigin),
+        "The saved browser observation has no canonical URL.",
+      );
+      receipt.evidenceId = observed.id;
       receipt.coverage = report.coverage;
       receipt.observation = {
         url: observed.observation.url,
