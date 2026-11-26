@@ -10,6 +10,7 @@ import {
   continuationSchema,
 } from "./domain.ts";
 import { MODELS } from "./models.ts";
+import { EXECUTIONS } from "./execution.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 import { scopes } from "./customer-access.ts";
 
@@ -18,6 +19,9 @@ export const customerGuide = {
   basePath: "/api/v1",
   model: MODEL,
   models: MODELS,
+  executions: EXECUTIONS,
+  executionSelection:
+    'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: read GET /agents/{id}, then PUT /agents/{id} with the saved assignment and the selected model and execution. API and MCP use the same agent schema. Model usage still uses your OpenAI key.',
   modelSelection:
     "Set model on an agent to gpt-6.2-sol, gpt-6-luna, gpt-6.1-sol, or gpt-6.1-terra. Omit it for GPT-6.2 Sol. New runs save the model and price snapshot. Preflight checks access before a run starts.",
   authentication:
@@ -25,7 +29,7 @@ export const customerGuide = {
   scopes,
   defaults: { ...DEFAULT_TEST, intervalMinutes: 0 },
   openaiKey:
-    "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Stop runs and wait for session cleanup before replacing or deleting the key. All new runs use native OpenAI agents and OpenAI-hosted sandboxes billed to this key. Prepaid runs and new credit purchases have been removed. Historical balances and receipts remain readable.",
+    "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Stop runs and wait for session cleanup before replacing or deleting the key. Model usage and OpenAI-hosted sandboxes are billed to this key. Local workers use Podman without a hosted sandbox charge. Prepaid runs and new credit purchases have been removed. Historical balances and receipts remain readable.",
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:

@@ -1,5 +1,6 @@
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { DEFAULT_MODEL, MODEL_IDS, MODELS } from "./models.ts";
+import { EXECUTION_IDS, EXECUTIONS } from "./execution.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
   LabelBuilder,
@@ -25,7 +26,7 @@ export const settingsSections = [
   { value: "rules", label: "Scope" },
   { value: "guardrails", label: "Guardrails" },
   { value: "budget", label: "Limits and mode" },
-  { value: "model", label: "Model" },
+  { value: "model", label: "Model and execution" },
   { value: "tool-list", label: "MCP tools" },
   { value: "timing", label: "Schedule" },
   { value: "schedule", label: "Interval and windows" },
@@ -139,12 +140,20 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         ),
       );
   } else if (section === "model") {
-    modal.setTitle("Choose a model").addLabelComponents(
+    modal.setTitle("Model and execution").addLabelComponents(
       select(
         "model",
         "Model for new runs",
         MODEL_IDS.map((id) => [id, MODELS[id].name] as const),
         [agent.model || DEFAULT_MODEL],
+      ),
+      select(
+        "execution",
+        "Execution for new runs",
+        EXECUTION_IDS.map((id) => [id, EXECUTIONS[id]] as const),
+        [agent.execution || "openai_hosted"],
+        false,
+        "Local workers require a local Lux instance with Podman.",
       ),
     );
   } else if (section === "guardrails") {
@@ -565,7 +574,12 @@ export function agentFormCommand(
                           ).filter((event) => one(event) === "true"),
                         }
                       : section === "model"
-                        ? { model: one("model") }
+                        ? {
+                            model: one("model"),
+                            ...(selections("execution").length
+                              ? { execution: one("execution") }
+                              : {}),
+                          }
                         : {
                             mcpTools: [0, 1, 2, 3].flatMap((i) =>
                               get(`tools${i}`)

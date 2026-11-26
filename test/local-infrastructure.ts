@@ -4,7 +4,7 @@ import "./offline-openai.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import {
   S3Client,
@@ -63,8 +63,8 @@ await migrate(pool);
 const owner = `clerk:user_local_${randomUUID().replaceAll("-", "")}`,
   store = new PostgresStore(owner);
 const workers = new Podman();
-// The production dispatcher never launches workers. These fixtures represent
-// allocations that existed before migration and still need compatible cleanup.
+// Legacy allocations still need compatible cleanup. The final report case
+// separately exercises explicit local execution through public admission.
 async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
   const run = await nativeEnqueue(...args);
   assert.equal(run.execution, "openai_hosted");
@@ -121,11 +121,18 @@ class ScriptedAPI extends AgentsAPI {
     _tools: Parameters<AgentsAPI["create"]>[1],
     _input: string,
     runId: string,
+    _attempt?: string,
+    model = MODEL,
   ) {
     assertPrivate(_instructions);
     assertPrivate(_input);
     const id = `session-${randomUUID()}`;
     const savedRun = await store.get("run", runId);
+    assert.equal(
+      model,
+      savedRun.model,
+      "The worker must request the saved model.",
+    );
     if (savedRun.continuation && savedRun.phase === "explore")
       assert.match(_input, /Continue the saved test/);
     sessions.set(id, {
@@ -379,7 +386,7 @@ class ScriptedAPI extends AgentsAPI {
     const step = sequence[session.step];
     return {
       id,
-      agent: { model: MODEL },
+      agent: { model: run.model || MODEL },
       status: session.status,
       required_actions:
         session.status === "running" && step
@@ -988,15 +995,19 @@ try {
       mode: "first",
       projectId: project.id,
       name: "Report recovery",
+      execution: "local_worker",
+      model: "gpt-6-luna",
       task: "Try the login and independently verify a defect",
       maxMinutes: 3,
       maxCostCents: 100,
       stopOnFinding: true,
     }),
   );
-  const reportRun = await enqueue(store, reportAgent.id);
+  const reportRun = await nativeEnqueue(store, reportAgent.id);
+  assert.equal(reportRun.execution, "local_worker");
+  assert.equal(reportRun.model, "gpt-6-luna");
   await store.update("agent", agent.id, { intervalMinutes: 0 });
-  await launchHistorical(reportRun);
+  await dispatch(workers, api);
   await until(
     async () => {
       const current = await store.get("run", reportRun.id);
@@ -1035,6 +1046,24 @@ try {
   );
   await dispatch(workers, api, false);
   assert.equal((await workers.list()).length, 0);
+  await mkdir("test-results/execution-parity", { recursive: true });
+  await writeFile(
+    "test-results/execution-parity/podman-receipt.json",
+    JSON.stringify(
+      {
+        passed: true,
+        execution: reportRun.execution,
+        model: reportRun.model,
+        compute: "real Podman",
+        provider: "synthetic",
+        status: "completed",
+        findingStatus: reportFindings[0]!.status,
+        workersRemoved: true,
+      },
+      null,
+      2,
+    ),
+  );
   await writeFile(
     "/tmp/lux-report-worker-recovery.json",
     JSON.stringify({

@@ -20,6 +20,7 @@ import { validateSchedule } from "./schedule.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 
 import { MODEL_IDS } from "./models.ts";
+import { EXECUTION_IDS } from "./execution.ts";
 export { DEFAULT_MODEL as MODEL } from "./models.ts";
 export class UserError extends Error {
   status: number;
@@ -166,6 +167,12 @@ export const runStartSchema = z
   .strict();
 
 const agentFields = {
+  execution: z
+    .enum(EXECUTION_IDS)
+    .optional()
+    .describe(
+      "Execution for new runs: openai_hosted (default) or local_worker. Local workers require a local Lux instance with Podman; unavailable execution never falls back to hosted compute.",
+    ),
   model: z
     .enum(MODEL_IDS)
     .optional()
@@ -415,7 +422,7 @@ export const ACTIVE: RunState[] = [
   "blocked",
 ];
 export interface Run extends RecordBase {
-  execution?: "openai_hosted";
+  execution?: "openai_hosted" | "local_worker";
   nativeCheck?: NativeCheck;
   nativeArtifactsSaved?: string;
   nativeCleanupAttempts?: number;

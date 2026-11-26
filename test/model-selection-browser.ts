@@ -212,6 +212,38 @@ try {
       await audit(`${width}-${theme}-access-error`);
       await page.keyboard.press("Escape");
       preflightError = false;
+      await page.goto(`${app.origin}/#agent/${agent.id}`);
+      await page
+        .getByRole("combobox", { name: "Execution", exact: true })
+        .selectOption("local_worker");
+      await page.waitForFunction(
+        async ({ url, id }) =>
+          (await (await fetch(url)).json()).agents.find(
+            (a: { id: string }) => a.id === id,
+          )?.execution === "local_worker",
+        { url: `${app.origin}/api/state`, id: agent.id },
+      );
+      await page.reload();
+      await page
+        .getByRole("combobox", { name: "Execution", exact: true })
+        .waitFor();
+      assert.equal(
+        await page
+          .getByRole("combobox", { name: "Execution", exact: true })
+          .inputValue(),
+        "local_worker",
+      );
+      await audit(`${width}-${theme}-local-worker-selected`);
+      await page
+        .getByRole("combobox", { name: "Execution", exact: true })
+        .selectOption("openai_hosted");
+      await page.waitForFunction(
+        async ({ url, id }) =>
+          (await (await fetch(url)).json()).agents.find(
+            (a: { id: string }) => a.id === id,
+          )?.execution === "openai_hosted",
+        { url: `${app.origin}/api/state`, id: agent.id },
+      );
     }
   await writeFile(
     `${output}/report.json`,

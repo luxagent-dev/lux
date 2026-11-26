@@ -48,7 +48,7 @@ import type { Agent, Project, Run, Activity, Finding } from "./domain.ts";
 import { safeText } from "./discord-text.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import type { ChatAgent } from "./chat-run.ts";
-import { chatAgentHasLimits } from "./chat-preview.ts";
+import { chatAgentHasLimits, executionSummary } from "./chat-preview.ts";
 
 export type DiscordCard =
   | {
@@ -226,6 +226,7 @@ export function renderDiscord(
     card.addTextDisplayComponents(
       text(`### ${clean(agent.name, 150)}`),
       text(clean(agent.task, 1800)),
+      text(clean(executionSummary(agent), 200)),
     );
     if (ready) {
       const duration = runDuration(agent.maxMinutes);

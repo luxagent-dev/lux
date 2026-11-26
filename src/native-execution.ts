@@ -20,10 +20,11 @@ export const nativeExecution = (
   run: Pick<Run, "execution" | "snapshot"> & Partial<Pick<Run, "fixCheck">>,
 ) =>
   run.execution === "openai_hosted" ||
-  (run.snapshot.agent.mode === "vanilla" &&
+  (run.execution !== "local_worker" &&
+    run.snapshot.agent.mode === "vanilla" &&
     !("fixCheck" in run && run.fixCheck));
 export const NATIVE_RUN_SQL =
-  "(data->>'execution'='openai_hosted' OR (data->'snapshot'->'agent'->>'mode'='vanilla' AND NOT data ? 'fixCheck'))";
+  "(data->>'execution'='openai_hosted' OR (data->>'execution' IS DISTINCT FROM 'local_worker' AND data->'snapshot'->'agent'->>'mode'='vanilla' AND NOT data ? 'fixCheck'))";
 const text = z.string().trim().min(1).max(12000);
 export const nativeCheckReportSchema = z
   .object({
