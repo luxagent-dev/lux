@@ -207,7 +207,7 @@ test("real batch selection shares one reservation for the newest checked pending
     assert.deepEqual(selected.prs, [1, 2]);
     assert.equal(selected.sha, "2".repeat(40));
     assert.equal(selected.integrationRunId, 2);
-    assert.equal(selected.acceptanceReservedMicros, 100000);
+    assert.equal(selected.acceptanceReservedMicros, 250000);
     await execute();
     assert.deepEqual(
       JSON.parse(await readFile(join(dir, "release-selection.json"), "utf8")),

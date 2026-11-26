@@ -53,7 +53,7 @@ await Promise.all(
       );
       assert(
         detail.availableUsdMicros >= acceptanceRunLimitMicros,
-        "The acceptance account needs $0.10. No automatic purchase is made.",
+        `The acceptance account needs $${(acceptanceRunLimitMicros / 1000000).toFixed(2)}. No automatic purchase is made.`,
       );
     }
   }),
