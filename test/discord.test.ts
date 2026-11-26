@@ -1,3 +1,4 @@
+import { discordMessageResponse } from "../src/discord-components.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -27,6 +28,28 @@ import type { RunReport } from "../src/discord-commands.ts";
 const agentId = "11111111-1111-4111-8111-111111111111",
   projectId = "22222222-2222-4222-8222-222222222222",
   runId = "33333333-3333-4333-8333-333333333333";
+
+// Protocol failures: a long result exceeds Discord's plain-message limit,
+// components lack their required flag, or replies can ping other users.
+test("connected command replies carry long results in native components", () => {
+  const long = "x".repeat(2800);
+  const response = discordMessageResponse(
+    { text: long },
+    "https://lux.test",
+    "message-1",
+  );
+  assert(!("content" in response));
+  assert.equal(response.flags, MessageFlags.IsComponentsV2);
+  assert.deepEqual(response.allowedMentions, { parse: [], repliedUser: false });
+  const payload = JSON.parse(JSON.stringify(response));
+  const text = payload.components
+    .flatMap(
+      (item: { components?: { content?: string }[] }) => item.components || [],
+    )
+    .map((item: { content?: string }) => item.content || "")
+    .join("");
+  assert(text.includes(long));
+});
 
 test("Discord mentions and identity boundaries reject other users, bots, channels, guilds and DMs", () => {
   const config = { guildId: "guild", channelId: "channel", userId: "owner" };
