@@ -600,17 +600,14 @@ export function Dashboard({
     )
       return setNotice("This run’s project is no longer available.");
     const regression = state.agents.find(
-      (agent) => agent.id === next.id && agent.regression,
+      (agent) =>
+        agent.id === next.id && (agent.regression || agent.nativeRegression),
     );
     if (regression) return setRegressionEditorId(regression.id);
     setEditor(next);
   };
   const start = (agentId: string) => {
-    if (
-      state?.hosted &&
-      !state.keyPresent &&
-      !state.agents.find((agent) => agent.id === agentId)?.regression
-    )
+    if (state?.hosted && !state.keyPresent)
       setDialog(state.prepaid ? "billing" : "openai");
     else if (!preflightRef.current) {
       preflightRef.current = agentId;
@@ -1531,7 +1528,10 @@ function AgentRow({
             state.projects.find((project) => project.id === agent.projectId)
               ?.name
           }{" "}
-          · {agent.regression ? "Regression test" : agent.role}
+          ·{" "}
+          {agent.regression || agent.nativeRegression
+            ? "Regression test"
+            : agent.role}
         </span>
         {agent.scheduleDisabledReason ? (
           <span className="sub">
@@ -1645,9 +1645,11 @@ function AgentView({
             variant="secondary"
             onClick={() => openEditor({ type: "agent", id })}
           >
-            {agent.regression ? "Edit test settings" : "Edit assignment"}
+            {agent.regression || agent.nativeRegression
+              ? "Edit test settings"
+              : "Edit assignment"}
           </Button>
-          {!agent.regression ? (
+          {!(agent.regression || agent.nativeRegression) ? (
             <Button
               variant="secondary"
               onClick={() => openEditor({ type: "agent", id, copy: true })}
@@ -1716,7 +1718,7 @@ function AgentView({
               ["Schedule", scheduleText(agent)],
             ]}
           />
-          {!agent.regression ? (
+          {!(agent.regression || agent.nativeRegression) ? (
             <>
               <label className="model-choice">
                 Model
@@ -1742,11 +1744,11 @@ function AgentView({
                 Standard model rates per million tokens: $
                 {MODELS[agent.model || DEFAULT_MODEL].input / 1000000} input and
                 ${MODELS[agent.model || DEFAULT_MODEL].output / 1000000} output.
-                Lux credits include a 30% service charge.
+                OpenAI bills model and sandbox usage to your key.
               </p>
             </>
           ) : (
-            <p>No model calls.</p>
+            <p>The native agent checks the saved expectation.</p>
           )}
           {agent.mode !== "vanilla" ? <h3>Scope</h3> : null}
           {agent.mode !== "vanilla"
@@ -1760,6 +1762,16 @@ function AgentView({
                 </p>
               ))
             : null}
+          {agent.nativeRegression ? (
+            <>
+              <h3>Saved expectation</h3>
+              <p>{agent.nativeRegression.expected}</p>
+              <p>{agent.nativeRegression.steps}</p>
+              <Link href={`#finding/${agent.nativeRegression.findingId}`}>
+                Original finding
+              </Link>
+            </>
+          ) : null}
           {agent.regression ? (
             <>
               <h3>Saved assertion</h3>
@@ -2678,7 +2690,7 @@ function FindingView({
             />
           </DeferredContent>
         ) : null}
-        {canVerify && finding.status === "confirmed" ? (
+        {canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
           <DeferredContent>
             <Repairs
               key={finding.id}
@@ -2989,9 +3001,10 @@ function FindingResolution({
   act: (action: () => Promise<void>) => Promise<void>;
   closeActions: () => void;
 }) {
-  if (finding.status !== "confirmed") return null;
+  if (!["confirmed", "suspected"].includes(finding.status)) return null;
   const regression = state.agents.find(
-    (agent) => agent.regression?.findingId === finding.id,
+    (agent) =>
+      (agent.nativeRegression || agent.regression)?.findingId === finding.id,
   );
   const latest = state.runs.find((run) => run.id === finding.fixRunId);
   const active = latest && !terminalRun(latest.state);
@@ -3078,37 +3091,38 @@ function RunView(
   const confirmedCount = detail.findings.filter(
     (finding) => finding.status === "confirmed",
   ).length;
-  const outcome = run.fixCheck
-    ? run.snapshot.agent.regression
-      ? `Regression ${regressionOutcome(run)}`
-      : run.fixResult?.status === "fixed"
-        ? "Fix verified"
-        : run.fixResult?.status === "still_failing"
-          ? "Bug still reproduces"
-          : run.state === "failed"
-            ? "Fix check failed"
-            : run.state === "blocked"
-              ? "Fix check blocked"
-              : run.state === "paused"
-                ? "Fix check paused"
-                : terminalRun(run.state)
-                  ? "Fix check completed"
-                  : "Checking the fix"
-    : confirmedCount
-      ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}`
-      : run.state === "completed"
-        ? "No confirmed bugs found"
-        : run.state === "failed"
-          ? "Testing failed"
-          : run.state === "blocked"
-            ? "Testing blocked"
-            : run.state === "stopped"
-              ? "Testing stopped"
-              : run.state === "queued"
-                ? "Waiting to start"
+  const outcome =
+    run.fixCheck || run.nativeCheck
+      ? run.snapshot.agent.regression
+        ? `Regression ${regressionOutcome(run)}`
+        : run.fixResult?.status === "fixed"
+          ? "Fix verified"
+          : run.fixResult?.status === "still_failing"
+            ? "Bug still reproduces"
+            : run.state === "failed"
+              ? "Fix check failed"
+              : run.state === "blocked"
+                ? "Fix check blocked"
                 : run.state === "paused"
-                  ? "Testing paused"
-                  : "Testing in progress";
+                  ? "Fix check paused"
+                  : terminalRun(run.state)
+                    ? "Fix check completed"
+                    : "Checking the fix"
+      : confirmedCount
+        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}`
+        : run.state === "completed"
+          ? "No confirmed bugs found"
+          : run.state === "failed"
+            ? "Testing failed"
+            : run.state === "blocked"
+              ? "Testing blocked"
+              : run.state === "stopped"
+                ? "Testing stopped"
+                : run.state === "queued"
+                  ? "Waiting to start"
+                  : run.state === "paused"
+                    ? "Testing paused"
+                    : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     ["paused", "blocked"].includes(run.state) &&
@@ -3176,6 +3190,7 @@ function RunView(
           </Button>
           {run.state === "completed" &&
           !run.fixCheck &&
+          !run.nativeCheck &&
           state.agents.some((agent) => agent.id === run.agentId) ? (
             <>
               <RunButton
@@ -3189,6 +3204,7 @@ function RunView(
           ) : null}
           {["stopped", "blocked"].includes(run.state) &&
           !run.fixCheck &&
+          !run.nativeCheck &&
           !hasFixedRunBudget(run) &&
           detail.worker &&
           !detail.evidenceExpired ? (
@@ -3242,6 +3258,7 @@ function RunView(
             <DropdownMenu.Content align="end">
               {run.state === "completed" &&
               !run.fixCheck &&
+              !run.nativeCheck &&
               state.agents.some((agent) => agent.id === run.agentId) ? (
                 <DropdownMenu.Item
                   icon={<EditIcon />}
@@ -3397,7 +3414,9 @@ function RunView(
             ) : null}
             {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>
-          {!run.fixCheck && ["running", "verifying"].includes(run.state) ? (
+          {!run.fixCheck &&
+          !run.nativeCheck &&
+          ["running", "verifying"].includes(run.state) ? (
             <MessageForm
               run={run}
               request={request}
@@ -3707,6 +3726,28 @@ function RunOverview({
   setDisclosure: (name: string, open: boolean) => void;
 }) {
   const { run, findings, coverage, evidence } = detail;
+  if (run.execution === "openai_hosted" && (run.nativeCheck || run.fixCheck)) {
+    const source = run.nativeCheck || run.fixCheck!;
+    return (
+      <LayerCard className="panel">
+        <h3>
+          {run.snapshot.agent.nativeRegression || run.snapshot.agent.regression
+            ? "Regression check"
+            : "Fix check"}
+        </h3>
+        <StatusBadge
+          value={
+            run.fixResult?.status ||
+            (terminalRun(run.state) ? "inconclusive" : "pending")
+          }
+        />
+        <p>
+          {run.nativeCheck?.expected || JSON.stringify(run.fixCheck!.assertion)}
+        </p>
+        <BackLink href={`#run/${source.sourceRunId}`}>Original run</BackLink>
+      </LayerCard>
+    );
+  }
   if (run.fixCheck) {
     const comparison = run.fixResult?.comparison;
     return (

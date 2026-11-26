@@ -1,10 +1,15 @@
+import { historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { enqueue, continueRun, usageLedger } from "../src/hosted-runs.ts";
+import {
+  enqueue as nativeEnqueue,
+  continueRun,
+  usageLedger,
+} from "../src/hosted-runs.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { createLux } from "./local-server.ts";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -746,6 +751,16 @@ test(
       assert.equal(input.coverage[0].id, coverage.id);
       assert.equal(input.allowance.maxCostCents, 200);
       assert.match(input.instruction, /fresh identity/);
+      assert.equal(continued.execution, "openai_hosted");
+      assert.equal(
+        (
+          await store.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+            run.id,
+          ])
+        ).rows[0].state,
+        "retired",
+      );
+      await historicalWorker(store, continued, true);
       const job = (
         await store.query("SELECT * FROM lux_jobs WHERE run_id=$1", [run.id])
       ).rows[0];
@@ -916,6 +931,7 @@ test(
       assert.equal(verificationInput.candidate.id, candidate.id);
       assert.equal(verificationInput.allowance.actionLimit, 1040);
       assert.match(verificationInput.instruction, /fresh identity/);
+      await historicalWorker(store, verifying, true);
       // An authenticated heartbeat waiting for the account lock must not cross attempts.
       let delayedHeartbeat!: Promise<void>;
       await store.update("run", run.id, { state: "stopped" });
@@ -982,3 +998,7 @@ test(
     }
   },
 );
+
+async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
+  return historicalWorker(args[0], await nativeEnqueue(...args));
+}

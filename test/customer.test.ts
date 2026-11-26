@@ -303,7 +303,7 @@ test(
             [owner],
           )
         ).rowCount,
-        1,
+        0,
       );
       await store.query(
         "UPDATE lux_jobs SET state='retired',token_hash='' WHERE owner=$1 AND run_id=$2",

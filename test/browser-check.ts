@@ -1967,11 +1967,9 @@ try {
   );
   await billingPage.goto(`${app.origin}/?billing=setup`);
   await billingPage
-    .getByRole("button", { name: "Add card and pay $5", exact: true })
+    .getByRole("heading", { name: "Past credits", exact: true })
     .waitFor();
-  await billingPage
-    .getByText("No automatic recharge.", { exact: true })
-    .waitFor();
+  await billingPage.getByText("No past purchases.", { exact: true }).waitFor();
   await billingPage.screenshot({
     path: "/tmp/lux-card-start-mobile.png",
     animations: "disabled",
