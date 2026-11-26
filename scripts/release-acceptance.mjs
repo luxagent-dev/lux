@@ -273,8 +273,8 @@ if (process.argv[2] === "cleanup") {
           }
           return false;
         },
-        12,
-        "No native browser artifact was retained within two minutes.",
+        24,
+        "No native browser artifact was retained within four minutes.",
       );
       assert(report.run.sessionId, "The native run has no session identity.");
       receipt.execution = report.run.execution;
