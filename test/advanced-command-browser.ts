@@ -150,10 +150,10 @@ try {
       .getByRole("status")
       .filter({ hasText: "Command completed" })
       .waitFor();
-    await page
-      .getByRole("status")
-      .filter({ hasText: "Command completed" })
-      .click();
+    assert(
+      await page.locator(".command-result pre").isVisible(),
+      "Results must be readable without another action",
+    );
     await audit(`${width}-result`);
     await command.fill("api GET //evil.test");
     await command.press("Enter");

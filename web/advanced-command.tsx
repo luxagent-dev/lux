@@ -139,7 +139,7 @@ export function AdvancedCommand({
         </div>
       ) : null}
       {result.state === "success" ? (
-        <details className="command-result">
+        <details className="command-result" open>
           <summary>
             <span role="status">Command completed</span>
           </summary>
