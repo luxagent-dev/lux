@@ -127,6 +127,9 @@ try {
       assert(stored && !stored.includes(original));
       await audit(`${width}-connection-error`);
       await page.reload();
+      // A reload can finish before the app mounts and installs its shortcut.
+      // Focusing the rendered entry also keeps keyboard input in the page.
+      await page.getByRole("button", { name: "Command", exact: true }).focus();
       await page.keyboard.press("Control+k");
       await command.fill(original);
     }
