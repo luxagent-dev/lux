@@ -1,3 +1,4 @@
+import { historicalWorker } from "./historical-worker.ts";
 import assert from "node:assert/strict";
 import { lookup } from "node:dns/promises";
 import { spawn } from "node:child_process";
@@ -54,6 +55,8 @@ function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
   const data = `${header}.${payload}`;
   return `${data}.${sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")}`;
 }
+const encryptionKey = randomBytes(32).toString("base64");
+process.env.LUX_ENCRYPTION_KEY = encryptionKey;
 const child = spawn(
   process.execPath,
   [
@@ -85,7 +88,7 @@ const child = spawn(
         .export({ type: "spki", format: "pem" })
         .toString(),
       APP_ORIGIN: origin,
-      LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      LUX_ENCRYPTION_KEY: encryptionKey,
       CRON_SECRET: randomBytes(32).toString("hex"),
       GITHUB_APP_WEBHOOK_SECRET: "local-github-webhook-test",
     },
@@ -898,6 +901,19 @@ try {
     .waitFor();
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  // New browser admissions are native; retain a historical allocation below to
+  // exercise the migration's worker cleanup and continuation compatibility.
+  const fixtureStore = new PostgresStore(owner, pool);
+  const admitted = (await fixtureStore.list("run"))[0]!;
+  assert.equal(admitted.execution, "openai_hosted");
+  assert.equal(
+    (await pool.query("SELECT 1 FROM lux_jobs WHERE run_id=$1", [admitted.id]))
+      .rowCount,
+    0,
+  );
+  await historicalWorker(fixtureStore, admitted);
+  await page.reload({ waitUntil: "domcontentloaded" });
+
   assert(await page.locator("#preflight-dialog").isHidden());
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
@@ -916,9 +932,8 @@ try {
   await page
     .getByRole("button", { name: "Close Save target credential", exact: true })
     .click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+    .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
@@ -926,13 +941,23 @@ try {
   assert(
     await page.getByText("Model sessions started", { exact: true }).isHidden(),
   );
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  if (
+    (await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .getAttribute("aria-pressed")) !== "true"
+  )
+    await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   await refreshVisiblePage();
   assert.match(
-    await page.locator(".detail-head").innerText(),
-    /0 \/ 1000 actions/,
+    await page
+      .locator(".facts")
+      .allTextContents()
+      .then((items) => items.join(" ")),
+    /0 \/ 1000/,
   );
   const stoppingRunUrl = page.url();
   let releaseUsage!: () => void, usageRequested!: () => void;
@@ -993,7 +1018,7 @@ try {
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(
     await page
-      .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+      .getByRole("button", { name: "Stop and clean up", exact: true })
       .isHidden(),
   );
   try {
@@ -1038,9 +1063,16 @@ try {
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.run-row").first().click();
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  if (
+    (await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .getAttribute("aria-pressed")) !== "true"
+  )
+    await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .click();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
-  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Findings", exact: true }).click();
   const records = await pool.query(
     "SELECT data FROM lux_records WHERE owner=$1 AND kind='run'",
     [owner],
@@ -1054,7 +1086,9 @@ try {
     [owner],
   );
   await refreshVisiblePage();
-  await page.getByRole("heading", { name: "Stopped", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { name: "Testing stopped", exact: true })
+    .waitFor();
   await cleanupCard.getByText(/Cleanup pending/).waitFor();
   await pool.query("UPDATE lux_jobs SET state='blocked' WHERE owner=$1", [
     owner,
@@ -1123,7 +1157,15 @@ try {
   const continuedBody = await continuedResponse.json();
   assert.equal(continuedBody.id, continuedId);
   assert.equal(continuedBody.continuation.actionLimit, 20);
-  assert.deepEqual(continuedBody.snapshot, records.rows[0]!.data.snapshot);
+  assert.deepEqual(
+    continuedBody.snapshot.project,
+    records.rows[0]!.data.snapshot.project,
+  );
+  assert.equal(
+    continuedBody.snapshot.agent.task,
+    records.rows[0]!.data.snapshot.agent.task,
+  );
+  assert.equal(continuedBody.execution, "openai_hosted");
   await writeFile(
     "/tmp/lux-blocked-continuation-browser.json",
     JSON.stringify({

@@ -141,10 +141,11 @@ try {
     await page.goto(`${app.origin}/#run/${run.id}`);
     const draft = page.getByLabel("Instructions for agent");
     await draft.fill("Keep this unsent instruction.");
+    await page.getByRole("tab", { name: "Activity", exact: true }).click();
     await page.getByRole("tab", { name: "Trace", exact: true }).click();
     await page.getByRole("button", { name: "Reload", exact: true }).waitFor();
     assert.equal(await draft.inputValue(), "Keep this unsent instruction.");
-    await page.getByRole("tab", { name: "Overview", exact: true }).click();
+    await page.getByRole("tab", { name: "Findings", exact: true }).click();
     assert.equal(await draft.inputValue(), "Keep this unsent instruction.");
     await page.screenshot({
       path: `artifacts/performance/draft-recovery-${width}.png`,

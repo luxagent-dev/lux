@@ -109,7 +109,7 @@ test("Discord approval separates the brief and limits without a Help row", () =>
     );
   const payload = render();
   const encoded = JSON.stringify(payload);
-  assert.match(encoded, /### Start Dailyο/);
+  assert.match(encoded, /### Dailyο/);
   assert.match(
     encoded,
     /\[trainrot\.vercel\.app\]\(https:\/\/trainrot\.vercel\.app\/\)/,
@@ -122,7 +122,14 @@ test("Discord approval separates the brief and limits without a Help row", () =>
   assert.match(encoded, /\$1\.00/);
   assert.doesNotMatch(encoded, /1440 minutes|Start agent|"Help"/);
   const parts = payload.components[0]!.components;
-  assert(parts.some((part) => part.type === 14));
+  const approval = parts.find((part) => part.type === 1);
+  assert(approval);
+  assert.deepEqual(
+    approval.components.map((control) =>
+      control.type === 2 && "label" in control ? control.label : undefined,
+    ),
+    ["Start run", "Cancel"],
+  );
   assert.equal(parts.filter((part) => part.type === 1).length, 1);
   assert(
     hasDiscordReceipt({ components: payload.components }, `chat-${messageId}`),

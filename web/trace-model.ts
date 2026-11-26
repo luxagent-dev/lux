@@ -132,7 +132,8 @@ export function describeTrace(item: Evidence, related: Evidence[] = []) {
         ? `Exit code ${exitCode}`
         : step?.status === "failed"
           ? "Failed"
-          : description?.result === "Action recorded" &&
+          : (!description?.result ||
+                description.result === "Action recorded") &&
               evidence?.kind === "browser"
             ? "Page recorded"
             : description?.result ||

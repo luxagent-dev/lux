@@ -209,6 +209,53 @@ try {
     await page.getByRole("button", { name: "Lux home", exact: true }).click();
     await page.waitForURL("**/#feed");
   }
+  await page.unroute("**/api/state*");
+  await page.unroute("**/api/findings/workspaces");
+  const {
+    id: _id,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    ...original
+  } = app.store.get("run", run.id);
+  const native = app.store.insert("run", {
+    ...original,
+    execution: "openai_hosted",
+    state: "completed",
+    snapshot: {
+      ...original.snapshot,
+      agent: { ...original.snapshot.agent, mode: "vanilla" },
+    },
+    nativeCheck: {
+      findingId: app.store.list("finding")[0]!.id,
+      sourceRunId: run.id,
+      surface: "https://docs.example.test/editor",
+      expected: "Saved text stays after two reloads.",
+      actual: "Saved text was missing.",
+      steps: "Save a document and reload twice.",
+    },
+    fixResult: { status: "fixed", evidenceId: "native-check-evidence" },
+    vanillaResult:
+      "fixed: Saved text stayed after two reloads.\nTwo fresh document loads retained the saved text.",
+  });
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 960 });
+    await page.goto(`${app.origin}/#run/${native.id}`);
+    await page
+      .getByRole("heading", { name: "Fix check", exact: true })
+      .waitFor();
+    await page
+      .getByText("Saved text stays after two reloads.", { exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByText("Replays the saved test without model calls.", {
+          exact: true,
+        })
+        .count(),
+      0,
+    );
+    await audit(`native-fix-check-${width}`);
+  }
   assert.deepEqual(errors, []);
   await writeFile(
     `${output}/receipt.json`,
@@ -223,6 +270,7 @@ try {
           "completed",
           "failed",
           "populated",
+          "native fix check",
         ],
         reports: reports.length,
       },

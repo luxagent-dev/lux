@@ -40,14 +40,16 @@ test(
       CLERK_SECRET_KEY: "test",
       CLERK_WEBHOOK_SIGNING_SECRET: "test",
       CRON_SECRET: "test",
-      FLY_APP: "test",
-      FLY_API_TOKEN: "test",
-      FLY_IMAGE: `registry.fly.io/test@sha256:${"a".repeat(64)}`,
+      FLY_APP: "",
+      FLY_API_TOKEN: "",
+      FLY_IMAGE: "",
     });
     const pool = database();
     const store = new PostgresStore(`clerk:journey_${randomUUID()}`);
     const calls: string[] = [];
     let status = "running";
+    let checking = false;
+    let sessionId = "journey-session";
     const usage = {
       input_tokens: 100,
       input_tokens_details: { cached_tokens: 0 },
@@ -91,6 +93,21 @@ test(
             ),
           );
         }
+        if (path.endsWith("/artifacts"))
+          return Response.json({
+            data: [
+              {
+                id: "artifact-home",
+                session_id: sessionId,
+                turn_id: "turn",
+                path: "/workspace/outputs/reproduction.txt",
+                size_bytes: 32,
+              },
+            ],
+            has_more: false,
+          });
+        if (path.endsWith("/artifacts/artifact-home/content"))
+          return new Response("Reloaded twice: apartment missing");
         if (path.endsWith("/items"))
           return Response.json({
             data: [
@@ -103,7 +120,18 @@ test(
                 content: [
                   {
                     type: "output_text",
-                    text: JSON.stringify({ findings: [finding], blockers: [] }),
+                    text: JSON.stringify(
+                      checking
+                        ? {
+                            status: "fixed",
+                            expected: finding.expected,
+                            actual: "Apartment 4B remains after two reloads.",
+                            steps: finding.steps,
+                            evidence: "Two fresh address reloads retained 4B.",
+                            blockers: [],
+                          }
+                        : { findings: [finding], blockers: [] },
+                    ),
                   },
                 ],
               },
@@ -115,7 +143,7 @@ test(
             data: [{ id: "turn", status: "completed", usage }],
             has_more: false,
           });
-        return Response.json({ id: "journey-session", status, usage });
+        return Response.json({ id: sessionId, status, usage });
       },
     );
     const api = new AgentsAPI("sk-test-never-real");
@@ -204,13 +232,78 @@ test(
         feed.items[0].evidenceIds[0],
       );
       assert.equal(evidence.observation.body, finding.evidence);
+      assert(
+        (await store.forRun("evidence", run.id)).some(
+          (e) => e.kind === "agent_artifact",
+        ),
+      );
+      for (const mode of ["first", "coverage"] as const) {
+        const agent = await store.insert("agent", {
+          ...setup.agent,
+          id: undefined,
+          name: `Saved ${mode}`,
+          mode,
+        });
+        const response = await request(`/agents/${agent.id}/runs`, {});
+        assert.equal(response.status, 201);
+        const migrated = await response.json();
+        assert.equal(migrated.execution, "openai_hosted");
+        assert.equal(migrated.snapshot.agent.mode, "vanilla");
+        assert.equal(
+          (
+            await store.query(
+              "SELECT count(*)::int AS count FROM lux_jobs WHERE run_id=$1",
+              [migrated.id],
+            )
+          ).rows[0].count,
+          0,
+        );
+        await request(`/runs/${migrated.id}/control`, { command: "stop" });
+        await dispatchVanilla(5, false, api);
+        assert.equal((await store.get("run", migrated.id)).state, "stopped");
+      }
+      process.env.LUX_BILLING_MODE = "prepaid";
+      const ownKey = await request(`/agents/${setup.agent.id}/preflight`, {
+        paymentMethod: "customer_key",
+      });
+      assert.equal(ownKey.status, 200);
+      await assert.rejects(
+        request(`/agents/${setup.agent.id}/runs`, { paymentMethod: "prepaid" }),
+        /Prepaid runs are unavailable/,
+      );
+      process.env.LUX_BILLING_MODE = "";
+      checking = true;
+      sessionId = "check-session";
+      status = "running";
+      const checkResponse = await request(
+        `/findings/${feed.items[0].id}/verify-fix`,
+        {},
+      );
+      assert.equal(checkResponse.status, 201);
+      const check = await checkResponse.json();
+      assert(check.nativeCheck);
+      await dispatchVanilla(5, true, api);
+      status = "idle";
+      await dispatchVanilla(5, false, api);
+      await dispatchVanilla(5, false, api);
+      const checked = await store.get("run", check.id);
+      assert.equal(checked.state, "completed");
+      assert.equal(checked.fixResult?.status, "fixed");
+      const resolved = await (
+        await request("/findings/search", { actionableOnly: true })
+      ).json();
+      assert.equal(
+        resolved.total,
+        0,
+        "A successful native fix check removes the suggestion from the actionable feed.",
+      );
       const ledger = await usageLedger(store);
       assert.equal(ledger.reservedMinutes, 0);
       await dispatchVanilla(5, false, api);
       assert.deepEqual(await usageLedger(store), ledger);
       assert.equal(
         calls.filter((call) => call === "POST /v1/agents/sessions").length,
-        1,
+        2,
       );
       assert(calls.includes("DELETE /v1/agents/sessions/journey-session"));
       await mkdir("test-results/autonomous-journey", { recursive: true });

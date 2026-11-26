@@ -130,7 +130,7 @@ test(
         [owner],
       );
       await assert.rejects(
-        enqueue(store, saved.agent.id),
+        enqueue(store, saved.agent.id, false, undefined, undefined, "prepaid"),
         /prepaid.*unavailable|spending limit/i,
       );
       assert.equal((await store.list("run")).length, 0);
@@ -174,7 +174,7 @@ test(
         0,
       );
       await assert.rejects(
-        enqueue(store, saved.agent.id),
+        enqueue(store, saved.agent.id, false, undefined, undefined, "prepaid"),
         /prepaid.*unavailable|spending limit/i,
       );
       await pool.query(

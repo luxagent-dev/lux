@@ -1,0 +1,88 @@
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import type { Route } from "./model.ts";
+
+type Position = {
+  disclosures?: Record<string, boolean>;
+  top: number;
+  findingId?: string;
+  focusId?: string;
+  tab?: string;
+};
+const key = (route: Route) => JSON.stringify(route);
+
+export function useWorkspaceNavigation(
+  route: Route,
+  ready: boolean,
+  runTab: string,
+) {
+  const positions = useRef(new Map<string, Position>());
+  const current = useRef({ route, runTab });
+  current.current = { route, runTab };
+  const pending = useRef<{ key: string; position: Position } | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    const previous = history.scrollRestoration;
+    history.scrollRestoration = "manual";
+    return () => {
+      history.scrollRestoration = previous;
+    };
+  }, []);
+  const rememberRoute = useCallback((next: Route) => {
+    const previous = current.current;
+    if (key(previous.route) === key(next)) return;
+    const selected = document.querySelector<HTMLAnchorElement>(
+      ".run-finding-option[aria-current=true]",
+    );
+    const active =
+      document.activeElement?.closest<HTMLElement>("[data-finding-id]");
+    const disclosures = Object.fromEntries(
+      [...document.querySelectorAll<HTMLElement>("[data-run-disclosure]")].map(
+        (element) => [
+          element.dataset.runDisclosure!,
+          element
+            .querySelector("button[aria-expanded]")
+            ?.getAttribute("aria-expanded") === "true",
+        ],
+      ),
+    );
+    const position: Position = {
+      top: window.scrollY,
+      disclosures,
+      findingId: selected?.dataset.findingId,
+      focusId: active?.dataset.findingId,
+      tab: previous.route.name === "run" ? previous.runTab : undefined,
+    };
+    positions.current.delete(key(previous.route));
+    positions.current.set(key(previous.route), position);
+    if (positions.current.size > 20)
+      positions.current.delete(positions.current.keys().next().value!);
+    const saved = positions.current.get(key(next)) || { top: 0 };
+    pending.current = { key: key(next), position: saved };
+    return saved;
+  }, []);
+  useLayoutEffect(() => {
+    if (!ready || pending.current?.key !== key(route)) return;
+    const saved = pending.current.position;
+    pending.current = undefined;
+    if (saved.focusId) {
+      const link = [
+        ...document.querySelectorAll<HTMLAnchorElement>(
+          ".finding-review-link, .run-finding-option",
+        ),
+      ].find(
+        (element) =>
+          element.offsetParent !== null &&
+          element.closest<HTMLElement>("[data-finding-id]")?.dataset
+            .findingId === saved.focusId,
+      );
+      link?.focus({ preventScroll: true });
+    }
+    window.scrollTo({ top: saved.top, behavior: "instant" });
+  }, [ready, route]);
+  return {
+    rememberRoute,
+    returnFindingId: positions.current.get(key(route))?.findingId || "",
+    returnDisclosures: positions.current.get(key(route))?.disclosures,
+  };
+}

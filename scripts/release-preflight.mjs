@@ -5,15 +5,12 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 
 for (const key of [
-  "FLY_APP",
-  "FLY_API_TOKEN",
   "VERCEL_TOKEN",
   "VERCEL_ORG_ID",
   "VERCEL_PROJECT_ID",
   "LUX_RELEASE_API_TOKEN",
 ])
   assert(process.env[key], `Missing ${key}.`);
-assert.match(process.env.FLY_APP, /^lux-[a-z0-9-]+$/);
 requireAcceptanceAllowance();
 const paymentMethod = releasePaymentMethod();
 const checks = [
@@ -21,11 +18,6 @@ const checks = [
     "Vercel project",
     `https://api.vercel.com/v9/projects/${encodeURIComponent(process.env.VERCEL_PROJECT_ID)}?teamId=${encodeURIComponent(process.env.VERCEL_ORG_ID)}`,
     process.env.VERCEL_TOKEN,
-  ],
-  [
-    "Fly application",
-    `https://api.machines.dev/v1/apps/${process.env.FLY_APP}`,
-    process.env.FLY_API_TOKEN,
   ],
   [
     "Acceptance account",
