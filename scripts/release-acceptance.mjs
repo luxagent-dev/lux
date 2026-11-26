@@ -183,7 +183,7 @@ if (process.argv[2] === "cleanup") {
         {
           name: prefix,
           project: {
-            origin: release.url,
+            origin: canonicalOrigin,
             name: prefix,
             notes:
               "Release acceptance. Public homepage only. No target writes.",
@@ -199,7 +199,7 @@ if (process.argv[2] === "cleanup") {
         "POST",
         {
           projectId: receipt.projectId,
-          additionalOrigins: [canonicalOrigin],
+          additionalOrigins: [release.url],
           name: prefix,
           mode: "vanilla",
           role: "Read-only homepage tester",
