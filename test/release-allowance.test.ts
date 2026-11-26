@@ -9,13 +9,14 @@ test("paid acceptance requires an explicit allowance and completed recovery need
     "0",
     "-1",
     "9",
+    "10",
+    "24",
     "NaN",
     "Infinity",
     "10usd",
     "1e3",
   ])
     assert.throws(() => requireAcceptanceAllowance(allowance));
-  assert.equal(requireAcceptanceAllowance("10"), 10);
   assert.equal(requireAcceptanceAllowance("25"), 25);
 });
 test("release admission names the hold before any ownership is reserved", async () => {
@@ -29,7 +30,7 @@ test("release admission names the hold before any ownership is reserved", async 
   );
   assert.equal(releaseAdmission({}).state, "held");
   assert.equal(
-    releaseAdmission({ QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: "10" }).state,
+    releaseAdmission({ QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: "25" }).state,
     "ready",
   );
 });

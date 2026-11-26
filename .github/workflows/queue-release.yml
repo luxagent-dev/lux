@@ -169,6 +169,7 @@ jobs:
             source/release-outcome.json
             source/release-receipt.json
             source/release-acceptance.json
+            source/native-acceptance.png
           if-no-files-found: warn
           retention-days: 90
   finish:

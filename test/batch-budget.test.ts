@@ -38,6 +38,8 @@ test("automatic acceptance reserves within one total approved budget", () => {
   assert.equal(batchAcceptanceUsedMicros(state), 1000000);
   assert.equal(batchReleaseAdmission(state, env).state, "held");
   state.entries.pop();
+  assert.equal(batchReleaseAdmission(state, env).state, "held");
+  state.entries.splice(-2);
   assert.equal(batchReleaseAdmission(state, env).state, "ready");
 });
 
@@ -122,14 +124,42 @@ test("batch ownership itself enforces the remaining approved total", async () =>
   const state: any = { version: 1, entries: [entry(1)], release: null };
   const q = new Queue({ save: async () => {} }, state, {
     batchOnly: true,
-    acceptanceAllowanceCents: "10",
+    acceptanceAllowanceCents: "25",
   });
   const first = await q.selectRelease("first");
-  assert.equal(first!.acceptanceReservedMicros, 100000);
+  assert.equal(first!.acceptanceReservedMicros, 250000);
   state.entries[0].phase = "verified";
   state.entries[0].release = { ...first };
   state.release = null;
   state.entries.push(entry(2));
   assert.equal(await q.selectRelease("second"), null);
   assert.equal(state.entries[1].phase, "merged");
+});
+
+test("historical and native reservations preserve their own limits and known overruns consume allowance", () => {
+  const native = { ...selected("native"), acceptanceReservedMicros: 250000 };
+  const legacy = selected("legacy");
+  assert.equal(
+    batchAcceptanceUsedMicros({
+      entries: [{ release: legacy }, { release: native }, { release: native }],
+    }),
+    350000,
+  );
+  const overrun = finished("overrun", 350000);
+  assert.equal(
+    batchAcceptanceUsedMicros({ entries: [{ release: overrun }] }),
+    350000,
+  );
+  overrun.acceptance.chargeStable = false;
+  assert.equal(
+    batchAcceptanceUsedMicros({ entries: [{ release: overrun }] }),
+    350000,
+  );
+  assert.equal(
+    batchReleaseAdmission(
+      { entries: [{ release: overrun }] },
+      { QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: "50" },
+    ).state,
+    "held",
+  );
 });

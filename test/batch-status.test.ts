@@ -34,7 +34,7 @@ for (const exhausted of [false, true])
       import child from 'node:child_process';import{syncBuiltinESMExports}from'node:module';
       child.execFileSync=(cmd,args)=>{if(cmd!=='gh')throw Error('Unexpected command');
         if(args[0]==='api')return ${JSON.stringify(JSON.stringify(state))};
-        if(args[0]==='variable'&&args[1]==='list')return JSON.stringify([{name:'LUX_BATCH_RELEASE_ENABLED',value:'true'},{name:'QUEUE_ACCEPTANCE_ALLOWANCE_CENTS',value:'10'}]);
+        if(args[0]==='variable'&&args[1]==='list')return JSON.stringify([{name:'LUX_BATCH_RELEASE_ENABLED',value:'true'},{name:'QUEUE_ACCEPTANCE_ALLOWANCE_CENTS',value:'25'}]);
         throw Error('Status attempted a mutation');};syncBuiltinESMExports();
     `,
     );

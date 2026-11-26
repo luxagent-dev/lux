@@ -169,7 +169,7 @@ if (process.argv[2] === "cleanup") {
       ).availableUsdMicros;
       assert(
         receipt.balanceBeforeMicros >= acceptanceRunLimitMicros,
-        "Acceptance needs $0.10 in prepaid credits. No automatic purchase is made.",
+        `Acceptance needs $${(acceptanceRunLimitCents / 100).toFixed(2)} in prepaid credits. No automatic purchase is made.`,
       );
       await save();
     }
@@ -203,9 +203,10 @@ if (process.argv[2] === "cleanup") {
           name: prefix,
           mode: "vanilla",
           role: "Read-only homepage tester",
-          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save a small screenshot as /workspace/outputs/homepage.png and a factual observation including the actual browser URL and main heading as /workspace/outputs/homepage.txt, then return an empty findings report with any access blockers. Finish promptly. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
+          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save a small PNG screenshot of the main heading and navigation as /workspace/outputs/homepage.png and a factual observation including the actual browser URL and main heading as /workspace/outputs/homepage.txt, then return an empty findings report with any access blockers. Finish promptly. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
           maxActions: 20,
-          maxMinutes: 1,
+          // Creation and browser approval use separate minute-based dispatch ticks.
+          maxMinutes: 2,
           maxCostCents: acceptanceRunLimitCents,
           maxFindings: 1,
           intervalMinutes: 0,
@@ -264,17 +265,23 @@ if (process.argv[2] === "cleanup") {
             r.cost.workerAttempts.every((a) => !a.machineId),
             "A native run allocated a worker.",
           );
+          let savedObservation, savedScreenshot;
           for (const artifact of r.evidence.filter(
             (e) => e.kind === "agent_artifact",
           )) {
             const observed = await request(`/evidence/${artifact.id}`);
             if (observed.action?.path === "/workspace/outputs/homepage.txt")
-              return { ...r, savedObservation: observed };
+              savedObservation = observed;
+            if (observed.action?.path === "/workspace/outputs/homepage.png")
+              savedScreenshot = observed;
           }
-          return false;
+          return (
+            savedObservation &&
+            savedScreenshot && { ...r, savedObservation, savedScreenshot }
+          );
         },
-        24,
-        "No native browser artifact was retained within four minutes.",
+        30,
+        "No native browser artifact was retained within five minutes.",
       );
       assert(report.run.sessionId, "The native run has no session identity.");
       receipt.execution = report.run.execution;
@@ -289,6 +296,34 @@ if (process.argv[2] === "cleanup") {
           observed.observation.body.includes(canonicalOrigin),
         "The saved browser observation has no canonical URL.",
       );
+      assert(
+        observed.observation.body
+          .replace(/\s+/g, " ")
+          .includes("Find bugs in your web app."),
+        "The saved observation has no homepage heading.",
+      );
+      assert.equal(
+        report.run.vanillaResult?.blockers?.length || 0,
+        0,
+        "The native agent reported an access blocker.",
+      );
+      const screenshot = report.savedScreenshot.observation.screenshot;
+      assert.equal(
+        screenshot?.mediaType,
+        "image/png",
+        "The native browser screenshot is missing.",
+      );
+      assert(typeof screenshot.data === "string");
+      const image = Buffer.from(screenshot.data, "base64");
+      assert(
+        image.length <= 120000 &&
+          image
+            .subarray(0, 8)
+            .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+        "The native screenshot is invalid.",
+      );
+      await writeFile("native-acceptance.png", image);
+      receipt.screenshotEvidenceId = report.savedScreenshot.id;
       receipt.evidenceId = observed.id;
       receipt.coverage = report.coverage;
       receipt.observation = {
@@ -317,8 +352,12 @@ if (process.argv[2] === "cleanup") {
       assert(
         Number.isSafeInteger(cost.totalEstimatedMicros) &&
           cost.totalEstimatedMicros >= 0 &&
-          cost.totalEstimatedMicros <= acceptanceRunLimitMicros,
-        "Acceptance usage exceeded its $0.10 projected limit.",
+          cost.totalEstimatedMicros <=
+            Math.min(
+              acceptanceRunLimitMicros,
+              cost.budgetMicros ?? acceptanceRunLimitMicros,
+            ),
+        `Acceptance usage exceeded its $${(acceptanceRunLimitCents / 100).toFixed(2)} projected limit.`,
       );
       await setTimeout(35000);
       await setTimeout(35000);
@@ -392,10 +431,28 @@ if (process.argv[2] === "cleanup") {
     await save();
     console.log(JSON.stringify(receipt));
   } catch (error) {
+    receipt.passed = false;
     receipt.error = error.message;
     await save();
     throw error;
   } finally {
-    if (!receipt.recordsRemoved) await cleanup();
+    try {
+      if (!receipt.recordsRemoved) await cleanup();
+    } finally {
+      if (!receipt.passed && receipt.runId) {
+        try {
+          const cost = await request(`/runs/${receipt.runId}/cost`);
+          assert(
+            Number.isSafeInteger(cost.totalEstimatedMicros) &&
+              cost.totalEstimatedMicros >= 0,
+          );
+          receipt.estimatedMicros = cost.totalEstimatedMicros;
+          receipt.meteringUnknown = cost.meteringUnknown;
+        } catch (error) {
+          receipt.costReadError = error.message;
+        }
+        await save();
+      }
+    }
   }
 }
