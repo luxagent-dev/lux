@@ -144,6 +144,7 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
   for (const scenario of [
     "complete",
     "terminal",
+    "terminal-handle",
     "restart",
     "stop-create",
     "stop-read",
@@ -158,7 +159,7 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
       let run = initialRun(
         scenario === "restart"
           ? "running"
-          : scenario === "terminal"
+          : ["terminal", "terminal-handle"].includes(scenario)
             ? "completed"
             : "queued",
       );
@@ -323,7 +324,15 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
           },
         ];
       }
-      child = spawn(process.execPath, ["src/worker.ts"], {
+      const workerArgs =
+        scenario === "terminal-handle"
+          ? [
+              "--import",
+              "data:text/javascript,setInterval(()=>{},1000)",
+              "src/worker.ts",
+            ]
+          : ["src/worker.ts"];
+      child = spawn(process.execPath, workerArgs, {
         env: {
           ...process.env,
           LUX_TEST_TRANSPORT: "1",
@@ -331,7 +340,12 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
           APP_ORIGIN: origin,
           LUX_RUN_TOKEN: "fixture-token",
           LUX_EXPIRES_AT: String(
-            Date.now() + (scenario === "hard-expiry" ? 1200 : 180000),
+            Date.now() +
+              (scenario === "hard-expiry"
+                ? 1200
+                : scenario === "terminal-handle"
+                  ? 3000
+                  : 180000),
           ),
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -350,6 +364,7 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
           "stop-create",
           "heartbeat-failure",
           "hard-expiry",
+          "terminal-handle",
           "shutdown-bootstrap",
         ].includes(scenario);
         assert.equal(
@@ -366,6 +381,8 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
             calls.filter((call) => call.method === "update").length,
             0,
           );
+        if (scenario === "terminal-handle")
+          assert.equal(run.state, "completed");
         if (scenario === "restart") {
           assert(
             calls.some(
