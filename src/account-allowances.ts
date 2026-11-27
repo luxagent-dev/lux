@@ -1,3 +1,4 @@
+import { runFinished } from "./run-transitions.ts";
 import { z } from "zod";
 import type { Run } from "./domain.ts";
 import { ensure } from "./domain.ts";
@@ -165,7 +166,7 @@ export async function settleReservation(
         run &&
           run.sessionAttempt === attemptId &&
           run.snapshot.agent.mode === "vanilla" &&
-          ["completed", "stopped", "failed"].includes(run.state) &&
+          runFinished(run) &&
           !run.sessionCreating &&
           run.completedAt,
         "Worker retirement must be confirmed before settling usage.",

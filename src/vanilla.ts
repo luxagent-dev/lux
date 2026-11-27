@@ -17,7 +17,7 @@ import { APIError } from "openai";
 import { PostgresStore, database } from "./postgres.ts";
 import { accountProvider } from "./account-openai.ts";
 import { unseal } from "./secrets.ts";
-import { modelTraceSecrets } from "./traces.ts";
+import { modelTraceSecrets, captureProviderDiagnostics } from "./traces.ts";
 import { readLogin } from "./login-credentials.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { ensure, redact, UserError } from "./domain.ts";
@@ -35,7 +35,7 @@ import { settleReservation } from "./account-allowances.ts";
 async function complete(
   store: PostgresStore,
   run: Run,
-  state: "completed" | "stopped" | "failed",
+  state: "completed" | "stopped" | "failed" | "blocked",
   error?: string,
 ) {
   await store.transaction(async () => {
@@ -305,6 +305,13 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
             false,
           );
         await api.observe?.(session, true);
+        await captureProviderDiagnostics(
+          store,
+          run,
+          api,
+          run.sessionId,
+          await modelTraceSecrets(store, run, api.client.apiKey),
+        );
       } catch (error) {
         if (cleanupAttempts < 3) throw error;
         await store.event(
@@ -327,9 +334,11 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       "Check inconclusive",
     ].includes(run.stopReason || "")
       ? "failed"
-      : run.vanillaResult
-        ? "completed"
-        : "stopped",
+      : run.blockers?.length
+        ? "blocked"
+        : run.vanillaResult
+          ? "completed"
+          : "stopped",
   );
   await store.event(run.id, "Hosted sandbox was removed.");
 }
@@ -472,19 +481,21 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   const safeAnswer = redact(answer, secrets);
   let resultText = safeAnswer;
   let reportError: string | undefined;
+  let blockers: string[] = [];
   if (!safeAnswer) reportError = "The agent ended without a final report.";
   if (safeAnswer) {
     try {
       if (run.nativeCheck || run.fixCheck) {
         const report = await saveNativeCheck(store, run, safeAnswer, secrets);
+        blockers = report.blockers;
         resultText = `${report.status}: ${report.actual}\n${report.evidence}`;
         if (report.status === "inconclusive")
           reportError = "The agent could not complete the saved check.";
       } else {
         await saveAutonomousFindings(store, run, safeAnswer, secrets);
-        resultText = autonomousReportText(
-          autonomousReportSchema.parse(JSON.parse(safeAnswer)),
-        );
+        const report = autonomousReportSchema.parse(JSON.parse(safeAnswer));
+        blockers = report.blockers;
+        resultText = autonomousReportText(report);
       }
       if (run.execution === "openai_hosted")
         await retainNativeArtifacts(store, run, api, turn.id, secrets);
@@ -506,18 +517,27 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   await store.update("run", run.id, {
     state: "stopping",
     ...(resultText ? { vanillaResult: resultText.slice(0, 100000) } : {}),
-    ...(reportError ? { error: reportError } : {}),
+    blockers,
+    ...(reportError || blockers.length
+      ? { error: reportError || blockers.join("\n") }
+      : {}),
     stopReason: reportError
       ? run.nativeCheck || run.fixCheck
         ? "Check inconclusive"
         : "Invalid agent report"
-      : answer
-        ? "Agent finished task"
-        : "Agent ended without a final answer",
+      : blockers.length
+        ? "Testing blocked"
+        : answer
+          ? "Agent finished task"
+          : "Agent ended without a final answer",
   });
   await store.event(
     run.id,
-    answer ? "Agent finished its task." : "Agent ended without a final answer.",
+    blockers.length
+      ? "Testing was blocked. Cleaning up the hosted sandbox."
+      : answer
+        ? "Agent finished its task."
+        : "Agent ended without a final answer.",
   );
 }
 
