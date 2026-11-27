@@ -1140,14 +1140,10 @@ function workspaceSettingsActions(
     ...(state.operator
       ? [
           {
-            label: "Platform logs",
+            label: "Admin",
             icon: <ListChecksIcon />,
             select: () => {
-              window.open(
-                "/api/operator/logs/open",
-                "_blank",
-                "noopener,noreferrer",
-              );
+              window.location.assign("/admin");
             },
           },
         ]

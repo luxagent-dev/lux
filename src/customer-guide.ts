@@ -16,6 +16,8 @@ import { scopes } from "./customer-access.ts";
 
 export const customerGuide = {
   version: 1,
+  administration:
+    "Platform admins use /admin after signing in with their normal Clerk account. An administrator explicitly grants access by stable Clerk user ID. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. The same operator authorization applies to every request.",
   basePath: "/api/v1",
   model: MODEL,
   models: MODELS,
