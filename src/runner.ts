@@ -1,4 +1,5 @@
 import type { NativeFixPreparation } from "./native-execution.ts";
+import { executionSignal } from "./execution-scope.ts";
 import { RepairWorkspace } from "./repair-workspace.ts";
 import { testingInstructions } from "./agent-instructions.ts";
 import { repairTools, repairArgs, repairInstructions } from "./repair-plan.ts";
@@ -633,6 +634,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       }
   }
   async step(runId: string) {
+    executionSignal()?.throwIfAborted();
     let run = await this.store.get("run", runId);
     if (run.state === "pausing") {
       if (run.sessionId) {
