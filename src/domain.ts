@@ -480,6 +480,7 @@ export interface Run extends RecordBase {
     observedAt?: string;
     comparison?: AssertionComparison;
   };
+  blockers?: string[];
   vanillaResult?: string;
   vanillaStartedAt?: string;
   vanillaCheckedAt?: number;
@@ -605,6 +606,15 @@ export const traceStepSchema = z
     turnId: z.string().max(200).optional(),
     itemId: z.string().max(200).optional(),
     callId: z.string().max(200).optional(),
+    attemptId: z.string().uuid().optional(),
+    diagnostics: z
+      .object({
+        input: z.enum(["provided", "unavailable"]),
+        output: z.enum(["provided", "unavailable"]),
+        error: z.enum(["provided", "unavailable"]),
+      })
+      .strict()
+      .optional(),
     startedAt: z.number().int().nonnegative().optional(),
     endedAt: z.number().int().nonnegative().optional(),
     timing: z.enum(["measured", "provider", "observed"]),
@@ -640,8 +650,15 @@ export function evidenceSummary(e: Evidence): Evidence {
       method: e.action.method,
       action: e.action.action,
       ...(e.action.program ? { program: e.action.program } : {}),
+      ...(e.kind === "agent_artifact" && typeof e.action.path === "string"
+        ? { path: e.action.path }
+        : {}),
     },
     observation: {
+      ...(e.kind === "agent_artifact" &&
+      typeof e.observation.artifactId === "string"
+        ? { artifactId: e.observation.artifactId }
+        : {}),
       url: e.observation.url,
       status: e.observation.status,
       ...(e.observation.targetLabel

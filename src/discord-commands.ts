@@ -149,7 +149,9 @@ export function reportText(report: RunReport, origin: string) {
                   `• ${f.severity}: ${safeText(f.title).slice(0, 100)} (${f.id})`,
               )
               .join("\n")}`
-          : "No confirmed bugs found in the recorded tests.",
+          : run.state === "blocked"
+            ? "Testing was blocked."
+            : "No confirmed bugs found in the recorded tests.",
     ...(confirmed.length && suspected.length
       ? [
           `${suspected.length} suspected issue(s): ${suspected

@@ -1,3 +1,4 @@
+import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
 import {
   nativeExecution,
@@ -259,7 +260,7 @@ export async function hostedRunCount(store: PostgresStore) {
   return Number(
     (
       await store.query(
-        `SELECT count(*)::int AS count FROM lux_records WHERE kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed')`,
+        `SELECT count(*)::int AS count FROM lux_records WHERE kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL)`,
       )
     ).rows[0].count,
   );
@@ -271,7 +272,7 @@ export async function activeRunCount(store: PostgresStore) {
       `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked'))
         + (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='run'
           AND ${NATIVE_RUN_SQL}
-          AND data->>'state' NOT IN ('completed','stopped','failed')) AS count`,
+          AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL)) AS count`,
       [store.owner],
     )
   ).rows[0]!.count as number;
@@ -467,11 +468,7 @@ export async function command(
         "A fix check cannot change its saved procedure.",
         409,
       );
-      ensure(
-        !["completed", "stopped", "failed"].includes(run.state),
-        "Run has already ended.",
-        409,
-      );
+      ensure(!runFinished(run), "Run has already ended.", 409);
       if (name === "stop") {
         if (run.state !== "stopping") {
           await store.update("run", runId, {
@@ -537,11 +534,7 @@ export async function command(
       "A fix check cannot change its saved procedure.",
       409,
     );
-    ensure(
-      !["completed", "stopped", "failed"].includes(run.state),
-      "Run has already ended.",
-      409,
-    );
+    ensure(!runFinished(run), "Run has already ended.", 409);
     const job = (
       await store.query(
         "SELECT state FROM lux_jobs WHERE owner=$1 AND run_id=$2",
@@ -799,6 +792,7 @@ export async function continueRun(
       sessionAttempt: attemptId,
       vanillaStartedAt: undefined,
       vanillaResult: undefined,
+      blockers: undefined,
       nativeArtifactsSaved: undefined,
       nativeCleanupAttempts: 0,
       completedAt: undefined,

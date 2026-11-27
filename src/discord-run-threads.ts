@@ -482,8 +482,8 @@ async function processThread(
       mention,
     );
     await store.query(
-      "UPDATE lux_discord_run_threads SET blocked_sent=true WHERE run_id=$1",
-      [run.id],
+      "UPDATE lux_discord_run_threads SET blocked_sent=true, final_sent=final_sent OR $2 WHERE run_id=$1",
+      [run.id, !!run.completedAt],
     );
   }
   if (terminal.has(run.state) && !row.final_sent) {

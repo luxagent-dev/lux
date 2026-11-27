@@ -10,7 +10,11 @@ import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
-import { captureSessionTrace, traceExport } from "../src/traces.ts";
+import {
+  captureSessionTrace,
+  captureProviderDiagnostics,
+  traceExport,
+} from "../src/traces.ts";
 
 test("session pages and tool execution produce a complete, private trace", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "lux-trace-"));
@@ -57,6 +61,29 @@ test("session pages and tool execution produce a complete, private trace", async
       type: "function_call_output",
       status: "failed",
       error: "Invalid tool",
+      output: null,
+    },
+    {
+      id: "browser-attempt-1",
+      turn_id: "turn-1",
+      type: "computer_use_call",
+      title: "Opening Stripe Docs",
+      status: "failed",
+      input: {
+        url: "https://docs.stripe.com",
+        password: "private-login-value",
+      },
+      error: { message: "net::ERR_CONNECTION_TIMED_OUT private-login-value" },
+      output: null,
+      started_at: 102,
+      completed_at: 103,
+    },
+    {
+      id: "browser-attempt-2",
+      turn_id: "turn-1",
+      type: "computer_use_call",
+      title: "Retrying Stripe Docs",
+      status: "failed",
       output: null,
     },
     {
@@ -153,6 +180,33 @@ test("session pages and tool execution produce a complete, private trace", async
       "private-login-value",
     ]);
     assert.equal(store.forRun("evidence", run.id).length, count);
+    const browser = evidence.find(
+      (item) => item.trace?.itemId === "browser-attempt-1",
+    )!;
+    assert.equal(browser.trace?.name, "Opening Stripe Docs");
+    assert.equal(browser.trace?.startedAt, 102000);
+    assert.equal(browser.trace?.endedAt, 103000);
+    assert.equal(browser.trace?.timing, "provider");
+    assert.deepEqual(browser.trace?.diagnostics, {
+      input: "provided",
+      output: "unavailable",
+      error: "provided",
+    });
+    assert.match(browser.trace?.preview || "", /ERR_CONNECTION_TIMED_OUT/);
+    const retry = evidence.find(
+      (item) => item.trace?.itemId === "browser-attempt-2",
+    )!;
+    assert.deepEqual(retry.trace?.diagnostics, {
+      input: "unavailable",
+      output: "unavailable",
+      error: "unavailable",
+    });
+    assert.equal(retry.trace?.timing, "observed");
+    assert.equal(retry.trace?.startedAt, undefined);
+    assert.match(
+      retry.trace?.preview || "",
+      /Provider supplied no error details/,
+    );
     const saved = JSON.stringify(evidence);
     assert(!saved.includes("private-login-value"));
     assert(!saved.includes("encrypted-private-value"));
@@ -217,6 +271,65 @@ test("session pages and tool execution produce a complete, private trace", async
     assert(!JSON.stringify(exported).includes("private-login-value"));
   } finally {
     await runner.close();
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// Provider trace reads may be unpublished, forbidden, oversized or unavailable.
+// None may silently lose evidence or keep a paid sandbox alive indefinitely.
+test("provider diagnostics retain redacted export and explicit read gaps", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-provider-trace-"));
+  const store = new Store(directory);
+  const api = new AgentsAPI("sk-test-only");
+  let forbidden = false;
+  t.mock.method(globalThis, "fetch", async () =>
+    forbidden
+      ? Response.json({ error: { message: "Forbidden" } }, { status: 403 })
+      : Response.json({
+          data: [
+            {
+              id: "turn-1",
+              session_id: "session-1",
+              otlp: {
+                resourceSpans: [
+                  {
+                    error: "net::ERR_CONNECTION_TIMED_OUT private-login-value",
+                    input: { password: "private-login-value" },
+                  },
+                ],
+              },
+            },
+          ],
+          has_more: false,
+        }),
+  );
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin: "https://example.test" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id, mode: "vanilla" }),
+    );
+    const run = await new Runner(store).startRun(agent.id);
+    await captureProviderDiagnostics(store, run, api, "session-1", [
+      "private-login-value",
+    ]);
+    let evidence = store.forRun("evidence", run.id);
+    assert.equal(evidence.length, 1);
+    assert.match(evidence[0]!.observation.body!, /ERR_CONNECTION_TIMED_OUT/);
+    assert(!evidence[0]!.observation.body!.includes("private-login-value"));
+    await captureProviderDiagnostics(store, run, api, "session-1", []);
+    assert.equal(store.forRun("evidence", run.id).length, 1);
+    forbidden = true;
+    await captureProviderDiagnostics(store, run, api, "session-2", []);
+    evidence = store.forRun("evidence", run.id);
+    assert.equal(evidence.length, 2);
+    assert.match(evidence[1]!.observation.body!, /403/);
+    assert.equal(evidence[1]!.trace?.status, "unavailable");
+  } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });
   }

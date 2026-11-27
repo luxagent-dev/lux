@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { ACTIVE, ensure, evidenceSummary } from "../src/domain.ts";
 import type { Records, RecordBase, Run } from "../src/domain.ts";
 import type { TraceCursor } from "../src/storage.ts";
-import { canTransitionRun } from "../src/run-transitions.ts";
+import { canTransitionRun, runFinished } from "../src/run-transitions.ts";
 
 export class Store {
   db: DatabaseSync;
@@ -233,7 +233,9 @@ export class Store {
     return this.insert("event", { runId, message });
   }
   active() {
-    return this.list("run").filter((r) => ACTIVE.includes(r.state));
+    return this.list("run").filter(
+      (r) => ACTIVE.includes(r.state) && !runFinished(r),
+    );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
     if (this.transactionContext.getStore()) return fn();
