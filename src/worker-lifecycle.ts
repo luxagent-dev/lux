@@ -1,4 +1,6 @@
-import { Cause, Data, Effect } from "effect";
+import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
 import { log, logDetail } from "./operational-logs.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { LoginCredentials, Run } from "./domain.ts";
@@ -285,10 +287,13 @@ export function workerLifecycle(options: {
             return 1;
           }
         }
-        if (
-          terminal(yield* operation("load-run", () => store.get("run", runId)))
-        )
-          return 0;
+        const current = yield* operation("load-run", () =>
+          store.get("run", runId),
+        );
+        if (terminal(current)) return 0;
+        // A known transition already gives us work to do. Poll only while the
+        // run is waiting in the same state, rather than delaying cleanup/pause.
+        if (current.state !== run.state) continue;
         yield* Effect.raceFirst(Effect.sleep(2000), whenShutdown(shutdown));
       }
     }),
