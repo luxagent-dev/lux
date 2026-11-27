@@ -2,6 +2,39 @@
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
+  if (request.url.startsWith("https://us-east-1.aws.edge.axiom.co/")) {
+    if (request.headers.get("authorization") !== "Bearer local-query-only")
+      throw Error("Unexpected Axiom credential in browser test.");
+    const body = await request.json();
+    if (body.apl.includes("fixture-outage"))
+      return new Response(null, { status: 503 });
+    return Response.json({
+      status: { isPartial: body.apl.includes("fixture-partial") },
+      tables: [
+        {
+          fields: [{ name: "_time" }, { name: "message" }],
+          columns: [
+            body.apl.includes("fixture-empty") ? [] : ["2026-11-27T09:00:00Z"],
+            body.apl.includes("fixture-empty")
+              ? []
+              : [
+                  JSON.stringify({
+                    level: "error",
+                    service: "lux-worker",
+                    message: "Worker connection failed",
+                    runId: "11111111-1111-4111-8111-111111111111",
+                    error: {
+                      message: "Connection refused",
+                      stack:
+                        "Error: Connection refused\n    at connect (worker.ts:42:1)",
+                    },
+                  }),
+                ],
+          ],
+        },
+      ],
+    });
+  }
   if (request.url.startsWith("https://api.openai.com/")) {
     if (
       request.method !== "GET" ||
