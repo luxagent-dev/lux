@@ -498,7 +498,14 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         resultText = autonomousReportText(report);
       }
       if (run.execution === "openai_hosted")
-        await retainNativeArtifacts(store, run, api, turn.id, secrets);
+        await retainNativeArtifacts(
+          store,
+          run,
+          api,
+          turn.id,
+          secrets,
+          !blockers.length,
+        );
     } catch (error) {
       if (
         !(
