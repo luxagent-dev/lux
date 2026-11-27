@@ -265,6 +265,15 @@ test(
           );
           return;
         }
+      } else if (operation === "logs") {
+        assert.equal(method, "batch");
+        assert(args[0].every((event: any) => event.runId === f.run.id));
+        assert(!JSON.stringify(args[0]).includes("private-login-value"));
+        value = {
+          received: args[0].length,
+          accepted: args[0].length,
+          dropped: 0,
+        };
       } else assert.equal(operation, "heartbeat");
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ value: value ?? null }));

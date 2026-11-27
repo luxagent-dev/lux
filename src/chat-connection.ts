@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { appOrigin } from "./agent-oauth.ts";
@@ -238,8 +239,8 @@ export async function connectChat(
   } catch (error) {
     try {
       await removeDiscordWebhookUrl(value.data.webhook.url);
-    } catch {
-      console.error("Discord could not remove an unused webhook.");
+    } catch (error) {
+      log.error("Discord could not remove an unused webhook.", error);
     }
     throw error;
   }

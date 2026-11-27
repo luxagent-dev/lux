@@ -1,3 +1,4 @@
+import { isOperator } from "./account-allowances.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { digest, seal, unseal } from "./secrets.ts";
@@ -94,7 +95,9 @@ const clientSchema = z.object({
 });
 function permissions(value: string | undefined) {
   const selected =
-    value === undefined ? oauthScopes : value.split(" ").filter(Boolean);
+    value === undefined
+      ? oauthScopes.filter((scope) => scope !== "lux:observe")
+      : value.split(" ").filter(Boolean);
   requireOAuth(
     selected.length && selected.every((scope) => oauthScopes.includes(scope)),
     "invalid_scope",
@@ -248,6 +251,11 @@ export function authorizationRedirect(
 }
 export async function approveConnection(store: PostgresStore, ticket: string) {
   const authorization = readConsent(ticket, store.owner);
+  requireOAuth(
+    !authorization.scopes.includes("observe") || isOperator(store.owner),
+    "access_denied",
+    "Operator access is required for platform logs.",
+  );
   return store.transaction(async () => {
     await store.query(
       "DELETE FROM lux_agent_connections WHERE owner=$1 AND expires_at<=now()",

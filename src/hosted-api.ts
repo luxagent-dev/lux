@@ -1,3 +1,12 @@
+import { randomUUID } from "node:crypto";
+import {
+  operatorLogsStatus,
+  searchOperationalLogs,
+  logSearchSchema,
+  admitOperationalQuery,
+} from "./operator-logs.ts";
+import { withLogContext } from "./operational-logs.ts";
+import { log } from "./operational-logs.ts";
 import { agentPatchSchema, agentCopySchema } from "./domain.ts";
 import { launchDefaults, launchDefaultsSchema } from "./launch-defaults.ts";
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
@@ -213,16 +222,7 @@ export function failure(error: unknown) {
         ? 400
         : 500;
   const serverFailure = status >= 500 && !(cause instanceof OpenAIKeyError);
-  if (serverFailure)
-    console.error("Hosted request failed", {
-      status,
-      detail:
-        cause instanceof UserError
-          ? redact(cause.message)
-          : typeof (cause as { code?: unknown })?.code === "string"
-            ? (cause as { code: string }).code
-            : "Unexpected server error",
-    });
+  if (serverFailure) log.error("Hosted request failed", cause);
   return Response.json(
     {
       ...(cause instanceof OpenAIKeyError ||
@@ -247,8 +247,10 @@ export async function hostedAPI(
 ): Promise<Response> {
   const path = new URL(request.url).pathname;
   const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
-  return observe("api.request", { runId, method: request.method }, () =>
-    handleHostedAPI(request, owner, access, sharedStore, identity),
+  return withLogContext({ owner, requestId: randomUUID() }, () =>
+    observe("api.request", { runId, method: request.method }, () =>
+      handleHostedAPI(request, owner, access, sharedStore, identity),
+    ),
   );
 }
 async function handleHostedAPI(
@@ -309,6 +311,35 @@ async function handleHostedAPI(
       "Reload before making changes.",
       403,
     );
+  }
+  if (
+    path === "/api/operator/logs" ||
+    path === "/api/operator/logs/open" ||
+    path === "/api/operator/logs/search"
+  ) {
+    ensure(isOperator(owner), "Operator access is required.", 403);
+    if (path.endsWith("/open") && method === "GET")
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: operatorLogsStatus().consoleUrl,
+          "Cache-Control": "no-store",
+        },
+      });
+    if (path === "/api/operator/logs" && method === "GET")
+      return send(operatorLogsStatus());
+    if (path.endsWith("/search") && method === "POST") {
+      const input = logSearchSchema.parse(await jsonBody(request));
+      await admitOperationalQuery(store);
+      const result = await searchOperationalLogs(input);
+      log.info("Platform logs searched", {
+        actor: owner,
+        count: result.events.length,
+        partial: result.partial,
+      });
+      return send(result);
+    }
+    ensure(false, "Method not allowed.", 405);
   }
   const operatorAccount = path.match(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
@@ -1118,6 +1149,7 @@ async function handleHostedAPI(
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
       hosted: true,
+      operator: isOperator(owner),
       localTargets: localRuntime(),
       ready: missingServices().length === 0,
       projects,

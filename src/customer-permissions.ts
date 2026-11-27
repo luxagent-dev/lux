@@ -1,4 +1,5 @@
 export const permissionLabels = {
+  observe: "Read platform logs (operators only)",
   read: "Read records and evidence",
   write: "Create and edit projects and agents",
   run: "Start and control runs",
@@ -8,6 +9,7 @@ export const permissionLabels = {
     "Clean up tests, delete projects and agents, and set evidence retention",
 } as const;
 export const scopes = [
+  "observe",
   "read",
   "write",
   "run",

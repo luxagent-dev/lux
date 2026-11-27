@@ -163,7 +163,15 @@ export async function sessionRequest(
     {
       id: "session",
       owner,
-      scopes: ["read", "write", "run", "credentials", "cleanup", "review"],
+      scopes: [
+        "read",
+        "write",
+        "run",
+        "credentials",
+        "cleanup",
+        "review",
+        "observe",
+      ],
     },
     execute,
   );

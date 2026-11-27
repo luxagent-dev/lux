@@ -1,0 +1,212 @@
+import { logSearchSchema } from "./operational-log-inputs.ts";
+export { logSearchSchema } from "./operational-log-inputs.ts";
+import { ensure, UserError } from "./domain.ts";
+import { operationalLogs, logDetail } from "./operational-logs.ts";
+import type { PostgresStore } from "./postgres.ts";
+
+// Atomic, deployment-wide admission. Repeated calls consume quota; no retries.
+export async function admitOperationalUsage(
+  store: Pick<PostgresStore, "query">,
+  key: string,
+  count: number,
+  perMinute: number,
+  perDay: number,
+) {
+  const result = await store.query(
+    `
+    INSERT INTO lux_operational_limits(owner,daily_count,window_count)
+    VALUES($1,$2,$2)
+    ON CONFLICT(owner) DO UPDATE SET
+      day=CURRENT_DATE,
+      daily_count=CASE WHEN lux_operational_limits.day<CURRENT_DATE THEN $2 ELSE lux_operational_limits.daily_count+$2 END,
+      window_start=CASE WHEN lux_operational_limits.window_start<now()-interval '1 minute' THEN now() ELSE lux_operational_limits.window_start END,
+      window_count=CASE WHEN lux_operational_limits.window_start<now()-interval '1 minute' THEN $2 ELSE lux_operational_limits.window_count+$2 END
+    WHERE (lux_operational_limits.day<CURRENT_DATE OR lux_operational_limits.daily_count+$2<=$4)
+      AND (lux_operational_limits.window_start<now()-interval '1 minute' OR lux_operational_limits.window_count+$2<=$3)
+    RETURNING daily_count`,
+    [key, count, perMinute, perDay],
+  );
+  ensure(
+    result.rowCount === 1,
+    "Platform log limit reached. Open Axiom or try again later.",
+    429,
+  );
+}
+export const admitOperationalQuery = (store: PostgresStore) =>
+  admitOperationalUsage(store, "search", 1, 10, 200);
+export function logConsoleUrl() {
+  try {
+    const url = new URL(
+      process.env.LUX_LOG_CONSOLE_URL || "https://app.axiom.co/",
+    );
+    if (url.origin !== "https://app.axiom.co" || url.username || url.password)
+      throw Error();
+    return url.toString();
+  } catch {
+    return "https://app.axiom.co/";
+  }
+}
+function configuration() {
+  const dataset = process.env.LUX_AXIOM_DATASET || "vercel";
+  ensure(
+    /^[A-Za-z0-9_-]{1,128}$/.test(dataset),
+    "Log dataset configuration is invalid.",
+    503,
+  );
+  const origin = new URL(
+    process.env.LUX_AXIOM_ORIGIN || "https://us-east-1.aws.edge.axiom.co",
+  );
+  ensure(
+    origin.protocol === "https:" &&
+      /^(?:[a-z0-9-]+\.)*axiom\.co$/.test(origin.hostname) &&
+      !origin.username &&
+      !origin.password &&
+      origin.pathname === "/" &&
+      !origin.search &&
+      !origin.hash,
+    "Log query configuration is invalid.",
+    503,
+  );
+  const projectId =
+    process.env.VERCEL_PROJECT_ID || process.env.LUX_LOG_PROJECT_ID;
+  ensure(
+    projectId && /^prj_[A-Za-z0-9]+$/.test(projectId),
+    "Configure LUX_LOG_PROJECT_ID for platform log search.",
+    503,
+  );
+  return { dataset, origin, projectId };
+}
+export function operatorLogsStatus() {
+  const dataset = process.env.LUX_AXIOM_DATASET || "vercel";
+  return {
+    consoleUrl: logConsoleUrl(),
+    dataset,
+    searchConfigured:
+      !!process.env.AXIOM_QUERY_TOKEN &&
+      !!(process.env.VERCEL_PROJECT_ID || process.env.LUX_LOG_PROJECT_ID),
+    collection: operationalLogs().status(),
+    limits: {
+      maxQueryHours: 24,
+      maxResults: 200,
+      defaultQueryMinutes: 15,
+      searchesPerMinute: 10,
+      searchesPerDay: 200,
+    },
+    // These counters belong to this process, not the whole deployment.
+    counterScope: "process",
+  };
+}
+export async function searchOperationalLogs(raw: unknown) {
+  const input = logSearchSchema.parse(raw);
+  const { origin, dataset, projectId } = configuration();
+  ensure(
+    process.env.AXIOM_QUERY_TOKEN,
+    "Log search is not configured. Open Axiom or configure AXIOM_QUERY_TOKEN.",
+    503,
+  );
+  const end = input.end ? Date.parse(input.end) : Date.now();
+  const start = input.start ? Date.parse(input.start) : end - 15 * 60000;
+  ensure(
+    start < end && end - start <= 86400000,
+    "Choose a log window of at most 24 hours.",
+  );
+  // No caller-supplied APL. Literals use JSON escaping; dataset/columns are fixed.
+  // Parse both Vercel's JSON-in-message envelope and direct structured events.
+  let apl = `[${JSON.stringify(dataset)}] | where tostring(column_ifexists("vercel.projectId", column_ifexists("projectId", ""))) == ${JSON.stringify(projectId)}`;
+  if (input.text)
+    apl += ` | where tostring(column_ifexists("message", "")) contains ${JSON.stringify(input.text)}`;
+  apl += ` | extend lux = parse_json(tostring(column_ifexists("message", "")))`;
+  for (const key of [
+    "runId",
+    "requestId",
+    "level",
+    "service",
+    "environment",
+  ] as const)
+    if (input[key])
+      apl += ` | where coalesce(tostring(lux.${key}), tostring(column_ifexists(${JSON.stringify(key)}, ""))) == ${JSON.stringify(input[key])}`;
+  apl += ` | order by _time desc | take ${input.limit}`;
+  try {
+    const response = await fetch(
+      new URL("/v1/query/_apl?format=tabular", origin),
+      {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${process.env.AXIOM_QUERY_TOKEN}`,
+        },
+        body: JSON.stringify({
+          apl,
+          startTime: new Date(start).toISOString(),
+          endTime: new Date(end).toISOString(),
+        }),
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error();
+    }
+    // Bound response memory even if a provider returns too much data.
+    const reader = response.body!.getReader();
+    const parts: Uint8Array[] = [];
+    let bytes = 0;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 2097152) throw Error();
+        parts.push(value);
+      }
+    } finally {
+      await reader.cancel();
+    }
+    const body = JSON.parse(Buffer.concat(parts).toString()) as {
+      status?: { isPartial?: boolean; rowsMatched?: number };
+      tables?: { fields: { name: string }[]; columns: unknown[][] }[];
+    };
+    ensure(
+      Array.isArray(body.tables),
+      "Log search returned an invalid response.",
+      502,
+    );
+    const events = body.tables
+      .flatMap((table) => {
+        ensure(
+          Array.isArray(table.fields) && Array.isArray(table.columns),
+          "Log search returned an invalid response.",
+          502,
+        );
+        return Array.from(
+          { length: Math.min(table.columns[0]?.length || 0, input.limit) },
+          (_, row) =>
+            logDetail(
+              Object.fromEntries(
+                table.fields.map((field, col) => [
+                  field.name,
+                  table.columns[col]?.[row],
+                ]),
+              ),
+            ) as Record<string, unknown>,
+        );
+      })
+      .slice(0, input.limit);
+    return {
+      events,
+      partial: !!body.status?.isPartial,
+      limitReached: events.length >= input.limit,
+      limit: input.limit,
+      start: new Date(start).toISOString(),
+      end: new Date(end).toISOString(),
+      consoleUrl: logConsoleUrl(),
+    };
+  } catch (error) {
+    if (error instanceof UserError) throw error;
+    throw new UserError(
+      "Log search is temporarily unavailable. Open Axiom or try a shorter time window.",
+      503,
+    );
+  }
+}
