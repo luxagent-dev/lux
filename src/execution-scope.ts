@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 
 // Bridge structured cancellation to Promise-based SDKs. Each task has its own
 // async context, including callbacks scheduled by its browser and MCP clients.
