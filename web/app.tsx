@@ -951,7 +951,11 @@ export function Dashboard({
       ) : null}
       {dialog === "tokens" ? (
         <DeferredContent close={() => setDialog(undefined)}>
-          <TokenDialog request={request} close={() => setDialog(undefined)} />
+          <TokenDialog
+            operator={state.operator}
+            request={request}
+            close={() => setDialog(undefined)}
+          />
         </DeferredContent>
       ) : null}
       {dialog === "openai" ? (
@@ -1133,6 +1137,21 @@ function workspaceSettingsActions(
   openEditor: (editor: EditorState) => void,
 ): SettingsAction[] {
   return [
+    ...(state.operator
+      ? [
+          {
+            label: "Platform logs",
+            icon: <ListChecksIcon />,
+            select: () => {
+              window.open(
+                "/api/operator/logs/open",
+                "_blank",
+                "noopener,noreferrer",
+              );
+            },
+          },
+        ]
+      : []),
     {
       label: "Run history",
       icon: <ListChecksIcon />,

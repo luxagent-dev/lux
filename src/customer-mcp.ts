@@ -29,6 +29,7 @@ export const mcpOperations = customerGuide.operations.map(
       required.push("body");
     }
     const readPost = [
+      "/operator/logs/search",
       "/findings/search",
       "/findings/team",
       "/findings/workflow",
@@ -58,8 +59,8 @@ export const mcpOperations = customerGuide.operations.map(
           additionalProperties: false,
         },
         annotations: {
-          readOnlyHint: permission === "read",
-          destructiveHint: permission !== "read",
+          readOnlyHint: permission === "read" || permission === "observe",
+          destructiveHint: permission !== "read" && permission !== "observe",
           idempotentHint:
             method === "GET" ||
             method === "PUT" ||

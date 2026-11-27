@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
 import {
   enqueueAutomaticRepairs,
@@ -144,8 +145,8 @@ async function dispatchCurrent(
     started = Date.now();
   try {
     await deleteExpiredEvidence(1);
-  } catch {
-    console.error("Evidence retention needs another attempt.");
+  } catch (error) {
+    log.error("Evidence retention needs another attempt.", error);
   }
   const workers = host || (await workerHost());
   await pool.query(
@@ -175,8 +176,8 @@ async function dispatchCurrent(
         const repairStore = new PostgresStore(row.owner);
         await enqueueAutomaticRepairs(repairStore);
         await enqueueRepairFeedback(repairStore);
-      } catch {
-        console.error("Automatic fix admission needs review.");
+      } catch (error) {
+        log.error("Automatic fix admission needs review.", error);
       }
     }
   }
@@ -541,8 +542,8 @@ async function dispatchCurrent(
   }
   try {
     await dispatchVanilla(5, startWork, injectedAPI);
-  } catch {
-    console.error("Hosted agent dispatch needs another attempt.");
+  } catch (error) {
+    log.error("Hosted agent dispatch needs another attempt.", error);
   }
   // Reconcile workers first. Rotate failed test cleanups so one unresolved
   // target cannot prevent other tests from being cleaned up.
@@ -557,18 +558,14 @@ async function dispatchCurrent(
     try {
       await cleanupTest(new PostgresStore(row.owner), row.id);
     } catch (error) {
-      console.error(
-        "Test cleanup needs another attempt",
-        row.id,
-        error instanceof Error ? error.name : "Error",
-      );
+      log.error("Test cleanup needs another attempt", row.id, error);
     }
   }
   if (Date.now() - started < 30000)
     try {
       await deleteExpiredEvidence(4);
-    } catch {
-      console.error("Evidence retention needs another attempt.");
+    } catch (error) {
+      log.error("Evidence retention needs another attempt.", error);
     }
   const deleted = await pool.query(
     "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND value IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) LIMIT 20",
@@ -594,39 +591,39 @@ async function dispatchCurrent(
         const run = await account.get("run", row.run_id);
         await refreshPrepaidUsage(account, run, injectedAPI);
         await settlePrepaid(account, run);
-      } catch {
-        console.error("Prepaid settlement needs another attempt.");
+      } catch (error) {
+        log.error("Prepaid settlement needs another attempt.", error);
       }
     }
     try {
       await deliverPrepaidUsage(new PostgresStore("__billing__"));
-    } catch {
-      console.error("Metronome usage delivery needs another attempt.");
+    } catch (error) {
+      log.error("Metronome usage delivery needs another attempt.", error);
     }
   }
   if (startWork && Date.now() - started < 40000)
     try {
       await checkCostAlerts(3, pool, started + 50000);
-    } catch {
-      console.error("Cost alert check needs another attempt.");
+    } catch (error) {
+      log.error("Cost alert check needs another attempt.", error);
     }
   if (startWork && Date.now() - started < 45000)
     try {
       await deliverPendingWebhooks(3, started + 55000);
-    } catch {
-      console.error("Webhook delivery needs another attempt.");
+    } catch (error) {
+      log.error("Webhook delivery needs another attempt.", error);
     }
   if (startWork && Date.now() - started < 50000)
     try {
       await deliverDiscordRunThreads(1);
-    } catch {
-      console.error("Discord run threads need another attempt.");
+    } catch (error) {
+      log.error("Discord run threads need another attempt.", error);
     }
   if (startWork && Date.now() - started < 50000)
     try {
       await deliverSlackRunThreads(1);
-    } catch {
-      console.error("Slack run threads need another attempt.");
+    } catch (error) {
+      log.error("Slack run threads need another attempt.", error);
     }
   return { processed };
 }

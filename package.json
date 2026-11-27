@@ -21,7 +21,7 @@
     "build:local": "node scripts/build-web.mjs",
     "format:check": "bun fmt --no-script --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "node scripts/test-suite.mjs unit test/*.test.ts",
-    "test:browser": "node scripts/test-suite.mjs browser test/activity-browser.ts test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/bug-feed-browser.ts test/agent-instructions-browser.ts test/start-craft-browser.ts test/run-review-browser.ts test/run-cost-browser.ts test/advanced-command-browser.ts test/diagnostics-browser.ts",
+    "test:browser": "node scripts/test-suite.mjs browser test/activity-browser.ts test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/bug-feed-browser.ts test/agent-instructions-browser.ts test/start-craft-browser.ts test/run-review-browser.ts test/run-cost-browser.ts test/advanced-command-browser.ts test/diagnostics-browser.ts test/operator-logs-browser.ts",
     "test:hosted-browser": "node test/hosted-browser.ts",
     "test:performance": "node test/performance-browser.ts",
     "test:performance-recovery": "node test/performance-recovery.ts && node test/deferred-browser.ts && node test/performance-render.ts && node test/performance-hydration.ts",
@@ -49,7 +49,7 @@
     "check:push": "node scripts/pre-push.mjs",
     "release:now": "node scripts/queue.mjs release-now",
     "release:status": "node scripts/queue.mjs release-status",
-    "test:observability": "node --test test/observability.test.ts test/monitoring.test.ts test/run-diagnostics.test.ts && node test/diagnostics-browser.ts"
+    "test:observability": "node --test test/observability.test.ts test/monitoring.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts && node test/diagnostics-browser.ts && node test/operator-logs-browser.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",

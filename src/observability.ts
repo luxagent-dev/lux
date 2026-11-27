@@ -1,3 +1,4 @@
+import { log, withLogContext, flushLogs } from "./operational-logs.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
@@ -155,15 +156,6 @@ class LimitedProcessor implements SpanProcessor {
     }
     this.used++;
     this.accepted++;
-    if (span.status.code === SpanStatusCode.ERROR)
-      console.error(
-        JSON.stringify({
-          event: span.name,
-          traceId: span.spanContext().traceId,
-          spanId: span.spanContext().spanId,
-          ...span.attributes,
-        }),
-      );
     this.batch.onEnd(span);
   }
   forceFlush() {
@@ -260,7 +252,44 @@ export class Telemetry {
     attributes: TelemetryAttributes,
     work: () => Promise<T>,
   ): Promise<T> {
-    if (!this.provider) return work();
+    const started = performance.now();
+    const execute = async () => {
+      try {
+        const result = await work();
+        const failed =
+          (result instanceof Response && result.status >= 400) ||
+          (name === "run.state" &&
+            ["failed", "blocked"].includes(attributes.state || ""));
+        const level = failed
+          ? "error"
+          : ["db.query", "worker.inspect", "run.cost"].includes(name) ||
+              (name === "worker.rpc" && attributes.operation === "heartbeat")
+            ? "debug"
+            : "info";
+        log[level](name, {
+          ...safeAttributes(attributes),
+          durationMs: Math.round(performance.now() - started),
+          ...(result instanceof Response ? { status: result.status } : {}),
+        });
+        return result;
+      } catch (error) {
+        log.error(name, error);
+        throw error;
+      }
+    };
+    const fields = Object.fromEntries(
+      Object.entries(attributes).filter(([key]) =>
+        [
+          "runId",
+          "requestId",
+          "attemptId",
+          "machineId",
+          "sessionId",
+          "evidenceId",
+        ].includes(key),
+      ),
+    );
+    if (!this.provider) return withLogContext(fields, execute);
     const current = this.context.getStore();
     const runId =
       attributes.runId && uuid.test(attributes.runId)
@@ -290,24 +319,26 @@ export class Telemetry {
       ["failed", "blocked"].includes(attributes.state || "")
     )
       span.setStatus({ code: SpanStatusCode.ERROR });
-    return this.context.run({ span, runId }, async () => {
-      try {
-        const result = await work();
-        if (result instanceof Response) {
-          span.setAttribute("http.response.status_code", result.status);
-          if (result.status >= 400)
-            span.setStatus({ code: SpanStatusCode.ERROR });
+    return withLogContext({ ...fields, ...span.spanContext() }, () =>
+      this.context.run({ span, runId }, async () => {
+        try {
+          const result = await execute();
+          if (result instanceof Response) {
+            span.setAttribute("http.response.status_code", result.status);
+            if (result.status >= 400)
+              span.setStatus({ code: SpanStatusCode.ERROR });
+          }
+          return result;
+        } catch (error) {
+          // Exception messages, stack traces and customer content are never exported.
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          span.setAttribute("error.type", "operation_failed");
+          throw error;
+        } finally {
+          span.end();
         }
-        return result;
-      } catch (error) {
-        // Exception messages, stack traces and customer content are never exported.
-        span.setStatus({ code: SpanStatusCode.ERROR });
-        span.setAttribute("error.type", "operation_failed");
-        throw error;
-      } finally {
-        span.end();
-      }
-    });
+      }),
+    );
   }
   async flush() {
     try {
@@ -343,4 +374,6 @@ export const observe = <T>(
 ) => operationalTelemetry().observe(name, attributes, work);
 export const annotateTelemetry = (attributes: TelemetryAttributes) =>
   operationalTelemetry().annotate(attributes);
-export const flushTelemetry = () => operationalTelemetry().flush();
+export const flushTelemetry = async () => {
+  await Promise.allSettled([operationalTelemetry().flush(), flushLogs()]);
+};

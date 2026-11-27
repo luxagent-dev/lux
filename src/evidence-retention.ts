@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import { deleteEvidence } from "./evidence-bucket.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { evidenceRetentionSchema } from "./domain.ts";
@@ -82,7 +83,7 @@ export async function deleteExpiredEvidence(limit = 5) {
         deleted++;
       });
     } catch (error) {
-      console.error("Evidence deletion needs another attempt.", row.id, error);
+      log.error("Evidence deletion needs another attempt.", row.id, error);
       await store.query(
         "UPDATE lux_records SET evidence_cleanup_attempted_at=now() WHERE owner=$1 AND kind='evidence' AND id=$2",
         [row.owner, row.id],
@@ -127,7 +128,7 @@ export async function deleteExpiredEvidence(limit = 5) {
         );
       });
     } catch (error) {
-      console.error(
+      log.error(
         "Stored tool result deletion needs another attempt.",
         row.id,
         error,

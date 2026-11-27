@@ -52,6 +52,18 @@ export const customerGuide = {
   operations: [
     [
       "GET",
+      "/operator/logs",
+      "observe",
+      "Read platform log access, Axiom console link, collection counters and query limits. Requires a platform operator and observe scope.",
+    ],
+    [
+      "POST",
+      "/operator/logs/search",
+      "observe",
+      "Search platform logs by time, text, runId, requestId, level, service or environment. Maximum 24 hours and 200 events per query; default is 15 minutes. Requires a platform operator and observe scope. Results can be partial. Inspect returned event fields and follow run/evidence IDs using their authorized APIs.",
+    ],
+    [
+      "GET",
       "/account/launch-defaults",
       "read",
       "Read personal defaults for one-command launches",
