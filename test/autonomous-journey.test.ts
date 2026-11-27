@@ -95,7 +95,8 @@ test(
           assert(!JSON.stringify(body).includes("private-unused-mcp"));
           assert(
             !body.agent.tools.some(
-              (tool: { type: string }) => tool.type === "mcp",
+              (tool: { type: string; server_label?: string }) =>
+                tool.type === "mcp" && tool.server_label !== "lux_browser",
             ),
           );
         }

@@ -4,6 +4,8 @@ import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
 import { z } from "zod";
 import { autonomousReportSchema } from "./autonomous-findings.ts";
+import { nativeBrowserRuntime } from "./native-browser-runtime.ts";
+import type { NativeBrowserAccess } from "./native-browser-runtime.ts";
 import { browserApprovalResponses } from "./hosted-browser-access.ts";
 import { APIError } from "openai";
 import type {
@@ -126,14 +128,24 @@ export class AgentsAPI {
       mcpTools: string[];
       reportSchema?: z.ZodType;
       repairSchema?: Record<string, unknown>;
+      browser: NativeBrowserAccess;
     },
   ) {
+    ensure(access?.browser, "Browser runtime authorization is required.", 503);
+    const browser = nativeBrowserRuntime(access.browser);
+    if (browser.tool.type === "mcp") {
+      const taken = new Set(access.mcps.map((connection) => connection.name));
+      let label = "lux_browser";
+      for (let index = 1; taken.has(label); index++)
+        label = "lux_browser_" + index;
+      browser.tool.server_label = label;
+    }
     return this.client.beta.agents.sessions.create({
       agent: {
         model,
         instructions: `${testingInstructions(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Put access and setup failures in blockers, not findings. Use an empty findings array when no bug meets the standard.`,
         tools: [
-          { type: "computer_use", include_screenshots: true },
+          browser.tool,
           ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {
             const selected = connection.tools.filter((tool) =>
               access!.mcpTools.includes(`${connection.name}/${tool}`),
@@ -169,23 +181,24 @@ export class AgentsAPI {
         multi_agent: { enabled: false },
       },
       environment: {
-        type: "openai_hosted",
-        container_size: "small",
-        desktop: { enabled: true },
-        network: { access: "enabled" },
-        files: access?.repairSchema
-          ? [
-              {
-                type: "inline",
-                path: "/workspace/repair-payload-schema.json",
-                data: Buffer.from(JSON.stringify(access.repairSchema)).toString(
-                  "base64",
-                ),
-              },
-            ]
-          : [],
+        ...browser.environment,
+        files: [
+          ...(browser.environment.files || []),
+          ...(access.repairSchema
+            ? [
+                {
+                  type: "inline" as const,
+                  path: "/workspace/repair-payload-schema.json",
+                  data: Buffer.from(
+                    JSON.stringify(access.repairSchema),
+                  ).toString("base64"),
+                },
+              ]
+            : []),
+        ],
         env: {
-          ...access?.credentials,
+          ...access.credentials,
+          ...browser.environment.env,
           ...(login
             ? {
                 LUX_TEST_USERNAME: login.username,
