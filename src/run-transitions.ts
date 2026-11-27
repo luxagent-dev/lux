@@ -1,5 +1,13 @@
 import type { Run, RunState } from "./domain.ts";
 
+// A blocked run may await intervention, or have ended after sandbox cleanup.
+export const runFinished = (run: {
+  state: string;
+  completedAt?: string | null;
+}) =>
+  ["completed", "stopped", "failed"].includes(run.state) ||
+  (run.state === "blocked" && !!run.completedAt);
+
 const protectedTransitions: Partial<Record<RunState, readonly RunState[]>> = {
   pausing: ["pausing", "paused", "stopping", "cleaning", "blocked"],
   stopping: ["stopping", "cleaning", "stopped", "blocked"],
@@ -11,7 +19,7 @@ const protectedTransitions: Partial<Record<RunState, readonly RunState[]>> = {
 
 export function canTransitionRun(
   run: Pick<Run, "state" | "continuation"> &
-    Partial<Pick<Run, "snapshot" | "fixCheck" | "execution">>,
+    Partial<Pick<Run, "snapshot" | "fixCheck" | "execution" | "completedAt">>,
   next: RunState,
   continuation?: Run["continuation"],
 ) {
@@ -23,10 +31,11 @@ export function canTransitionRun(
   )
     return true;
   if (
-    ["completed", "stopped", "failed"].includes(run.state) &&
+    runFinished(run) &&
     next === "queued" &&
     continuation?.number === (run.continuation?.number || 0) + 1
   )
     return true;
+  if (runFinished(run) && run.state === "blocked") return next === "blocked";
   return protectedTransitions[run.state]?.includes(next) ?? true;
 }
