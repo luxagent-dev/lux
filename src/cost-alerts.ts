@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import { z } from "zod";
 import type { Pool } from "pg";
 import { database, PostgresStore } from "./postgres.ts";
@@ -126,7 +127,7 @@ export async function checkCostAlerts(
           );
       });
     } catch {
-      console.error("Cost alert check needs another attempt.");
+      log.error("Cost alert check needs another attempt.");
     }
   }
 }

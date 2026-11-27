@@ -1,3 +1,4 @@
+import { log } from "../../../src/operational-logs.ts";
 import { reportCronHeartbeat } from "../../../src/monitoring";
 import { after } from "next/server";
 import { flushTelemetry } from "../../../src/observability";
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
     after(async () => {
       const heartbeat = await reportCronHeartbeat();
       if (heartbeat === "failed" || heartbeat === "invalid")
-        console.error("Cron heartbeat could not be delivered.");
+        log.error("Cron heartbeat could not be delivered.");
     });
     return Response.json(result);
   } catch (error) {

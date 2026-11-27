@@ -1,3 +1,4 @@
+import { logSearchSchema } from "./operational-log-inputs.ts";
 import { launchDefaultsSchema } from "./launch-defaults.ts";
 import {
   reviewDecisionSchema,
@@ -60,6 +61,7 @@ export const verifyFixInputSchema = z
   .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /operator/logs/search": logSearchSchema,
   "POST /reviews/search": reviewSearchSchema,
   "POST /reviews/repositories": reviewRepositoriesSchema,
   "POST /reviews/decision": reviewDecisionSchema,

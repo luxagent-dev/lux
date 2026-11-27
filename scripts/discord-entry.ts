@@ -1,6 +1,7 @@
 import { mkdirSync, chownSync } from "node:fs";
 import { dirname } from "node:path";
 import { runDiscordBot } from "../src/discord-bot.ts";
+import { log, flushLogs } from "../src/operational-logs.ts";
 
 // Fly mounts a new volume as root. Drop privileges before reading credentials.
 if (process.getuid?.() === 0) {
@@ -12,4 +13,10 @@ if (process.getuid?.() === 0) {
   process.setgid!(1000);
   process.setuid!(1000);
 }
-await runDiscordBot();
+try {
+  await runDiscordBot();
+} catch (error) {
+  log.error("Discord startup failed", error);
+  await flushLogs();
+  process.exitCode = 1;
+}
