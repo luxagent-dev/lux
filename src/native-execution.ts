@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ensure, redact } from "./domain.ts";
 import type { Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
+import { runFinished } from "./run-transitions.ts";
 import { runLimits } from "./run-limits.ts";
 
 export type NativeCheck = {
@@ -59,7 +60,7 @@ export async function prepareNativeFix(
   );
   const source = await store.get("run", finding.runId);
   ensure(
-    ["completed", "stopped"].includes(source.state) && !source.uncertainWrite,
+    runFinished(source) && source.state !== "failed" && !source.uncertainWrite,
     "Finish the original run and cleanup first.",
     409,
   );

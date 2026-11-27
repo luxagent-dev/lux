@@ -51,6 +51,7 @@ test(
     let status = "running";
     let checking = false;
     let blocked = false;
+    let partial = false;
     const blocker =
       "The browser could not open https://example.com twice. No product behavior was verified.";
     let sessionId = "journey-session";
@@ -189,7 +190,7 @@ test(
                             blockers: [],
                           }
                         : {
-                            findings: blocked ? [] : [finding],
+                            findings: blocked && !partial ? [] : [finding],
                             blockers: blocked ? [blocker] : [],
                           },
                     ),
@@ -446,13 +447,61 @@ test(
       assert.match(card, /No product behavior was verified/);
       assert(!card.includes("No confirmed bugs found"));
       assert(calls.includes("DELETE /v1/agents/sessions/blocked-session"));
+      partial = true;
+      sessionId = "partially-blocked-session";
+      status = "running";
+      const partialRun = await (
+        await request(`/agents/${setup.agent.id}/runs`, {})
+      ).json();
+      await dispatchVanilla(5, true);
+      status = "idle";
+      await dispatchVanilla(5, false);
+      await dispatchVanilla(5, false);
+      assert.equal((await store.get("run", partialRun.id)).state, "blocked");
+      const partialFinding = (await store.forRun("finding", partialRun.id))[0]!;
+      const partialCheckResponse = await request(
+        `/findings/${partialFinding.id}/verify-fix`,
+        {},
+      );
+      assert.equal(partialCheckResponse.status, 201);
+      const partialCheck = await partialCheckResponse.json();
+      await request(`/runs/${partialCheck.id}/control`, { command: "stop" });
+      await dispatchVanilla(5, false);
+      partial = false;
+      sessionId = "blocked-repair-session";
+      status = "running";
+      const blockedRepair = await (
+        await request(`/agents/${setup.agent.id}/runs`, {})
+      ).json();
+      await store.update("run", blockedRepair.id, {
+        repair: {
+          findingId: partialFinding.id,
+          repository: "gholtzap/hexmix",
+          baseSha: "a".repeat(40),
+          startSha: "a".repeat(40),
+          branch: "lux/blocked-test",
+          title: finding.title,
+          expected: finding.expected,
+          actual: finding.actual,
+          steps: finding.steps,
+          revision: 1,
+        },
+      });
+      await dispatchVanilla(5, true);
+      status = "idle";
+      await dispatchVanilla(5, false);
+      await dispatchVanilla(5, false);
+      const repairEnded = await store.get("run", blockedRepair.id);
+      assert.equal(repairEnded.state, "blocked");
+      assert.equal(repairEnded.error, blocker);
+      assert.equal(repairEnded.repairResult, undefined);
       const ledger = await usageLedger(store);
       assert.equal(ledger.reservedMinutes, 0);
       await dispatchVanilla(5, false, api);
       assert.deepEqual(await usageLedger(store), ledger);
       assert.equal(
         calls.filter((call) => call === "POST /v1/agents/sessions").length,
-        3,
+        5,
       );
       assert(calls.includes("DELETE /v1/agents/sessions/journey-session"));
       await mkdir("test-results/autonomous-journey", { recursive: true });
