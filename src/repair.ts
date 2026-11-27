@@ -1,3 +1,4 @@
+import { runFinished } from "./run-transitions.ts";
 import { ensure } from "./domain.ts";
 import type { Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
@@ -24,7 +25,7 @@ export async function prepareRepair(
     409,
   );
   ensure(
-    ["completed", "stopped"].includes(source.state) && !source.uncertainWrite,
+    runFinished(source) && source.state !== "failed" && !source.uncertainWrite,
     "Finish the source run and reconcile its writes first.",
     409,
   );

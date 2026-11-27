@@ -1,6 +1,6 @@
 import type { PostgresStore } from "./postgres.ts";
 import { unseal } from "./secrets.ts";
-import { APIConnectionTimeoutError } from "openai";
+import { APIError, APIConnectionTimeoutError } from "openai";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ensure, redact, traceStepSchema } from "./domain.ts";
@@ -24,6 +24,9 @@ export function traceStep(
     source,
     traceId: run.id.replaceAll("-", ""),
     spanId: spanId(source),
+    ...("sessionAttempt" in run && typeof run.sessionAttempt === "string"
+      ? { attemptId: run.sessionAttempt }
+      : {}),
     ...step,
   });
 }
@@ -35,6 +38,15 @@ function publicContent(value: unknown): unknown {
     return value.map(publicContent).filter((item) => item !== undefined);
   if (!value || typeof value !== "object") return value;
   const object = value as Record<string, unknown>;
+  // OTLP attributes encode field names as key/value pairs rather than object
+  // properties. Apply the same credential boundary before saving the export.
+  if (
+    typeof object.key === "string" &&
+    /(?:^|[._-])(?:authorization|cookie|password|secret|token|api_key|access_token|refresh_token|encrypted_content|image_url|image_base64)(?:$|[._-])/i.test(
+      object.key,
+    )
+  )
+    return { key: object.key, value: { stringValue: "[redacted]" } };
   if (object.type === "encrypted_content" || object.type === "input_image")
     return { type: object.type, omitted: true };
   return Object.fromEntries(
@@ -245,7 +257,9 @@ export async function captureSessionTrace(
               ? "Reasoning summary"
               : typeof object.name === "string"
                 ? object.name
-                : item.type.replaceAll("_", " ");
+                : typeof object.title === "string" && object.title
+                  ? object.title
+                  : item.type.replaceAll("_", " ");
         const text =
           "content" in item
             ? item.content
@@ -255,6 +269,37 @@ export async function captureSessionTrace(
             : "summary" in item
               ? item.summary.map((part) => part.text).join("\n")
               : "";
+        const isTool = !["message", "reasoning"].includes(item.type);
+        const provided = (value: unknown) =>
+          value !== undefined && value !== null && value !== "";
+        const diagnostics = isTool
+          ? {
+              input: [object.arguments, object.input, object.action].some(
+                provided,
+              )
+                ? ("provided" as const)
+                : ("unavailable" as const),
+              output: provided(object.output)
+                ? ("provided" as const)
+                : ("unavailable" as const),
+              error: provided(object.error)
+                ? ("provided" as const)
+                : ("unavailable" as const),
+            }
+          : undefined;
+        const timestamp = (value: unknown) =>
+          typeof value === "number" && Number.isFinite(value) && value >= 0
+            ? Math.round(value * 1000)
+            : undefined;
+        const startedAt = timestamp(object.started_at);
+        const endedAt = timestamp(object.completed_at);
+        const preview =
+          text ||
+          (object.status === "failed"
+            ? provided(object.error)
+              ? JSON.stringify(object.error)
+              : "Provider supplied no error details."
+            : "");
         await saveTrace(
           store,
           run,
@@ -275,8 +320,11 @@ export async function captureSessionTrace(
               ? { callId: object.call_id }
               : {}),
             parentId: spanId(`turn:${session.id}:${item.turn_id}`),
-            timing: "observed",
-            preview: redact(text, secrets).slice(0, 500),
+            ...(startedAt !== undefined ? { startedAt } : {}),
+            ...(endedAt !== undefined ? { endedAt } : {}),
+            ...(diagnostics ? { diagnostics } : {}),
+            timing: startedAt !== undefined ? "provider" : "observed",
+            preview: redact(preview, secrets).slice(0, 500),
           }),
           item,
           secrets,
@@ -361,6 +409,98 @@ export async function captureSessionTrace(
     );
   }
   return complete && turnsComplete;
+}
+
+// Read the standard export once before cleanup. Late/unpublished traces and
+// permission failures are evidence gaps, never grounds to keep buying runtime.
+export async function captureProviderDiagnostics(
+  store: Storage,
+  run: Run,
+  api: AgentsAPI,
+  sessionId: string,
+  secrets: string[],
+) {
+  const source = `provider-diagnostics:${sessionId}`;
+  const saved = await store.forRun("evidence", run.id, false);
+  if (saved.some((e) => e.trace?.source === source)) return;
+  let status = "completed";
+  let payload: unknown;
+  try {
+    const page = await api.client.beta.agents.sessions.traces.list(
+      sessionId,
+      { limit: 20, order: "desc" },
+      { timeout: 8000, maxRetries: 0 },
+    );
+    const traces = [];
+    let bytes = 0;
+    let truncated = !!page.has_more;
+    for (const item of page.data) {
+      const size = Buffer.byteLength(JSON.stringify(item));
+      if (bytes + size > 1500000) {
+        truncated = true;
+        break;
+      }
+      traces.push(item);
+      bytes += size;
+    }
+    if (!traces.length) status = "unavailable";
+    payload = {
+      traces,
+      truncated,
+      ...(!traces.length
+        ? {
+            reason: truncated
+              ? "Provider diagnostics exceeded the storage limit."
+              : "Provider supplied no published traces at cleanup.",
+          }
+        : {}),
+    };
+  } catch (error) {
+    status = "unavailable";
+    payload = {
+      reason: "Provider diagnostics could not be read before cleanup.",
+      ...(error instanceof Error
+        ? { error: redact(error.message, secrets).slice(0, 4000) }
+        : {}),
+      ...(error instanceof APIError && error.status
+        ? { httpStatus: error.status }
+        : {}),
+    };
+  }
+  await saveTrace(
+    store,
+    run,
+    traceStep(run, source, {
+      type: "evidence",
+      name: "Provider diagnostics",
+      status,
+      sessionId,
+      parentId: spanId(`session:${sessionId}`),
+      timing: "observed",
+      preview:
+        status === "unavailable"
+          ? "Provider diagnostics unavailable. Open the saved evidence for details."
+          : "",
+    }),
+    {
+      export: payload,
+      ...(run.blockers?.length
+        ? {
+            failureContext:
+              saved.find(
+                (e) =>
+                  e.action.path === "/workspace/outputs/failure-context.json",
+              )?.id || "Unavailable: no failure context artifact was retained.",
+            screenshot:
+              saved.find(
+                (e) =>
+                  e.action.path === "/workspace/outputs/failure-screenshot.png",
+              )?.id || "Unavailable: no failure screenshot was retained.",
+          }
+        : {}),
+    },
+    secrets,
+  );
 }
 
 export function evidenceTrace(run: Run, parent?: TraceStep) {

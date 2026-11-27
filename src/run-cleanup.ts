@@ -1,3 +1,4 @@
+import { runFinished } from "./run-transitions.ts";
 import { nativeExecution } from "./native-execution.ts";
 import type { Run, Resource } from "./domain.ts";
 
@@ -17,8 +18,7 @@ export function evaluateRunCleanup(
   ].some((id) => id && !known.has(id));
   const computeRemoved = worker
     ? worker.state === "retired"
-    : nativeExecution(run) &&
-      ["completed", "stopped", "failed"].includes(run.state);
+    : nativeExecution(run) && runFinished(run);
   return {
     untrackedSession,
     cleanupComplete:

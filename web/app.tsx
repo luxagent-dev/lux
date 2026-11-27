@@ -1,5 +1,7 @@
 "use client";
 
+import { runFinished } from "../src/run-transitions.ts";
+
 import { AdvancedCommandDialog } from "./advanced-command.tsx";
 
 import {
@@ -3192,7 +3194,7 @@ function RunView(
   );
   const setDisclosure = (name: string, open: boolean) =>
     setDisclosures((current) => ({ ...current, [name]: open }));
-  const terminal = terminalRun(run.state);
+  const terminal = runFinished(run);
   const confirmedCount = detail.findings.filter(
     (finding) => finding.status === "confirmed",
   ).length;
@@ -3230,6 +3232,7 @@ function RunView(
                     : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
+    !terminal &&
     ["paused", "blocked"].includes(run.state) &&
     (!detail.worker || detail.worker.state === "active");
   const resumeBlocker = run.sessionCreating
@@ -3293,7 +3296,8 @@ function RunView(
           >
             Run details
           </Button>
-          {run.state === "completed" &&
+          {(run.state === "completed" ||
+            (run.state === "blocked" && terminal)) &&
           !run.fixCheck &&
           !run.nativeCheck &&
           state.agents.some((agent) => agent.id === run.agentId) ? (

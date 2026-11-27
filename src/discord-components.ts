@@ -1,3 +1,4 @@
+import { runFinished } from "./run-transitions.ts";
 import {
   scheduleFrequency,
   scheduleReviewZone,
@@ -123,7 +124,7 @@ const clean = (value: string, limit = 300) =>
     .replace(/([\\*_~|[\]#])/g, "\\$1")
     .slice(0, limit);
 export function finishedRun(run: Run) {
-  return ["completed", "stopped", "failed"].includes(run.state);
+  return runFinished(run);
 }
 export function discordMessageResponse(
   result: CommandResult,
