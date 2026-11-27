@@ -3296,7 +3296,8 @@ function RunView(
           >
             Run details
           </Button>
-          {terminal &&
+          {(run.state === "completed" ||
+            (run.state === "blocked" && terminal)) &&
           !run.fixCheck &&
           !run.nativeCheck &&
           state.agents.some((agent) => agent.id === run.agentId) ? (
