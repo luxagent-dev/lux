@@ -95,6 +95,7 @@ export function buildRunDiagnostics(input: Inputs) {
       code: `run_${run.state}`,
       message:
         run.error ||
+        run.stopReason ||
         (run.state === "blocked" ? "Run needs review." : "Run failed."),
     });
   if (worker?.error)
@@ -156,7 +157,7 @@ export function buildRunDiagnostics(input: Inputs) {
   if (failed)
     issues.push({
       code: "trace_failed",
-      message: `${failed.trace!.name} failed.`,
+      message: `${failed.trace!.name} failed.${failed.trace?.diagnostics?.error === "unavailable" ? " Provider supplied no error details in this item." : ""}`,
       evidenceId: failed.id,
     });
   const timeline: DiagnosticEntry[] = [{ stage: "queued", at: run.createdAt }];

@@ -33,6 +33,11 @@ export async function retainNativeArtifacts(
       (a) =>
         /\.(txt|json|png)$/i.test(a.path) && !a.path.endsWith("/repair.json"),
     )
+    .sort(
+      (a, b) =>
+        Number(/\/failure-(context\.json|screenshot\.png)$/.test(b.path)) -
+        Number(/\/failure-(context\.json|screenshot\.png)$/.test(a.path)),
+    )
     .slice(0, 5)) {
     if (saved.some((e) => e.observation.artifactId === artifact.id)) continue;
     if (artifact.size_bytes > 120000) continue;
