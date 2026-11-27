@@ -26,7 +26,22 @@ export function signDiscordAction(
 }
 
 export async function verifyDiscordRequest(request: Request, maxBytes = 2048) {
-  const body = await request.text();
+  const reader = request.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  if (reader)
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        ensure(bytes <= maxBytes, "Discord request is too large.", 413);
+        chunks.push(value);
+      }
+    } finally {
+      await reader.cancel();
+    }
+  const body = Buffer.concat(chunks).toString();
   ensure(
     Buffer.byteLength(body) <= maxBytes,
     "Discord request is too large.",

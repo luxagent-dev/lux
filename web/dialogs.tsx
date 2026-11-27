@@ -406,15 +406,18 @@ export function OpenAISettingsDialog({
   );
 }
 
-const tokenScopes = Object.entries(permissionLabels);
-
 export function TokenDialog({
+  operator = false,
   request,
   close,
 }: {
   request: RequestFn;
   close: () => void;
+  operator?: boolean;
 }) {
+  const tokenScopes = Object.entries(permissionLabels).filter(
+    ([scope]) => scope !== "observe" || operator,
+  );
   const [tokens, setTokens] = useState<TokenRecord[]>([]);
   const [name, setName] = useState("");
   const [days, setDays] = useState("7");
@@ -475,7 +478,7 @@ export function TokenDialog({
       <DialogFrame
         id="token-editor"
         title="API tokens"
-        description="Tokens act only within your account. Save a new token before closing this window."
+        description="Save a new token before closing this window."
         onClose={close}
         wide
       >

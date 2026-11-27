@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { ensure, UserError } from "./domain.ts";
@@ -209,7 +210,7 @@ export async function billingStatus(store: PostgresStore, historyOnly = false) {
       try {
         await store.transaction(() => releaseCredits(store, pendingPayment.id));
       } catch {
-        console.error("Credit grant needs another attempt.");
+        log.error("Credit grant needs another attempt.");
       }
     } else if (session.status === "expired") {
       await store.query(

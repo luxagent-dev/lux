@@ -60,6 +60,7 @@ export interface State {
   revision?: string;
   usage?: UsageLedger;
   hosted?: boolean;
+  operator?: boolean;
   prepaid?: boolean;
   localTargets?: boolean;
   ready?: boolean;

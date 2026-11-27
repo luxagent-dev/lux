@@ -1,3 +1,4 @@
+import { log } from "../../../../../../src/operational-logs.ts";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../../src/agent-oauth";
@@ -50,7 +51,7 @@ export async function GET(
       }
     }
   } catch (error) {
-    console.error(
+    log.error(
       "Chat connection failed",
       kind.data,
       error instanceof Error ? error.name : "Error",

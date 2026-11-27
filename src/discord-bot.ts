@@ -1,4 +1,10 @@
 import {
+  operationalLogs,
+  flushLogs,
+  withLogContext,
+} from "./operational-logs.ts";
+import { log } from "./operational-logs.ts";
+import {
   Client,
   Events,
   GatewayIntentBits,
@@ -287,6 +293,27 @@ export async function runDiscordBot() {
   const startup = String((BigInt(Date.now()) - 1420070400000n) << 22n);
   const config = discordConfig(),
     api = new LuxDiscordAPI(config.origin, config.luxToken);
+  // Forward through the existing signed bot identity, without Axiom credentials.
+  operationalLogs().forward(async (events, signal) => {
+    const body = JSON.stringify(events),
+      timestamp = String(Date.now());
+    const response = await fetch(
+      `${config.origin}/api/integrations/discord/logs`,
+      {
+        method: "POST",
+        redirect: "error",
+        signal,
+        headers: {
+          "Content-Type": "application/json",
+          "x-lux-timestamp": timestamp,
+          "x-lux-signature": signDiscordAction(body, timestamp, config.token),
+        },
+        body,
+      },
+    );
+    await response.body?.cancel();
+    if (!response.ok) throw Error("Bot log delivery failed.");
+  });
   const account = await api.request<{ owner: string }>("/account");
   const store = new DiscordStore(
     config.statePath,
@@ -316,7 +343,7 @@ export async function runDiscordBot() {
     pendingMentions = 0;
   function runTick(periodic = false) {
     void tick(periodic).catch((error) =>
-      console.error(
+      log.error(
         "Discord queue failed",
         error instanceof Error ? error.name : "Error",
       ),
@@ -567,14 +594,14 @@ export async function runDiscordBot() {
               ),
             );
           } catch {
-            console.error("Discord mention reply failed.");
+            log.error("Discord mention reply failed.");
           }
         } finally {
           pendingMentions--;
         }
       })();
     } catch (error) {
-      console.error(
+      log.error(
         "Discord command admission failed",
         error instanceof Error ? error.name : "Error",
       );
@@ -967,7 +994,7 @@ export async function runDiscordBot() {
           try {
             await interaction.deleteReply();
           } catch {
-            console.error("Discord acknowledgement cleanup failed");
+            log.error("Discord acknowledgement cleanup failed");
           }
         }
       } else {
@@ -990,12 +1017,12 @@ export async function runDiscordBot() {
         else
           await interaction.reply({ content, flags: MessageFlags.Ephemeral });
       } catch {
-        console.error("Discord interaction response failed");
+        log.error("Discord interaction response failed");
       }
     }
   });
   client.on(Events.Error, (error) =>
-    console.error("Discord connection error", error.name),
+    log.error("Discord connection error", error.name),
   );
   async function recover() {
     const channel = await client.channels.fetch(config.channelId);
@@ -1045,7 +1072,7 @@ export async function runDiscordBot() {
           await recover();
         } catch {
           historyReady = false;
-          console.error(
+          log.error(
             "Discord history recovery failed; check Read Message History permission.",
           );
         }
@@ -1117,7 +1144,7 @@ export async function runDiscordBot() {
         try {
           await deliverDiscordResponse(store, response, { send, edit });
         } catch {
-          console.error("Discord response delivery pending", response.id);
+          log.error("Discord response delivery pending", response.id);
         }
       }
       if (!periodic) return;
@@ -1129,7 +1156,7 @@ export async function runDiscordBot() {
             send,
           });
         } catch {
-          console.error("Discord final report pending", watch.run_id);
+          log.error("Discord final report pending", watch.run_id);
         }
       }
       store.prune();
@@ -1146,6 +1173,7 @@ export async function runDiscordBot() {
     client.destroy();
     while (busy) await new Promise((r) => setTimeout(r, 100));
     store.close();
+    await flushLogs();
   }
   const timer = setInterval(() => runTick(true), 10000);
   process.once("SIGTERM", () => void shutdown());
@@ -1178,7 +1206,9 @@ export async function runDiscordBot() {
         ? resolve()
         : client.once(Events.ClientReady, () => resolve()),
     );
-    console.log("Lux Discord connected", config.guildId, config.channelId);
+    withLogContext({ service: "lux-discord" }, () =>
+      log.info("Lux Discord connected"),
+    );
     await recover();
     started = true;
     await tick();
@@ -1188,10 +1218,11 @@ export async function runDiscordBot() {
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  await runDiscordBot().catch((error) => {
-    console.error(
+  await runDiscordBot().catch(async (error) => {
+    log.error(
       "Lux Discord startup failed",
       error instanceof Error ? safeText(error.message) : "Error",
     );
     process.exitCode = 1;
+    await flushLogs();
   });

@@ -17,6 +17,7 @@ export function remoteConnection(origin: string, runId: string, token: string) {
     operation: string,
     method: string,
     args: unknown[] = [],
+    signal?: AbortSignal,
   ): Promise<T> {
     const response = await fetch(`${origin}/api/worker/${operation}`, {
       method: "POST",
@@ -28,7 +29,9 @@ export function remoteConnection(origin: string, runId: string, token: string) {
         { runId, requestId: randomUUID(), method, args },
         (_key, value) => (value === undefined ? null : value),
       ),
-      signal: AbortSignal.timeout(45000),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(45000)])
+        : AbortSignal.timeout(45000),
       redirect: "error",
     });
     const data = (await response.json()) as { value: T; error?: string };

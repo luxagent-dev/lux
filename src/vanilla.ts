@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
   nativeTask,
@@ -547,10 +548,7 @@ export async function dispatchVanilla(
       } catch {
         // Keep the run for the next dispatch. A failed provider call cannot
         // authorize a second session or skip cleanup.
-        console.error(
-          "Hosted agent reconciliation needs another attempt.",
-          row.id,
-        );
+        log.error("Hosted agent reconciliation needs another attempt.", row.id);
       }
     }),
   );

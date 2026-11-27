@@ -1,3 +1,5 @@
+import { receiveOperationalLogs } from "./operational-log-ingest.ts";
+import { withLogContext } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
 import { repairGithub, publishRepair } from "./repair-github.ts";
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
@@ -814,7 +816,10 @@ export async function workerAPI(
       machineId: job.machine_id || undefined,
       operation,
     },
-    () => handleWorkerOperation(input, operation, job as WorkerJob, token, api),
+    () =>
+      withLogContext({ owner: job.owner }, () =>
+        handleWorkerOperation(input, operation, job as WorkerJob, token, api),
+      ),
   );
 }
 interface WorkerJob {
@@ -844,7 +849,16 @@ async function handleWorkerOperation(
   };
   const run = await store.get("run", input.runId);
   let value: unknown;
-  if (operation === "bootstrap") {
+  if (operation === "logs") {
+    ensure(input.method === "batch", "Unsupported log operation.");
+    value = receiveOperationalLogs(input.args[0], {
+      owner: job.owner,
+      runId: input.runId,
+      attemptId: job.attempt_id,
+      machineId: job.machine_id || undefined,
+      service: "lux-worker",
+    });
+  } else if (operation === "bootstrap") {
     if (!input.args.includes(WORKER_PROTOCOL)) {
       const error = "The configured worker image is out of date.";
       await store.query("UPDATE lux_jobs SET error=$2 WHERE run_id=$1", [

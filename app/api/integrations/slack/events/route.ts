@@ -1,3 +1,4 @@
+import { log } from "../../../../../src/operational-logs.ts";
 import { normalizeSlackCommand } from "../../../../../src/advanced-command";
 import { after } from "next/server";
 import { z } from "zod";
@@ -163,7 +164,7 @@ export async function POST(request: Request) {
           message,
         );
       } catch {
-        console.error("Slack mention reply failed.");
+        log.error("Slack mention reply failed.");
       }
     });
     return Response.json({ ok: true });
