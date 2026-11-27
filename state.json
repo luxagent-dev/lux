@@ -4222,7 +4222,66 @@
       "fd842dd2fd678037c54de75304f0bb1c18ce553c"
     ],
     "selectedAt": "2026-11-27T22:06:27.032Z",
-    "phase": "selected"
+    "phase": "failed",
+    "receipt": {
+      "sha": "907b932c16a7184ebf02d9825655a9821d39c4eb",
+      "execution": "openai_hosted",
+      "url": "https://lux-pcsdqxzfu-gholtzaps-projects.vercel.app",
+      "checkRunId": 46065557515,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "2ef39a0f6946cb8bc816a3536f867521b7618812",
+      "queueOwner": "46074515705",
+      "tree": "c03c6c2666584bde45fcb4511a66201aee9d063c",
+      "deploymentId": "dpl_4XiScho7gsckCvRc2McT7zCD3jmd",
+      "promotedAt": "2026-11-27T22:07:47.563Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_4XiScho7gsckCvRc2McT7zCD3jmd",
+      "devSha": "fd842dd2fd678037c54de75304f0bb1c18ce553c",
+      "discord": {
+        "commit": "907b932c16a7184ebf02d9825655a9821d39c4eb",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:fcf369108019bfb04a6723c067b6b91b1084240e3dabc4033fc370a8748f5337",
+        "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "acceptance": {
+      "sha": "907b932c16a7184ebf02d9825655a9821d39c4eb",
+      "passed": false,
+      "paymentMethod": "customer_key",
+      "approvedAllowanceCents": 133,
+      "testId": "b3a45b9b-7b7a-4154-a2f4-f1edabac29bf",
+      "projectId": "5025bae9-e499-4183-8d7a-abdf65876e2d",
+      "agentId": "0bb94e4b-77a3-4e6a-b346-1c4607c444bf",
+      "runId": "7513ed5e-e932-49ad-a1a1-e4d34196d086",
+      "runFailure": {
+        "state": "stopping",
+        "stopReason": "Testing blocked",
+        "blockers": [
+          "The browser could not open https://luxagent.dev/, and Chrome desktop controls were unavailable. The actual browser URL, heading, navigation, and screenshot could not be verified. [Observation](/workspace/outputs/homepage.txt) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
+        ]
+      },
+      "error": "Native acceptance failed: stopping. The browser could not open https://luxagent.dev/, and Chrome desktop controls were unavailable. The actual browser URL, heading, navigation, and screenshot could not be verified. [Observation](/workspace/outputs/homepage.txt) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "estimatedMicros": 135543,
+      "meteringUnknown": false
+    },
+    "outcome": {
+      "owner": "46074515705",
+      "sha": "907b932c16a7184ebf02d9825655a9821d39c4eb",
+      "mainSha": "2ef39a0f6946cb8bc816a3536f867521b7618812",
+      "tree": "c03c6c2666584bde45fcb4511a66201aee9d063c",
+      "attempt": 1,
+      "phase": "accepting",
+      "at": "2026-11-27T22:09:55.168Z"
+    },
+    "cleanupComplete": true,
+    "passed": false
   },
   "deployed": {
     "owner": "45889996386",
