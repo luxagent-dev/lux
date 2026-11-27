@@ -1,3 +1,4 @@
+import { executionSignal } from "./execution-scope.ts";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +16,8 @@ export async function execute(
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
 ) {
+  const signal = executionSignal();
+  signal?.throwIfAborted();
   return new Promise<{ code: number; output: string }>((resolve, reject) => {
     const child = spawn(file, args, {
       cwd,
@@ -36,6 +39,8 @@ export async function execute(
         }
       }
     };
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
     const timer = setTimeout(stop, timeoutMs);
     const collect = (data: Buffer) => {
       output += data.toString("utf8");
@@ -44,12 +49,15 @@ export async function execute(
     child.stdout.on("data", collect);
     child.stderr.on("data", collect);
     child.once("error", (error) => {
+      signal?.removeEventListener("abort", stop);
       clearTimeout(timer);
       reject(error);
     });
     child.once("close", (code) => {
+      signal?.removeEventListener("abort", stop);
       clearTimeout(timer);
-      if (stopped)
+      if (signal?.aborted) reject(signal.reason);
+      else if (stopped)
         reject(new Error("Command exceeded its time or output limit."));
       else resolve({ code: code ?? -1, output });
     });
@@ -185,8 +193,14 @@ export class SoftwareComputer {
   }
 
   async close() {
-    await Promise.all(
+    const releases = await Promise.allSettled(
       [...this.workspaces.keys()].map((id) => this.closeRun(id)),
     );
+    const failures = releases.filter((result) => result.status === "rejected");
+    if (failures.length)
+      throw new AggregateError(
+        failures.map((result) => result.reason),
+        "Software cleanup failed.",
+      );
   }
 }

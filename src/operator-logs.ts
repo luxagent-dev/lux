@@ -112,7 +112,8 @@ export async function searchOperationalLogs(raw: unknown) {
   );
   // No caller-supplied APL. Literals use JSON escaping; dataset/columns are fixed.
   // Parse both Vercel's JSON-in-message envelope and direct structured events.
-  let apl = `[${JSON.stringify(dataset)}] | where tostring(column_ifexists("vercel.projectId", column_ifexists("projectId", ""))) == ${JSON.stringify(projectId)}`;
+  // A column can exist in a mixed dataset while being empty on a direct event.
+  let apl = `[${JSON.stringify(dataset)}] | where coalesce(tostring(column_ifexists("vercel.projectId", "")), tostring(column_ifexists("projectId", ""))) == ${JSON.stringify(projectId)}`;
   if (input.text)
     apl += ` | where tostring(column_ifexists("message", "")) contains ${JSON.stringify(input.text)}`;
   apl += ` | extend lux = parse_json(tostring(column_ifexists("message", "")))`;

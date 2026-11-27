@@ -1,3 +1,4 @@
+import { executionSignal } from "./execution-scope.ts";
 import { localTargetHostname } from "./runtime.ts";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
@@ -50,6 +51,8 @@ export async function safeRequest(
     maxBytes?: number;
   },
 ): Promise<HttpResult> {
+  const signal = options.signal || executionSignal();
+  signal?.throwIfAborted();
   const u = new URL(url);
   ensure(
     ["http:", "https:"].includes(u.protocol) && !u.username && !u.password,
@@ -86,7 +89,7 @@ export async function safeRequest(
       dispatcher,
       signal: AbortSignal.any([
         AbortSignal.timeout(15000),
-        ...(options.signal ? [options.signal] : []),
+        ...(signal ? [signal] : []),
       ]),
     });
     const chunks: Uint8Array[] = [];
