@@ -25,10 +25,9 @@ ensure(
 );
 // Independent process bound: even a stuck native finalizer cannot extend paid
 // compute. The dispatcher owns recovery after this forced exit.
-const deadline = setTimeout(
-  () => process.exit(1),
-  hardEnd - Date.now(),
-).unref();
+// Keep this unref'ed guard armed until process exit: a failed release can leave
+// native handles alive after the Effect program and its finalizers finish.
+setTimeout(() => process.exit(1), hardEnd - Date.now()).unref();
 const rpc = remoteConnection(origin, runId, token);
 operationalLogs().forward((events, signal) =>
   rpc("logs", "batch", [events], signal).then(() => {}),
@@ -47,6 +46,5 @@ await withLogContext({ runId, service: "lux-worker" }, async () => {
   } finally {
     log.info("Worker stopped");
     await flushLogs();
-    clearTimeout(deadline);
   }
 });
