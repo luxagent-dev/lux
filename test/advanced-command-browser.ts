@@ -10,7 +10,7 @@ const app = await createLux({ directory, port: 0, worker: false });
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
-const output = "test-results/advanced-command";
+const output = "test-results/queue/advanced-command";
 await mkdir(output, { recursive: true });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipts: unknown[] = [];
@@ -144,8 +144,63 @@ try {
     const agents = app.store.list("agent");
     assert.equal(agents.at(-1)?.model, "gpt-6-luna");
     assert.equal(agents.at(-1)?.maxCostCents, 25);
-    await command.fill("api GET /agents");
-    await command.press("Enter");
+    // A command remains pending until the refresh releases its submission lock.
+    // Otherwise the enabled input accepts a draft whose Enter is silently ignored.
+    let releaseRefresh!: () => void;
+    const refreshing = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let refreshStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      refreshStarted = resolve;
+    });
+    await page.route("**/api/state", async (route) => {
+      refreshStarted();
+      await refreshing;
+      await route.continue();
+    });
+    try {
+      await command.fill("api GET /agents");
+      await command.press("Enter");
+      await started;
+      assert.equal(
+        await command.isDisabled(),
+        true,
+        "Command input must remain disabled while refresh holds the submission lock",
+      );
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Running…", exact: true })
+          .count(),
+        1,
+      );
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await audit(`${width}-${colorScheme}-pending-refresh`);
+      }
+    } catch (error) {
+      await page.screenshot({
+        path: `${output}/${width}-pending-refresh-failure.png`,
+        fullPage: true,
+      });
+      await writeFile(
+        `${output}/${width}-pending-refresh-failure.json`,
+        JSON.stringify(
+          {
+            error: error instanceof Error ? error.message : String(error),
+            commandDisabled: await command.isDisabled(),
+            command: await command.inputValue(),
+            body: await page.locator("body").innerText(),
+          },
+          null,
+          2,
+        ),
+      );
+      throw error;
+    } finally {
+      releaseRefresh();
+      await page.unrouteAll({ behavior: "wait" });
+    }
     await page
       .getByRole("status")
       .filter({ hasText: "Command completed" })
@@ -178,6 +233,7 @@ try {
         steps: [
           "Submit launch once",
           "Inspect saved model and limits and queued run",
+          "Keep commands pending during refresh in light and dark system themes",
           "Submit API command",
           "Reject an escaped path and preserve draft",
         ],
