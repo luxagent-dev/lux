@@ -31,13 +31,17 @@ import { execute } from "../src/software.ts";
 
 test("interruption aborts native I/O and waits for its bookkeeping", async () => {
   const events: string[] = [];
+  let ready!: () => void;
+  const started = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const task = yield* executionTask(async () => {
           const signal = executionSignal()!;
           events.push("started");
-          await new Promise<void>((resolve) =>
+          await new Promise<void>((resolve) => {
             signal.addEventListener(
               "abort",
               () => {
@@ -45,11 +49,12 @@ test("interruption aborts native I/O and waits for its bookkeeping", async () =>
                 setTimeout(resolve, 20);
               },
               { once: true },
-            ),
-          );
+            );
+            ready();
+          });
           events.push("settled");
         }).pipe(Effect.forkScoped);
-        yield* Effect.sleep(10);
+        yield* Effect.promise(() => started);
         yield* Fiber.interrupt(task);
         events.push("released");
       }),
@@ -142,8 +147,12 @@ function initialRun(state: Run["state"] = "queued"): Run {
   } as Run;
 }
 
-test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
+// Separate HTTP servers and child processes permit two scenarios at a time.
+// Keep both the suite deadline and every per-process watchdog unchanged.
+const lifecycleLimits = { timeout: 60000, concurrency: 2 };
+test("real worker lifecycle over HTTP", lifecycleLimits, async (t) => {
   const receipts: unknown[] = [];
+  const checks: Promise<void>[] = [];
   for (const scenario of [
     "complete",
     "terminal",
@@ -159,7 +168,7 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
     "expired-allocation",
     "shutdown-bootstrap",
   ] as const) {
-    await t.test(scenario, { timeout: 10000 }, async () => {
+    const check = t.test(scenario, { timeout: 10000 }, async () => {
       let run = initialRun(
         scenario === "restart"
           ? "running"
@@ -478,7 +487,9 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
     });
+    checks.push(check);
   }
+  await Promise.all(checks);
   await mkdir("test-results/queue", { recursive: true });
   await writeFile(
     "test-results/queue/effect-worker.json",
