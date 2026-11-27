@@ -76,10 +76,14 @@ async function until(check, attempts, message) {
   throw Error(message);
 }
 async function cleanup() {
+  const run = receipt.runId
+    ? (await request(`/runs/${receipt.runId}`)).run
+    : undefined;
   if (
-    receipt.runId &&
-    !["completed", "stopped", "failed"].includes(
-      (await request(`/runs/${receipt.runId}`)).run.state,
+    run &&
+    !(
+      ["completed", "stopped", "failed"].includes(run.state) ||
+      (run.state === "blocked" && run.completedAt)
     )
   )
     await request(
@@ -261,10 +265,19 @@ if (process.argv[2] === "cleanup") {
       const report = await until(
         async () => {
           const r = await request(`/runs/${run.id}`);
-          assert(
-            !["failed", "blocked"].includes(r.run.state),
-            `Native acceptance failed: ${r.run.state}.`,
-          );
+          const blockers =
+            r.run.blockers || r.run.vanillaResult?.blockers || [];
+          if (["failed", "blocked"].includes(r.run.state) || blockers.length) {
+            receipt.runFailure = {
+              state: r.run.state,
+              stopReason: r.run.stopReason,
+              blockers,
+            };
+            await save();
+            throw Error(
+              `Native acceptance failed: ${r.run.state}. ${blockers.join(" ")}`.trim(),
+            );
+          }
           assert.equal(r.run.execution, "openai_hosted");
           assert.equal(r.cost.workerAttempts.length, 1);
           assert(
@@ -281,10 +294,24 @@ if (process.argv[2] === "cleanup") {
             if (observed.action?.path === "/workspace/outputs/homepage.png")
               savedScreenshot = observed;
           }
-          return (
-            savedObservation &&
-            savedScreenshot && { ...r, savedObservation, savedScreenshot }
-          );
+          if (savedObservation && savedScreenshot)
+            return { ...r, savedObservation, savedScreenshot };
+          if (["completed", "stopped"].includes(r.run.state)) {
+            receipt.runFailure = {
+              state: r.run.state,
+              stopReason: r.run.stopReason,
+              result: r.run.vanillaResult,
+              missing: [
+                ...(!savedObservation ? ["homepage.txt"] : []),
+                ...(!savedScreenshot ? ["homepage.png"] : []),
+              ],
+            };
+            await save();
+            throw Error(
+              `Native acceptance finished without ${receipt.runFailure.missing.join(" and ")}. ${r.run.stopReason || ""}`.trim(),
+            );
+          }
+          return false;
         },
         30,
         "No native browser artifact was retained within five minutes.",
