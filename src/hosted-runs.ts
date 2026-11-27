@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import {
   nativeExecution,
   prepareNativeFix,
@@ -243,7 +244,7 @@ export function missingServices() {
 export function hostedServiceCheck() {
   const missing = missingServices();
   if (missing.length)
-    console.error("Hosted configuration is incomplete", { missing });
+    log.error("Hosted configuration is incomplete", { missing });
   return {
     label: "Agent availability",
     status: missing.length ? ("fail" as const) : ("pass" as const),
