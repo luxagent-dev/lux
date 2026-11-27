@@ -1,5 +1,5 @@
-// Owner navigation uses the actual workspace and authorized hosted redirect.
-// External Axiom UI is represented by a local destination; no paid calls occur.
+// Owner navigation uses the actual workspace and a local admin destination.
+// The real Next admin guard is verified by hosted-browser.ts. No paid calls.
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,7 +32,7 @@ try {
           json: { ...(await response.json()), hosted: true, operator },
         });
       });
-      await context.route("**/api/operator/logs/open", (route) =>
+      await context.route("**/admin", (route) =>
         route.fulfill({
           contentType: "text/html",
           body: "<title>Log navigation</title>",
@@ -56,8 +56,8 @@ try {
       await openSettings();
       const entry =
         width === 390
-          ? page.getByRole("button", { name: "Platform logs", exact: true })
-          : page.getByRole("menuitem", { name: "Platform logs", exact: true });
+          ? page.getByRole("button", { name: "Admin", exact: true })
+          : page.getByRole("menuitem", { name: "Admin", exact: true });
       await entry.waitFor();
       const report = await checkPage(page, policy);
       const affected = await page.evaluate(
@@ -79,15 +79,14 @@ try {
         JSON.stringify(report, null, 2),
       );
       await entry.focus();
-      const opened = context.waitForEvent("page");
+      const opened = page.waitForURL("**/admin");
       await page.keyboard.press("Enter");
-      const destination = await opened;
-      await destination.waitForLoadState("domcontentloaded");
-      assert.equal(
-        new URL(destination.url()).pathname,
-        "/api/operator/logs/open",
-      );
-      await destination.close();
+      await opened;
+      assert.equal(new URL(page.url()).pathname, "/admin");
+      await page.goto(app.origin);
+      await page
+        .getByRole("button", { name: "Command", exact: true })
+        .waitFor();
       await openSettings();
       const tokens =
         width === 390
@@ -116,14 +115,11 @@ try {
         .getByRole("button", { name: "Command", exact: true })
         .waitFor();
       await openSettings();
-      assert.equal(
-        await page.getByText("Platform logs", { exact: true }).count(),
-        0,
-      );
+      assert.equal(await page.getByText("Admin", { exact: true }).count(), 0);
       receipts.push({
         width,
         colorScheme,
-        ownerLink: "opens authorized redirect endpoint",
+        ownerLink: "navigates to /admin",
         customerLink: "absent",
         affectedFindings: affected.length,
         unrelatedFindings: report.findings.length - affected.length,

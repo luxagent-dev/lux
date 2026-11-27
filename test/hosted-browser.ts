@@ -16,6 +16,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { settleReservation } from "../src/account-allowances.ts";
+import { verifyAdmin } from "./admin-browser.ts";
 
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
@@ -29,6 +30,7 @@ const secret = randomBytes(32).toString("hex"),
   origin = `http://localhost:${port}`,
   userId = `user_${randomUUID()}`,
   owner = `clerk:${userId}`;
+const adminId = `user_admin_${randomUUID()}`;
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
 });
@@ -88,6 +90,12 @@ const child = spawn(
         .export({ type: "spki", format: "pem" })
         .toString(),
       APP_ORIGIN: origin,
+      LUX_OPERATOR_USER_IDS: adminId,
+      AXIOM_QUERY_TOKEN:
+        process.env.LUX_ADMIN_BROWSER_NO_QUERY === "1"
+          ? ""
+          : "local-query-only",
+      LUX_LOG_PROJECT_ID: "prj_localAdmin",
       LUX_ENCRYPTION_KEY: encryptionKey,
       CRON_SECRET: randomBytes(32).toString("hex"),
       GITHUB_APP_WEBHOOK_SECRET: "local-github-webhook-test",
@@ -134,10 +142,13 @@ async function verify() {
       await route.abort();
     });
   };
-  const signedInContext = async () => {
+  const signedInContext = async (
+    sub = userId,
+    claims: Record<string, unknown> = {},
+  ) => {
     const context = await browser.newContext();
     await holdClerk(context);
-    const jwt = sessionToken(userId);
+    const jwt = sessionToken(sub, claims);
     await context.addCookies([
       {
         name: "__session",
@@ -211,6 +222,19 @@ async function verify() {
     return;
   }
   const anonymous = await browser.newPage();
+  await verifyAdmin({
+    origin,
+    configured: process.env.LUX_ADMIN_BROWSER_NO_QUERY !== "1",
+    admin: () => signedInContext(adminId),
+    customer: () =>
+      signedInContext(userId, {
+        email: "gholtzap@gmail.com",
+        metadata: { role: "admin" },
+      }),
+    resetQuota: () =>
+      pool.query("DELETE FROM lux_operational_limits WHERE owner='search'"),
+  });
+  if (process.env.LUX_ADMIN_BROWSER_ONLY === "1") return;
   await holdClerk(anonymous.context());
   await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
   await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
