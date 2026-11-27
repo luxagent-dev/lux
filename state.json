@@ -3309,10 +3309,18 @@
       "number": 283,
       "head": "315698d4367b0a87dff759d3964f1ab4cd282864",
       "devSha": "315698d4367b0a87dff759d3964f1ab4cd282864",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-27T07:36:58.232Z",
       "separateRelease": false,
-      "checkId": 140374285947
+      "checkId": 140374285947,
+      "base": "f7e8ad1f1429f7fc318bfd8df9cf9d8d1767e827",
+      "candidate": {
+        "sha": "d5d284ebaf69df59da0200e0a2aff6df5069a1e2",
+        "tree": "1e37c170e486e2511b6d38e17b26dd64d38f85b6",
+        "base": "f7e8ad1f1429f7fc318bfd8df9cf9d8d1767e827",
+        "head": "315698d4367b0a87dff759d3964f1ab4cd282864",
+        "branch": "lux-queue/candidate/283-315698d4367b-f7e8ad1f1429"
+      }
     }
   ],
   "release": null,
