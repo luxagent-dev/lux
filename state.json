@@ -3861,10 +3861,18 @@
       "number": 300,
       "head": "93bca9cb73ae3923df57aa216510061b46724aeb",
       "devSha": "93bca9cb73ae3923df57aa216510061b46724aeb",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-27T18:01:43.702Z",
       "separateRelease": false,
-      "checkId": 140666409042
+      "checkId": 140666409042,
+      "base": "856819ff6e7f423af2223c993a94bfb9cf66ffef",
+      "candidate": {
+        "sha": "5cf0ce13a102d030df4aee6c69ab20d4a291e7fe",
+        "tree": "d39ebdde63d12fad1ffa2097ab4b0d55faed3fc6",
+        "base": "856819ff6e7f423af2223c993a94bfb9cf66ffef",
+        "head": "93bca9cb73ae3923df57aa216510061b46724aeb",
+        "branch": "lux-queue/candidate/300-93bca9cb73ae-856819ff6e7f"
+      }
     }
   ],
   "release": null,
