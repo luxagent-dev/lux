@@ -518,7 +518,7 @@ async function verify() {
       }),
     }),
   );
-  await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
+  await page.waitForURL(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await page
     .getByRole("region", { name: "Start a test from context" })
     .getByLabel("What should Lux test?")
@@ -1417,6 +1417,38 @@ async function verify() {
 }
 try {
   await verify();
+} catch (error) {
+  const page = browser.contexts().at(-1)?.pages().at(-1);
+  if (page) {
+    await mkdir("test-results", { recursive: true }).catch(() => {});
+    await page
+      .screenshot({
+        path: "test-results/local-browser.png",
+        fullPage: true,
+        timeout: 2000,
+      })
+      .catch(() => {});
+    await writeFile(
+      "test-results/local-browser.json",
+      JSON.stringify(
+        {
+          passed: false,
+          error: error instanceof Error ? error.message : String(error),
+          url: page.url(),
+          title: await page.title().catch(() => "Unavailable"),
+          text: (
+            await page
+              .locator("body")
+              .innerText({ timeout: 2000 })
+              .catch(() => "Unavailable")
+          ).slice(0, 4000),
+        },
+        null,
+        2,
+      ),
+    ).catch(() => {});
+  }
+  throw error;
 } finally {
   releaseSDK();
   await browser.close();
