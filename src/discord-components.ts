@@ -890,6 +890,7 @@ export function renderDiscord(
         ),
       );
     const actions = [
+      button("Refresh", `status:${run.id}`),
       compactComplete && discordThreadChannel(report?.threadUrl)
         ? link("Open run thread", report!.threadUrl!)
         : link("View report", `${origin}/#run/${run.id}`),
@@ -1076,6 +1077,7 @@ export function componentCommand(
     [
       "start",
       "preflight",
+      "status",
       "pause",
       "resume",
       "stop",
