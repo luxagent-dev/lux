@@ -227,6 +227,19 @@ export class OperationalLogger {
     }
   }
   private record(level: LogLevel, message: string, detail?: unknown): LogEvent {
+    // Preserve a stack prefix when metadata or forwarded errors exceed a line.
+    let error: unknown;
+    if (detail instanceof Error) {
+      error = detail;
+      detail = undefined;
+    } else if (Array.isArray(detail)) {
+      error = detail.find((item) => item instanceof Error);
+      if (error) detail = detail.filter((item) => !(item instanceof Error));
+    } else if (detail && typeof detail === "object" && "error" in detail) {
+      const { error: cause, ...fields } = detail;
+      error = cause;
+      detail = fields;
+    }
     const fields = Object.fromEntries(
       Object.entries(context.getStore() || {}).filter(
         ([, v]) => typeof v === "string" && /^[A-Za-z0-9_:.-]{1,160}$/.test(v),
@@ -247,11 +260,8 @@ export class OperationalLogger {
         ? { deployment: process.env.VERCEL_GIT_COMMIT_SHA.slice(0, 40) }
         : {}),
       ...fields,
-      ...(detail === undefined
-        ? {}
-        : detail instanceof Error
-          ? { error: logDetail(detail) }
-          : { detail: logDetail(detail) }),
+      ...(error === undefined ? {} : { error: logDetail(error) }),
+      ...(detail === undefined ? {} : { detail: logDetail(detail) }),
     };
   }
   private drop(count: number) {
