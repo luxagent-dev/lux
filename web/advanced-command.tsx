@@ -64,7 +64,6 @@ export function AdvancedCommand({
           ? {}
           : { "Idempotency-Key": attempt.current!.key },
       );
-      setResult({ state: "success", data });
       const run =
         command.path === "/setup" ||
         /^\/agents\/[^/]+\/copy$/.test(command.path)
@@ -79,6 +78,7 @@ export function AdvancedCommand({
       attempt.current = null;
       sessionStorage.removeItem("lux-command-attempt");
       await refresh();
+      setResult({ state: "success", data });
     } catch (error) {
       setResult({
         state: "error",
