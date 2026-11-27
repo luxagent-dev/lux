@@ -1,3 +1,4 @@
+import { executionSignal } from "./execution-scope.ts";
 import { localRuntime, localControlOrigin } from "./runtime.ts";
 import { randomUUID } from "node:crypto";
 import { ensure, UserError } from "./domain.ts";
@@ -74,6 +75,7 @@ export class RemoteAgentsAPI extends AgentsAPI {
       "provider",
       "create",
       [runId, attempt],
+      executionSignal(),
     );
   }
   override retrieve(id: string) {
@@ -81,6 +83,7 @@ export class RemoteAgentsAPI extends AgentsAPI {
       "provider",
       "retrieve",
       [id],
+      executionSignal(),
     );
   }
   override latestTurn(id: string) {
@@ -88,6 +91,7 @@ export class RemoteAgentsAPI extends AgentsAPI {
       "provider",
       "latestTurn",
       [id],
+      executionSignal(),
     );
   }
   override result(id: string, action: PendingAction, result: ToolResult) {
@@ -95,6 +99,7 @@ export class RemoteAgentsAPI extends AgentsAPI {
       "provider",
       "result",
       [id, action, result],
+      executionSignal(),
     );
   }
   override message(id: string, message: string) {
@@ -102,6 +107,7 @@ export class RemoteAgentsAPI extends AgentsAPI {
       "provider",
       "message",
       [id, message],
+      executionSignal(),
     );
   }
   override cancel(id: string) {
@@ -109,6 +115,7 @@ export class RemoteAgentsAPI extends AgentsAPI {
       "provider",
       "cancel",
       [id],
+      executionSignal(),
     );
   }
   override findAttempt(attempt: string, since: number) {
@@ -116,6 +123,7 @@ export class RemoteAgentsAPI extends AgentsAPI {
       "provider",
       "findAttempt",
       [attempt, since],
+      executionSignal(),
     );
   }
 }

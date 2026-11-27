@@ -704,7 +704,11 @@ The local scheduler runs only while start:local runs. Workers have independent h
     if (testing || action === "preflight") {
       await command(
         testing
-          ? ["scripts/verify.mjs", action === "test" ? "all" : action.slice(5)]
+          ? [
+              "scripts/verify.mjs",
+              action === "test" ? "all" : action.slice(5),
+              ...(action === "test-browser" ? [] : ["--local-worker"]),
+            ]
           : process.env.LUX_TEST_PLAN
             ? ["scripts/test-suite.mjs", "unit"]
             : ["--run", "test"],
@@ -732,7 +736,8 @@ The local scheduler runs only while start:local runs. Workers have independent h
     else await buildWorker();
     if (stopping) return;
     if (testing) {
-      await command(["test/local-infrastructure.ts"]);
+      // The isolated worker fixture ran as soon as its image was ready. These
+      // checks restart shared services, so they must wait for the whole gate.
       await command(["test/local-persistence.ts"]);
       await command(["test/hosted-browser.ts"], {
         ...process.env,
