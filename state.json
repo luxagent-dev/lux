@@ -3267,10 +3267,18 @@
       "number": 278,
       "head": "d8d17460bf1857786be83b21a8732e6fcb557ad1",
       "devSha": "d8d17460bf1857786be83b21a8732e6fcb557ad1",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-27T07:00:05.659Z",
       "separateRelease": false,
-      "checkId": 140360841250
+      "checkId": 140360841250,
+      "base": "94f77b12ad101df3c92b386944ed46ebb04a6c07",
+      "candidate": {
+        "sha": "5f1320974353509993fc92a5d90ba2ed24fcdde7",
+        "tree": "ce191661e6f98696ca57b51ea4b3e5966b7cd6db",
+        "base": "94f77b12ad101df3c92b386944ed46ebb04a6c07",
+        "head": "d8d17460bf1857786be83b21a8732e6fcb557ad1",
+        "branch": "lux-queue/candidate/278-d8d17460bf18-94f77b12ad10"
+      }
     }
   ],
   "release": null,
