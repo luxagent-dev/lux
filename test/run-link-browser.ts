@@ -120,7 +120,10 @@ try {
           .getByRole("heading", { name: "Discord run link", exact: true })
           .waitFor();
         await page
-          .getByRole("heading", { name: "Completed", exact: true })
+          .getByRole("heading", {
+            name: "No confirmed bugs found",
+            exact: true,
+          })
           .waitFor();
         assert.equal(new URL(page.url()).hash, `#run/${run.id}`);
         assert.equal(
