@@ -3841,10 +3841,18 @@
       "number": 298,
       "head": "f3bae926fcdbb52123017afd496ed1ef6d81edb3",
       "devSha": "f3bae926fcdbb52123017afd496ed1ef6d81edb3",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-27T17:47:09.395Z",
       "separateRelease": false,
-      "checkId": 140660341237
+      "checkId": 140660341237,
+      "base": "856819ff6e7f423af2223c993a94bfb9cf66ffef",
+      "candidate": {
+        "sha": "29b787895f345279a47b7dfecf2b281618d1a6c2",
+        "tree": "a3c5d5287a3e265096935df1360ddc44cda01b1d",
+        "base": "856819ff6e7f423af2223c993a94bfb9cf66ffef",
+        "head": "f3bae926fcdbb52123017afd496ed1ef6d81edb3",
+        "branch": "lux-queue/candidate/298-f3bae926fcdb-856819ff6e7f"
+      }
     }
   ],
   "release": null,
