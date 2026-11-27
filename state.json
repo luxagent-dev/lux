@@ -3784,7 +3784,7 @@
       "number": 292,
       "head": "c02c9d2ff7d82e5e68f772f3a72b594a5ac1a42c",
       "devSha": "c02c9d2ff7d82e5e68f772f3a72b594a5ac1a42c",
-      "phase": "releasing",
+      "phase": "release-failed",
       "queuedAt": "2026-11-27T16:49:56.059Z",
       "separateRelease": false,
       "checkId": 140634463661,
@@ -3799,7 +3799,89 @@
       "integrationRunId": 46037040901,
       "integrationConclusion": "success",
       "mainSha": "856819ff6e7f423af2223c993a94bfb9cf66ffef",
-      "mergedAt": "2026-11-27T17:00:18.997Z"
+      "mergedAt": "2026-11-27T17:00:18.997Z",
+      "release": {
+        "owner": "46062274057",
+        "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+        "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+        "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+        "integrationRunId": 46054605531,
+        "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
+        "acceptanceReservedMicros": 250000,
+        "prs": [
+          292,
+          302,
+          304
+        ],
+        "heads": [
+          "c02c9d2ff7d82e5e68f772f3a72b594a5ac1a42c",
+          "b3b42ed20a65ce2874c8431b54ff268b587b647d",
+          "bc8863c8a98037dec1e98aa0b92669606d3eace5"
+        ],
+        "selectedAt": "2026-11-27T20:14:54.629Z",
+        "phase": "failed",
+        "receipt": {
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "execution": "openai_hosted",
+          "url": "https://lux-htte2u1so-gholtzaps-projects.vercel.app",
+          "checkRunId": 46054605531,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+          "queueOwner": "46062274057",
+          "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+          "deploymentId": "dpl_8fADboM7F9JMkujoJcqN3UNdd4uL",
+          "promotedAt": "2026-11-27T20:16:08.847Z",
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_8fADboM7F9JMkujoJcqN3UNdd4uL",
+          "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
+          "discord": {
+            "commit": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+            "machineId": "8654062a92dd08",
+            "image": "registry.fly.io/lux-gholtzap-workers@sha256:f8345e28a9a07fba80cab6293a9dbd2058a957c91040b8d5a221d4c2998a9bce",
+            "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+            "sameMachine": true,
+            "sameVolume": true,
+            "cardVerified": true
+          }
+        },
+        "acceptance": {
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "passed": false,
+          "paymentMethod": "customer_key",
+          "approvedAllowanceCents": 108,
+          "testId": "aba382d9-b13f-4055-b150-fdce594e0259",
+          "projectId": "d1234adb-f8d5-4bd3-a489-e2c426ce65df",
+          "agentId": "e85aee9a-053a-4ed5-aa99-c23c0dcdb2d0",
+          "runId": "73b8032f-a3c8-49b7-af93-324ba6d753c0",
+          "runFailure": {
+            "state": "stopping",
+            "stopReason": "Testing blocked",
+            "blockers": [
+              "The browser stayed on about:blank after two attempts to open https://luxagent.dev/. The homepage heading and navigation were unavailable, so homepage.png could not be captured. [Observation](/workspace/outputs/homepage.txt) · [Blank-tab screenshot](/workspace/outputs/failure-screenshot.png) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
+            ]
+          },
+          "error": "Native acceptance failed: stopping. The browser stayed on about:blank after two attempts to open https://luxagent.dev/. The homepage heading and navigation were unavailable, so homepage.png could not be captured. [Observation](/workspace/outputs/homepage.txt) · [Blank-tab screenshot](/workspace/outputs/failure-screenshot.png) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
+          "cleanupComplete": true,
+          "recordsRemoved": true,
+          "estimatedMicros": 216054,
+          "meteringUnknown": false
+        },
+        "outcome": {
+          "owner": "46062274057",
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+          "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+          "attempt": 1,
+          "phase": "accepting",
+          "at": "2026-11-27T20:18:15.299Z"
+        },
+        "cleanupComplete": true,
+        "passed": false,
+        "alertId": 140721888577,
+        "abandonedAt": "2026-11-27T20:21:50.416Z"
+      }
     },
     {
       "number": 294,
@@ -3881,7 +3963,7 @@
       "number": 302,
       "head": "b3b42ed20a65ce2874c8431b54ff268b587b647d",
       "devSha": "b3b42ed20a65ce2874c8431b54ff268b587b647d",
-      "phase": "releasing",
+      "phase": "release-failed",
       "queuedAt": "2026-11-27T18:15:15.332Z",
       "separateRelease": false,
       "checkId": 140672169277,
@@ -3896,13 +3978,95 @@
       "integrationRunId": 46048178982,
       "integrationConclusion": "success",
       "mainSha": "de5429892649d79cc1f592bf4e7e728363c9a617",
-      "mergedAt": "2026-11-27T18:25:34.132Z"
+      "mergedAt": "2026-11-27T18:25:34.132Z",
+      "release": {
+        "owner": "46062274057",
+        "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+        "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+        "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+        "integrationRunId": 46054605531,
+        "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
+        "acceptanceReservedMicros": 250000,
+        "prs": [
+          292,
+          302,
+          304
+        ],
+        "heads": [
+          "c02c9d2ff7d82e5e68f772f3a72b594a5ac1a42c",
+          "b3b42ed20a65ce2874c8431b54ff268b587b647d",
+          "bc8863c8a98037dec1e98aa0b92669606d3eace5"
+        ],
+        "selectedAt": "2026-11-27T20:14:54.629Z",
+        "phase": "failed",
+        "receipt": {
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "execution": "openai_hosted",
+          "url": "https://lux-htte2u1so-gholtzaps-projects.vercel.app",
+          "checkRunId": 46054605531,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+          "queueOwner": "46062274057",
+          "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+          "deploymentId": "dpl_8fADboM7F9JMkujoJcqN3UNdd4uL",
+          "promotedAt": "2026-11-27T20:16:08.847Z",
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_8fADboM7F9JMkujoJcqN3UNdd4uL",
+          "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
+          "discord": {
+            "commit": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+            "machineId": "8654062a92dd08",
+            "image": "registry.fly.io/lux-gholtzap-workers@sha256:f8345e28a9a07fba80cab6293a9dbd2058a957c91040b8d5a221d4c2998a9bce",
+            "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+            "sameMachine": true,
+            "sameVolume": true,
+            "cardVerified": true
+          }
+        },
+        "acceptance": {
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "passed": false,
+          "paymentMethod": "customer_key",
+          "approvedAllowanceCents": 108,
+          "testId": "aba382d9-b13f-4055-b150-fdce594e0259",
+          "projectId": "d1234adb-f8d5-4bd3-a489-e2c426ce65df",
+          "agentId": "e85aee9a-053a-4ed5-aa99-c23c0dcdb2d0",
+          "runId": "73b8032f-a3c8-49b7-af93-324ba6d753c0",
+          "runFailure": {
+            "state": "stopping",
+            "stopReason": "Testing blocked",
+            "blockers": [
+              "The browser stayed on about:blank after two attempts to open https://luxagent.dev/. The homepage heading and navigation were unavailable, so homepage.png could not be captured. [Observation](/workspace/outputs/homepage.txt) · [Blank-tab screenshot](/workspace/outputs/failure-screenshot.png) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
+            ]
+          },
+          "error": "Native acceptance failed: stopping. The browser stayed on about:blank after two attempts to open https://luxagent.dev/. The homepage heading and navigation were unavailable, so homepage.png could not be captured. [Observation](/workspace/outputs/homepage.txt) · [Blank-tab screenshot](/workspace/outputs/failure-screenshot.png) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
+          "cleanupComplete": true,
+          "recordsRemoved": true,
+          "estimatedMicros": 216054,
+          "meteringUnknown": false
+        },
+        "outcome": {
+          "owner": "46062274057",
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+          "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+          "attempt": 1,
+          "phase": "accepting",
+          "at": "2026-11-27T20:18:15.299Z"
+        },
+        "cleanupComplete": true,
+        "passed": false,
+        "alertId": 140721888577,
+        "abandonedAt": "2026-11-27T20:21:50.416Z"
+      }
     },
     {
       "number": 304,
       "head": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
       "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
-      "phase": "releasing",
+      "phase": "release-failed",
       "queuedAt": "2026-11-27T19:07:49.506Z",
       "separateRelease": true,
       "checkId": 140693543752,
@@ -3917,89 +4081,92 @@
       "integrationRunId": 46054605531,
       "integrationConclusion": "success",
       "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
-      "mergedAt": "2026-11-27T19:17:56.376Z"
+      "mergedAt": "2026-11-27T19:17:56.376Z",
+      "release": {
+        "owner": "46062274057",
+        "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+        "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+        "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+        "integrationRunId": 46054605531,
+        "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
+        "acceptanceReservedMicros": 250000,
+        "prs": [
+          292,
+          302,
+          304
+        ],
+        "heads": [
+          "c02c9d2ff7d82e5e68f772f3a72b594a5ac1a42c",
+          "b3b42ed20a65ce2874c8431b54ff268b587b647d",
+          "bc8863c8a98037dec1e98aa0b92669606d3eace5"
+        ],
+        "selectedAt": "2026-11-27T20:14:54.629Z",
+        "phase": "failed",
+        "receipt": {
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "execution": "openai_hosted",
+          "url": "https://lux-htte2u1so-gholtzaps-projects.vercel.app",
+          "checkRunId": 46054605531,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+          "queueOwner": "46062274057",
+          "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+          "deploymentId": "dpl_8fADboM7F9JMkujoJcqN3UNdd4uL",
+          "promotedAt": "2026-11-27T20:16:08.847Z",
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_8fADboM7F9JMkujoJcqN3UNdd4uL",
+          "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
+          "discord": {
+            "commit": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+            "machineId": "8654062a92dd08",
+            "image": "registry.fly.io/lux-gholtzap-workers@sha256:f8345e28a9a07fba80cab6293a9dbd2058a957c91040b8d5a221d4c2998a9bce",
+            "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+            "sameMachine": true,
+            "sameVolume": true,
+            "cardVerified": true
+          }
+        },
+        "acceptance": {
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "passed": false,
+          "paymentMethod": "customer_key",
+          "approvedAllowanceCents": 108,
+          "testId": "aba382d9-b13f-4055-b150-fdce594e0259",
+          "projectId": "d1234adb-f8d5-4bd3-a489-e2c426ce65df",
+          "agentId": "e85aee9a-053a-4ed5-aa99-c23c0dcdb2d0",
+          "runId": "73b8032f-a3c8-49b7-af93-324ba6d753c0",
+          "runFailure": {
+            "state": "stopping",
+            "stopReason": "Testing blocked",
+            "blockers": [
+              "The browser stayed on about:blank after two attempts to open https://luxagent.dev/. The homepage heading and navigation were unavailable, so homepage.png could not be captured. [Observation](/workspace/outputs/homepage.txt) · [Blank-tab screenshot](/workspace/outputs/failure-screenshot.png) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
+            ]
+          },
+          "error": "Native acceptance failed: stopping. The browser stayed on about:blank after two attempts to open https://luxagent.dev/. The homepage heading and navigation were unavailable, so homepage.png could not be captured. [Observation](/workspace/outputs/homepage.txt) · [Blank-tab screenshot](/workspace/outputs/failure-screenshot.png) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
+          "cleanupComplete": true,
+          "recordsRemoved": true,
+          "estimatedMicros": 216054,
+          "meteringUnknown": false
+        },
+        "outcome": {
+          "owner": "46062274057",
+          "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
+          "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
+          "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
+          "attempt": 1,
+          "phase": "accepting",
+          "at": "2026-11-27T20:18:15.299Z"
+        },
+        "cleanupComplete": true,
+        "passed": false,
+        "alertId": 140721888577,
+        "abandonedAt": "2026-11-27T20:21:50.416Z"
+      }
     }
   ],
-  "release": {
-    "owner": "46062274057",
-    "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
-    "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
-    "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
-    "integrationRunId": 46054605531,
-    "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
-    "acceptanceReservedMicros": 250000,
-    "prs": [
-      292,
-      302,
-      304
-    ],
-    "heads": [
-      "c02c9d2ff7d82e5e68f772f3a72b594a5ac1a42c",
-      "b3b42ed20a65ce2874c8431b54ff268b587b647d",
-      "bc8863c8a98037dec1e98aa0b92669606d3eace5"
-    ],
-    "selectedAt": "2026-11-27T20:14:54.629Z",
-    "phase": "failed",
-    "receipt": {
-      "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
-      "execution": "openai_hosted",
-      "url": "https://lux-htte2u1so-gholtzaps-projects.vercel.app",
-      "checkRunId": 46054605531,
-      "promoted": true,
-      "canonicalVerified": true,
-      "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
-      "queueOwner": "46062274057",
-      "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
-      "deploymentId": "dpl_8fADboM7F9JMkujoJcqN3UNdd4uL",
-      "promotedAt": "2026-11-27T20:16:08.847Z",
-      "canonicalURL": "https://luxagent.dev",
-      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
-      "canonicalDeploymentId": "dpl_8fADboM7F9JMkujoJcqN3UNdd4uL",
-      "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
-      "discord": {
-        "commit": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
-        "machineId": "8654062a92dd08",
-        "image": "registry.fly.io/lux-gholtzap-workers@sha256:f8345e28a9a07fba80cab6293a9dbd2058a957c91040b8d5a221d4c2998a9bce",
-        "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
-        "sameMachine": true,
-        "sameVolume": true,
-        "cardVerified": true
-      }
-    },
-    "acceptance": {
-      "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
-      "passed": false,
-      "paymentMethod": "customer_key",
-      "approvedAllowanceCents": 108,
-      "testId": "aba382d9-b13f-4055-b150-fdce594e0259",
-      "projectId": "d1234adb-f8d5-4bd3-a489-e2c426ce65df",
-      "agentId": "e85aee9a-053a-4ed5-aa99-c23c0dcdb2d0",
-      "runId": "73b8032f-a3c8-49b7-af93-324ba6d753c0",
-      "runFailure": {
-        "state": "stopping",
-        "stopReason": "Testing blocked",
-        "blockers": [
-          "The browser stayed on about:blank after two attempts to open https://luxagent.dev/. The homepage heading and navigation were unavailable, so homepage.png could not be captured. [Observation](/workspace/outputs/homepage.txt) · [Blank-tab screenshot](/workspace/outputs/failure-screenshot.png) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
-        ]
-      },
-      "error": "Native acceptance failed: stopping. The browser stayed on about:blank after two attempts to open https://luxagent.dev/. The homepage heading and navigation were unavailable, so homepage.png could not be captured. [Observation](/workspace/outputs/homepage.txt) · [Blank-tab screenshot](/workspace/outputs/failure-screenshot.png) · [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
-      "cleanupComplete": true,
-      "recordsRemoved": true,
-      "estimatedMicros": 216054,
-      "meteringUnknown": false
-    },
-    "outcome": {
-      "owner": "46062274057",
-      "sha": "6b33f411e4414af8bbc4639d27db93c6d2055e8b",
-      "mainSha": "7d4326a0b9591dd5fab213a1e49688ff5db2811f",
-      "tree": "e650ab6621ab7ade081cb26f27cbc990806b59b8",
-      "attempt": 1,
-      "phase": "accepting",
-      "at": "2026-11-27T20:18:15.299Z"
-    },
-    "cleanupComplete": true,
-    "passed": false
-  },
+  "release": null,
   "deployed": {
     "owner": "45889996386",
     "sha": "b31bf16af5a7d10cb52975d9a935a618ba16de57",
