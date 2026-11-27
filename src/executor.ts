@@ -18,7 +18,13 @@ import {
   secretVariants,
   targetOrigins,
 } from "./domain.ts";
-import type { Run, Evidence, Observation, TraceStep } from "./domain.ts";
+import type {
+  Run,
+  Resource,
+  Evidence,
+  Observation,
+  TraceStep,
+} from "./domain.ts";
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
 import { safeRequest } from "./network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
@@ -298,6 +304,39 @@ export class Executor {
         [...identity.secrets.values(), ...this.loginSecrets()],
       ),
     );
+  }
+  async registerCleanup(
+    run: Run,
+    input: Omit<
+      Resource,
+      | "id"
+      | "createdAt"
+      | "updatedAt"
+      | "runId"
+      | "state"
+      | "phase"
+      | "contextId"
+      | "candidateId"
+    >,
+  ): Promise<Resource> {
+    for (const [url, method] of [
+      [input.url, input.method],
+      [input.verifyUrl, "GET"],
+    ]) {
+      const safe = url!.replace(/\{\{response\.[a-zA-Z0-9_.]+\}\}/g, "pending");
+      ensure(
+        inScope(safe, method!, run.snapshot),
+        "Cleanup and absence verification must be within scope.",
+      );
+    }
+    return await this.store.insert("resource", {
+      ...input,
+      runId: run.id,
+      contextId: this.identity(run, input.identity).id,
+      state: "pending",
+      phase: run.phase,
+      ...(run.phase === "verify" ? { candidateId: run.candidateId } : {}),
+    });
   }
   async uncertain(run: Run, method: string) {
     if (!["GET", "HEAD", "OPTIONS"].includes(method)) {

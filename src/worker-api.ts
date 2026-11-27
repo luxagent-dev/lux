@@ -1,3 +1,6 @@
+import { runFinished } from "./run-transitions.ts";
+import { nativeExecution } from "./native-execution.ts";
+import { nativeBrowserAuthorization } from "./native-browser-access.ts";
 import { receiveOperationalLogs } from "./operational-log-ingest.ts";
 import { withLogContext } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
@@ -18,6 +21,7 @@ import {
   checkAssertion,
   evaluateAssertion,
   UserError,
+  inScope,
 } from "./domain.ts";
 import { matchingFixEvidence } from "./fix-check.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -786,6 +790,152 @@ async function providerOperation(
   }
   throw new Error("Unsupported provider operation.");
 }
+async function nativeBrowserOperation(
+  input: z.infer<typeof requestSchema>,
+  token: string,
+) {
+  const auth = nativeBrowserAuthorization(token, input.runId);
+  const store = new PostgresStore(auth.owner);
+  const run = await store.get("run", input.runId);
+  ensure(
+    nativeExecution(run) &&
+      Boolean(run.sessionId) &&
+      run.sessionAttempt === auth.attempt &&
+      !runFinished(run),
+    "Browser authorization expired or invalid.",
+    401,
+  );
+  const admitted = await store.query(
+    "UPDATE lux_records SET data=jsonb_set(data,'{nativeBrowserRequests}',to_jsonb(COALESCE((data->>'nativeBrowserRequests')::int,0)+1)) WHERE owner=$1 AND kind='run' AND id=$2 AND COALESCE((data->>'nativeBrowserRequests')::int,0)<10000 RETURNING id",
+    [store.owner, run.id],
+  );
+  ensure(admitted.rowCount === 1, "Browser request limit reached.", 429);
+  if (input.method === "bootstrap") {
+    ensure(run.state === "running", "Browser session is not active.", 409);
+    ensure(
+      run.nativeBrowserStartedAt,
+      "Browser startup is not registered.",
+      409,
+    );
+    if (!run.nativeBrowserReadyAt) {
+      ensure(
+        Date.now() - Date.parse(run.nativeBrowserStartedAt) < 180000,
+        "Browser startup exceeded three minutes.",
+        409,
+      );
+      await store.query(
+        "UPDATE lux_records SET data=data||jsonb_build_object('nativeBrowserReadyAt',$3::text,'deadline',$4::bigint) WHERE owner=$1 AND kind='run' AND id=$2 AND NOT data ? 'nativeBrowserReadyAt'",
+        [
+          store.owner,
+          run.id,
+          new Date().toISOString(),
+          Date.now() + runLimits(run).minutes * 60000,
+        ],
+      );
+    }
+    return Response.json({ value: await store.get("run", run.id) });
+  }
+  const allowed = [
+    "get",
+    "forRun",
+    "insert",
+    "update",
+    "countScreenshots",
+    "reserveAction",
+    "event",
+  ];
+  ensure(
+    allowed.includes(input.method),
+    "Unsupported browser store operation.",
+    403,
+  );
+  const [kind, id, value] = input.args;
+  if (input.method === "get") {
+    ensure(
+      ["run", "resource", "evidence"].includes(String(kind)),
+      "Unsupported browser record.",
+      403,
+    );
+    ensure(kind !== "run" || id === run.id, "Record is outside this run.", 403);
+  }
+  if (input.method === "forRun")
+    ensure(
+      ["resource", "evidence"].includes(String(kind)),
+      "Unsupported browser records.",
+      403,
+    );
+  if (input.method === "insert") {
+    ensure(
+      ["resource", "evidence", "event"].includes(String(kind)),
+      "Unsupported browser record.",
+      403,
+    );
+    if (kind === "resource") {
+      const resource = workerRecords.resource.parse(id);
+      ensure(
+        inScope(
+          resource.url.replace(/\{\{response\.[a-zA-Z0-9_.]+\}\}/g, "pending"),
+          resource.method,
+          run.snapshot,
+        ) &&
+          inScope(
+            resource.verifyUrl.replace(
+              /\{\{response\.[a-zA-Z0-9_.]+\}\}/g,
+              "pending",
+            ),
+            "GET",
+            run.snapshot,
+          ),
+        "Cleanup is outside scope.",
+        403,
+      );
+    }
+    if (kind === "evidence") {
+      const evidence = workerRecords.evidence.parse(id);
+      ensure(
+        ["browser", "browser_network", "http"].includes(evidence.kind) &&
+          !evidence.trace,
+        "Unsupported browser evidence.",
+        403,
+      );
+    }
+  }
+  if (input.method === "update") {
+    ensure(
+      kind === "resource" || kind === "run",
+      "Unsupported browser record change.",
+      403,
+    );
+    if (kind === "run") {
+      ensure(
+        value &&
+          typeof value === "object" &&
+          (value as Record<string, unknown>).uncertainWrite === true &&
+          (value as Record<string, unknown>).state === "blocked",
+        "Unsupported browser run change.",
+        403,
+      );
+      const changes = z
+        .object({
+          uncertainWrite: z.literal(true),
+          state: z.literal("blocked"),
+          error: z.string().max(4000),
+          remainingMs: z.number().min(0),
+        })
+        .strict()
+        .parse(value);
+      ensure(
+        changes.remainingMs <= Math.max(0, run.deadline - Date.now()) + 1000,
+        "Browser cannot extend the run.",
+        403,
+      );
+    }
+  }
+  return Response.json({
+    value: await storeOperation(store, run, input.method, input.args),
+  });
+}
+
 export async function workerAPI(
   request: Request,
   operation: string,
@@ -796,6 +946,10 @@ export async function workerAPI(
   );
   const token =
     request.headers.get("authorization")?.replace(/^Bearer /, "") || "";
+  if (operation === "native-browser")
+    return withLogContext({ runId: input.runId }, () =>
+      nativeBrowserOperation(input, token),
+    );
   const job = (
     await database().query(
       `UPDATE lux_jobs SET rpc_count=rpc_count+1,

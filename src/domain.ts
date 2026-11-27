@@ -446,6 +446,9 @@ export interface Run extends RecordBase {
   nativeCheck?: NativeCheck;
   nativeArtifactsSaved?: string;
   nativeCleanupAttempts?: number;
+  nativeBrowserStartedAt?: string;
+  nativeBrowserReadyAt?: string;
+  nativeBrowserRequests?: number;
   repair?: RepairPlan;
   repairResult?: RepairResult;
   repairPublishing?: boolean;
@@ -995,6 +998,7 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
           .map((part) => part.split(secret).join("[redacted]"))
           .join("[redacted]");
       return s
+        .replace(/\blux_browser_[A-Za-z0-9_-]+\b/g, "[redacted]")
         .replace(/Bearer\s+[^\s"<>]+/gi, (value) =>
           reference(value) ? value : "Bearer [redacted]",
         )
