@@ -1,4 +1,5 @@
 import { execute as executeIsolated } from "./software.ts";
+import { executionSignal } from "./execution-scope.ts";
 import { spawn } from "node:child_process";
 import {
   mkdtemp,
@@ -272,10 +273,16 @@ export class RepairWorkspace {
     const server = this.server;
     server.on("error", () => {});
     for (let i = 0; i < 120; i++) {
+      executionSignal()?.throwIfAborted();
       if (server.exitCode !== null)
         throw new Error("The repair preview server stopped.");
       try {
-        const r = await fetch(origin, { signal: AbortSignal.timeout(1000) });
+        const r = await fetch(origin, {
+          signal: AbortSignal.any([
+            AbortSignal.timeout(1000),
+            ...(executionSignal() ? [executionSignal()!] : []),
+          ]),
+        });
         if (r.ok) return origin;
       } catch {}
       await new Promise((r) => setTimeout(r, 250));
@@ -470,7 +477,15 @@ export class RepairWorkspace {
   }
   async close() {
     if (this.server) stop(this.server);
-    if (this.media) await rm(this.media, { recursive: true, force: true });
-    if (this.owned) await rm(this.root, { recursive: true, force: true });
+    const releases = await Promise.allSettled([
+      ...(this.media ? [rm(this.media, { recursive: true, force: true })] : []),
+      ...(this.owned ? [rm(this.root, { recursive: true, force: true })] : []),
+    ]);
+    const failures = releases.filter((result) => result.status === "rejected");
+    if (failures.length)
+      throw new AggregateError(
+        failures.map((result) => result.reason),
+        "Repair workspace cleanup failed.",
+      );
   }
 }

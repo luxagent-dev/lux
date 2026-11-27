@@ -1,3 +1,4 @@
+import { executionSignal } from "./execution-scope.ts";
 import { observe } from "./observability.ts";
 import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
@@ -45,7 +46,17 @@ export class AgentsAPI {
           /\/sessions\/([a-zA-Z0-9_-]+)(?:\/|$)/,
         )?.[1];
         return observe("provider.request", { sessionId, method }, () =>
-          fetch(input, init),
+          fetch(input, {
+            ...init,
+            signal: AbortSignal.any([
+              ...(init?.signal
+                ? [init.signal]
+                : input instanceof Request
+                  ? [input.signal]
+                  : []),
+              ...(executionSignal() ? [executionSignal()!] : []),
+            ]),
+          }),
         );
       },
       maxRetries: 0,
@@ -62,6 +73,7 @@ export class AgentsAPI {
   ): Promise<T> {
     const deadline = Date.now() + timeout;
     for (let attempt = 0; ; attempt++) {
+      executionSignal()?.throwIfAborted();
       try {
         return await operation({
           timeout: Math.max(1, Math.min(8000, deadline - Date.now())),
