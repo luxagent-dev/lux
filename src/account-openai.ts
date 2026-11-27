@@ -8,7 +8,11 @@ import { MODEL, UserError, ensure } from "./domain.ts";
 import type { Run, PaymentMethod } from "./domain.ts";
 import { runBillingMode, selectedPaymentMethod } from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
-import { captureSessionTrace, modelTraceSecrets } from "./traces.ts";
+import {
+  captureSessionTrace,
+  captureProviderDiagnostics,
+  modelTraceSecrets,
+} from "./traces.ts";
 import { modelEstimate, recordModelUsage } from "./costs.ts";
 
 export class OpenAIKeyError extends UserError {
@@ -138,6 +142,14 @@ export async function accountProvider(
               complete,
               "Trace capture is still in progress. Session cleanup will try again.",
               409,
+            );
+          if (final)
+            await captureProviderDiagnostics(
+              store,
+              run,
+              api,
+              session.id,
+              secrets,
             );
           if ((await store.get("run", run.id)).traceError)
             await store.update("run", run.id, { traceError: undefined });

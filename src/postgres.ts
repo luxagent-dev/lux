@@ -300,9 +300,12 @@ export class PostgresStore implements Storage {
     const clean = { ...changes } as Record<string, unknown>;
     if (kind === "run" && "state" in changes) {
       const terminal = ["completed", "stopped", "failed"];
-      clean.completedAt = terminal.includes(String(changes.state))
-        ? current?.completedAt || new Date().toISOString()
-        : null;
+      clean.completedAt =
+        terminal.includes(String(changes.state)) ||
+        (changes.state === "blocked" &&
+          !!(clean.completedAt || current?.completedAt))
+          ? current?.completedAt || new Date().toISOString()
+          : null;
     }
     delete clean.id;
     delete clean.createdAt;

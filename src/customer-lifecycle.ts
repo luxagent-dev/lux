@@ -1,3 +1,4 @@
+import { runFinished } from "./run-transitions.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { evaluateRunCleanup } from "./run-cleanup.ts";
 import {
@@ -102,7 +103,8 @@ export async function cleanupTest(store: PostgresStore, id: string) {
     for (const { run, worker } of report.runs) {
       if (
         (!worker || ["queued", "launching", "active"].includes(worker.state)) &&
-        !["completed", "stopped", "failed", "stopping"].includes(run.state)
+        !runFinished(run) &&
+        run.state !== "stopping"
       )
         await command(store, run.id, "stop");
     }

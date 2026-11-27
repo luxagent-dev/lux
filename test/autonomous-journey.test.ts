@@ -8,9 +8,10 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { hostedAPI, csrf } from "../src/hosted-api.ts";
-import { usageLedger } from "../src/hosted-runs.ts";
+import { usageLedger, activeRunCount } from "../src/hosted-runs.ts";
 import { dispatchVanilla } from "../src/vanilla.ts";
 import { AgentsAPI } from "../src/provider.ts";
+import { renderDiscord } from "../src/discord-components.ts";
 import { seal } from "../src/secrets.ts";
 import { MODEL } from "../src/domain.ts";
 
@@ -49,6 +50,9 @@ test(
     const calls: string[] = [];
     let status = "running";
     let checking = false;
+    let blocked = false;
+    const blocker =
+      "The browser could not open https://example.com twice. No product behavior was verified.";
     let sessionId = "journey-session";
     const usage = {
       input_tokens: 100,
@@ -80,6 +84,7 @@ test(
         if (path.includes("/models/")) return Response.json({ id: MODEL });
         if (request.method === "POST" && path === "/v1/agents/sessions") {
           const body = await request.json();
+          assert.match(body.agent.instructions, /failure-context\.json/);
           assert.equal(body.agent.model, MODEL);
           assert.equal(
             body.environment.env.LUX_TARGET_APP_API,
@@ -93,6 +98,36 @@ test(
             ),
           );
         }
+        if (path.endsWith("/traces"))
+          return Response.json({
+            data: blocked
+              ? [
+                  {
+                    id: "turn",
+                    session_id: sessionId,
+                    otlp: {
+                      resourceSpans: [
+                        {
+                          attributes: [
+                            {
+                              key: "password",
+                              value: { stringValue: "private-export-password" },
+                            },
+                            {
+                              key: "error.message",
+                              value: {
+                                stringValue: "net::ERR_CONNECTION_TIMED_OUT",
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                ]
+              : [],
+            has_more: false,
+          });
         if (path.endsWith("/artifacts"))
           return Response.json({
             data: [
@@ -100,17 +135,40 @@ test(
                 id: "artifact-home",
                 session_id: sessionId,
                 turn_id: "turn",
-                path: "/workspace/outputs/reproduction.txt",
+                path: blocked
+                  ? "/workspace/outputs/failure-context.json"
+                  : "/workspace/outputs/reproduction.txt",
                 size_bytes: 32,
               },
             ],
             has_more: false,
           });
         if (path.endsWith("/artifacts/artifact-home/content"))
-          return new Response("Reloaded twice: apartment missing");
+          return new Response(
+            blocked
+              ? JSON.stringify({
+                  requestedUrl: "https://example.com",
+                  currentUrl: null,
+                  error: "Provider supplied no error details.",
+                  screenshot: "Unavailable: browser connection failed.",
+                })
+              : "Reloaded twice: apartment missing",
+          );
         if (path.endsWith("/items"))
           return Response.json({
             data: [
+              ...(blocked
+                ? [
+                    {
+                      id: "failed-navigation",
+                      type: "computer_use_call",
+                      turn_id: "turn",
+                      title: "Opening the target",
+                      status: "failed",
+                      output: null,
+                    },
+                  ]
+                : []),
               {
                 id: "answer",
                 type: "message",
@@ -130,7 +188,10 @@ test(
                             evidence: "Two fresh address reloads retained 4B.",
                             blockers: [],
                           }
-                        : { findings: [finding], blockers: [] },
+                        : {
+                            findings: blocked ? [] : [finding],
+                            blockers: blocked ? [blocker] : [],
+                          },
                     ),
                   },
                 ],
@@ -140,7 +201,16 @@ test(
           });
         if (path.endsWith("/turns"))
           return Response.json({
-            data: [{ id: "turn", status: "completed", usage }],
+            data: [
+              {
+                id: "turn",
+                status: "completed",
+                usage,
+                created_at: 100,
+                started_at: 101,
+                completed_at: 102,
+              },
+            ],
             has_more: false,
           });
         return Response.json({ id: sessionId, status, usage });
@@ -297,13 +367,92 @@ test(
         0,
         "A successful native fix check removes the suggestion from the actionable feed.",
       );
+      checking = false;
+      blocked = true;
+      status = "running";
+      sessionId = "blocked-session";
+      const blockedResponse = await request(
+        `/agents/${setup.agent.id}/runs`,
+        {},
+      );
+      assert.equal(blockedResponse.status, 201);
+      const blockedRun = await blockedResponse.json();
+      // Use the production observer, so provider items reach private evidence.
+      await dispatchVanilla(5, true);
+      status = "idle";
+      await dispatchVanilla(5, false);
+      assert.equal((await store.get("run", blockedRun.id)).state, "stopping");
+      await dispatchVanilla(5, false);
+      const ended = await store.get("run", blockedRun.id);
+      assert.equal(ended.state, "blocked");
+      assert.deepEqual(ended.blockers, [blocker]);
+      assert.equal(Number(await activeRunCount(store)), 0);
+      await assert.rejects(
+        request(`/runs/${ended.id}/control`, { command: "resume" }),
+        /Run has already ended/,
+      );
+      assert.match(ended.error!, /No product behavior was verified/);
+      const detail = await (
+        await hostedAPI(
+          new Request(`https://lux.test/api/runs/${ended.id}`),
+          store.owner,
+          undefined,
+          store,
+        )
+      ).json();
+      assert.equal(detail.run.state, "blocked");
+      assert.equal(detail.diagnostics.cleanup.state, "confirmed");
+      const trace = (await store.forRun("evidence", ended.id)).find(
+        (e) => e.trace?.itemId === "failed-navigation",
+      )!;
+      assert(trace);
+      const retained = await store.get("evidence", trace.id);
+      assert.match(
+        retained.trace?.preview || "",
+        /Provider supplied no error details/,
+      );
+      const providerDiagnostic = (
+        await store.forRun("evidence", ended.id)
+      ).find((e) => e.trace?.name === "Provider diagnostics")!;
+      assert.match(
+        providerDiagnostic.observation.body!,
+        /ERR_CONNECTION_TIMED_OUT/,
+      );
+      assert(
+        !providerDiagnostic.observation.body!.includes(
+          "private-export-password",
+        ),
+      );
+      assert.match(
+        providerDiagnostic.observation.body!,
+        /Unavailable: no failure screenshot/,
+      );
+      const artifacts = await store.forRun("evidence", ended.id);
+      assert(
+        artifacts.some(
+          (e) =>
+            e.kind === "agent_artifact" &&
+            e.action.path === "/workspace/outputs/failure-context.json",
+        ),
+      );
+      const card = JSON.stringify(
+        renderDiscord(
+          { text: "", card: { kind: "run", run: ended, report: detail } },
+          "https://lux.test",
+          "diagnostic-receipt",
+        ),
+      );
+      assert.match(card, /Blocked/);
+      assert.match(card, /No product behavior was verified/);
+      assert(!card.includes("No confirmed bugs found"));
+      assert(calls.includes("DELETE /v1/agents/sessions/blocked-session"));
       const ledger = await usageLedger(store);
       assert.equal(ledger.reservedMinutes, 0);
       await dispatchVanilla(5, false, api);
       assert.deepEqual(await usageLedger(store), ledger);
       assert.equal(
         calls.filter((call) => call === "POST /v1/agents/sessions").length,
-        2,
+        3,
       );
       assert(calls.includes("DELETE /v1/agents/sessions/journey-session"));
       await mkdir("test-results/autonomous-journey", { recursive: true });
@@ -315,6 +464,8 @@ test(
             runId: run.id,
             findingId: feed.items[0].id,
             paidCalls: 0,
+            blockedRunId: blockedRun.id,
+            blockedCleanup: detail.diagnostics.cleanup,
             ledger,
             calls,
           },
