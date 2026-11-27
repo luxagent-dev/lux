@@ -79,6 +79,7 @@ export interface LogEvent extends LogContext {
   message: string;
   environment: string;
   deployment?: string;
+  projectId?: string;
   detail?: unknown;
   error?: unknown;
   dropped?: number;
@@ -256,6 +257,12 @@ export class OperationalLogger {
         process.env.LUX_RUNTIME === "local"
           ? "local"
           : process.env.VERCEL_ENV || process.env.NODE_ENV || "development",
+      ...(process.env.VERCEL_PROJECT_ID || process.env.LUX_LOG_PROJECT_ID
+        ? {
+            projectId:
+              process.env.VERCEL_PROJECT_ID || process.env.LUX_LOG_PROJECT_ID,
+          }
+        : {}),
       ...(process.env.VERCEL_GIT_COMMIT_SHA
         ? { deployment: process.env.VERCEL_GIT_COMMIT_SHA.slice(0, 40) }
         : {}),

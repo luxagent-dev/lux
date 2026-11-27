@@ -95,6 +95,7 @@ test("structured logs correlate concurrent work, redact content and bound loss",
 });
 
 test("direct log shipping uses bounded batches and never retries a failed export", async () => {
+  process.env.LUX_LOG_PROJECT_ID = "prj_directLogTest";
   const batches: any[] = [];
   let fail = false;
   const server = createServer(async (req, res) => {
@@ -118,6 +119,9 @@ test("direct log shipping uses bounded batches and never retries a failed export
     await logger.flush();
     assert(batches.every((b) => b.length <= 32));
     assert.equal(batches.flat().length, 256);
+    assert(
+      batches.flat().every((event) => event.projectId === "prj_directLogTest"),
+    );
     assert.equal(logger.status().dropped, 44);
     fail = true;
     logger.emit("error", "Failure during outage");
@@ -135,6 +139,7 @@ test("direct log shipping uses bounded batches and never retries a failed export
       "invalid",
     );
   } finally {
+    delete process.env.LUX_LOG_PROJECT_ID;
     await logger.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
