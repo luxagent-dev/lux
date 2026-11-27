@@ -4,6 +4,9 @@
 // terminal state is resurrected; failure reporting leaks credentials; the hard
 // allocation bound disappears. Isolated checks exercise races and failed releases
 // that a successful worker process cannot demonstrate reliably.
+// Fixture lifetimes begin after module loading so expiry reaches a running
+// worker under CPU contention. Already-expired production allocations must
+// still be rejected before any RPC or worker-start event.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
@@ -153,6 +156,7 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
     "pause",
     "heartbeat-failure",
     "hard-expiry",
+    "expired-allocation",
     "shutdown-bootstrap",
   ] as const) {
     await t.test(scenario, { timeout: 10000 }, async () => {
@@ -165,7 +169,6 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
       );
       if (!["complete", "terminal"].includes(scenario))
         delete run.completionRequested;
-      if (scenario === "deadline") run.deadline = Date.now() + 1800;
       const calls: { operation: string; method: string; args: unknown[] }[] =
         [];
       const pending: (() => void)[] = [];
@@ -193,6 +196,7 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
             .writeHead(200, { "content-type": "application/json" })
             .end(JSON.stringify({ value }));
         if (operation === "bootstrap") {
+          if (scenario === "deadline") run.deadline = Date.now() + 1800;
           if (scenario === "shutdown-bootstrap") {
             child!.kill("SIGTERM");
             return;
@@ -325,13 +329,15 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
         ];
       }
       const workerArgs =
-        scenario === "terminal-handle"
-          ? [
-              "--import",
-              "data:text/javascript,setInterval(()=>{},1000)",
-              "src/worker.ts",
-            ]
-          : ["src/worker.ts"];
+        scenario === "expired-allocation"
+          ? ["src/worker.ts"]
+          : scenario === "terminal-handle"
+            ? [
+                "--import",
+                "data:text/javascript,setInterval(()=>{},1000)",
+                "test/worker-process-fixture.ts",
+              ]
+            : ["test/worker-process-fixture.ts"];
       child = spawn(process.execPath, workerArgs, {
         env: {
           ...process.env,
@@ -339,13 +345,13 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
           LUX_RUN_ID: run.id,
           APP_ORIGIN: origin,
           LUX_RUN_TOKEN: "fixture-token",
-          LUX_EXPIRES_AT: String(
-            Date.now() +
-              (scenario === "hard-expiry"
-                ? 1200
-                : scenario === "terminal-handle"
-                  ? 3000
-                  : 180000),
+          LUX_EXPIRES_AT: String(Date.now() - 1),
+          LUX_TEST_WORKER_LIFETIME_MS: String(
+            scenario === "hard-expiry"
+              ? 1200
+              : scenario === "terminal-handle"
+                ? 3000
+                : 180000,
           ),
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -364,6 +370,7 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
           "stop-create",
           "heartbeat-failure",
           "hard-expiry",
+          "expired-allocation",
           "terminal-handle",
           "shutdown-bootstrap",
         ].includes(scenario);
@@ -373,7 +380,19 @@ test("real worker lifecycle over HTTP", { timeout: 60000 }, async (t) => {
           output + JSON.stringify({ error: run.error, calls }),
         );
         assert.doesNotMatch(output, /private-provider-secret|fixture-token/);
+        if (scenario === "expired-allocation") {
+          assert.match(output, /Worker allocation expired/);
+          assert.doesNotMatch(output, /Worker started/);
+          assert.equal(calls.length, 0);
+          receipts.push({ scenario, code, calls: [] });
+          return;
+        }
         assert.match(output, /Worker started/);
+        if (scenario === "hard-expiry")
+          assert(
+            calls.some((call) => call.operation === "bootstrap"),
+            "Expiry must interrupt a live bootstrap request.",
+          );
         if (scenario !== "hard-expiry") assert.match(output, /Worker stopped/);
         if (scenario === "complete") assert.equal(run.state, "completed");
         if (scenario === "terminal")
