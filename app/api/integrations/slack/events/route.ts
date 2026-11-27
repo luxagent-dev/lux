@@ -163,8 +163,8 @@ export async function POST(request: Request) {
           mention.ts,
           message,
         );
-      } catch {
-        log.error("Slack mention reply failed.");
+      } catch (error) {
+        log.error("Slack mention reply failed.", error);
       }
     });
     return Response.json({ ok: true });

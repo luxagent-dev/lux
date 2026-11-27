@@ -343,10 +343,7 @@ export async function runDiscordBot() {
     pendingMentions = 0;
   function runTick(periodic = false) {
     void tick(periodic).catch((error) =>
-      log.error(
-        "Discord queue failed",
-        error instanceof Error ? error.name : "Error",
-      ),
+      log.error("Discord queue failed", error),
     );
   }
   function wake() {
@@ -593,18 +590,15 @@ export async function runDiscordBot() {
                 `chat-${mention.messageId}`,
               ),
             );
-          } catch {
-            log.error("Discord mention reply failed.");
+          } catch (error) {
+            log.error("Discord mention reply failed.", error);
           }
         } finally {
           pendingMentions--;
         }
       })();
     } catch (error) {
-      log.error(
-        "Discord command admission failed",
-        error instanceof Error ? error.name : "Error",
-      );
+      log.error("Discord command admission failed", error);
     }
   });
   client.on(Events.InteractionCreate, async (interaction) => {
@@ -993,8 +987,8 @@ export async function runDiscordBot() {
         if (!source) {
           try {
             await interaction.deleteReply();
-          } catch {
-            log.error("Discord acknowledgement cleanup failed");
+          } catch (error) {
+            log.error("Discord acknowledgement cleanup failed", error);
           }
         }
       } else {
@@ -1016,13 +1010,13 @@ export async function runDiscordBot() {
           await interaction.editReply({ content });
         else
           await interaction.reply({ content, flags: MessageFlags.Ephemeral });
-      } catch {
-        log.error("Discord interaction response failed");
+      } catch (error) {
+        log.error("Discord interaction response failed", error);
       }
     }
   });
   client.on(Events.Error, (error) =>
-    log.error("Discord connection error", error.name),
+    log.error("Discord connection error", error),
   );
   async function recover() {
     const channel = await client.channels.fetch(config.channelId);
@@ -1070,10 +1064,11 @@ export async function runDiscordBot() {
       if (periodic) {
         try {
           await recover();
-        } catch {
+        } catch (error) {
           historyReady = false;
           log.error(
             "Discord history recovery failed; check Read Message History permission.",
+            error,
           );
         }
       }
@@ -1143,8 +1138,8 @@ export async function runDiscordBot() {
       for (const response of pending) {
         try {
           await deliverDiscordResponse(store, response, { send, edit });
-        } catch {
-          log.error("Discord response delivery pending", response.id);
+        } catch (error) {
+          log.error("Discord response delivery pending", response.id, error);
         }
       }
       if (!periodic) return;
@@ -1155,8 +1150,8 @@ export async function runDiscordBot() {
             edit,
             send,
           });
-        } catch {
-          log.error("Discord final report pending", watch.run_id);
+        } catch (error) {
+          log.error("Discord final report pending", watch.run_id, error);
         }
       }
       store.prune();
@@ -1219,10 +1214,7 @@ export async function runDiscordBot() {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   await runDiscordBot().catch(async (error) => {
-    log.error(
-      "Lux Discord startup failed",
-      error instanceof Error ? safeText(error.message) : "Error",
-    );
+    log.error("Lux Discord startup failed", error);
     process.exitCode = 1;
     await flushLogs();
   });

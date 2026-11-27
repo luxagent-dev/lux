@@ -139,13 +139,14 @@ await withLogContext({ runId, service: "lux-worker" }, async () => {
       failureStage = "wait";
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
-  } catch {
+  } catch (error) {
     try {
       await rpc("failure", "report", [failureStage]);
     } catch {}
     // The fixed stage names contain no target or provider data.
     log.error(
       `Worker stopped during ${failureStage}. Reconciliation is required.`,
+      error,
     );
     process.exitCode = 1;
   } finally {
