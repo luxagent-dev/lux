@@ -3409,7 +3409,59 @@
       "543a8a94e399d781a6c24fd3f2a839c2786f7b94"
     ],
     "selectedAt": "2026-11-27T15:11:40.807Z",
-    "phase": "selected"
+    "phase": "failed",
+    "receipt": {
+      "sha": "7ea64ae9b52be418800484e31bf39baef6801722",
+      "execution": "openai_hosted",
+      "url": "https://lux-3hw2g12cy-gholtzaps-projects.vercel.app",
+      "checkRunId": 46020918566,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "f46073716a35aecc55673908b55816f0feed633e",
+      "queueOwner": "46022642304",
+      "tree": "4f4dbb00009f5cfff609e794f124911897cf78bc",
+      "deploymentId": "dpl_FSJ8AFXTVRYTPzHZGCvj5cwLDUx3",
+      "promotedAt": "2026-11-27T15:13:05.478Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_FSJ8AFXTVRYTPzHZGCvj5cwLDUx3",
+      "devSha": "543a8a94e399d781a6c24fd3f2a839c2786f7b94",
+      "discord": {
+        "commit": "7ea64ae9b52be418800484e31bf39baef6801722",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:897fde514707d12a990f6ab8fae5359bbcd2ce127341f5a59df1dab02da1e90a",
+        "sourceSha256": "6553bcba1ecd504f9c30ee0b3201e85348eb84d7972e04f600282eb9f6362361",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "acceptance": {
+      "sha": "7ea64ae9b52be418800484e31bf39baef6801722",
+      "passed": false,
+      "paymentMethod": "customer_key",
+      "approvedAllowanceCents": 83,
+      "testId": "20ad95d4-1287-414f-8b20-5fa7b6857538",
+      "projectId": "a4021400-2dc2-463c-9879-2ac53c858bd2",
+      "agentId": "69e1a763-0b05-4a82-bc22-ab59d9dba6cd",
+      "runId": "c4dfa3d3-8bcb-4d8f-ac64-1287999efe81",
+      "error": "No native browser artifact was retained within five minutes.",
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "estimatedMicros": 185019,
+      "meteringUnknown": false
+    },
+    "outcome": {
+      "owner": "46022642304",
+      "sha": "7ea64ae9b52be418800484e31bf39baef6801722",
+      "mainSha": "f46073716a35aecc55673908b55816f0feed633e",
+      "tree": "4f4dbb00009f5cfff609e794f124911897cf78bc",
+      "attempt": 1,
+      "phase": "accepting",
+      "at": "2026-11-27T15:15:21.796Z"
+    },
+    "cleanupComplete": true,
+    "passed": false
   },
   "deployed": {
     "owner": "45889996386",
