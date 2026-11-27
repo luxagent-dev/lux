@@ -1,3 +1,5 @@
+import { executionSignal } from "./execution-scope.ts";
+import { observe } from "./observability.ts";
 import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
 import { z } from "zod";
@@ -11,7 +13,7 @@ import type {
   SessionTurnError,
 } from "openai/resources/beta/agents/agents";
 import type { Project } from "./domain.ts";
-import { MODEL, redact } from "./domain.ts";
+import { MODEL, redact, ensure } from "./domain.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 
 export function providerTurnError(error?: SessionTurnError | null) {
@@ -36,6 +38,27 @@ export class AgentsAPI {
   constructor(key?: string, timeout = 30000) {
     this.client = new OpenAI({
       apiKey: key || "missing",
+      fetch: (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const method =
+          init?.method || (input instanceof Request ? input.method : "GET");
+        const sessionId = new URL(url).pathname.match(
+          /\/sessions\/([a-zA-Z0-9_-]+)(?:\/|$)/,
+        )?.[1];
+        return observe("provider.request", { sessionId, method }, () =>
+          fetch(input, {
+            ...init,
+            signal: AbortSignal.any([
+              ...(init?.signal
+                ? [init.signal]
+                : input instanceof Request
+                  ? [input.signal]
+                  : []),
+              ...(executionSignal() ? [executionSignal()!] : []),
+            ]),
+          }),
+        );
+      },
       maxRetries: 0,
       timeout,
       baseURL: "https://api.openai.com/v1",
@@ -50,6 +73,7 @@ export class AgentsAPI {
   ): Promise<T> {
     const deadline = Date.now() + timeout;
     for (let attempt = 0; ; attempt++) {
+      executionSignal()?.throwIfAborted();
       try {
         return await operation({
           timeout: Math.max(1, Math.min(8000, deadline - Date.now())),
@@ -100,6 +124,8 @@ export class AgentsAPI {
       credentials: Record<string, string>;
       mcps: Project["mcps"];
       mcpTools: string[];
+      reportSchema?: z.ZodType;
+      repairSchema?: Record<string, unknown>;
     },
   ) {
     return this.client.beta.agents.sessions.create({
@@ -135,7 +161,9 @@ export class AgentsAPI {
         text: {
           format: {
             type: "json_schema",
-            schema: z.toJSONSchema(autonomousReportSchema),
+            schema: z.toJSONSchema(
+              access?.reportSchema || autonomousReportSchema,
+            ),
           },
         },
         multi_agent: { enabled: false },
@@ -145,6 +173,17 @@ export class AgentsAPI {
         container_size: "small",
         desktop: { enabled: true },
         network: { access: "enabled" },
+        files: access?.repairSchema
+          ? [
+              {
+                type: "inline",
+                path: "/workspace/repair-payload-schema.json",
+                data: Buffer.from(JSON.stringify(access.repairSchema)).toString(
+                  "base64",
+                ),
+              },
+            ]
+          : [],
         env: {
           ...access?.credentials,
           ...(login
@@ -158,6 +197,53 @@ export class AgentsAPI {
       input: task,
       metadata: { lux_run: runId, lux_attempt: attempt },
     });
+  }
+  async artifactFile(
+    sessionId: string,
+    turnId: string,
+    path: string,
+    maxBytes: number,
+  ) {
+    ensure(
+      path.startsWith("/workspace/outputs/") && !path.split("/").includes(".."),
+      "Invalid artifact path.",
+    );
+    const page = await this.client.beta.agents.sessions.artifacts.list(
+      sessionId,
+      { limit: 100 },
+    );
+    const artifact = page.data.find(
+      (item) =>
+        item.session_id === sessionId &&
+        item.turn_id === turnId &&
+        item.path === path,
+    );
+    ensure(
+      artifact && artifact.size_bytes <= maxBytes,
+      "A bounded artifact from the completed turn is required.",
+      409,
+    );
+    const response = await this.client.beta.agents.sessions.artifacts.content(
+      artifact.id,
+      { session_id: sessionId },
+      { timeout: 8000, signal: AbortSignal.timeout(8000) },
+    );
+    ensure(response.body, "Artifact content is unavailable.", 502);
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        size += part.value.length;
+        ensure(size <= maxBytes, "Artifact exceeds the storage limit.", 409);
+        chunks.push(part.value);
+      }
+    } finally {
+      await reader.cancel();
+    }
+    return Buffer.concat(chunks);
   }
   async browserAccess(
     session: AgentSession,

@@ -115,6 +115,10 @@ test(
     try {
       await migrate(pool);
       await store.query(
+        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+        [store.owner, seal("sk-test-models", `${store.owner}:openai`)],
+      );
+      await store.query(
         "INSERT INTO lux_prepaid_accounts(owner,stripe_customer_id,metronome_customer_id,metronome_contract_id,available_usd_micros) VALUES($1,'cus_test',$2,$3,10000000)",
         [store.owner, randomUUID(), randomUUID()],
       );
@@ -175,11 +179,11 @@ test(
             ),
           );
           await assert.rejects(
-            checkModelAccess(store, model, "prepaid"),
+            checkModelAccess(store, model, "customer_key"),
             new RegExp(model),
           );
           await assert.rejects(
-            enqueue(store, agent.id),
+            enqueue(store, agent.id, false, undefined, undefined, "prepaid"),
             /prepaid.*unavailable|spending limit/i,
           );
           assert.deepEqual(
@@ -196,7 +200,7 @@ test(
         const preflight = await (
           await api(`/agents/${agent.id}/preflight`, {})
         ).json();
-        assert.equal(preflight.ready, false);
+        assert.equal(preflight.ready, true);
         assert(
           preflight.checks.some(
             (c: any) => c.label === "OpenAI access" && c.status === "pass",
@@ -204,7 +208,7 @@ test(
         );
         assert.equal(preflight.model, model);
         await assert.rejects(
-          enqueue(store, agent.id),
+          enqueue(store, agent.id, false, undefined, undefined, "prepaid"),
           /prepaid.*unavailable|spending limit/i,
         );
         const run = await savedPrepaidRun(store, agent.id);
@@ -274,7 +278,7 @@ test(
       // the full agent settings. Admission must preserve the cheaper model.
       process.env.LUX_BILLING_MODE = "customer_key";
       await store.query(
-        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true) ON CONFLICT(owner) DO UPDATE SET value=EXCLUDED.value,validated=true",
         [store.owner, seal("sk-test-release", `${store.owner}:openai`)],
       );
       const created = await api("/agents", {

@@ -1,3 +1,4 @@
+import { historicalWorker } from "./historical-worker.ts";
 import assert from "node:assert/strict";
 import { lookup } from "node:dns/promises";
 import { spawn } from "node:child_process";
@@ -15,6 +16,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { settleReservation } from "../src/account-allowances.ts";
+import { verifyAdmin } from "./admin-browser.ts";
 
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
@@ -28,6 +30,7 @@ const secret = randomBytes(32).toString("hex"),
   origin = `http://localhost:${port}`,
   userId = `user_${randomUUID()}`,
   owner = `clerk:${userId}`;
+const adminId = `user_admin_${randomUUID()}`;
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
 });
@@ -54,6 +57,8 @@ function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
   const data = `${header}.${payload}`;
   return `${data}.${sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")}`;
 }
+const encryptionKey = randomBytes(32).toString("base64");
+process.env.LUX_ENCRYPTION_KEY = encryptionKey;
 const child = spawn(
   process.execPath,
   [
@@ -85,7 +90,13 @@ const child = spawn(
         .export({ type: "spki", format: "pem" })
         .toString(),
       APP_ORIGIN: origin,
-      LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      LUX_OPERATOR_USER_IDS: adminId,
+      AXIOM_QUERY_TOKEN:
+        process.env.LUX_ADMIN_BROWSER_NO_QUERY === "1"
+          ? ""
+          : "local-query-only",
+      LUX_LOG_PROJECT_ID: "prj_localAdmin",
+      LUX_ENCRYPTION_KEY: encryptionKey,
       CRON_SECRET: randomBytes(32).toString("hex"),
       GITHUB_APP_WEBHOOK_SECRET: "local-github-webhook-test",
     },
@@ -104,7 +115,7 @@ let releaseSDK!: () => void;
 const externalSDK = new Promise<void>((resolve) => {
   releaseSDK = resolve;
 });
-try {
+async function verify() {
   let ready = false;
   for (let i = 0; i < 100; i++) {
     try {
@@ -131,7 +142,99 @@ try {
       await route.abort();
     });
   };
+  const signedInContext = async (
+    sub = userId,
+    claims: Record<string, unknown> = {},
+  ) => {
+    const context = await browser.newContext();
+    await holdClerk(context);
+    const jwt = sessionToken(sub, claims);
+    await context.addCookies([
+      {
+        name: "__session",
+        value: jwt,
+        url: origin,
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+      {
+        name: "__client_uat",
+        value: String(Math.floor(Date.now() / 1000)),
+        url: origin,
+      },
+    ]);
+    return context;
+  };
+  // The full hosted workflow runs in the first pass. Local mode repeats only
+  // its distinct private-network contract, with the same real app and verifier.
+  if (process.env.LUX_BROWSER_LOCAL === "1") {
+    const context = await signedInContext();
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("menuitem", { name: "Add project", exact: true })
+      .click();
+    await page.getByRole("button", { name: /^Project options/ }).click();
+    const privateNetwork = page.getByRole("checkbox", {
+      name: "Allow this target on a local or private network (optional)",
+    });
+    await privateNetwork.waitFor({ state: "visible" });
+    assert.equal(await privateNetwork.isChecked(), false);
+    await page.getByLabel("Project name").fill("Local network project");
+    await page.getByLabel("Application URL").fill("http://127.0.0.1:8080");
+    await privateNetwork.check();
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/projects") &&
+        response.request().method() === "POST",
+    );
+    await page.locator("#save-editor").click();
+    const response = await saved;
+    assert.equal(response.status(), 201);
+    const project = await response.json();
+    assert.equal(project.allowLocal, true);
+    assert.equal(project.origin, "http://127.0.0.1:8080");
+    assert.deepEqual(errors, []);
+    await mkdir("test-results", { recursive: true });
+    await page.screenshot({
+      path: "test-results/local-browser.png",
+      fullPage: true,
+    });
+    await writeFile(
+      "test-results/local-browser.json",
+      JSON.stringify(
+        {
+          passed: true,
+          privateNetworkVisible: true,
+          privateNetworkSaved: true,
+          projectId: project.id,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    console.log(
+      "Local browser checks passed: private-network visibility and project admission.",
+    );
+    return;
+  }
   const anonymous = await browser.newPage();
+  await verifyAdmin({
+    origin,
+    configured: process.env.LUX_ADMIN_BROWSER_NO_QUERY !== "1",
+    admin: () => signedInContext(adminId),
+    customer: () =>
+      signedInContext(userId, {
+        email: "gholtzap@gmail.com",
+        metadata: { role: "admin" },
+      }),
+    resetQuota: () =>
+      pool.query("DELETE FROM lux_operational_limits WHERE owner='search'"),
+  });
+  if (process.env.LUX_ADMIN_BROWSER_ONLY === "1") return;
   await holdClerk(anonymous.context());
   await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
   await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
@@ -179,8 +282,13 @@ try {
             .getAttribute("href"),
           "mailto:holtzapplegavin@gmail.com",
         );
-      if (path === "/pricing")
+      if (path === "/pricing") {
         assert.equal(await anonymous.locator("main li").count(), 3);
+        const pricing = await anonymous.locator("main").innerText();
+        assert.match(pricing, /OpenAI bills your account directly/);
+        assert.match(pricing, /not a hard billing cap/);
+        assert.doesNotMatch(pricing, /30%|Buy credits/);
+      }
       if (path === "/privacy")
         assert.equal(await anonymous.locator("main ul").count(), 3);
       assert(
@@ -314,23 +422,7 @@ try {
     401,
     "Client-supplied middleware headers must not authenticate a request.",
   );
-  const context = await browser.newContext();
-  await holdClerk(context);
-  const jwt = sessionToken(userId);
-  await context.addCookies([
-    {
-      name: "__session",
-      value: jwt,
-      url: origin,
-      httpOnly: true,
-      sameSite: "Lax",
-    },
-    {
-      name: "__client_uat",
-      value: String(Math.floor(Date.now() / 1000)),
-      url: origin,
-    },
-  ]);
+  const context = await signedInContext();
   const page = await context.newPage(),
     errors: string[] = [];
   const refreshVisiblePage = () =>
@@ -812,6 +904,9 @@ try {
     "First issue report",
   );
   await page.getByRole("button", { name: /^Limit test scope/ }).click();
+  // The opening panel moves this button; use the same motion barrier as the
+  // standalone browser workflow before clicking it.
+  await waitForMotion();
   await page.getByRole("button", { name: "Add scope rule" }).click();
   const rule = page.locator(".scope-row").first();
   await choose(rule.getByLabel("Request method"), "POST");
@@ -898,6 +993,19 @@ try {
     .waitFor();
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  // New browser admissions are native; retain a historical allocation below to
+  // exercise the migration's worker cleanup and continuation compatibility.
+  const fixtureStore = new PostgresStore(owner, pool);
+  const admitted = (await fixtureStore.list("run"))[0]!;
+  assert.equal(admitted.execution, "openai_hosted");
+  assert.equal(
+    (await pool.query("SELECT 1 FROM lux_jobs WHERE run_id=$1", [admitted.id]))
+      .rowCount,
+    0,
+  );
+  await historicalWorker(fixtureStore, admitted);
+  await page.reload({ waitUntil: "domcontentloaded" });
+
   assert(await page.locator("#preflight-dialog").isHidden());
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
@@ -916,9 +1024,8 @@ try {
   await page
     .getByRole("button", { name: "Close Save target credential", exact: true })
     .click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+    .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
@@ -926,13 +1033,23 @@ try {
   assert(
     await page.getByText("Model sessions started", { exact: true }).isHidden(),
   );
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  if (
+    (await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .getAttribute("aria-pressed")) !== "true"
+  )
+    await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   await refreshVisiblePage();
   assert.match(
-    await page.locator(".detail-head").innerText(),
-    /0 \/ 1000 actions/,
+    await page
+      .locator(".facts")
+      .allTextContents()
+      .then((items) => items.join(" ")),
+    /0 \/ 1000/,
   );
   const stoppingRunUrl = page.url();
   let releaseUsage!: () => void, usageRequested!: () => void;
@@ -993,7 +1110,7 @@ try {
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(
     await page
-      .getByRole("menuitem", { name: "Stop and clean up", exact: true })
+      .getByRole("button", { name: "Stop and clean up", exact: true })
       .isHidden(),
   );
   try {
@@ -1038,9 +1155,16 @@ try {
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.run-row").first().click();
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  if (
+    (await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .getAttribute("aria-pressed")) !== "true"
+  )
+    await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .click();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
-  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Findings", exact: true }).click();
   const records = await pool.query(
     "SELECT data FROM lux_records WHERE owner=$1 AND kind='run'",
     [owner],
@@ -1054,7 +1178,9 @@ try {
     [owner],
   );
   await refreshVisiblePage();
-  await page.getByRole("heading", { name: "Stopped", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { name: "Testing stopped", exact: true })
+    .waitFor();
   await cleanupCard.getByText(/Cleanup pending/).waitFor();
   await pool.query("UPDATE lux_jobs SET state='blocked' WHERE owner=$1", [
     owner,
@@ -1123,7 +1249,15 @@ try {
   const continuedBody = await continuedResponse.json();
   assert.equal(continuedBody.id, continuedId);
   assert.equal(continuedBody.continuation.actionLimit, 20);
-  assert.deepEqual(continuedBody.snapshot, records.rows[0]!.data.snapshot);
+  assert.deepEqual(
+    continuedBody.snapshot.project,
+    records.rows[0]!.data.snapshot.project,
+  );
+  assert.equal(
+    continuedBody.snapshot.agent.task,
+    records.rows[0]!.data.snapshot.agent.task,
+  );
+  assert.equal(continuedBody.execution, "openai_hosted");
   await writeFile(
     "/tmp/lux-blocked-continuation-browser.json",
     JSON.stringify({
@@ -1280,6 +1414,9 @@ try {
   console.log(
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
+}
+try {
+  await verify();
 } finally {
   releaseSDK();
   await browser.close();

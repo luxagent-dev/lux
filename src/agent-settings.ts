@@ -21,7 +21,7 @@ export function formVersion(agent: Agent, section: FormSection) {
   const keys = {
     basics: ["name", "role", "task"],
     instructions: ["systemPrompt"],
-    model: ["model"],
+    model: ["model", "execution"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
     guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
     rule: ["rules"],
@@ -101,7 +101,7 @@ export function parseFormSave(argument: string, agent: Agent) {
   const keys = {
     basics: ["name", "role", "task"],
     instructions: ["systemPrompt"],
-    model: ["model"],
+    model: ["model", "execution"],
     budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
     guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
     schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
@@ -143,4 +143,16 @@ export function parseFormSave(argument: string, agent: Agent) {
       ([key, value]) => value === null && clearable.has(key),
     ),
   ]);
+}
+
+// The editable configuration and target reviewed by the caller, excluding live
+// schedule counters. Conditional saves check this under the account lock.
+export function agentSettingsRevision(
+  agent: Agent | z.infer<typeof agentSchema>,
+  origin: string,
+) {
+  return createHash("sha256")
+    .update(JSON.stringify([agentSchema.parse(agent), origin]))
+    .digest("hex")
+    .slice(0, 12);
 }

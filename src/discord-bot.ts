@@ -1,4 +1,10 @@
 import {
+  operationalLogs,
+  flushLogs,
+  withLogContext,
+} from "./operational-logs.ts";
+import { log } from "./operational-logs.ts";
+import {
   Client,
   Events,
   GatewayIntentBits,
@@ -8,11 +14,17 @@ import {
 } from "discord.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { agentForm, agentFormCommand, formSections } from "./discord-forms.ts";
+import {
+  agentForm,
+  agentFormCommand,
+  formSections,
+  selectedSettingsSection,
+} from "./discord-forms.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import {
   renderDiscord,
+  discordMessageResponse,
   hasDiscordReceipt,
   decodeDiscordResponse,
   componentCommand,
@@ -21,6 +33,7 @@ import {
   secretInput,
 } from "./discord-components.ts";
 import { pathToFileURL } from "node:url";
+import type { Watch } from "./discord-store.ts";
 import { DiscordStore } from "./discord-store.ts";
 import {
   LuxDiscordAPI,
@@ -66,12 +79,14 @@ export function allowedMessage(
   message: {
     guildId: string | null;
     channelId: string;
+    parentId?: string | null;
     author: { id: string; bot: boolean };
   },
 ) {
   return (
     message.guildId === config.guildId &&
-    message.channelId === config.channelId &&
+    (message.channelId === config.channelId ||
+      message.parentId === config.channelId) &&
     message.author.id === config.userId &&
     !message.author.bot
   );
@@ -111,6 +126,122 @@ export function finalReport(report: RunReport) {
         ["retired", "blocked"].includes(report.worker.state))) ||
     (report.run.state === "blocked" &&
       (!report.worker || ["retired", "blocked"].includes(report.worker.state)))
+  );
+}
+export function discordCommandSource(
+  command: string,
+  source: string | undefined,
+  inThread: boolean,
+) {
+  if (
+    command.startsWith("verify-fix ") ||
+    ((command.startsWith("activity ") || command.startsWith("findings ")) &&
+      !inThread)
+  )
+    return undefined;
+  return source;
+}
+type DiscordDelivery = {
+  edit(id: string, result: CommandResult, receipt: string): Promise<unknown>;
+  send(
+    result: CommandResult,
+    receipt: string,
+    since: number | null,
+  ): Promise<string>;
+};
+// queued -> evaluated -> delivered. New messages wait for their owned destination;
+// edits keep the trusted source channel, and lost responses recover by receipt.
+export async function deliverDiscordResponse(
+  store: DiscordStore,
+  response: ReturnType<DiscordStore["pendingResponses"]>[number],
+  delivery: DiscordDelivery,
+) {
+  const result = decodeDiscordResponse(response.response);
+  result.channelId ||= response.channel_id || undefined;
+  store.replyAttempt(response.id);
+  if (!response.reply_id) {
+    store.reply(
+      response.id,
+      await delivery.send(
+        result,
+        `out-${response.id}`,
+        response.reply_attempt_at,
+      ),
+    );
+  } else {
+    try {
+      if (response.reply_id === response.source_message_id && !result.card)
+        store.reply(
+          response.id,
+          await delivery.send(
+            result,
+            `out-${response.id}`,
+            response.reply_attempt_at,
+          ),
+        );
+      else await delivery.edit(response.reply_id, result, `ack-${response.id}`);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 10008))
+        throw error;
+      store.reply(
+        response.id,
+        await delivery.send(
+          result,
+          `out-${response.id}`,
+          response.reply_attempt_at,
+        ),
+      );
+    }
+    if (response.reply_id === response.source_message_id)
+      store.refreshProgress(response.reply_id);
+  }
+  store.delivered(response.id);
+}
+// Watching -> final: update the existing card, then finish. Only a deleted card
+// needs a replacement; transient transport failures retain the pending watch.
+export async function deliverDiscordWatch(
+  store: DiscordStore,
+  watch: Watch,
+  report: RunReport,
+  origin: string,
+  delivery: {
+    edit(id: string, result: CommandResult, receipt: string): Promise<unknown>;
+    send(
+      result: CommandResult,
+      receipt: string,
+      since: number | null,
+    ): Promise<string>;
+  },
+) {
+  if (report.run.fixCheck && !watch.progress_id) return;
+  const result: CommandResult = {
+    text: reportText(report, origin),
+    channelId: watch.channel_id || undefined,
+    card: { kind: "run", run: report.run, report },
+  };
+  const state = JSON.stringify(
+    renderDiscord(result, origin, `ack-${watch.id}`),
+  );
+  let progress = watch.progress_id;
+  if (progress && watch.last_state !== state) {
+    try {
+      await delivery.edit(progress, result, `ack-${watch.id}`);
+      store.progress(watch.id, state);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 10008))
+        throw error;
+      progress = null;
+    }
+  }
+  if (!finalReport(report)) return;
+  if (progress) {
+    store.notified(watch.id, progress);
+    return;
+  }
+  store.watchAttempt(watch.id);
+  store.notified(
+    watch.id,
+    await delivery.send(result, `end-${watch.id}`, watch.attempt_at),
   );
 }
 export async function immediateDiscordResponse(
@@ -162,6 +293,27 @@ export async function runDiscordBot() {
   const startup = String((BigInt(Date.now()) - 1420070400000n) << 22n);
   const config = discordConfig(),
     api = new LuxDiscordAPI(config.origin, config.luxToken);
+  // Forward through the existing signed bot identity, without Axiom credentials.
+  operationalLogs().forward(async (events, signal) => {
+    const body = JSON.stringify(events),
+      timestamp = String(Date.now());
+    const response = await fetch(
+      `${config.origin}/api/integrations/discord/logs`,
+      {
+        method: "POST",
+        redirect: "error",
+        signal,
+        headers: {
+          "Content-Type": "application/json",
+          "x-lux-timestamp": timestamp,
+          "x-lux-signature": signDiscordAction(body, timestamp, config.token),
+        },
+        body,
+      },
+    );
+    await response.body?.cancel();
+    if (!response.ok) throw Error("Bot log delivery failed.");
+  });
   const account = await api.request<{ owner: string }>("/account");
   const store = new DiscordStore(
     config.statePath,
@@ -191,10 +343,7 @@ export async function runDiscordBot() {
     pendingMentions = 0;
   function runTick(periodic = false) {
     void tick(periodic).catch((error) =>
-      console.error(
-        "Discord queue failed",
-        error instanceof Error ? error.name : "Error",
-      ),
+      log.error("Discord queue failed", error),
     );
   }
   function wake() {
@@ -203,7 +352,7 @@ export async function runDiscordBot() {
   }
   async function chatAction(
     action: {
-      mode: "preview" | "start";
+      mode: "preview" | "start" | "command";
       text?: string;
       agentId?: string;
       revision?: string;
@@ -245,6 +394,7 @@ export async function runDiscordBot() {
           ? safeText(data.error)
           : "Lux could not prepare this agent.",
       );
+    if (action.mode === "command") return data as CommandResult;
     if (action.mode === "preview") {
       const preview = z
         .discriminatedUnion("kind", [
@@ -305,13 +455,17 @@ export async function runDiscordBot() {
       ...(run.connected ? {} : { runId: run.runId }),
     };
   }
-  async function previousMessage(nonce: string, since: number) {
+  async function previousMessage(
+    nonce: string,
+    since: number,
+    channelId = config.channelId,
+  ) {
     const after = String(
       (BigInt(Math.max(1420070400000, since - 5000)) - 1420070400000n) << 22n,
     );
     const messages = await discordHistory(
       async (query) =>
-        (await rest.get(Routes.channelMessages(config.channelId), {
+        (await rest.get(Routes.channelMessages(channelId), {
           query,
         })) as ChannelMessage[],
       after,
@@ -329,10 +483,15 @@ export async function runDiscordBot() {
     since?: number | null,
   ) {
     if (since) {
-      const previous = await previousMessage(nonce, since);
+      const previous = await previousMessage(
+        nonce,
+        since,
+        result.channelId || config.channelId,
+      );
       if (previous) return previous;
     }
-    const data = (await rest.post(Routes.channelMessages(config.channelId), {
+    const channelId = result.channelId || config.channelId;
+    const data = (await rest.post(Routes.channelMessages(channelId), {
       body: {
         ...renderDiscord(result, config.origin, nonce),
         nonce: nonce.slice(0, 25),
@@ -342,13 +501,16 @@ export async function runDiscordBot() {
     return data.id;
   }
   async function edit(id: string, result: CommandResult, receipt: string) {
-    await rest.patch(Routes.channelMessage(config.channelId, id), {
-      body: {
-        ...renderDiscord(result, config.origin, receipt),
-        content: null,
-        embeds: [],
+    await rest.patch(
+      Routes.channelMessage(result.channelId || config.channelId, id),
+      {
+        body: {
+          ...renderDiscord(result, config.origin, receipt),
+          content: null,
+          embeds: [],
+        },
       },
-    });
+    );
   }
   function ingest(message: {
     id: string;
@@ -392,7 +554,12 @@ export async function runDiscordBot() {
                 text: "Remove credentials from this channel. Save them in Lux settings.",
               }
             : await chatAction(
-                { mode: "preview", text: command },
+                {
+                  mode: /^(?:find|test|check|start)(?:\s|$)/i.test(command)
+                    ? "preview"
+                    : "command",
+                  text: command,
+                },
                 mention.messageId,
                 {
                   userId: mention.userId,
@@ -402,42 +569,36 @@ export async function runDiscordBot() {
                 false,
               );
           await message.reply(
-            result.card
-              ? {
-                  ...renderDiscord(
-                    result,
-                    config.origin,
-                    `chat-${mention.messageId}`,
-                  ),
-                  flags: MessageFlags.IsComponentsV2,
-                  allowedMentions: { parse: [], repliedUser: false },
-                }
-              : {
-                  content: result.text,
-                  allowedMentions: { parse: [], repliedUser: false },
-                },
+            discordMessageResponse(
+              result,
+              config.origin,
+              `chat-${mention.messageId}`,
+            ),
           );
         } catch (error) {
           try {
-            await message.reply({
-              content:
-                error instanceof LuxRequestError || error instanceof UserError
-                  ? safeText(error.message)
-                  : "Lux could not start this run.",
-              allowedMentions: { parse: [], repliedUser: false },
-            });
-          } catch {
-            console.error("Discord mention reply failed.");
+            await message.reply(
+              discordMessageResponse(
+                {
+                  text:
+                    error instanceof LuxRequestError ||
+                    error instanceof UserError
+                      ? error.message
+                      : "Lux could not start this run.",
+                },
+                config.origin,
+                `chat-${mention.messageId}`,
+              ),
+            );
+          } catch (error) {
+            log.error("Discord mention reply failed.", error);
           }
         } finally {
           pendingMentions--;
         }
       })();
     } catch (error) {
-      console.error(
-        "Discord command admission failed",
-        error instanceof Error ? error.name : "Error",
-      );
+      log.error("Discord command admission failed", error);
     }
   });
   client.on(Events.InteractionCreate, async (interaction) => {
@@ -479,6 +640,9 @@ export async function runDiscordBot() {
         const useToken = allowedMessage(config, {
           guildId: interaction.guildId,
           channelId: interaction.channelId!,
+          parentId: interaction.channel?.isThread()
+            ? interaction.channel.parentId
+            : undefined,
           author: interaction.user,
         });
         await interaction.deferUpdate();
@@ -602,7 +766,7 @@ export async function runDiscordBot() {
             result.error || "Lux could not start the fix check.",
           );
         const link = result.link;
-        await interaction.editReply(`Fix check started: ${link}`);
+        await interaction.editReply(`Review fix check: ${link}`);
       } catch (error) {
         const message = safeText(
           error instanceof Error
@@ -633,9 +797,46 @@ export async function runDiscordBot() {
       return;
     try {
       if (
+        interaction.isChatInputCommand() &&
+        interaction.commandName === "lux" &&
+        interaction.guildId &&
+        !allowedMessage(config, {
+          guildId: interaction.guildId,
+          channelId: interaction.channelId,
+          author: interaction.user,
+        })
+      ) {
+        const text = discordSlashCommand(interaction.options);
+        ensure(!secretInput(text), "Keep credentials in Lux settings.");
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const result = await chatAction(
+          {
+            mode: /^(?:agents|start)(?:\s|$)/i.test(text)
+              ? "preview"
+              : "command",
+            text,
+          },
+          interaction.id,
+          {
+            userId: interaction.user.id,
+            workspaceId: interaction.guildId,
+            channelId: interaction.channelId,
+          },
+          false,
+        );
+        await interaction.editReply({
+          ...renderDiscord(result, config.origin, `chat-${interaction.id}`),
+          flags: MessageFlags.IsComponentsV2,
+        });
+        return;
+      }
+      if (
         !allowedMessage(config, {
           guildId: interaction.guildId,
           channelId: interaction.channelId || "",
+          parentId: interaction.channel?.isThread()
+            ? interaction.channel.parentId
+            : undefined,
           author: interaction.user,
         }) ||
         ((interaction.isButton() || interaction.isStringSelectMenu()) &&
@@ -658,13 +859,25 @@ export async function runDiscordBot() {
       if (interaction.isButton() || interaction.isStringSelectMenu()) {
         const [prefix, action, target, rawIndex, ...extra] =
           interaction.customId.split(":");
+        const selectedAction =
+          action === "select-settings"
+            ? selectedSettingsSection(
+                interaction.isStringSelectMenu() ? interaction.values : [],
+              )
+            : action;
         const section =
-          action === "select-rule"
+          selectedAction === "select-rule"
             ? "rule"
-            : formSections.find((s) => s === action);
-        if (action === "create" || action === "message" || section) {
+            : formSections.find((s) => s === selectedAction);
+        if (
+          action === "create" ||
+          action === "find-runs" ||
+          action === "message" ||
+          section
+        ) {
           ensure(prefix === "lux" && !extra.length, "Invalid form control.");
-          if (action !== "create") z.uuid().parse(target);
+          if (action !== "create" && action !== "find-runs")
+            z.uuid().parse(target);
           const index =
             action === "select-rule" && interaction.isStringSelectMenu()
               ? z.coerce
@@ -699,7 +912,10 @@ export async function runDiscordBot() {
             await interaction.showModal(
               section && agent
                 ? agentForm(section, agent, index)
-                : discordModal(action as "create" | "message", target),
+                : discordModal(
+                    action as "create" | "message" | "find-runs",
+                    target,
+                  ),
             );
           } finally {
             clearTimeout(timer);
@@ -710,7 +926,10 @@ export async function runDiscordBot() {
       const command = interaction.isChatInputCommand()
         ? discordSlashCommand(interaction.options)
         : interaction.isModalSubmit()
-          ? interaction.customId === "lux:form-create-v2" ||
+          ? ["lux:form-create-v2", "lux:form-create-v3"].includes(
+              interaction.customId,
+            ) ||
+            interaction.customId.startsWith("lux:form-budget-dollars:") ||
             formSections.some((s) =>
               interaction.customId.startsWith(`lux:form-${s}:`),
             )
@@ -725,6 +944,7 @@ export async function runDiscordBot() {
           : componentCommand(
               interaction.customId,
               interaction.isStringSelectMenu() ? interaction.values : [],
+              (id) => store.command(id),
             );
       const immediate = await immediateDiscordResponse(
         command,
@@ -735,14 +955,17 @@ export async function runDiscordBot() {
         await interaction.reply(immediate);
         return;
       }
-      const source =
+      const source = discordCommandSource(
+        command,
         interaction.isButton() ||
-        interaction.isStringSelectMenu() ||
-        (interaction.isModalSubmit() && interaction.isFromMessage())
+          interaction.isStringSelectMenu() ||
+          (interaction.isModalSubmit() && interaction.isFromMessage())
           ? interaction.message.id
-          : undefined;
+          : undefined,
+        !!interaction.channel?.isThread(),
+      );
       const requestKey =
-        source && /^(start|verify-fix) /.test(command)
+        source && /^(start|confirm-fix|apply-schedule) /.test(command)
           ? createHash("sha256")
               .update(`${source}:${command}`)
               .digest("hex")
@@ -754,6 +977,7 @@ export async function runDiscordBot() {
         Date.now(),
         source,
         requestKey,
+        interaction.channelId || undefined,
       );
       if (source && !interaction.isChatInputCommand())
         await interaction.deferUpdate();
@@ -763,8 +987,8 @@ export async function runDiscordBot() {
         if (!source) {
           try {
             await interaction.deleteReply();
-          } catch {
-            console.error("Discord acknowledgement cleanup failed");
+          } catch (error) {
+            log.error("Discord acknowledgement cleanup failed", error);
           }
         }
       } else {
@@ -786,13 +1010,13 @@ export async function runDiscordBot() {
           await interaction.editReply({ content });
         else
           await interaction.reply({ content, flags: MessageFlags.Ephemeral });
-      } catch {
-        console.error("Discord interaction response failed");
+      } catch (error) {
+        log.error("Discord interaction response failed", error);
       }
     }
   });
   client.on(Events.Error, (error) =>
-    console.error("Discord connection error", error.name),
+    log.error("Discord connection error", error),
   );
   async function recover() {
     const channel = await client.channels.fetch(config.channelId);
@@ -840,10 +1064,11 @@ export async function runDiscordBot() {
       if (periodic) {
         try {
           await recover();
-        } catch {
+        } catch (error) {
           historyReady = false;
-          console.error(
+          log.error(
             "Discord history recovery failed; check Read Message History permission.",
+            error,
           );
         }
       }
@@ -851,26 +1076,8 @@ export async function runDiscordBot() {
       const row = store.next();
       if (row) {
         try {
-          if (
-            !row.reply_id &&
-            row.source_message_id &&
-            /^(pause|resume|stop|message|agent|settings|rules|tool-list|save-form|create-form) /.test(
-              row.content,
-            )
-          ) {
-            store.replyAttempt(row.id);
+          if (!row.reply_id && row.source_message_id)
             store.reply(row.id, row.source_message_id);
-          } else if (!row.reply_id) {
-            store.replyAttempt(row.id);
-            const reply = await send(
-              {
-                text: "Checking…",
-              },
-              `ack-${row.id}`,
-              row.reply_attempt_at,
-            );
-            store.reply(row.id, reply);
-          }
           if (Date.now() - row.created_at > 10 * 60000 && row.attempts === 0) {
             store.finish(
               row.id,
@@ -899,7 +1106,12 @@ export async function runDiscordBot() {
                         command,
                         row.request_key || row.id,
                       );
-            store.finish(row.id, JSON.stringify(result), result.runId);
+            store.finish(
+              row.id,
+              JSON.stringify(result),
+              result.runId,
+              result.channelId || row.channel_id || undefined,
+            );
           }
         } catch (error) {
           const transient =
@@ -925,83 +1137,21 @@ export async function runDiscordBot() {
         );
       for (const response of pending) {
         try {
-          try {
-            if (
-              response.reply_id === response.source_message_id &&
-              !decodeDiscordResponse(response.response).card
-            ) {
-              const reply = await send(
-                decodeDiscordResponse(response.response),
-                `out-${response.id}`,
-                response.reply_attempt_at,
-              );
-              store.reply(response.id, reply);
-            } else
-              await edit(
-                response.reply_id,
-                decodeDiscordResponse(response.response),
-                `ack-${response.id}`,
-              );
-          } catch (error) {
-            if (
-              !(
-                error instanceof Error &&
-                "code" in error &&
-                error.code === 10008
-              )
-            )
-              throw error;
-            const reply = await send(
-              decodeDiscordResponse(response.response),
-              `out-${response.id}`,
-              response.reply_attempt_at,
-            );
-            store.reply(response.id, reply);
-          }
-          if (response.reply_id === response.source_message_id)
-            store.refreshProgress(response.reply_id);
-          store.delivered(response.id);
-        } catch {
-          console.error("Discord response delivery pending", response.id);
+          await deliverDiscordResponse(store, response, { send, edit });
+        } catch (error) {
+          log.error("Discord response delivery pending", response.id, error);
         }
       }
       if (!periodic) return;
       for (const watch of store.watches()) {
         try {
           const report = await api.request<RunReport>(`/runs/${watch.run_id}`);
-          const result: CommandResult = {
-            text: reportText(report, config.origin),
-            card: { kind: "run", run: report.run, report },
-          };
-          const state = JSON.stringify(
-            renderDiscord(result, config.origin, `ack-${watch.id}`),
-          );
-          if (watch.progress_id && watch.last_state !== state) {
-            try {
-              await edit(watch.progress_id, result, `ack-${watch.id}`);
-              store.progress(watch.id, state);
-            } catch (error) {
-              if (
-                !(
-                  error instanceof Error &&
-                  "code" in error &&
-                  error.code === 10008
-                )
-              )
-                throw error;
-              // A deleted progress card must not prevent the final report.
-            }
-          }
-          if (!finalReport(report)) continue;
-          store.watchAttempt(watch.id);
-          const message = await send(
-            result,
-            `end-${watch.id}`,
-            watch.attempt_at,
-          );
-          store.notified(watch.id, message);
-        } catch {
-          console.error("Discord final report pending", watch.run_id);
+          await deliverDiscordWatch(store, watch, report, config.origin, {
+            edit,
+            send,
+          });
+        } catch (error) {
+          log.error("Discord final report pending", watch.run_id, error);
         }
       }
       store.prune();
@@ -1018,6 +1168,7 @@ export async function runDiscordBot() {
     client.destroy();
     while (busy) await new Promise((r) => setTimeout(r, 100));
     store.close();
+    await flushLogs();
   }
   const timer = setInterval(() => runTick(true), 10000);
   process.once("SIGTERM", () => void shutdown());
@@ -1050,7 +1201,9 @@ export async function runDiscordBot() {
         ? resolve()
         : client.once(Events.ClientReady, () => resolve()),
     );
-    console.log("Lux Discord connected", config.guildId, config.channelId);
+    withLogContext({ service: "lux-discord" }, () =>
+      log.info("Lux Discord connected"),
+    );
     await recover();
     started = true;
     await tick();
@@ -1060,10 +1213,8 @@ export async function runDiscordBot() {
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  await runDiscordBot().catch((error) => {
-    console.error(
-      "Lux Discord startup failed",
-      error instanceof Error ? safeText(error.message) : "Error",
-    );
+  await runDiscordBot().catch(async (error) => {
+    log.error("Lux Discord startup failed", error);
     process.exitCode = 1;
+    await flushLogs();
   });

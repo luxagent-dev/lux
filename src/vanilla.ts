@@ -1,3 +1,17 @@
+import { log } from "./operational-logs.ts";
+import { findingResolutions } from "./fix-check.ts";
+import {
+  nativeTask,
+  NATIVE_RUN_SQL,
+  nativeCheckReportSchema,
+  saveNativeCheck,
+} from "./native-execution.ts";
+import { retainNativeArtifacts } from "./native-artifacts.ts";
+import { repairPayloadSchema } from "./repair-plan.ts";
+import { softwareSecretName } from "./software-plan.ts";
+import { z } from "zod";
+import { runLimits, runCostLimit } from "./run-limits.ts";
+import { observe } from "./observability.ts";
 import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import { PostgresStore, database } from "./postgres.ts";
@@ -30,12 +44,31 @@ async function complete(
         "UPDATE lux_sessions SET closed=true WHERE owner=$1 AND run_id=$2 AND session_id=$3",
         [store.owner, run.id, run.sessionId],
       );
+    await store.query(
+      "UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region='openai' AND machine_started_at IS NOT NULL",
+      [store.owner, run.sessionAttempt],
+    );
     await store.update("run", run.id, {
       state,
       sessionCreating: false,
       completedAt: new Date().toISOString(),
       ...(error ? { error } : {}),
     });
+    if (state === "completed" && run.nativeCheck) {
+      const finding = await store.get("finding", run.nativeCheck.findingId);
+      const history = await store.findingHistory(finding.projectId, [
+        finding.id,
+      ]);
+      const resolved = findingResolutions(history.findings, history.runs).find(
+        (item) => item.id === finding.id,
+      );
+      if (resolved)
+        await store.update("finding", finding.id, {
+          resolution: resolved.resolution,
+          fixRunId: resolved.fixRunId,
+          fixedAt: resolved.fixedAt,
+        });
+    }
     if (run.sessionAttempt)
       await settleReservation(store, run.id, run.sessionAttempt);
   });
@@ -98,6 +131,9 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   const credentials: Record<string, string> = {};
   const allowed = [
     run.snapshot.project.credentialEnv,
+    ...(run.snapshot.agent.software?.credentials.map((c) =>
+      softwareSecretName(c.variable),
+    ) || []),
     ...run.snapshot.project.mcps
       .filter((connection) =>
         connection.tools.some((tool) =>
@@ -123,7 +159,28 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     sessionAttempt: attempt,
     vanillaStartedAt: new Date().toISOString(),
   });
-  const input = `${run.snapshot.agent.task}\n\nProject: ${run.snapshot.project.origin}\nApproved additional origins: ${run.snapshot.agent.additionalOrigins?.join(", ") || "none"}.\nFinish within ${run.snapshot.agent.maxMinutes} minutes and report at most ${run.snapshot.agent.maxFindings} findings. Save a final report promptly after useful investigation.\nSaved API credentials are available as environment variables for requests to the approved target.\nExpected behavior: ${run.snapshot.project.notes || "Establish expected behavior from the product and its documentation."}${login ? "\nSaved test login is available through browser sign-in and LUX_TEST_USERNAME/LUX_TEST_PASSWORD in your environment." : ""}`;
+  if (run.execution === "openai_hosted")
+    await store.query(
+      "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region='openai'",
+      [store.owner, attempt],
+    );
+  const prior = run.continuation
+    ? (await store.forRun("finding", run.id)).slice(0, 20).map((finding) => ({
+        title: finding.title,
+        surface: finding.surface,
+        actual: finding.actual,
+        steps: finding.steps,
+      }))
+    : [];
+  const input = [
+    nativeTask(run),
+    prior.length ? `Previously saved findings: ${JSON.stringify(prior)}` : "",
+    login
+      ? "Saved test login is available through browser sign-in and LUX_TEST_USERNAME/LUX_TEST_PASSWORD in the environment."
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
   try {
     const session = await api.createVanilla(
       input,
@@ -133,7 +190,29 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       run.model,
       run.snapshot.agent.systemPrompt,
       {
-        credentials,
+        credentials: {
+          ...credentials,
+          ...Object.fromEntries(
+            (run.snapshot.agent.software?.credentials || []).flatMap((c) =>
+              credentials[softwareSecretName(c.variable)]
+                ? [[c.variable, credentials[softwareSecretName(c.variable)]!]]
+                : [],
+            ),
+          ),
+        },
+        ...(run.fixCheck || run.nativeCheck
+          ? {
+              reportSchema: nativeCheckReportSchema.safeExtend({
+                expected: z.literal(
+                  run.nativeCheck?.expected ||
+                    JSON.stringify(run.fixCheck!.assertion),
+                ),
+              }),
+            }
+          : {}),
+        ...(run.repair
+          ? { repairSchema: z.toJSONSchema(repairPayloadSchema) }
+          : {}),
         mcps: run.snapshot.project.mcps,
         mcpTools: run.snapshot.agent.mcpTools,
       },
@@ -146,13 +225,18 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       error.status >= 400 &&
       error.status < 500 &&
       error.status !== 408
-    )
+    ) {
+      await store.query(
+        "UPDATE lux_reservations SET machine_started_at=NULL,machine_stopped_at=NULL WHERE owner=$1 AND attempt_id=$2 AND worker_region='openai'",
+        [store.owner, attempt],
+      );
       await complete(
         store,
         run,
         "failed",
         "OpenAI could not start the hosted agent.",
       );
+    }
     // A network error can mean the session exists. Reconcile by attempt ID.
   }
 }
@@ -173,9 +257,11 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
     await complete(store, run, "stopped");
     return;
   }
+  const cleanupAttempts = (run.nativeCleanupAttempts || 0) + 1;
+  await store.update("run", run.id, { nativeCleanupAttempts: cleanupAttempts });
   let session;
   try {
-    session = await api.retrieve(run.sessionId);
+    session = await api.retrieve(run.sessionId, false);
   } catch (error) {
     if (!(error instanceof APIError) || error.status !== 404) throw error;
   }
@@ -207,6 +293,26 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       return;
     }
     try {
+      try {
+        const turn = await api.latestTurn(run.sessionId);
+        if (run.execution === "openai_hosted" && turn)
+          await retainNativeArtifacts(
+            store,
+            run,
+            api,
+            turn.id,
+            await modelTraceSecrets(store, run, api.client.apiKey),
+            false,
+          );
+        await api.observe?.(session, true);
+      } catch (error) {
+        if (cleanupAttempts < 3) throw error;
+        await store.event(
+          run.id,
+          "Some agent evidence could not be retained before sandbox cleanup.",
+        );
+      }
+      api.observe = undefined;
       await api.delete(run.sessionId);
     } catch (error) {
       if (!(error instanceof APIError) || error.status !== 404) throw error;
@@ -215,7 +321,11 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
   await complete(
     store,
     run,
-    run.stopReason === "Invalid agent report"
+    [
+      "Invalid agent report",
+      "Agent session failed",
+      "Check inconclusive",
+    ].includes(run.stopReason || "")
       ? "failed"
       : run.vanillaResult
         ? "completed"
@@ -226,7 +336,8 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
 
 async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   const expired =
-    Date.parse(run.createdAt) + (run.snapshot.agent.maxMinutes + 10) * 60000 <=
+    Date.parse(run.continuation?.createdAt || run.createdAt) +
+      (runLimits(run).minutes + 10) * 60000 <=
     Date.now();
   if (
     (expired &&
@@ -298,7 +409,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     return;
   }
   const cost = await runCost(store, run);
-  const budget = run.prepaidBudgetCents || run.snapshot.agent.maxCostCents;
+  const budget = runCostLimit(run);
   if (
     cost.meteringUnknown ||
     cost.totalEstimatedMicros + 10000 >= budget * 10000
@@ -322,6 +433,35 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     );
     return;
   }
+  const pending = await store.query(
+    "UPDATE lux_commands SET state='sending' WHERE owner=$1 AND run_id=$2 AND command='message' AND state='pending' RETURNING id,message",
+    [store.owner, run.id],
+  );
+  if (pending.rowCount) {
+    try {
+      await api.message(
+        run.sessionId,
+        pending.rows.map((row) => row.message).join("\n"),
+      );
+      await store.query(
+        "UPDATE lux_commands SET state='done' WHERE owner=$1 AND id=ANY($2::uuid[])",
+        [store.owner, pending.rows.map((row) => row.id)],
+      );
+    } catch {
+      await api.cancel(run.sessionId).catch(() => {});
+      await store.query(
+        "UPDATE lux_commands SET state='uncertain' WHERE owner=$1 AND id=ANY($2::uuid[])",
+        [store.owner, pending.rows.map((row) => row.id)],
+      );
+      await store.update("run", run.id, {
+        state: "pausing",
+        remainingMs: Math.max(0, run.deadline - Date.now()),
+        error:
+          "Instruction delivery is uncertain. Review the session before resuming; the instruction will not be sent again.",
+      });
+    }
+    return;
+  }
   if (session.status !== "idle") return;
   if (!turn) return;
   const answer =
@@ -332,23 +472,35 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   const safeAnswer = redact(answer, secrets);
   let resultText = safeAnswer;
   let reportError: string | undefined;
+  if (!safeAnswer) reportError = "The agent ended without a final report.";
   if (safeAnswer) {
     try {
-      await saveAutonomousFindings(store, run, safeAnswer, secrets);
-      resultText = autonomousReportText(
-        autonomousReportSchema.parse(JSON.parse(safeAnswer)),
-      );
+      if (run.nativeCheck || run.fixCheck) {
+        const report = await saveNativeCheck(store, run, safeAnswer, secrets);
+        resultText = `${report.status}: ${report.actual}\n${report.evidence}`;
+        if (report.status === "inconclusive")
+          reportError = "The agent could not complete the saved check.";
+      } else {
+        await saveAutonomousFindings(store, run, safeAnswer, secrets);
+        resultText = autonomousReportText(
+          autonomousReportSchema.parse(JSON.parse(safeAnswer)),
+        );
+      }
+      if (run.execution === "openai_hosted")
+        await retainNativeArtifacts(store, run, api, turn.id, secrets);
     } catch (error) {
       if (
         !(
           error instanceof SyntaxError ||
           error instanceof ZodError ||
-          (error instanceof UserError && error.status === 400)
+          (error instanceof UserError &&
+            [400, 403, 409, 413].includes(error.status))
         )
       )
         throw error;
-      reportError =
-        "The agent report could not be saved as actionable findings. Review the saved output.";
+      reportError = run.repair
+        ? "The agent did not produce a validated repair. Review its report."
+        : "The agent report could not be saved as actionable findings. Review the saved output.";
     }
   }
   await store.update("run", run.id, {
@@ -356,7 +508,9 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     ...(resultText ? { vanillaResult: resultText.slice(0, 100000) } : {}),
     ...(reportError ? { error: reportError } : {}),
     stopReason: reportError
-      ? "Invalid agent report"
+      ? run.nativeCheck || run.fixCheck
+        ? "Check inconclusive"
+        : "Invalid agent report"
       : answer
         ? "Agent finished task"
         : "Agent ended without a final answer",
@@ -374,7 +528,7 @@ export async function dispatchVanilla(
 ) {
   const runs = await database().query(
     `SELECT owner,id FROM lux_records WHERE kind='run'
-     AND data->'snapshot'->'agent'->>'mode'='vanilla'
+     AND ${NATIVE_RUN_SQL}
      AND data->>'state' IN ('queued','running','pausing','paused','stopping','cleaning')
      AND ($2::boolean OR data->>'state'<>'queued')
      ORDER BY coalesce((data->>'vanillaCheckedAt')::bigint,0),sequence LIMIT $1`,
@@ -386,13 +540,18 @@ export async function dispatchVanilla(
       try {
         const run = await store.get("run", row.id);
         await store.update("run", run.id, { vanillaCheckedAt: Date.now() });
-        await step(store, run, injectedAPI);
-      } catch {
+        await observe(
+          "dispatch",
+          { runId: run.id, state: run.state, phase: run.phase },
+          () => step(store, run, injectedAPI),
+        );
+      } catch (error) {
         // Keep the run for the next dispatch. A failed provider call cannot
         // authorize a second session or skip cleanup.
-        console.error(
+        log.error(
           "Hosted agent reconciliation needs another attempt.",
           row.id,
+          error,
         );
       }
     }),

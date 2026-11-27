@@ -21,6 +21,11 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - uses: ./.github/actions/dependencies
+        if: github.event_name == 'pull_request'
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'push'
+        with:
+          node-version: 24.19.0
       - name: Lint, format, and typecheck in parallel
         if: github.event_name == 'pull_request'
         run: timeout 5s bun run --parallel --no-exit-on-error lint format:check check

@@ -1,3 +1,4 @@
+import { displayActivity } from "../src/activity.ts";
 import {
   saveRegression,
   regressionDetail,
@@ -358,10 +359,15 @@ export async function createLux(
             201,
             await store.transaction(async () => {
               guardLuxTestSchedule(store.active(), input.agent);
-              const project = store.insert(
-                "project",
-                prepareProject(input.project, store.list("project")),
-              );
+              const project =
+                (input.reuseProject &&
+                  store
+                    .list("project")
+                    .find((p) => p.origin === input.project.origin)) ||
+                store.insert(
+                  "project",
+                  prepareProject(input.project, store.list("project")),
+                );
               const agentInput = { ...input.agent, projectId: project.id };
               validateSchedule(agentInput);
               ensure(
@@ -373,10 +379,18 @@ export async function createLux(
                 ...agentInput,
                 nextRunAt: initialScheduleTime(agentInput),
               });
-              return { project, agent };
+              return {
+                project,
+                agent,
+                ...(input.start
+                  ? { run: await runner.startRun(agent.id) }
+                  : {}),
+              };
             }),
           );
         }
+        if (path === "/api/agents" && request.method === "GET")
+          return send(response, 200, store.list("agent"));
         if (path === "/api/agents" && request.method === "POST") {
           const input = agentSchema.parse(await body(request));
           validateSchedule(input);
@@ -568,7 +582,10 @@ export async function createLux(
             const evidence = await store.forRun("evidence", id);
             return send(response, 200, {
               run,
-              events: await store.forRun("event", id),
+              events: displayActivity(
+                await store.forRun("event", id),
+                evidence,
+              ),
               evidence:
                 runMatch[2] === "export"
                   ? evidence

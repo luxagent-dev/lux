@@ -1,3 +1,5 @@
+import { logSearchSchema } from "./operational-log-inputs.ts";
+import { launchDefaultsSchema } from "./launch-defaults.ts";
 import {
   reviewDecisionSchema,
   reviewSearchSchema,
@@ -9,6 +11,8 @@ import { groupingSchema } from "./finding-inputs.ts";
 import { z } from "zod";
 import {
   agentSchema,
+  agentPatchSchema,
+  agentCopySchema,
   runStartSchema,
   projectSchema,
   setupSchema,
@@ -47,8 +51,17 @@ export const runControlSchema = z
     message: z.string().max(10000).optional(),
   })
   .strict();
+export const verifyFixInputSchema = z
+  .object({
+    revision: z
+      .string()
+      .regex(/^[a-f0-9]{24}$/)
+      .optional(),
+  })
+  .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /operator/logs/search": logSearchSchema,
   "POST /reviews/search": reviewSearchSchema,
   "POST /reviews/repositories": reviewRepositoriesSchema,
   "POST /reviews/decision": reviewDecisionSchema,
@@ -64,6 +77,9 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /account/webhook/mention": webhookMentionSchema,
   "POST /projects": projectSchema,
   "POST /setup": setupSchema,
+  "PATCH /agents/{id}": agentPatchSchema,
+  "POST /agents/{id}/copy": agentCopySchema,
+  "PUT /account/launch-defaults": launchDefaultsSchema,
   "PUT /projects/{id}/credentials": credentialSchema,
   "DELETE /projects/{id}/credentials": credentialNameSchema,
   "PUT /projects/{id}/login-credentials": loginCredentialsSchema,
@@ -73,7 +89,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /agents/{id}/preflight": runStartSchema,
   "POST /runs/{id}/control": runControlSchema,
   "POST /runs/{id}/continue": continuationSchema,
-  "POST /findings/{id}/verify-fix": empty,
+  "POST /findings/{id}/verify-fix": verifyFixInputSchema,
   "POST /findings/{id}/repair": repairRequestSchema,
   "PUT /projects/{id}/repairs": repairSettingsSchema,
   "POST /findings/{id}/regression": empty,

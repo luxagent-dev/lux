@@ -94,6 +94,19 @@ test(
         messageId: "444444444444444444",
         sourceWebhookId: "123456789012345678",
       };
+      await store.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+        [
+          store.owner,
+          findingId,
+          JSON.stringify({ id: findingId, status: "confirmed" }),
+        ],
+      );
+      assert.equal(
+        await startChatFix(discord, true),
+        `https://luxagent.dev/#finding/${findingId}`,
+      );
+      assert.equal((await store.list("run")).length, 0);
       await assert.rejects(
         startChatFix({ ...discord, sourceWebhookId: "999999999999999999" }),
         /did not come/,

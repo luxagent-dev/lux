@@ -45,9 +45,29 @@ export const discordSlashCommands: readonly Command[] = [
     fields: [page],
     hidden: true,
   },
-  { name: "agents", description: "List saved agents", fields: [page] },
+  { name: "agents", description: "Choose a saved agent", fields: [page] },
   { name: "runs", description: "List runs", fields: [page] },
   { name: "create", description: "Open the agent creation form" },
+  {
+    name: "launch",
+    description: "Create and start an agent in one command",
+    fields: [
+      {
+        name: "target",
+        description: "Application URL",
+        kind: "string",
+        required: true,
+        maxLength: 500,
+      },
+      {
+        name: "settings",
+        description:
+          "Optional agent settings as JSON, including model and limits",
+        kind: "string",
+        maxLength: 4000,
+      },
+    ],
+  },
   {
     name: "configure",
     description: "Change agent settings with JSON",

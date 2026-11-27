@@ -233,6 +233,7 @@ try {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${app.origin}/#run/${run.id}`);
+  await page.getByRole("tab", { name: "Activity", exact: true }).click();
   await page.getByRole("tab", { name: "Trace", exact: true }).click();
   await page.getByRole("button", { name: /Agent message/ }).click();
   await page
@@ -262,16 +263,13 @@ try {
       name: "Details",
       exact: true,
     });
-    assert.equal(await detailsControl.locator("svg").count(), 1);
-    assert.equal(await detailsControl.innerText(), "");
+    assert.equal(await detailsControl.innerText(), "Details");
     await detailsControl.focus();
-    await detailsControl.press("Tab");
-    await page.keyboard.press("Shift+Tab");
-    await page
-      .locator(".kumo-tooltip-popup")
-      .filter({ hasText: "Details" })
-      .waitFor();
-    await detailsControl.press("Escape");
+    assert(
+      await detailsControl.evaluate(
+        (element) => element === document.activeElement,
+      ),
+    );
     assert.equal(
       await inspector.getByText("Completed", { exact: true }).count(),
       0,
@@ -452,6 +450,7 @@ try {
     isMobile: true,
   });
   await touch.goto(`${app.origin}/#run/${run.id}`);
+  await touch.getByRole("tab", { name: "Activity", exact: true }).click();
   await touch.getByRole("tab", { name: "Trace", exact: true }).tap();
   const touchExport = touch.getByRole("link", {
     name: "Export trace",
@@ -461,9 +460,8 @@ try {
   const touchDetails = touch
     .getByRole("region", { name: "Trace details" })
     .getByRole("button", { name: "Details", exact: true });
-  await touchDetails
-    .locator(".trace-touch-label")
-    .waitFor({ state: "visible" });
+  await touchDetails.waitFor({ state: "visible" });
+  assert(await touchDetails.isVisible());
   await touchDetails.tap();
   await touch.locator(".trace-inspector pre").first().waitFor();
   await touchDetails.tap();

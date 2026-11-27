@@ -1,3 +1,20 @@
+import { randomUUID } from "node:crypto";
+import {
+  operatorLogsStatus,
+  searchOperationalLogs,
+  logSearchSchema,
+  admitOperationalQuery,
+} from "./operator-logs.ts";
+import { withLogContext } from "./operational-logs.ts";
+import { log } from "./operational-logs.ts";
+import { agentPatchSchema, agentCopySchema } from "./domain.ts";
+import { launchDefaults, launchDefaultsSchema } from "./launch-defaults.ts";
+import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
+import { agentSettingsRevision } from "./agent-settings.ts";
+import { discordRunThreadUrl } from "./discord-run-threads.ts";
+import { displayActivity } from "./activity.ts";
+import { observe } from "./observability.ts";
+import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS } from "./models.ts";
 import {
   reviewGithub,
@@ -24,7 +41,11 @@ import {
 } from "./regression-tests.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { groupFinding, groupingSchema } from "./finding-history.ts";
-import { credentialSchema, runControlSchema } from "./customer-inputs.ts";
+import {
+  credentialSchema,
+  runControlSchema,
+  verifyFixInputSchema,
+} from "./customer-inputs.ts";
 import {
   accountLimits,
   changeAllowance,
@@ -42,7 +63,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
-import { billingStatus, createCheckout } from "./billing.ts";
+import { billingStatus } from "./billing.ts";
 import {
   changeDeploymentRule,
   deploymentSettings,
@@ -50,12 +71,7 @@ import {
   installationRepositories,
   saveDeploymentRule,
 } from "./github-deployments.ts";
-import {
-  prepaidReserveMicros,
-  selectedPaymentMethod,
-  PREPAID_RUN_UNAVAILABLE,
-  fundedRunMinutes,
-} from "./prepaid.ts";
+import { selectedPaymentMethod } from "./prepaid.ts";
 import {
   ensure,
   UserError,
@@ -80,6 +96,8 @@ import {
   validateTestAgent,
   usageLedger,
   activeRunCount,
+  hostedRunCount,
+  HOSTED_RUN_LIMIT,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -96,7 +114,7 @@ import {
   saveOpenAIKey,
   deleteOpenAIKey,
 } from "./account-openai.ts";
-import { findingResolutions } from "./fix-check.ts";
+import { findingResolutions, prepareFix, fixReview } from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
@@ -204,16 +222,7 @@ export function failure(error: unknown) {
         ? 400
         : 500;
   const serverFailure = status >= 500 && !(cause instanceof OpenAIKeyError);
-  if (serverFailure)
-    console.error("Hosted request failed", {
-      status,
-      detail:
-        cause instanceof UserError
-          ? redact(cause.message)
-          : typeof (cause as { code?: unknown })?.code === "string"
-            ? (cause as { code: string }).code
-            : "Unexpected server error",
-    });
+  if (serverFailure) log.error("Hosted request failed", cause);
   return Response.json(
     {
       ...(cause instanceof OpenAIKeyError ||
@@ -235,7 +244,22 @@ export async function hostedAPI(
   access?: CustomerAccess,
   sharedStore?: PostgresStore,
   identity?: { userId: string; email?: string },
-) {
+): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
+  return withLogContext({ owner, requestId: randomUUID() }, () =>
+    observe("api.request", { runId, method: request.method }, () =>
+      handleHostedAPI(request, owner, access, sharedStore, identity),
+    ),
+  );
+}
+async function handleHostedAPI(
+  request: Request,
+  owner: string,
+  access?: CustomerAccess,
+  sharedStore?: PostgresStore,
+  identity?: { userId: string; email?: string },
+): Promise<Response> {
   const store = sharedStore || new PostgresStore(owner),
     path = new URL(request.url).pathname
       .replace(/^\/api\/v1(?=\/|$)/, "/api")
@@ -287,6 +311,35 @@ export async function hostedAPI(
       "Reload before making changes.",
       403,
     );
+  }
+  if (
+    path === "/api/operator/logs" ||
+    path === "/api/operator/logs/open" ||
+    path === "/api/operator/logs/search"
+  ) {
+    ensure(isOperator(owner), "Operator access is required.", 403);
+    if (path.endsWith("/open") && method === "GET")
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: operatorLogsStatus().consoleUrl,
+          "Cache-Control": "no-store",
+        },
+      });
+    if (path === "/api/operator/logs" && method === "GET")
+      return send(operatorLogsStatus());
+    if (path.endsWith("/search") && method === "POST") {
+      const input = logSearchSchema.parse(await jsonBody(request));
+      await admitOperationalQuery(store);
+      const result = await searchOperationalLogs(input);
+      log.info("Platform logs searched", {
+        actor: owner,
+        count: result.events.length,
+        partial: result.partial,
+      });
+      return send(result);
+    }
+    ensure(false, "Method not allowed.", 405);
   }
   const operatorAccount = path.match(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
@@ -449,9 +502,13 @@ export async function hostedAPI(
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/billing" && method === "GET")
-    return send(await billingStatus(store));
+    return send(await billingStatus(store, true));
   if (path === "/api/account/billing/checkout" && method === "POST")
-    return send(await createCheckout(store, await jsonBody(request, 256)));
+    ensure(
+      false,
+      "Prepaid purchases have been removed. Use your OpenAI key for runs.",
+      410,
+    );
   if (path === "/api/reviews/media" && method === "GET")
     return reviewMedia(store, request);
   if (path === "/api/reviews" && method === "GET") {
@@ -775,12 +832,14 @@ export async function hostedAPI(
       if (!findings.some((item) => item.id === finding.id))
         findings.push(finding);
       const findingIds = findings
-        .filter((item) => ["confirmed", "duplicate"].includes(item.status))
+        .filter((item) =>
+          ["confirmed", "suspected", "duplicate"].includes(item.status),
+        )
         .map((item) => item.id);
       const runs = findingIds.length
         ? await workspace.query(
             `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-             AND data->'fixCheck'->>'findingId'=ANY($2::text[])`,
+             AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
             [workspace.owner, findingIds],
           )
         : { rows: [] };
@@ -799,7 +858,7 @@ export async function hostedAPI(
           .filter(
             (item) =>
               item.projectId === finding.projectId &&
-              ["confirmed", "duplicate"].includes(item.status),
+              ["confirmed", "suspected", "duplicate"].includes(item.status),
           )
           .map(
             ({
@@ -898,7 +957,9 @@ export async function hostedAPI(
   }
   if (path === "/api/regressions" && method === "GET")
     return send(
-      (await store.list("agent")).filter((agent) => agent.regression),
+      (await store.list("agent")).filter(
+        (agent) => agent.regression || agent.nativeRegression,
+      ),
     );
   const regressionId = path.match(/^\/api\/regressions\/([a-f0-9-]{36})$/)?.[1];
   if (regressionId && method === "GET")
@@ -964,14 +1025,34 @@ export async function hostedAPI(
   const fixFinding = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
   )?.[1];
+  if (fixFinding && method === "GET") {
+    const finding = await store.get("finding", fixFinding);
+    const source = await store.get("run", finding.runId);
+    const prepared = await (nativeExecution(source)
+      ? prepareNativeFix(store, fixFinding)
+      : prepareFix(store, fixFinding));
+    const review = fixReview(prepared);
+    return send({
+      ...review,
+      findingId: fixFinding,
+      threadUrl: await discordRunThreadUrl(store, review.sourceRunId),
+    });
+  }
   if (fixFinding && method === "POST") {
-    z.object({})
-      .strict()
-      .parse(await jsonBody(request));
+    const input = verifyFixInputSchema.parse(await jsonBody(request));
     const finding = await store.get("finding", fixFinding);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(store, source.agentId, false, finding.id, runSource),
+      await enqueue(
+        store,
+        source.agentId,
+        false,
+        finding.id,
+        runSource,
+        undefined,
+        undefined,
+        input.revision,
+      ),
       201,
     );
   }
@@ -1011,9 +1092,9 @@ export async function hostedAPI(
           'stopReason',data->'stopReason','createdAt',data->'createdAt',
           'actions',data->'actions','projectId',data#>'{snapshot,project,id}',
           'agentName',data#>'{snapshot,agent,name}',
-          'regression',data#>'{snapshot,agent,regression,findingId}')) AS summary,
+          'regression',COALESCE(data#>'{snapshot,agent,nativeRegression,findingId}',data#>'{snapshot,agent,regression,findingId}'))) AS summary,
           data->>'updatedAt' AS updated_at,
-          data->'fixCheck'->>'findingId' AS fix_finding_id,
+          COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId') AS fix_finding_id,
           data->'fixResult' AS fix_result,
           data->>'uncertainWrite' AS uncertain_write
          FROM lux_records WHERE owner=$1 AND kind='run' ORDER BY sequence DESC`,
@@ -1064,10 +1145,11 @@ export async function hostedAPI(
       revision,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
-      prepaid: process.env.LUX_BILLING_MODE === "prepaid",
+      prepaid: false,
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
       hosted: true,
+      operator: isOperator(owner),
       localTargets: localRuntime(),
       ready: missingServices().length === 0,
       projects,
@@ -1090,8 +1172,29 @@ export async function hostedAPI(
       ),
     );
   }
+  if (path === "/api/account/launch-defaults") {
+    if (method === "GET") return send(await launchDefaults(store));
+    if (method === "PUT") {
+      const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      await store.query(
+        "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
+        [owner, JSON.stringify(settings)],
+      );
+      return send(settings);
+    }
+  }
   if (path === "/api/setup" && method === "POST") {
-    const input = setupSchema.parse(await jsonBody(request));
+    const raw = await jsonBody(request);
+    const validated = setupSchema.parse(raw);
+    const input = validated.start
+      ? setupSchema.parse({
+          ...validated,
+          agent: {
+            ...(await launchDefaults(store)),
+            ...(raw as { agent?: object }).agent,
+          },
+        })
+      : validated;
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1103,22 +1206,50 @@ export async function hostedAPI(
       403,
     );
     requireSchedulePermission(access, input.agent);
+    ensure(
+      !input.start || !access || access.scopes.includes("run"),
+      "Launching an agent requires run permission as well as write permission.",
+      403,
+    );
+    ensure(
+      !input.start ||
+        /^[A-Za-z0-9_-]{16,100}$/.test(
+          request.headers.get("idempotency-key") || "",
+        ),
+      "Supply an Idempotency-Key before launching an agent.",
+    );
     return store.transaction(async () => {
       guardLuxTestSchedule(await store.active(), input.agent);
-      const project = await store.insert(
-        "project",
-        prepareProject(
-          hostedProject(input.project),
-          await store.list("project"),
-        ),
+      const projects = await store.list("project");
+      const existing = input.reuseProject
+        ? projects.find((project) => project.origin === input.project.origin)
+        : undefined;
+      ensure(
+        !existing ||
+          (!input.project.name &&
+            !input.project.notes &&
+            !input.project.credentialEnv &&
+            !input.project.mcps.length &&
+            !input.project.references.length &&
+            !input.project.allowLocal),
+        "When reusing a project, supply only its origin. Change project settings separately.",
       );
+      const project =
+        existing ||
+        (await store.insert(
+          "project",
+          prepareProject(hostedProject(input.project), projects),
+        ));
       const agentInput = { ...input.agent, projectId: project.id };
       validateAgentProject(agentInput, project);
       const agent = await store.insert("agent", {
         ...agentInput,
         nextRunAt: initialScheduleTime(agentInput),
       });
-      return send({ project, agent }, 201);
+      const run = input.start
+        ? await enqueue(store, agent.id, false, undefined, runSource)
+        : undefined;
+      return send({ project, agent, ...(run ? { run } : {}) }, 201);
     });
   }
   if (path === "/api/quickstart/plan" && method === "POST") {
@@ -1249,6 +1380,61 @@ export async function hostedAPI(
     );
     return send({ saved: true });
   }
+  const copyMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)\/copy$/);
+  const patchMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)$/);
+  if ((copyMatch && method === "POST") || (patchMatch && method === "PATCH")) {
+    const copying = Boolean(copyMatch);
+    const input = copying
+      ? agentCopySchema.parse(await jsonBody(request))
+      : agentPatchSchema.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const source = await store.get("agent", (copyMatch || patchMatch)![1]!);
+      ensure(
+        !copying || (!source.regression && !source.nativeRegression),
+        "Save another finding to create a regression check.",
+      );
+      const { start, ...patch } = input as z.infer<typeof agentCopySchema>;
+      ensure(
+        !start || !access || access.scopes.includes("run"),
+        "Copying and starting an agent requires run permission.",
+        403,
+      );
+      const data = agentSchema.parse({
+        ...source,
+        ...(copying
+          ? {
+              name: `${source.name} copy`.slice(0, 200),
+              intervalMinutes: 0,
+              cronExpression: undefined,
+              scheduleStartAt: undefined,
+              scheduleEndAt: undefined,
+              maxScheduledRuns: undefined,
+              maxScheduledMinutes: undefined,
+              maxScheduledCostCents: undefined,
+            }
+          : {}),
+        ...patch,
+      });
+      const url = new URL(request.url);
+      if (copying) url.pathname = url.pathname.replace(/\/[^/]+\/copy$/, "");
+      const response = await hostedAPI(
+        new Request(url, {
+          method: copying ? "POST" : "PUT",
+          headers: request.headers,
+          body: JSON.stringify(data),
+          signal: request.signal,
+        }),
+        owner,
+        access,
+        store,
+        identity,
+      );
+      if (!copying || !start) return response;
+      const agent = await response.json();
+      const run = await enqueue(store, agent.id, false, undefined, runSource);
+      return send({ agent, run }, 201);
+    });
+  }
   const agentMatch = path.match(/^\/api\/agents(?:\/([a-f0-9-]+)(\/runs)?)?$/);
   if (agentMatch) {
     const id = agentMatch[1];
@@ -1295,6 +1481,14 @@ export async function hostedAPI(
         validateAgentProject(input, project);
         if (id) {
           const current = await store.get("agent", id);
+          const expected = request.headers.get("if-match");
+          ensure(
+            !expected ||
+              expected ===
+                `"${agentSettingsRevision(current, project.origin)}"`,
+            "These settings changed. Review the target and limits again.",
+            412,
+          );
           protectRegression(current, input);
           requireSchedulePermission(access, current);
           ensure(
@@ -1342,11 +1536,7 @@ export async function hostedAPI(
     );
     const openaiKey = await openaiKeyStatus(store, paymentMethod);
     let modelError = "";
-    if (
-      !result.agent.regression &&
-      openaiKey.configured &&
-      openaiKey.validated
-    ) {
+    if (openaiKey.configured && openaiKey.validated) {
       try {
         await checkModelAccess(
           store,
@@ -1360,71 +1550,20 @@ export async function hostedAPI(
             : "Model access is unavailable.";
       }
     }
-    if (!result.agent.regression)
-      result.checks.unshift({
-        label: "OpenAI access",
-        status:
-          openaiKey.configured && openaiKey.validated && !modelError
-            ? "pass"
-            : "fail",
-        detail:
-          modelError ||
-          (openaiKey.configured && openaiKey.validated
-            ? `${MODELS[result.agent.model || MODEL].name} is ready.`
-            : paymentMethod === "prepaid"
-              ? "Lux OpenAI access is unavailable."
-              : "Add and validate the account OpenAI key before this run."),
-      });
-    if (process.env.LUX_BILLING_MODE === "prepaid") {
-      result.checks.push({
-        label: "Provider spending limit",
-        status: "fail",
-        detail: PREPAID_RUN_UNAVAILABLE,
-      });
-      const balance = await billingStatus(store);
-      result.checks.push({
-        label: "Payment card",
-        status:
-          balance.cardPresent && !balance.paymentBlocked ? "pass" : "fail",
-        detail: balance.paymentBlocked
-          ? "Payment needs review. Contact Lux before starting another run."
-          : balance.cardPresent
-            ? "A payment card is saved."
-            : "Add a card and credits in Billing and credits before starting a run.",
-      });
-      if (paymentMethod === "prepaid") {
-        const required = prepaidReserveMicros(result.agent.maxCostCents, 0);
-        result.checks.push({
-          label: "Prepaid credits",
-          status:
-            typeof balance.availableUsdMicros === "number" &&
-            balance.availableUsdMicros >= required
-              ? "pass"
-              : "fail",
-          detail: `This run reserves $${(required / 1000000).toFixed(2)} of prepaid credits. Add credits in Billing and credits if the balance is low.`,
-        });
-      }
-    }
-    if (paymentMethod === "prepaid" && result.agent.mode !== "vanilla") {
-      try {
-        result.agent = {
-          ...result.agent,
-          maxMinutes: fundedRunMinutes(
-            result.agent.maxMinutes,
-            result.agent.maxCostCents,
-          ),
-        };
-      } catch (error) {
-        result.checks.push({
-          label: "Funded worker time",
-          status: "fail",
-          detail:
-            error instanceof Error
-              ? error.message
-              : "Increase the prepaid budget.",
-        });
-      }
-    }
+    result.checks.unshift({
+      label: "OpenAI access",
+      status:
+        openaiKey.configured && openaiKey.validated && !modelError
+          ? "pass"
+          : "fail",
+      detail:
+        modelError ||
+        (openaiKey.configured && openaiKey.validated
+          ? `${MODELS[result.agent.model || MODEL].name} is ready.`
+          : paymentMethod === "prepaid"
+            ? "Lux OpenAI access is unavailable."
+            : "Add and validate the account OpenAI key before this run."),
+    });
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);
@@ -1436,7 +1575,6 @@ export async function hostedAPI(
         )
       ).rows[0]?.minutes || 0;
     const activeRuns = await activeRunCount(store);
-    const vanilla = result.agent.mode === "vanilla";
     const reservation = result.agent.maxMinutes + 10;
     const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
     const globalReserved =
@@ -1445,12 +1583,7 @@ export async function hostedAPI(
           "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
         )
       ).rows[0]?.minutes || 0;
-    const machineLimit = Number(process.env.LUX_MAX_MACHINES || 10);
-    const activeMachines = (
-      await store.query(
-        "SELECT count(*)::int AS count FROM lux_jobs WHERE state IN ('launching','active','retiring')",
-      )
-    ).rows[0]!.count as number;
+    const activeHosted = await hostedRunCount(store);
     result.checks.push({
       label: "Account allowance",
       status:
@@ -1466,24 +1599,21 @@ export async function hostedAPI(
         Number.isInteger(globalLimit) &&
         globalLimit > 0 &&
         globalReserved + reservation <= globalLimit &&
-        Number.isInteger(machineLimit) &&
-        machineLimit > 0 &&
-        machineLimit <= 100 &&
-        (vanilla || activeMachines < machineLimit)
+        (result.agent.execution === "local_worker" ||
+          activeHosted < HOSTED_RUN_LIMIT)
           ? "pass"
           : "fail",
-      detail: vanilla
-        ? "Lux checked hosted agent capacity for this run."
-        : "Lux checked the platform run-time and worker limits for this run.",
+      detail:
+        "Lux checked hosted agent capacity and the platform time allowance.",
     });
     return send({
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
-      model: result.agent.regression ? undefined : result.agent.model || MODEL,
+      model: result.agent.model || MODEL,
       checks: result.checks,
       reservation: {
         minutes: reservation,
-        actions: vanilla ? 0 : result.agent.maxActions,
+        actions: 0,
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
@@ -1535,7 +1665,7 @@ export async function hostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace|diagnostics))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
@@ -1568,6 +1698,8 @@ export async function hostedAPI(
       return send({ state, revision: JSON.stringify({ state, ...version }) });
     }
     const run = await store.get("run", id);
+    if (runMatch[2] === "diagnostics" && method === "GET")
+      return send(await readRunDiagnostics(store, run));
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");
       const summaries = (await store.forRun("evidence", id, false)).filter(
@@ -1600,14 +1732,22 @@ export async function hostedAPI(
       return send(await runCost(store, run));
     if (method === "GET") {
       const cost = await runCost(store, run);
-      const [events, evidence, findings, coverage, resources] =
+      const [savedEvents, evidence, findings, coverage, resources, threadUrl] =
         await Promise.all([
           store.forRun("event", id),
           store.forRun("evidence", id, false),
           store.forRun("finding", id),
           store.forRun("coverage", id),
           store.forRun("resource", id),
+          discordRunThreadUrl(store, id),
         ]);
+      const events = displayActivity(savedEvents, evidence);
+      const diagnostics = await readRunDiagnostics(store, run, {
+        evidence,
+        resources,
+        findings,
+        cost,
+      });
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
       const history = await store.findingHistory(
         run.snapshot.project.id,
@@ -1617,19 +1757,15 @@ export async function hostedAPI(
         history.findings,
         history.runs,
       ).filter((f) => f.runId === id);
-      const worker =
-        (
-          await store.query(
-            "SELECT state,error,expires_at,heartbeat_at FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-            [owner, id],
-          )
-        ).rows[0] || null;
-      const sessionsStarted = (
-        await store.query(
-          "SELECT count(*)::int AS count FROM lux_sessions WHERE owner=$1 AND run_id=$2",
-          [owner, id],
-        )
-      ).rows[0]!.count as number;
+      const worker = diagnostics.worker
+        ? {
+            state: diagnostics.worker.state,
+            error: diagnostics.worker.error,
+            expires_at: diagnostics.worker.expiresAt,
+            heartbeat_at: diagnostics.worker.heartbeatAt,
+          }
+        : null;
+      const sessionsStarted = diagnostics.sessions.total;
       if (runMatch[2] === "export") {
         async function* parts() {
           yield (
@@ -1642,6 +1778,7 @@ export async function hostedAPI(
               worker,
               sessionsStarted,
               cost,
+              diagnostics,
             }).slice(0, -1) + ',"evidence":['
           );
           for (let i = 0; i < evidence.length; i += 20) {
@@ -1684,6 +1821,8 @@ export async function hostedAPI(
         worker,
         sessionsStarted,
         cost,
+        threadUrl,
+        diagnostics,
         evidenceExpired: await evidenceExpired(store, id),
         run,
         events,

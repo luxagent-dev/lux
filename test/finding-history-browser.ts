@@ -116,6 +116,12 @@ try {
     await page.setViewportSize({ width, height: 960 });
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
+      .getByRole("button", {
+        name: "1 observation awaiting verification",
+        exact: true,
+      })
+      .click();
+    await page
       .getByRole("link", { name: suspected.title, exact: true })
       .waitFor();
     await page
@@ -292,6 +298,10 @@ try {
     .getByRole("link", { name: repeated.title, exact: true })
     .click();
   await page.waitForURL(`**/#finding/${repeated.id}`);
+  // The hash changes before the new finding finishes loading.
+  await page
+    .getByRole("heading", { name: repeated.title, exact: true })
+    .waitFor();
   await page
     .getByRole("button", { name: "Bug history and grouping", exact: true })
     .click();
@@ -400,7 +410,8 @@ try {
     });
   });
   await page.goto(`${app.origin}/#finding/${original.id}`);
-  await page.getByRole("button", { name: "Linear issue" }).click();
+  await page.getByRole("button", { name: "Actions", exact: true }).click();
+  await page.getByRole("button", { name: "Linear issue", exact: true }).click();
   await page.getByLabel("Search issues").waitFor();
   await page.getByText("Team: Docs").waitFor();
   assert.equal(

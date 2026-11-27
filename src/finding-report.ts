@@ -11,13 +11,20 @@ import type { Storage } from "./storage.ts";
 
 export const screenshotSchema = z
   .object({
-    mediaType: z.literal("image/jpeg"),
+    mediaType: z.enum(["image/jpeg", "image/png"]),
     data: z
       .string()
       .max(160000)
-      .regex(/^\/9j\/[A-Za-z0-9+/]*={0,2}$/),
+      .regex(/^(?:\/9j\/|iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$/),
   })
-  .strict();
+  .strict()
+  .refine(
+    (image) =>
+      image.mediaType === "image/png"
+        ? image.data.startsWith("iVBORw0KGgo")
+        : image.data.startsWith("/9j/"),
+    "Image format does not match its media type.",
+  );
 export const toolImageIdsSchema = z.array(z.string().uuid()).max(5);
 
 export function modelToolResult(output: unknown) {

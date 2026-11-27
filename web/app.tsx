@@ -1,11 +1,17 @@
 "use client";
 
+import { AdvancedCommandDialog } from "./advanced-command.tsx";
+
 import {
   DEFAULT_MODEL,
   MODEL_IDS,
   MODELS,
   type ModelId,
 } from "../src/models.ts";
+import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
+import { useWorkspaceNavigation } from "./workspace-navigation.ts";
+import { FindingContent } from "./finding-content.tsx";
+import { FindingEvidence } from "./finding-evidence.tsx";
 import { BugFeed, type BugFeedResult } from "./bug-feed.tsx";
 import {
   Fragment,
@@ -49,6 +55,7 @@ import {
   IconPen3Outline18 as EditIcon,
 } from "nucleo-ui-essential-outline-18";
 import { regressionOutcome } from "../src/regression-result.ts";
+import { RunDiagnosticsView } from "./run-diagnostics.tsx";
 import {
   runLimits,
   hasCompleteRunCost,
@@ -193,6 +200,7 @@ const navigationItems = [
 ] as const;
 
 type DialogName =
+  | "command"
   | "workspace"
   | "tokens"
   | "openai"
@@ -232,9 +240,34 @@ export function Dashboard({
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
+  const { rememberRoute, returnFindingId, returnDisclosures } =
+    useWorkspaceNavigation(
+      route,
+      Boolean(
+        state &&
+        (route.name === "run"
+          ? detail?.run.id === route.id
+          : route.name === "finding"
+            ? queueFinding?.finding.id === route.id
+            : true),
+      ),
+      runTab,
+    );
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [dialog, setDialog] = useState<DialogName>();
+  useEffect(() => {
+    const open = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+          return;
+        event.preventDefault();
+        setDialog("command");
+      }
+    };
+    document.addEventListener("keydown", open);
+    return () => document.removeEventListener("keydown", open);
+  }, []);
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.has("billing")) {
@@ -267,12 +300,18 @@ export function Dashboard({
   const queueFindingUpdatedAt = useRef(0);
 
   const request = useCallback<RequestFn>(
-    async <T,>(path: string, method = "GET", data?: unknown) => {
+    async <T,>(
+      path: string,
+      method = "GET",
+      data?: unknown,
+      headers?: Record<string, string>,
+    ) => {
       const response = await fetch(path, {
         method,
         headers: {
           "Content-Type": "application/json",
           ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
+          ...headers,
         },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
@@ -440,11 +479,12 @@ export function Dashboard({
           "/" + window.location.search + window.location.hash,
         );
       const next = routeFromLocation(window.location);
+      const saved = rememberRoute(next);
       setRoute((previous) =>
         JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
       );
       setRunPage(1);
-      setRunTab("overview");
+      setRunTab(saved?.tab || "overview");
     };
     if (!window.location.hash && window.location.pathname === "/")
       window.location.hash = "feed";
@@ -583,17 +623,14 @@ export function Dashboard({
     )
       return setNotice("This run’s project is no longer available.");
     const regression = state.agents.find(
-      (agent) => agent.id === next.id && agent.regression,
+      (agent) =>
+        agent.id === next.id && (agent.regression || agent.nativeRegression),
     );
     if (regression) return setRegressionEditorId(regression.id);
     setEditor(next);
   };
   const start = (agentId: string) => {
-    if (
-      state?.hosted &&
-      !state.keyPresent &&
-      !state.agents.find((agent) => agent.id === agentId)?.regression
-    )
+    if (state?.hosted && !state.keyPresent)
       setDialog(state.prepaid ? "billing" : "openai");
     else if (!preflightRef.current) {
       preflightRef.current = agentId;
@@ -635,7 +672,10 @@ export function Dashboard({
         : route.name === "agent"
           ? "agents"
           : route.name;
-  const page = pageCopy(route, state, detail);
+  const page =
+    route.name === "finding" && queueFinding
+      ? { title: queueFinding.finding.title }
+      : pageCopy(route, state, detail);
   const canCreate =
     ["agents", "runs", "findings", "feed"].includes(route.name) &&
     (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
@@ -647,9 +687,19 @@ export function Dashboard({
       style={{ "--sidebar-width": "204px" } as React.CSSProperties}
     >
       <WorkspaceSidebar section={section}>
+        <ControlTooltip label="Command" portal>
+          <Sidebar.MenuButton
+            icon={MagnifyingGlassIcon}
+            aria-label="Command"
+            onClick={() => setDialog("command")}
+          >
+            Command
+          </Sidebar.MenuButton>
+        </ControlTooltip>
         <WorkspaceSettings actions={settings} accountAction={accountAction} />
       </WorkspaceSidebar>
       <MobileNavigation
+        command={() => setDialog("command")}
         section={section}
         actions={settings}
         accountAction={accountAction}
@@ -662,7 +712,13 @@ export function Dashboard({
             {route.name === "run" ? (
               <BackLink href="#runs">All runs</BackLink>
             ) : route.name === "finding" ? (
-              <BackLink href="#feed">All fixes</BackLink>
+              queueFinding ? (
+                <BackLink href={`#run/${queueFinding.finding.runId}`}>
+                  Back to run
+                </BackLink>
+              ) : (
+                <BackLink href="#feed">All fixes</BackLink>
+              )
             ) : route.name === "agent" ? (
               <BackLink href="#agents">All agents</BackLink>
             ) : null}
@@ -749,6 +805,8 @@ export function Dashboard({
               ) : (
                 <WorkspaceView
                   route={route}
+                  returnFindingId={returnFindingId}
+                  returnDisclosures={returnDisclosures}
                   state={state}
                   initialFeed={
                     !search &&
@@ -863,6 +921,13 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
+      {dialog === "command" ? (
+        <AdvancedCommandDialog
+          request={request}
+          refresh={refresh}
+          close={() => setDialog(undefined)}
+        />
+      ) : null}
       {dialog === "workspace" ? (
         <DeferredContent close={() => setDialog(undefined)}>
           <WorkspaceDialog
@@ -886,7 +951,11 @@ export function Dashboard({
       ) : null}
       {dialog === "tokens" ? (
         <DeferredContent close={() => setDialog(undefined)}>
-          <TokenDialog request={request} close={() => setDialog(undefined)} />
+          <TokenDialog
+            operator={state.operator}
+            request={request}
+            close={() => setDialog(undefined)}
+          />
         </DeferredContent>
       ) : null}
       {dialog === "openai" ? (
@@ -1042,7 +1111,9 @@ function WorkspaceSidebar({
       </Sidebar.Content>
       <Sidebar.Footer>
         <Sidebar.Menu>
-          <Sidebar.MenuItem>{children}</Sidebar.MenuItem>
+          <Sidebar.MenuItem>
+            <div className="workspace-actions">{children}</div>
+          </Sidebar.MenuItem>
         </Sidebar.Menu>
         <ControlTooltip label="Toggle sidebar" portal>
           <Sidebar.Trigger />
@@ -1066,6 +1137,17 @@ function workspaceSettingsActions(
   openEditor: (editor: EditorState) => void,
 ): SettingsAction[] {
   return [
+    ...(state.operator
+      ? [
+          {
+            label: "Admin",
+            icon: <ListChecksIcon />,
+            select: () => {
+              window.location.assign("/admin");
+            },
+          },
+        ]
+      : []),
     {
       label: "Run history",
       icon: <ListChecksIcon />,
@@ -1130,11 +1212,13 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
+  command,
   section,
   actions,
   accountAction,
 }: {
   section: string;
+  command: () => void;
   actions: SettingsAction[];
   accountAction?: ReactElement;
 }) {
@@ -1247,6 +1331,16 @@ function MobileNavigation({
           ))}
           <button
             type="button"
+            onClick={() => {
+              setView("closed");
+              command();
+            }}
+          >
+            <MagnifyingGlassIcon />
+            <span>Command</span>
+          </button>
+          <button
+            type="button"
             aria-expanded={view !== "closed"}
             aria-controls="mobile-menu-panel"
             onClick={() => setView(view === "closed" ? "main" : "closed")}
@@ -1321,6 +1415,8 @@ function WorkspaceSettings({
 
 function WorkspaceView(props: {
   route: Route;
+  returnFindingId?: string;
+  returnDisclosures?: Record<string, boolean>;
   state: State;
   initialFeed?: BugFeedResult;
   detail?: Detail;
@@ -1501,7 +1597,10 @@ function AgentRow({
             state.projects.find((project) => project.id === agent.projectId)
               ?.name
           }{" "}
-          · {agent.regression ? "Regression test" : agent.role}
+          ·{" "}
+          {agent.regression || agent.nativeRegression
+            ? "Regression test"
+            : agent.role}
         </span>
         {agent.scheduleDisabledReason ? (
           <span className="sub">
@@ -1582,10 +1681,16 @@ function AgentView({
     );
   const runs = state.runs.filter((run) => run.agentId === id);
   const changeModel = async (model: ModelId) => {
+    await changeExecutionSettings({ model });
+  };
+  const changeExecutionSettings = async (settings: {
+    model?: ModelId;
+    execution?: Execution;
+  }) => {
     setSavingModel(true);
     try {
       await act(async () => {
-        await request(`/api/agents/${id}`, "PUT", { ...agent, model });
+        await request(`/api/agents/${id}`, "PUT", { ...agent, ...settings });
       });
     } finally {
       setSavingModel(false);
@@ -1615,9 +1720,11 @@ function AgentView({
             variant="secondary"
             onClick={() => openEditor({ type: "agent", id })}
           >
-            {agent.regression ? "Edit test settings" : "Edit assignment"}
+            {agent.regression || agent.nativeRegression
+              ? "Edit test settings"
+              : "Edit assignment"}
           </Button>
-          {!agent.regression ? (
+          {!(agent.regression || agent.nativeRegression) ? (
             <Button
               variant="secondary"
               onClick={() => openEditor({ type: "agent", id, copy: true })}
@@ -1686,7 +1793,7 @@ function AgentView({
               ["Schedule", scheduleText(agent)],
             ]}
           />
-          {!agent.regression ? (
+          {!(agent.regression || agent.nativeRegression) ? (
             <>
               <label className="model-choice">
                 Model
@@ -1708,15 +1815,45 @@ function AgentView({
                   ))}
                 </select>
               </label>
+              <label className="model-choice">
+                Execution
+                <select
+                  value={agent.execution || "openai_hosted"}
+                  disabled={
+                    savingModel ||
+                    Boolean(startProgress) ||
+                    runs.some((run) => !terminalRun(run.state))
+                  }
+                  onChange={(event) =>
+                    void changeExecutionSettings({
+                      execution: event.target.value as Execution,
+                    })
+                  }
+                >
+                  {EXECUTION_IDS.map((execution) => (
+                    <option key={execution} value={execution}>
+                      {EXECUTIONS[execution]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {agent.execution === "local_worker" ? (
+                <p className="hint">
+                  Requires a local Lux instance with Podman. Model usage is
+                  billed to your OpenAI key.
+                </p>
+              ) : null}
               <p className="hint">
                 Standard model rates per million tokens: $
                 {MODELS[agent.model || DEFAULT_MODEL].input / 1000000} input and
-                ${MODELS[agent.model || DEFAULT_MODEL].output / 1000000} output.
-                Lux credits include a 30% service charge.
+                ${MODELS[agent.model || DEFAULT_MODEL].output / 1000000} output.{" "}
+                {agent.execution !== "local_worker"
+                  ? "OpenAI bills model and sandbox usage to your key."
+                  : null}
               </p>
             </>
           ) : (
-            <p>No model calls.</p>
+            <p>The native agent checks the saved expectation.</p>
           )}
           {agent.mode !== "vanilla" ? <h3>Scope</h3> : null}
           {agent.mode !== "vanilla"
@@ -1730,6 +1867,16 @@ function AgentView({
                 </p>
               ))
             : null}
+          {agent.nativeRegression ? (
+            <>
+              <h3>Saved expectation</h3>
+              <p>{agent.nativeRegression.expected}</p>
+              <p>{agent.nativeRegression.steps}</p>
+              <Link href={`#finding/${agent.nativeRegression.findingId}`}>
+                Original finding
+              </Link>
+            </>
+          ) : null}
           {agent.regression ? (
             <>
               <h3>Saved assertion</h3>
@@ -2444,16 +2591,45 @@ function FindingView({
     phase: "editing" | "saving";
   }>();
   const [error, setError] = useState("");
-  const [runDetail, setRunDetail] = useState<Detail>();
+  const [evidenceAttempt, setEvidenceAttempt] = useState(0);
+  const [evidenceState, setEvidenceState] = useState<
+    | { state: "loading" }
+    | { state: "ready"; detail: Detail }
+    | { state: "failed"; message: string }
+  >({ state: "loading" });
+  const runDetail =
+    evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [linearOpen, setLinearOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const closeActions = () => {
+    setActionsOpen(false);
+    actionsTrigger.current?.focus();
+  };
   useEffect(() => {
     if (resumeLinearFindingId === id) setLinearOpen(true);
   }, [resumeLinearFindingId, id]);
   useEffect(() => {
+    let current = true;
+    setEvidenceState({ state: "loading" });
     void request<Detail>(`/api/runs/${finding.runId}`)
-      .then(setRunDetail)
-      .catch(() => setRunDetail(undefined));
-  }, [finding.runId, request]);
+      .then((detail) => {
+        if (current) setEvidenceState({ state: "ready", detail });
+      })
+      .catch((cause) => {
+        if (current)
+          setEvidenceState({
+            state: "failed",
+            message:
+              cause instanceof Error
+                ? cause.message
+                : "Evidence could not be loaded.",
+          });
+      });
+    return () => {
+      current = false;
+    };
+  }, [finding.runId, request, evidenceAttempt]);
   useEffect(() => {
     void request<{
       members: { userId: string; email: string; role: string }[];
@@ -2488,92 +2664,120 @@ function FindingView({
   );
   return (
     <div className="finding-queue-detail">
-      <Link href="#findings">Back to findings</Link>
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
           <div>
-            <h2>{finding.title}</h2>
             <p className="sub">
               {finding.projectName} · {finding.surface}
             </p>
           </div>
-        </header>
-        <p className="finding-impact">{finding.actual}</p>
-        {runDetail ? (
-          <>
-            <FindingAttachments
-              finding={finding}
-              evidence={runDetail.evidence}
-              request={request}
-              refresh={() => refresh(true)}
-            />
-            <EvidenceList
-              evidence={runDetail.evidence.filter((item) =>
-                finding.evidenceIds.includes(item.id),
-              )}
-              request={request}
-              defaultOpen
-            />
-          </>
-        ) : null}
-        <div className="queue-facts">
-          <StatusBadge value={finding.status} />
-          <StatusBadge value={finding.severity} />
-          <span>{date(finding.createdAt)}</span>
-          {finding.resolution ? (
-            <StatusBadge value={finding.resolution} />
-          ) : null}
-        </div>
-        {finding.impact ? (
-          <section>
-            <h3>User impact</h3>
-            <p>{finding.impact}</p>
-          </section>
-        ) : null}
-        {finding.suggestedFix ? (
-          <section>
-            <h3>Suggested fix</h3>
-            <p>{finding.suggestedFix}</p>
-          </section>
-        ) : null}
-        <section>
-          <h3>Expected behavior</h3>
-          <p>{finding.expected || "Not recorded."}</p>
-        </section>
-        <section>
-          <h3>Why this should work</h3>
-          <p>{finding.basis || "Not recorded."}</p>
-        </section>
-        <section>
-          <h3>Steps to reproduce</h3>
-          <p className="reproduction-steps">
-            {finding.steps || "Not recorded."}
-          </p>
-        </section>
-        <section>
-          <h3>Verification</h3>
-          <p>
-            {finding.verification ||
-              "No separate verification note is recorded."}
-          </p>
-        </section>
-        <div className="finding-actions">
-          <Link href={`/api/findings/${finding.id}/report`}>
-            Download report
-          </Link>
-          <Button
-            variant="secondary"
-            icon={<ClipboardTextIcon />}
-            onClick={() => void copyFindingReport(finding, notify)}
+          <Collapsible.Root
+            className="finding-action-menu"
+            open={actionsOpen}
+            onOpenChange={setActionsOpen}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && actionsOpen) {
+                event.preventDefault();
+                closeActions();
+              }
+            }}
           >
-            Copy bug report
-          </Button>
-          {finding.status === "confirmed" ? (
-            <Button variant="secondary" onClick={() => setLinearOpen(true)}>
-              Linear issue
-            </Button>
-          ) : null}
-        </div>
+            <Collapsible.Trigger
+              render={<Button variant="secondary" ref={actionsTrigger} />}
+            >
+              Actions
+            </Collapsible.Trigger>
+            <Collapsible.Panel
+              className="finding-action-list"
+              role="group"
+              aria-label="Finding actions"
+            >
+              <Button
+                variant="ghost"
+                icon={<ClipboardTextIcon />}
+                onClick={() => {
+                  closeActions();
+                  void copyFindingReport(finding, notify);
+                }}
+              >
+                Copy bug report
+              </Button>
+              <Link
+                href={`/api/findings/${finding.id}/report`}
+                onClick={closeActions}
+              >
+                Download report
+              </Link>
+              {finding.status === "confirmed" ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    closeActions();
+                    setLinearOpen(true);
+                  }}
+                >
+                  Linear issue
+                </Button>
+              ) : null}
+              {canVerify && finding.status === "confirmed" ? (
+                <FindingResolution
+                  finding={finding}
+                  state={state}
+                  request={request}
+                  act={act}
+                  closeActions={closeActions}
+                />
+              ) : null}
+            </Collapsible.Panel>
+          </Collapsible.Root>
+        </header>
+        <FindingContent
+          finding={finding}
+          evidence={runDetail?.evidence}
+          evidenceExpired={runDetail?.evidenceExpired}
+        >
+          {evidenceState.state === "failed" ? (
+            <div role="alert">
+              <p>{evidenceState.message}</p>
+              <Button
+                variant="secondary"
+                onClick={() => setEvidenceAttempt((value) => value + 1)}
+              >
+                Retry evidence
+              </Button>
+            </div>
+          ) : (
+            <p role="status">Loading evidence…</p>
+          )}
+        </FindingContent>
+        {runDetail &&
+        !runDetail.evidenceExpired &&
+        runDetail.evidence.some((item) =>
+          finding.evidenceIds.includes(item.id),
+        ) ? (
+          <Collapsible.Root className="finding-linked-evidence">
+            <Collapsible.DefaultTrigger>
+              All linked evidence
+            </Collapsible.DefaultTrigger>
+            <Collapsible.DefaultPanel>
+              <EvidenceList
+                evidence={runDetail.evidence.filter((item) =>
+                  finding.evidenceIds.includes(item.id),
+                )}
+                request={request}
+                defaultOpen
+              />
+            </Collapsible.DefaultPanel>
+          </Collapsible.Root>
+        ) : null}
+        {runDetail ? (
+          <FindingAttachments
+            finding={finding}
+            evidence={runDetail.evidence}
+            request={request}
+            refresh={() => refresh(true)}
+          />
+        ) : null}
         {linearOpen && finding.status === "confirmed" ? (
           <DeferredContent
             close={() => {
@@ -2591,9 +2795,10 @@ function FindingView({
             />
           </DeferredContent>
         ) : null}
-        {canVerify && finding.status === "confirmed" ? (
+        {canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
           <DeferredContent>
             <Repairs
+              key={finding.id}
               projectId={finding.projectId}
               findingId={finding.id}
               request={request}
@@ -2601,14 +2806,7 @@ function FindingView({
             />
           </DeferredContent>
         ) : null}
-        {canVerify ? (
-          <FindingResolution
-            finding={finding}
-            state={state}
-            request={request}
-            act={act}
-          />
-        ) : null}
+
         <Collapsible.Root>
           <Collapsible.DefaultTrigger>Manage bug</Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel className="options-panel" keepMounted>
@@ -2900,26 +3098,29 @@ function FindingResolution({
   state,
   request,
   act,
+  closeActions,
 }: {
   finding: Finding;
   state: State;
   request: RequestFn;
   act: (action: () => Promise<void>) => Promise<void>;
+  closeActions: () => void;
 }) {
-  if (finding.status !== "confirmed") return null;
+  if (!["confirmed", "suspected"].includes(finding.status)) return null;
   const regression = state.agents.find(
-    (agent) => agent.regression?.findingId === finding.id,
+    (agent) =>
+      (agent.nativeRegression || agent.regression)?.findingId === finding.id,
   );
   const latest = state.runs.find((run) => run.id === finding.fixRunId);
   const active = latest && !terminalRun(latest.state);
   return (
-    <div className="actions">
-      <StatusBadge value={finding.resolution || "open"} />
+    <>
       <Button
-        variant="secondary"
+        variant="ghost"
         icon={<WrenchIcon />}
         disabled={Boolean(active)}
-        onClick={() =>
+        onClick={() => {
+          closeActions();
           void act(async () => {
             const run = await request<Run>(
               `/api/findings/${finding.id}/verify-fix`,
@@ -2927,18 +3128,21 @@ function FindingResolution({
               {},
             );
             navigate(`run/${run.id}`);
-          })
-        }
+          });
+        }}
       >
         Verify fix
       </Button>
       {regression ? (
-        <Link href={`#agent/${regression.id}`}>Open regression test</Link>
+        <Link href={`#agent/${regression.id}`} onClick={closeActions}>
+          Open regression test
+        </Link>
       ) : (
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={Boolean(active)}
-          onClick={() =>
+          onClick={() => {
+            closeActions();
             void act(async () => {
               const agent = await request<Agent>(
                 `/api/findings/${finding.id}/regression`,
@@ -2946,16 +3150,18 @@ function FindingResolution({
                 {},
               );
               navigate(`agent/${agent.id}`);
-            })
-          }
+            });
+          }}
         >
           Save as regression test
         </Button>
       )}
       {finding.fixRunId ? (
-        <Link href={`#run/${finding.fixRunId}`}>Latest fix check</Link>
+        <Link href={`#run/${finding.fixRunId}`} onClick={closeActions}>
+          Latest fix check
+        </Link>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -2978,11 +3184,63 @@ function RunView(
   } = props;
   const { run } = detail;
   const [showContinue, setShowContinue] = useState(false);
+  const [selectedFindingId, setSelectedFindingId] = useState(
+    props.returnFindingId || "",
+  );
+  const [disclosures, setDisclosures] = useState<Record<string, boolean>>(
+    props.returnDisclosures || {},
+  );
+  const setDisclosure = (name: string, open: boolean) =>
+    setDisclosures((current) => ({ ...current, [name]: open }));
   const terminal = terminalRun(run.state);
+  const confirmedCount = detail.findings.filter(
+    (finding) => finding.status === "confirmed",
+  ).length;
+  const outcome =
+    run.fixCheck || run.nativeCheck
+      ? run.snapshot.agent.regression
+        ? `Regression ${regressionOutcome(run)}`
+        : run.fixResult?.status === "fixed"
+          ? "Fix verified"
+          : run.fixResult?.status === "still_failing"
+            ? "Bug still reproduces"
+            : run.state === "failed"
+              ? "Fix check failed"
+              : run.state === "blocked"
+                ? "Fix check blocked"
+                : run.state === "paused"
+                  ? "Fix check paused"
+                  : terminalRun(run.state)
+                    ? "Fix check completed"
+                    : "Checking the fix"
+      : confirmedCount
+        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}`
+        : run.state === "completed"
+          ? "No confirmed bugs found"
+          : run.state === "failed"
+            ? "Testing failed"
+            : run.state === "blocked"
+              ? "Testing blocked"
+              : run.state === "stopped"
+                ? "Testing stopped"
+                : run.state === "queued"
+                  ? "Waiting to start"
+                  : run.state === "paused"
+                    ? "Testing paused"
+                    : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     ["paused", "blocked"].includes(run.state) &&
     (!detail.worker || detail.worker.state === "active");
+  const resumeBlocker = run.sessionCreating
+    ? "Session creation needs reconciliation. Stop this run before starting another."
+    : run.uncertainWrite
+      ? "An external write has an unknown result. Review the activity before stopping this run."
+      : detail.resources.some((resource) => resource.state === "failed")
+        ? "Cleanup is unfinished. Review the remaining resources before retrying Stop."
+        : detail.worker && detail.worker.state !== "active"
+          ? "The worker is unavailable. Review cleanup before starting another run."
+          : "";
   const control = async (command: string) => {
     if (
       command === "stop" &&
@@ -3013,16 +3271,31 @@ function RunView(
     <>
       <div className="detail-head">
         <div>
-          <h2>{run.state.charAt(0).toUpperCase() + run.state.slice(1)}</h2>
-          <p>
-            {run.snapshot.agent.mode === "vanilla"
-              ? `$${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected cost limit`
-              : `${runLimits(run).minutes}-minute limit · ${run.actions} / ${runLimits(run).actionLimit} actions`}
-          </p>
+          <div className="run-outcome-heading">
+            <h2>{outcome}</h2>
+            <StatusBadge value={run.state} />
+          </div>
+          <p className="run-target">{run.snapshot.project.origin}</p>
+          {run.snapshot.agent.mode === "vanilla" && !detail.cost ? (
+            <p>
+              ${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected
+              cost limit
+            </p>
+          ) : null}
         </div>
         <div className="actions">
+          <Button
+            variant="secondary"
+            aria-pressed={runTab === "details"}
+            onClick={() =>
+              setRunTab(runTab === "details" ? "overview" : "details")
+            }
+          >
+            Run details
+          </Button>
           {run.state === "completed" &&
           !run.fixCheck &&
+          !run.nativeCheck &&
           state.agents.some((agent) => agent.id === run.agentId) ? (
             <>
               <RunButton
@@ -3032,23 +3305,11 @@ function RunView(
               >
                 Run again
               </RunButton>
-              <Button
-                variant="secondary"
-                icon={<EditIcon />}
-                onClick={() =>
-                  openEditor({
-                    type: "agent",
-                    id: run.agentId,
-                    rerun: run.snapshot.agent,
-                  })
-                }
-              >
-                Edit and rerun
-              </Button>
             </>
           ) : null}
           {["stopped", "blocked"].includes(run.state) &&
           !run.fixCheck &&
+          !run.nativeCheck &&
           !hasFixedRunBudget(run) &&
           detail.worker &&
           !detail.evidenceExpired ? (
@@ -3078,8 +3339,21 @@ function RunView(
             </Button>
           ) : null}
           {canResume ? (
-            <Button variant="secondary" onClick={() => void control("resume")}>
+            <Button
+              variant="secondary"
+              disabled={Boolean(resumeBlocker)}
+              onClick={() => void control("resume")}
+            >
               Resume
+            </Button>
+          ) : null}
+          {!terminal && !["stopping", "cleaning"].includes(run.state) ? (
+            <Button
+              variant="secondary"
+              icon={<StopIcon />}
+              onClick={() => void control("stop")}
+            >
+              Stop and clean up
             </Button>
           ) : null}
           <DropdownMenu>
@@ -3087,17 +3361,27 @@ function RunView(
               render={<Button variant="secondary">More</Button>}
             />
             <DropdownMenu.Content align="end">
+              {run.state === "completed" &&
+              !run.fixCheck &&
+              !run.nativeCheck &&
+              state.agents.some((agent) => agent.id === run.agentId) ? (
+                <DropdownMenu.Item
+                  icon={<EditIcon />}
+                  onClick={() =>
+                    openEditor({
+                      type: "agent",
+                      id: run.agentId,
+                      rerun: run.snapshot.agent,
+                    })
+                  }
+                >
+                  Edit and rerun
+                </DropdownMenu.Item>
+              ) : null}
               <DropdownMenu.Item href={`/api/runs/${run.id}/export`}>
                 Export
               </DropdownMenu.Item>
-              {!terminal && !["stopping", "cleaning"].includes(run.state) ? (
-                <DropdownMenu.Item
-                  icon={<StopIcon />}
-                  onClick={() => void control("stop")}
-                >
-                  Stop and clean up
-                </DropdownMenu.Item>
-              ) : null}
+
               {detail.worker?.state === "retired" && run.state === "blocked" ? (
                 <DropdownMenu.Item onClick={() => void control("close")}>
                   Close after manual review
@@ -3120,7 +3404,46 @@ function RunView(
           />
         </DeferredContent>
       ) : null}
-      {run.error ? <Banner variant="error" title={run.error} /> : null}
+      {run.error ||
+      run.state === "blocked" ||
+      (run.state === "paused" && resumeBlocker) ? (
+        <section
+          className="run-recovery"
+          aria-label="Run recovery"
+          role="alert"
+        >
+          <p>
+            {run.error ||
+              run.stopReason ||
+              "Testing needs attention before it can continue."}
+          </p>
+          {resumeBlocker && resumeBlocker !== run.error ? (
+            <p>{resumeBlocker}</p>
+          ) : null}
+          <div className="actions">
+            <Button variant="secondary" onClick={() => setRunTab("activity")}>
+              Review activity
+            </Button>
+            {state.agents.some((agent) => agent.id === run.agentId) ? (
+              <Button
+                variant="secondary"
+                onClick={() => openEditor({ type: "agent", id: run.agentId })}
+              >
+                Review agent settings
+              </Button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+      {detail.resources.length ||
+      detail.worker ||
+      ["stopping", "cleaning"].includes(run.state) ? (
+        <RunCleanup
+          detail={detail}
+          open={disclosures.cleanup}
+          onOpenChange={(open) => setDisclosure("cleanup", open)}
+        />
+      ) : null}
       {run.deployment ? (
         <p className="hint">
           Started after the {run.deployment.environment} deployment of{" "}
@@ -3134,21 +3457,44 @@ function RunView(
           .
         </p>
       ) : null}
-      {detail.cost ? <RunCostCard cost={detail.cost} /> : null}
+      {detail.cost ? (
+        <RunCostSummary
+          cost={detail.cost}
+          open={disclosures.cost || false}
+          onOpenChange={(open) => setDisclosure("cost", open)}
+        />
+      ) : null}
       <div className="run-layout">
         <div>
           <Tabs
             variant="underline"
             tabs={[
-              { value: "overview", label: "Overview" },
-              { value: "trace", label: "Trace" },
+              { value: "overview", label: "Findings" },
               { value: "activity", label: "Activity" },
-              { value: "evidence", label: "Evidence" },
-              { value: "details", label: "Details" },
             ]}
-            value={runTab}
+            value={
+              runTab === "details"
+                ? ""
+                : runTab === "overview"
+                  ? "overview"
+                  : "activity"
+            }
             onValueChange={setRunTab}
           />
+          {["activity", "trace", "evidence"].includes(runTab) ? (
+            <div className="run-activity-modes">
+              <Tabs
+                variant="segmented"
+                tabs={[
+                  { value: "activity", label: "Timeline" },
+                  { value: "trace", label: "Trace" },
+                  { value: "evidence", label: "Evidence" },
+                ]}
+                value={runTab}
+                onValueChange={setRunTab}
+              />
+            </div>
+          ) : null}
           <div className="tab-panel">
             {runTab === "trace" ? (
               <DeferredContent>
@@ -3156,7 +3502,14 @@ function RunView(
               </DeferredContent>
             ) : null}
             {runTab === "overview" ? (
-              <RunOverview detail={detail} request={request} />
+              <RunOverview
+                detail={detail}
+                request={request}
+                selectedFindingId={selectedFindingId}
+                selectFinding={setSelectedFindingId}
+                disclosures={disclosures}
+                setDisclosure={setDisclosure}
+              />
             ) : null}
             {runTab === "activity" ? (
               <ActivityView detail={detail} request={request} />
@@ -3166,7 +3519,9 @@ function RunView(
             ) : null}
             {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>
-          {!run.fixCheck && ["running", "verifying"].includes(run.state) ? (
+          {!run.fixCheck &&
+          !run.nativeCheck &&
+          ["running", "verifying"].includes(run.state) ? (
             <MessageForm
               run={run}
               request={request}
@@ -3177,6 +3532,62 @@ function RunView(
         </div>
       </div>
     </>
+  );
+}
+
+function RunCostSummary({
+  cost,
+  open,
+  onOpenChange,
+}: {
+  cost: CostReport;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const settled = Boolean(cost.prepaid?.settledAt);
+  const unknown =
+    !settled && (cost.meteringUnknown || cost.status === "incomplete");
+  const amount = settled
+    ? dollars(cost.prepaid!.chargedMicros || 0)
+    : dollars(cost.totalEstimatedMicros);
+  return (
+    <Collapsible.Root
+      className="run-cost-summary"
+      data-run-disclosure="cost"
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <section aria-label="Run cost summary">
+        <div className="run-cost-line">
+          <p>
+            {unknown
+              ? "Cost unknown"
+              : `${settled ? "Charged" : "Estimated cost"} ${amount}`}
+          </p>
+          {cost.budgetMicros !== null ? (
+            <p className="hint">
+              Projected cost limit: {dollars(cost.budgetMicros)}
+            </p>
+          ) : null}
+          <Collapsible.DefaultTrigger>
+            Cost breakdown
+          </Collapsible.DefaultTrigger>
+        </div>
+        {!open && unknown ? (
+          <p className="hint" role="status">
+            Some usage is missing. The final cost is unknown.
+          </p>
+        ) : null}
+        {!open && !unknown && !settled && cost.status === "pending" ? (
+          <p className="hint" role="status">
+            Billing data is pending.
+          </p>
+        ) : null}
+      </section>
+      <Collapsible.DefaultPanel>
+        <RunCostCard cost={cost} />
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 
@@ -3244,6 +3655,9 @@ function RunDetails({ detail }: { detail: Detail }) {
   const { run } = detail;
   return (
     <div id="run-details" className="run-details">
+      {detail.diagnostics ? (
+        <RunDiagnosticsView diagnostics={detail.diagnostics} />
+      ) : null}
       {detail.cost ? (
         <section>
           <h3>Cost records</h3>
@@ -3300,9 +3714,9 @@ function RunDetails({ detail }: { detail: Detail }) {
           ? null
           : run.snapshot.agent.rules.map((rule, index) => (
               <p key={`${rule.path}-${index}`}>
-                <span className="scope">
+                <code className="scope">
                   {rule.methods.join(", ")} {rule.path}
-                </span>
+                </code>
                 <span className="sub">
                   {rule.purpose === "test" ? "Test" : "Support"} ·{" "}
                   {rule.effect === "session" ? "Session" : "Resource"}
@@ -3407,11 +3821,41 @@ function RunDetails({ detail }: { detail: Detail }) {
 function RunOverview({
   detail,
   request,
+  selectedFindingId,
+  selectFinding,
+  disclosures,
+  setDisclosure,
 }: {
   detail: Detail;
   request: RequestFn;
+  selectedFindingId: string;
+  selectFinding: (id: string) => void;
+  disclosures: Record<string, boolean>;
+  setDisclosure: (name: string, open: boolean) => void;
 }) {
-  const { run, findings, coverage, resources, evidence } = detail;
+  const { run, findings, coverage, evidence } = detail;
+  if (run.execution === "openai_hosted" && (run.nativeCheck || run.fixCheck)) {
+    const source = run.nativeCheck || run.fixCheck!;
+    return (
+      <LayerCard className="panel">
+        <h3>
+          {run.snapshot.agent.nativeRegression || run.snapshot.agent.regression
+            ? "Regression check"
+            : "Fix check"}
+        </h3>
+        <StatusBadge
+          value={
+            run.fixResult?.status ||
+            (terminalRun(run.state) ? "inconclusive" : "pending")
+          }
+        />
+        <p>
+          {run.nativeCheck?.expected || JSON.stringify(run.fixCheck!.assertion)}
+        </p>
+        <BackLink href={`#run/${source.sourceRunId}`}>Original run</BackLink>
+      </LayerCard>
+    );
+  }
   if (run.fixCheck) {
     const comparison = run.fixResult?.comparison;
     return (
@@ -3489,54 +3933,117 @@ function RunOverview({
       </LayerCard>
     );
   }
-  const confirmed = findings.filter(
-    (finding) => finding.status === "confirmed",
-  );
+  const severityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
+  const confirmed = findings
+    .filter((finding) => finding.status === "confirmed")
+    .toSorted(
+      (left, right) =>
+        severityOrder[left.severity] - severityOrder[right.severity],
+    );
+  const selected =
+    confirmed.find((finding) => finding.id === selectedFindingId) ||
+    confirmed[0];
   const suspected = findings.filter(
     (finding) => finding.status === "suspected",
   );
   const pending = findings.filter((finding) =>
     ["candidate", "unresolved"].includes(finding.status),
   );
-  const resourceCleanup = resources.filter(
-    (resource) => resource.state !== "complete",
-  );
-  const lifecycleCleanup =
-    !terminalRun(run.state) ||
-    Boolean(detail.worker && detail.worker.state !== "retired");
-  const cleanupStatus =
-    resources.some((resource) => resource.state === "failed") ||
-    detail.worker?.state === "blocked"
-      ? "Needs attention"
-      : resourceCleanup.length || lifecycleCleanup
-        ? "Pending"
-        : "Complete";
   return (
     <div className="run-overview">
       {run.stopReason &&
       (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
-      {terminalRun(run.state) &&
-      !confirmed.length &&
-      !suspected.length &&
-      !run.stopReason ? (
-        <p>No confirmed findings.</p>
+      {confirmed.length ? (
+        <div className="run-findings-workspace">
+          <nav className="run-findings-list" aria-label="Run findings">
+            {confirmed.map((finding) => (
+              <Link
+                key={finding.id}
+                className="run-finding-option"
+                data-finding-id={finding.id}
+                href={`#finding/${finding.id}`}
+                aria-current={selected?.id === finding.id ? "true" : undefined}
+                onClick={(event) => {
+                  if (
+                    window.matchMedia("(min-width: 1100px)").matches &&
+                    event.button === 0 &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.shiftKey &&
+                    !event.altKey
+                  ) {
+                    event.preventDefault();
+                    selectFinding(finding.id);
+                  }
+                }}
+              >
+                <span>{finding.title}</span>
+                <span className="hint">
+                  {finding.severity.charAt(0).toUpperCase() +
+                    finding.severity.slice(1)}{" "}
+                  · Confirmed
+                </span>
+              </Link>
+            ))}
+          </nav>
+          {selected ? (
+            <section
+              className="run-finding-detail"
+              data-finding-id={selected.id}
+              aria-label="Selected finding"
+            >
+              <h3>{selected.title}</h3>
+              <FindingContent
+                finding={selected}
+                evidence={evidence}
+                evidenceExpired={detail.evidenceExpired}
+              />
+              <Link
+                className="finding-full-report"
+                href={`#finding/${selected.id}`}
+              >
+                Open full report
+              </Link>
+            </section>
+          ) : null}
+          <div className="run-findings-mobile">
+            {confirmed.map((finding) => (
+              <FindingSummaryCard
+                key={finding.id}
+                finding={finding}
+                detail={detail}
+              />
+            ))}
+          </div>
+        </div>
       ) : null}
-      {suspected.map((finding) => (
-        <FindingSummaryCard key={finding.id} finding={finding} />
-      ))}
-      {pending.length ? (
-        <p>
-          {pending.length}{" "}
-          {pending.length === 1 ? "finding needs" : "findings need"} review.
-        </p>
+      {suspected.length || pending.length ? (
+        <Collapsible.Root
+          className="run-disclosure"
+          data-run-disclosure="observations"
+          open={disclosures.observations || false}
+          onOpenChange={(open) => setDisclosure("observations", open)}
+        >
+          <Collapsible.DefaultTrigger>
+            {suspected.length + pending.length}{" "}
+            {suspected.length + pending.length === 1
+              ? "observation"
+              : "observations"}{" "}
+            awaiting verification
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel>
+            {[...suspected, ...pending].map((finding) => (
+              <FindingSummaryCard
+                key={finding.id}
+                finding={finding}
+                detail={detail}
+              />
+            ))}
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
       ) : null}
-      {confirmed.length
-        ? confirmed.map((finding) => (
-            <FindingSummaryCard key={finding.id} finding={finding} />
-          ))
-        : null}
       {findings.some((f) => f.status === "duplicate") ? (
         <Collapsible.Root className="run-disclosure">
           <Collapsible.DefaultTrigger>
@@ -3559,8 +4066,13 @@ function RunOverview({
       {!terminalRun(run.state) ? (
         <RunProgress detail={detail} request={request} />
       ) : null}
-      {coverage.length || terminalRun(run.state) ? (
-        <Collapsible.Root className="coverage-checks run-disclosure">
+      {coverage.length ? (
+        <Collapsible.Root
+          className="coverage-checks run-disclosure"
+          data-run-disclosure="checks"
+          open={disclosures.checks || false}
+          onOpenChange={(open) => setDisclosure("checks", open)}
+        >
           <Collapsible.DefaultTrigger>
             Checks ({coverage.length})
           </Collapsible.DefaultTrigger>
@@ -3598,47 +4110,92 @@ function RunOverview({
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : null}
-      {resources.length ||
-      detail.worker ||
-      ["stopping", "cleaning"].includes(run.state) ? (
-        <Collapsible.Root className="run-disclosure cleanup-disclosure">
-          <Collapsible.DefaultTrigger>
-            Cleanup {cleanupStatus.toLowerCase()}
-            {resourceCleanup.length
-              ? ` · ${resourceCleanup.length} pending`
-              : ""}
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="options-panel">
-            {detail.worker ? (
-              <p>
-                Worker allocation: {detail.worker.state}.{" "}
-                {detail.worker.error || ""}
-              </p>
-            ) : null}
-            {resources.length ? (
-              resources.map((resource) => (
-                <LayerCard key={resource.id} className="finding">
-                  <h3>
-                    {resource.label} <StatusBadge value={resource.state} />
-                  </h3>
-                  <p className="scope">
-                    {resource.method} {resource.url}
-                  </p>
-                  <p>
-                    {resource.error ||
-                      (resource.state === "complete"
-                        ? "Removal confirmed."
-                        : "Removal must be confirmed.")}
-                  </p>
-                </LayerCard>
-              ))
-            ) : (
-              <p>No resources to clean up.</p>
-            )}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
-      ) : null}
     </div>
+  );
+}
+
+function cleanupNeedsAttention(detail: Detail) {
+  return (
+    detail.resources.some(
+      (resource) =>
+        resource.state === "failed" ||
+        (terminalRun(detail.run.state) && resource.state !== "complete"),
+    ) || detail.worker?.state === "blocked"
+  );
+}
+
+function RunCleanup({
+  detail,
+  open: savedOpen,
+  onOpenChange,
+}: {
+  detail: Detail;
+  open?: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { run, resources } = detail;
+  const attention = cleanupNeedsAttention(detail);
+  const open = savedOpen ?? attention;
+  const previousAttention = useRef(attention);
+  useEffect(() => {
+    if (attention && (!previousAttention.current || savedOpen === undefined))
+      onOpenChange(true);
+    previousAttention.current = attention;
+  }, [attention, onOpenChange, savedOpen]);
+  const resourceCleanup = resources.filter(
+    (resource) => resource.state !== "complete",
+  );
+  const lifecycleCleanup =
+    !terminalRun(run.state) ||
+    Boolean(detail.worker && detail.worker.state !== "retired");
+  const cleanupStatus =
+    resources.some((resource) => resource.state === "failed") ||
+    detail.worker?.state === "blocked"
+      ? "Needs attention"
+      : resourceCleanup.length || lifecycleCleanup
+        ? "Pending"
+        : "Complete";
+  return (
+    <Collapsible.Root
+      className="run-disclosure cleanup-disclosure"
+      data-run-disclosure="cleanup"
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <Collapsible.DefaultTrigger>
+        Cleanup {cleanupStatus.toLowerCase()}
+        {resourceCleanup.length ? ` · ${resourceCleanup.length} pending` : ""}
+      </Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel className="options-panel">
+        {detail.worker ? (
+          <p>
+            Worker allocation: {detail.worker.state}.{" "}
+            {detail.worker.error || ""}
+          </p>
+        ) : null}
+        {resources.length ? (
+          resources.map((resource) => (
+            <LayerCard key={resource.id} className="finding">
+              <div className="cleanup-resource-heading">
+                <h3>{resource.label}</h3>
+                <StatusBadge value={resource.state} />
+              </div>
+              <p className="resource-url">
+                {resource.method} {resource.url}
+              </p>
+              <p>
+                {resource.error ||
+                  (resource.state === "complete"
+                    ? "Removal confirmed."
+                    : "Removal must be confirmed.")}
+              </p>
+            </LayerCard>
+          ))
+        ) : (
+          <p>No resources to clean up.</p>
+        )}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 
@@ -3648,7 +4205,18 @@ function copyFindingReport(
 ) {
   return navigator.clipboard
     .writeText(
-      `${finding.title}\n\nExpected: ${finding.expected}\nActual: ${finding.actual}\nSurface: ${finding.surface}\nSteps: ${finding.steps}\nVerification: ${finding.verification || "Pending"}`,
+      [
+        finding.title,
+        finding.impact ? `Impact: ${finding.impact}` : "",
+        `Expected: ${finding.expected}`,
+        `Actual: ${finding.actual}`,
+        `Surface: ${finding.surface}`,
+        `Steps: ${finding.steps}`,
+        finding.suggestedFix ? `Suggested fix: ${finding.suggestedFix}` : "",
+        `Verification: ${finding.verification || "Pending"}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     )
     .then(() => notify("Bug report copied."))
     .catch(() => notify("The browser did not permit clipboard access."));
@@ -3758,9 +4326,15 @@ function FindingAttachments({
   );
 }
 
-function FindingSummaryCard({ finding }: { finding: Finding }) {
+function FindingSummaryCard({
+  finding,
+  detail,
+}: {
+  finding: Finding;
+  detail: Detail;
+}) {
   return (
-    <section className="finding-summary">
+    <section className="finding-summary" data-finding-id={finding.id}>
       <div className="finding-summary-heading">
         <h3>
           <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
@@ -3770,7 +4344,22 @@ function FindingSummaryCard({ finding }: { finding: Finding }) {
           <StatusBadge value="suspected" />
         ) : null}
       </div>
-      <p>{finding.actual}</p>
+      <p>{finding.impact || finding.actual}</p>
+      <FindingEvidence
+        finding={finding}
+        evidence={detail.evidence}
+        expired={detail.evidenceExpired}
+      />
+      <div className="finding-summary-footer">
+        <span className="hint">
+          {finding.status === "confirmed"
+            ? "Confirmed"
+            : "Awaiting verification"}
+        </span>
+        <Link className="finding-review-link" href={`#finding/${finding.id}`}>
+          Review finding
+        </Link>
+      </div>
     </section>
   );
 }
@@ -3918,7 +4507,9 @@ function ActivityEntry({
         </span>
         {event.details ? (
           <Collapsible.Root>
-            <Collapsible.DefaultTrigger>Details</Collapsible.DefaultTrigger>
+            <Collapsible.DefaultTrigger>
+              {event.details.evidenceIds.length ? "View evidence" : "Details"}
+            </Collapsible.DefaultTrigger>
             <Collapsible.DefaultPanel className="event-details">
               {event.details.description ? (
                 <p>{event.details.description}</p>
@@ -4148,7 +4739,7 @@ function EvidenceCard({
               {facts.target}
             </span>
           ) : null}
-          {tableRow || !open ? (
+          {facts.result && (tableRow || !open) ? (
             <span className={tableRow ? "evidence-result" : "sub"}>
               {facts.result}
             </span>
@@ -4165,7 +4756,7 @@ function EvidenceCard({
           <p className="form-error">{error}</p>
         ) : loaded ? (
           <>
-            <Facts items={[["Result", facts.result]]} />
+            {facts.result ? <Facts items={[["Result", facts.result]]} /> : null}
             {loaded.observation.url &&
             loaded.observation.url !== facts.target ? (
               <Facts items={[["Page", loaded.observation.url]]} />

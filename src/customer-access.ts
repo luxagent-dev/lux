@@ -1,3 +1,4 @@
+import { isOperator } from "./account-allowances.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { database, PostgresStore } from "./postgres.ts";
@@ -54,6 +55,7 @@ export function requiredScope(
   method: string,
   path: string,
 ): (typeof scopes)[number] {
+  if (/\/operator\/logs(?:\/|$)/.test(path)) return "observe";
   if (
     method === "POST" &&
     ["/findings/search", "/findings/team", "/findings/workflow"].includes(path)
@@ -80,6 +82,11 @@ export function requiredScope(
 
 export async function createToken(store: PostgresStore, input: unknown) {
   const data = tokenSchema.parse(input);
+  ensure(
+    !data.scopes.includes("observe") || isOperator(store.owner),
+    "Operator access is required for platform logs.",
+    403,
+  );
   return store.transaction(async () => {
     const count = await store.query(
       "SELECT count(*)::int AS n FROM lux_customer_tokens WHERE owner=$1 AND revoked_at IS NULL AND expires_at>now()",

@@ -1,3 +1,5 @@
+import type { NativeFixPreparation } from "./native-execution.ts";
+import { executionSignal } from "./execution-scope.ts";
 import { RepairWorkspace } from "./repair-workspace.ts";
 import { testingInstructions } from "./agent-instructions.ts";
 import { repairTools, repairArgs, repairInstructions } from "./repair-plan.ts";
@@ -103,7 +105,7 @@ export class Runner {
   async startRun(
     agentId: string,
     scheduled = false,
-    fix?: FixPreparation | RepairPreparation,
+    fix?: FixPreparation | RepairPreparation | NativeFixPreparation,
     source: Run["source"] = scheduled ? "schedule" : "api",
     paymentMethod?: PaymentMethod,
   ): Promise<Run> {
@@ -124,10 +126,24 @@ export class Runner {
           check: savedAgent.regression,
         };
       }
+      if (!fix && savedAgent.nativeRegression) {
+        const project = await this.store.get("project", savedAgent.projectId);
+        ensure(
+          project.origin === savedAgent.nativeRegression.origin,
+          "The regression target origin changed. Save a new test for this target.",
+          409,
+        );
+        fix = {
+          snapshot: { agent: savedAgent, project },
+          nativeCheck: savedAgent.nativeRegression,
+        };
+      }
       const agent = { ...(fix?.snapshot.agent || savedAgent) },
         project =
           fix?.snapshot.project ||
           (await this.store.get("project", agent.projectId));
+      if (agent.execution === "local_worker" && agent.mode === "vanilla")
+        agent.mode = "coverage";
       if (selectedPaymentMethod(paymentMethod) === "prepaid")
         agent.maxMinutes = fundedRunMinutes(
           agent.maxMinutes,
@@ -165,6 +181,9 @@ export class Runner {
       const model = agent.model || MODEL;
       const run = await this.store.insert("run", {
         agentId,
+        ...(agent.execution === "local_worker"
+          ? { execution: "local_worker" as const }
+          : {}),
         scheduled,
         source,
         model: replay ? "No model — saved procedure replay" : model,
@@ -176,6 +195,9 @@ export class Runner {
           ...(prepaid ? { usageVersion: 3 as const } : {}),
           modelPrice: modelPrice(model),
         },
+        ...(fix && "nativeCheck" in fix
+          ? { nativeCheck: fix.nativeCheck }
+          : {}),
         ...(replay
           ? { fixCheck: replay.check, fixIndex: 0 }
           : repair
@@ -612,6 +634,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       }
   }
   async step(runId: string) {
+    executionSignal()?.throwIfAborted();
     let run = await this.store.get("run", runId);
     if (run.state === "pausing") {
       if (run.sessionId) {

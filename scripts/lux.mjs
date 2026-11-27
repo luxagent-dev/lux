@@ -1,9 +1,12 @@
 #!/usr/bin/env node
+import { resolveAdvancedCommand } from "../src/advanced-command.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 const help = `Usage: node scripts/lux.mjs <command>
 
+  launch <URL> [JSON]          Create, configure, and start in one request
+  api METHOD /path [JSON]      Call any API operation in one command
   agents                       List agents
   feed                         List suggested fixes
   findings                     List findings
@@ -12,6 +15,12 @@ const help = `Usage: node scripts/lux.mjs <command>
   pause|resume|stop <run-id>    Control a run
   message <run-id> <text>      Guide a running agent
   METHOD /path [--data JSON]   Call any public API operation
+
+To choose a model and execution in one request:
+  api PATCH /agents/<ID> '{"model":"gpt-6-luna","execution":"local_worker"}'
+To copy an agent: api POST /agents/<ID>/copy '{"name":"Copy","start":true}'
+Use execution "local_worker" with local Lux and Podman, or "openai_hosted".
+The cheapest supported model is "gpt-6-luna". No hosted fallback is started.
 
 Set LUX_API_TOKEN to your Lux API token. LUX_URL defaults to
 https://luxagent.dev. Output is JSON. --data @file reads a JSON file.
@@ -37,9 +46,44 @@ async function main() {
       throw Error(`Unknown option: ${args[index]}`);
     } else positional.push(args[index]);
   }
+  const base = new URL(process.env.LUX_URL || "https://luxagent.dev");
+  if (
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash ||
+    base.pathname !== "/"
+  )
+    throw Error("LUX_URL must be an origin without credentials or a path.");
+  if (
+    base.protocol !== "https:" &&
+    !(
+      base.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
+    )
+  )
+    throw Error("LUX_URL requires HTTPS, except for local development.");
+  const token = process.env.LUX_API_TOKEN?.trim();
+  if (!token || /\s/.test(token))
+    throw Error("Set LUX_API_TOKEN to your Lux API token.");
   const [command, target, ...rest] = positional;
   let method, path, body;
-  if (["agents", "findings", "feed"].includes(command)) {
+  const advancedText =
+    command === "launch" && options["--data"] !== undefined
+      ? `launch ${target} ${options["--data"].startsWith("@") ? await readFile(options["--data"].slice(1), "utf8") : options["--data"]}`
+      : positional.join(" ");
+  const advanced = await resolveAdvancedCommand(advancedText, async () => {
+    const response = await fetch(new URL("/api/v1/agents", base), {
+      headers: { authorization: `Bearer ${token}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+    });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error || "Could not resolve the agent.");
+    return data;
+  });
+  if (advanced) ({ method, path, body } = advanced);
+  else if (["agents", "findings", "feed"].includes(command)) {
     if (target) throw Error(`${command} does not accept an argument.`);
     method = command === "agents" ? "GET" : "POST";
     path = command === "agents" ? "/agents" : "/findings/search";
@@ -84,7 +128,7 @@ async function main() {
       throw Error("Use help to see the commands.");
     path = target;
   }
-  if (options["--data"] !== undefined) {
+  if (options["--data"] !== undefined && command !== "launch") {
     if (body !== undefined && command !== "run" && command !== "findings")
       throw Error("Use METHOD /path to supply a custom body.");
     const input = options["--data"];
@@ -94,37 +138,17 @@ async function main() {
   }
   if (method === "GET" && body !== undefined)
     throw Error("GET does not accept a body.");
-  const base = new URL(process.env.LUX_URL || "https://luxagent.dev");
-  if (
-    base.username ||
-    base.password ||
-    base.search ||
-    base.hash ||
-    base.pathname !== "/"
-  )
-    throw Error("LUX_URL must be an origin without credentials or a path.");
-  if (
-    base.protocol !== "https:" &&
-    !(
-      base.protocol === "http:" &&
-      ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
-    )
-  )
-    throw Error("LUX_URL requires HTTPS, except for local development.");
   if (!path.startsWith("/") || path.startsWith("//") || /[\\\r\n#]/.test(path))
     throw Error("Supply an API path starting with one slash.");
   const url = new URL(`/api/v1${path}`, base);
   if (url.origin !== base.origin || !url.pathname.startsWith("/api/v1/"))
     throw Error("The path must stay within the public API.");
-  const token = process.env.LUX_API_TOKEN?.trim();
-  if (!token || /\s/.test(token))
-    throw Error("Set LUX_API_TOKEN to your Lux API token.");
   const headers = {
     authorization: `Bearer ${token}`,
     "content-type": "application/json",
   };
   let key;
-  if (method === "POST") {
+  if (["POST", "PATCH"].includes(method)) {
     key = options["--idempotency-key"] || randomUUID();
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(key))
       throw Error(
@@ -132,7 +156,7 @@ async function main() {
       );
     headers["idempotency-key"] = key;
   } else if (options["--idempotency-key"])
-    throw Error("Idempotency keys apply to POST requests.");
+    throw Error("Idempotency keys apply to POST and PATCH requests.");
   let response;
   try {
     response = await fetch(url, {

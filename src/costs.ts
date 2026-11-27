@@ -1,3 +1,5 @@
+import { nativeExecution } from "./native-execution.ts";
+import { observe, annotateTelemetry } from "./observability.ts";
 import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import { runCostLimit } from "./run-limits.ts";
 import { MODEL, ensure } from "./domain.ts";
@@ -190,6 +192,19 @@ type WorkerRow = {
 };
 
 export async function runCost(store: PostgresStore, run: Run) {
+  return observe("run.cost", { runId: run.id, phase: run.phase }, async () => {
+    const cost = await calculateRunCost(store, run);
+    annotateTelemetry({
+      estimatedMicros: cost.totalEstimatedMicros,
+      costStatus: cost.status,
+      missingUsageCount: cost.unknown.length,
+      inputTokens: cost.tokens.input,
+      outputTokens: cost.tokens.output,
+    });
+    return cost;
+  });
+}
+async function calculateRunCost(store: PostgresStore, run: Run) {
   const [modelRows, workerRows, sessionRows] = await Promise.all([
     store.query(
       `SELECT session_id,turn_id,phase,model,state,input_tokens,cached_input_tokens,
@@ -290,11 +305,11 @@ export async function runCost(store: PostgresStore, run: Run) {
       chargedMinutes: row.charged_minutes,
     });
   }
-  const vanilla = run.snapshot.agent.mode === "vanilla" && !run.fixCheck;
+  const vanilla = nativeExecution(run);
   if (!workerRows.rows.length && !vanilla) unknownWorker = true;
   // The hosted sandbox has no per-session invoice endpoint. The 1 GB rate is
   // $0.03 per 20 minutes, with a five-minute minimum.
-  const sandboxMicros =
+  const legacySandboxMicros =
     vanilla && sessionRows.rows.length
       ? Math.max(
           5,
@@ -305,6 +320,28 @@ export async function runCost(store: PostgresStore, run: Run) {
           ),
         ) * 1500
       : 0;
+  // New allocations use the published 20-minute container price. Sum every
+  // attempt, including continuations and fix checks. This is an estimate, not an invoice.
+  const nativeAllocations = workerRows.rows.filter(
+    (row) => row.worker_region === "openai" && row.machine_started_at,
+  );
+  const sandboxMicros =
+    run.execution === "openai_hosted"
+      ? nativeAllocations.reduce(
+          (total, row) =>
+            total +
+            Math.max(
+              1,
+              Math.ceil(
+                (new Date(row.machine_stopped_at || Date.now()).getTime() -
+                  new Date(row.machine_started_at).getTime()) /
+                  1200000,
+              ),
+            ) *
+              30000,
+          0,
+        )
+      : legacySandboxMicros;
   const active = !["completed", "stopped", "failed"].includes(run.state);
   const budgetCents = runCostLimit(run);
   let prepaid;

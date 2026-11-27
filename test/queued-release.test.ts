@@ -44,7 +44,7 @@ if(u.origin==='https://luxagent.dev'){assert(promoted);return new Response('ok')
 assert.equal(u.origin,'https://api.vercel.com');
 if(p==='/v4/aliases/luxagent.dev')return Response.json({alias:'luxagent.dev',projectId:'project',deploymentId:promoted?'selected':'old'});
 if(p==='/v13/deployments/old')return Response.json({meta:{luxMainSha:'${production}'}});
-if(p.startsWith('/v13/deployments/'))return Response.json({id:'selected',projectId:'project',readyState:'READY',meta:{luxSourceSha:'${sha}',luxMainSha:'${mainSha}',luxWorkerImage:'registry.fly.io/lux-test@${digest}'}});
+if(p.startsWith('/v13/deployments/'))return Response.json({id:'selected',projectId:'project',readyState:'READY',meta:{luxSourceSha:'${sha}',luxMainSha:'${mainSha}',luxExecution:'openai_hosted'}});
 if(p==='/v10/projects/project/promote/selected'){promoted=true;fs.writeFileSync('promoted','yes');return new Response(null,{status:201});}
 throw Error(p);};`,
   );

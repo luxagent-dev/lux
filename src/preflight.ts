@@ -6,6 +6,7 @@ import { softwareSecretName } from "./software-plan.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { loginScopeError, usesLogin } from "./scope.ts";
 import { LOGIN_CREDENTIAL } from "./login-credentials.ts";
+import { executionCheck } from "./execution-readiness.ts";
 
 export interface PreflightCheck {
   label: string;
@@ -18,7 +19,14 @@ export async function preflight(
   agentId: string,
   credentialPresent: (project: Project, names: string[]) => Promise<boolean>,
 ) {
-  const agent = await store.get("agent", agentId);
+  const savedAgent = await store.get("agent", agentId);
+  const agent = {
+    ...savedAgent,
+    mode:
+      savedAgent.execution === "local_worker" && savedAgent.mode === "vanilla"
+        ? ("coverage" as const)
+        : savedAgent.mode,
+  };
   const project = await store.get("project", agent.projectId);
   const active = await store.active();
   const selfTestActive = activeLuxTest(active);
@@ -43,6 +51,7 @@ export async function preflight(
             .map((connection) => connection.credentialEnv),
         ].filter((name): name is string => Boolean(name));
   const checks: PreflightCheck[] = [
+    executionCheck(agent.execution),
     ...(usesLogin(agent.task) && agent.mode !== "vanilla"
       ? [
           {
@@ -65,7 +74,7 @@ export async function preflight(
                 : ("fail" as const),
             detail:
               project.origin === agent.regression.origin
-                ? `${agent.regression.steps.length} saved actions and one fixed assertion. No model calls.`
+                ? `${agent.regression.steps.length} saved actions and one expectation, checked by a native OpenAI agent.`
                 : "The regression target origin changed. Save a new test for this target.",
           },
         ]

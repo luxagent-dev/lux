@@ -76,7 +76,12 @@ async function until(check, attempts, message) {
   throw Error(message);
 }
 async function cleanup() {
-  if (receipt.runId)
+  if (
+    receipt.runId &&
+    !["completed", "stopped", "failed"].includes(
+      (await request(`/runs/${receipt.runId}`)).run.state,
+    )
+  )
     await request(
       `/runs/${receipt.runId}/control`,
       "POST",
@@ -118,7 +123,7 @@ async function cleanup() {
   assert(
     report.runs.every(
       (r) =>
-        r.worker?.state === "retired" &&
+        (!r.worker || r.worker.state === "retired") &&
         r.sessions.every((s) => s.closed) &&
         r.resources.every((r) => r.state === "complete"),
     ),
@@ -164,14 +169,20 @@ if (process.argv[2] === "cleanup") {
       ).availableUsdMicros;
       assert(
         receipt.balanceBeforeMicros >= acceptanceRunLimitMicros,
-        "Acceptance needs $0.10 in prepaid credits. No automatic purchase is made.",
+        `Acceptance needs $${(acceptanceRunLimitCents / 100).toFixed(2)} in prepaid credits. No automatic purchase is made.`,
       );
       await save();
     }
     if (!receipt.runId) {
-      // A previous deployment's cron can run for 60 seconds after promotion.
-      await setTimeout(35000);
-      await setTimeout(35000);
+      // Draining -> ready once the previous cron window has elapsed. Work
+      // between promotion and acceptance counts; old receipts wait in full.
+      const promotedAt = Date.parse(release.promotedAt);
+      const elapsed = Date.now() - promotedAt;
+      const remaining =
+        Number.isFinite(elapsed) && elapsed >= 0
+          ? Math.max(0, 70000 - elapsed)
+          : 70000;
+      if (remaining) await setTimeout(remaining);
       const test = await request(
         "/tests",
         "POST",
@@ -196,11 +207,12 @@ if (process.argv[2] === "cleanup") {
           projectId: receipt.projectId,
           additionalOrigins: [canonicalOrigin],
           name: prefix,
-          mode: "coverage",
+          mode: "vanilla",
           role: "Read-only homepage tester",
-          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save browser evidence and one passed or failed coverage result. Continue only read-only checks on this page until the operator stops the run. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
+          task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save a small PNG screenshot of the main heading and navigation as /workspace/outputs/homepage.png and a factual observation including the actual browser URL and main heading as /workspace/outputs/homepage.txt, then return an empty findings report with any access blockers. Finish promptly. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
           maxActions: 20,
-          maxMinutes: 10,
+          // Creation and browser approval use separate minute-based dispatch ticks.
+          maxMinutes: 2,
           maxCostCents: acceptanceRunLimitCents,
           maxFindings: 1,
           intervalMinutes: 0,
@@ -250,72 +262,75 @@ if (process.argv[2] === "cleanup") {
         async () => {
           const r = await request(`/runs/${run.id}`);
           assert(
-            !["failed", "blocked", "stopped", "completed"].includes(
-              r.run.state,
-            ),
-            `Run ended before operator Stop: ${r.run.state}.`,
+            !["failed", "blocked"].includes(r.run.state),
+            `Native acceptance failed: ${r.run.state}.`,
           );
+          assert.equal(r.run.execution, "openai_hosted");
+          assert.equal(r.cost.workerAttempts.length, 1);
           assert(
-            !r.coverage.some((c) => c.status === "failed"),
-            "The homepage check failed.",
+            r.cost.workerAttempts.every((a) => !a.machineId),
+            "A native run allocated a worker.",
           );
+          let savedObservation, savedScreenshot;
+          for (const artifact of r.evidence.filter(
+            (e) => e.kind === "agent_artifact",
+          )) {
+            const observed = await request(`/evidence/${artifact.id}`);
+            if (observed.action?.path === "/workspace/outputs/homepage.txt")
+              savedObservation = observed;
+            if (observed.action?.path === "/workspace/outputs/homepage.png")
+              savedScreenshot = observed;
+          }
           return (
-            r.coverage.some(
-              (c) => c.status === "passed" && c.evidenceIds.length,
-            ) &&
-            r.evidence.some((e) => e.kind === "browser") &&
-            r
+            savedObservation &&
+            savedScreenshot && { ...r, savedObservation, savedScreenshot }
           );
         },
-        90,
-        "No passed browser check was saved within fifteen minutes.",
+        30,
+        "No native browser artifact was retained within five minutes.",
       );
-      const machineId = report.cost.workerAttempts.at(-1)?.machineId;
-      assert(machineId, "The run has no worker identity.");
-      assert.match(process.env.FLY_APP, /^lux-[a-z0-9-]+$/);
-      assert(process.env.FLY_API_TOKEN, "Missing Fly read access.");
-      const workerResponse = await fetch(
-        `https://api.machines.dev/v1/apps/${process.env.FLY_APP}/machines/${encodeURIComponent(machineId)}`,
-        {
-          headers: { authorization: `Bearer ${process.env.FLY_API_TOKEN}` },
-          redirect: "error",
-          signal: AbortSignal.timeout(30000),
-        },
-      );
-      assert(
-        workerResponse.ok,
-        `Worker inspection failed (${workerResponse.status}).`,
-      );
-      const machine = await workerResponse.json();
-      receipt.workerImage = {
-        machineId,
-        digest: machine.image_ref?.digest,
-        sourceSha:
-          machine.image_ref?.labels?.["org.opencontainers.image.revision"],
-      };
-      await save();
-      assert.equal(
-        machine.config?.metadata?.lux_run,
-        run.id,
-        "Worker ownership does not match.",
-      );
-      assert.equal(
-        receipt.workerImage.digest,
-        release.image.split("@")[1],
-        "The worker image does not match the checked release.",
-      );
-      assert.equal(
-        receipt.workerImage.sourceSha,
-        release.sha,
-        "The worker source does not match the checked release.",
-      );
-      const evidence = report.evidence.find((e) => e.kind === "browser");
-      const observed = await request(`/evidence/${evidence.id}`);
+      assert(report.run.sessionId, "The native run has no session identity.");
+      receipt.execution = report.run.execution;
+      receipt.sessionId = report.run.sessionId;
+      const observed = report.savedObservation;
       assert.equal(
         new URL(observed.observation.url).origin,
-        "https://luxagent.dev",
+        new URL(release.url).origin,
       );
-      receipt.evidenceId = evidence.id;
+      assert(
+        typeof observed.observation.body === "string" &&
+          observed.observation.body.includes(canonicalOrigin),
+        "The saved browser observation has no canonical URL.",
+      );
+      assert(
+        observed.observation.body
+          .replace(/\s+/g, " ")
+          .includes("Find bugs in your web app."),
+        "The saved observation has no homepage heading.",
+      );
+      assert.equal(
+        report.run.vanillaResult?.blockers?.length || 0,
+        0,
+        "The native agent reported an access blocker.",
+      );
+      const screenshot = report.savedScreenshot.observation.screenshot;
+      assert.equal(
+        screenshot?.mediaType,
+        "image/png",
+        "The native browser screenshot is missing.",
+      );
+      assert(typeof screenshot.data === "string");
+      const image = Buffer.from(screenshot.data, "base64");
+      assert(
+        image.length <= 120000 &&
+          image
+            .subarray(0, 8)
+            .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+        "The native screenshot is invalid.",
+      );
+      await writeFile("native-acceptance.png", image);
+      receipt.screenshotEvidenceId = report.savedScreenshot.id;
+      receipt.evidenceId = observed.id;
       receipt.coverage = report.coverage;
       receipt.observation = {
         url: observed.observation.url,
@@ -325,8 +340,7 @@ if (process.argv[2] === "cleanup") {
     }
     if (!receipt.recordsRemoved) await cleanup();
     const stopped = await request(`/runs/${run.id}`);
-    assert.equal(stopped.run.state, "stopped");
-    assert.equal(stopped.run.stopReason, "Stopped by user");
+    assert(["stopped", "completed"].includes(stopped.run.state));
     const cost = await until(
       async () => {
         const c = await request(`/runs/${run.id}/cost`);
@@ -344,8 +358,12 @@ if (process.argv[2] === "cleanup") {
       assert(
         Number.isSafeInteger(cost.totalEstimatedMicros) &&
           cost.totalEstimatedMicros >= 0 &&
-          cost.totalEstimatedMicros <= acceptanceRunLimitMicros,
-        "Acceptance usage exceeded its $0.10 projected limit.",
+          cost.totalEstimatedMicros <=
+            Math.min(
+              acceptanceRunLimitMicros,
+              cost.budgetMicros ?? acceptanceRunLimitMicros,
+            ),
+        `Acceptance usage exceeded its $${(acceptanceRunLimitCents / 100).toFixed(2)} projected limit.`,
       );
       await setTimeout(35000);
       await setTimeout(35000);
@@ -396,13 +414,51 @@ if (process.argv[2] === "cleanup") {
         completedAt: new Date().toISOString(),
       });
     }
+    if (process.env.FLY_APP && process.env.FLY_API_TOKEN) {
+      assert.match(process.env.FLY_APP, /^lux-[a-z0-9-]+$/);
+      const response = await fetch(
+        `https://api.machines.dev/v1/apps/${process.env.FLY_APP}/machines`,
+        {
+          headers: { authorization: `Bearer ${process.env.FLY_API_TOKEN}` },
+          signal: AbortSignal.timeout(10000),
+          redirect: "error",
+        },
+      );
+      assert(response.ok, `Retired worker audit failed (${response.status}).`);
+      const machines = await response.json();
+      assert(Array.isArray(machines));
+      const workers = machines.filter(
+        (machine) =>
+          machine.state !== "destroyed" && machine.config?.metadata?.lux_run,
+      );
+      assert.equal(workers.length, 0, "Legacy Fly workers still need cleanup.");
+      receipt.remainingFlyWorkers = 0;
+    }
     await save();
     console.log(JSON.stringify(receipt));
   } catch (error) {
+    receipt.passed = false;
     receipt.error = error.message;
     await save();
     throw error;
   } finally {
-    if (!receipt.recordsRemoved) await cleanup();
+    try {
+      if (!receipt.recordsRemoved) await cleanup();
+    } finally {
+      if (!receipt.passed && receipt.runId) {
+        try {
+          const cost = await request(`/runs/${receipt.runId}/cost`);
+          assert(
+            Number.isSafeInteger(cost.totalEstimatedMicros) &&
+              cost.totalEstimatedMicros >= 0,
+          );
+          receipt.estimatedMicros = cost.totalEstimatedMicros;
+          receipt.meteringUnknown = cost.meteringUnknown;
+        } catch (error) {
+          receipt.costReadError = error.message;
+        }
+        await save();
+      }
+    }
   }
 }

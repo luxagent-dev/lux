@@ -1,14 +1,15 @@
+import { log } from "./operational-logs.ts";
+import { observe } from "./observability.ts";
 import {
   enqueueAutomaticRepairs,
   enqueueRepairFeedback,
 } from "./repair-dispatch.ts";
-import { runLimits, runCostLimit } from "./run-limits.ts";
+import { runCostLimit } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
-import { unseal } from "./secrets.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
 import { ensure, type Run } from "./domain.ts";
@@ -22,6 +23,9 @@ import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 import { deliverSlackRunThreads } from "./slack-run-threads.ts";
 import { deleteExpiredEvidence } from "./evidence-retention.ts";
 import { dispatchVanilla } from "./vanilla.ts";
+import { localRuntime } from "./runtime.ts";
+import { unseal } from "./secrets.ts";
+import { runLimits } from "./run-limits.ts";
 
 export function workerExitMessage(machine?: WorkerMachine | null) {
   const exit = machine?.events?.find((event) => event.type === "exit")?.request
@@ -98,6 +102,15 @@ export async function dispatch(
   injectedAPI?: AgentsAPI,
   startWork = true,
 ) {
+  return observe("dispatch", {}, () =>
+    dispatchLocked(host, injectedAPI, startWork),
+  );
+}
+async function dispatchLocked(
+  host?: WorkerHost,
+  injectedAPI?: AgentsAPI,
+  startWork = true,
+) {
   const client = await database().connect();
   try {
     // A transaction pins the backend when the database URL uses transaction pooling.
@@ -132,8 +145,8 @@ async function dispatchCurrent(
     started = Date.now();
   try {
     await deleteExpiredEvidence(1);
-  } catch {
-    console.error("Evidence retention needs another attempt.");
+  } catch (error) {
+    log.error("Evidence retention needs another attempt.", error);
   }
   const workers = host || (await workerHost());
   await pool.query(
@@ -163,8 +176,8 @@ async function dispatchCurrent(
         const repairStore = new PostgresStore(row.owner);
         await enqueueAutomaticRepairs(repairStore);
         await enqueueRepairFeedback(repairStore);
-      } catch {
-        console.error("Automatic fix admission needs review.");
+      } catch (error) {
+        log.error("Automatic fix admission needs review.", error);
       }
     }
   }
@@ -182,53 +195,100 @@ async function dispatchCurrent(
         await settleReservation(store, run.id, job.attempt_id);
         continue;
       }
-      const expired = new Date(job.expires_at).getTime() <= Date.now();
+      const local = run.execution === "local_worker";
+      if (local)
+        ensure(
+          localRuntime(),
+          "Local workers require a local Lux instance.",
+          503,
+        );
       if (
         job.state === "queued" &&
-        ["stopping", "completed", "stopped"].includes(run.state)
+        (!local ||
+          ["stopping", "cleaning", "completed", "stopped", "failed"].includes(
+            run.state,
+          ))
       ) {
         await store.transaction(async () => {
           const changed = await store.query(
-            "UPDATE lux_jobs SET state='retired',token_hash='' WHERE run_id=$1 AND attempt_id=$2 AND state='queued' RETURNING run_id",
+            "UPDATE lux_jobs SET state='retired',token_hash='',token_box='' WHERE run_id=$1 AND attempt_id=$2 AND state='queued' RETURNING run_id",
             [run.id, job.attempt_id],
           );
           if (!changed.rowCount) return;
           await removeSettledRpc(store, run.id);
-          await store.update("run", run.id, { state: "stopped" });
+          if (!["completed", "stopped", "failed"].includes(run.state)) {
+            if (!["stopping", "cleaning"].includes(run.state))
+              await store.update("run", run.id, { state: "stopping" });
+            await store.update("run", run.id, {
+              state: "stopped",
+              completedAt: new Date().toISOString(),
+              stopReason: local
+                ? "Stopped by user"
+                : "Worker execution retired. Start a new hosted run.",
+            });
+          }
           await settleReservation(store, run.id, job.attempt_id);
         });
         continue;
       }
-      if (job.state === "queued" && !expired) {
+      if (
+        !local &&
+        ![
+          "stopping",
+          "cleaning",
+          "completed",
+          "stopped",
+          "failed",
+          "blocked",
+        ].includes(run.state)
+      ) {
+        await store.update("run", run.id, {
+          state: "stopping",
+          stopReason: "Worker execution retired. Cleanup is pending.",
+        });
+        run.state = "stopping";
+      }
+      const expired = new Date(job.expires_at).getTime() <= Date.now();
+      if (local && job.state === "queued" && !expired) {
         if (!startWork) continue;
+        // Persist the launch claim before creating compute. An uncertain response
+        // is reconciled by run/attempt metadata, never by repeating creation.
+        ensure(
+          localRuntime(),
+          "Local workers require a local Lux instance.",
+          503,
+        );
         const claimed = await store.transaction(async () => {
           if (!run.fixCheck) await accountProvider(store, false, run);
           await store.query(
             "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
           );
-          const count = (
-            await store.query(
-              "SELECT count(*)::int AS count FROM lux_jobs WHERE state IN ('launching','active','retiring')",
-            )
-          ).rows[0]!.count;
-          const cap = Number(process.env.LUX_MAX_MACHINES || 10);
+          const count = Number(
+            (
+              await store.query(
+                "SELECT count(*)::int AS count FROM lux_jobs WHERE state IN ('launching','active','retiring')",
+              )
+            ).rows[0]!.count,
+          );
+          const cap = Number(process.env.LUX_MAX_MACHINES || 1);
           ensure(
             Number.isInteger(cap) && cap > 0 && cap <= 100,
             "Invalid machine limit.",
             503,
           );
           if (count >= cap) return false;
-          const changed = await store.query(
-            "UPDATE lux_jobs SET state='launching',started_at=now() WHERE run_id=$1 AND state='queued' RETURNING run_id",
-            [run.id],
+          const result = await store.query(
+            "UPDATE lux_jobs SET state='launching',started_at=now() WHERE run_id=$1 AND attempt_id=$2 AND state='queued' RETURNING run_id",
+            [run.id, job.attempt_id],
           );
-          if (!changed.rowCount) return false;
-          const expiresAt = Date.now() + (runLimits(run).minutes + 10) * 60000;
+          if (!result.rowCount) return false;
+          job.expires_at = new Date(
+            Date.now() + (runLimits(run).minutes + 10) * 60000,
+          );
           await store.query(
             "UPDATE lux_jobs SET expires_at=$2 WHERE run_id=$1",
-            [run.id, new Date(expiresAt)],
+            [run.id, job.expires_at],
           );
-          job.expires_at = new Date(expiresAt);
           await store.update("run", run.id, {
             deadline: Date.now() + runLimits(run).minutes * 60000,
           });
@@ -236,25 +296,39 @@ async function dispatchCurrent(
         });
         if (!claimed) continue;
         // Never retry creation after an uncertain response. Reconcile by metadata.
-        const machine = await workers.create(
-          run.id,
-          job.attempt_id,
-          unseal(job.token_box, run.id),
-          new Date(job.expires_at).getTime(),
+        const machine = await observe(
+          "worker.create",
+          { runId: run.id, attemptId: job.attempt_id },
+          () =>
+            workers.create(
+              run.id,
+              job.attempt_id,
+              unseal(job.token_box, run.id),
+              new Date(job.expires_at).getTime(),
+            ),
         );
         await store.query(
           "UPDATE lux_jobs SET machine_id=$2,state='active' WHERE run_id=$1",
           [run.id, machine.id],
         );
         await store.query(
-          `UPDATE lux_reservations SET machine_id=$3,
-            machine_started_at=COALESCE(machine_started_at,now())
-           WHERE owner=$1 AND attempt_id=$2`,
+          "UPDATE lux_reservations SET machine_id=$3,machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND attempt_id=$2",
           [job.owner, job.attempt_id, machine.id],
         );
-      } else {
+        processed++;
+        continue;
+      }
+      {
         let machine = job.machine_id
-          ? await workers.get(job.machine_id)
+          ? await observe(
+              "worker.inspect",
+              {
+                runId: run.id,
+                attemptId: job.attempt_id,
+                machineId: job.machine_id,
+              },
+              () => workers.get(job.machine_id),
+            )
           : (await workers.list()).find(
               (m) =>
                 m.config.metadata?.lux_run === run.id &&
@@ -308,7 +382,16 @@ async function dispatchCurrent(
             [run.id],
           );
           // Remove compute before any model request can delay this invocation.
-          if (machine) await workers.destroy(machine, run.id, job.attempt_id);
+          if (machine)
+            await observe(
+              "worker.destroy",
+              {
+                runId: run.id,
+                attemptId: job.attempt_id,
+                machineId: machine.id,
+              },
+              () => workers.destroy(machine!, run.id, job.attempt_id),
+            );
           if (machine)
             await store.query(
               `UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,now())
@@ -459,8 +542,8 @@ async function dispatchCurrent(
   }
   try {
     await dispatchVanilla(5, startWork, injectedAPI);
-  } catch {
-    console.error("Hosted agent dispatch needs another attempt.");
+  } catch (error) {
+    log.error("Hosted agent dispatch needs another attempt.", error);
   }
   // Reconcile workers first. Rotate failed test cleanups so one unresolved
   // target cannot prevent other tests from being cleaned up.
@@ -475,18 +558,14 @@ async function dispatchCurrent(
     try {
       await cleanupTest(new PostgresStore(row.owner), row.id);
     } catch (error) {
-      console.error(
-        "Test cleanup needs another attempt",
-        row.id,
-        error instanceof Error ? error.name : "Error",
-      );
+      log.error("Test cleanup needs another attempt", row.id, error);
     }
   }
   if (Date.now() - started < 30000)
     try {
       await deleteExpiredEvidence(4);
-    } catch {
-      console.error("Evidence retention needs another attempt.");
+    } catch (error) {
+      log.error("Evidence retention needs another attempt.", error);
     }
   const deleted = await pool.query(
     "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND value IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) LIMIT 20",
@@ -512,39 +591,39 @@ async function dispatchCurrent(
         const run = await account.get("run", row.run_id);
         await refreshPrepaidUsage(account, run, injectedAPI);
         await settlePrepaid(account, run);
-      } catch {
-        console.error("Prepaid settlement needs another attempt.");
+      } catch (error) {
+        log.error("Prepaid settlement needs another attempt.", error);
       }
     }
     try {
       await deliverPrepaidUsage(new PostgresStore("__billing__"));
-    } catch {
-      console.error("Metronome usage delivery needs another attempt.");
+    } catch (error) {
+      log.error("Metronome usage delivery needs another attempt.", error);
     }
   }
   if (startWork && Date.now() - started < 40000)
     try {
       await checkCostAlerts(3, pool, started + 50000);
-    } catch {
-      console.error("Cost alert check needs another attempt.");
+    } catch (error) {
+      log.error("Cost alert check needs another attempt.", error);
     }
   if (startWork && Date.now() - started < 45000)
     try {
       await deliverPendingWebhooks(3, started + 55000);
-    } catch {
-      console.error("Webhook delivery needs another attempt.");
+    } catch (error) {
+      log.error("Webhook delivery needs another attempt.", error);
     }
   if (startWork && Date.now() - started < 50000)
     try {
       await deliverDiscordRunThreads(1);
-    } catch {
-      console.error("Discord run threads need another attempt.");
+    } catch (error) {
+      log.error("Discord run threads need another attempt.", error);
     }
   if (startWork && Date.now() - started < 50000)
     try {
       await deliverSlackRunThreads(1);
-    } catch {
-      console.error("Slack run threads need another attempt.");
+    } catch (error) {
+      log.error("Slack run threads need another attempt.", error);
     }
   return { processed };
 }

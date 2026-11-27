@@ -1,3 +1,4 @@
+import { log } from "../../../../../src/operational-logs.ts";
 import { after } from "next/server";
 import { parseSlackAction } from "../../../../../src/slack-interaction";
 import { failure } from "../../../../../src/hosted-api";
@@ -71,8 +72,8 @@ export async function POST(request: Request) {
           signal: AbortSignal.timeout(10000),
           maxBytes: 0,
         });
-      } catch {
-        console.error("Slack action response failed");
+      } catch (error) {
+        log.error("Slack action response failed", error);
       }
     });
     return new Response(null, { status: 200 });

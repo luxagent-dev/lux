@@ -1,3 +1,5 @@
+import { agentSettingsRevision } from "./agent-settings.ts";
+import { evaluateRunCleanup } from "./run-cleanup.ts";
 import {
   accountLimitsSchema,
   customerTestSchema,
@@ -40,20 +42,13 @@ export async function runCleanup(store: PostgresStore, id: string) {
       [store.owner, id],
     )
   ).rows;
-  const run = worker ? undefined : await store.get("run", id);
-  const computeRemoved = worker
-    ? worker.state === "retired"
-    : run?.snapshot.agent.mode === "vanilla" &&
-      ["completed", "stopped", "failed"].includes(run.state) &&
-      !run.sessionCreating;
+  const run = await store.get("run", id);
   return {
     worker,
     resources,
     sessions,
-    cleanupComplete:
-      computeRemoved &&
-      sessions.every((s) => s.closed) &&
-      resources.every((r) => r.state === "complete"),
+    cleanupComplete: evaluateRunCleanup(run, worker, sessions, resources)
+      .cleanupComplete,
   };
 }
 
@@ -238,6 +233,16 @@ export async function customerLifecycle(
   const entity = path.match(/^\/api\/(projects|agents)(?:\/([a-f0-9-]{36}))?$/);
   if (entity && method === "GET") {
     const kind = entity[1] === "projects" ? "project" : "agent";
+    if (kind === "agent" && entity[2]) {
+      const agent = await store.get("agent", entity[2]);
+      const project = await store.get("project", agent.projectId);
+      return Response.json(agent, {
+        headers: {
+          "Cache-Control": "no-store",
+          ETag: `"${agentSettingsRevision(agent, project.origin)}"`,
+        },
+      });
+    }
     return send(
       entity[2] ? await store.get(kind, entity[2]) : await store.list(kind),
     );

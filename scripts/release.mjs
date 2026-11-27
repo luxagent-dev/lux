@@ -40,47 +40,12 @@ const current = (productionMainSha) =>
     productionMainSha,
   });
 const selection = await current();
-const app = process.env.FLY_APP;
-assert.match(app, /^lux-[a-z0-9-]+$/);
-for (const key of [
-  "FLY_API_TOKEN",
-  "VERCEL_TOKEN",
-  "VERCEL_ORG_ID",
-  "VERCEL_PROJECT_ID",
-])
+for (const key of ["VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID"])
   assert(process.env[key], `Missing ${key}.`);
 const saveReceipt = () =>
   writeFile("release-receipt.json", JSON.stringify(receipt, null, 2) + "\n");
 let receipt;
 if (mode === "prepare") {
-  const tested = JSON.parse(
-    await readFile("test-results/checked-worker.json", "utf8"),
-  );
-  assert.equal(tested.sha, sha);
-  const testedWorkerId = run("podman", [
-    "image",
-    "inspect",
-    "--format",
-    "{{.Id}}",
-    tested.image,
-  ]);
-  assert.equal(testedWorkerId, tested.image);
-  assert.match(testedWorkerId, /^(sha256:)?[a-f0-9]{64}$/);
-  const tag = `registry.fly.io/${app}:main-${sha}`;
-  run("podman", ["tag", testedWorkerId, tag]);
-  run(
-    "podman",
-    ["login", "registry.fly.io", "--username", "x", "--password-stdin"],
-    process.env.FLY_API_TOKEN,
-  );
-  try {
-    run("podman", ["push", "--digestfile", "/tmp/lux-release-digest", tag]);
-  } finally {
-    run("podman", ["logout", "registry.fly.io"]);
-  }
-  const digest = (await readFile("/tmp/lux-release-digest", "utf8")).trim();
-  assert.match(digest, /^sha256:[a-f0-9]{64}$/);
-  const image = `registry.fly.io/${app}@${digest}`;
   await current();
   const output = run("vercel", [
     "deploy",
@@ -88,17 +53,13 @@ if (mode === "prepare") {
     "--skip-domain",
     "--yes",
     "--env",
-    `FLY_IMAGE=${image}`,
-    "--env",
     `LUX_BILLING_MODE=${releasePaymentMethod()}`,
-    "--build-env",
-    `FLY_IMAGE=${image}`,
     "--meta",
     `luxSourceSha=${sha}`,
     "--meta",
     `luxMainSha=${mainSha}`,
     "--meta",
-    `luxWorkerImage=${image}`,
+    "luxExecution=openai_hosted",
   ]);
   const url = output
     .split(/\s+/)
@@ -106,9 +67,8 @@ if (mode === "prepare") {
   assert(url, "No deployment URL was returned.");
   receipt = {
     sha,
-    image,
+    execution: "openai_hosted",
     url,
-    testedWorkerId,
     checkRunId,
     promoted: false,
     canonicalVerified: false,
@@ -122,10 +82,9 @@ if (mode === "prepare") {
   assert.equal(receipt.checkRunId, checkRunId);
   assert.equal(receipt.mainSha, mainSha);
   assert.equal(receipt.queueOwner, process.env.GITHUB_RUN_ID);
-  assert.match(receipt.testedWorkerId, /^(sha256:)?[a-f0-9]{64}$/);
-  assert(receipt.image.startsWith(`registry.fly.io/${app}@sha256:`));
+  assert.equal(receipt.execution, "openai_hosted");
 }
-const { image, url } = receipt;
+const { url } = receipt;
 await saveReceipt();
 // The CLI summary omits metadata. Check the full deployment before promotion.
 const vercelRequest = async (path, method = "GET") => {
@@ -145,7 +104,7 @@ const detail = await vercelRequest(`/v13/deployments/${new URL(url).hostname}`);
 assert.equal(detail.readyState, "READY");
 assert.equal(detail.projectId, process.env.VERCEL_PROJECT_ID);
 assert.equal(detail.meta.luxSourceSha, sha);
-assert.equal(detail.meta.luxWorkerImage, image);
+assert.equal(detail.meta.luxExecution, "openai_hosted");
 assert.equal(detail.meta.luxMainSha, mainSha);
 Object.assign(receipt, { deploymentId: detail.id });
 await saveReceipt();
@@ -171,7 +130,11 @@ await vercelRequest(
   `/v10/projects/${encodeURIComponent(process.env.VERCEL_PROJECT_ID)}/promote/${encodeURIComponent(detail.id)}`,
   "POST",
 );
-Object.assign(receipt, { deploymentId: detail.id, promoted: true });
+Object.assign(receipt, {
+  deploymentId: detail.id,
+  promoted: true,
+  promotedAt: new Date().toISOString(),
+});
 await saveReceipt();
 let alias;
 const expiresAt = Date.now() + 60000;
@@ -203,7 +166,7 @@ await saveReceipt();
 console.log(
   JSON.stringify({
     sha,
-    image,
+    execution: "openai_hosted",
     deploymentId: detail.id,
     canonicalURL: "https://luxagent.dev",
   }),

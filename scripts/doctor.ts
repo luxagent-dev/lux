@@ -1,3 +1,6 @@
+import { operationalTelemetry } from "../src/observability.ts";
+import { operationalLogs } from "../src/operational-logs.ts";
+import { operatorLogsStatus } from "../src/operator-logs.ts";
 import { missingServices } from "../src/hosted-runs.ts";
 
 const mode = process.argv[2];
@@ -50,7 +53,18 @@ console.log(
     : "Cost limits: invalid. Use 1 to 100 machines and a positive whole number of monthly minutes.",
 );
 
+console.log(`Operational telemetry: ${operationalTelemetry().status().state}`);
+console.log(`Operational logs: ${operationalLogs().status().state}`);
+console.log(
+  `Owner log search: ${operatorLogsStatus().searchConfigured ? "configured" : "set AXIOM_QUERY_TOKEN for API searches; use Axiom for browser searches"}`,
+);
+console.log(
+  `External cron heartbeat: ${process.env.LUX_CRON_HEARTBEAT_URL ? "configured" : "disabled"}`,
+);
+
 if (
+  operationalTelemetry().status().state === "invalid" ||
+  operationalLogs().status().state === "invalid" ||
   major < 24 ||
   !limitsValid ||
   (mode === "--verify" && !testDatabaseReady) ||

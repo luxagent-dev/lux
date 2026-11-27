@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
@@ -44,7 +45,7 @@ export function Repairs({
   const load = async () => {
     const value = await request<Status>(`/api/projects/${projectId}/repairs`);
     setStatus(value);
-    setSettings(value.settings);
+    setSettings((current) => current || value.settings);
   };
   useEffect(() => {
     let current = true;
@@ -91,9 +92,17 @@ export function Repairs({
       (a) => !findingId || a.repair.findingId === findingId,
     ) || [];
   const latest = attempts[0];
+  const canRetry = Boolean(
+    findingId &&
+    latest &&
+    !latest.result &&
+    !latest.publicationPending &&
+    ["completed", "stopped", "failed", "blocked"].includes(latest.state) &&
+    latest.repair.revision < 3,
+  );
   return (
     <LayerCard className="panel repair-panel">
-      <h3>Hexmix fixes</h3>
+      <h3>{findingId ? "Fix" : "Hexmix fixes"}</h3>
       {status ? (
         <Button
           variant="secondary"
@@ -104,121 +113,133 @@ export function Repairs({
         </Button>
       ) : null}
       {settings ? (
-        <form
-          className="repair-settings"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void act(() =>
-              request(`/api/projects/${projectId}/repairs`, "PUT", {
-                ...settings,
-                installationId:
-                  settings.installationId || installations[0]?.installation_id,
-              }),
-            );
-          }}
-        >
-          <Checkbox
-            label="Create draft PRs for new confirmed bugs"
-            checked={settings.enabled}
-            onCheckedChange={(value) =>
-              setSettings({ ...settings, enabled: value === true })
-            }
-            disabled={busy}
-          />
-          {installations.length ? (
-            <label className="repair-account">
-              GitHub account
-              <select
-                value={String(
-                  settings.installationId ||
-                    installations[0]?.installation_id ||
-                    "",
-                )}
-                onChange={(event) =>
-                  setSettings({
-                    ...settings,
-                    installationId: Number(event.target.value),
-                  })
-                }
-              >
-                {installations.map((item) => (
-                  <option
-                    key={item.installation_id}
-                    value={String(item.installation_id)}
-                  >
-                    {item.account_login}
-                  </option>
-                ))}
-              </select>
-            </label>
+        <Collapsible.Root defaultOpen={!findingId}>
+          {findingId ? (
+            <Collapsible.DefaultTrigger>
+              Fix settings
+            </Collapsible.DefaultTrigger>
           ) : null}
-          <div className="repair-limits">
-            <Input
-              label="Minutes per fix"
-              type="number"
-              min={1}
-              max={20}
-              value={settings.maxMinutes}
-              onChange={(event) =>
-                setSettings({
-                  ...settings,
-                  maxMinutes: Number(event.target.value),
-                })
-              }
-            />
-            <Input
-              label="Projected cost limit per fix (cents)"
-              type="number"
-              min={1}
-              max={500}
-              value={settings.maxCostCents}
-              onChange={(event) =>
-                setSettings({
-                  ...settings,
-                  maxCostCents: Number(event.target.value),
-                })
-              }
-            />
-          </div>
-          <p className="hint">
-            gholtzap/hexmix · Up to 3 automatic fixes per day. You control
-            merges.
-          </p>
-          <div className="actions">
-            <Button type="submit" variant="secondary" disabled={busy}>
-              Save fix settings
-            </Button>
-            {!installations.length ? (
-              <a href="/api/integrations/github/start">Connect GitHub</a>
-            ) : null}
-          </div>
-        </form>
+          <Collapsible.DefaultPanel>
+            <form
+              className="repair-settings"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void act(() =>
+                  request(`/api/projects/${projectId}/repairs`, "PUT", {
+                    ...settings,
+                    installationId:
+                      settings.installationId ||
+                      installations[0]?.installation_id,
+                  }),
+                );
+              }}
+            >
+              <Checkbox
+                label="Create draft PRs for new confirmed bugs"
+                checked={settings.enabled}
+                onCheckedChange={(value) =>
+                  setSettings({ ...settings, enabled: value === true })
+                }
+                disabled={busy}
+              />
+              {installations.length ? (
+                <label className="repair-account">
+                  GitHub account
+                  <select
+                    value={String(
+                      settings.installationId ||
+                        installations[0]?.installation_id ||
+                        "",
+                    )}
+                    onChange={(event) =>
+                      setSettings({
+                        ...settings,
+                        installationId: Number(event.target.value),
+                      })
+                    }
+                  >
+                    {installations.map((item) => (
+                      <option
+                        key={item.installation_id}
+                        value={String(item.installation_id)}
+                      >
+                        {item.account_login}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <div className="repair-limits">
+                <Input
+                  label="Minutes per fix"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={settings.maxMinutes}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      maxMinutes: Number(event.target.value),
+                    })
+                  }
+                />
+                <Input
+                  label="Projected cost limit per fix (cents)"
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={settings.maxCostCents}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      maxCostCents: Number(event.target.value),
+                    })
+                  }
+                />
+              </div>
+              <p className="hint">
+                gholtzap/hexmix · Up to 3 automatic fixes per day.
+              </p>
+              <div className="actions">
+                <Button type="submit" variant="secondary" disabled={busy}>
+                  Save fix settings
+                </Button>
+                {!installations.length ? (
+                  <a href="/api/integrations/github/start">Connect GitHub</a>
+                ) : null}
+              </div>
+            </form>
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
       ) : !error ? (
         <p>Loading fix settings…</p>
       ) : null}
-      {findingId && settings?.enabled && !latest ? (
-        <Button
-          disabled={busy}
-          onClick={() =>
-            void act(() =>
-              request(`/api/findings/${findingId}/repair`, "POST", {}),
-            )
-          }
-        >
-          Create draft fix
-        </Button>
+      {status &&
+      ((!latest && findingId && status.settings.enabled) || canRetry) ? (
+        <p className="hint">
+          {status.settings.maxMinutes}-minute limit · $
+          {(status.settings.maxCostCents / 100).toFixed(2)} projected cost limit
+        </p>
+      ) : null}
+      {findingId && status?.settings.enabled && !latest ? (
+        <div className="repair-create-action">
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void act(() =>
+                request(`/api/findings/${findingId}/repair`, "POST", {}),
+              )
+            }
+          >
+            Create draft fix
+          </Button>
+        </div>
       ) : null}
       {latest ? (
         <div className="repair-result">
           <StatusBadge value={latest.result?.state || latest.state} />
           <a href={`#run/${latest.id}`}>View fix run</a>
-          {findingId &&
-          !latest.result &&
-          !latest.publicationPending &&
-          ["completed", "stopped", "failed", "blocked"].includes(
-            latest.state,
-          ) &&
-          latest.repair.revision < 3 ? (
+          {canRetry ? (
             <Button
               disabled={busy}
               onClick={() =>
@@ -237,14 +258,14 @@ export function Repairs({
               <a href={latest.result.url} target="_blank" rel="noreferrer">
                 PR #{latest.result.number}
               </a>
-              <a
+              <LinkButton
                 href={reviewPath(
                   latest.repair.repository,
                   String(latest.result.number),
                 )}
               >
                 Review fix
-              </a>
+              </LinkButton>
             </>
           ) : null}
           {latest.error ? (

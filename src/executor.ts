@@ -1,3 +1,4 @@
+import { executionSignal } from "./execution-scope.ts";
 import { runLimits } from "./run-limits.ts";
 import {
   screenshotSchema,
@@ -46,6 +47,7 @@ interface Identity {
   pending: Set<Promise<void>>;
   dialogs: Map<Page, Dialog>;
   dialogReady?: () => void;
+  signal?: AbortSignal;
 }
 export class Executor {
   store: Storage;
@@ -194,6 +196,7 @@ export class Executor {
     countAction = true,
     body = "",
   ) {
+    executionSignal()?.throwIfAborted();
     if (countAction) await this.store.reserveAction(run.id, cleanup);
     const current = await this.currentRun(run.id, countAction);
     ensure(
@@ -472,7 +475,9 @@ export class Executor {
     run: Run,
     name: string,
   ): Promise<{ page: Page; identity: Identity }> {
+    executionSignal()?.throwIfAborted();
     const identity = this.identity(run, name);
+    identity.signal = executionSignal();
     const network = this.network.get(run.id) ?? { requests: 0, bytes: 0 };
     this.network.set(run.id, network);
     if (!identity.page) {
@@ -483,6 +488,7 @@ export class Executor {
           chromiumSandbox: process.platform === "linux",
         });
       }
+      executionSignal()?.throwIfAborted();
       const context = await this.browser.newContext({
         serviceWorkers: "block",
         acceptDownloads: false,
@@ -571,6 +577,7 @@ export class Executor {
                   body: request.postDataBuffer() || undefined,
                   allowLocal: run.snapshot.project.allowLocal && !external,
                   maxBytes: 20_000_000,
+                  signal: identity.signal,
                 }).catch(async (error) => {
                   if (!external) await this.uncertain(run, request.method());
                   throw error;
@@ -711,6 +718,32 @@ export class Executor {
       timeoutMs?: number;
     },
   ): Promise<Evidence> {
+    const signal = executionSignal();
+    const abort = () => {
+      void this.browser?.close().catch(() => {});
+    };
+    signal?.throwIfAborted();
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      return await this.performBrowserAction(run, args);
+    } finally {
+      signal?.removeEventListener("abort", abort);
+      if (signal?.aborted) {
+        await this.browser?.close().catch(() => {});
+        // Route handlers journal uncertain writes after their fetch is aborted.
+        // They must settle before registered resource cleanup can begin.
+        await Promise.allSettled(
+          [...this.identities.values()].flatMap((identity) => [
+            ...identity.pending,
+          ]),
+        );
+      }
+    }
+  }
+  private async performBrowserAction(
+    run: Run,
+    args: Parameters<Executor["browserAction"]>[1],
+  ): Promise<Evidence> {
     let { page, identity } = await this.page(run, args.identity);
     identity.blocked = [];
     ensure(
@@ -724,6 +757,54 @@ export class Executor {
         ].includes(args.action),
       "Accept or dismiss the open dialog before another page action.",
     );
+    // Capture the control name before a click can navigate away or remove it.
+    // Input values and private content must never become activity labels.
+    const targetLabel =
+      args.selector &&
+      ["click", "fill", "select", "hover"].includes(args.action)
+        ? await page
+            .locator(args.selector)
+            .evaluate((element) => {
+              if (element.closest("[data-private]")) return "";
+              const labelText = (node: Element) => {
+                const copy = node.cloneNode(true) as Element;
+                copy
+                  .querySelectorAll(
+                    "[data-private],input,textarea,select,script,style",
+                  )
+                  .forEach((child) => child.remove());
+                return copy.textContent || "";
+              };
+              const labelledBy = element
+                .getAttribute("aria-labelledby")
+                ?.split(/\s+/)
+                .map((id) => document.getElementById(id))
+                .filter((label) => label && !label.closest("[data-private]"))
+                .map((label) => labelText(label!))
+                .join(" ");
+              const labels =
+                "labels" in element
+                  ? Array.from((element as HTMLInputElement).labels || [])
+                      .filter((label) => !label.closest("[data-private]"))
+                      .map((label) => labelText(label))
+                      .join(" ")
+                  : "";
+              const text = element.matches("input,textarea,select")
+                ? ""
+                : labelText(element);
+              return (
+                labelledBy ||
+                element.getAttribute("aria-label") ||
+                labels ||
+                text ||
+                ""
+              )
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 100);
+            })
+            .catch(() => "")
+        : undefined;
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
       const url = await this.guard(run, args.url, "GET");
@@ -873,6 +954,7 @@ export class Executor {
         args,
         {
           url: page.url(),
+          ...(targetLabel ? { targetLabel } : {}),
           dialog: {
             type: dialog.type(),
             message: dialog.message(),
@@ -966,6 +1048,7 @@ export class Executor {
       args,
       {
         url: page.url(),
+        ...(targetLabel ? { targetLabel } : {}),
         body: body.slice(0, 20000),
         bodyTruncated: body.length > 20000,
         controls,
@@ -1083,7 +1166,7 @@ export class Executor {
             .callTool(
               { name: args.tool, arguments: args.arguments || {} },
               undefined,
-              { timeout: 15000 },
+              { timeout: 15000, signal: executionSignal() },
             )
             .catch(async (error) => {
               if (!connection.readOnlyTools.includes(args.tool!))
@@ -1165,14 +1248,20 @@ export class Executor {
       }
   }
   async close() {
-    await this.software.close();
-    await this.browser?.close();
-    await Promise.all(
-      [...this.identities.values()].flatMap((identity) => [
+    const releases = await Promise.allSettled([
+      this.software.close(),
+      this.browser?.close(),
+      ...[...this.identities.values()].flatMap((identity) => [
         ...identity.pending,
       ]),
-    );
+    ]);
     this.identities.clear();
     this.network.clear();
+    const failures = releases.filter((result) => result.status === "rejected");
+    if (failures.length)
+      throw new AggregateError(
+        failures.map((result) => result.reason),
+        "Executor cleanup failed.",
+      );
   }
 }

@@ -1,7 +1,8 @@
 // Failure cases: the worker still waits for all tests; a failed lane starts more
 // work; a sibling/grandchild survives cancellation; parallel receipts overwrite
 // one another; preflight failure starts either expensive lane; split gates omit
-// checks or start work from the other suite.
+// checks or start work from the other suite. Native checks must wait for the
+// worker image, overlap independent tests, and preserve late failure/cancellation.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -9,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 
-async function verify(mode: string, suite = "all") {
+async function verify(mode: string, suite = "all", localWorker = false) {
   const root = await mkdtemp(join(tmpdir(), "lux-verify-lanes-"));
   await mkdir(join(root, "bin"));
   const stub = `#!${process.execPath}
@@ -21,17 +22,32 @@ const exists=x=>fs.existsSync(path.join(root,x));
 const touch=x=>fs.writeFileSync(path.join(root,x),'yes');
 const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
 (async()=>{
- if(role==='node'){mark(args.join(' '));if(mode==='preflight-fails')process.exit(6);return;}
+ if(role==='node'){
+  mark(args.join(' '));if(mode==='preflight-fails')process.exit(6);
+  if(args[0]==='test/local-infrastructure.ts'){
+   if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
+   touch('native-started');mark('native-started');
+   if(mode==='native-fails')process.exit(11);
+   await new Promise(r=>setTimeout(r,40));touch('native-finished');mark('native-finished');
+  }
+  return;
+ }
  if(role==='podman'){
+  if(args[0]==='image'){console.log('fixture-image');return;}
   mark('worker-started');touch('worker-started');await wait('checks-started');
   if(mode==='worker-fails')process.exit(9);
   if(mode==='checks-fail'){
    require('node:child_process').spawn(process.execPath,['-e',"setTimeout(()=>require('node:fs').writeFileSync(process.env.VERIFY_ROOT+'/escaped','yes'),1800)"],{stdio:'ignore'});
    touch('grandchild-started');process.on('SIGTERM',()=>{});setInterval(()=>{},100);return;
   }
-  await new Promise(r=>setTimeout(r,80));mark('worker-finished');return;
+  await new Promise(r=>setTimeout(r,80));touch('worker-finished');mark('worker-finished');return;
  }
- mark('check '+args.join(' '));touch('checks-started');if(process.env.VERIFY_SUITE!=='browser')await wait('worker-started');
+ mark('check '+args.join(' '));touch('checks-started');
+ if(args.join(' ')==='run test'&&mode.startsWith('native-')){
+  await wait('native-finished');mark('unit-finished');
+  if(mode==='native-late-unit-fails')process.exit(7);
+ }
+if(process.env.VERIFY_SUITE!=='browser')await wait('worker-started');
  if(mode==='checks-fail'){await wait('grandchild-started');process.exit(7);}
  if(mode==='worker-fails'){setInterval(()=>{},100);return;}
  await new Promise(r=>setTimeout(r,30));
@@ -43,7 +59,11 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   try {
     const child = spawn(
       process.execPath,
-      [resolve("scripts/verify.mjs"), suite],
+      [
+        resolve("scripts/verify.mjs"),
+        suite,
+        ...(localWorker ? ["--local-worker"] : []),
+      ],
       {
         cwd: root,
         env: {
@@ -147,4 +167,51 @@ test("split core and browser gates preserve the complete gate", async () => {
   );
   assert(!browser.events.includes("worker-started"));
   assert(!core.events.includes("check run test:browser"));
+});
+
+test("native worker checks overlap independent tests only after the image is ready", async () => {
+  const result = await verify("native-overlap", "core", true);
+  assert.equal(result.status, 0, result.stderr);
+  assert(
+    result.events.indexOf("native-started") >
+      result.events.indexOf("worker-finished"),
+  );
+  assert(
+    result.events.indexOf("native-started") <
+      result.events.indexOf("unit-finished"),
+  );
+  assert.equal(
+    result.receipt.stages.filter((stage: any) =>
+      stage.args.includes("test/local-infrastructure.ts"),
+    ).length,
+    1,
+  );
+  await mkdir("test-results/ci-native-overlap", { recursive: true });
+  await writeFile(
+    "test-results/ci-native-overlap/receipt.json",
+    JSON.stringify(
+      {
+        passed: true,
+        command: "node --test test/verify-parallel.test.ts",
+        events: result.events,
+        stages: result.receipt.stages,
+      },
+      null,
+      2,
+    ),
+  );
+});
+test("native failure and late unit failure keep the complete gate failed", async () => {
+  for (const [mode, expected] of [
+    ["native-fails", 11],
+    ["native-late-unit-fails", 7],
+  ] as const) {
+    const result = await verify(mode, "core", true);
+    assert.equal(result.status, expected, result.stderr);
+    assert(result.events.includes("native-started"));
+    assert(!result.events.includes("check run test:browser"));
+  }
+  const worker = await verify("worker-fails", "core", true);
+  assert.equal(worker.status, 9);
+  assert(!worker.events.includes("native-started"));
 });

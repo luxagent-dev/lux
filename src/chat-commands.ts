@@ -1,3 +1,4 @@
+import { secretInput } from "./chat-secret-input.ts";
 import { createHash } from "node:crypto";
 import { chatAccount } from "./chat-run.ts";
 import type { ChatRunInput } from "./chat-run.ts";
@@ -15,6 +16,10 @@ import { ensure } from "./domain.ts";
 // create a second implementation of admission, run controls or finding policy.
 export async function executeChatCommand(input: ChatRunInput) {
   const { owner, connectionId } = await chatAccount(input);
+  ensure(
+    !secretInput(input.text || ""),
+    "Keep credentials out of shared chat. Use Lux settings or the authenticated CLI.",
+  );
   const access = {
     id: `chat:${input.kind}:${connectionId}`,
     owner,
@@ -31,6 +36,7 @@ export async function executeChatCommand(input: ChatRunInput) {
         method = "GET",
         body?: unknown,
         key?: string,
+        headers: Record<string, string> = {},
       ): Promise<T> {
         ensure(
           path.startsWith("/") && !path.startsWith("//"),
@@ -41,6 +47,7 @@ export async function executeChatCommand(input: ChatRunInput) {
           headers: {
             "content-type": "application/json",
             ...(key ? { "idempotency-key": key } : {}),
+            ...headers,
           },
           body: body === undefined ? undefined : JSON.stringify(body),
         });

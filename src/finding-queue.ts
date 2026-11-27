@@ -195,7 +195,7 @@ export async function listFindingQueue(
   const relatedRuns = runIds.length
     ? await store.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-         AND (id::text=ANY($2::text[]) OR data->'fixCheck'->>'findingId'=ANY($3::text[]))`,
+         AND (id::text=ANY($2::text[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[]))`,
         [store.owner, runIds, rootIds],
       )
     : { rows: [] as { data: import("./domain.ts").Run }[] };
@@ -267,7 +267,8 @@ export async function updateFindingQueue(
       );
     if (nextState.category === "done" && nextState.key !== currentState.key)
       ensure(
-        finding.status === "confirmed" && finding.resolution === "fixed",
+        ["confirmed", "suspected"].includes(finding.status) &&
+          finding.resolution === "fixed",
         "Run a successful fix check before you move this finding to a done state.",
         409,
       );

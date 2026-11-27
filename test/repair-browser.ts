@@ -139,7 +139,7 @@ try {
         })
         .check();
       await page.getByLabel("Minutes per fix").fill("5");
-      await page.getByLabel("Cost limit per fix (cents)").fill("50");
+      await page.getByLabel("Projected cost limit per fix (cents)").fill("50");
       const savedSettings = page.waitForResponse(
         (response) =>
           response.request().method() === "PUT" &&
@@ -195,6 +195,32 @@ try {
         .getByRole("button", { name: "Create draft fix", exact: true })
         .waitFor();
       await audit("finding-ready");
+      await page
+        .getByRole("button", { name: "Fix settings", exact: true })
+        .click();
+      await page.getByLabel("Projected cost limit per fix (cents)").fill("75");
+      await page
+        .getByRole("button", { name: "Refresh fixes", exact: true })
+        .click();
+      await page
+        .locator('.repair-settings button[type="submit"]:enabled')
+        .waitFor();
+      assert.equal(
+        await page
+          .getByLabel("Projected cost limit per fix (cents)")
+          .inputValue(),
+        "75",
+      );
+      assert(
+        await page
+          .getByText("5-minute limit · $0.50 projected cost limit", {
+            exact: true,
+          })
+          .isVisible(),
+      );
+      await page
+        .getByRole("button", { name: "Fix settings", exact: true })
+        .click();
       await page
         .getByRole("button", { name: "Create draft fix", exact: true })
         .click();

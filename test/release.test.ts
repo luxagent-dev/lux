@@ -14,7 +14,6 @@ test("release checks access, prepares the tested image, then promotes the saved 
   const directory = await mkdtemp(join(tmpdir(), "lux-release-check-"));
   const sha = "a".repeat(40);
   const digest = "sha256:" + "b".repeat(64);
-  const image = `registry.fly.io/lux-test@${digest}`;
   const event = join(directory, "event.json");
   const hook = join(directory, "transport.mjs");
   const env = {
@@ -38,8 +37,8 @@ test("release checks access, prepares the tested image, then promotes the saved 
     VERCEL_ORG_ID: "team_test",
     VERCEL_PROJECT_ID: "prj_test",
     LUX_RELEASE_API_TOKEN: "lux_local_test",
-    LUX_RELEASE_PAYMENT_METHOD: "prepaid",
-    LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: "10",
+    LUX_RELEASE_PAYMENT_METHOD: "customer_key",
+    LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: "25",
   };
   await writeFile(event, "{}");
   await writeFile(
@@ -59,8 +58,8 @@ child.execFileSync=(command,args)=>{
   }
   assert.notEqual(process.env.RELEASE_TEST_MODE,'promote','Promotion must not build or deploy');
   assert.equal(command,'vercel');assert.equal(args[0],'deploy');assert(!args.includes('--scope'));
-  assert(args.includes('FLY_IMAGE='+${JSON.stringify(image)}));
-  assert(args.includes('--build-env'),'The build must use the tested image too'); return 'https://lux-test.vercel.app';
+  assert(!args.some(a=>a.startsWith('FLY_IMAGE=')));assert(args.includes('luxExecution=openai_hosted'));
+   return 'https://lux-test.vercel.app';
 };syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{
   const url=new URL(input);
@@ -77,13 +76,13 @@ globalThis.fetch=async(input,options={})=>{
   if(process.env.DENY_ACCESS)return new Response('',{status:403});
   if(url.origin==='https://api.machines.dev')return Response.json({name:'lux-test'});
   if(url.origin==='https://luxagent.dev') {
-    if(url.pathname==='/api/v1/account/billing')return Response.json({enabled:true,cardPresent:true,availableUsdMicros:1000000});
+    if(url.pathname==='/api/v1/account/openai-key')return Response.json({configured:true,validated:true,managed:false});
     assert(promoted);return new Response('ok');
   }
   assert.equal(url.origin,'https://api.vercel.com');assert.equal(url.searchParams.get('teamId'),'team_test');
   assert.equal(options.headers.authorization,'Bearer local-test');
   if(url.pathname==='/v9/projects/prj_test')return Response.json({id:'prj_test',accountId:'team_test'});
-  if(url.pathname.startsWith('/v13/deployments/'))return Response.json({id:'dpl_test',readyState:'READY',projectId:'prj_test',meta:{luxSourceSha:${JSON.stringify(sha)},luxMainSha:${JSON.stringify(sha)},luxWorkerImage:${JSON.stringify(image)}}});
+  if(url.pathname.startsWith('/v13/deployments/'))return Response.json({id:'dpl_test',readyState:'READY',projectId:'prj_test',meta:{luxSourceSha:${JSON.stringify(sha)},luxMainSha:${JSON.stringify(sha)},luxExecution:"openai_hosted"}});
   if(url.pathname==='/v10/projects/prj_test/promote/dpl_test'){assert.equal(options.method,'POST');promoted=true;return new Response(null,{status:201});}
   assert.equal(url.pathname,'/v4/aliases/luxagent.dev');
   return Response.json({alias:'luxagent.dev',projectId:'prj_test',deploymentId:promoted?'dpl_test':'dpl_old'});
@@ -123,26 +122,17 @@ globalThis.fetch=async(input,options={})=>{
       await readFile(join(directory, "release-receipt.json"), "utf8"),
     );
     assert.equal(prepared.promoted, false);
-    assert.equal(prepared.testedWorkerId, "sha256:" + "c".repeat(64));
+    assert.equal(prepared.execution, "openai_hosted");
+    const promotionStartedAt = Date.now();
     await run("release.mjs", "promote");
     const receipt = JSON.parse(
       await readFile(join(directory, "release-receipt.json"), "utf8"),
     );
-    assert.equal(receipt.image, image);
+    assert(Date.parse(receipt.promotedAt) >= promotionStartedAt);
+    assert(Date.parse(receipt.promotedAt) <= Date.now());
+    assert.equal(receipt.execution, "openai_hosted");
     assert.equal(receipt.canonicalVerified, true);
     assert.equal(receipt.checkRunId, 123);
-    await writeFile(
-      join(directory, "test-results/checked-worker.json"),
-      JSON.stringify({ sha, image: "c".repeat(64) }),
-    );
-    await run("release.mjs", "prepare", { IMAGE_PREFIX: "" });
-    await run("release.mjs", "promote");
-    assert.equal(
-      JSON.parse(
-        await readFile(join(directory, "release-receipt.json"), "utf8"),
-      ).testedWorkerId,
-      "c".repeat(64),
-    );
     await writeFile(
       join(directory, "release-receipt.json"),
       JSON.stringify({ ...prepared, sha: "d".repeat(40) }),

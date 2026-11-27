@@ -1,3 +1,4 @@
+import { observe } from "./observability.ts";
 import {
   readKnownFindings,
   finalizeFinding,
@@ -47,7 +48,11 @@ export class PostgresStore implements Storage {
     this.pool = connection;
   }
   query(sql: string, values: unknown[] = []) {
-    return (this.context.getStore() || this.pool).query(sql, values);
+    return observe(
+      "db.query",
+      { operation: sql.trim().split(/\s+/, 1)[0]?.toUpperCase() },
+      () => (this.context.getStore() || this.pool).query(sql, values),
+    );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
     if (this.context.getStore()) return fn();
@@ -142,7 +147,7 @@ export class PostgresStore implements Storage {
     const runs = (
       await this.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-       AND (id=ANY($2::uuid[]) OR data->'fixCheck'->>'findingId'=ANY($3::text[])) ORDER BY sequence DESC`,
+       AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[])) ORDER BY sequence DESC`,
         [this.owner, findings.map((f) => f.runId), findings.map((f) => f.id)],
       )
     ).rows.map((row) => row.data as Records["run"]);
@@ -223,6 +228,14 @@ export class PostgresStore implements Storage {
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
       [this.owner, kind, row.id, JSON.stringify(saved)],
     );
+    if (
+      kind === "event" &&
+      (row as Records["event"]).details?.outcome === "recorded"
+    )
+      await queueDiscordRunThread(
+        this,
+        await this.get("run", (row as Records["event"]).runId),
+      );
     if (kind === "run") {
       await queueDiscordRunThread(this, row as Records["run"], true);
       await queueSlackRunThread(this, row as Records["run"], true);
@@ -242,12 +255,25 @@ export class PostgresStore implements Storage {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Promise<Records[K]> {
+    if (kind === "run" && "state" in changes)
+      return observe(
+        "run.state",
+        { runId: id, state: String(changes.state) },
+        () => this.updateRecord(kind, id, changes),
+      );
+    return this.updateRecord(kind, id, changes);
+  }
+  private async updateRecord<K extends keyof Records>(
+    kind: K,
+    id: string,
+    changes: Partial<Omit<Records[K], keyof RecordBase>>,
+  ): Promise<Records[K]> {
     if (
       kind === "run" &&
       ("state" in changes || "fixResult" in changes) &&
       !this.context.getStore()
     )
-      return this.transaction(() => this.update(kind, id, changes));
+      return this.transaction(() => this.updateRecord(kind, id, changes));
     ensure(
       !["evidence", "event"].includes(kind),
       "Evidence and activity are immutable.",
@@ -301,7 +327,7 @@ export class PostgresStore implements Storage {
       )
         await queueRunNotifications(this, run);
       if (
-        run.fixCheck &&
+        (run.fixCheck || run.nativeCheck) &&
         run.fixResult &&
         "state" in changes &&
         changes.state === "completed" &&

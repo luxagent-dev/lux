@@ -1,3 +1,6 @@
+import { receiveOperationalLogs } from "./operational-log-ingest.ts";
+import { withLogContext } from "./operational-logs.ts";
+import { observe } from "./observability.ts";
 import { repairGithub, publishRepair } from "./repair-github.ts";
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
 import { MAX_RUN_SESSIONS, runLimits, runCostLimit } from "./run-limits.ts";
@@ -589,6 +592,7 @@ async function providerOperation(
         input,
         run.id,
         run.sessionAttempt,
+        run.model,
       )
       .catch(async (error: unknown) => {
         if (
@@ -803,6 +807,34 @@ export async function workerAPI(
     )
   ).rows[0];
   ensure(job, "Worker authorization expired or invalid.", 401);
+  return observe(
+    "worker.rpc",
+    {
+      runId: input.runId,
+      attemptId: job.attempt_id,
+      requestId: input.requestId,
+      machineId: job.machine_id || undefined,
+      operation,
+    },
+    () =>
+      withLogContext({ owner: job.owner }, () =>
+        handleWorkerOperation(input, operation, job as WorkerJob, token, api),
+      ),
+  );
+}
+interface WorkerJob {
+  owner: string;
+  attempt_id: string;
+  machine_id: string | null;
+  expires_at: string;
+}
+async function handleWorkerOperation(
+  input: z.infer<typeof requestSchema>,
+  operation: string,
+  job: WorkerJob,
+  token: string,
+  api?: AgentsAPI,
+) {
   const store = new PostgresStore(job.owner as string);
   const authorizeAttempt = async () => {
     const current = await store.query(
@@ -817,7 +849,16 @@ export async function workerAPI(
   };
   const run = await store.get("run", input.runId);
   let value: unknown;
-  if (operation === "bootstrap") {
+  if (operation === "logs") {
+    ensure(input.method === "batch", "Unsupported log operation.");
+    value = receiveOperationalLogs(input.args[0], {
+      owner: job.owner,
+      runId: input.runId,
+      attemptId: job.attempt_id,
+      machineId: job.machine_id || undefined,
+      service: "lux-worker",
+    });
+  } else if (operation === "bootstrap") {
     if (!input.args.includes(WORKER_PROTOCOL)) {
       const error = "The configured worker image is out of date.";
       await store.query("UPDATE lux_jobs SET error=$2 WHERE run_id=$1", [
