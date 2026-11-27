@@ -1,12 +1,15 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { openSync, closeSync } from "node:fs";
 import { checkedSourceSha } from "./checked-source.mjs";
 
 const sourceSha = checkedSourceSha();
 const suite = process.argv[2] || "all";
+const localWorker = process.argv.includes("--local-worker");
 if (!["all", "core", "browser"].includes(suite))
   throw new Error("Unknown validation suite.");
+if (localWorker && suite === "browser")
+  throw new Error("Local worker checks belong to the core suite.");
 
 const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
 if (engine !== "podman")
@@ -158,6 +161,31 @@ async function sequence(list) {
     await run(command);
   }
 }
+async function workerLane() {
+  await run(worker, "test-results/worker-build.log");
+  if (failureCode || !localWorker) return;
+  const image = execFileSync(
+    engine,
+    [
+      "image",
+      "inspect",
+      "--format",
+      "{{.Id}}",
+      process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
+    ],
+    { encoding: "utf8", timeout: 10000 },
+  ).trim();
+  // This fixture owns an isolated schema and only consumes the worker image.
+  // Service-restart checks stay in local.ts after every lane has completed.
+  await run([
+    "node",
+    ["test/local-infrastructure.ts"],
+    {
+      LUX_RUNTIME: "local",
+      LUX_WORKER_IMAGE: image,
+    },
+  ]);
+}
 let lanes = [];
 try {
   // All lanes require a healthy disposable database. The worker context contains
@@ -170,7 +198,7 @@ try {
             ...quality.map((check) => run(check)),
             run(tests),
             sequence(hosted),
-            run(worker, "test-results/worker-build.log"),
+            workerLane(),
           ]
         : []),
       ...(suite === "browser" ? [sequence(browser)] : []),
