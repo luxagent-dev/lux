@@ -3897,6 +3897,14 @@
       "integrationConclusion": "success",
       "mainSha": "de5429892649d79cc1f592bf4e7e728363c9a617",
       "mergedAt": "2026-11-27T18:25:34.132Z"
+    },
+    {
+      "number": 304,
+      "head": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
+      "devSha": "bc8863c8a98037dec1e98aa0b92669606d3eace5",
+      "phase": "queued",
+      "queuedAt": "2026-11-27T19:07:49.506Z",
+      "separateRelease": true
     }
   ],
   "release": null,
