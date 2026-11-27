@@ -129,6 +129,12 @@ test(
         id: randomUUID(),
         level: "error",
         message: "Worker crash",
+        error: {
+          name: "Error",
+          message: "Worker crashed",
+          stack:
+            "Error: Worker crashed\n" + "    at worker.ts:1:1\n".repeat(500),
+        },
         runId: randomUUID(),
         service: "forged",
         detail: { password: "private-password", body: "private-body" },
@@ -158,6 +164,9 @@ test(
       assert.equal(workerLog.owner, owner);
       assert.equal(workerLog.attemptId, attempt);
       assert.equal(workerLog.service, "lux-worker");
+      assert.equal(workerLog.error.message, "Worker crashed");
+      assert(workerLog.error.stack.includes("worker.ts:1:1"));
+      assert(Buffer.byteLength(JSON.stringify(workerLog)) < 3500);
       assert(!JSON.stringify(workerLog).includes("private-password"));
       assert(!JSON.stringify(workerLog).includes("private-body"));
       await assert.rejects(
