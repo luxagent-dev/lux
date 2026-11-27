@@ -239,8 +239,8 @@ export async function connectChat(
   } catch (error) {
     try {
       await removeDiscordWebhookUrl(value.data.webhook.url);
-    } catch {
-      log.error("Discord could not remove an unused webhook.");
+    } catch (error) {
+      log.error("Discord could not remove an unused webhook.", error);
     }
     throw error;
   }

@@ -55,6 +55,7 @@ export async function GET(
       "Chat connection failed",
       kind.data,
       error instanceof Error ? error.name : "Error",
+      error,
     );
   }
   const destination = new URL(appOrigin());

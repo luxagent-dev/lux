@@ -126,8 +126,8 @@ export async function checkCostAlerts(
             [owner],
           );
       });
-    } catch {
-      log.error("Cost alert check needs another attempt.");
+    } catch (error) {
+      log.error("Cost alert check needs another attempt.", error);
     }
   }
 }

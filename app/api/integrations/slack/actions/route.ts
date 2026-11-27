@@ -72,8 +72,8 @@ export async function POST(request: Request) {
           signal: AbortSignal.timeout(10000),
           maxBytes: 0,
         });
-      } catch {
-        log.error("Slack action response failed");
+      } catch (error) {
+        log.error("Slack action response failed", error);
       }
     });
     return new Response(null, { status: 200 });

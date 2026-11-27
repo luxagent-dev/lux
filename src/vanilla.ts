@@ -545,10 +545,14 @@ export async function dispatchVanilla(
           { runId: run.id, state: run.state, phase: run.phase },
           () => step(store, run, injectedAPI),
         );
-      } catch {
+      } catch (error) {
         // Keep the run for the next dispatch. A failed provider call cannot
         // authorize a second session or skip cleanup.
-        log.error("Hosted agent reconciliation needs another attempt.", row.id);
+        log.error(
+          "Hosted agent reconciliation needs another attempt.",
+          row.id,
+          error,
+        );
       }
     }),
   );

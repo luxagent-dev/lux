@@ -209,8 +209,8 @@ export async function billingStatus(store: PostgresStore, historyOnly = false) {
     if (session.payment_status === "paid") {
       try {
         await store.transaction(() => releaseCredits(store, pendingPayment.id));
-      } catch {
-        log.error("Credit grant needs another attempt.");
+      } catch (error) {
+        log.error("Credit grant needs another attempt.", error);
       }
     } else if (session.status === "expired") {
       await store.query(
