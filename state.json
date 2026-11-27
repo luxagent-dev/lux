@@ -3836,6 +3836,14 @@
         "branch": "lux-queue/candidate/296-6cfbd6902713-856819ff6e7f"
       },
       "error": "The submitted pull request head changed or closed. Submit its new head."
+    },
+    {
+      "number": 298,
+      "head": "f3bae926fcdbb52123017afd496ed1ef6d81edb3",
+      "devSha": "f3bae926fcdbb52123017afd496ed1ef6d81edb3",
+      "phase": "queued",
+      "queuedAt": "2026-11-27T17:47:09.395Z",
+      "separateRelease": false
     }
   ],
   "release": null,
