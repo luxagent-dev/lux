@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +9,32 @@ import { freePort } from "../scripts/local.ts";
 import { migrate } from "../scripts/migrate.ts";
 
 export async function performanceDatabase() {
+  // CI already owns a disposable Podman PostgreSQL service. Isolate each app
+  // in its own schema rather than requiring another server binary or process.
+  if (process.env.LUX_TEST_DATABASE_URL) {
+    const url = new URL(process.env.LUX_TEST_DATABASE_URL);
+    assert.match(url.pathname, /^\/lux_test_[a-z0-9_]+$/);
+    const schema = `performance_${randomUUID().replaceAll("-", "")}`;
+    const admin = new Pool({ connectionString: url.toString(), max: 1 });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    const pool = new Pool({ connectionString: url.toString(), max: 2 });
+    const close = async () => {
+      await pool.end();
+      try {
+        await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      } finally {
+        await admin.end();
+      }
+    };
+    try {
+      await migrate(pool);
+      return { url: url.toString(), pool, close };
+    } catch (error) {
+      await close();
+      throw error;
+    }
+  }
   const directory = await mkdtemp(join(tmpdir(), "lux-performance-pg-"));
   const port = await freePort();
   try {

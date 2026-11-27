@@ -93,7 +93,7 @@ try {
   app.server.removeAllListeners("request");
   app.server.on("request", async (req, res) => {
     const path = new URL(req.url || "/", app.origin).pathname;
-    if (!path.startsWith(`/api/runs/${run.id}`)) return original(req, res);
+    if (!path.startsWith("/api/runs/")) return original(req, res);
     let response;
     try {
       response = await hostedAPI(
@@ -220,6 +220,67 @@ try {
       });
       await page.close();
     }
+  const blocker =
+    "Stripe Docs could not be opened after two attempts. No product behavior was verified.";
+  const ended = await store.insert("run", {
+    ...run,
+    state: "blocked",
+    execution: "openai_hosted",
+    snapshot: {
+      ...run.snapshot,
+      agent: { ...run.snapshot.agent, mode: "vanilla" },
+    },
+    sessionId: "session-native-blocked",
+    sessionCreating: false,
+    completedAt: new Date().toISOString(),
+    blockers: [blocker],
+    error: blocker,
+    stopReason: "Testing blocked",
+    vanillaResult: `Blocked: ${blocker}`,
+  });
+  await store.query(
+    "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES('session-native-blocked',$1,$2,true)",
+    [ended.id, owner],
+  );
+  for (const width of [390, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 960 } });
+    await page.goto(`${app.origin}/#run/${ended.id}`);
+    await page
+      .getByRole("heading", { name: "Testing blocked", exact: true })
+      .waitFor();
+    await page
+      .getByRole("button", { name: "Run again", exact: true })
+      .waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Resume", exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await page.getByRole("button", { name: "Stop", exact: true }).count(),
+      0,
+    );
+    assert.match(
+      await page.locator("main").innerText(),
+      /No product behavior was verified/,
+    );
+    await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .click();
+    await page
+      .getByRole("region", { name: "Run diagnostics" })
+      .getByText("Confirmed", { exact: true })
+      .waitFor();
+    reports.push({
+      width,
+      state: "blocked_after_cleanup",
+      report: await checkPage(page, policy),
+    });
+    await page.screenshot({
+      path: `${output}/blocked-after-cleanup-${width}.png`,
+      fullPage: true,
+    });
+    await page.close();
+  }
   assert.deepEqual(errors, []);
   await writeFile(`${output}/lintapple.json`, JSON.stringify(reports, null, 2));
   const findings = reports.flatMap((entry: any) => entry.report.findings || []);
@@ -233,7 +294,7 @@ try {
         widths: [390, 1440],
         themes: ["dark"],
         systemColorSchemes: ["light", "dark"],
-        states: ["blocked", "stopped"],
+        states: ["blocked", "stopped", "blocked_after_cleanup"],
         database: "PostgreSQL",
         paidCalls: 0,
       },
