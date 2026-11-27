@@ -3288,21 +3288,10 @@
       "number": 281,
       "head": "a3279a2ccb793d1221c7217a81e82c4affa8c6b4",
       "devSha": "a3279a2ccb793d1221c7217a81e82c4affa8c6b4",
-      "phase": "failed",
+      "phase": "queued",
       "queuedAt": "2026-11-27T07:12:29.541Z",
       "separateRelease": false,
-      "checkId": 140365277774,
-      "base": "f7e8ad1f1429f7fc318bfd8df9cf9d8d1767e827",
-      "candidate": {
-        "sha": "80f9f6a845252468c6cbbfb7d6e02a26a2567dd0",
-        "tree": "886fa44e1d9094a7aa20c7d93990e26209bf42af",
-        "base": "f7e8ad1f1429f7fc318bfd8df9cf9d8d1767e827",
-        "head": "a3279a2ccb793d1221c7217a81e82c4affa8c6b4",
-        "branch": "lux-queue/candidate/281-a3279a2ccb79-f7e8ad1f1429"
-      },
-      "integrationRunId": 45956941358,
-      "integrationConclusion": "cancelled",
-      "error": "Integration checks failed."
+      "attempts": 2
     }
   ],
   "release": null,
