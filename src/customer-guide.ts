@@ -17,7 +17,7 @@ import { scopes } from "./customer-access.ts";
 export const customerGuide = {
   version: 1,
   administration:
-    "Platform admins use /admin after signing in with their normal Clerk account. An administrator explicitly grants access by stable Clerk user ID. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. The same operator authorization applies to every request.",
+    "Platform admins use /admin after signing in with their normal Clerk account. An administrator explicitly grants access by stable Clerk user ID. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. The same operator authorization applies to every request.",
   basePath: "/api/v1",
   model: MODEL,
   models: MODELS,
@@ -52,6 +52,12 @@ export const customerGuide = {
   launchDefaults:
     'PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. Send {} to reset. These apply only to new agents created with POST /setup start:true; explicit agent fields win. Existing agents and guided creation keep their saved settings. Example command: api PUT /account/launch-defaults {"model":"gpt-6-luna","maxCostCents":25}.',
   operations: [
+    [
+      "GET",
+      "/operator/health",
+      "observe",
+      "Read bounded platform progress, backlog ages and affected run/attempt IDs. Requires a platform operator and observe scope.",
+    ],
     [
       "GET",
       "/projects/{id}/api-tokens",

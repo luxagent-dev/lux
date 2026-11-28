@@ -1,0 +1,161 @@
+// Failures: a job timeout replaces the end-to-end budget; queue waits disappear;
+// a retry resets the clock; late healthy releases become failed queue leases;
+// wrong-owner or missing receipts are accepted; failed validation looks healthy.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { Queue, emptyState } from "../scripts/queue-core.mjs";
+
+test("CI budgets measure waiting through completion and retain failed receipts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-ci-budget-"));
+  const hook = join(root, "provider.mjs");
+  const now = Date.parse("2026-11-28T15:00:00Z");
+  await writeFile(
+    hook,
+    `import {createRequire,syncBuiltinESMExports} from 'node:module';const child=createRequire(import.meta.url)('node:child_process');Date.now=()=>${now};child.execFileSync=(cmd,args)=>JSON.stringify(args[1].includes('/rules/branches/') ? [{type:'required_status_checks',parameters:{required_status_checks:[{context:'test',integration_id:15368},{context:'security',integration_id:46505}]}}] : args[1].includes('/check-runs') ? {check_runs:[{name:'security',app:{id:46505},status:'completed',conclusion:'success'}]} : {id:123,head_sha:'a'.repeat(40),created_at:process.env.START});syncBuiltinESMExports();`,
+  );
+  await mkdir(join(root, "test-results"));
+  await writeFile(
+    join(root, "test-results/verification.json"),
+    JSON.stringify({ sourceSha: "b".repeat(40) }),
+  );
+  try {
+    for (const [mode, limit] of [
+      ["dev", 120],
+      ["integration", 600],
+      ["production", 1200],
+    ] as const)
+      for (const elapsed of [limit - 1, limit + 1]) {
+        const start = new Date(now - elapsed * 1000).toISOString();
+        const state = {
+          deployed: {
+            owner: "123",
+            sha: "a".repeat(40),
+            requestedAt: start,
+            requestTimeSource: "release-request",
+            passed: true,
+            cleanupComplete: true,
+          },
+        };
+        await writeFile(
+          join(root, "queue-receipt.json"),
+          JSON.stringify(state),
+        );
+        let passed = true;
+        try {
+          await promisify(execFile)(
+            process.execPath,
+            ["--import", hook, resolve("scripts/ci-budget.mjs"), mode],
+            {
+              cwd: root,
+              env: {
+                ...process.env,
+                GITHUB_REPOSITORY: "gholtzap/lux",
+                GITHUB_RUN_ID: "123",
+                CI_HEAD_SHA: "a".repeat(40),
+                START: start,
+              },
+              timeout: 10000,
+            },
+          );
+        } catch {
+          passed = false;
+        }
+        assert.equal(passed, elapsed < limit);
+        const receipt = JSON.parse(
+          await readFile(
+            join(
+              root,
+              "test-results",
+              `ci-budget${mode === "production" ? "-production" : ""}.json`,
+            ),
+            "utf8",
+          ),
+        );
+        assert.equal(receipt.elapsedSeconds, elapsed);
+        assert.equal(receipt.budgetSeconds, limit);
+        assert.equal(
+          receipt.sourceSha,
+          (mode === "integration" ? "b" : "a").repeat(40),
+        );
+        assert.equal(receipt.workflowSha, "a".repeat(40));
+        assert.equal(receipt.passed, passed);
+        assert.equal(state.deployed.passed, true);
+      }
+    for (const override of [
+      { owner: "other" },
+      { requestedAt: undefined },
+      { passed: false },
+    ]) {
+      await writeFile(
+        join(root, "queue-receipt.json"),
+        JSON.stringify({
+          deployed: {
+            owner: "123",
+            sha: "a".repeat(40),
+            requestedAt: new Date(now - 1000).toISOString(),
+            passed: true,
+            cleanupComplete: true,
+            ...override,
+          },
+        }),
+      );
+      await assert.rejects(
+        promisify(execFile)(
+          process.execPath,
+          ["--import", hook, resolve("scripts/ci-budget.mjs"), "production"],
+          {
+            cwd: root,
+            env: {
+              ...process.env,
+              GITHUB_REPOSITORY: "gholtzap/lux",
+              GITHUB_RUN_ID: "123",
+              CI_HEAD_SHA: "a".repeat(40),
+              START: new Date(now - 1000).toISOString(),
+            },
+            timeout: 10000,
+          },
+        ),
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("queue admission retains the first release request across repeated events", async () => {
+  const state = emptyState();
+  const cloud = {
+    pull: async () => ({
+      state: "open",
+      draft: false,
+      base: "main",
+      repository: "gholtzap/lux",
+      head: "head",
+      files: [],
+    }),
+    save: async () => {},
+    status: async () => {},
+  };
+  const queue = new Queue(cloud, state);
+  const requestedAt = "2026-01-01T00:00:00.000Z";
+  const first = await queue.submit(1, { requestedAt });
+  assert.equal(first.requestedAt, requestedAt);
+  assert.equal(
+    (await queue.submit(1, { requestedAt: "2026-02-01T00:00:00.000Z" }))
+      .requestedAt,
+    requestedAt,
+  );
+  for (const invalid of ["invalid", "2999-01-01T00:00:00.000Z"])
+    await assert.rejects(queue.submit(2, { requestedAt: invalid }));
+  first.phase = "merged";
+  first.candidate = { sha: "source", tree: "tree", head: "head", base: "base" };
+  first.mainSha = "main";
+  first.integrationRunId = 10;
+  const release = await queue.selectRelease("123");
+  assert.equal(release?.requestedAt, requestedAt);
+});

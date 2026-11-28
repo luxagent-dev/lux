@@ -7,6 +7,7 @@ on:
 permissions:
   contents: read
   actions: read
+  checks: read
 concurrency:
   group: lux-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -29,6 +30,19 @@ jobs:
       - name: Lint, format, and typecheck in parallel
         if: github.event_name == 'pull_request'
         run: timeout 5s bun run --parallel --no-exit-on-error lint format:check check
+      - name: Enforce the development feedback budget
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        run: node scripts/ci-budget.mjs dev
+        env:
+          CI_VALIDATION_RESULT: ${{ job.status }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        with:
+          name: ci-feedback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/ci-budget.json
+          retention-days: 14
       - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'
         run: node scripts/queue-verify.mjs

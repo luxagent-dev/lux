@@ -14,6 +14,7 @@ on:
         default: false
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: lux-queue-control
   queue: max
@@ -31,6 +32,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
+      - name: Record the original release request time
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          requested_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)"
+          echo "RELEASE_REQUESTED_AT=$requested_at" >> "$GITHUB_ENV"
       - name: Admit one pinned dev snapshot
         run: node scripts/queue.mjs schedule
         env:

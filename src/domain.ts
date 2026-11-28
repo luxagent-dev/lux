@@ -454,6 +454,9 @@ export interface Run extends RecordBase {
   nativeCheck?: NativeCheck;
   nativeArtifactsSaved?: string;
   nativeCleanupAttempts?: number;
+  nativeLastReconciledAt?: string;
+  nativeReconciliationFailures?: number;
+  stoppingAt?: string;
   nativeBrowserStartedAt?: string;
   nativeBrowserReadyAt?: string;
   nativeBrowserRequests?: number;
