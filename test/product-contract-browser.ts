@@ -75,6 +75,7 @@ paths:
     "/paths/~1accounts~1{id}/get/responses/200",
   );
   await page.goto(`${app.origin}/#agent/${saved.id}`);
+  await page.getByText("Assignment details", { exact: true }).click();
   await page
     .getByText(
       "Source: account.yaml, /paths/~1accounts~1{id}/get/responses/200",
@@ -106,6 +107,7 @@ paths:
   assert.equal(updated.expectations[2]?.source.location, "lines 1-3");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  await page.getByText("Assignment details", { exact: true }).click();
   await page.getByText("Source: Sign-in guide, lines 1-3").waitFor();
   assert.equal(
     await page.evaluate(

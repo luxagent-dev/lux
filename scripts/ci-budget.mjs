@@ -48,9 +48,11 @@ try {
     : null;
   if (mode === "production") {
     const state = JSON.parse(readFileSync("queue-receipt.json", "utf8"));
-    const release = [state.deployed, state.release].find(
-      (value) => value?.owner === String(receipt.runId),
-    );
+    const release = [
+      state.deployed,
+      state.release,
+      ...(state.entries || []).map((entry) => entry.release),
+    ].find((value) => value?.owner === String(receipt.runId));
     assert(release, "The finished receipt belongs to another release.");
     startedAt = release.requestedAt;
     sourceSha = release.sha;
