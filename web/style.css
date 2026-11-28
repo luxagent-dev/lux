@@ -5046,3 +5046,11 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.agent-result-footer > a.primary-action {
+  color: #171719;
+  --text-color-kumo-default: #171719;
+  background: #ededee;
+}
+.agent-result-footer > a.primary-action:hover {
+  background: #ffffff;
+}

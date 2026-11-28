@@ -1852,24 +1852,26 @@ function AgentView({
             request={request}
             revision={state.revision}
           />
-          <section className="agent-run-history" aria-label="Run history">
-            <h2>Run history</h2>
-            {state.bounded ? (
-              <PagedHistory<RunSummary>
-                kind="run"
-                revision={state.revision}
-                request={request}
-                query={{ agentId: id }}
-                empty={<p>No runs yet.</p>}
-              >
-                {(items) => <RunList runs={items} state={state} compact />}
-              </PagedHistory>
-            ) : runs.length ? (
+          {state.bounded ? (
+            <PagedHistory<RunSummary>
+              kind="run"
+              revision={state.revision}
+              request={request}
+              query={{ agentId: id }}
+            >
+              {(items) => (
+                <section className="agent-run-history" aria-label="Run history">
+                  <h2>Run history</h2>
+                  <RunList runs={items} state={state} compact />
+                </section>
+              )}
+            </PagedHistory>
+          ) : runs.length ? (
+            <section className="agent-run-history" aria-label="Run history">
+              <h2>Run history</h2>
               <RunList runs={runs} state={state} compact />
-            ) : (
-              <p>No runs yet.</p>
-            )}
-          </section>
+            </section>
+          ) : null}
         </div>
         <aside className="agent-configuration">
           <section>

@@ -277,6 +277,42 @@ try {
     await audit("200 percent zoom");
     await page.close();
   }
+  const emptyAgent = app.store.insert(
+    "agent",
+    agentSchema.parse({ projectId: project.id, name: "New agent" }),
+  );
+  const emptyPage = await browser.newPage();
+  await emptyPage.goto(`${app.origin}/#agent/${emptyAgent.id}`);
+  await emptyPage.getByText("No runs yet.", { exact: true }).waitFor();
+  assert.equal(
+    await emptyPage.getByText("No runs yet.", { exact: true }).count(),
+    1,
+  );
+  assert.equal(
+    await emptyPage
+      .getByRole("region", { name: "Run history", exact: true })
+      .count(),
+    0,
+  );
+  const active = await app.runner.startRun(emptyAgent.id);
+  await emptyPage.reload();
+  await emptyPage.getByText("Run in progress", { exact: true }).waitFor();
+  await emptyPage
+    .getByRole("button", { name: "Edit agent settings", exact: true })
+    .click();
+  assert(
+    await emptyPage
+      .getByRole("combobox", { name: "Model", exact: true })
+      .isDisabled(),
+  );
+  await emptyPage.keyboard.press("Escape");
+  await seedRunState(app.store, active.id, "failed");
+  await emptyPage.reload();
+  await emptyPage.getByText("Run did not finish", { exact: true }).waitFor();
+  await seedRunState(app.store, active.id, "completed");
+  await emptyPage.reload();
+  await emptyPage.getByText("No confirmed bugs", { exact: true }).waitFor();
+  await emptyPage.close();
   assert.deepEqual(errors, []);
   await writeFile(
     `${output}/receipt.json`,
