@@ -1,3 +1,4 @@
+import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
 import {
@@ -370,9 +371,14 @@ export async function enqueue(
       );
     agentSchema.parse(agent);
     ensure(
-      !agent.apiCredentials?.length,
-      "Hosted API token delivery is not available yet.",
+      !local || !agent.apiCredentials?.length,
+      "Saved API tokens require OpenAI-hosted execution.",
       409,
+    );
+    await requireSelectedApiCredentials(
+      store,
+      agent.projectId,
+      agent.apiCredentials,
     );
     await store.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
@@ -752,6 +758,11 @@ export async function continueRun(
       ),
       "An unfinished run overlaps this assignment. Stop it before continuing.",
       409,
+    );
+    await requireSelectedApiCredentials(
+      store,
+      run.snapshot.project.id,
+      run.snapshot.agent.apiCredentials,
     );
     await store.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",

@@ -17,6 +17,9 @@ const host = z
   .refine(
     (value) =>
       !isIP(value) &&
+      URL.canParse(`https://${value}`) &&
+      new URL(`https://${value}`).hostname === value &&
+      !isIP(new URL(`https://${value}`).hostname) &&
       value.includes(".") &&
       !value.endsWith(".localhost") &&
       !value.endsWith(".local") &&
@@ -77,14 +80,31 @@ export function openApiCredential(value: string, context: string) {
   return unseal(parts[2]!, context, key);
 }
 const secretName = (name: string) => `api:${name}`;
+export async function requireSelectedApiCredentials(
+  store: PostgresStore,
+  projectId: string,
+  names: string[] = [],
+) {
+  if (!names.length) return;
+  const saved = await store.query(
+    "SELECT name FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=ANY($3)",
+    [store.owner, projectId, names.map(secretName)],
+  );
+  ensure(
+    saved.rowCount === names.length,
+    "A selected API token was removed. Update the agent's selection.",
+    409,
+  );
+}
 export async function readApiCredentials(
   store: PostgresStore,
   projectId: string,
+  names?: string[],
 ) {
   await store.get("project", projectId);
   const rows = await store.query(
-    "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name LIKE 'api:%' ORDER BY name",
-    [store.owner, projectId],
+    "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name LIKE 'api:%' AND ($3::text[] IS NULL OR name=ANY($3)) ORDER BY name",
+    [store.owner, projectId, names ? names.map(secretName) : null],
   );
   return rows.rows.map((row) =>
     apiCredentialSchema.parse(
@@ -119,7 +139,9 @@ export async function saveApiCredential(
     await store.get("project", projectId);
     const active = await store.query(
       `SELECT 1 FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data#>>'{snapshot,project,id}'=$2 AND (
-      r.data->>'state' IN ('queued','running','verifying','pausing','paused','blocked','stopping','cleaning') AND NOT r.data ? 'completedAt'
+      r.data->>'state' IN ('queued','running','verifying','pausing','paused','stopping','cleaning')
+      OR (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NULL)
+      OR (r.data->'apiVault' IS NOT NULL AND r.data#>>'{apiVault,state}' <> 'deleted')
       OR EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.id AND NOT s.closed)
       OR EXISTS(SELECT 1 FROM lux_jobs j WHERE j.owner=r.owner AND j.run_id=r.id AND j.state<>'retired')
     ) LIMIT 1`,

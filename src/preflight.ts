@@ -33,8 +33,9 @@ export async function preflight(
   const conflict = active.find((run) =>
     scopeOverlap({ agent, project }, run.snapshot),
   );
-  const credentialNames =
-    agent.mode === "vanilla"
+  const credentialNames = [
+    ...(agent.apiCredentials || []).map((name) => `api:${name}`),
+    ...(agent.mode === "vanilla"
       ? []
       : [
           project.credentialEnv,
@@ -49,14 +50,15 @@ export async function preflight(
               ),
             )
             .map((connection) => connection.credentialEnv),
-        ].filter((name): name is string => Boolean(name));
+        ].filter((name): name is string => Boolean(name))),
+  ];
   const checks: PreflightCheck[] = [
-    ...(agent.apiCredentials?.length
+    ...(agent.apiCredentials?.length && agent.execution === "local_worker"
       ? [
           {
             label: "API tokens",
             status: "fail" as const,
-            detail: "Hosted API token delivery is not available yet.",
+            detail: "Saved API tokens require OpenAI-hosted execution.",
           },
         ]
       : []),
