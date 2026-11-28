@@ -155,6 +155,9 @@ export async function verifyApiTokenJourney({
         origin: "https://httpbingo.org",
       });
       await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
+      await page
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
       await settings("OpenAI key");
       await page
         .getByLabel("OpenAI API key", { exact: true })

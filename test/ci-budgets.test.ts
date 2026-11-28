@@ -122,6 +122,55 @@ test("CI budgets measure waiting through completion and retain failed receipts",
         ),
       );
     }
+    // A clean failed release moves into queue history; its failure must retain
+    // its source and original elapsed time rather than look like another owner.
+    const failedStart = new Date(now - 1000).toISOString();
+    await writeFile(
+      join(root, "queue-receipt.json"),
+      JSON.stringify({
+        deployed: { owner: "older-release" },
+        release: null,
+        entries: [
+          {
+            release: {
+              owner: "123",
+              sha: "c".repeat(40),
+              requestedAt: failedStart,
+              requestTimeSource: "release-request",
+              passed: false,
+              cleanupComplete: true,
+            },
+          },
+        ],
+      }),
+    );
+    await assert.rejects(
+      promisify(execFile)(
+        process.execPath,
+        ["--import", hook, resolve("scripts/ci-budget.mjs"), "production"],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_RUN_ID: "123",
+            START: failedStart,
+          },
+          timeout: 10000,
+        },
+      ),
+    );
+    const failed = JSON.parse(
+      await readFile(
+        join(root, "test-results/ci-budget-production.json"),
+        "utf8",
+      ),
+    );
+    assert.equal(failed.sourceSha, "c".repeat(40));
+    assert.equal(failed.elapsedSeconds, 1);
+    assert.equal(failed.correctnessPassed, false);
+    assert.equal(failed.passed, false);
+    assert.equal(Object.hasOwn(failed, "error"), false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
