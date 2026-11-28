@@ -2,6 +2,9 @@
   "name": "lux",
   "version": "0.1.0",
   "private": true,
+  "bin": {
+    "lux": "./scripts/lux.ts"
+  },
   "type": "module",
   "scripts": {
     "queue:submit": "node scripts/queue.mjs submit",
@@ -49,7 +52,8 @@
     "check:push": "node scripts/pre-push.mjs",
     "release:now": "node scripts/queue.mjs release-now",
     "release:status": "node scripts/queue.mjs release-status",
-    "test:observability": "node --test test/observability.test.ts test/monitoring.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts && node test/diagnostics-browser.ts && node test/operator-logs-browser.ts"
+    "test:observability": "node --test test/observability.test.ts test/monitoring.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts && node test/diagnostics-browser.ts && node test/operator-logs-browser.ts",
+    "lux": "node scripts/lux.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1131.0",
