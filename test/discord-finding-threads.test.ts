@@ -174,6 +174,14 @@ test(
           const payload = JSON.parse(
             form ? String(form.get("payload_json")) : String(options.body),
           );
+          for (const component of payload.components ?? [])
+            if (component.id !== undefined)
+              assert(
+                Number.isInteger(component.id) &&
+                  component.id > 0 &&
+                  component.id <= 2147483647,
+                "Discord requires positive int32 component identifiers",
+              );
           if (form) {
             const file = form.get("files[0]") as File;
             assert.equal(
