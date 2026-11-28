@@ -110,6 +110,27 @@ const pages: Record<string, PublicPage> = {
     intro: "",
     sections: [
       [
+        "Prepare a first run",
+        "Choose a public HTTP(S) app you own or are allowed to test. Add its URL, save your OpenAI key, and add a test login if required. Instructions are optional.",
+        "Run preflight, start one test, then inspect its report, evidence, and cleanup status.",
+      ],
+      [
+        "Supported targets",
+        "Hosted tests use Chromium. Password logins can use saved test credentials. Private networks, WebSockets, and sign-in challenges that need human help are outside the hosted pilot.",
+      ],
+      [
+        "Costs and limits",
+        "OpenAI bills your account for model use and hosted sandbox time. Cost limits are projected stop thresholds, not hard billing caps. Preflight checks key access, target access, and available account and platform capacity.",
+      ],
+      [
+        "Review a result",
+        "A suspected report has not been independently confirmed. Use its evidence to reproduce the issue before accepting a fix. A finished test does not establish complete coverage.",
+      ],
+      [
+        "Draft fixes",
+        "Automatic draft fixes are limited to the Hexmix pilot repository. Review changes and their checks before merging.",
+      ],
+      [
         "Report a problem",
         "Include the run link, what you expected, and what happened. For a billing question, include the purchase or run reference.",
       ],
