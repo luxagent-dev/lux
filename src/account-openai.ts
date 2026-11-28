@@ -290,6 +290,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       EXISTS(SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired')
       OR EXISTS(SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed)
       OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'state' IS DISTINCT FROM 'complete')
+      OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'uncertainWrite'='true')
       OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND (
         data->>'sessionCreating'='true'
         OR (${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT(data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))
