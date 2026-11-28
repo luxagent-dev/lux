@@ -245,7 +245,9 @@ if (["controller", "schedule"].includes(mode)) {
       selected.number &&
       ["submitted", "waiting"].includes(selected.state)
     )
-      await queue.submit(selected.number);
+      await queue.submit(selected.number, {
+        requestedAt: process.env.RELEASE_REQUESTED_AT,
+      });
   }
   const event = JSON.parse(
     await readFile(process.env.GITHUB_EVENT_PATH, "utf8"),

@@ -1,4 +1,5 @@
 import { checkPage } from "./ui-audit.ts";
+import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
 import assert from "node:assert/strict";
 import { lookup } from "node:dns/promises";
@@ -80,7 +81,7 @@ const child = spawn(
       FLY_APP: "lux-test",
       FLY_API_TOKEN: "local-test",
       FLY_IMAGE: "registry.fly.io/lux-test@sha256:" + "a".repeat(64),
-      S3_BUCKET: "lux-test",
+      S3_BUCKET: process.env.S3_BUCKET || "lux-test",
       AWS_REGION: "us-east-1",
       LUX_CSRF_SECRET: secret,
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
@@ -168,6 +169,8 @@ async function verify() {
   };
   // The full hosted workflow runs in the first pass. Local mode repeats only
   // its distinct private-network contract, with the same real app and verifier.
+  if (process.env.LUX_TOKEN_JOURNEY_ONLY === "1")
+    return verifyApiTokenJourney({ origin, pool, context: signedInContext });
   if (process.env.LUX_BROWSER_LOCAL === "1") {
     const context = await signedInContext();
     const page = await context.newPage();
@@ -390,6 +393,7 @@ async function verify() {
   }
   await anonymous.getByRole("link", { name: "Lux home", exact: true }).click();
   await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+  assert.equal((await fetch(`${origin}/api`)).status, 401);
   assert.equal((await fetch(`${origin}/api/cron`)).status, 401);
   assert.equal(
     (
@@ -446,6 +450,31 @@ async function verify() {
     "Client-supplied middleware headers must not authenticate a request.",
   );
   const context = await signedInContext();
+  const guideResponse = await context.request.get(`${origin}/api`);
+  assert.equal(guideResponse.status(), 200);
+  const browserGuide = await guideResponse.json();
+  assert(
+    browserGuide.operations.some(
+      (operation: string[]) => operation[0] === "GET" && operation[1] === "/",
+    ),
+  );
+  assert.equal(guideResponse.headers()["cache-control"], "no-store");
+  await mkdir("test-results/queue/readiness/f06-guide", { recursive: true });
+  await writeFile(
+    "test-results/queue/readiness/f06-guide/http.json",
+    JSON.stringify(
+      {
+        passed: true,
+        anonymous: 401,
+        signedIn: 200,
+        operations: browserGuide.operations.length,
+        scope:
+          "Production Next HTTP and Clerk JWT verification; no paid provider calls",
+      },
+      null,
+      2,
+    ),
+  );
   const page = await context.newPage(),
     errors: string[] = [];
   const refreshVisiblePage = () =>
@@ -1441,6 +1470,7 @@ async function verify() {
   console.log(
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
+  await verifyApiTokenJourney({ origin, pool, context: signedInContext });
 }
 try {
   await verify();

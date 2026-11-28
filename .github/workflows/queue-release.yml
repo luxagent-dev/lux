@@ -196,9 +196,16 @@ jobs:
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
           QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
           QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
+      - name: Enforce the production release budget
+        if: always()
+        run: node scripts/ci-budget.mjs production
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
           name: queue-finished-${{ github.run_id }}-${{ github.run_attempt }}
-          path: queue-receipt.json
+          path: |
+            queue-receipt.json
+            test-results/ci-budget-production.json
           retention-days: 90

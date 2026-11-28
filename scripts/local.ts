@@ -22,6 +22,13 @@ const instance = `lux-local-${createHash("sha256").update(root).digest("hex").sl
 const workerPlatform =
   process.env.LUX_WORKER_PLATFORM ||
   `linux/${process.arch === "arm64" ? "arm64" : "amd64"}`;
+const validationSuites: Record<string, { suite: string; worker: boolean }> = {
+  test: { suite: "all", worker: true },
+  "test-core": { suite: "core", worker: true },
+  "test-runtime": { suite: "runtime", worker: true },
+  "test-unit": { suite: "unit", worker: false },
+  "test-browser": { suite: "browser", worker: false },
+};
 const configPath = resolve(directory, "config.json");
 // Release tags are resolved to local immutable image IDs before each worker starts.
 const postgresImage = "docker.io/library/postgres:17.6-bookworm";
@@ -633,17 +640,10 @@ bun run test:local runs the offline local infrastructure checks. It does not nee
 The local scheduler runs only while start:local runs. Workers have independent hard time limits.`);
     return;
   }
-  if (
-    ![
-      "up",
-      "stop",
-      "status",
-      "test",
-      "test-core",
-      "test-browser",
-      "preflight",
-    ].includes(action)
-  )
+  const validation = Object.hasOwn(validationSuites, action)
+    ? validationSuites[action]
+    : undefined;
+  if (!["up", "stop", "status", "preflight"].includes(action) && !validation)
     throw new Error("Unknown local command. Run bun run local:help.");
   if (process.env.VERCEL)
     throw new Error("Local services cannot run on Vercel.");
@@ -700,16 +700,16 @@ The local scheduler runs only while start:local runs. Workers have independent h
     if (action === "stop") return;
     await services(saved);
     if (stopping) return;
-    const testing = ["test", "test-core", "test-browser"].includes(action);
+    const testing = Boolean(validation);
     if (action === "preflight" && process.env.LUX_TEST_PLAN)
       await command(["scripts/build-native-browser.mjs"], process.env);
     if (testing || action === "preflight") {
       await command(
-        testing
+        validation
           ? [
               "scripts/verify.mjs",
-              action === "test" ? "all" : action.slice(5),
-              ...(action === "test-browser" ? [] : ["--local-worker"]),
+              validation.suite,
+              ...(validation.worker ? ["--local-worker"] : []),
             ]
           : process.env.LUX_TEST_PLAN
             ? ["scripts/test-suite.mjs", "unit"]
@@ -725,7 +725,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
         },
       );
-      if (action === "preflight" || action === "test-browser") return;
+      if (action === "preflight" || (validation && !validation.worker)) return;
     }
     if (testing)
       process.env.LUX_WORKER_IMAGE = await podman([
