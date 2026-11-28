@@ -492,6 +492,10 @@ test("first-attempt runner setup failures release ownership only with complete s
       assert.equal(f.state.entries[0]!.phase, "release-failed");
       assert.equal(f.state.entries[0]!.release!.passed, false);
       assert.equal(f.state.entries[0]!.release!.cleanupComplete, true);
+      const proof = f.state.entries[0]!.release!.receipt as any;
+      assert.equal(proof.setupFailure.owner, "123");
+      assert.equal(proof.setupFailure.attempt, 1);
+      assert.equal(proof.setupFailure.jobId, 7);
       assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "idle");
     } else assert.equal(f.state.release?.cleanupComplete, false);
   }
