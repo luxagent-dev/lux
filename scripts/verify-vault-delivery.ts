@@ -1,3 +1,4 @@
+import { cliRuntime } from "../src/cli-runtime.ts";
 // Manual paid qualification. Never included in ordinary tests or CI.
 // OPENAI_API_KEY must be a dedicated test key; use --allowance-cents=100 only
 // after spending approval. At most one session, small container, five minutes.
@@ -28,6 +29,7 @@ const rejected = (error: unknown) =>
   error.status >= 400 &&
   error.status < 500 &&
   error.status !== 408;
+const qualifyClis = process.argv.includes("--clis");
 const cleanupOnly = process.argv.includes("--cleanup");
 let previous: Record<string, any> | undefined;
 try {
@@ -44,7 +46,9 @@ assert(
 assert(!cleanupOnly || previous, "No qualification receipt to clean up.");
 const api = new AgentsAPI(process.env.OPENAI_API_KEY);
 const attempt = cleanupOnly ? (previous!.attempt as string) : randomUUID(),
-  token = randomUUID();
+  token = qualifyClis
+    ? "sk_test_lux_" + randomUUID().replaceAll("-", "")
+    : randomUUID();
 const hash = createHash("sha256").update(token).digest("hex");
 const bearerHash = createHash("sha256")
   .update("Bearer " + token)
@@ -66,10 +70,14 @@ const save = () =>
   );
 async function diagnostics(id: string) {
   const safe = (value: unknown) =>
-    redact(JSON.stringify(value), [process.env.OPENAI_API_KEY!, token]).slice(
-      0,
-      8000,
-    );
+    redact(
+      JSON.stringify(value),
+      [
+        process.env.OPENAI_API_KEY!,
+        token,
+        process.env.LUX_TEST_GITHUB_TOKEN || "",
+      ].filter(Boolean),
+    ).slice(0, 8000);
   try {
     const current = await api.retrieve(id, false);
     receipt.sessionStatus = current.status;
@@ -192,7 +200,45 @@ api.observe = async (session, final) => {
       receipt.diagnosticsError = "Unavailable before cleanup.";
     }
 };
-const proof = `const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),cp=require('node:child_process');
+const githubToken = process.env.LUX_TEST_GITHUB_TOKEN || "";
+let githubId = 0;
+if (qualifyClis && !cleanupOnly) {
+  assert(
+    githubToken,
+    "A repository-only read token is required for gh qualification.",
+  );
+  const response = await fetch("https://api.github.com/repos/gholtzap/lux", {
+    headers: {
+      authorization: `Bearer ${githubToken}`,
+      accept: "application/vnd.github+json",
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  assert(response.ok, "Trusted GitHub metadata check failed.");
+  githubId = (await response.json()).id;
+  assert(Number.isSafeInteger(githubId));
+}
+const githubHash = createHash("sha256").update(githubToken).digest("hex");
+const cliProof = `const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),cp=require('node:child_process');
+const result={passed:false,step:'placeholder'},hash=v=>crypto.createHash('sha256').update(v).digest('hex');
+try {
+assert(process.env.GH_TOKEN);assert.notEqual(hash(process.env.GH_TOKEN),'${githubHash}');
+const ghArgs=['api','repos/gholtzap/lux','--jq','.id'];
+const gh=cp.execFileSync('/workspace/lux-cli/bin/gh',ghArgs,{encoding:'utf8',timeout:25000,maxBuffer:8000});
+assert.equal(Number(gh.trim()),${githubId});
+result.github={command:'gh api repos/gholtzap/lux --jq .id',exitCode:0,output:gh.trim(),placeholderOnly:true};
+result.step='stripe';
+const stripeArgs=['--api-key','sk_test_lux_placeholder','get','/v1/balance','--request-header','Authorization: Bearer '+process.env.${variable}];
+const stripe=cp.spawnSync('/workspace/lux-cli/bin/stripe',stripeArgs,{encoding:'utf8',timeout:25000,maxBuffer:50000});
+assert.equal(stripe.status,1);assert(stripe.stderr.includes('status=401'));
+assert(stripe.stderr.includes('${"sk_test_" + "*".repeat(token.length - 12) + token.slice(-4)}'));
+result.stripe={command:'stripe get /v1/balance --request-header Authorization: Bearer [provider placeholder]',exitCode:1,httpStatus:401,receivedSyntheticKey:true,dummyValidationKey:true,expectedInvalidKey:true};
+result.passed=true;result.step='complete';
+} catch(error) {result.error=error.message;process.exitCode=1;}
+finally {fs.mkdirSync('/workspace/outputs',{recursive:true});fs.writeFileSync('/workspace/outputs/vault-proof.json',JSON.stringify(result));console.log(JSON.stringify(result));}`;
+const proof = qualifyClis
+  ? cliProof
+  : `const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),cp=require('node:child_process');
 const result={passed:false,step:'placeholder'},hash=v=>crypto.createHash('sha256').update(v).digest('hex');
 try {
 const placeholder=process.env.${variable};assert(placeholder);assert.notEqual(hash(placeholder),'${hash}');
@@ -243,9 +289,25 @@ try {
         type: "environment_variable",
         secret_name: variable,
         secret_value: token,
-        networking: { type: "limited", allowed_hosts: ["httpbingo.org"] },
+        networking: {
+          type: "limited",
+          allowed_hosts: qualifyClis ? ["api.stripe.com"] : ["httpbingo.org"],
+        },
       },
     });
+    if (qualifyClis)
+      await api.client.beta.agents.vaults.credentials.create(vaultId, {
+        name: "Repository-only qualification token",
+        auth: {
+          type: "environment_variable",
+          secret_name: "GH_TOKEN",
+          secret_value: githubToken,
+          networking: { type: "limited", allowed_hosts: ["api.github.com"] },
+        },
+      });
+    const runtime = cliRuntime(
+      qualifyClis ? ["gh@2.106.0", "stripe@1.55.15"] : [],
+    );
     sessionCreating = true;
     receipt.sessionCreating = true;
     await save();
@@ -275,7 +337,9 @@ try {
           container_size: "small",
           network: { access: "enabled" },
           desktop: { enabled: false },
+          setup_commands: runtime.setup_commands,
           files: [
+            ...runtime.files,
             {
               type: "inline",
               path: "/workspace/proof.cjs",

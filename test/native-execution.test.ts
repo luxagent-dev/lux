@@ -11,6 +11,7 @@ import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import {
   nativeTask,
+  nativePolicyError,
   nativeCheckReportSchema,
   saveNativeCheck,
 } from "../src/native-execution.ts";
@@ -219,4 +220,28 @@ test("retained PNG screenshots use the shared evidence image contract", () => {
   assert.throws(() =>
     screenshotSchema.parse({ mediaType: "image/jpeg", data }),
   );
+});
+
+// Catalog selection installs fixed tools; legacy software plans still promise
+// command restrictions that a hosted shell cannot enforce.
+test("hosted catalog selection preserves rejection of custom execution policies", () => {
+  const agent = agentSchema.parse({
+    projectId: "test",
+    software: { clis: ["gh@2.106.0"] },
+  });
+  assert.equal(nativePolicyError(agent), undefined);
+  for (const extra of [
+    { setup: [{ program: "node", args: ["-e", "process.exit(0)"] }] },
+    { commands: [{ program: "node", prefix: ["-e"], purpose: "Code" }] },
+    { packages: [{ name: "example", version: "1.0.0" }] },
+    { credentials: [{ label: "Legacy token", variable: "TOKEN" }] },
+  ])
+    assert(
+      nativePolicyError({
+        ...agent,
+        software: { ...agent.software!, ...extra },
+      }),
+    );
+  assert(nativePolicyError({ ...agent, strictBrowserScope: true }));
+  assert(nativePolicyError({ ...agent, requireCleanup: true }));
 });

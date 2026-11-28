@@ -145,7 +145,7 @@ import {
   validateSchedule,
 } from "./schedule.ts";
 import { planQuickstart } from "./quickstart.ts";
-import { softwareSecretName } from "./software-plan.ts";
+import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
 import { accountCost, runCost, runSourceCosts } from "./costs.ts";
 import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
@@ -1276,7 +1276,7 @@ async function handleHostedAPI(
       "This schedule has no future run.",
     );
     ensure(
-      !access || !input.agent.software,
+      !access || !input.agent.software || isCatalogPlan(input.agent.software),
       "Software plans require approval in the signed-in Lux workspace.",
       403,
     );
@@ -1575,8 +1575,9 @@ async function handleHostedAPI(
       if (access && input.software) {
         const existing = id ? await store.get("agent", id) : undefined;
         ensure(
-          existing?.software &&
-            isDeepStrictEqual(existing.software, input.software),
+          isCatalogPlan(input.software) ||
+            (existing?.software &&
+              isDeepStrictEqual(existing.software, input.software)),
           "Software plans require approval in the signed-in Lux workspace.",
           403,
         );
@@ -1607,6 +1608,7 @@ async function handleHostedAPI(
         }
         const data = {
           ...input,
+          software: input.software,
           cronExpression: input.cronExpression,
           scheduleStartAt: input.scheduleStartAt,
           scheduleEndAt: input.scheduleEndAt,

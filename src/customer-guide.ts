@@ -1,3 +1,4 @@
+import { CLI_IDS } from "./cli-catalog.ts";
 import { customerInputSchemas } from "./customer-inputs.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
 import { z } from "zod";
@@ -24,6 +25,7 @@ export const customerGuide = {
   executions: EXECUTIONS,
   executionSelection:
     'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage still uses your OpenAI key.',
+  cliSelection: `For hosted runs, set software.clis to selected entries from ${JSON.stringify(CLI_IDS)} and apiCredentials to the saved token names. Example: api PATCH /agents/{id} {"software":{"clis":["${CLI_IDS[0]}"]},"apiCredentials":["GitHub test repo"]}. Lux installs verified binaries under /workspace/lux-cli/bin. gh uses a token placeholder in GH_TOKEN. Stripe supports API request commands through --request-header with a dummy local validation key; login and listen are unsupported. Catalog selection installs tools; it does not restrict the sandbox shell. Custom packages, setup and command restrictions require workspace approval and local execution.`,
   modelSelection:
     "Set model on an agent to gpt-6.2-sol, gpt-6-luna, gpt-6.1-sol, or gpt-6.1-terra. Omit it for GPT-6.2 Sol. New runs save the model and price snapshot. Preflight checks access before a run starts.",
   advancedCommands:

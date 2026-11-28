@@ -233,8 +233,13 @@ const agentFields = {
     .max(50)
     .default([]),
   software: softwarePlanSchema.optional(),
-  mode: z.enum(["first", "coverage", "vanilla"]).default("vanilla"),
-  maxFindings: z.number().int().min(1).max(50).default(5),
+  mode: z
+    .enum(["first", "coverage", "vanilla"])
+    .default("first")
+    .describe(
+      "Legacy execution compatibility. Use maxFindings to set the finding limit and execution to choose where the agent runs.",
+    ),
+  maxFindings: z.number().int().min(1).max(50).default(1),
   maxActions: z.number().int().min(5).max(1000).default(1000),
   maxMinutes: z
     .number()
@@ -551,8 +556,8 @@ export interface Run extends RecordBase {
   remainingMs?: number;
   stopReason?: string;
   error?: string;
-  cleanPasses: number;
-  discoveryVersion: number;
+  cleanPasses?: number;
+  discoveryVersion?: number;
   completionRequested?: boolean;
   // Vault preparation can restart after Pause within the same session attempt.
   apiVault?: {

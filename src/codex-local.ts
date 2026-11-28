@@ -1,3 +1,4 @@
+import { isDefaultScope } from "./scope.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
@@ -38,7 +39,18 @@ export async function runCodexLocal(input: {
   localProvider?: string;
   model?: string;
 }) {
+  const restricted =
+    !isDefaultScope(input.agent.rules) ||
+    input.agent.strictBrowserScope ||
+    input.agent.requireCleanup;
+  ensure(
+    !restricted || (!input.agent.software && input.agent.mcpTools.length === 0),
+    "Locked HTTP/browser runs cannot enable CLI or external MCP tools. Those tools have independent network access. Use Lux’s HTTP and browser tools for this run.",
+  );
   const { directory } = input;
+  const reportSchema = localReportSchema.extend({
+    findings: localReportSchema.shape.findings.max(input.agent.maxFindings),
+  });
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const workspace = resolve(directory, "work");
   const outputs = resolve(workspace, "outputs");
@@ -103,16 +115,15 @@ export async function runCodexLocal(input: {
     run = await runner.startRun(agent.id);
     store.update("run", run.id, {
       state: "running",
+      prompts: undefined,
       ...(input.model ? { model: input.model } : {}),
     });
     run = store.get("run", run.id);
     const schemaPath = resolve(directory, "report-schema.json");
     const answerPath = resolve(directory, "agent-report.json");
-    await writeFile(
-      schemaPath,
-      JSON.stringify(z.toJSONSchema(localReportSchema)),
-      { mode: 0o600 },
-    );
+    await writeFile(schemaPath, JSON.stringify(z.toJSONSchema(reportSchema)), {
+      mode: 0o600,
+    });
     const env = {
       LUX_LOCAL_RUN_DIRECTORY: directory,
       LUX_BROWSER_RUN_ID: run.id,
@@ -168,7 +179,8 @@ export async function runCodexLocal(input: {
       ) +
       "\n" +
       nativeTask(run).replaceAll("/workspace/outputs", outputs) +
-      "\nUse Lux MCP tools for all target access. Direct shell networking is disabled. Reproduce each bug before reporting it. Each finding must reference saved observation evidenceIds returned by those tools. Stop after the first reproducible bug; if none qualifies, return empty findings and explain any access blocker. Do not call unavailable tools or attempt to bypass the access boundary.";
+      `\nUse Lux MCP tools for all target access. Direct shell networking is disabled. Reproduce each bug before reporting it. Each finding must reference saved observation evidenceIds returned by those tools. ${input.agent.maxFindings === 1 ? "Stop after the first reproducible bug." : "Report at most " + input.agent.maxFindings + " reproducible bugs."} If none qualifies, return empty findings and explain any access blocker. Do not call unavailable tools or attempt to bypass the access boundary.`;
+
     console.log(JSON.stringify({ runId: run.id, directory, runtime: "codex" }));
     child = spawn("codex", args, {
       cwd: workspace,
@@ -246,7 +258,7 @@ export async function runCodexLocal(input: {
         ensure(code === 0, stderr || "Codex could not complete the run.");
         const answer = redact(await readFile(answerPath, "utf8"), secrets);
         await writeFile(answerPath, answer, { mode: 0o600 });
-        const report = localReportSchema.parse(JSON.parse(answer));
+        const report = reportSchema.parse(JSON.parse(answer));
         ensure(
           !store.get("run", run.id).uncertainWrite,
           "A target write has an unknown result. Review evidence before another run.",
