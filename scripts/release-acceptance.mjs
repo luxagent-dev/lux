@@ -267,6 +267,17 @@ if (process.argv[2] === "cleanup") {
           const r = await request(`/runs/${run.id}`);
           const blockers =
             r.run.blockers || r.run.vanillaResult?.blockers || [];
+          const failed =
+            ["failed", "blocked"].includes(r.run.state) || blockers.length > 0;
+          if (failed) {
+            receipt.runFailure = {
+              state: r.run.state,
+              stopReason: r.run.stopReason,
+              error: r.run.error,
+              blockers,
+            };
+            await save();
+          }
           let savedObservation, savedScreenshot, savedFailure;
           for (const artifact of r.evidence.filter(
             (e) => e.kind === "agent_artifact",
@@ -284,14 +295,8 @@ if (process.argv[2] === "cleanup") {
             )
               savedFailure = observed;
           }
-          if (["failed", "blocked"].includes(r.run.state) || blockers.length) {
-            receipt.runFailure = {
-              state: r.run.state,
-              stopReason: r.run.stopReason,
-              error: r.run.error,
-              failureContext: savedFailure?.observation?.body,
-              blockers,
-            };
+          if (failed) {
+            receipt.runFailure.failureContext = savedFailure?.observation?.body;
             await save();
             throw Error(
               `Native acceptance failed: ${r.run.state}. ${blockers.join(" ")}`.trim(),
