@@ -140,7 +140,25 @@ try {
   });
   await page.goto(app.origin + "/#findings");
   await page.getByText("Saved document loses text", { exact: true }).waitFor();
-  await audit("populated");
+  for (const width of [320, 390, 1440]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height: 960 });
+      await page.emulateMedia({ colorScheme });
+      await page.goto(app.origin + "/#findings");
+      await page
+        .getByText("Saved document loses text", { exact: true })
+        .waitFor();
+      const all = page
+        .locator(".finding-inbox-tabs")
+        .getByRole("button", { name: "All", exact: true });
+      const area = await all.boundingBox();
+      assert(
+        area && area.width >= 44 && area.height >= 44,
+        "Finding filters need a usable pointer target.",
+      );
+      await audit(`populated-${width}-${colorScheme}`);
+    }
+  }
   // A queue with closed bugs still needs its filters to retrieve those bugs.
   await page.route("**/api/findings/search", (route) =>
     route.fulfill({

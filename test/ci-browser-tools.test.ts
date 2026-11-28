@@ -13,7 +13,84 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+
+// Concurrent cache restores must never overwrite another job's live Chromium.
+test("browser setup gives concurrent jobs independent caches and exports their location", async () => {
+  const action = await readFile(
+    ".github/actions/browser-tools/action.yml",
+    "utf8",
+  );
+  const setup = action.match(
+    /    - id: image[\s\S]*?      run: \|\n([\s\S]*?)(?=    - uses:)/,
+  )?.[1];
+  assert.ok(setup);
+  const root = await mkdtemp(join(tmpdir(), "lux-browser-owners-"));
+  try {
+    for (const os of ["Linux", "macOS"]) {
+      const caches: string[] = [];
+      for (const job of ["runtime", "browser"]) {
+        const workspace = join(root, os, job);
+        await mkdir(workspace, { recursive: true });
+        const output = join(workspace, "output"),
+          environment = join(workspace, "env");
+        const result: SpawnSyncReturns<string> = spawnSync(
+          "/bin/bash",
+          ["-eu", "-c", setup.replace(/^        /gm, "")],
+          {
+            env: {
+              ...process.env,
+              HOME: root,
+              RUNNER_OS: os,
+              GITHUB_WORKSPACE: workspace,
+              GITHUB_OUTPUT: output,
+              GITHUB_ENV: environment,
+            },
+            encoding: "utf8",
+          },
+        );
+        assert.equal(result.status, 0, result.stderr);
+        const cache = (await readFile(output, "utf8")).match(
+          /^browser-cache=(.+)$/m,
+        )?.[1];
+        assert.ok(cache);
+        assert.equal(
+          (await readFile(environment, "utf8")).trim(),
+          `PLAYWRIGHT_BROWSERS_PATH=${cache}`,
+        );
+        assert.ok(
+          cache.startsWith(`${workspace}/`),
+          "The job owns its browser files",
+        );
+        await mkdir(cache, { recursive: true });
+        await writeFile(join(cache, "chromium"), job);
+        caches.push(cache);
+      }
+      const [runtime, browser] = caches;
+      assert.ok(runtime);
+      assert.ok(browser);
+      assert.notEqual(runtime, browser);
+      assert.equal(
+        await readFile(join(runtime, "chromium"), "utf8"),
+        "runtime",
+      );
+      assert.equal(
+        await readFile(join(browser, "chromium"), "utf8"),
+        "browser",
+      );
+    }
+    assert.equal(
+      (
+        action.match(/path: \$\{\{ steps.image.outputs.browser-cache \}\}/g) ||
+        []
+      ).length,
+      2,
+      "Restore and save use the owned directory",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 async function run(
   options: {
