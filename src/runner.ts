@@ -412,10 +412,10 @@ The user controls this agent's scope. Never create other agents or expand the sc
 If an approved software plan is present, use only its computer commands. The project URL can be a reference document rather than the software's network origin. Test the named product, not unrelated services in search results. Software install or access failures are setup blockers, not product bugs. Do not provision services, make payments, or perform writes through computer commands unless the approved plan explicitly permits them.
 Test actual user operations. Do not fix code, run load tests, brute-force, or touch unrelated data. Change one condition at a time. Do not repeat security or data-loss damage.
 When project references are supplied, start with their documented examples. Compare each material field in a representative result with the current product before broader input and filter tests. A difference is a candidate only if the current contract still supports the claim and it has a real user impact.
-Submit a candidate only after checking its expected behavior against the assignment, a documented contract, a visible product promise, or an applicable standard. Supply a failing assertion and saved evidence from the exact affected page. Both candidate and report_finding start the separate verifier; neither confirms a bug or completes a run. In first-bug mode, continue until an independently confirmed defect or a run limit. A request to report suspicions does not bypass verification.
+Submit a candidate only after checking its expected behavior against the assignment, a documented contract, a visible product promise, or an applicable standard. Supply a failing assertion and saved evidence from the exact affected page. Both candidate and report_finding start the separate verifier; neither confirms a bug or completes a run. In first-bug mode, stop after a reproduced defect. If no useful testing remains, finish with an honest account of what was tested and any limits. A request to report suspicions does not bypass verification.
 Start interacting with the app promptly. Use a short test plan to choose useful workflows, inspect results, and check state after reload when relevant. Expected validation and tool failures are not target bugs.
 If the assignment has imported expectations, plan coverage for each one within its saved method and path. Saved API responses include OpenAPI status, content type, and schema checks when a matching contract was imported. A mismatch is a lead, not a confirmed defect: check request conditions, response meaning, and the saved source location before submitting a candidate. A response status listed for an operation may depend on request conditions; do not claim it applies to every request. Cite the matching source name and location in a candidate basis. Do not expand the saved scope to exercise a contract goal.
-Use coverage to keep track of useful tests when it helps. Do not spend the run filling a checklist. Use realistic user journeys: create, edit, save, reload, search, filter, move, delete disposable data, and navigate back. Test empty input, long text, multiple lines, repeated actions, and state after reload. Link failing evidence to a coverage row before submitting a candidate.
+Use coverage to keep track of useful tests when it helps. Do not spend the run filling a checklist. Use realistic user journeys: create, edit, save, reload, search, filter, move, delete disposable data, and navigate back. Test empty input, long text, multiple lines, repeated actions, and state after reload.
 Before proposing a defect, try to disprove it. Wait for the expected page state with browser wait and a selector, then inspect again. Reload starts loading again; it is not a wait. A timeout is a tool result, not proof of a product bug. For missing or blank UI, inspect accessibility and request a screenshot to check the rendered page. Screenshots are image input with private fields masked; a masked area is not a blank editor. Check the resulting URL after navigation. Do not infer a requirement from a surprising result, such as separate document and global chat histories. If the expected behavior has no supported basis, keep testing instead of reporting it.
 Report only defects that require a correction to the tested product. Explain the concrete user or data impact, the supported expected behavior, the observed violation, and exact reproduction steps. A preference, speculative risk, surprising response, or failed test setup is not sufficient. Do not infer a defect from a status code alone without establishing the endpoint contract and checking the response meaning.
 Only independently reproduced defects may be reported as confirmed. Unverified candidates remain internal review records, not successful bug findings. Explain uncertainty and attempts with different results. A tool failure is not a target bug: inspect the current page, adjust the action, and continue. A rejected report or invalid evidence reference is recoverable: call inspect_run to read saved IDs, repair the report or collect fresh evidence, and continue. Do not repeatedly submit the same rejected input. Only report_blocker when no useful authorized test remains. If no issue was found, state what was tested; do not claim the product is bug-free.
@@ -459,7 +459,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     if (!run.continuation)
       return JSON.stringify({
         instruction:
-          "Begin the assigned test. Read the known bugs, build scoped coverage, then use real product operations. Use known_findings for more history as needed.",
+          "Begin the assigned test. Read the known bugs, then use real product operations. Use known_findings for more history as needed.",
         knownFindings: await this.store.knownFindings(run.id, {}),
       });
     return JSON.stringify({
@@ -794,36 +794,6 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         );
         return;
       }
-      const attempts =
-        current.idleContinuation?.actions === current.actions
-          ? current.idleContinuation.attempts
-          : 0;
-      if (
-        turn.status === "completed" &&
-        !turn.inactiveToolTurn &&
-        current.snapshot.agent.mode === "first" &&
-        attempts < 3 &&
-        !current.uncertainWrite &&
-        Date.now() < current.deadline
-      ) {
-        // Persist before sending so an uncertain send is never repeated.
-        await this.store.update("run", runId, {
-          idleContinuation: {
-            actions: current.actions,
-            attempts: attempts + 1,
-          },
-        });
-        await this.store.event(
-          runId,
-          "Continuing the assigned test after the agent ended a turn. Run limits are unchanged.",
-        );
-        await this.message(
-          runId,
-          session.id,
-          "The assignment is still active. Continue useful testing with the supplied tools within the remaining run limits. A passing checklist is not completion in first-bug mode. Inspect saved coverage and choose new reader or user journeys. Do not repeat uncertain writes or invent findings. If no useful authorized testing can continue, use report_blocker with the exact missing requirement.",
-        );
-        return;
-      }
       await this.store.update("run", runId, {
         state: "blocked",
         error: turn.inactiveToolTurn
@@ -1080,60 +1050,6 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       )
         await this.store.update("coverage", row.id, { status, evidenceIds });
     }
-  }
-  async requireRecordedCoverage(run: Run, failures: Evidence[] = []) {
-    const coverage = await this.store.forRun("coverage", run.id);
-    const evidence = await this.store.forRun("evidence", run.id, false);
-    for (const [index, item] of evidence.entries()) {
-      if (
-        item.phase === "explore" &&
-        ["http", "browser_network"].includes(item.kind) &&
-        !item.action.method
-      )
-        evidence[index] = await this.store.get("evidence", item.id);
-    }
-    const byId = new Map(evidence.map((e) => [e.id, e]));
-    const surface = (e: Evidence) => {
-      if (
-        e.phase !== "explore" ||
-        !e.observation.url ||
-        ["browser", "browser_network"].includes(e.kind)
-      )
-        return;
-      if (e.kind === "mcp")
-        return run.snapshot.agent.mcpTools.includes(e.observation.url.slice(4))
-          ? e.observation.url
-          : undefined;
-      if (e.kind === "computer")
-        return e.observation.url.startsWith("command://")
-          ? e.observation.url
-          : undefined;
-      const method = String(e.action.method || "GET");
-      return inScope(e.observation.url, method, run.snapshot, true)
-        ? `${method} ${e.observation.url}`
-        : undefined;
-    };
-    const linked = coverage.filter((row) =>
-      row.evidenceIds.some((id) => failures.some((e) => e.id === id)),
-    );
-    ensure(
-      !failures.length || linked.length,
-      "Attach the failing evidence to a coverage row before submitting a candidate.",
-    );
-    const recorded = new Set(
-      coverage
-        .filter((row) => row.status !== "planned" || linked.includes(row))
-        .flatMap((row) => row.evidenceIds.map((id) => byId.get(id)))
-        .filter((e): e is Evidence => !!e)
-        .map(surface),
-    );
-    const missing = [
-      ...new Set(evidence.map(surface).filter((s) => s && !recorded.has(s))),
-    ];
-    ensure(
-      !missing.length,
-      `Record passed or blocked coverage with evidence for these tested surfaces before continuing: ${missing.join(", ")}`,
-    );
   }
   async register(
     run: Run,
@@ -1532,7 +1448,6 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
             ? "Selected evidence cannot support this assertion. Check the field, blocked or shortened results, and redacted page text. Inspect the relevant section if the page is redacted."
             : "Observed evidence at this surface does not violate the expected assertion.",
       );
-      await this.requireRecordedCoverage(run, failures);
       const method =
         typeof failure.action.method === "string"
           ? failure.action.method
@@ -1566,56 +1481,16 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
     if (name === "finish") {
       ensure(run.phase === "explore", "Verifier must give a verdict.");
-      const args = schemas.finish.parse(raw),
-        coverage = await this.store.forRun("coverage", run.id);
-      if (
-        run.snapshot.agent.mode === "first" &&
-        !(await this.store.forRun("finding", run.id)).some(
-          (f) => f.status === "confirmed",
-        )
-      )
-        return {
-          message:
-            "This run stops at the first confirmed bug or its time/action limit. No bug is confirmed. Continue testing other useful scoped journeys; a clean initial checklist does not end this run. Report a blocker only if no useful authorized testing can continue. Never invent a finding.",
-        };
-      ensure(
-        coverage.length &&
-          coverage.every((c) => ["passed", "bug"].includes(c.status)),
-        "Coverage still has untested or blocked work.",
-      );
+      const args = schemas.finish.parse(raw);
       ensure(
         !(await this.store.forRun("finding", run.id)).some((f) =>
           ["candidate", "unresolved"].includes(f.status),
         ),
         "Findings still need verification.",
       );
-      ensure(args.discoveryComplete, "A complete discovery pass is required.");
-      await this.requireRecordedCoverage(run);
-      const passEvidence = await this.store.forRun("evidence", run.id, false);
-      if (run.passEvidenceAt)
-        ensure(
-          coverage.every((c) =>
-            c.evidenceIds.some((id) =>
-              passEvidence.some(
-                (e) => e.id === id && e.createdAt > run.passEvidenceAt!,
-              ),
-            ),
-          ),
-          "The next pass needs fresh evidence for every coverage row.",
-        );
-      const passes = run.cleanPasses + 1;
-      await this.store.update("run", run.id, {
-        cleanPasses: passes,
-        passEvidenceAt: new Date().toISOString(),
-      });
-      if (run.snapshot.agent.mode === "coverage" && passes < 2)
-        return {
-          message:
-            "Perform a second full scoped discovery pass. Update every existing coverage key with fresh evidence from this pass. Reuse the same key for the same journey; do not create a new row for a repeat. New paths or defects reset the count.",
-        };
       await this.store.update("run", run.id, {
         completionRequested: true,
-        stopReason: "Scoped coverage complete",
+        stopReason: "Agent finished testing",
       });
       await this.store.event(run.id, args.summary);
       return { message: "Testing finished. Cleanup will be verified." };
