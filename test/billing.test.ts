@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
+import { mkdir, writeFile } from "node:fs/promises";
 import { verifyStripeBillingSignature } from "../src/billing.ts";
 
 const body = Buffer.from('{"type":"checkout.session.completed"}');
@@ -74,13 +75,21 @@ test(
       metadata: { owner: "clerk:billing-test", purchase_id: purchaseId },
     });
     let purchaseId = "";
+    let externalCalls = 0;
+    let checkoutCount = 0;
     t.mock.method(
       globalThis,
       "fetch",
       async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        externalCalls++;
         const request = new Request(input, init);
         const path = new URL(request.url).pathname;
         const body = request.method === "POST" ? await request.text() : "";
+        if (path === "/v1/charges/ch_test_billing")
+          return Response.json({
+            id: "ch_test_billing",
+            customer: "cus_test_billing",
+          });
         if (path === "/v1/customers/cus_test_billing/payment_methods") {
           assert.equal(new URL(request.url).searchParams.get("type"), "card");
           return Response.json({
@@ -117,7 +126,14 @@ test(
             "on_session",
           );
           purchaseId = form.get("metadata[purchase_id]")!;
-          return Response.json(session());
+          checkoutCount++;
+          return Response.json({
+            ...session(),
+            id:
+              checkoutCount === 1
+                ? "cs_test_billing"
+                : `cs_test_billing_${checkoutCount}`,
+          });
         }
         if (path === "/v1/checkout/sessions/cs_test_billing")
           return Response.json(session());
@@ -189,6 +205,120 @@ test(
       card = false;
       assert.equal((await billingStatus(store)).cardPresent, false);
       assert.equal(edits, 1);
+      // Failure cases: refunded/disputed accounts create or reuse checkout;
+      // missing provisioning IDs trigger external work before the block check.
+      const checked: string[] = [];
+      for (const type of ["charge.refunded", "charge.dispute.created"]) {
+        await store.query(
+          "UPDATE lux_prepaid_accounts SET payment_blocked=false WHERE owner=$1",
+          [store.owner],
+        );
+        const blockedEvent = Buffer.from(
+          JSON.stringify({
+            type,
+            data: {
+              object: {
+                id: "ch_test_billing",
+                charge: "ch_test_billing",
+                customer: "cus_test_billing",
+              },
+            },
+          }),
+        );
+        const signed = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.`).update(blockedEvent).digest("hex")}`;
+        const request = () =>
+          new Request("https://lux.example/api/billing/stripe-webhook", {
+            method: "POST",
+            headers: { "stripe-signature": signed },
+            body: blockedEvent,
+          });
+        assert.equal((await handleStripeBillingWebhook(request())).status, 200);
+        assert.equal((await handleStripeBillingWebhook(request())).status, 200);
+        assert.equal(
+          (
+            await store.query(
+              "SELECT payment_blocked FROM lux_prepaid_accounts WHERE owner=$1",
+              [store.owner],
+            )
+          ).rows[0].payment_blocked,
+          true,
+        );
+        const noExternalWork = async () => {
+          const before = externalCalls;
+          await assert.rejects(
+            createCheckout(store, { amountCents: 100 }),
+            (error: unknown) =>
+              error instanceof Error &&
+              /payment.*review/i.test(error.message) &&
+              (error as { status?: number }).status === 402,
+          );
+          assert.equal(
+            externalCalls,
+            before,
+            "Blocked checkout must not contact Stripe or Metronome",
+          );
+        };
+        await noExternalWork();
+        const pendingId = randomUUID();
+        await store.query(
+          "INSERT INTO lux_prepaid_purchases(id,owner,amount_cents,state,stripe_checkout_session_id) VALUES($1,$2,100,'pending',$3)",
+          [pendingId, store.owner, `cs_pending_${pendingId}`],
+        );
+        await noExternalWork();
+        assert.equal(
+          (
+            await store.query(
+              "SELECT state FROM lux_prepaid_purchases WHERE id=$1",
+              [pendingId],
+            )
+          ).rows[0].state,
+          "pending",
+        );
+        await store.query("DELETE FROM lux_prepaid_purchases WHERE id=$1", [
+          pendingId,
+        ]);
+        checked.push(type);
+      }
+      await store.query(
+        "UPDATE lux_prepaid_accounts SET metronome_customer_id=NULL,metronome_contract_id=NULL WHERE owner=$1",
+        [store.owner],
+      );
+      const before = externalCalls;
+      await assert.rejects(
+        createCheckout(store, { amountCents: 100 }),
+        /payment.*review/i,
+      );
+      assert.equal(externalCalls, before);
+      assert.equal(
+        Number(
+          (
+            await store.query(
+              "SELECT count(*) FROM lux_prepaid_purchases WHERE owner=$1",
+              [store.owner],
+            )
+          ).rows[0].count,
+        ),
+        1,
+      );
+      await mkdir("test-results/billing-checkout-guard", { recursive: true });
+      await writeFile(
+        "test-results/billing-checkout-guard/receipt.json",
+        JSON.stringify(
+          {
+            passed: true,
+            verifiedWebhooks: checked,
+            duplicateWebhooksAccepted: true,
+            newCheckoutBlocked: true,
+            pendingCheckoutReuseBlocked: true,
+            blockedProvisioningRequests: 0,
+            additionalPurchases: 0,
+            netCreditMicros: 670000,
+            creditGrants: edits,
+          },
+          null,
+          2,
+        ),
+      );
     } finally {
       await pool.end();
       await admin.query(`DROP SCHEMA ${schema} CASCADE`);

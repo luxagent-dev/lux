@@ -275,6 +275,17 @@ export async function createCheckout(store: PostgresStore, input: unknown) {
   ensure(process.env.APP_ORIGIN, "App origin is unavailable.", 503);
   const { amountCents } = amountSchema.parse(input);
   return store.transaction(async () => {
+    const existing = (
+      await store.query(
+        "SELECT payment_blocked FROM lux_prepaid_accounts WHERE owner=$1 FOR UPDATE",
+        [store.owner],
+      )
+    ).rows[0];
+    ensure(
+      !existing?.payment_blocked,
+      "Payment needs review before buying more credits.",
+      402,
+    );
     const account = await provision(store);
     let purchase = (
       await store.query(
