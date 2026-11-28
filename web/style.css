@@ -5055,3 +5055,9 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-result-footer > a.primary-action:hover {
   background: #ffffff;
 }
+
+.generated-files button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

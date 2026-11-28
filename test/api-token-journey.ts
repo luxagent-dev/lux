@@ -1,7 +1,11 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { retainNativeArtifacts } from "../src/native-artifacts.ts";
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import type { Pool } from "pg";
 import type { BrowserContext, Locator } from "playwright";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -130,6 +134,27 @@ export async function verifyApiTokenJourney({
         sessions.set(session.id, session);
         return reply(session);
       }
+      const artifactSession = path.split("/")[4] || "";
+      if (path.endsWith("/artifacts"))
+        return reply({
+          data: sessions.has(artifactSession)
+            ? [
+                {
+                  id: `artifact_export_${artifactSession}`,
+                  session_id: artifactSession,
+                  turn_id: "turn_file_export",
+                  path: "/workspace/outputs/files/customers-export.csv",
+                  size_bytes: 15,
+                },
+              ]
+            : [],
+          has_more: false,
+        });
+      if (path.endsWith("/content") && path.includes("/artifacts/")) {
+        response.setHeader("content-type", "application/octet-stream");
+        response.setHeader("content-length", 15);
+        return response.end(Buffer.from("name\nAlice\nBob\n"));
+      }
       if (/\/(turns|items|artifacts|traces|files)$/.test(path))
         return reply({ data: [], has_more: false });
       if (path.startsWith("/v1/agents/sessions/")) {
@@ -243,6 +268,12 @@ export async function verifyApiTokenJourney({
       });
       await page.locator("#save-editor").click();
       await page.locator("#editor").waitFor({ state: "hidden" });
+      const closeConnections = page.getByRole("button", {
+        name: "Close Connections",
+        exact: true,
+      });
+      await closeConnections.click();
+      await closeConnections.waitFor({ state: "hidden" });
       const agent = (await store.list("agent"))[0]!;
       assert.deepEqual(agent.apiCredentials, [name]);
       assert.deepEqual(agent.inputFiles, [file.id]);
@@ -258,6 +289,27 @@ export async function verifyApiTokenJourney({
         await reconcileVanillaRun(store, run.id, api);
         assert.equal((await store.get("run", run.id)).state, "running");
         assert.equal(delivered.at(-1), value);
+        await retainNativeArtifacts(
+          store,
+          await store.get("run", run.id),
+          api,
+          "turn_file_export",
+          [secret, replacement],
+          false,
+        );
+        const output = (await json("GET", `/runs/${run.id}/files`))[0];
+        assert.equal(output.name, "customers-export.csv");
+        assert.equal(
+          (
+            await call(
+              "GET",
+              `/evidence/${output.id}/file`,
+              undefined,
+              otherToken.token,
+            )
+          ).status,
+          404,
+        );
         const inputs = (configurations.at(-1) as any).environment.files.filter(
           (item: any) => item.path.startsWith("/workspace/inputs/"),
         );
@@ -300,6 +352,41 @@ export async function verifyApiTokenJourney({
         assert.equal((await store.get("run", run.id)).state, "stopped");
         assert.equal(vaults.size, 0);
         assert.equal(sessions.size, 0);
+        assert.deepEqual(
+          Buffer.from(
+            (await json("GET", `/evidence/${output.id}/file`)).contentBase64,
+            "base64",
+          ),
+          csv,
+        );
+        await page.goto(origin + `/#run/${run.id}`, {
+          waitUntil: "domcontentloaded",
+        });
+        const downloadButton = page.getByRole("button", {
+          name: "Download customers-export.csv",
+          exact: true,
+        });
+        await downloadButton.waitFor();
+        await page.screenshot({
+          path: `test-results/api-token-journey/output-before-${width}.png`,
+        });
+        const [download] = await Promise.all([
+          page.waitForEvent("download"),
+          downloadButton.click(),
+        ]);
+        assert.deepEqual(await readFile((await download.path())!), csv);
+        const audit = await checkPage(
+          page,
+          JSON.parse(await readFile("ui-policy.json", "utf8")),
+        );
+        assert.equal(audit.findings.length, 0, JSON.stringify(audit.findings));
+        await writeFile(
+          `test-results/api-token-journey/output-audit-${width}.json`,
+          JSON.stringify(audit, null, 2),
+        );
+        await page.screenshot({
+          path: `test-results/api-token-journey/output-${width}.png`,
+        });
         if (value === secret)
           await json("PUT", `/projects/${project.id}/api-tokens`, {
             name,
@@ -323,6 +410,30 @@ export async function verifyApiTokenJourney({
         new StreamableHTTPClientTransport(new URL(origin + "/mcp"), {
           requestInit: { headers: { authorization: "Bearer " + token.token } },
         }),
+      );
+      const generated = (await json("GET", `/runs/${runs.at(-1)}/files`))[0];
+      const generatedRead = await mcp.callTool({
+        name: "lux_get_evidence_by_id_file",
+        arguments: { id: generated.id },
+      });
+      assert(!generatedRead.isError, JSON.stringify(generatedRead));
+      const generatedResult = JSON.parse(
+        (generatedRead.content as { text: string }[])[0]!.text,
+      ).result;
+      assert.deepEqual(
+        Buffer.from(generatedResult.contentBase64, "base64"),
+        csv,
+      );
+      const cli = await promisify(execFile)(
+        process.execPath,
+        ["scripts/lux.mjs", "GET", `/evidence/${generated.id}/file`],
+        {
+          env: { ...process.env, LUX_URL: origin, LUX_API_TOKEN: token.token },
+        },
+      );
+      assert.deepEqual(
+        Buffer.from(JSON.parse(cli.stdout).contentBase64, "base64"),
+        csv,
       );
       const fileRead = await mcp.callTool({
         name: "lux_get_files_by_id",
@@ -366,6 +477,7 @@ export async function verifyApiTokenJourney({
         selectedOnly: true,
         inputFileBytesMatched: true,
         mcpFileReadAndRemoval: true,
+        generatedExportRetrievedAfterSessionDeletion: true,
         plaintextAbsentFromSessionAndBrowserStorage: true,
         providerCopiesRemoved: true,
       });

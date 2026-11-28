@@ -1,5 +1,6 @@
 "use client";
 
+import { GeneratedFiles } from "./generated-files.tsx";
 import { AgentLatestResult } from "./agent-results.tsx";
 import { AgentSettingsDialog } from "./agent-settings.tsx";
 
@@ -3249,6 +3250,11 @@ function RunView(
               />
             </div>
           ) : null}
+          <GeneratedFiles
+            key={detail.run.id}
+            evidence={detail.evidence}
+            request={request}
+          />
           <div className="tab-panel">
             {runTab === "trace" ? (
               <DeferredContent>
