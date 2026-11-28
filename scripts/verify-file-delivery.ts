@@ -156,11 +156,13 @@ try {
         }),
       );
       if (
-        inputs.every((file) =>
+        (qualifyClis
+          ? ["/workspace/outputs/cli-setup.json"]
+          : inputs.map((file) => `/workspace/outputs/files/${file.name}`)
+        ).every((path) =>
           inventory.data.some(
             (artifact) =>
-              artifact.turn_id === turn.id &&
-              artifact.path === `/workspace/outputs/files/${file.name}`,
+              artifact.turn_id === turn.id && artifact.path === path,
           ),
         )
       )
