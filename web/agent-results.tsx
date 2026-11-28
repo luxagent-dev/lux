@@ -1,0 +1,137 @@
+import { useEffect, useState } from "react";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Link } from "@cloudflare/kumo/components/link";
+import { regressionOutcome } from "../src/regression-result.ts";
+import {
+  date,
+  terminalRun,
+  type Detail,
+  type RequestFn,
+  type RunSummary,
+} from "./model.ts";
+import { StatusBadge } from "./ui.tsx";
+
+type Result =
+  | { phase: "loading" }
+  | { phase: "empty" }
+  | { phase: "error"; message: string }
+  | { phase: "ready"; detail: Detail };
+
+export function AgentLatestResult({
+  agentId,
+  revision,
+  request,
+}: {
+  agentId: string;
+  revision?: string;
+  request: RequestFn;
+}) {
+  const [result, setResult] = useState<Result>({ phase: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    // A new identity/retry loads; only this attempt may publish a response.
+    setResult({ phase: "loading" });
+    void request<{ items: RunSummary[] }>("/api/history/search", "POST", {
+      kind: "run",
+      agentId,
+      pageSize: 1,
+    })
+      .then(async ({ items }) => {
+        const latest = items[0];
+        if (!current) return;
+        if (!latest) {
+          setResult({ phase: "empty" });
+          return;
+        }
+        const detail = await request<Detail>(`/api/runs/${latest.id}`);
+        if (current) setResult({ phase: "ready", detail });
+      })
+      .catch((cause: unknown) => {
+        if (current)
+          setResult({
+            phase: "error",
+            message:
+              cause instanceof Error
+                ? cause.message
+                : "Cannot load the latest result.",
+          });
+      });
+    return () => {
+      current = false;
+    };
+  }, [agentId, revision, request, attempt]);
+  const detail = result.phase === "ready" ? result.detail : undefined;
+  const confirmed =
+    detail?.findings.filter((finding) => finding.status === "confirmed") || [];
+  const finding = confirmed[0];
+  const regression =
+    detail &&
+    (detail.run.snapshot.agent.regression ||
+      detail.run.snapshot.agent.nativeRegression)
+      ? regressionOutcome(detail.run)
+      : undefined;
+  const count = confirmed.length;
+  return (
+    <section className="agent-latest-result" aria-label="Latest result">
+      <div className="agent-section-heading">
+        <h2>Latest result</h2>
+        {detail ? <StatusBadge value={regression || detail.run.state} /> : null}
+      </div>
+      {result.phase === "loading" ? (
+        <p role="status">Loading latest result…</p>
+      ) : null}
+      {result.phase === "empty" ? <p>No runs yet.</p> : null}
+      {result.phase === "error" ? (
+        <div role="alert">
+          <p>{result.message}</p>
+          <Button
+            variant="secondary"
+            aria-label="Retry latest result"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      {detail ? (
+        <>
+          <h3 className="agent-result-count">
+            {regression
+              ? `Regression ${regression}`
+              : count
+                ? `${count} confirmed ${count === 1 ? "bug" : "bugs"}`
+                : detail.run.state === "completed"
+                  ? "No confirmed bugs"
+                  : terminalRun(detail.run.state)
+                    ? "Run did not finish"
+                    : "Run in progress"}
+          </h3>
+          {finding ? (
+            <>
+              <p className="agent-result-title">
+                <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
+              </p>
+              <p className="agent-result-impact">
+                {finding.impact || finding.actual}
+              </p>
+            </>
+          ) : null}
+          {detail.run.stopReason ? (
+            <p className="agent-result-impact">{detail.run.stopReason}</p>
+          ) : null}
+          <div className="agent-result-footer">
+            <span>{date(detail.run.createdAt)}</span>
+            <LinkButton
+              variant="secondary"
+              className="primary-action"
+              href={`#run/${detail.run.id}`}
+            >
+              View result
+            </LinkButton>
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}

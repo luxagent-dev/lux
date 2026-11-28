@@ -29,11 +29,13 @@ export function Repairs({
   findingId,
   request,
   onChange,
+  configure,
 }: {
   projectId: string;
   findingId?: string;
   request: RequestFn;
   onChange?: () => void;
+  configure?: () => void;
 }) {
   const [status, setStatus] = useState<Status>();
   const [settings, setSettings] = useState<RepairSettings>();
@@ -42,20 +44,26 @@ export function Repairs({
   >([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [costDollars, setCostDollars] = useState<string>();
   const load = async () => {
     const value = await request<Status>(`/api/projects/${projectId}/repairs`);
     setStatus(value);
     setSettings((current) => current || value.settings);
+    setCostDollars(
+      (current) => current ?? (value.settings.maxCostCents / 100).toFixed(2),
+    );
   };
   useEffect(() => {
     let current = true;
     setStatus(undefined);
     setSettings(undefined);
+    setCostDollars(undefined);
     void request<Status>(`/api/projects/${projectId}/repairs`)
       .then((value) => {
         if (current) {
           setStatus(value);
           setSettings(value.settings);
+          setCostDollars((value.settings.maxCostCents / 100).toFixed(2));
         }
       })
       .catch((cause) => {
@@ -100,9 +108,31 @@ export function Repairs({
     ["completed", "stopped", "failed", "blocked"].includes(latest.state) &&
     latest.repair.revision < 3,
   );
+  if (configure)
+    return (
+      <section className="agent-fix-summary">
+        <div className="agent-section-heading">
+          <h2>Automatic fixes</h2>
+          {status ? (
+            <span className="sub">
+              {status.settings.enabled ? "On" : "Off"}
+            </span>
+          ) : null}
+        </div>
+        {status ? <p>{status.settings.repository}</p> : null}
+        {error ? (
+          <p role="alert" className="error-text">
+            {error}
+          </p>
+        ) : null}
+        <Button variant="ghost" onClick={configure}>
+          Configure fixes
+        </Button>
+      </section>
+    );
   return (
     <LayerCard className="panel repair-panel">
-      <h3>{findingId ? "Fix" : "Hexmix fixes"}</h3>
+      <h3>{findingId ? "Fix" : "Automatic fixes"}</h3>
       {status ? (
         <Button
           variant="secondary"
@@ -127,6 +157,7 @@ export function Repairs({
                 void act(() =>
                   request(`/api/projects/${projectId}/repairs`, "PUT", {
                     ...settings,
+                    maxCostCents: Math.round(Number(costDollars) * 100),
                     installationId:
                       settings.installationId ||
                       installations[0]?.installation_id,
@@ -184,17 +215,14 @@ export function Repairs({
                   }
                 />
                 <Input
-                  label="Projected cost limit per fix (cents)"
+                  label="Projected cost limit per fix (USD)"
                   type="number"
-                  min={1}
-                  max={500}
-                  value={settings.maxCostCents}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      maxCostCents: Number(event.target.value),
-                    })
-                  }
+                  min="0.01"
+                  max="5"
+                  step="0.01"
+                  required
+                  value={costDollars ?? ""}
+                  onChange={(event) => setCostDollars(event.target.value)}
                 />
               </div>
               <p className="hint">

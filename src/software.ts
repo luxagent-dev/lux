@@ -14,7 +14,7 @@ export async function execute(
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
-  timeoutMs: number,
+  timeoutMs?: number,
 ) {
   const signal = executionSignal();
   signal?.throwIfAborted();
@@ -41,7 +41,8 @@ export async function execute(
     };
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) stop();
-    const timer = setTimeout(stop, timeoutMs);
+    const timer =
+      timeoutMs === undefined ? undefined : setTimeout(stop, timeoutMs);
     const collect = (data: Buffer) => {
       output += data.toString("utf8");
       if (Buffer.byteLength(output) > MAX_OUTPUT) stop();
@@ -58,7 +59,9 @@ export async function execute(
       clearTimeout(timer);
       if (signal?.aborted) reject(signal.reason);
       else if (stopped)
-        reject(new Error("Command exceeded its time or output limit."));
+        reject(
+          new Error("Command exceeded its output limit or explicit deadline."),
+        );
       else resolve({ code: code ?? -1, output });
     });
   });
@@ -149,7 +152,6 @@ export class SoftwareComputer {
         ],
         workspace.root,
         env,
-        90_000,
       );
       ensure(install.code === 0, "Approved software could not be installed.");
       workspace.installed = true;
@@ -157,13 +159,7 @@ export class SoftwareComputer {
     if (!workspace.configured.has(context)) {
       for (const step of plan.setup) {
         const file = await this.executable(workspace, step.program);
-        const result = await execute(
-          file,
-          step.args,
-          workspace.root,
-          env,
-          30_000,
-        );
+        const result = await execute(file, step.args, workspace.root, env);
         ensure(result.code === 0, "Approved software setup failed.");
       }
       workspace.configured.add(context);
@@ -176,13 +172,7 @@ export class SoftwareComputer {
         return [variable, value];
       }),
     );
-    return execute(
-      file,
-      args,
-      workspace.root,
-      { ...env, ...credentials },
-      30_000,
-    );
+    return execute(file, args, workspace.root, { ...env, ...credentials });
   }
 
   async closeRun(runId: string) {
