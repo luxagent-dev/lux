@@ -16,6 +16,7 @@ const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipts: unknown[] = [];
 try {
   const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
   const audit = async (name: string) => {
     const report = await checkPage(page, policy);
     await writeFile(`${output}/${name}.json`, JSON.stringify(report, null, 2));
@@ -82,6 +83,11 @@ try {
         document.activeElement?.getAttribute("aria-label") ===
         "Advanced command",
     );
+    await page
+      .getByRole("button", { name: "Close Command", exact: true })
+      .click();
+    await page.keyboard.press("Control+k");
+    await command.waitFor({ state: "visible" });
     await audit(`${width}-idle`);
     await page.getByText("Syntax", { exact: true }).click();
     await audit(`${width}-syntax`);
@@ -127,10 +133,9 @@ try {
       assert(stored && !stored.includes(original));
       await audit(`${width}-connection-error`);
       await page.reload();
-      // A reload can finish before the app mounts and installs its shortcut.
-      // Focusing the rendered entry also keeps keyboard input in the page.
-      await page.getByRole("button", { name: "Command", exact: true }).focus();
-      await page.keyboard.press("Control+k");
+      // Reopen the rendered control after reload. Shortcut behavior is checked
+      // separately before submission; a mount effect need not have run yet.
+      await page.getByRole("button", { name: "Command", exact: true }).click();
       await command.fill(original);
     }
     await command.press("Enter");
@@ -150,12 +155,11 @@ try {
     const refreshing = new Promise<void>((resolve) => {
       releaseRefresh = resolve;
     });
-    let refreshStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      refreshStarted = resolve;
-    });
-    await page.route("**/api/state", async (route) => {
-      refreshStarted();
+    const started = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === "/api/state",
+      { timeout: 15000 },
+    );
+    await page.route("**/api/state*", async (route) => {
       await refreshing;
       await route.continue();
     });
