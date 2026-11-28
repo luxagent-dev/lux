@@ -4425,10 +4425,18 @@
       "number": 318,
       "head": "66177ec5011351c5636826dd7c8196e4f598f505",
       "devSha": "66177ec5011351c5636826dd7c8196e4f598f505",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T00:52:43.540Z",
       "separateRelease": true,
-      "checkId": 140809181982
+      "checkId": 140809181982,
+      "base": "d60607e432b7e17311fc551aea243ac39b973706",
+      "candidate": {
+        "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
+        "tree": "c3c6a58bbb2ef6d80475555e941d755f018eb043",
+        "base": "d60607e432b7e17311fc551aea243ac39b973706",
+        "head": "66177ec5011351c5636826dd7c8196e4f598f505",
+        "branch": "lux-queue/candidate/318-66177ec50113-d60607e432b7"
+      }
     }
   ],
   "release": null,
