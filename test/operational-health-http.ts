@@ -58,7 +58,7 @@ async function createAppWithBlockedParent(settings: Record<string, string>) {
       lock.release();
     }
     await parent?.end();
-    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.query(`DROP DATABASE IF EXISTS ${name}`);
     await admin.end();
   };
   try {
@@ -93,6 +93,19 @@ const app = await createAppWithBlockedParent({
   LUX_CRON_HEARTBEAT_URL: transportOrigin + "/heartbeat",
   LUX_TEST_PROVIDER_ORIGIN: transportOrigin,
 });
+// Pool.end() can resolve before its clients finish their socket shutdown.
+// Hold that interval open to prove database cleanup never force-kills a client.
+const closingClient = await app.pool.connect();
+let connectionEnded = false;
+closingClient.once("end", () => {
+  connectionEnded = true;
+});
+closingClient.end = new Proxy(closingClient.end, {
+  apply(target, receiver, args) {
+    setTimeout(() => Reflect.apply(target, receiver, args), 100);
+  },
+});
+closingClient.release();
 const cron = () =>
   fetch(app.origin + "/api/cron", {
     headers: { authorization: `Bearer ${app.cronSecret}` },
@@ -225,6 +238,10 @@ try {
   );
 } finally {
   await app.close();
+  assert(
+    connectionEnded,
+    "Database cleanup must wait for graceful client shutdown",
+  );
   transport.closeAllConnections();
   await new Promise<void>((resolve) => transport.close(() => resolve()));
 }
