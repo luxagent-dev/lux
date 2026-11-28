@@ -1,0 +1,5 @@
+{
+  "dev": { "targetSeconds": 60, "maximumSeconds": 120 },
+  "integration": { "targetSeconds": 300, "maximumSeconds": 600 },
+  "production": { "targetSeconds": 900, "maximumSeconds": 1200 }
+}
