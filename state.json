@@ -4425,7 +4425,7 @@
       "number": 318,
       "head": "66177ec5011351c5636826dd7c8196e4f598f505",
       "devSha": "66177ec5011351c5636826dd7c8196e4f598f505",
-      "phase": "releasing",
+      "phase": "release-failed",
       "queuedAt": "2026-11-28T00:52:43.540Z",
       "separateRelease": true,
       "checkId": 140809181982,
@@ -4440,87 +4440,90 @@
       "integrationRunId": 46090284087,
       "integrationConclusion": "success",
       "mainSha": "3ae9ff9f3b3331eea3bfdcacca6f9a9a2bbc1898",
-      "mergedAt": "2026-11-28T01:01:17.046Z"
+      "mergedAt": "2026-11-28T01:01:17.046Z",
+      "release": {
+        "owner": "46091024991",
+        "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
+        "mainSha": "3ae9ff9f3b3331eea3bfdcacca6f9a9a2bbc1898",
+        "tree": "c3c6a58bbb2ef6d80475555e941d755f018eb043",
+        "integrationRunId": 46090284087,
+        "devSha": "66177ec5011351c5636826dd7c8196e4f598f505",
+        "acceptanceReservedMicros": 250000,
+        "prs": [
+          318
+        ],
+        "heads": [
+          "66177ec5011351c5636826dd7c8196e4f598f505"
+        ],
+        "selectedAt": "2026-11-28T01:02:19.794Z",
+        "phase": "failed",
+        "receipt": {
+          "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
+          "execution": "openai_hosted",
+          "url": "https://lux-5v9xpn9ye-gholtzaps-projects.vercel.app",
+          "checkRunId": 46090284087,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "3ae9ff9f3b3331eea3bfdcacca6f9a9a2bbc1898",
+          "queueOwner": "46091024991",
+          "tree": "c3c6a58bbb2ef6d80475555e941d755f018eb043",
+          "deploymentId": "dpl_DuSC7hZVogKfjciBXcDXDiCCpsHY",
+          "promotedAt": "2026-11-28T01:03:27.064Z",
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_DuSC7hZVogKfjciBXcDXDiCCpsHY",
+          "devSha": "66177ec5011351c5636826dd7c8196e4f598f505",
+          "discord": {
+            "commit": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
+            "machineId": "8654062a92dd08",
+            "image": "registry.fly.io/lux-gholtzap-workers@sha256:11ff4a3e4f9d776ee22e8a4f5085132856ce53e2d81e08ae4731583ea03a3637",
+            "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+            "sameMachine": true,
+            "sameVolume": true,
+            "cardVerified": true
+          }
+        },
+        "acceptance": {
+          "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
+          "passed": false,
+          "paymentMethod": "customer_key",
+          "approvedAllowanceCents": 183,
+          "testId": "43bea1b6-564a-46fd-93d7-2f62f9d40de7",
+          "projectId": "0e627559-80df-40eb-aede-5ed6db2e66f0",
+          "agentId": "9eb642d9-30e9-475d-ba3c-b83b259592b7",
+          "runId": "1bb42c49-2f3c-4c20-8e84-767a63c8f221",
+          "runFailure": {
+            "state": "stopping",
+            "stopReason": "Testing blocked",
+            "error": "The Lux browser MCP tools were unavailable after the execution environment became ready. The homepage could not be opened, so its URL, heading, navigation, and screenshot could not be verified. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
+            "blockers": [
+              "The Lux browser MCP tools were unavailable after the execution environment became ready. The homepage could not be opened, so its URL, heading, navigation, and screenshot could not be verified. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
+            ],
+            "failureContext": "{\n  \"failed_operation\": \"Open the public homepage directly in the configured Lux browser and inspect its heading and navigation\",\n  \"requested_url\": \"https://luxagent.dev/\",\n  \"tool_error\": \"Tool discovery returned [] for browser and screenshot tools after wait_for_environment returned status ready. No browser call was available to return an error.\",\n  \"attempt_sequence\": [\n    \"Browser tool discovery while the environment was starting returned [].\",\n    \"Waited for the selected environment and received status ready.\",\n    \"Browser and screenshot tool discovery after startup returned [].\",\n    \"Checked all exposed tool names and found no browser MCP tool.\"\n  ],\n  \"current_url\": \"unavailable\",\n  \"page_title\": \"unavailable\",\n  \"screenshot\": \"unavailable because no Lux browser screenshot tool was exposed\",\n  \"recorded_at_utc\": \"2026-11-28T01:06:56.670366+00:00\"\n}\n"
+          },
+          "error": "Native acceptance failed: stopping. The Lux browser MCP tools were unavailable after the execution environment became ready. The homepage could not be opened, so its URL, heading, navigation, and screenshot could not be verified. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
+          "cleanupComplete": true,
+          "recordsRemoved": true,
+          "estimatedMicros": 93424,
+          "meteringUnknown": false
+        },
+        "outcome": {
+          "owner": "46091024991",
+          "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
+          "mainSha": "3ae9ff9f3b3331eea3bfdcacca6f9a9a2bbc1898",
+          "tree": "c3c6a58bbb2ef6d80475555e941d755f018eb043",
+          "attempt": 1,
+          "phase": "accepting",
+          "at": "2026-11-28T01:05:32.480Z"
+        },
+        "cleanupComplete": true,
+        "passed": false,
+        "alertId": 140813557005,
+        "abandonedAt": "2026-11-28T01:08:48.162Z"
+      }
     }
   ],
-  "release": {
-    "owner": "46091024991",
-    "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
-    "mainSha": "3ae9ff9f3b3331eea3bfdcacca6f9a9a2bbc1898",
-    "tree": "c3c6a58bbb2ef6d80475555e941d755f018eb043",
-    "integrationRunId": 46090284087,
-    "devSha": "66177ec5011351c5636826dd7c8196e4f598f505",
-    "acceptanceReservedMicros": 250000,
-    "prs": [
-      318
-    ],
-    "heads": [
-      "66177ec5011351c5636826dd7c8196e4f598f505"
-    ],
-    "selectedAt": "2026-11-28T01:02:19.794Z",
-    "phase": "failed",
-    "receipt": {
-      "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
-      "execution": "openai_hosted",
-      "url": "https://lux-5v9xpn9ye-gholtzaps-projects.vercel.app",
-      "checkRunId": 46090284087,
-      "promoted": true,
-      "canonicalVerified": true,
-      "mainSha": "3ae9ff9f3b3331eea3bfdcacca6f9a9a2bbc1898",
-      "queueOwner": "46091024991",
-      "tree": "c3c6a58bbb2ef6d80475555e941d755f018eb043",
-      "deploymentId": "dpl_DuSC7hZVogKfjciBXcDXDiCCpsHY",
-      "promotedAt": "2026-11-28T01:03:27.064Z",
-      "canonicalURL": "https://luxagent.dev",
-      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
-      "canonicalDeploymentId": "dpl_DuSC7hZVogKfjciBXcDXDiCCpsHY",
-      "devSha": "66177ec5011351c5636826dd7c8196e4f598f505",
-      "discord": {
-        "commit": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
-        "machineId": "8654062a92dd08",
-        "image": "registry.fly.io/lux-gholtzap-workers@sha256:11ff4a3e4f9d776ee22e8a4f5085132856ce53e2d81e08ae4731583ea03a3637",
-        "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
-        "sameMachine": true,
-        "sameVolume": true,
-        "cardVerified": true
-      }
-    },
-    "acceptance": {
-      "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
-      "passed": false,
-      "paymentMethod": "customer_key",
-      "approvedAllowanceCents": 183,
-      "testId": "43bea1b6-564a-46fd-93d7-2f62f9d40de7",
-      "projectId": "0e627559-80df-40eb-aede-5ed6db2e66f0",
-      "agentId": "9eb642d9-30e9-475d-ba3c-b83b259592b7",
-      "runId": "1bb42c49-2f3c-4c20-8e84-767a63c8f221",
-      "runFailure": {
-        "state": "stopping",
-        "stopReason": "Testing blocked",
-        "error": "The Lux browser MCP tools were unavailable after the execution environment became ready. The homepage could not be opened, so its URL, heading, navigation, and screenshot could not be verified. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
-        "blockers": [
-          "The Lux browser MCP tools were unavailable after the execution environment became ready. The homepage could not be opened, so its URL, heading, navigation, and screenshot could not be verified. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
-        ],
-        "failureContext": "{\n  \"failed_operation\": \"Open the public homepage directly in the configured Lux browser and inspect its heading and navigation\",\n  \"requested_url\": \"https://luxagent.dev/\",\n  \"tool_error\": \"Tool discovery returned [] for browser and screenshot tools after wait_for_environment returned status ready. No browser call was available to return an error.\",\n  \"attempt_sequence\": [\n    \"Browser tool discovery while the environment was starting returned [].\",\n    \"Waited for the selected environment and received status ready.\",\n    \"Browser and screenshot tool discovery after startup returned [].\",\n    \"Checked all exposed tool names and found no browser MCP tool.\"\n  ],\n  \"current_url\": \"unavailable\",\n  \"page_title\": \"unavailable\",\n  \"screenshot\": \"unavailable because no Lux browser screenshot tool was exposed\",\n  \"recorded_at_utc\": \"2026-11-28T01:06:56.670366+00:00\"\n}\n"
-      },
-      "error": "Native acceptance failed: stopping. The Lux browser MCP tools were unavailable after the execution environment became ready. The homepage could not be opened, so its URL, heading, navigation, and screenshot could not be verified. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
-      "cleanupComplete": true,
-      "recordsRemoved": true,
-      "estimatedMicros": 93424,
-      "meteringUnknown": false
-    },
-    "outcome": {
-      "owner": "46091024991",
-      "sha": "cc635a9a42e3230e4489cd418ddbbb7403e8d542",
-      "mainSha": "3ae9ff9f3b3331eea3bfdcacca6f9a9a2bbc1898",
-      "tree": "c3c6a58bbb2ef6d80475555e941d755f018eb043",
-      "attempt": 1,
-      "phase": "accepting",
-      "at": "2026-11-28T01:05:32.480Z"
-    },
-    "cleanupComplete": true,
-    "passed": false
-  },
+  "release": null,
   "deployed": {
     "owner": "45889996386",
     "sha": "b31bf16af5a7d10cb52975d9a935a618ba16de57",
