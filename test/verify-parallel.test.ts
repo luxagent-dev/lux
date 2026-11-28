@@ -4,11 +4,12 @@
 // checks or start work from the other suite. Native checks must wait for the
 // worker image, overlap independent tests, and preserve late failure/cancellation.
 import test from "node:test";
+import { parse } from "yaml";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 
 async function verify(mode: string, suite = "all", localWorker = false) {
   const root = await mkdtemp(join(tmpdir(), "lux-verify-lanes-"));
@@ -43,11 +44,12 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   await new Promise(r=>setTimeout(r,80));touch('worker-finished');mark('worker-finished');return;
  }
  mark('check '+args.join(' '));touch('checks-started');
+ if(mode==='unit-fails')process.exit(7);
  if(args.join(' ')==='run test'&&mode.startsWith('native-')){
   await wait('native-finished');mark('unit-finished');
   if(mode==='native-late-unit-fails')process.exit(7);
  }
-if(process.env.VERIFY_SUITE!=='browser')await wait('worker-started');
+if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-started');
  if(mode==='checks-fail'){await wait('grandchild-started');process.exit(7);}
  if(mode==='worker-fails'){setInterval(()=>{},100);return;}
  await new Promise(r=>setTimeout(r,30));
@@ -214,4 +216,90 @@ test("native failure and late unit failure keep the complete gate failed", async
   const worker = await verify("worker-fails", "core", true);
   assert.equal(worker.status, 9);
   assert(!worker.events.includes("native-started"));
+});
+
+// CPU-heavy unit files and image/Next builds need independent runner budgets.
+// Their union must equal the existing complete gate, and any unit failure stays
+// a failure even when runtime checks have already passed.
+test("separate runtime, unit and browser jobs retain every required command", async () => {
+  const full = await verify("pass");
+  const runtime = await verify("pass", "runtime");
+  const unit = await verify("pass", "unit");
+  const browser = await verify("pass", "browser");
+  const results = [runtime, unit, browser];
+  const commands = (result: typeof full) =>
+    result.receipt.stages
+      .map((stage: any) => [stage.command, ...stage.args].join(" "))
+      .filter(
+        (command: string) =>
+          !command.includes("scripts/doctor.ts") &&
+          !command.includes("scripts/migrate.ts"),
+      );
+  assert(
+    results.every((result) => result.status === 0),
+    JSON.stringify(results),
+  );
+  assert.deepEqual(results.flatMap(commands).sort(), commands(full).sort());
+  assert.deepEqual(commands(unit), ["bun run test"]);
+  assert(!commands(runtime).includes("bun run test"));
+  const failed = await verify("unit-fails", "unit");
+  assert.equal(failed.status, 7);
+  assert.equal(failed.receipt.stages.at(-1).state, "failed");
+});
+
+test("production integration requires both runtime and unit validation jobs", async () => {
+  const workflow = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const suites = workflow.jobs.test.strategy.matrix.include.map(
+    (entry: { suite: string }) => entry.suite,
+  );
+  assert(suites.includes("runtime"));
+  assert(suites.includes("unit"));
+  assert(suites.includes("browser"));
+  const receipts = workflow.jobs.test.steps.find(
+    (step: { name?: string }) =>
+      step.name === "Require payment and cleanup receipts",
+  );
+  assert.match(receipts.if, /matrix.suite == 'unit'/);
+});
+
+test("manual main validation cannot check another branch or bypass queued candidate admission", async () => {
+  const workflow = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const snippet = /<<'JS'\n([\s\S]*?)\nJS/.exec(
+    workflow.jobs.test.steps[0].run,
+  )![1];
+  assert(snippet, "The candidate admission script is required.");
+  const root = await mkdtemp(join(tmpdir(), "lux-validation-identity-"));
+  const hook = join(root, "transport.mjs");
+  await writeFile(
+    hook,
+    `import {createRequire,syncBuiltinESMExports} from 'node:module';const child=createRequire(import.meta.url)('node:child_process');child.execFileSync=()=>{if(process.env.VALIDATE_MAIN==='true')throw Error('Diagnostic validation must not need queue admission');return JSON.stringify({content:Buffer.from(JSON.stringify({entries:process.env.DENY_QUEUE?[]:[{phase:'testing',candidate:{sha:process.env.CANDIDATE},attempts:1}]})).toString('base64')});};syncBuiltinESMExports();`,
+  );
+  const env = {
+    ...process.env,
+    GITHUB_REPOSITORY: "gholtzap/lux",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_SHA: "a".repeat(40),
+    CANDIDATE: "a".repeat(40),
+    QUEUE_ATTEMPT: "1",
+    VALIDATE_MAIN: "true",
+  };
+  const run = (extra = {}) =>
+    execFileSync(
+      process.execPath,
+      ["--import", hook, "--input-type=module", "-e", snippet],
+      { env: { ...env, ...extra }, stdio: "pipe", timeout: 10000 },
+    );
+  try {
+    run();
+    assert.throws(() => run({ GITHUB_REF: "refs/heads/dev" }));
+    assert.throws(() => run({ CANDIDATE: "b".repeat(40) }));
+    run({ VALIDATE_MAIN: "false" });
+    assert.throws(() => run({ VALIDATE_MAIN: "false", DENY_QUEUE: "true" }));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
