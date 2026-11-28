@@ -4341,7 +4341,64 @@
       "e054f8512bcd86ebc721debdb8d9ebe0366bf17d"
     ],
     "selectedAt": "2026-11-28T00:22:37.760Z",
-    "phase": "selected"
+    "phase": "failed",
+    "receipt": {
+      "sha": "9e0f679e99ede6e6b75246443b8e0aebf4e1f1f3",
+      "execution": "openai_hosted",
+      "url": "https://lux-ceh3zlqbk-gholtzaps-projects.vercel.app",
+      "checkRunId": 46086036433,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "d60607e432b7e17311fc551aea243ac39b973706",
+      "queueOwner": "46087520372",
+      "tree": "8dcfec042162d7c5b3d53a70ba13a6c0c616307a",
+      "deploymentId": "dpl_D3m1Dw9T1aFxhBt6cshUL36HVie6",
+      "promotedAt": "2026-11-28T00:23:52.538Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_D3m1Dw9T1aFxhBt6cshUL36HVie6",
+      "devSha": "e054f8512bcd86ebc721debdb8d9ebe0366bf17d",
+      "discord": {
+        "commit": "9e0f679e99ede6e6b75246443b8e0aebf4e1f1f3",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:7a6e5be3cb6e633a85c1566627e92a99fef82480137b2da9c1cdd39eb4f35a6a",
+        "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "acceptance": {
+      "sha": "9e0f679e99ede6e6b75246443b8e0aebf4e1f1f3",
+      "passed": false,
+      "paymentMethod": "customer_key",
+      "approvedAllowanceCents": 158,
+      "testId": "75b06795-709e-4f0c-84eb-3934acb26946",
+      "projectId": "fb0f61a2-39dc-404c-ad09-e68ab144b8ed",
+      "agentId": "0d1abc29-9317-411e-b364-95dc9065d4ad",
+      "runId": "08e6d927-cd0d-4064-bc8a-18965193fe41",
+      "runFailure": {
+        "state": "failed",
+        "stopReason": "Agent session failed",
+        "blockers": []
+      },
+      "error": "Native acceptance failed: failed.",
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "estimatedMicros": 69829,
+      "meteringUnknown": false
+    },
+    "outcome": {
+      "owner": "46087520372",
+      "sha": "9e0f679e99ede6e6b75246443b8e0aebf4e1f1f3",
+      "mainSha": "d60607e432b7e17311fc551aea243ac39b973706",
+      "tree": "8dcfec042162d7c5b3d53a70ba13a6c0c616307a",
+      "attempt": 1,
+      "phase": "accepting",
+      "at": "2026-11-28T00:26:10.847Z"
+    },
+    "cleanupComplete": true,
+    "passed": false
   },
   "deployed": {
     "owner": "45889996386",
