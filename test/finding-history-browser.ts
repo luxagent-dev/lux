@@ -110,8 +110,10 @@ try {
       .waitFor();
   };
   await page.goto(`${app.origin}/#findings`);
-  await page.getByText("2 findings", { exact: true }).waitFor();
-  assert.equal(await page.locator(".finding-list-row").count(), 2);
+  await page
+    .getByRole("button", { name: "Needs review 2", exact: true })
+    .waitFor();
+  assert.equal(await page.locator(".bug-feed-item").count(), 2);
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 960 });
     await page.goto(`${app.origin}/#run/${run.id}`);
@@ -165,7 +167,9 @@ try {
   assert.equal((await savedReport.json()).finding.status, "suspected");
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(`${app.origin}/#findings`);
-  await page.getByText(/2 observations/).waitFor();
+  await page
+    .getByRole("heading", { name: original.title, exact: true })
+    .waitFor();
   await page.goto(`${app.origin}/#finding/${original.id}`);
   // The failure and reproduction precede repair and queue administration.
   await page.getByText(original.actual, { exact: true }).waitFor();

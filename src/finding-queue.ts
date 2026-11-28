@@ -45,6 +45,7 @@ export const findingQueueQuerySchema = z
     pageSize: z.number().int().min(1).max(100).default(50),
     includeClosed: z.boolean().default(false),
     actionableOnly: z.boolean().default(false),
+    unreadOnly: z.boolean().default(false),
     feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
     workspaceOwner: z.string().max(200).optional(),
   })
@@ -128,6 +129,8 @@ export async function listFindingQueue(
   const closedKeys = states
     .filter((state: WorkflowState) => state.category !== "open")
     .map((state: WorkflowState) => state.key);
+  const unreadFilter = (readerIndex: number) =>
+    `AND (NOT $${readerIndex + 1}::boolean OR data#>>ARRAY['readBy',$${readerIndex}::text] IS NULL)`;
   const [countResult, result, projects] = await Promise.all([
     store.query(
       `SELECT count(*)::int AS total FROM lux_records
@@ -140,7 +143,7 @@ export async function listFindingQueue(
          AND ($6::text IS NULL OR data->>'severity'=$6)
          AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
          AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-         AND (NOT $10::boolean OR (${actionable})) ${feedFilter}`,
+         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)}`,
       [
         store.owner,
         query.projectId || "",
@@ -152,6 +155,8 @@ export async function listFindingQueue(
         query.feedStatus ? true : query.includeClosed,
         closedKeys,
         query.actionableOnly,
+        reader,
+        query.unreadOnly,
       ],
     ),
     store.query(
@@ -165,7 +170,7 @@ export async function listFindingQueue(
        AND ($6::text IS NULL OR data->>'severity'=$6)
        AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
        AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-       AND (NOT $12::boolean OR (${actionable})) ${feedFilter}
+       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)}
      ORDER BY CASE WHEN $12::boolean THEN data->>'createdAt' ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
        coalesce(data->>'updatedAt',data->>'createdAt') DESC,id DESC
      LIMIT $10 OFFSET $11`,
@@ -182,6 +187,8 @@ export async function listFindingQueue(
         query.pageSize,
         (query.page - 1) * query.pageSize,
         query.actionableOnly,
+        reader,
+        query.unreadOnly,
       ],
     ),
     store
