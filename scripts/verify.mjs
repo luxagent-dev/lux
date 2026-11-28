@@ -162,12 +162,12 @@ async function sequence(list) {
     await run(command);
   }
 }
-async function workerLane(productionBuild) {
+async function workerLane(hostedChecks) {
   await run(worker, "test-results/worker-build.log");
   if (failureCode || !localWorker) return;
-  // The image build may overlap compilation; real browser workers wait for
-  // the compiler to release its peak memory before native checks start.
-  await productionBuild;
+  // Build the image in parallel, then release the hosted browser lane's CPU
+  // and memory before starting real browser workers on the same runner.
+  await hostedChecks;
   if (failureCode) return;
   const image = execFileSync(
     engine,
@@ -199,11 +199,14 @@ try {
   if (!failureCode) {
     if (["all", "core", "runtime"].includes(suite)) {
       const productionBuild = run(hosted[0]);
+      const hostedChecks = productionBuild.then(() =>
+        sequence(hosted.slice(1)),
+      );
       lanes.push(
         ...quality.map((check) => run(check)),
         ...(suite === "runtime" ? [] : [run(tests)]),
-        productionBuild.then(() => sequence(hosted.slice(1))),
-        workerLane(productionBuild),
+        hostedChecks,
+        workerLane(hostedChecks),
       );
     }
     if (suite === "unit") lanes.push(run(tests));
