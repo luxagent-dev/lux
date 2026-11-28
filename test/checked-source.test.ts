@@ -33,7 +33,7 @@ test("checked worker identity comes from the checkout, not the workflow ref", ()
 // Run the actual suite command with a workflow SHA different from its checkout.
 test("suite evidence identifies the checked candidate and retains the workflow SHA", () => {
   const root = mkdtempSync(join(tmpdir(), "lux-suite-source-"));
-  const env = { ...process.env, GITHUB_SHA: "0".repeat(40) };
+  const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_SHA: "0".repeat(40) };
   delete env.LUX_TEST_DATABASE_URL;
   delete env.NODE_TEST_CONTEXT;
   const git = (...args: string[]) =>
