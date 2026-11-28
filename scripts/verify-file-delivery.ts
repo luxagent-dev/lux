@@ -68,7 +68,7 @@ try {
         agent: {
           model: MODEL,
           instructions: qualifyClis
-            ? "Read /workspace/outputs/cli-setup.json. Verify the selected gh, stripe and jq versions are installed. Setup failure is a blocker. Return the supplied JSON schema with no findings when setup succeeds."
+            ? "Run node /workspace/check-clis.cjs once. It independently checks installed CLI versions and copies the setup receipt into this turn outputs. Setup failure is a blocker. Return the supplied JSON schema with no findings when setup succeeds."
             : "Run node /workspace/copy.cjs once. It copies the two input files to /workspace/outputs/files/. Finish with the supplied JSON schema: findings and blockers only. No Markdown, download links, or extra report fields. Do not report a bug when the copy succeeds.",
           tools: [],
           multi_agent: { enabled: false },
@@ -86,6 +86,17 @@ try {
           setup_commands: runtime.setup_commands,
           files: [
             ...runtime.files,
+            ...(qualifyClis
+              ? [
+                  {
+                    type: "inline" as const,
+                    path: "/workspace/check-clis.cjs",
+                    data: Buffer.from(
+                      "const fs=require('node:fs'),cp=require('node:child_process'),assert=require('node:assert/strict');const setup=JSON.parse(fs.readFileSync('/workspace/outputs/cli-setup.json','utf8'));assert(setup.ready);for(const tool of setup.tools){const version=cp.execFileSync(tool.path,['--version'],{encoding:'utf8',timeout:5000});assert(version.includes(tool.id.split('@')[1]));}fs.mkdirSync('/workspace/outputs/files',{recursive:true});fs.writeFileSync('/workspace/outputs/files/cli-setup.json',JSON.stringify(setup));",
+                    ).toString("base64"),
+                  },
+                ]
+              : []),
             ...inputs.map(({ name, bytes }) => ({
               type: "inline" as const,
               path: `/workspace/inputs/${name}`,
@@ -157,7 +168,7 @@ try {
       );
       if (
         (qualifyClis
-          ? ["/workspace/outputs/cli-setup.json"]
+          ? ["/workspace/outputs/files/cli-setup.json"]
           : inputs.map((file) => `/workspace/outputs/files/${file.name}`)
         ).every((path) =>
           inventory.data.some(
@@ -186,7 +197,7 @@ try {
       const bytes = await api.artifactFile(
         session.id,
         turn.id,
-        "/workspace/outputs/cli-setup.json",
+        "/workspace/outputs/files/cli-setup.json",
         16384,
       );
       const setup = JSON.parse(bytes.toString());
