@@ -6,6 +6,11 @@ on:
         description: Exact commit of the reviewed access PR
         required: true
         type: string
+      probe:
+        description: Access capability to qualify
+        type: choice
+        options: [vault, files]
+        default: vault
       allowance_cents:
         description: Approved allowance for this check
         type: choice
@@ -19,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 12
     steps:
       - name: Check the selected commit
@@ -38,7 +43,7 @@ jobs:
           assert(response.ok,'Could not verify the access PR.');
           const pulls=await response.json();
           assert(pulls.some(p=>p.head.sha === ref && p.head.repo.full_name === repository &&
-            p.user.login==='gholtzap' && p.base.ref==='dev'), 'Use the exact head of an owner-authored repository PR to dev.');
+            p.user.login==='gholtzap' && ['dev','main'].includes(p.base.ref)), 'Use the exact head of an owner-authored repository PR to dev or main.');
           JS
       - uses: actions/checkout@v4
         with:
@@ -50,25 +55,38 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.LUX_ACCESS_TEST_OPENAI_KEY }}
           LUX_ALLOWANCE_CENTS: ${{ inputs.allowance_cents }}
-        run: node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS"
+          LUX_ACCESS_PROBE: ${{ inputs.probe || 'vault' }}
+        run: |
+          if [ "$LUX_ACCESS_PROBE" = files ]; then
+            node scripts/verify-file-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS"
+          else
+            node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS"
+          fi
       - name: Recover pending cleanup
         if: always()
         env:
           OPENAI_API_KEY: ${{ secrets.LUX_ACCESS_TEST_OPENAI_KEY }}
           LUX_ALLOWANCE_CENTS: ${{ inputs.allowance_cents }}
+          LUX_ACCESS_PROBE: ${{ inputs.probe || 'vault' }}
         run: |
           if node --input-type=module <<'JS'
           import {existsSync,readFileSync} from 'node:fs';
-          const path='test-results/vault-provider.json';
+          const path=process.env.LUX_ACCESS_PROBE==='files'?'test-results/file-provider.json':'test-results/vault-provider.json';
           process.exit(existsSync(path) && !JSON.parse(readFileSync(path,'utf8')).cleanupComplete ? 0 : 1);
           JS
           then
-            node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --cleanup
+            if [ "$LUX_ACCESS_PROBE" = files ]; then
+              node scripts/verify-file-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --cleanup
+            else
+              node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --cleanup
+            fi
           fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
           name: access-verification-${{ github.run_id }}
-          path: test-results/vault-provider.json
+          path: |
+            test-results/vault-provider.json
+            test-results/file-provider.json
           if-no-files-found: warn
           retention-days: 30

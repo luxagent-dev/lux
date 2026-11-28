@@ -581,6 +581,7 @@ export function canSendRunInput(
 }
 
 export interface Observation {
+  file?: { name: string; size: number; sha256: string; data?: string };
   recording?: { mediaType: "video/mp4" | "video/webm"; data: string };
   targetLabel?: string;
   status?: number;
@@ -659,11 +660,14 @@ export const traceStepSchema = z
 export type TraceStep = z.infer<typeof traceStepSchema>;
 // Image bytes stay in private storage, not in model text prompts.
 export function evidenceText(e: Evidence): Evidence {
-  const { screenshot, recording, ...observation } = e.observation;
+  const { screenshot, recording, file, ...observation } = e.observation;
   return {
     ...e,
     observation: {
       ...observation,
+      ...(file
+        ? { file: { name: file.name, size: file.size, sha256: file.sha256 } }
+        : {}),
       ...(screenshot ? { hasScreenshot: true } : {}),
       ...(recording ? { hasRecording: true } : {}),
     },
@@ -677,12 +681,22 @@ export function evidenceSummary(e: Evidence): Evidence {
       method: e.action.method,
       action: e.action.action,
       ...(e.action.program ? { program: e.action.program } : {}),
-      ...(e.kind === "agent_artifact" && typeof e.action.path === "string"
+      ...(["agent_artifact", "generated_file"].includes(e.kind) &&
+      typeof e.action.path === "string"
         ? { path: e.action.path }
         : {}),
     },
     observation: {
-      ...(e.kind === "agent_artifact" &&
+      ...(e.observation.file
+        ? {
+            file: {
+              name: e.observation.file.name,
+              size: e.observation.file.size,
+              sha256: e.observation.file.sha256,
+            },
+          }
+        : {}),
+      ...(["agent_artifact", "generated_file"].includes(e.kind) &&
       typeof e.observation.artifactId === "string"
         ? { artifactId: e.observation.artifactId }
         : {}),
