@@ -5612,11 +5612,19 @@
       "number": 403,
       "head": "d54253856795492bd2f6d7345984dd434beb30d0",
       "devSha": "d54253856795492bd2f6d7345984dd434beb30d0",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T19:04:44.131Z",
       "requestedAt": "2026-11-28T19:04:30.000Z",
       "separateRelease": true,
-      "checkId": 141084879957
+      "checkId": 141084879957,
+      "base": "bb78c989811012fe564865b0175cb099f41e08dd",
+      "candidate": {
+        "sha": "6a2b4d1fadc1f8c7484e9779eb3a97e6abd96ac3",
+        "tree": "60a47b733faac478f1672ae93cfc80fe41c1ed04",
+        "base": "bb78c989811012fe564865b0175cb099f41e08dd",
+        "head": "d54253856795492bd2f6d7345984dd434beb30d0",
+        "branch": "lux-queue/candidate/403-d54253856795-bb78c9898110"
+      }
     }
   ],
   "release": null,
