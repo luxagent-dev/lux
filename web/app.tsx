@@ -1897,11 +1897,9 @@ function AgentView({
                   "Stop rule",
                   agent.regression || agent.nativeRegression
                     ? "Saved expectation"
-                    : agent.mode === "first"
-                      ? "First issue report"
-                      : agent.mode === "vanilla"
-                        ? "Explore within limits"
-                        : "Follow the saved scope",
+                    : agent.maxFindings === 1
+                      ? "First reproduced bug"
+                      : `Up to ${agent.maxFindings} findings`,
                 ],
                 ...(agent.mode !== "vanilla"
                   ? [

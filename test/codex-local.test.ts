@@ -113,6 +113,21 @@ for (const scenario of ["empty", "finding", "stop"])
             e.observation.status === 200,
         ),
       );
+      for (const command of ["status", "report"]) {
+        const inspect = spawn(
+          process.execPath,
+          ["scripts/lux.ts", command, join(root, "run")],
+          { stdio: ["ignore", "pipe", "pipe"] },
+        );
+        let text = "";
+        inspect.stdout.on("data", (data) => (text += data));
+        assert.equal((await once(inspect, "exit"))[0], 0);
+        const saved = JSON.parse(text);
+        assert.equal(
+          command === "report" ? saved.run.id : saved.id,
+          report.run.id,
+        );
+      }
       await mkdir("test-results", { recursive: true });
       await writeFile(
         `test-results/codex-local-${scenario}.json`,

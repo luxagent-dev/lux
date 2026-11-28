@@ -439,7 +439,7 @@ export async function enqueue(
           agent: {
             ...run.snapshot.agent,
             mode: "vanilla",
-            maxFindings: agent.mode === "first" ? 1 : agent.maxFindings,
+            maxFindings: agent.maxFindings,
           },
         },
         model: agent.model || MODEL,

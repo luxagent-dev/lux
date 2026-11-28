@@ -1128,7 +1128,7 @@ test("testing finishes honestly without mandatory discovery passes", async () =>
     });
     assert.equal(s.run.completionRequested, true);
     assert.equal(s.store.forRun("finding", s.run.id).length, 0);
-    assert.equal(s.run.cleanPasses, 0);
+    assert.equal(s.run.cleanPasses, undefined);
   } finally {
     await s.close();
   }

@@ -83,7 +83,6 @@ type Draft = {
   additionalOrigins: string;
   mcpTools: string;
   software?: SoftwarePlan;
-  mode: "first" | "coverage" | "vanilla";
   maxFindings: string;
   maxMinutes: string;
   maxActions: string;
@@ -119,12 +118,6 @@ const methods = HTTP_METHODS;
 const methodItems = Object.fromEntries(methods.map((value) => [value, value]));
 const purposeItems = { test: "Test", support: "Support" };
 const effectItems = { resource: "Resource", session: "Session" };
-const modeItems = {
-  first: "First issue report",
-  coverage: "Follow the saved scope",
-  vanilla: "Autonomous",
-};
-
 const marker = (text: string, required: boolean): ReactNode => (
   <span className="label-copy">
     {text}
@@ -179,10 +172,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     requireCleanup: source ? source.requireCleanup !== false : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
     software: source?.software,
-    mode: source?.mode ?? (state.hosted ? "vanilla" : "first"),
-    maxFindings: String(
-      source?.maxFindings ?? (editor.type === "setup" ? 3 : 5),
-    ),
+    maxFindings: String(source?.maxFindings ?? 1),
     maxMinutes: String(source?.maxMinutes ?? DEFAULT_TEST.maxMinutes),
     maxActions: String(source?.maxActions ?? 1000),
     maxCostDollars: source?.maxCostCents
@@ -558,9 +548,9 @@ export function EditorDialog({
         apiCredentials: draft.apiCredentials,
         inputFiles: draft.inputFiles,
         software: draft.software,
-        mode: draft.mode,
+        mode: maxFindings === 1 ? "first" : "coverage",
         model: draft.model,
-        maxFindings: draft.mode === "first" ? 1 : maxFindings,
+        maxFindings,
         maxMinutes,
         maxActions,
         maxCostCents,
@@ -904,11 +894,6 @@ export function EditorDialog({
                     <span className="budget-consequence">
                       {COST_LIMIT_NOTICE}
                     </span>
-                    {draft.mode === "vanilla" ? (
-                      <span className="budget-consequence">
-                        App services bill separately.
-                      </span>
-                    ) : null}
                   </>
                 }
               />
@@ -930,7 +915,7 @@ export function EditorDialog({
                       onValueChange={(value) => update("agentName", value)}
                       placeholder={suggestedAgentName(draft.task)}
                     />
-                    {draft.mode === "vanilla" ? null : (
+                    {
                       <>
                         <Collapsible.Root>
                           <Collapsible.DefaultTrigger>
@@ -1159,7 +1144,7 @@ export function EditorDialog({
                           </Collapsible.DefaultPanel>
                         </Collapsible.Root>
                       </>
-                    )}
+                    }
                   </section>
                   {editor.type === "setup" ? (
                     <ProjectOptions
@@ -1952,25 +1937,16 @@ function AgentOptions({
           value={draft.role}
           onValueChange={(value) => update("role", value)}
         />
-        <Select
-          label={marker("Stop rule", false)}
-          aria-label="Stop rule"
-          value={draft.mode}
-          onValueChange={(value) => update("mode", value as Draft["mode"])}
-          items={modeItems}
-        />
         <div className="field-row">
-          {draft.mode !== "first" ? (
-            <Input
-              label={marker("Maximum findings", false)}
-              type="number"
-              min={1}
-              max={50}
-              placeholder={defaults.maxFindings}
-              value={draft.maxFindings}
-              onValueChange={(value) => update("maxFindings", value)}
-            />
-          ) : null}
+          <Input
+            label={marker("Maximum findings", false)}
+            type="number"
+            min={1}
+            max={50}
+            placeholder={defaults.maxFindings}
+            value={draft.maxFindings}
+            onValueChange={(value) => update("maxFindings", value)}
+          />
           <Input
             label={marker("Time limit (minutes)", false)}
             type="number"
@@ -1980,7 +1956,7 @@ function AgentOptions({
             value={draft.maxMinutes}
             onValueChange={(value) => update("maxMinutes", value)}
           />
-          {draft.mode !== "vanilla" ? (
+          {
             <Input
               label={marker("Action limit", false)}
               type="number"
@@ -1990,17 +1966,8 @@ function AgentOptions({
               value={draft.maxActions}
               onValueChange={(value) => update("maxActions", value)}
             />
-          ) : null}
+          }
         </div>
-        {draft.mode === "vanilla" ? (
-          <InputArea
-            label="Additional approved origins"
-            rows={2}
-            value={draft.additionalOrigins}
-            onValueChange={(value) => update("additionalOrigins", value)}
-            description="One URL per line. These sites can receive the test credentials."
-          />
-        ) : null}
         {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}

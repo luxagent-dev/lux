@@ -460,7 +460,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   for (const label of [
     "Name, role, task",
     "Scope",
-    "Limits and mode",
+    "Run limits",
     "Schedule",
     "Interval and windows",
     "Schedule limits",
@@ -635,11 +635,11 @@ test("Discord trimming cannot alter an unchanged task when saving the name or ro
 
 // Money fields must never silently multiply legacy cents, round a fractional cent,
 // reset another limit, or enable recurring runs.
-test("Run limits keep all five controls and save decimal dollars exactly", async () => {
+test("Run limits use four controls and save decimal dollars exactly", async () => {
   const s = setup();
   const modal = agentForm("budget", s.agent).toJSON();
   assert.match(modal.custom_id, /form-budget-dollars:/);
-  assert.equal(modal.components.length, 5);
+  assert.equal(modal.components.length, 4);
   for (const [input, cents] of [
     ["0.29", 29],
     [".50", 50],
