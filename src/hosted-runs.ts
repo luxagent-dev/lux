@@ -369,6 +369,11 @@ export async function enqueue(
         409,
       );
     agentSchema.parse(agent);
+    ensure(
+      !agent.apiCredentials?.length,
+      "Hosted API token delivery is not available yet.",
+      409,
+    );
     await store.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
     );

@@ -479,6 +479,9 @@ async function verify() {
   assert(await page.getByText("Warning", { exact: true }).isHidden());
   assert(await page.locator("#usage-warning").isHidden());
   await page.unroute("**/api/state");
+  // The server-rendered controls can be visible before routing mounts.
+  // Its default hash is an observable readiness boundary for this interaction.
+  await page.waitForURL(`${origin}/#feed`, { waitUntil: "domcontentloaded" });
   await page.locator("#agents-nav").click();
   await page.route("**/api/quickstart/plan", (route) =>
     route.fulfill({
@@ -850,7 +853,7 @@ async function verify() {
   await page.locator("#editor").waitFor({ state: "hidden" });
   await openSetting("Credentials");
   await page.getByText("No test login is saved.", { exact: true }).waitFor();
-  await choose(page.getByLabel("Credential type"), "API token");
+  await choose(page.getByLabel("Credential type"), "Configured credential");
   await page
     .getByLabel("Configured credential variable")
     .fill("LUX_TARGET_API_TOKEN");

@@ -1,3 +1,4 @@
+import { ApiTokenSelection, SavedApiTokens } from "./api-credentials.tsx";
 import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
 import {
   useEffect,
@@ -64,6 +65,8 @@ type Draft = {
   projectName: string;
   projectNotes: string;
   credentialEnv: string;
+  credentialHosts: string;
+  apiCredentials: string[];
   allowLocal: boolean;
   mcps: string;
   agentName: string;
@@ -156,6 +159,8 @@ function draftFor(editor: EditorState, state: State): Draft {
     projectName: "",
     projectNotes: "",
     credentialEnv: "",
+    credentialHosts: "",
+    apiCredentials: source?.apiCredentials ?? [],
     allowLocal: false,
     mcps: "",
     agentName: editor.copy
@@ -411,14 +416,20 @@ export function EditorDialog({
     try {
       if (editor.type === "credential") {
         await request(
-          `/api/projects/${draft.projectId}/${draft.credentialKind === "login" ? "login-credentials" : "credentials"}`,
+          `/api/projects/${draft.projectId}/${draft.credentialKind === "login" ? "login-credentials" : draft.credentialKind === "api" ? "api-tokens" : "credentials"}`,
           "PUT",
           draft.credentialKind === "login"
             ? {
                 username: draft.loginUsername,
                 password: draft.credentialValue,
               }
-            : { name: draft.credentialEnv, value: draft.credentialValue },
+            : draft.credentialKind === "api"
+              ? {
+                  name: draft.credentialEnv,
+                  value: draft.credentialValue,
+                  hosts: draft.credentialHosts.split(/[,\s]+/).filter(Boolean),
+                }
+              : { name: draft.credentialEnv, value: draft.credentialValue },
         );
         notify("Credential saved.");
         await refresh();
@@ -539,6 +550,7 @@ export function EditorDialog({
           .split("\n")
           .map((value) => value.trim())
           .filter(Boolean),
+        apiCredentials: draft.apiCredentials,
         software: draft.software,
         mode: draft.mode,
         model: draft.model,
@@ -732,6 +744,7 @@ export function EditorDialog({
           ) : null}
           {editor.type === "credential" ? (
             <CredentialFields
+              request={request}
               draft={draft}
               projectItems={projectItems}
               update={update}
@@ -806,14 +819,23 @@ export function EditorDialog({
                   label={marker("Project", true)}
                   aria-label="Project"
                   value={draft.projectId || null}
-                  onValueChange={(value) =>
-                    update("projectId", String(value ?? ""))
-                  }
+                  onValueChange={(value) => {
+                    update("projectId", String(value ?? ""));
+                    update("apiCredentials", []);
+                  }}
                   items={projectItems}
                   placeholder="Select project"
                   required
                 />
               )}
+              {editor.type === "agent" && draft.projectId ? (
+                <ApiTokenSelection
+                  projectId={draft.projectId}
+                  selected={draft.apiCredentials}
+                  request={request}
+                  change={(names) => update("apiCredentials", names)}
+                />
+              ) : null}
               <section className="setup-section">
                 <InputArea
                   id="f-task"
@@ -1212,12 +1234,14 @@ export function EditorDialog({
 }
 
 function CredentialFields({
+  request,
   draft,
   projectItems,
   update,
   configured,
   removeLogin,
 }: {
+  request: RequestFn;
   draft: Draft;
   projectItems: Record<string, string>;
   update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
@@ -1247,7 +1271,11 @@ function CredentialFields({
           update("credentialKind", String(value));
           update("credentialValue", "");
         }}
-        items={{ login: "Test login", api: "API token" }}
+        items={{
+          login: "Test login",
+          api: "API token",
+          legacy: "Configured credential",
+        }}
       />
       {draft.credentialKind === "login" ? (
         <>
@@ -1292,12 +1320,41 @@ function CredentialFields({
       ) : (
         <>
           <Input
-            label={marker("Configured credential variable", true)}
+            label={marker(
+              draft.credentialKind === "api"
+                ? "Token name"
+                : "Configured credential variable",
+              true,
+            )}
             required
             value={draft.credentialEnv}
             onValueChange={(value) => update("credentialEnv", value)}
-            placeholder="LUX_TARGET_API_TOKEN"
+            placeholder={
+              draft.credentialKind === "api"
+                ? "GitHub test repo"
+                : "LUX_TARGET_API_TOKEN"
+            }
           />
+          {draft.credentialKind === "api" ? (
+            <SavedApiTokens
+              projectId={draft.projectId}
+              request={request}
+              select={(name, hosts) => {
+                update("credentialEnv", name);
+                update("credentialHosts", hosts.join(", "));
+                update("credentialValue", "");
+              }}
+            />
+          ) : null}
+          {draft.credentialKind === "api" ? (
+            <Input
+              label="Allowed API hosts"
+              required
+              value={draft.credentialHosts}
+              onValueChange={(value) => update("credentialHosts", value)}
+              placeholder="api.github.com"
+            />
+          ) : null}
           <Input
             id="f-value"
             label={marker("Credential value", true)}
@@ -1307,7 +1364,11 @@ function CredentialFields({
             maxLength={12000}
             value={draft.credentialValue}
             onValueChange={(value) => update("credentialValue", value)}
-            description="Use a credential variable configured on this project or its MCP connection. Values are encrypted and are never shown after saving."
+            description={
+              draft.credentialKind === "api"
+                ? undefined
+                : "Use a credential variable configured on this project or its MCP connection."
+            }
           />
         </>
       )}
@@ -1357,7 +1418,11 @@ function ProjectOptions({
           label={marker("API credential variable", false)}
           value={draft.credentialEnv}
           onValueChange={(value) => update("credentialEnv", value)}
-          placeholder="LUX_TARGET_API_TOKEN"
+          placeholder={
+            draft.credentialKind === "api"
+              ? "GitHub test repo"
+              : "LUX_TARGET_API_TOKEN"
+          }
         />
         {!hosted ? (
           <Checkbox

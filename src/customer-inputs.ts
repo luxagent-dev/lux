@@ -1,3 +1,8 @@
+import {
+  apiCredentialSchema,
+  apiCredentialDeleteSchema,
+} from "./api-credentials.ts";
+import { historyQuerySchema } from "./workspace-history.ts";
 import { logSearchSchema } from "./operational-log-inputs.ts";
 import { launchDefaultsSchema } from "./launch-defaults.ts";
 import {
@@ -80,6 +85,8 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PATCH /agents/{id}": agentPatchSchema,
   "POST /agents/{id}/copy": agentCopySchema,
   "PUT /account/launch-defaults": launchDefaultsSchema,
+  "PUT /projects/{id}/api-tokens": apiCredentialSchema,
+  "DELETE /projects/{id}/api-tokens": apiCredentialDeleteSchema,
   "PUT /projects/{id}/credentials": credentialSchema,
   "DELETE /projects/{id}/credentials": credentialNameSchema,
   "PUT /projects/{id}/login-credentials": loginCredentialsSchema,
@@ -97,6 +104,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
   "POST /findings/search": findingQueueQuerySchema,
+  "POST /history/search": historyQuerySchema,
   "POST /findings/team": z
     .object({ workspaceOwner: z.string().max(200).optional() })
     .strict(),

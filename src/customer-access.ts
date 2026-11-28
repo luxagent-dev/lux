@@ -55,10 +55,16 @@ export function requiredScope(
   method: string,
   path: string,
 ): (typeof scopes)[number] {
+  path = path.replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
   if (/\/operator\/logs(?:\/|$)/.test(path)) return "observe";
   if (
     method === "POST" &&
-    ["/findings/search", "/findings/team", "/findings/workflow"].includes(path)
+    [
+      "/history/search",
+      "/findings/search",
+      "/findings/team",
+      "/findings/workflow",
+    ].includes(path)
   )
     return "read";
   if (/\/reviews\/(?:search|repositories)$/.test(path)) return "read";
@@ -69,7 +75,8 @@ export function requiredScope(
   if (/\/account\/(?:openai-key|webhook(?:\/(?:test|mention))?)$/.test(path))
     return "credentials";
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
-  if (/\/(?:login-)?credentials$/.test(path)) return "credentials";
+  if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))
+    return "credentials";
   if (method === "DELETE" || path.endsWith("/cleanup")) return "cleanup";
   if (
     /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$/.test(

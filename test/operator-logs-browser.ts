@@ -25,7 +25,7 @@ try {
         colorScheme,
       });
       let operator = true;
-      await context.route("**/api/state", async (route) => {
+      await context.route("**/api/state*", async (route) => {
         const response = await route.fetch();
         await route.fulfill({
           response,
@@ -42,6 +42,7 @@ try {
         route.fulfill({ json: [] }),
       );
       const page = await context.newPage();
+      page.setDefaultTimeout(15000);
       await page.goto(app.origin);
       await page
         .getByRole("button", { name: "Command", exact: true })
@@ -53,6 +54,14 @@ try {
           .getByRole("button", { name: "Settings", exact: true })
           .click();
       };
+      const polled = await page.evaluate(async () =>
+        (await fetch("/api/state?revision=fixture-poll")).json(),
+      );
+      assert.equal(
+        polled.operator,
+        true,
+        "Operator fixture must survive revision polling",
+      );
       await openSettings();
       const entry =
         width === 390

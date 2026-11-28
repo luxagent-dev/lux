@@ -422,7 +422,7 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
   } else {
     // Each entry fits a 100-character connection and a 200-character tool name. Splitting by entries preserves every permitted tool.
     modal
-      .setTitle("Edit allowed MCP tools")
+      .setTitle("Edit tools and API tokens")
       .addLabelComponents(
         ...[0, 1, 2, 3].map((i) =>
           discordField(
@@ -433,6 +433,14 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
             false,
             "One configured connection/tool per line. Leave all parts blank to allow none.",
           ),
+        ),
+        discordField(
+          "apiCredentials",
+          "Saved API token names (optional)",
+          (agent.apiCredentials || []).join("\n"),
+          1000,
+          false,
+          "One saved project token name per line. Never enter token values.",
         ),
       );
   }
@@ -581,6 +589,10 @@ export function agentFormCommand(
                               : {}),
                           }
                         : {
+                            apiCredentials: (get("apiCredentials") || "")
+                              .split(/\r?\n/)
+                              .map((value) => value.trim())
+                              .filter(Boolean),
                             mcpTools: [0, 1, 2, 3].flatMap((i) =>
                               get(`tools${i}`)
                                 .split(/\r?\n/)
