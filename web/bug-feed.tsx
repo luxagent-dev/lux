@@ -1,6 +1,6 @@
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -50,16 +50,28 @@ type Viewer =
   | { state: "loading"; id: string }
   | { state: "ready"; id: string; detail: Reproduction }
   | { state: "error"; id: string; message: string };
-function dayKey(value: string) {
-  const date = new Date(value);
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+const subscribeTimeZone = () => () => {};
+const clientTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const serverTimeZone = () => "UTC";
+function dayKey(value: string, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(value));
+  const part = (type: string) => parts.find((p) => p.type === type)!.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
 }
-function dayLabel(value: string) {
-  const now = new Date();
-  if (dayKey(value) === dayKey(now.toISOString())) return "Today";
-  now.setDate(now.getDate() - 1);
-  if (dayKey(value) === dayKey(now.toISOString())) return "Yesterday";
+function dayLabel(value: string, timeZone: string) {
+  const today = dayKey(new Date().toISOString(), timeZone);
+  const key = dayKey(value, timeZone);
+  if (key === today) return "Today";
+  const yesterday = new Date(today + "T12:00:00Z");
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  if (key === yesterday.toISOString().slice(0, 10)) return "Yesterday";
   return new Date(value).toLocaleDateString(undefined, {
+    timeZone,
     month: "long",
     day: "numeric",
     year: "numeric",
@@ -82,6 +94,11 @@ export function BugFeed({
   empty?: ReactNode;
   initialFeed?: BugFeedResult;
 }) {
+  const timeZone = useSyncExternalStore(
+    subscribeTimeZone,
+    clientTimeZone,
+    serverTimeZone,
+  );
   const [feed, setFeed] = useState<BugFeedResult | undefined>(initialFeed);
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
@@ -182,9 +199,9 @@ export function BugFeed({
     (a, b) =>
       b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
   )) {
-    const key = dayKey(item.createdAt);
+    const key = dayKey(item.createdAt, timeZone);
     if (!groups.has(key))
-      groups.set(key, { label: dayLabel(item.createdAt), items: [] });
+      groups.set(key, { label: dayLabel(item.createdAt, timeZone), items: [] });
     groups.get(key)!.items.push(item);
   }
   return (
