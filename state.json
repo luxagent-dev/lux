@@ -4308,10 +4308,18 @@
       "number": 313,
       "head": "e054f8512bcd86ebc721debdb8d9ebe0366bf17d",
       "devSha": "e054f8512bcd86ebc721debdb8d9ebe0366bf17d",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T00:04:39.687Z",
       "separateRelease": false,
-      "checkId": 140795384369
+      "checkId": 140795384369,
+      "base": "2ef39a0f6946cb8bc816a3536f867521b7618812",
+      "candidate": {
+        "sha": "9e0f679e99ede6e6b75246443b8e0aebf4e1f1f3",
+        "tree": "8dcfec042162d7c5b3d53a70ba13a6c0c616307a",
+        "base": "2ef39a0f6946cb8bc816a3536f867521b7618812",
+        "head": "e054f8512bcd86ebc721debdb8d9ebe0366bf17d",
+        "branch": "lux-queue/candidate/313-e054f8512bcd-2ef39a0f6946"
+      }
     }
   ],
   "release": null,
