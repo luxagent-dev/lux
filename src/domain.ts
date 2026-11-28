@@ -546,7 +546,12 @@ export interface Run extends RecordBase {
   cleanPasses: number;
   discoveryVersion: number;
   completionRequested?: boolean;
-  apiVault?: { state: "creating" | "ready" | "deleted"; id?: string };
+  // Vault preparation can restart after Pause within the same session attempt.
+  apiVault?: {
+    operationId: string;
+    state: "creating" | "ready" | "deleted";
+    id?: string;
+  };
   sessionCreating?: boolean;
   remoteClosed?: boolean;
   toolCalls?: number;

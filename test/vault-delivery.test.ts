@@ -96,6 +96,12 @@ test(
     let failDelete = false;
     let loseCreateReply = false;
     let failCredential = false;
+    let holdSession:
+      | { started: () => void; released: Promise<void> }
+      | undefined;
+    let holdDelete:
+      | { started: () => void; released: Promise<void> }
+      | undefined;
     let holdCredential:
       | { started: () => void; released: Promise<void> }
       | undefined;
@@ -155,6 +161,12 @@ test(
             );
           const id = path.split("/").at(-1)!;
           vaults.delete(id);
+          if (holdDelete) {
+            const held = holdDelete;
+            holdDelete = undefined;
+            held.started();
+            await held.released;
+          }
           return Response.json({ id, deleted: true });
         }
         if (path === "/v1/agents/sessions" && request.method === "POST") {
@@ -165,6 +177,12 @@ test(
             usage: null,
           };
           sessions.set(session.id, session);
+          if (holdSession) {
+            const held = holdSession;
+            holdSession = undefined;
+            held.started();
+            await held.released;
+          }
           return Response.json(session);
         }
         if (path === "/v1/agents/sessions")
@@ -380,6 +398,104 @@ test(
           await dispatchVanilla(1, false, api);
         }
       }
+      // An old deletion acknowledgement cannot erase a resumed attempt's vault.
+      const resumed = await new Runner(store).startRun(agent.id);
+      let releaseUpload!: () => void, uploadStarted!: () => void;
+      let releaseDelete!: () => void, deleteStarted!: () => void;
+      const uploading = new Promise<void>((resolve) => {
+        uploadStarted = resolve;
+      });
+      const deletingOld = new Promise<void>((resolve) => {
+        deleteStarted = resolve;
+      });
+      holdCredential = {
+        started: uploadStarted,
+        released: new Promise<void>((resolve) => {
+          releaseUpload = resolve;
+        }),
+      };
+      holdDelete = {
+        started: deleteStarted,
+        released: new Promise<void>((resolve) => {
+          releaseDelete = resolve;
+        }),
+      };
+      const preparing = dispatchVanilla(1, true, api);
+      await uploading;
+      await command(store, resumed.id, "pause");
+      releaseUpload();
+      holdCredential = undefined;
+      await deletingOld;
+      await dispatchVanilla(1, false, api);
+      assert.equal((await store.get("run", resumed.id)).state, "paused");
+      await command(store, resumed.id, "resume");
+      await dispatchVanilla(1, true, api);
+      const resumedVault = (await store.get("run", resumed.id)).apiVault;
+      assert.equal(resumedVault?.state, "ready");
+      releaseDelete();
+      await preparing;
+      assert.deepEqual(
+        (await store.get("run", resumed.id)).apiVault,
+        resumedVault,
+      );
+      await command(store, resumed.id, "stop");
+      await dispatchVanilla(1, false, api);
+      assert.equal(vaults.size, 0);
+      // Stop may reconcile a session before its original create reply arrives.
+      const late = await new Runner(store).startRun(agent.id);
+      let releaseSession!: () => void, sessionStarted!: () => void;
+      const creatingSession = new Promise<void>((resolve) => {
+        sessionStarted = resolve;
+      });
+      holdSession = {
+        started: sessionStarted,
+        released: new Promise<void>((resolve) => {
+          releaseSession = resolve;
+        }),
+      };
+      const lateStart = dispatchVanilla(1, true, api);
+      await creatingSession;
+      await command(store, late.id, "stop");
+      await dispatchVanilla(1, false, api);
+      assert.equal((await store.get("run", late.id)).state, "stopped");
+      // Allocate a fresh attempt as continueRun does, while the old reply waits.
+      await store.update("run", late.id, {
+        state: "queued",
+        sessionAttempt: randomUUID(),
+        sessionCreating: false,
+        sessionId: undefined,
+        explorerSessionId: undefined,
+        completedAt: undefined,
+        stopReason: undefined,
+        error: undefined,
+        nativeCleanupAttempts: 0,
+        deadline: Date.now() + 60000,
+        continuation: {
+          number: 1,
+          createdAt: new Date().toISOString(),
+          actionLimit: 50,
+          toolCallLimit: 200,
+          minutes: 1,
+          maxCostCents: 100,
+        },
+      });
+      await dispatchVanilla(1, true, api);
+      const fresh = await store.get("run", late.id);
+      assert.equal(fresh.state, "running");
+      releaseSession();
+      await lateStart;
+      assert.equal(
+        (await store.get("run", late.id)).sessionId,
+        fresh.sessionId,
+      );
+      assert.deepEqual(
+        (await store.get("run", late.id)).apiVault,
+        fresh.apiVault,
+      );
+      await command(store, late.id, "stop");
+      await dispatchVanilla(1, false, api);
+      assert.equal(sessions.size, 0);
+      assert.equal(vaults.size, 0);
       const deleting = await new Runner(store).startRun(agent.id);
       await dispatchVanilla(1, true, api);
       await requestAccountDeletion(store);
@@ -423,6 +539,8 @@ test(
             privateSessionConfig: true,
             uncertainCreateRecovered: true,
             accountDeletionWaited: true,
+            staleDeletionIgnored: true,
+            staleSessionReplyIgnored: true,
             remainingVaults: vaults.size,
             calls: calls.map(({ method, path }) => ({ method, path })),
           },

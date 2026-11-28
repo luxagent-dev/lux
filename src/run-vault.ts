@@ -13,7 +13,33 @@ const identity = (store: PostgresStore, run: Run) => ({
   lux_owner: digest(store.owner),
   lux_run: run.id,
   lux_attempt: run.sessionAttempt!,
+  lux_vault_attempt: run.apiVault!.operationId,
 });
+const sameOperation = (current: Run, expected: Run) =>
+  current.sessionAttempt === expected.sessionAttempt &&
+  current.apiVault?.operationId === expected.apiVault?.operationId;
+async function saveVault(
+  store: PostgresStore,
+  run: Run,
+  state: "creating" | "ready" | "deleted",
+  id?: string,
+) {
+  return store.transaction(async () => {
+    const current = await store.get("run", run.id);
+    if (
+      !sameOperation(current, run) ||
+      (current.apiVault?.state === "deleted" && state !== "deleted")
+    )
+      return current;
+    return store.update("run", run.id, {
+      apiVault: {
+        operationId: run.apiVault!.operationId,
+        state,
+        ...(id ? { id } : {}),
+      },
+    });
+  });
+}
 const rejected = (error: unknown) =>
   error instanceof APIError &&
   error.status !== undefined &&
@@ -30,6 +56,8 @@ export async function prepareRunVault(
 ) {
   if (!run.apiVault || run.apiVault.state === "deleted")
     return { run, credentials: [] };
+  const operationId = run.apiVault.operationId;
+  const attempt = run.sessionAttempt;
   try {
     let vault;
     try {
@@ -38,18 +66,16 @@ export async function prepareRunVault(
         metadata: identity(store, run),
       });
     } catch (error) {
-      if (rejected(error))
-        await store.update("run", run.id, { apiVault: { state: "deleted" } });
+      if (rejected(error)) await saveVault(store, run, "deleted");
       throw error;
     }
-    run = await store.transaction(async () => {
-      const current = await store.get("run", run.id);
-      if (current.apiVault?.state === "deleted") return current;
-      return store.update("run", run.id, {
-        apiVault: { state: "creating", id: vault.id },
-      });
-    });
-    if (run.apiVault?.state === "deleted") return { run, credentials: [] };
+    run = await saveVault(store, run, "creating", vault.id);
+    if (
+      run.sessionAttempt !== attempt ||
+      run.apiVault?.operationId !== operationId ||
+      run.apiVault?.state === "deleted"
+    )
+      return { run, credentials: [] };
     const selected = run.snapshot.agent.apiCredentials || [];
     const credentials = await readApiCredentials(
       store,
@@ -75,13 +101,7 @@ export async function prepareRunVault(
           networking: { type: "limited", allowed_hosts: credential.hosts },
         },
       });
-    const ready = await store.transaction(async () => {
-      const current = await store.get("run", run.id);
-      if (current.apiVault?.state === "deleted") return current;
-      return store.update("run", run.id, {
-        apiVault: { state: "ready", id: vault.id },
-      });
-    });
+    const ready = await saveVault(store, run, "ready", vault.id);
     return {
       run: ready,
       credentials: credentials.map(({ name, hosts }) => ({
@@ -123,11 +143,16 @@ export async function deleteRunVault(
       if (!matches.length) {
         const message =
           "API token vault creation is uncertain. Cleanup is pending.";
-        if ((await store.get("run", run.id)).error !== message) {
-          await store.update("run", run.id, { error: message });
-          await store.event(run.id, message);
-        }
-        return false;
+        const stillPending = await store.transaction(async () => {
+          const current = await store.get("run", run.id);
+          if (!sameOperation(current, run)) return false;
+          if (current.error !== message) {
+            await store.update("run", run.id, { error: message });
+            await store.event(run.id, message);
+          }
+          return true;
+        });
+        return !stillPending;
       }
       ensure(
         matches.length === 1 && !page.hasNextPage(),
@@ -135,9 +160,7 @@ export async function deleteRunVault(
         409,
       );
       id = matches[0]!.id;
-      await store.update("run", run.id, {
-        apiVault: { state: "creating", id },
-      });
+      await saveVault(store, run, "creating", id);
     }
     try {
       const result = await api.client.beta.agents.vaults.delete(id);
@@ -145,7 +168,7 @@ export async function deleteRunVault(
     } catch (error) {
       if (!(error instanceof APIError) || error.status !== 404) throw error;
     }
-    await store.update("run", run.id, { apiVault: { state: "deleted", id } });
+    await saveVault(store, run, "deleted", id);
     return true;
   } catch {
     throw new UserError(
