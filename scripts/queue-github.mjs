@@ -13,6 +13,7 @@ export class GithubQueue {
   constructor(options = {}) {
     this.options = options;
     this.parent = null;
+    this.savedState = null;
   }
   async token() {
     if (this.options.readToken) return this.options.readToken;
@@ -151,6 +152,7 @@ export class GithubQueue {
     const state = JSON.parse(Buffer.from(file.content, "base64").toString());
     assert.equal(state.version, 1);
     assert(Array.isArray(state.entries));
+    this.savedState = JSON.stringify(state, null, 2) + "\n";
     return state;
   }
   async save(state) {
@@ -160,6 +162,8 @@ export class GithubQueue {
       this.parent,
       "Queue state changed. Resume from its current commit.",
     );
+    const content = JSON.stringify(state, null, 2) + "\n";
+    if (content === this.savedState) return;
     const parent = await this.api(`/git/commits/${this.parent}`);
     const input = {
       base_tree: parent.tree.sha,
@@ -168,7 +172,7 @@ export class GithubQueue {
           path: "state.json",
           mode: "100644",
           type: "blob",
-          content: JSON.stringify(state, null, 2) + "\n",
+          content,
         },
       ],
     };
@@ -192,6 +196,7 @@ export class GithubQueue {
       force: false,
     });
     this.parent = commit.sha;
+    this.savedState = content;
   }
   async main() {
     return (await this.api("/git/ref/heads/main")).object.sha;

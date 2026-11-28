@@ -163,3 +163,60 @@ test("historical and native reservations preserve their own limits and known ove
     "held",
   );
 });
+
+// Confirmed source-bound preparation failures spent no acceptance allowance.
+// Foreign or later-attempt proof, admitted work, and unknown cleanup must
+// retain their reservations; repeated owner copies must not count twice.
+test("only confirmed first-attempt preparation failures release unused acceptance reservations", () => {
+  const base = {
+    ...selected("no-paid-work"),
+    sha: "a".repeat(40),
+    mainSha: "b".repeat(40),
+    tree: "c".repeat(40),
+    phase: "failed",
+    passed: false,
+    cleanupComplete: true,
+  };
+  const outcome = {
+    owner: base.owner,
+    sha: base.sha,
+    mainSha: base.mainSha,
+    tree: base.tree,
+    attempt: 1,
+    phase: "preparing",
+  };
+  const setupFailure = {
+    owner: base.owner,
+    attempt: 1,
+    jobId: 7,
+    failedStep: { name: "Run oven-sh/setup-bun@v2", number: 6 },
+  };
+  const used = (release: any) =>
+    batchAcceptanceUsedMicros({
+      entries: [{ release: selected(base.owner) }, { release }, { release }],
+      release: selected(base.owner),
+    });
+  assert.equal(used({ ...base, outcome }), 0);
+  assert.equal(used({ ...base, receipt: { setupFailure } }), 0);
+  for (const override of [
+    { cleanupComplete: false },
+    { passed: true },
+    { acceptance: { runId: "admitted" } },
+    { outcome: { ...outcome, owner: "foreign" } },
+    { outcome: { ...outcome, sha: "foreign" } },
+    { outcome: { ...outcome, mainSha: "foreign" } },
+    { outcome: { ...outcome, tree: "foreign" } },
+    { outcome: { ...outcome, attempt: 2 } },
+    { outcome: { ...outcome, phase: "accepting" } },
+    { sha: undefined, outcome: { ...outcome, sha: undefined } },
+  ])
+    assert.equal(used({ ...base, outcome, ...override }), 100000);
+  for (const proof of [
+    undefined,
+    { ...setupFailure, owner: "foreign" },
+    { ...setupFailure, attempt: 2 },
+    { ...setupFailure, jobId: 0 },
+    { ...setupFailure, failedStep: undefined },
+  ])
+    assert.equal(used({ ...base, receipt: { setupFailure: proof } }), 100000);
+});

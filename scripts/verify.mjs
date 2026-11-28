@@ -23,7 +23,7 @@ const preflight = [
     { DATABASE_URL: process.env.LUX_TEST_DATABASE_URL },
   ],
 ];
-// Every lane is mandatory. Only artifact consumers wait for a producer.
+// Every lane is mandatory; build and memory dependencies stay explicit.
 const quality = [
   ["bun", ["run", "lint"]],
   ["bun", ["run", "format:check"]],
@@ -162,9 +162,13 @@ async function sequence(list) {
     await run(command);
   }
 }
-async function workerLane() {
+async function workerLane(hostedChecks) {
   await run(worker, "test-results/worker-build.log");
   if (failureCode || !localWorker) return;
+  // Build the image in parallel, then release the hosted browser lane's CPU
+  // and memory before starting real browser workers on the same runner.
+  await hostedChecks;
+  if (failureCode) return;
   const image = execFileSync(
     engine,
     [
@@ -193,18 +197,20 @@ try {
   // only package files and src; tests and web builds do not change those inputs.
   await sequence(preflight);
   if (!failureCode) {
-    lanes = [
-      ...(["all", "core", "runtime"].includes(suite)
-        ? [
-            ...quality.map((check) => run(check)),
-            ...(suite === "runtime" ? [] : [run(tests)]),
-            sequence(hosted),
-            workerLane(),
-          ]
-        : []),
-      ...(suite === "unit" ? [run(tests)] : []),
-      ...(suite === "browser" ? [sequence(browser)] : []),
-    ];
+    if (["all", "core", "runtime"].includes(suite)) {
+      const productionBuild = run(hosted[0]);
+      const hostedChecks = productionBuild.then(() =>
+        sequence(hosted.slice(1)),
+      );
+      lanes.push(
+        ...quality.map((check) => run(check)),
+        ...(suite === "runtime" ? [] : [run(tests)]),
+        hostedChecks,
+        workerLane(hostedChecks),
+      );
+    }
+    if (suite === "unit") lanes.push(run(tests));
+    if (suite === "browser") lanes.push(sequence(browser));
     await Promise.all(lanes);
     if (suite === "all" && !failureCode) {
       // Keep the complete single-host command within the same CPU budget as
