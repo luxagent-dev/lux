@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { emptyState } from "./queue-core.mjs";
 
 export const repository = "gholtzap/lux";
@@ -160,7 +161,7 @@ export class GithubQueue {
       "Queue state changed. Resume from its current commit.",
     );
     const parent = await this.api(`/git/commits/${this.parent}`);
-    const tree = await this.api("/git/trees", "POST", {
+    const input = {
       base_tree: parent.tree.sha,
       tree: [
         {
@@ -170,7 +171,17 @@ export class GithubQueue {
           content: JSON.stringify(state, null, 2) + "\n",
         },
       ],
-    });
+    };
+    let tree;
+    try {
+      tree = await this.api("/git/trees", "POST", input);
+    } catch (error) {
+      if (!error.uncertain) throw error;
+      // Git trees are immutable: repeating identical inputs cannot move a ref
+      // or dispatch another job. Never retry the branch update below.
+      await setTimeout(1000);
+      tree = await this.api("/git/trees", "POST", input);
+    }
     const commit = await this.api("/git/commits", "POST", {
       message: "Update the Lux queue",
       tree: tree.sha,
