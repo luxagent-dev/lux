@@ -1,6 +1,6 @@
 Lux access delivery status — November 28, 2026
 
-All eight A01–A03 implementation PRs are merged into main. The final implementation merge is 930d4a9a9c4d8b31e2caf7be68445321fe49ba22.
+All eight A01–A03 implementation PRs are merged into main. The final implementation merge is 930d4a9.
 
 A01 — Saved API tokens: #340, #349, #378; promoted through #345, #371, #388.
 A02 — Pinned CLIs, authentication, bug evaluation: #439, #446, #449.
@@ -11,9 +11,9 @@ Validation: 476 local tests, production build, authenticated browser/REST/MCP/CL
 
 Stripe authentication was checked with a synthetic invalid key and its expected 401; no real Stripe account was used. Catalog selection installs tools; the hosted shell remains general-purpose. Real saved tokens stay in destination-restricted provider vaults. Installer processes receive a cleared environment.
 
-Conservative verification estimate: $2.591811 of the approved $5, including compute reserves. GitHub CI was bypassed with the user's authorization; repository protections were restored.
+Conservative verification estimate: $2.59 of the approved $5, including compute reserves. GitHub CI was bypassed with the user's authorization; repository protections were restored.
 
-Production still points to the earlier A01 release. A02/A03 deployment acceptance remains pending: the separate release queue has $0.028831 remaining, below its $0.25 acceptance minimum. Main merges and provider qualification do not satisfy the roadmap's deployed-example requirement by themselves.
+Production still points to the earlier A01 release. A02/A03 deployment acceptance remains pending: the separate release queue has $0.03 remaining, below its $0.25 acceptance minimum.
 
 Reassessed implementation confidence, in order
 
