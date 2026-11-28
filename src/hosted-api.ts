@@ -1,3 +1,5 @@
+import { listApiCredentials, saveApiCredential } from "./api-credentials.ts";
+import { workspaceHistory } from "./workspace-history.ts";
 import { randomUUID } from "node:crypto";
 import {
   operatorLogsStatus,
@@ -1035,7 +1037,11 @@ async function handleHostedAPI(
     return send({
       ...review,
       findingId: fixFinding,
-      threadUrl: await discordRunThreadUrl(store, review.sourceRunId),
+      threadUrl: await discordRunThreadUrl(
+        store,
+        review.sourceRunId,
+        fixFinding,
+      ),
     });
   }
   if (fixFinding && method === "POST") {
@@ -1057,6 +1063,8 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
+  if (path === "/api/history/search" && method === "POST")
+    return send(await workspaceHistory(store, await jsonBody(request)));
   if (path === "/api/state" && method === "GET") {
     const version = (
       await store.query(
@@ -1330,6 +1338,23 @@ async function handleHostedAPI(
         );
       return send({ project, agent }, 201);
     });
+  }
+  const apiTokenMatch = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/api-tokens$/,
+  );
+  if (apiTokenMatch) {
+    const projectId = apiTokenMatch[1]!;
+    if (method === "GET")
+      return send(await listApiCredentials(store, projectId));
+    if (method === "PUT" || method === "DELETE")
+      return send(
+        await saveApiCredential(
+          store,
+          projectId,
+          await jsonBody(request),
+          method === "DELETE",
+        ),
+      );
   }
   const secretMatch = path.match(
     /^\/api\/projects\/([a-f0-9-]+)\/credentials$/,

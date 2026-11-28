@@ -84,7 +84,10 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
       ),
     );
     assert(rendered.includes(suggested.finding.impact));
-    assert(rendered.includes(suggested.finding.suggestedFix));
+    assert.equal(
+      rendered.includes(suggested.finding.suggestedFix),
+      kind === "slack",
+    );
     assert(!rendered.includes("Suspected issue"));
   }
   const slack = chatAlert(
@@ -168,10 +171,9 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
     parse: [],
     users: ["123456789012345678"],
   });
-  assert.equal(
-    discord.components[0].components.at(-1).components[1].custom_id,
-    `lux:alert-verify:${webhookId}:${findingId}`,
-  );
+  assert.equal(discord.components[1].components[0].label, "View evidence");
+  assert(!JSON.stringify(discord).includes("Verify fix"));
+  assert.equal(discord.username, "Lux");
 });
 
 test("Slack action requires a fresh signed request before reading its input", async () => {
