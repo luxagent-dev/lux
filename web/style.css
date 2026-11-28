@@ -4806,3 +4806,9 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.generated-files button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

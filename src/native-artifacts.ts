@@ -1,3 +1,4 @@
+import { retainGeneratedFiles } from "./generated-files.ts";
 import { MAX_RECORDING_BYTES } from "./finding-reproduction.ts";
 import { repairPayloadSchema } from "./repair-plan.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -28,6 +29,7 @@ export async function retainNativeArtifacts(
       a.turn_id === turnId &&
       a.path.startsWith("/workspace/outputs/"),
   );
+  await retainGeneratedFiles(store, run, api, turnId, artifacts, secrets);
   const saved = await store.forRun("evidence", run.id, false);
   const findings = await store.forRun("finding", run.id);
   const recordingPaths = new Set<string>();
@@ -48,7 +50,8 @@ export async function retainNativeArtifacts(
       (a) =>
         (/\.(txt|json|png)$/i.test(a.path) ||
           (recordingPaths.has(a.path) && /\.(mp4|webm)$/i.test(a.path))) &&
-        !a.path.endsWith("/repair.json"),
+        !a.path.endsWith("/repair.json") &&
+        !a.path.startsWith("/workspace/outputs/files/"),
     )
     .sort(
       (a, b) =>

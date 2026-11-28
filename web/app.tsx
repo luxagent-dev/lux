@@ -1,5 +1,7 @@
 "use client";
 
+import { GeneratedFiles } from "./generated-files.tsx";
+
 import { runFinished } from "../src/run-transitions.ts";
 
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
@@ -3235,6 +3237,11 @@ function RunView(
               />
             </div>
           ) : null}
+          <GeneratedFiles
+            key={detail.run.id}
+            evidence={detail.evidence}
+            request={request}
+          />
           <div className="tab-panel">
             {runTab === "trace" ? (
               <DeferredContent>

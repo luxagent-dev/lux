@@ -53,6 +53,18 @@ export const customerGuide = {
     'PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. Send {} to reset. These apply only to new agents created with POST /setup start:true; explicit agent fields win. Existing agents and guided creation keep their saved settings. Example command: api PUT /account/launch-defaults {"model":"gpt-6-luna","maxCostCents":25}.',
   operations: [
     [
+      "GET",
+      "/runs/{id}/files",
+      "read",
+      "List generated file names, sizes, SHA-256 hashes and evidence IDs. Up to four files of 1 MiB each; downloads follow evidence retention.",
+    ],
+    [
+      "GET",
+      "/evidence/{id}/file",
+      "read",
+      "Download generated file bytes as {id,name,size,sha256,contentBase64}. Files are copied before sandbox cleanup; expired files return 410.",
+    ],
+    [
       "POST",
       "/operator/cleanup/acknowledge",
       "cleanup",

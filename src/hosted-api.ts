@@ -1,3 +1,4 @@
+import { listGeneratedFiles, readGeneratedFile } from "./generated-files.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import {
   listProjectFiles,
@@ -1789,6 +1790,12 @@ async function handleHostedAPI(
         headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
       },
     );
+  const generatedFile = path.match(/^\/api\/evidence\/([a-f0-9-]{36})\/file$/);
+  if (generatedFile && method === "GET")
+    return send(await readGeneratedFile(store, generatedFile[1]!));
+  const generatedFiles = path.match(/^\/api\/runs\/([a-f0-9-]{36})\/files$/);
+  if (generatedFiles && method === "GET")
+    return send(await listGeneratedFiles(store, generatedFiles[1]!));
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
