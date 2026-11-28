@@ -1,0 +1,44 @@
+Lux access delivery status — November 28, 2026
+
+All eight A01–A03 implementation PRs are merged into main. The final implementation merge is 930d4a9a9c4d8b31e2caf7be68445321fe49ba22.
+
+A01 — Saved API tokens: #340, #349, #378; promoted through #345, #371, #388.
+A02 — Pinned CLIs, authentication, bug evaluation: #439, #446, #449.
+A03 — Private input files and retained outputs: #389, #419.
+Pull requests: https://github.com/gholtzap/lux/pulls?q=is%3Apr+is%3Amerged
+
+Validation: 476 local tests, production build, authenticated browser/REST/MCP/CLI journeys, mobile/desktop and zoom-equivalent UI audits. Live hosted checks verified vault substitution, all three pinned CLI versions, private GitHub access, CSV/binary files, and the known counting bug. A fresh session reproduced the bug; the corrected control returned 2 with no finding. Qualification sessions and vaults were deleted.
+
+Stripe authentication was checked with a synthetic invalid key and its expected 401; no real Stripe account was used. Catalog selection installs tools; the hosted shell remains general-purpose. Real saved tokens stay in destination-restricted provider vaults. Installer processes receive a cleared environment.
+
+Conservative verification estimate: $2.591811 of the approved $5, including compute reserves. GitHub CI was bypassed with the user's authorization; repository protections were restored.
+
+Production still points to the earlier A01 release. A02/A03 deployment acceptance remains pending: the separate release queue has $0.028831 remaining, below its $0.25 acceptance minimum. Main merges and provider qualification do not satisfy the roadmap's deployed-example requirement by themselves.
+
+Reassessed implementation confidence, in order
+
+A04 — Email login: Medium, unchanged.
+Mailosaur keys cover an entire inbox and do not expire [1]. Keep the key in Lux's server-side adapter; enforce the run's exact recipient and attempt timestamp, then redact codes/links before evidence capture. Search supports recipient and received-after filters [2]. Fully automated email does not need to wait for F17's human handoff. Next proof: two concurrent recipients, stale-code rejection, Stop during polling, and two fresh password resets. No live Mailosaur verification was performed.
+
+A05 — Servers and Stripe callbacks: Medium-low → Low as written.
+The verified Stripe request-header workaround cannot authenticate listen: the pinned CLI rejects that flag, and its headers flag controls forwarding to the local app [3]. Starting a same-sandbox server is a smaller problem. The complete feature still needs proven listener authentication, WebSocket delivery, signing-secret handling and cleanup. No real listener was started.
+
+A06 — Offline apps: Low, unchanged.
+A local probe found that setOffline(true) blocked direct browser networking, but Lux-style safeRequest plus route.fulfill still fetched the server while navigator.onLine was false. Enforce offline state before Lux's fetch. Lux currently blocks service workers; Playwright documents interception gaps [4]. Full service-worker support still needs an egress proof. No hosted offline capability is claimed.
+
+A07 — Cloud resources: Lowest → Low for a restricted AWS Settings S3 pilot; general AWS execution stays deferred.
+AWS now documents project spend limits for the new AWS experience: Paid Plan, minimum $20 per month before tax, project pauses at the limit [5]. This improves billing containment for eligible projects; it is not a per-run budget or a feature of every AWS account. Vault placeholders cannot perform local signing [6]. Short-lived STS credentials still have a 15-minute minimum [7]. Next proof: restricted identity cannot raise/remove the project cap, interrupted S3 cleanup succeeds, and independent checks find no retained resources. No AWS resources were created.
+
+Sources
+[1] https://mailosaur.com/docs/managing-your-account/api-keys
+[2] https://mailosaur.com/docs/api
+[3] https://github.com/stripe/stripe-cli/blob/v1.55.15/pkg/cmd/listen.go
+[4] https://playwright.dev/docs/service-workers
+[5] https://docs.aws.amazon.com/accounts/latest/reference/create-spend-limit.html
+[6] https://developers.openai.com/api/docs/guides/agents-api/tools/vaults
+[7] https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html
+
+Live receipts
+Pinned binaries: https://github.com/gholtzap/lux/actions/runs/46190428101
+CLI authentication: https://github.com/gholtzap/lux/actions/runs/46191443989
+Bug, fresh reproduction and corrected control: https://github.com/gholtzap/lux/actions/runs/46192445594
