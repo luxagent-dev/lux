@@ -87,7 +87,7 @@ export async function createHostedHTTPFixture(
         FLY_APP: "lux-test",
         FLY_API_TOKEN: "local-test",
         FLY_IMAGE: "registry.fly.io/lux-test@sha256:" + "a".repeat(64),
-        S3_BUCKET: "lux-test",
+        S3_BUCKET: process.env.S3_BUCKET || "lux-test",
         AWS_REGION: "us-east-1",
         LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
