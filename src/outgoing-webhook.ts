@@ -5,6 +5,8 @@ import { ensure, UserError } from "./domain.ts";
 import type { Agent, Finding, Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { PostgresStore, database } from "./postgres.ts";
+import { deliverDiscordFinding } from "./discord-finding-threads.ts";
+import { renderDiscordFindingSummary } from "./discord-finding-presentation.ts";
 import { localRuntime } from "./runtime.ts";
 import { seal, unseal } from "./secrets.ts";
 
@@ -427,24 +429,23 @@ export async function queueReportedFinding(
     return;
   const saved = await store.get("finding", finding.id);
   const run = await store.get("run", saved.runId);
-  if (
-    run.snapshot.agent.notificationEvents &&
-    !run.snapshot.agent.notificationEvents.includes(
+  const notify =
+    !run.snapshot.agent.notificationEvents ||
+    run.snapshot.agent.notificationEvents.includes(
       finding.status === "suspected"
         ? "finding.suspected"
         : "finding.confirmed",
-    )
-  )
-    return;
+    );
   await store.query(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
-       AND NOT EXISTS (
-         SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)
+       AND ($4::boolean OR (kind='discord' AND EXISTS(SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)))
+       AND (kind='discord' OR NOT EXISTS (
+         SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id))
        AND NOT EXISTS (
          SELECT 1 FROM lux_slack_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)
      ON CONFLICT(webhook_id,finding_id) DO NOTHING`,
-    [store.owner, finding.id, run.id],
+    [store.owner, finding.id, run.id, notify],
   );
 }
 
@@ -734,6 +735,26 @@ export function chatAlert(
       blocks,
     };
   }
+  if (
+    row.kind === "discord" &&
+    finding &&
+    "project" in event &&
+    event.project
+  ) {
+    const summaryPayload = renderDiscordFindingSummary(
+      { ...finding, steps: finding.reproduction },
+      "origin" in event.project
+        ? event.project.origin
+        : new URL(finding.surface, origin).origin,
+      origin!,
+      { mentionId: mention || undefined },
+    );
+    return {
+      ...summaryPayload,
+      username: "Lux",
+      avatar_url: origin + "/logo.png",
+    };
+  }
   const clean = (value: string) =>
     value.replace(/([\\*_~|`>[\]()])/g, "\\$1").replaceAll("@", "＠");
   const components: Record<string, unknown>[] = [
@@ -868,7 +889,7 @@ async function claimDelivery() {
     `WITH due AS (
        SELECT d.id FROM lux_webhook_deliveries d
        JOIN lux_webhooks w ON w.id=d.webhook_id
-       WHERE d.attempts<5 AND (
+       WHERE (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<5 AND (
          (d.status='pending' AND d.next_attempt_at<=now())
          OR (d.status='sending' AND d.locked_at<now()-interval '2 minutes')
        )
@@ -954,20 +975,47 @@ export async function deliverPendingWebhooks(
         ensure(origin, "APP_ORIGIN is required.", 503);
         summary = `${delivery.event_payload.summary}\n${origin.replace(/\/$/, "")}${delivery.event_payload.cost ? "" : `/#${delivery.event_payload.run ? `run/${delivery.event_payload.run.id}` : `agent/${delivery.event_payload.agent?.id}`}`}`;
       }
-      const request = webhookRequest(row, event, summary);
-      const response = await send(request.target, {
-        method: "POST",
-        body: request.body,
-        headers: request.headers,
-        allowLocal: localRuntime(),
-        signal: AbortSignal.timeout(
-          Math.max(1, Math.min(10000, deadline - Date.now())),
-        ),
-        maxBytes: 0,
-      });
-      status = response.status;
-      if (status < 200 || status >= 300)
-        error = `Webhook returned HTTP ${status}.`;
+      if (
+        row.kind === "discord" &&
+        row.oauth_managed &&
+        process.env.DISCORD_BOT_TOKEN &&
+        process.env.DISCORD_APPLICATION_ID &&
+        row.discord_channel_id &&
+        row.discord_guild_id &&
+        delivery.finding_id
+      ) {
+        const finding = await store.get("finding", delivery.finding_id);
+        const run = await store.get("run", finding.runId);
+        await deliverDiscordFinding(
+          store,
+          row.id,
+          finding,
+          run,
+          {
+            channelId: row.discord_channel_id,
+            guildId: row.discord_guild_id,
+            mentionId: row.mention_id,
+            deadline,
+          },
+          send,
+        );
+        status = 200;
+      } else {
+        const request = webhookRequest(row, event, summary);
+        const response = await send(request.target, {
+          method: "POST",
+          body: request.body,
+          headers: request.headers,
+          allowLocal: localRuntime(),
+          signal: AbortSignal.timeout(
+            Math.max(1, Math.min(10000, deadline - Date.now())),
+          ),
+          maxBytes: 0,
+        });
+        status = response.status;
+        if (status < 200 || status >= 300)
+          error = `Webhook returned HTTP ${status}.`;
+      }
     } catch (cause) {
       if (cause instanceof UserError) {
         status = cause.status;
@@ -1012,6 +1060,9 @@ export async function deliverPendingWebhooks(
        WHERE status IN ('delivered','failed') AND updated_at<now()-interval '30 days'
        LIMIT 100
      )`,
+  );
+  await database().query(
+    `DELETE FROM lux_discord_finding_threads WHERE (webhook_id,finding_id) IN (SELECT t.webhook_id,t.finding_id FROM lux_discord_finding_threads t WHERE t.created_at<now()-interval '30 days' AND NOT EXISTS(SELECT 1 FROM lux_webhook_deliveries d WHERE d.webhook_id=t.webhook_id AND d.finding_id=t.finding_id AND d.status IN ('pending','sending')) LIMIT 100)`,
   );
   return delivered;
 }
