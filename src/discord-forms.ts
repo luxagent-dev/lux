@@ -1,3 +1,4 @@
+import type { FileMetadata } from "./project-files.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { DEFAULT_MODEL, MODEL_IDS, MODELS } from "./models.ts";
 import { EXECUTION_IDS, EXECUTIONS } from "./execution.ts";
@@ -28,6 +29,7 @@ export const settingsSections = [
   { value: "budget", label: "Limits and mode" },
   { value: "model", label: "Model and execution" },
   { value: "tool-list", label: "MCP tools" },
+  { value: "files", label: "Files" },
   { value: "timing", label: "Schedule" },
   { value: "schedule", label: "Interval and windows" },
   { value: "schedule_limits", label: "Schedule limits" },
@@ -104,7 +106,12 @@ export function createAgentModal() {
       discordField("instructions", "Instructions (optional)", "", 4000, false),
     );
 }
-export function agentForm(section: FormSection, agent: Agent, index = 0) {
+export function agentForm(
+  section: FormSection,
+  agent: Agent,
+  index = 0,
+  files: FileMetadata[] = [],
+) {
   const modal = new ModalBuilder().setCustomId(
     `lux:form-${section === "budget" ? "budget-dollars" : section}:${agent.id}:${formVersion(agent, section)}:${index}`,
   );
@@ -380,6 +387,32 @@ export function agentForm(section: FormSection, agent: Agent, index = 0) {
         [String(agent.stopOnFinding ?? false)],
       ),
     );
+  } else if (section === "files") {
+    const input = new StringSelectMenuBuilder()
+      .setCustomId("inputFiles")
+      .setMinValues(0)
+      .setMaxValues(Math.min(4, files.length || 1))
+      .setRequired(false);
+    input.addOptions(
+      files.length
+        ? files.map((file) => ({
+            label: file.name.slice(0, 100),
+            description: file.id,
+            value: file.id,
+            default: agent.inputFiles?.includes(file.id) || false,
+          }))
+        : [{ label: "No uploaded files", value: "none" }],
+    );
+    modal
+      .setTitle("Select files")
+      .addLabelComponents(
+        new LabelBuilder()
+          .setLabel("Files for this agent")
+          .setDescription(
+            "Select up to four. Upload files in the Lux agent editor.",
+          )
+          .setStringSelectMenuComponent(input),
+      );
   } else if (section === "notifications") {
     modal.setTitle("Notification choices").addLabelComponents(
       ...(
@@ -588,17 +621,23 @@ export function agentFormCommand(
                               ? { execution: one("execution") }
                               : {}),
                           }
-                        : {
-                            apiCredentials: (get("apiCredentials") || "")
-                              .split(/\r?\n/)
-                              .map((value) => value.trim())
-                              .filter(Boolean),
-                            mcpTools: [0, 1, 2, 3].flatMap((i) =>
-                              get(`tools${i}`)
+                        : section === "files"
+                          ? {
+                              inputFiles: selections("inputFiles")
+                                .filter((id) => id !== "none")
+                                .map((id) => z.string().uuid().parse(id)),
+                            }
+                          : {
+                              apiCredentials: (get("apiCredentials") || "")
                                 .split(/\r?\n/)
-                                .map((v) => v.trim())
+                                .map((value) => value.trim())
                                 .filter(Boolean),
-                            ),
-                          };
+                              mcpTools: [0, 1, 2, 3].flatMap((i) =>
+                                get(`tools${i}`)
+                                  .split(/\r?\n/)
+                                  .map((v) => v.trim())
+                                  .filter(Boolean),
+                              ),
+                            };
   return `save-form ${target} ${JSON.stringify({ section, version, index, values, ...(section === "rule" ? { remove: z.enum(["save", "remove"]).parse(one("operation")) === "remove" } : {}) })}`;
 }

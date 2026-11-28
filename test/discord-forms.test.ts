@@ -172,6 +172,7 @@ test("Simple creation saves manual agents and advanced settings reuse every deta
         "schedule_limits",
         "notifications",
         "tool-list",
+        "files",
         "guardrails",
       ].sort(),
     );
@@ -369,6 +370,14 @@ test("Every editable agent field has a native form and preserves other fields", 
   await s.save("tools", { tools0: "service/read\nservice/write" });
   assert.deepEqual(s.agent.mcpTools, ["service/read", "service/write"]);
   await s.save(
+    "files",
+    {},
+    { inputFiles: ["33333333-3333-4333-8333-333333333333"] },
+  );
+  assert.deepEqual(s.agent.inputFiles, [
+    "33333333-3333-4333-8333-333333333333",
+  ]);
+  await s.save(
     "schedule",
     { interval: "60", start: "22:00", end: "06:00", monthly: "2" },
     { days: ["1", "3"] },
@@ -457,6 +466,7 @@ test("Every editable agent field has a native form and preserves other fields", 
     "Schedule limits",
     "Notifications",
     "MCP tools",
+    "Files",
   ])
     assert(rendered.includes(label));
   const editable = Object.keys(agentSchema.shape).filter(
@@ -474,6 +484,7 @@ test("Every editable agent field has a native form and preserves other fields", 
       "additionalOrigins",
       "mcpTools",
       "apiCredentials",
+      "inputFiles",
       "model",
       "execution",
       "mode",
