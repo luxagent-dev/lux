@@ -213,6 +213,39 @@ try {
   receipts.push(
     "Recording hydration exceeds the old 256 KB cap; private byte-range playback and metadata-only reproduction responses work.",
   );
+  const invalidRange = await hostedAPI(
+    new Request(
+      `https://lux.example.test/api/findings/${finding.id}/recording`,
+      { headers: { Range: "bytes=99999999-" } },
+    ),
+    owner,
+    undefined,
+    store,
+  );
+  assert.equal(invalidRange.status, 416);
+  const mediaTool = await callCustomerTool(
+    "lux_get_findings_by_id_recording",
+    { id: finding.id },
+    { id: "fixture", owner, scopes: ["read"] },
+    undefined,
+    (req, _owner, a) => hostedAPI(req, _owner, a, store),
+  );
+  assert.equal(mediaTool.content[0]?.type, "resource_link");
+  const foreign = "clerk:user_foreign";
+  await assert.rejects(
+    hostedAPI(
+      new Request(
+        `https://lux.example.test/api/findings/${finding.id}/recording`,
+      ),
+      foreign,
+      undefined,
+      new PostgresStore(foreign, isolated),
+    ),
+    (error: any) => [403, 404].includes(error.status),
+  );
+  receipts.push(
+    "Invalid byte ranges fail safely; unrelated accounts cannot access the recording; MCP returns a private media resource without binary text.",
+  );
   const first = await (
     await api(`/findings/${finding.id}/read`, "PUT", {})
   ).json();

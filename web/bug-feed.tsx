@@ -409,7 +409,7 @@ export function BugFeed({
               <>
                 {readError && readError.id === viewer.id ? (
                   <div role="alert">
-                    {readError.message}
+                    <p>{readError.message}</p>
                     <Button
                       variant="secondary"
                       onClick={() => void markRead(readError.id)}

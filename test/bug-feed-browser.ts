@@ -97,6 +97,7 @@ try {
       });
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
+      app.store.update("finding", finding.id, { readBy: {} });
       await page.goto(app.origin);
       await page.getByRole("heading", { name: finding.title }).waitFor();
       assert.equal(await page.locator(".bug-feed-item").count(), 2);
@@ -135,11 +136,54 @@ try {
         fullPage: true,
         animations: "disabled",
       });
+      await page.route(
+        `**/api/findings/${finding.id}/reproduction`,
+        (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({
+              error: "Recording temporarily unavailable.",
+            }),
+          }),
+        { times: 1 },
+      );
+      await page.route(
+        `**/api/findings/${finding.id}/read`,
+        (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Read status unavailable." }),
+          }),
+        { times: 1 },
+      );
       await page
         .getByRole("button", { name: "Watch reproduction", exact: true })
         .first()
         .click();
       await page.getByRole("dialog").waitFor();
+      const dialog = page.getByRole("dialog");
+      await dialog
+        .getByText("Recording temporarily unavailable.", { exact: true })
+        .waitFor();
+      assert.equal(
+        await page.locator(".bug-feed-item").first().getAttribute("data-read"),
+        "false",
+      );
+      reports.push({
+        width,
+        colorScheme,
+        state: "reproduction load failure",
+        ...(await checkPage(page, policy)),
+      });
+      await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+      await dialog
+        .getByText("Could not save read status.", { exact: true })
+        .waitFor();
+      await dialog
+        .getByRole("button", { name: "Retry read status", exact: true })
+        .click();
       const video = page.getByLabel("Bug reproduction recording");
       await video.evaluate(async (v: HTMLVideoElement) => {
         await v.play();
@@ -167,6 +211,10 @@ try {
         ...reproductionReport,
       });
       await page.getByRole("button", { name: "Close", exact: true }).click();
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.textContent?.trim()),
+        "Watch reproduction",
+      );
       await page.reload();
       await page.getByRole("heading", { name: finding.title }).waitFor();
       assert.equal(
