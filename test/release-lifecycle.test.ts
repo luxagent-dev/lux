@@ -427,3 +427,72 @@ test("scheduled releases require matching Discord deployment evidence", () => {
       ),
     );
 });
+
+// A setup failure may release ownership only with first-attempt GitHub proof:
+// missing steps, unknown setup, active work, later retries, or deployment must
+// retain the lease rather than infer that paid work never started.
+test("first-attempt runner setup failures release ownership only with complete skipped-work proof", async () => {
+  for (const mode of [
+    "setup-failed",
+    "missing-step",
+    "unknown-setup",
+    "started",
+    "active",
+    "retry",
+    "duplicate",
+  ]) {
+    const f = fixture();
+    const names = [
+      "Set up job",
+      "Run actions/checkout@v4",
+      "Run actions/setup-node@v4",
+      "Run oven-sh/setup-bun@v2",
+      "Record release start",
+      "Recover the same release attempt",
+      "Check production access",
+      "Install the checked service dependencies",
+      "Prepare the selected production build",
+      "Promote the selected production build",
+      "Update the existing Discord service from the checked source",
+      "Verify the released application and final billing",
+    ];
+    const steps = names.map((name, index) => ({
+      name,
+      number: index + 1,
+      status: "completed",
+      conclusion: index < 3 ? "success" : index === 3 ? "failure" : "skipped",
+    }));
+    if (mode === "missing-step") steps.pop();
+    if (mode === "unknown-setup") steps[0]!.name = "Run an unknown script";
+    if (mode === "started") steps.at(-1)!.conclusion = "success";
+    const job = {
+      id: 7,
+      name: "deploy",
+      status: mode === "active" ? "in_progress" : "completed",
+      conclusion: "failure",
+      steps,
+    };
+    const api = f.cloud.api;
+    f.cloud.api = async (path: string) =>
+      path.includes("/jobs?")
+        ? ({ jobs: mode === "duplicate" ? [job, job] : [job] } as never)
+        : ({
+            ...(await api(path)),
+            ...(path === "/actions/runs/123"
+              ? { run_attempt: mode === "retry" ? 2 : 1 }
+              : {}),
+          } as never);
+    assert.equal(
+      await reconcileRelease(f.cloud, f.queue, f.state),
+      mode === "setup-failed" ? "failed" : "blocked",
+      mode,
+    );
+    if (mode === "setup-failed") {
+      assert.equal(f.state.release, null);
+      assert.equal(f.state.entries[0]!.phase, "release-failed");
+      assert.equal(f.state.entries[0]!.release!.passed, false);
+      assert.equal(f.state.entries[0]!.release!.cleanupComplete, true);
+      assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "idle");
+    } else assert.equal(f.state.release?.cleanupComplete, false);
+  }
+});
