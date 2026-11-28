@@ -1,0 +1,29 @@
+{
+  "runId": 46154179786,
+  "candidate": "53856f1d240466043f0b186cd820e9f5d60cbe65",
+  "browser": {
+    "test/advanced-command-browser.ts": 8038,
+    "test/queue-register-browser.ts": 7059,
+    "test/product-contract-browser.ts": 5181,
+    "test/run-review-browser.ts": 21228,
+    "test/start-craft-browser.ts": 26774,
+    "test/payment-choice-browser.ts": 5185,
+    "test/browser-check.ts": 64295,
+    "test/activity-browser.ts": 16323,
+    "test/bugs-home-browser.ts": 15051,
+    "test/operator-logs-browser.ts": 16756,
+    "test/bug-feed-hydration-browser.ts": 4316,
+    "test/review-browser.ts": 171307,
+    "test/diagnostics-browser.ts": 25228,
+    "test/usage-browser.ts": 57744,
+    "test/model-selection-browser.ts": 56600,
+    "test/api-credentials-browser.ts": 16507,
+    "test/review-description-browser.ts": 75360,
+    "test/finding-history-browser.ts": 13479,
+    "test/repair-browser.ts": 33130,
+    "test/run-cost-browser.ts": 15162,
+    "test/bug-feed-browser.ts": 13905,
+    "test/portrait-browser.ts": 56268,
+    "test/agent-instructions-browser.ts": 12716
+  }
+}
