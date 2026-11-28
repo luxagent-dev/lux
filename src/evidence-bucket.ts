@@ -70,7 +70,7 @@ export async function readEvidence(
       throw error;
     });
   ensure(
-    response.ContentLength !== undefined && response.ContentLength <= 256000,
+    response.ContentLength !== undefined && response.ContentLength <= 4_256_000,
     "Evidence is too large.",
     500,
   );
