@@ -1,7 +1,7 @@
 import { operationalHealth } from "../../../src/operation-backlog";
 import { PostgresStore } from "../../../src/postgres";
 import { log } from "../../../src/operational-logs.ts";
-import { reportCronHeartbeat } from "../../../src/monitoring";
+import { reportOperationalHeartbeat } from "../../../src/monitoring";
 import { after } from "next/server";
 import { flushTelemetry } from "../../../src/observability";
 import { timingSafeEqual } from "node:crypto";
@@ -34,12 +34,11 @@ export async function GET(request: Request) {
         }),
       ),
     });
-    if (health.status === "healthy")
-      after(async () => {
-        const heartbeat = await reportCronHeartbeat();
-        if (heartbeat === "failed" || heartbeat === "invalid")
-          log.error("Cron heartbeat could not be delivered.");
-      });
+    after(async () => {
+      const heartbeat = await reportOperationalHeartbeat(health);
+      if (heartbeat === "failed" || heartbeat === "invalid")
+        log.error("Operational heartbeat could not be delivered.");
+    });
     return Response.json({ ...result, health: health.status });
   } catch (error) {
     return failure(error);

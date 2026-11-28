@@ -1,3 +1,4 @@
+import { requireCleanupAcknowledgementAccess } from "./deleted-account-recovery-access.ts";
 import {
   requireAccountNotDeleted,
   withCustomerOperation,
@@ -38,6 +39,8 @@ export async function customerRequest(
     "API token does not permit this operation.",
     403,
   );
+  if (path === "/api/v1/operator/cleanup/acknowledge")
+    requireCleanupAcknowledgementAccess(owner, access);
   const replayControl =
     /^\/api\/v1\/runs\/[a-f0-9-]{36}\/control$/.test(path) &&
     request.headers.has("idempotency-key");
@@ -49,7 +52,7 @@ export async function customerRequest(
     (request.method !== "POST" && !replayAgentEdit) ||
     (!replayControl &&
       !replayAgentEdit &&
-      !/^\/api\/v1\/(projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/(?:runs|copy)|findings\/[a-f0-9-]{36}\/(?:verify-fix|regression|repair))$/.test(
+      !/^\/api\/v1\/(operator\/cleanup\/acknowledge|projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/(?:runs|copy)|findings\/[a-f0-9-]{36}\/(?:verify-fix|regression|repair))$/.test(
         path,
       ))
   )

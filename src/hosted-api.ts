@@ -1,3 +1,4 @@
+import { acknowledgeDeletedAccountCleanup } from "./deleted-account-recovery.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { readOperationalHealth } from "./operation-backlog.ts";
 import {
@@ -356,6 +357,14 @@ async function handleHostedAPI(
     }
     ensure(false, "Method not allowed.", 405);
   }
+  if (path === "/api/operator/cleanup/acknowledge" && method === "POST")
+    return send(
+      await acknowledgeDeletedAccountCleanup(
+        store,
+        await jsonBody(request),
+        access,
+      ),
+    );
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
   const operatorAccount = path.match(
