@@ -1,5 +1,5 @@
 import { cleanupAcknowledgementSchema } from "./deleted-account-recovery-inputs.ts";
-import { isOperator } from "./account-allowances.ts";
+import { requireCleanupAcknowledgementAccess } from "./deleted-account-recovery-access.ts";
 import { eraseDeletedAccountKey } from "./account-openai.ts";
 import {
   requireAccountNotDeleted,
@@ -12,31 +12,6 @@ import { evaluateRunCleanup } from "./run-cleanup.ts";
 
 // An operator attests to independent target work. This never makes a provider
 // call, restarts compute, or substitutes a terminal state for closed sessions.
-export function canAcknowledgeDeletedAccountCleanup(
-  owner: string,
-  access?: CustomerAccess,
-) {
-  return (
-    isOperator(owner) &&
-    (!access ||
-      (access.owner === owner &&
-        access.scopes.includes("observe") &&
-        access.scopes.includes("cleanup")))
-  );
-}
-
-export function requireCleanupAcknowledgementAccess(
-  owner: string,
-  access?: CustomerAccess,
-) {
-  ensure(isOperator(owner), "Operator access is required.", 403);
-  ensure(
-    canAcknowledgeDeletedAccountCleanup(owner, access),
-    "Operator recovery requires observe and cleanup permission.",
-    403,
-  );
-}
-
 export async function acknowledgeDeletedAccountCleanup(
   actor: PostgresStore,
   input: unknown,

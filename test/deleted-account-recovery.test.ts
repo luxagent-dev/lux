@@ -349,6 +349,15 @@ test(
             independentAbsence: 404,
             credentialsErased: true,
             retryIdempotent: true,
+            partialCleanup: {
+              complete: partial.cleanupComplete,
+              accessRetained: partial.cleanupAccessRetained,
+            },
+            operatorDeletion: {
+              serialized: blocked,
+              error: lateResult.error?.message,
+            },
+            selfAccountRejected: true,
             provider:
               "Synthetic closed-session acknowledgement; real authenticated target HTTP",
           },
