@@ -11,6 +11,11 @@ on:
         type: choice
         options: [vault, files, clis]
         default: vault
+      runner:
+        description: Existing runner for this manual check
+        type: choice
+        options: [lux-ci-native-control-20261128, lux-mini-amd64]
+        default: lux-ci-native-control-20261128
       allowance_cents:
         description: Approved allowance for this check
         type: choice
@@ -24,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.runner || vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 12
     steps:
       - name: Check the selected commit
