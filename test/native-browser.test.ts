@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { Pool } from "pg";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -16,6 +17,7 @@ import { workerAPI } from "../src/worker-api.ts";
 import { failure } from "../src/hosted-api.ts";
 import { agentSchema, projectSchema, MODEL, redact } from "../src/domain.ts";
 import { nativeBrowserToken } from "../src/native-browser-access.ts";
+import { nativeBrowserSetupCommand } from "../src/native-browser-runtime.ts";
 
 const configured = Boolean(process.env.LUX_TEST_DATABASE_URL);
 test(
@@ -192,6 +194,58 @@ test(
       browserEnv.LUX_BROWSER_RUN_ID = run.id;
       browserEnv.LUX_BROWSER_TOKEN = token;
       assert(!JSON.stringify(redact("token " + token)).includes(token));
+      // A failed hosted setup must remain inspectable through MCP. It must not
+      // claim readiness, perform target requests, or reveal saved credentials.
+      const failedOutput = browserEnv.LUX_BROWSER_OUTPUT_DIR + "/failed-setup";
+      execFileSync("/bin/sh", [
+        "-c",
+        nativeBrowserSetupCommand(
+          "set -eu\nprintf 'fixture setup failure: private-password\\n'\nexit 7",
+          failedOutput,
+        ),
+      ]);
+      const failedTransport = new StdioClientTransport({
+        command: process.execPath,
+        args: ["dist/native-browser.cjs"],
+        env: {
+          ...browserEnv,
+          LUX_BROWSER_OUTPUT_DIR: failedOutput,
+          LUX_BROWSER_STARTUP_STATUS: failedOutput + "/browser-startup.json",
+        },
+      });
+      const failedClient = new Client({ name: "failed-startup", version: "1" });
+      try {
+        await failedClient.connect(failedTransport);
+        const failed = await failedClient.callTool({
+          name: "browser",
+          arguments: { action: "navigate", url: origin },
+        });
+        assert(failed.isError);
+        assert.match(JSON.stringify(failed), /fixture setup failure/);
+        assert(!JSON.stringify(failed).includes("private-password"));
+        assert.equal(
+          (await store.get("run", run.id)).nativeBrowserReadyAt,
+          undefined,
+        );
+        assert.equal((await store.get("run", run.id)).actions, 0);
+        assert.deepEqual(requests, []);
+        const context = await readFile(
+          failedOutput + "/failure-context.json",
+          "utf8",
+        );
+        assert.match(context, /fixture setup failure/);
+        assert.equal(JSON.parse(context).exitCode, 7);
+        assert(!context.includes("private-password"));
+        for (const file of ["setup.log", "browser-startup.json"]) {
+          assert(
+            !(await readFile(failedOutput + "/" + file, "utf8")).includes(
+              "private-password",
+            ),
+          );
+        }
+      } finally {
+        await failedClient.close();
+      }
       await client.connect(transport);
       const tools = await client.listTools();
       assert(tools.tools.some((tool) => tool.name === "browser"));
@@ -406,6 +460,7 @@ test(
             cleanupVerified: true,
             browserClosed: true,
             requestLimitEnforced: true,
+            failedSetupInspectable: true,
           },
           null,
           2,

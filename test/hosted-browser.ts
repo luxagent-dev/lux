@@ -647,6 +647,7 @@ async function verify() {
   await page.locator(".chat-destination").nth(3).waitFor();
   assert.equal(await page.locator(".chat-destination").count(), 4);
   await page.getByRole("heading", { name: "Run after deployment" }).waitFor();
+  await waitForMotion();
   await page.getByText("Other destinations").click();
   await choose(page.getByLabel("Destination", { exact: true }), "Slack URL");
   await page

@@ -267,12 +267,36 @@ if (process.argv[2] === "cleanup") {
           const r = await request(`/runs/${run.id}`);
           const blockers =
             r.run.blockers || r.run.vanillaResult?.blockers || [];
-          if (["failed", "blocked"].includes(r.run.state) || blockers.length) {
+          const failed =
+            ["failed", "blocked"].includes(r.run.state) || blockers.length > 0;
+          if (failed) {
             receipt.runFailure = {
               state: r.run.state,
               stopReason: r.run.stopReason,
+              error: r.run.error,
               blockers,
             };
+            await save();
+          }
+          let savedObservation, savedScreenshot, savedFailure;
+          for (const artifact of r.evidence.filter(
+            (e) => e.kind === "agent_artifact",
+          )) {
+            const observed = await request(`/evidence/${artifact.id}`);
+            if (observed.action?.path === "/workspace/outputs/homepage.txt")
+              savedObservation = observed;
+            if (observed.action?.path === "/workspace/outputs/homepage.png")
+              savedScreenshot = observed;
+            if (
+              [
+                "/workspace/outputs/failure-context.json",
+                "/workspace/outputs/browser/failure-context.json",
+              ].includes(observed.action?.path)
+            )
+              savedFailure = observed;
+          }
+          if (failed) {
+            receipt.runFailure.failureContext = savedFailure?.observation?.body;
             await save();
             throw Error(
               `Native acceptance failed: ${r.run.state}. ${blockers.join(" ")}`.trim(),
@@ -284,16 +308,6 @@ if (process.argv[2] === "cleanup") {
             r.cost.workerAttempts.every((a) => !a.machineId),
             "A native run allocated a worker.",
           );
-          let savedObservation, savedScreenshot;
-          for (const artifact of r.evidence.filter(
-            (e) => e.kind === "agent_artifact",
-          )) {
-            const observed = await request(`/evidence/${artifact.id}`);
-            if (observed.action?.path === "/workspace/outputs/homepage.txt")
-              savedObservation = observed;
-            if (observed.action?.path === "/workspace/outputs/homepage.png")
-              savedScreenshot = observed;
-          }
           if (savedObservation && savedScreenshot)
             return { ...r, savedObservation, savedScreenshot };
           if (["completed", "stopped"].includes(r.run.state)) {
