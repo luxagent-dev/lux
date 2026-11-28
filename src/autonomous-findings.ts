@@ -1,5 +1,5 @@
 import { findingResolutions } from "./fix-check.ts";
-import { softwareSurface } from "./software-plan.ts";
+import { softwareSurfaces } from "./software-plan.ts";
 import { z } from "zod";
 import { ensure, fingerprint, redact } from "./domain.ts";
 import type { Run } from "./domain.ts";
@@ -93,12 +93,7 @@ export async function saveAutonomousFindings(
     if (finding.surface.startsWith("command://")) {
       const plan = run.snapshot.agent.software;
       ensure(
-        plan &&
-          plan.commands.some(
-            (command) =>
-              softwareSurface(plan, command.program, command.prefix) ===
-              finding.surface,
-          ),
+        plan && softwareSurfaces(plan).includes(finding.surface),
         "The finding is outside the authorized software commands.",
       );
       continue;

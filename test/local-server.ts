@@ -590,6 +590,7 @@ export async function createLux(
               200,
               await store.update("agent", id, {
                 ...input,
+                software: input.software,
                 cronExpression: input.cronExpression,
                 scheduleStartAt: input.scheduleStartAt,
                 scheduleEndAt: input.scheduleEndAt,

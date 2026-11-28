@@ -44,5 +44,6 @@ test("paid access qualification is manual, scoped and retains cleanup receipts",
   assert.deepEqual(receipt.with.path.trim().split("\n"), [
     "test-results/vault-provider.json",
     "test-results/file-provider.json",
+    "test-results/cli-evaluation.json",
   ]);
 });

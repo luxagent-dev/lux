@@ -150,7 +150,8 @@ test(
       const run = await api(`/agents/${agent.id}/runs`, "POST", {});
       assert.equal(run.execution, "local_worker");
       assert.equal(run.model, "gpt-6-luna");
-      assert.equal(run.snapshot.agent.mode, "coverage");
+      assert.equal(run.snapshot.agent.mode, agent.mode);
+      assert.equal(run.snapshot.agent.maxFindings, agent.maxFindings);
       assert(run.prompts.explore);
       assert.equal(
         (
