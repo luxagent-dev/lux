@@ -1,3 +1,4 @@
+import { presentFinding } from "./finding-reading.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ensure, UserError } from "./domain.ts";
@@ -44,6 +45,7 @@ export const findingQueueQuerySchema = z
     pageSize: z.number().int().min(1).max(100).default(50),
     includeClosed: z.boolean().default(false),
     actionableOnly: z.boolean().default(false),
+    feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
     workspaceOwner: z.string().max(200).optional(),
   })
   .strict();
@@ -107,9 +109,21 @@ function stateOf(finding: Finding, states: WorkflowState[]) {
 export async function listFindingQueue(
   store: PostgresStore,
   raw: unknown = {},
+  reader = store.owner.replace(/^clerk:/, ""),
 ) {
   const query = findingQueueQuerySchema.parse(raw) as QueueQuery;
-  const actionable = ACTIONABLE_FINDING_SQL;
+  const actionable =
+    query.feedStatus === "reviewed"
+      ? ACTIONABLE_FINDING_SQL.replace(
+          "AND data->>'resolution' IS DISTINCT FROM 'fixed'",
+          "",
+        )
+      : ACTIONABLE_FINDING_SQL;
+  const feedFilter = !query.feedStatus
+    ? ""
+    : query.feedStatus === "reviewed"
+      ? "AND (coalesce(data->>'queueState','triage')=ANY($9::text[]) OR data->>'resolution'='fixed')"
+      : "AND NOT (coalesce(data->>'queueState','triage')=ANY($9::text[]))";
   const { states } = await getFindingWorkflow(store);
   const closedKeys = states
     .filter((state: WorkflowState) => state.category !== "open")
@@ -126,7 +140,7 @@ export async function listFindingQueue(
          AND ($6::text IS NULL OR data->>'severity'=$6)
          AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
          AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-         AND (NOT $10::boolean OR (${actionable}))`,
+         AND (NOT $10::boolean OR (${actionable})) ${feedFilter}`,
       [
         store.owner,
         query.projectId || "",
@@ -135,7 +149,7 @@ export async function listFindingQueue(
         query.priority || null,
         query.severity || null,
         query.assigneeId === undefined ? null : query.assigneeId,
-        query.includeClosed,
+        query.feedStatus ? true : query.includeClosed,
         closedKeys,
         query.actionableOnly,
       ],
@@ -151,8 +165,8 @@ export async function listFindingQueue(
        AND ($6::text IS NULL OR data->>'severity'=$6)
        AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
        AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-       AND (NOT $12::boolean OR (${actionable}))
-     ORDER BY CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+       AND (NOT $12::boolean OR (${actionable})) ${feedFilter}
+     ORDER BY CASE WHEN $12::boolean THEN data->>'createdAt' ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
        coalesce(data->>'updatedAt',data->>'createdAt') DESC,id DESC
      LIMIT $10 OFFSET $11`,
       [
@@ -163,7 +177,7 @@ export async function listFindingQueue(
         query.priority || null,
         query.severity || null,
         query.assigneeId === undefined ? null : query.assigneeId,
-        query.includeClosed,
+        query.feedStatus ? true : query.includeClosed,
         closedKeys,
         query.pageSize,
         (query.page - 1) * query.pageSize,
@@ -206,11 +220,19 @@ export async function listFindingQueue(
   const resolvedById = new Map(
     resolved.map((finding) => [finding.id, finding]),
   );
+  const recordingEvidence = pageFindings.length
+    ? await store.query(
+        "SELECT id::text FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[]) AND (data#>>'{observation,hasRecording}')='true'",
+        [store.owner, [...new Set(pageFindings.flatMap((f) => f.evidenceIds))]],
+      )
+    : { rows: [] };
+  const recorded = new Set(recordingEvidence.rows.map((r) => r.id));
   return {
     items: pageFindings.map((rawFinding) => {
       const finding = resolvedById.get(rawFinding.id) || rawFinding;
       return {
-        ...finding,
+        ...presentFinding(finding, reader),
+        hasRecording: finding.evidenceIds.some((id) => recorded.has(id)),
         projectName: projectNames.get(finding.projectId) || "Removed project",
         observationCount: relatedFindings.filter(
           (item) =>

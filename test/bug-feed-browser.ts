@@ -1,5 +1,6 @@
 import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,30 @@ try {
   );
   const run = await app.runner.startRun(agent.id);
   app.store.update("run", run.id, { state: "completed" });
+  execFileSync("ffmpeg", [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=0x333333:s=480x320:d=2",
+    "-pix_fmt",
+    "yuv420p",
+    "-y",
+    join(directory, "reproduction.mp4"),
+  ]);
+  const clip = await readFile(join(directory, "reproduction.mp4"));
+  const recording = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "agent_artifact",
+    contextId: run.id,
+    action: { action: "Recorded checkout" },
+    observation: {
+      recording: { mediaType: "video/mp4", data: clip.toString("base64") },
+    },
+  });
   const evidence = app.store.insert("evidence", {
     runId: run.id,
     phase: "explore",
@@ -44,10 +69,20 @@ try {
     actual: "The apartment field is empty after reload.",
     steps: "Save apartment 4B and reload.",
     basis: "Observed twice.",
-    evidenceIds: [evidence.id],
+    evidenceIds: [evidence.id, recording.id],
     status: "suspected",
     fingerprint: "apartment",
   });
+  const older = app.store.insert("finding", {
+    ...finding,
+    title: "Yesterday’s address failure",
+    evidenceIds: [evidence.id],
+  });
+  app.store.db
+    .prepare(
+      "UPDATE records SET data=json_set(data,'$.createdAt',?) WHERE id=?",
+    )
+    .run(new Date(Date.now() - 86400000).toISOString(), older.id);
   app.store.insert("finding", {
     ...finding,
     title: "Unproven suggestion",
@@ -62,16 +97,30 @@ try {
       });
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
+      app.store.update("finding", finding.id, { readBy: {} });
       await page.goto(app.origin);
       await page.getByRole("heading", { name: finding.title }).waitFor();
-      assert.equal(await page.locator(".bug-feed-item").count(), 1);
+      assert.equal(await page.locator(".bug-feed-item").count(), 2);
+      await page
+        .getByRole("link", { name: "example.com/addresses", exact: true })
+        .first()
+        .waitFor();
+      const group = page
+        .locator(".bug-feed-day")
+        .filter({ has: page.getByText("Today", { exact: true }) });
+      await group.locator("summary").click();
+      assert.equal(
+        await page.getByRole("heading", { name: finding.title }).isVisible(),
+        false,
+      );
+      await group.locator("summary").focus();
+      await page.keyboard.press("Enter");
+      await page.getByRole("heading", { name: finding.title }).waitFor();
       assert.equal(await page.getByText("Unproven suggestion").count(), 0);
       assert(
-        await page.getByText(finding.impact!, { exact: true }).isVisible(),
-      );
-      assert(
         await page
-          .getByText(finding.suggestedFix!, { exact: true })
+          .getByText(finding.impact!, { exact: true })
+          .first()
           .isVisible(),
       );
       assert.equal(
@@ -87,10 +136,99 @@ try {
         fullPage: true,
         animations: "disabled",
       });
+      await page.route(
+        `**/api/findings/${finding.id}/reproduction`,
+        (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({
+              error: "Recording temporarily unavailable.",
+            }),
+          }),
+        { times: 1 },
+      );
+      await page.route(
+        `**/api/findings/${finding.id}/read`,
+        (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Read status unavailable." }),
+          }),
+        { times: 1 },
+      );
       await page
-        .getByRole("link", { name: "View evidence", exact: true })
+        .getByRole("button", { name: "Watch reproduction", exact: true })
+        .first()
         .click();
+      await page.getByRole("dialog").waitFor();
+      const dialog = page.getByRole("dialog");
+      await dialog
+        .getByText("Recording temporarily unavailable.", { exact: true })
+        .waitFor();
+      assert.equal(
+        await page.locator(".bug-feed-item").first().getAttribute("data-read"),
+        "false",
+      );
+      reports.push({
+        width,
+        colorScheme,
+        state: "reproduction load failure",
+        ...(await checkPage(page, policy)),
+      });
+      await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+      await dialog
+        .getByText("Could not save read status.", { exact: true })
+        .waitFor();
+      await dialog
+        .getByRole("button", { name: "Retry read status", exact: true })
+        .click();
+      const video = page.getByLabel("Bug reproduction recording");
+      await video.evaluate(async (v: HTMLVideoElement) => {
+        await v.play();
+      });
+      await page.waitForFunction(
+        () => document.querySelector("video")!.currentTime > 0,
+      );
+      await video.evaluate((v: HTMLVideoElement) => v.pause());
       await page.getByText(finding.steps, { exact: true }).waitFor();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector(".bug-feed-item")
+            ?.getAttribute("data-read") === "true",
+      );
+      const reproductionReport = await checkPage(page, policy);
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}-reproduction.png`,
+        fullPage: true,
+      });
+      reports.push({
+        width,
+        colorScheme,
+        state: "reproduction",
+        ...reproductionReport,
+      });
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.textContent?.trim()),
+        "Watch reproduction",
+      );
+      await page.reload();
+      await page.getByRole("heading", { name: finding.title }).waitFor();
+      assert.equal(
+        await page.locator(".bug-feed-item").first().getAttribute("data-read"),
+        "true",
+      );
+      assert.equal(
+        await page
+          .locator(".bug-feed-item")
+          .first()
+          .locator(".unread-dot")
+          .count(),
+        0,
+      );
       assert.deepEqual(errors, []);
       await page.close();
     }

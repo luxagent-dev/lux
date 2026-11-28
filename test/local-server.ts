@@ -1,3 +1,8 @@
+import { markFindingRead, presentFinding } from "../src/finding-reading.ts";
+import {
+  findingReproduction,
+  recordingResponse,
+} from "../src/finding-reproduction.ts";
 import { displayActivity } from "../src/activity.ts";
 import {
   saveRegression,
@@ -180,12 +185,38 @@ export async function createLux(
           return send(response, 200, []);
         if (path === "/api/findings/team" && request.method === "GET")
           return send(response, 200, { members: [] });
+        const readId = path.match(
+          /^\/api\/findings\/([a-f0-9-]{36})\/read$/,
+        )?.[1];
+        if (readId && request.method === "PUT")
+          return send(
+            response,
+            200,
+            await markFindingRead(store, readId, "local-test"),
+          );
+        const reproduction = path.match(
+          /^\/api\/findings\/([a-f0-9-]{36})\/(reproduction|recording)$/,
+        );
+        if (reproduction && request.method === "GET") {
+          const value = await findingReproduction(store, reproduction[1]!);
+          if (reproduction[2] === "recording") {
+            const media = recordingResponse(
+              value.recording,
+              request.headers.range || null,
+            );
+            response.writeHead(media.status, Object.fromEntries(media.headers));
+            response.end(Buffer.from(await media.arrayBuffer()));
+            return;
+          }
+          return send(response, 200, value.detail);
+        }
         if (path === "/api/findings/search" && request.method === "POST") {
           const query = z
             .object({
               page: z.number().default(1),
               pageSize: z.number().default(50),
               actionableOnly: z.boolean().default(false),
+              feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
               search: z.string().default(""),
               projectId: z.string().optional(),
             })
@@ -193,6 +224,11 @@ export async function createLux(
             .parse(await body(request));
           const findings = await store.list("finding");
           const items = findings
+            .sort(
+              (a, b) =>
+                b.createdAt.localeCompare(a.createdAt) ||
+                b.id.localeCompare(a.id),
+            )
             .filter((finding) => finding.status !== "duplicate")
             .filter(
               (finding) =>
@@ -201,7 +237,8 @@ export async function createLux(
                   !!finding.impact?.trim() &&
                   !!finding.suggestedFix?.trim() &&
                   finding.evidenceIds.length > 0 &&
-                  finding.resolution !== "fixed"),
+                  (query.feedStatus === "reviewed" ||
+                    finding.resolution !== "fixed")),
             )
             .filter(
               (finding) =>
@@ -214,8 +251,22 @@ export async function createLux(
                   .toLowerCase()
                   .includes(query.search.toLowerCase()),
             )
+            .filter(
+              (finding) =>
+                !query.feedStatus ||
+                (query.feedStatus === "reviewed"
+                  ? ["fixed", "invalid", "duplicate"].includes(
+                      finding.queueState || "",
+                    ) || finding.resolution === "fixed"
+                  : !["fixed", "invalid", "duplicate"].includes(
+                      finding.queueState || "",
+                    )),
+            )
             .map((finding) => ({
-              ...finding,
+              ...presentFinding(finding, "local-test"),
+              hasRecording: finding.evidenceIds.some(
+                (id) => !!store.get("evidence", id).observation.recording,
+              ),
               projectName: store.get("project", finding.projectId).name,
               observationCount: findings.filter(
                 (item) =>
