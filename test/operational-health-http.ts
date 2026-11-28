@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
+import { Pool } from "pg";
 import { PostgresStore } from "../src/postgres.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import { seal } from "../src/secrets.ts";
@@ -42,7 +43,53 @@ const transport = createServer((req, res) => {
 }).listen(0, "127.0.0.1");
 await once(transport, "listening");
 const transportOrigin = `http://127.0.0.1:${(transport.address() as { port: number }).port}`;
-const app = await createHostedHTTPFixture({
+// Hold a dispatcher lock in a disposable parent environment throughout this
+// drill. The hosted fixture must own a different database, not just a schema.
+async function createAppWithBlockedParent(settings: Record<string, string>) {
+  const source = new URL(process.env.LUX_TEST_DATABASE_URL!);
+  assert.match(source.pathname, /^\/lux_test_/);
+  const admin = new Pool({ connectionString: source.toString() });
+  const name = `lux_test_health_${randomUUID().replaceAll("-", "")}`;
+  let parent: Pool | undefined, lock: import("pg").PoolClient | undefined;
+  const previous = process.env.LUX_TEST_DATABASE_URL;
+  const closeParent = async () => {
+    if (lock) {
+      await lock.query("SELECT pg_advisory_unlock_all()");
+      lock.release();
+    }
+    await parent?.end();
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.end();
+  };
+  try {
+    await admin.query(`CREATE DATABASE ${name}`);
+    source.pathname = `/${name}`;
+    source.searchParams.delete("options");
+    parent = new Pool({ connectionString: source.toString() });
+    lock = await parent.connect();
+    await lock.query(
+      "SELECT pg_advisory_lock(hashtextextended('lux-dispatch',0))",
+    );
+    process.env.LUX_TEST_DATABASE_URL = source.toString();
+    const child = await createHostedHTTPFixture(settings);
+    return {
+      ...child,
+      close: async () => {
+        try {
+          await child.close();
+        } finally {
+          await closeParent();
+        }
+      },
+    };
+  } catch (error) {
+    await closeParent();
+    throw error;
+  } finally {
+    process.env.LUX_TEST_DATABASE_URL = previous;
+  }
+}
+const app = await createAppWithBlockedParent({
   LUX_CRON_HEARTBEAT_URL: transportOrigin + "/heartbeat",
   LUX_TEST_PROVIDER_ORIGIN: transportOrigin,
 });
@@ -168,6 +215,7 @@ try {
         providerDeletes: deletes,
         healthyPings,
         sessionReused: true,
+        parentDispatcherLocked: true,
         scope:
           "Production Next HTTP, Clerk JWT and cron authentication, PostgreSQL, local private evidence and synthetic provider HTTP",
       },
