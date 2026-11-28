@@ -196,6 +196,19 @@ export function HistorySelect({
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (kind !== "project" || !value || initialItems[value] || chosen[value])
+      return;
+    let active = true;
+    void request<{ name: string }>(`/api/projects/${value}`)
+      .then((project) => {
+        if (active) setChosen({ [value]: project.name });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [kind, value, initialItems, chosen, request]);
   const select = (id: string, name: string) => {
     setChosen({ [id]: name });
     onChange(id);

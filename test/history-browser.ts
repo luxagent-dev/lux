@@ -170,6 +170,10 @@ try {
         .filter({ hasText: "Archived run 040" })
         .waitFor();
       await page.getByText("Page 5", { exact: true }).waitFor();
+      await page
+        .getByLabel("Filter by project", { exact: true })
+        .filter({ hasText: "Long-lived project" })
+        .waitFor();
       const audit = await checkPage(page, policy);
       assert.deepEqual(audit.findings, []);
       assert(
