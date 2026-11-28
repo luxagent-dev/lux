@@ -736,7 +736,7 @@ test(
           reportAttachments: [{ evidenceId: saved.id, kind: "network" }],
         });
         await alice.query(
-          "UPDATE lux_records SET data=jsonb_set(data,'{completedAt}',to_jsonb((now()-interval '2 days')::text)) WHERE owner=$1 AND kind='run' AND id=$2",
+          "UPDATE lux_records SET data=data || jsonb_build_object('state','blocked','completedAt',(now()-interval '2 days')::text) WHERE owner=$1 AND kind='run' AND id=$2",
           [owner, source.id],
         );
         assert.equal((await retentionRequest(365)).status, 200);
@@ -752,6 +752,15 @@ test(
           ).revision as string;
         const beforeExpiry = await runRevision();
         assert.equal((await retentionRequest(1)).status, 200);
+        await alice.query(
+          "UPDATE lux_records SET data=data-'completedAt' WHERE owner=$1 AND kind='run' AND id=$2",
+          [owner, source.id],
+        );
+        assert.equal((await alice.get("evidence", saved.id)).id, saved.id);
+        await alice.query(
+          "UPDATE lux_records SET data=data || jsonb_build_object('completedAt',(now()-interval '2 days')::text) WHERE owner=$1 AND kind='run' AND id=$2",
+          [owner, source.id],
+        );
         assert.notEqual(await runRevision(), beforeExpiry);
         await alice.query(
           "INSERT INTO lux_calls(owner,run_id,phase,call_id,state,result) VALUES($1,$2,'verify','retained','done','private result')",
@@ -839,6 +848,23 @@ test(
         assert.equal(
           (await alice.get("finding", finding.id)).title,
           finding.title,
+        );
+        await mkdir("test-results/readiness-f01", { recursive: true });
+        await writeFile(
+          "test-results/readiness-f01/receipt.json",
+          JSON.stringify(
+            {
+              passed: true,
+              unfinishedBlockedEvidenceReadable: true,
+              finishedBlockedEvidenceDenied: true,
+              expiredEvidenceStatus: 410,
+              evidenceObjectsRemoved: true,
+              replayDataRemoved: true,
+              findingSummaryRetained: true,
+            },
+            null,
+            2,
+          ),
         );
         await retentionRequest(30);
       }
@@ -2186,6 +2212,7 @@ test(
         sessionAttempt: beforeSessions.sessionAttempt,
         verifierSessionIds: beforeSessions.verifierSessionIds,
       });
+      const beforeProviderNotifications = await alice.get("run", run.id);
       const providerCases = [
         {
           input: {
@@ -2285,6 +2312,18 @@ test(
           ).rows[0]!.count,
           1,
         );
+        if (provider.input.kind === "discord") {
+          assert.equal(
+            await deliverPendingWebhooks(1, Date.now() + 10000, async () => {
+              assert.fail("Discord findings wait until the run finishes");
+            }),
+            0,
+          );
+          await alice.update("run", run.id, {
+            state: "completed",
+            completedAt: new Date().toISOString(),
+          });
+        }
         let sent:
           | {
               url: string;
@@ -2334,7 +2373,15 @@ test(
         }
         if (provider.input.kind === "discord") {
           assert.equal(providerBody.flags, 32768);
-          assert.equal(providerBody.components[0].type, 17);
+          assert.equal(providerBody.components[0].type, 10);
+          assert.match(
+            providerBody.components[0].content,
+            /Invalid login succeeds/,
+          );
+          assert.equal(
+            providerBody.components[1].components[0].label,
+            "View evidence",
+          );
           assert.match(
             JSON.stringify(providerBody.components),
             new RegExp(finding.id),
@@ -2650,6 +2697,12 @@ test(
           )
         ).rows[0]!.count,
         deliveryCount,
+      );
+      // Restore this shared historical fixture without permitting an illegal
+      // terminal-to-running transition in the application lifecycle.
+      await pool.query(
+        "UPDATE lux_records SET data=$3::jsonb WHERE owner=$1 AND kind='run' AND id=$2",
+        [owner, run.id, JSON.stringify(beforeProviderNotifications)],
       );
       process.env.LUX_RUNTIME = "hosted";
       const coverage = await alice.forRun("coverage", run.id);

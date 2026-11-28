@@ -1036,7 +1036,11 @@ async function handleHostedAPI(
     return send({
       ...review,
       findingId: fixFinding,
-      threadUrl: await discordRunThreadUrl(store, review.sourceRunId),
+      threadUrl: await discordRunThreadUrl(
+        store,
+        review.sourceRunId,
+        fixFinding,
+      ),
     });
   }
   if (fixFinding && method === "POST") {

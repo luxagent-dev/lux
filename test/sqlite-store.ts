@@ -74,7 +74,9 @@ export class Store {
       findings,
       runs: this.list("run").filter(
         (r) =>
-          runIds.has(r.id) || (!!r.fixCheck && ids.has(r.fixCheck.findingId)),
+          runIds.has(r.id) ||
+          (!!(r.nativeCheck || r.fixCheck) &&
+            ids.has((r.nativeCheck || r.fixCheck)!.findingId)),
       ),
     };
   }
@@ -138,7 +140,7 @@ export class Store {
       .run(kind, row.id, JSON.stringify(row));
     if (
       kind === "finding" &&
-      (row as Records["finding"]).status === "suspected"
+      ["suspected", "duplicate"].includes((row as Records["finding"]).status)
     ) {
       const project = this.get(
         "project",

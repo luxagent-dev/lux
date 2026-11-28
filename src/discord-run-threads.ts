@@ -6,11 +6,15 @@ import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { database, PostgresStore } from "./postgres.ts";
-import { runCost } from "./costs.ts";
+import { discordRunOutcome } from "./discord-run-outcome.ts";
 import { displayActivity } from "./activity.ts";
-import { renderDiscord, hasDiscordReceipt } from "./discord-components.ts";
+import { renderDiscord } from "./discord-components.ts";
 import { recordedRunActivity } from "./discord-run-activity.ts";
 import { safeText } from "./discord-text.ts";
+import {
+  discordRequest as request,
+  findDiscordMessage,
+} from "./discord-messages.ts";
 
 type ThreadRow = {
   run_id: string;
@@ -25,12 +29,6 @@ type ThreadRow = {
   version: number;
   attempts: number;
   created_at: Date;
-};
-type DiscordMessage = {
-  id: string;
-  content: string;
-  components?: unknown[];
-  author: { id: string };
 };
 const api = "https://discord.com/api/v10";
 const terminal = new Set(["completed", "stopped", "failed"]);
@@ -69,46 +67,27 @@ export async function queueDiscordRunThread(
   );
 }
 
-export async function discordRunThreadUrl(store: PostgresStore, runId: string) {
+export async function discordRunThreadUrl(
+  store: PostgresStore,
+  runId: string,
+  findingId?: string,
+) {
   const result = await store.query(
     "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND (t.run_id=$2 OR t.run_id=(SELECT (COALESCE(data->'nativeCheck'->>'sourceRunId',data->'fixCheck'->>'sourceRunId'))::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2::uuid)) ORDER BY (t.run_id=$2) DESC LIMIT 1",
     [store.owner, runId],
   );
-  const row = result.rows[0];
+  const findingThread = await store.query(
+    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_finding_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.thread_id IS NOT NULL AND (t.finding_id=COALESCE($3::uuid,(SELECT COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2)) OR ($3::uuid IS NULL AND t.run_id=$2)) ORDER BY t.created_at DESC LIMIT 1",
+    [store.owner, runId, findingId || null],
+  );
+  const row = findingId
+    ? findingThread.rows[0] || result.rows[0]
+    : result.rows[0] || findingThread.rows[0];
   return row &&
     /^\d{17,22}$/.test(row.discord_guild_id || "") &&
     /^\d{17,22}$/.test(row.thread_id || "")
     ? `https://discord.com/channels/${row.discord_guild_id}/${row.thread_id}`
     : null;
-}
-
-async function request(
-  path: string,
-  method = "GET",
-  body?: unknown,
-  send: typeof safeRequest = safeRequest,
-) {
-  const token = process.env.DISCORD_BOT_TOKEN;
-  ensure(token, "Discord bot is not configured.", 503);
-  const response = await send(`${api}${path}`, {
-    method,
-    headers: {
-      authorization: `Bot ${token}`,
-      ...(body ? { "content-type": "application/json" } : {}),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-    allowLocal: false,
-    signal: AbortSignal.timeout(5000),
-    maxBytes: 2_000_000,
-  });
-  if (response.status < 200 || response.status >= 300)
-    throw new UserError(
-      `Discord returned HTTP ${response.status}. Check the bot's channel and thread permissions.`,
-      response.status,
-    );
-  return response.bytes.length
-    ? (JSON.parse(response.bytes.toString()) as Record<string, unknown>)
-    : {};
 }
 
 const nonce = (runId: string, stage: string) =>
@@ -121,51 +100,25 @@ async function existingMessage(
   since: Date,
   send: typeof safeRequest,
 ) {
-  const appId = process.env.DISCORD_APPLICATION_ID;
-  ensure(appId, "Discord application is not configured.", 503);
-  const after = String(
-    (BigInt(Math.max(1420070400000, since.getTime() - 5000)) -
-      1420070400000n) <<
-      22n,
-  );
-  let before: string | undefined;
-  for (let page = 0; page < 10; page++) {
-    const query = new URLSearchParams({
-      limit: "100",
-      ...(before ? { before } : { after }),
-    });
-    const messages = (await request(
-      `/channels/${channel}/messages?${query}`,
-      "GET",
-      undefined,
-      send,
-    )) as unknown as DiscordMessage[];
-    const prefix =
-      stage === "final"
-        ? "Run result:"
-        : stage === "blocked"
-          ? "Blocked:"
-          : "Queued:";
-    const match = messages.find(
-      (message) =>
-        message.author.id === appId &&
-        (hasDiscordReceipt(message, nonce(run.id, stage)) ||
-          (stage !== "activity" &&
-            (message.content || "").includes(`/#run/${run.id}`) &&
-            (stage === "final"
-              ? message.content.includes(prefix)
-              : message.content.startsWith(prefix) ||
-                message.content.startsWith(`[${prefix}`) ||
-                message.content.includes(`\n${prefix}`)))),
-    );
-    if (match) return match;
-    if (messages.length < 100) return undefined;
-    before = messages[messages.length - 1]!.id;
-    if (BigInt(before) <= BigInt(after)) return undefined;
-  }
-  throw new UserError(
-    "Discord message history is too busy to recover a run message.",
-    503,
+  const prefix =
+    stage === "final"
+      ? "Run result:"
+      : stage === "blocked"
+        ? "Blocked:"
+        : "Queued:";
+  return findDiscordMessage(
+    channel,
+    nonce(run.id, stage),
+    since,
+    send,
+    (message) =>
+      stage !== "activity" &&
+      (message.content || "").includes(`/#run/${run.id}`) &&
+      (stage === "final"
+        ? message.content.includes(prefix)
+        : message.content.startsWith(prefix) ||
+          message.content.startsWith(`[${prefix}`) ||
+          message.content.includes(`\n${prefix}`)),
   );
 }
 
@@ -469,6 +422,16 @@ async function processThread(
     );
   }
   if (run.state === "blocked" && !row.blocked_sent) {
+    await request(
+      `/channels/${channel}/messages/${root}`,
+      "PATCH",
+      {
+        content: `[${discordRunOutcome(run)}: ${name}](${link})`,
+        flags: 1 << 2,
+        allowed_mentions: { parse: [] },
+      },
+      send,
+    );
     const mention = hook.mention_id || undefined;
     const report = await threadReport(store, run);
     await sendNativeOnce(
@@ -497,78 +460,35 @@ async function processThread(
       run.state === "failed" || findings.length
         ? hook.mention_id || undefined
         : undefined;
-    const minutes = Math.max(
-      0,
-      Math.round(
-        (new Date(run.updatedAt || Date.now()).getTime() -
-          new Date(run.createdAt).getTime()) /
-          60000,
-      ),
+    const report = await threadReport(store, run);
+    await request(
+      `/channels/${channel}/messages/${root}`,
+      "PATCH",
+      {
+        content: `[${discordRunOutcome(run, report.findings)}: ${name}](${link})`,
+        flags: 1 << 2,
+        allowed_mentions: { parse: [] },
+      },
+      send,
     );
-    const cost = await runCost(store, run);
-    const findingLines = findings
-      .slice(0, 8)
-      .map(
-        ({ data }) =>
-          `${data.title}${data.impact && data.suggestedFix ? `\n${data.impact}\nSuggested fix: ${data.suggestedFix}` : ""}\n${origin.replace(/\/$/, "")}/#finding/${data.duplicateOf || data.id}`,
-      );
-    const lines = [
-      `${mention ? `<@${mention}>\n` : ""}Run result: ${run.state === "failed" ? "Failed" : run.state === "stopped" ? "Stopped" : "Completed"} — ${run.snapshot.agent.name}`,
-      link,
-      run.snapshot.agent.mode === "vanilla"
-        ? `${findings.length} suggested ${findings.length === 1 ? "fix" : "fixes"}.`
-        : `${run.actions} actions · ${minutes} min · ${findings.length} confirmed ${findings.length === 1 ? "bug" : "bugs"}${cost.meteringUnknown ? "" : ` · about $${(cost.totalEstimatedMicros / 1_000_000).toFixed(2)}`}`,
-      ...findingLines,
-      ...(findings.length > findingLines.length
-        ? [`${findings.length - findingLines.length} more bugs are in the run.`]
-        : []),
-      ...(run.error || run.stopReason
-        ? [run.error || run.stopReason || ""]
-        : []),
-    ];
-    if (run.state === "failed") {
-      const report = await threadReport(store, run);
-      await sendNativeOnce(
-        thread,
-        run,
-        "final",
-        { text: "", card: { kind: "run", run, report, mention } },
-        row.created_at,
-        origin,
-        send,
-        mention,
-      );
-    } else if (findings.length) {
-      await sendNativeOnce(
-        thread,
-        run,
-        "final",
-        {
-          text: "",
-          card: {
-            kind: "findings",
-            run,
-            finding: findings[0]!.data,
-            page: 0,
-            total: Number(findings[0]!.total),
-            mention,
-          },
+    await sendNativeOnce(
+      thread,
+      run,
+      "final",
+      {
+        text: "",
+        card: {
+          kind: "run",
+          run,
+          report,
+          ...(run.state === "failed" ? { mention } : {}),
         },
-        row.created_at,
-        origin,
-        send,
-        mention,
-      );
-    } else
-      await sendOnce(
-        thread,
-        run,
-        "final",
-        lines.join("\n"),
-        row.created_at,
-        mention,
-        send,
-      );
+      },
+      row.created_at,
+      origin,
+      send,
+      run.state === "failed" ? mention : undefined,
+    );
     await store.query(
       "UPDATE lux_discord_run_threads SET final_sent=true WHERE run_id=$1",
       [run.id],

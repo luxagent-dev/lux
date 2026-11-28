@@ -1,4 +1,5 @@
 import { APIError } from "openai";
+import { NATIVE_RUN_SQL } from "./native-execution.ts";
 import { openAIKeySchema } from "./customer-inputs.ts";
 import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
@@ -274,7 +275,7 @@ export async function deleteOpenAIKey(store: PostgresStore) {
 }
 export async function eraseDeletedAccountKey(store: PostgresStore) {
   await store.query(
-    "UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed)",
+    `UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed) AND NOT EXISTS (SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data ? 'completedAt'))`,
     [store.owner],
   );
 }
@@ -297,6 +298,13 @@ export async function requestAccountDeletion(store: PostgresStore) {
       "UPDATE lux_records SET data=(data-'nextRunAt'-'cronExpression') || '{\"intervalMinutes\":0}'::jsonb WHERE owner=$1 AND kind='agent'",
       [store.owner],
     );
+    for (const run of await store.active()) {
+      if (!["stopping", "cleaning"].includes(run.state))
+        await store.update("run", run.id, {
+          state: "stopping",
+          stopReason: "Account deleted",
+        });
+    }
     await store.query(
       "UPDATE lux_jobs SET expires_at=now(),state=CASE WHEN state='blocked' THEN 'retiring' ELSE state END WHERE owner=$1 AND state<>'retired'",
       [store.owner],

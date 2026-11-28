@@ -188,7 +188,7 @@ export class PostgresStore implements Storage {
     if (
       kind === "finding" &&
       "status" in data &&
-      data.status === "suspected" &&
+      ["suspected", "duplicate"].includes(String(data.status)) &&
       !this.context.getStore()
     )
       return this.transaction(() => this.insert(kind, data));
@@ -242,7 +242,7 @@ export class PostgresStore implements Storage {
     }
     if (
       kind === "finding" &&
-      (row as Records["finding"]).status === "suspected"
+      ["suspected", "duplicate"].includes((row as Records["finding"]).status)
     ) {
       const finding = row as Records["finding"];
       await bumpFindingRevision(this, finding.projectId);
