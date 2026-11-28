@@ -155,14 +155,31 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
         `${store.owner}:${run.snapshot.project.id}:${row.name}`,
       );
   const attempt = run.sessionAttempt || randomUUID();
-  run = await store.update("run", run.id, {
-    sessionCreating: true,
-    sessionAttempt: attempt,
-    vanillaStartedAt: new Date().toISOString(),
-    nativeBrowserStartedAt: new Date().toISOString(),
-    nativeBrowserReadyAt: undefined,
-    nativeBrowserRequests: 0,
+  const claimed = await store.transaction(async () => {
+    const current = await store.get("run", run.id);
+    if (current.state !== "queued" || current.sessionCreating) return;
+    const deleted = await store.query(
+      "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
+      [store.owner],
+    );
+    if (deleted.rowCount) {
+      await store.update("run", run.id, {
+        state: "stopping",
+        stopReason: "Account deleted",
+      });
+      return;
+    }
+    return store.update("run", run.id, {
+      sessionCreating: true,
+      sessionAttempt: attempt,
+      vanillaStartedAt: new Date().toISOString(),
+      nativeBrowserStartedAt: new Date().toISOString(),
+      nativeBrowserReadyAt: undefined,
+      nativeBrowserRequests: 0,
+    });
   });
+  if (!claimed) return;
+  run = claimed;
   if (run.execution === "openai_hosted")
     await store.query(
       "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region='openai'",

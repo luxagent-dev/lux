@@ -40,7 +40,7 @@ export function formVersion(agent: Agent, section: FormSection) {
       "stopOnFinding",
     ],
     notifications: ["notificationEvents"],
-    tools: ["mcpTools"],
+    tools: ["mcpTools", "apiCredentials"],
   }[section];
   return createHash("sha256")
     .update(JSON.stringify(keys.map((key) => agent[key as keyof Agent])))
@@ -119,7 +119,7 @@ export function parseFormSave(argument: string, agent: Agent) {
       "stopOnFinding",
     ],
     notifications: ["notificationEvents"],
-    tools: ["mcpTools"],
+    tools: ["mcpTools", "apiCredentials"],
   }[data.section];
   ensure(
     Object.keys(values).every((key) => keys.includes(key)),

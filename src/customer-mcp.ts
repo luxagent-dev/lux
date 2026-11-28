@@ -30,6 +30,7 @@ export const mcpOperations = customerGuide.operations.map(
     }
     const readPost = [
       "/operator/logs/search",
+      "/history/search",
       "/findings/search",
       "/findings/team",
       "/findings/workflow",

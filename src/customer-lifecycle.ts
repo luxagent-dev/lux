@@ -292,6 +292,10 @@ export async function customerLifecycle(
   if (credential && method === "DELETE") {
     const input = credentialNameSchema.parse(await jsonBody(request));
     ensure(
+      !input.name.startsWith("api:"),
+      "Use the api-tokens endpoint for saved API tokens.",
+    );
+    ensure(
       input.name !== "login",
       "Use the login-credentials endpoint for a test login.",
     );

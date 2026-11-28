@@ -52,13 +52,18 @@ export async function prepareNativeFix(
   store: Storage,
   findingId: string,
 ): Promise<NativeFixPreparation> {
-  const finding = await store.get("finding", findingId);
+  const occurrence = await store.get("finding", findingId);
+  const finding = occurrence.duplicateOf
+    ? await store.get("finding", occurrence.duplicateOf)
+    : occurrence;
   ensure(
-    ["suspected", "confirmed"].includes(finding.status) && !finding.duplicateOf,
+    occurrence.projectId === finding.projectId &&
+      ["suspected", "confirmed"].includes(finding.status) &&
+      !finding.duplicateOf,
     "Only an actionable, distinct finding can be checked.",
     409,
   );
-  const source = await store.get("run", finding.runId);
+  const source = await store.get("run", occurrence.runId);
   ensure(
     runFinished(source) && source.state !== "failed" && !source.uncertainWrite,
     "Finish the original run and cleanup first.",
@@ -86,7 +91,7 @@ export async function prepareNativeFix(
       },
     },
     nativeCheck: {
-      findingId,
+      findingId: finding.id,
       sourceRunId: source.id,
       expected: finding.expected,
       actual: finding.actual,

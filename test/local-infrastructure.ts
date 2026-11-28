@@ -733,7 +733,17 @@ try {
     ).status,
     404,
   );
-  await dispatch(workers, api, false);
+  // Another suite or the local scheduler may hold the shared dispatcher lock.
+  // A skipped pass does not prove cleanup; require the actual resource to vanish.
+  const cleanupDeadline = Date.now() + 30000;
+  do {
+    await dispatch(workers, api, false);
+    const retired =
+      (await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [run.id]))
+        .rows[0]?.state === "retired";
+    if (!(await workers.get(machine.id)) && retired) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } while (Date.now() < cleanupDeadline);
   assert.equal(await workers.get(machine.id), null);
   assert.equal(
     (await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [run.id]))

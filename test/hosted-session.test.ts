@@ -18,6 +18,7 @@ import { database, PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { Runner } from "../src/runner.ts";
 import { command } from "../src/hosted-runs.ts";
+import { requestAccountDeletion } from "../src/account-openai.ts";
 import { dispatchVanilla } from "../src/vanilla.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { seal } from "../src/secrets.ts";
@@ -145,6 +146,110 @@ test(
       assert.equal((await store.get("run", paused.id)).state, "stopping");
       await dispatchVanilla(5, false, api);
       assert.equal((await store.get("run", paused.id)).state, "stopped");
+      // Deletion must stop every native lifecycle state before erasing the
+      // provider credential. A deleted account cannot leave a slot stranded.
+      const deletedStates: string[] = [];
+      const creating = new Map<string, string>();
+      t.mock.method(api, "findAttempt", async (attempt: string) => {
+        const id = creating.get(attempt);
+        return id
+          ? ({ id, status: "idle", usage: null } as Awaited<
+              ReturnType<AgentsAPI["findAttempt"]>
+            >)
+          : undefined;
+      });
+      for (const state of [
+        "queued",
+        "creating",
+        "running",
+        "paused",
+        "pausing",
+        "stopping",
+        "blocked",
+      ] as const) {
+        const deletedOwner = `clerk:user_deleted_${randomUUID().replaceAll("-", "")}`;
+        const deleted = new PostgresStore(deletedOwner);
+        await deleted.query(
+          "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+          [deletedOwner, seal("sk-test-never-real", `${deletedOwner}:openai`)],
+        );
+        const deletedProject = await deleted.insert(
+          "project",
+          projectSchema.parse({ origin: "https://example.com" }),
+        );
+        const deletedAgent = await deleted.insert(
+          "agent",
+          agentSchema.parse({
+            projectId: deletedProject.id,
+            mode: "vanilla",
+            maxMinutes: 1,
+          }),
+        );
+        let deletedRun = await new Runner(deleted).startRun(deletedAgent.id);
+        if (state === "creating") {
+          const attempt = randomUUID();
+          creating.set(attempt, "session-delete-creating");
+          deletedRun = await deleted.update("run", deletedRun.id, {
+            sessionCreating: true,
+            sessionAttempt: attempt,
+          });
+        } else if (state !== "queued") {
+          const sessionId = `session-delete-${state}`;
+          deletedRun = await deleted.update("run", deletedRun.id, {
+            state,
+            sessionId,
+            explorerSessionId: sessionId,
+            sessionAttempt: randomUUID(),
+          });
+          await deleted.query(
+            "INSERT INTO lux_sessions(session_id,run_id,owner) VALUES($1,$2,$3)",
+            [sessionId, deletedRun.id, deletedOwner],
+          );
+        }
+        status = "running";
+        const createsBeforeDeletion = calls.filter(
+          (call) => call === "POST /v1/agents/sessions",
+        ).length;
+        await requestAccountDeletion(deleted);
+        await requestAccountDeletion(deleted);
+        assert.equal(
+          (await deleted.get("run", deletedRun.id)).state,
+          "stopping",
+        );
+        assert(
+          (
+            await deleted.query(
+              "SELECT value FROM lux_openai_keys WHERE owner=$1",
+              [deletedOwner],
+            )
+          ).rows[0].value,
+        );
+        for (let attempt = 0; attempt < 3; attempt++)
+          await dispatchVanilla(5, false, api);
+        assert.equal(
+          (await deleted.get("run", deletedRun.id)).state,
+          "stopped",
+        );
+        assert.equal(
+          calls.filter((call) => call === "POST /v1/agents/sessions").length,
+          createsBeforeDeletion,
+        );
+        deletedStates.push(state);
+      }
+      await mkdir("test-results/readiness-f04-stop", { recursive: true });
+      await writeFile(
+        "test-results/readiness-f04-stop/receipt.json",
+        JSON.stringify(
+          {
+            passed: true,
+            deletedStates,
+            newPaidSessions: 0,
+            repeatedDeletionSafe: true,
+          },
+          null,
+          2,
+        ),
+      );
       await mkdir("test-results/hosted-session", { recursive: true });
       await writeFile(
         "test-results/hosted-session/receipt.json",

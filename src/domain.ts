@@ -167,6 +167,14 @@ export const runStartSchema = z
   .strict();
 
 const agentFields = {
+  apiCredentials: z
+    .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$/))
+    .max(10)
+    .refine(
+      (values) => new Set(values).size === values.length,
+      "Select each API token once.",
+    )
+    .optional(),
   execution: z
     .enum(EXECUTION_IDS)
     .optional()
