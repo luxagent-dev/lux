@@ -736,7 +736,7 @@ test(
           reportAttachments: [{ evidenceId: saved.id, kind: "network" }],
         });
         await alice.query(
-          "UPDATE lux_records SET data=jsonb_set(data,'{completedAt}',to_jsonb((now()-interval '2 days')::text)) WHERE owner=$1 AND kind='run' AND id=$2",
+          "UPDATE lux_records SET data=data || jsonb_build_object('state','blocked','completedAt',(now()-interval '2 days')::text) WHERE owner=$1 AND kind='run' AND id=$2",
           [owner, source.id],
         );
         assert.equal((await retentionRequest(365)).status, 200);
@@ -752,6 +752,15 @@ test(
           ).revision as string;
         const beforeExpiry = await runRevision();
         assert.equal((await retentionRequest(1)).status, 200);
+        await alice.query(
+          "UPDATE lux_records SET data=data-'completedAt' WHERE owner=$1 AND kind='run' AND id=$2",
+          [owner, source.id],
+        );
+        assert.equal((await alice.get("evidence", saved.id)).id, saved.id);
+        await alice.query(
+          "UPDATE lux_records SET data=data || jsonb_build_object('completedAt',(now()-interval '2 days')::text) WHERE owner=$1 AND kind='run' AND id=$2",
+          [owner, source.id],
+        );
         assert.notEqual(await runRevision(), beforeExpiry);
         await alice.query(
           "INSERT INTO lux_calls(owner,run_id,phase,call_id,state,result) VALUES($1,$2,'verify','retained','done','private result')",
@@ -839,6 +848,23 @@ test(
         assert.equal(
           (await alice.get("finding", finding.id)).title,
           finding.title,
+        );
+        await mkdir("test-results/readiness-f01", { recursive: true });
+        await writeFile(
+          "test-results/readiness-f01/receipt.json",
+          JSON.stringify(
+            {
+              passed: true,
+              unfinishedBlockedEvidenceReadable: true,
+              finishedBlockedEvidenceDenied: true,
+              expiredEvidenceStatus: 410,
+              evidenceObjectsRemoved: true,
+              replayDataRemoved: true,
+              findingSummaryRetained: true,
+            },
+            null,
+            2,
+          ),
         );
         await retentionRequest(30);
       }
