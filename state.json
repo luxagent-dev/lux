@@ -5924,22 +5924,11 @@
       "number": 456,
       "head": "59d0f0f1a03592ca7762f9917d70de75dbb1f9e3",
       "devSha": "59d0f0f1a03592ca7762f9917d70de75dbb1f9e3",
-      "phase": "failed",
+      "phase": "queued",
       "queuedAt": "2026-11-28T22:21:07.711Z",
       "requestedAt": "2026-11-28T22:20:53.000Z",
       "separateRelease": true,
-      "checkId": 141137879755,
-      "base": "c74b2de333a3aec0f5ed9fa2c11f96a494cfba5e",
-      "candidate": {
-        "sha": "1e49466526bed41352f9daa14c6f2092013bda8c",
-        "tree": "dd27cf77ae432ff03bb8e4829366bf98f78d59d2",
-        "base": "c74b2de333a3aec0f5ed9fa2c11f96a494cfba5e",
-        "head": "59d0f0f1a03592ca7762f9917d70de75dbb1f9e3",
-        "branch": "lux-queue/candidate/456-59d0f0f1a035-c74b2de333a3"
-      },
-      "integrationRunId": 46196306487,
-      "integrationConclusion": "failure",
-      "error": "Integration checks failed."
+      "attempts": 2
     }
   ],
   "release": null,
