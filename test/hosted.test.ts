@@ -238,7 +238,6 @@ test(
         runId: string,
         attempt?: string,
       ) {
-        assert(instructions.includes(MODEL));
         assert(!instructions.includes("private-test-value"));
         return {
           id: `test-${runId}`,

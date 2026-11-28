@@ -30,22 +30,36 @@ try {
         .getByLabel("Agent name")
         .fill(`Checkout ${width} ${colorScheme}`);
       await page.getByText("Agent options", { exact: false }).first().click();
-      await page.getByLabel("Stop rule", { exact: true }).click();
-      await page
-        .getByRole("option", { name: "Autonomous", exact: true })
-        .click();
+      assert.equal(
+        await page.getByLabel("Stop rule", { exact: true }).count(),
+        0,
+      );
       await page.getByLabel("Time limit (minutes)").fill("2");
       await page.getByLabel("Maximum findings").fill("1");
+      await page.getByRole("button", { name: /^Limit test scope/ }).click();
       await page
         .getByLabel("Additional approved origins", { exact: true })
         .fill("https://login.example.com");
+      await page.getByRole("button", { name: /^Limit test scope/ }).click();
+      await page.getByLabel("Maximum findings").scrollIntoViewIfNeeded();
+      // Frame complete controls inside the scroll area. A clipped combobox
+      // above the dialog viewport otherwise looks like an unlabeled icon.
       await page
-        .getByLabel("Time limit (minutes)")
-        .evaluate((element) => element.scrollIntoView({ block: "center" }));
+        .getByRole("combobox", { name: "Run frequency" })
+        .evaluate((element) => {
+          const scroller = element.closest(".dialog-body");
+          if (scroller) {
+            const top = element.getBoundingClientRect().top;
+            const edge = scroller.getBoundingClientRect().top;
+            if (top < edge) scroller.scrollTop -= edge - top + 16;
+          }
+        });
       const limitsReport = await checkPage(page, policy);
+
       reports.push({
         width,
-        theme: colorScheme,
+        theme: "dark",
+        systemColorScheme: colorScheme,
         state: "native-limits",
         ...limitsReport,
       });
@@ -63,7 +77,8 @@ try {
       const report = await checkPage(page, policy);
       reports.push({
         width,
-        theme: colorScheme,
+        theme: "dark",
+        systemColorScheme: colorScheme,
         state: "instructions",
         ...report,
       });

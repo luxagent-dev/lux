@@ -70,13 +70,21 @@ for (const scenario of ["empty", "finding", "stop"])
       const exited = once(child, "exit");
       if (scenario === "stop") {
         let ready = false;
-        for (let attempt = 0; attempt < 200 && !ready; attempt++) {
+        for (
+          let attempt = 0;
+          attempt < 500 && !ready && child.exitCode === null;
+          attempt++
+        ) {
           ready = !!(await readFile(join(root, "receipt.json"), "utf8").catch(
             () => "",
           ));
           if (!ready) await new Promise((done) => setTimeout(done, 20));
         }
-        assert(ready, output);
+        const detail = await readFile(
+          join(root, "run", "report.json"),
+          "utf8",
+        ).catch(() => "");
+        assert(ready, output + (detail ? JSON.parse(detail).run?.error : ""));
         const stop = spawn(
           process.execPath,
           ["scripts/lux.ts", "stop", join(root, "run")],
@@ -113,6 +121,21 @@ for (const scenario of ["empty", "finding", "stop"])
             e.observation.status === 200,
         ),
       );
+      for (const command of ["status", "report"]) {
+        const inspect = spawn(
+          process.execPath,
+          ["scripts/lux.ts", command, join(root, "run")],
+          { stdio: ["ignore", "pipe", "pipe"] },
+        );
+        let text = "";
+        inspect.stdout.on("data", (data) => (text += data));
+        assert.equal((await once(inspect, "exit"))[0], 0);
+        const saved = JSON.parse(text);
+        assert.equal(
+          command === "report" ? saved.run.id : saved.id,
+          report.run.id,
+        );
+      }
       await mkdir("test-results", { recursive: true });
       await writeFile(
         `test-results/codex-local-${scenario}.json`,

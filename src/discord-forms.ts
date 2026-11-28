@@ -26,7 +26,7 @@ export const settingsSections = [
   { value: "instructions", label: "Instructions" },
   { value: "rules", label: "Scope" },
   { value: "guardrails", label: "Guardrails" },
-  { value: "budget", label: "Limits and mode" },
+  { value: "budget", label: "Run limits" },
   { value: "model", label: "Model and execution" },
   { value: "tool-list", label: "MCP tools" },
   { value: "files", label: "Files" },
@@ -193,44 +193,31 @@ export function agentForm(
       ),
     );
   } else if (section === "budget") {
-    modal.setTitle("Run limits and mode").addLabelComponents(
-      discordField(
-        "minutes",
-        "Maximum minutes (scoped runs)",
-        String(agent.maxMinutes),
-        4,
-      ),
-      discordField(
-        "actions",
-        "Maximum actions (scoped runs)",
-        String(agent.maxActions),
-        4,
-      ),
-      discordField(
-        "findings",
-        "Maximum findings (scoped runs)",
-        String(agent.maxFindings),
-        2,
-      ),
-      discordField(
-        "costDollars",
-        "Projected cost limit ($)",
-        (agent.maxCostCents / 100).toFixed(2),
-        7,
-        true,
-        COST_LIMIT_NOTICE,
-      ),
-      select(
-        "mode",
-        "When should the run stop?",
-        [
-          ["first", "Stop at the first confirmed bug"],
-          ["coverage", "Follow the saved scope"],
-          ["vanilla", "Explore within the run limits"],
-        ],
-        [agent.mode],
-      ),
-    );
+    modal
+      .setTitle("Run limits")
+      .addLabelComponents(
+        discordField(
+          "minutes",
+          "Maximum minutes (scoped runs)",
+          String(agent.maxMinutes),
+          4,
+        ),
+        discordField("actions", "Maximum actions", String(agent.maxActions), 4),
+        discordField(
+          "findings",
+          "Maximum findings",
+          String(agent.maxFindings),
+          2,
+        ),
+        discordField(
+          "costDollars",
+          "Projected cost limit ($)",
+          (agent.maxCostCents / 100).toFixed(2),
+          7,
+          true,
+          COST_LIMIT_NOTICE,
+        ),
+      );
   } else if (section === "rule") {
     ensure(
       Number.isInteger(index) &&
@@ -559,7 +546,7 @@ export function agentFormCommand(
                   action === "form-budget-dollars"
                     ? costDollars()
                     : number("costCents", 1, 100000),
-                mode: one("mode"),
+                mode: number("findings", 1, 50) === 1 ? "first" : "coverage",
               }
             : section === "rule"
               ? ruleSchema.parse({
