@@ -69,6 +69,8 @@ test('${name}', async () => {
           DELIBERATE_CI_CANCEL: outcome === "cancel" ? "1" : "",
         };
         delete env.NODE_TEST_CONTEXT;
+        // Temporary test files have no checked release source.
+        delete env.GITHUB_SHA;
         const child = spawn(
           process.execPath,
           [
@@ -145,6 +147,7 @@ test('${name}', async () => {
           await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
         );
         assert.equal(receipt.passed, outcome === "pass");
+        assert.equal(receipt.sourceSha, null);
         assert.equal(receipt.databasesRemoved, true);
         assert.equal(receipt.concurrency, 2);
         assert.equal(
