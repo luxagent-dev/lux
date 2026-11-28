@@ -61,6 +61,9 @@ console.log(
 console.log(
   `External cron heartbeat: ${process.env.LUX_CRON_HEARTBEAT_URL ? "configured" : "disabled"}`,
 );
+console.log(
+  `Backlog failure alerts: ${process.env.LUX_CRON_FAILURE_URL ? "configured" : "disabled"}`,
+);
 
 if (
   operationalTelemetry().status().state === "invalid" ||
