@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
-import { spawn } from "node:child_process";
+import { run } from "node:test";
+import { spec, junit } from "node:test/reporters";
+import { compose } from "node:stream";
+import { finished } from "node:stream/promises";
+import { createWriteStream } from "node:fs";
+import durations from "./test-report.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
 const kind = process.argv[2];
@@ -63,46 +68,55 @@ if (isolated) {
   );
   environment.LUX_TEST_DATABASE_NAMESPACE = namespace;
 }
-let child;
+const cancellation = new AbortController();
 let interrupted = false;
 const stop = () => {
   interrupted = true;
-  child?.kill("SIGTERM");
+  cancellation.abort();
 };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 let code = 0;
 let databasesRemoved = !isolated;
 try {
-  if (files.length)
-    code = await new Promise((resolve, reject) => {
-      child = spawn(
-        process.execPath,
-        [
-          "--import",
-          join(import.meta.dirname, "../test/offline-openai.ts"),
-          ...(isolated
-            ? ["--import", join(import.meta.dirname, "test-database.mjs")]
-            : []),
-          "--test",
-          // Database locks are isolated per file before parallel execution.
-          `--test-concurrency=${concurrency}`,
-          `--test-timeout=${kind === "unit" ? 60000 : 600000}`,
-          "--test-reporter=spec",
-          "--test-reporter-destination=stdout",
-          "--test-reporter=junit",
-          `--test-reporter-destination=test-results/${kind === "browser" && explicitFiles.length ? "browser" : `suite-${kind}`}.xml`,
-          `--test-reporter=${join(import.meta.dirname, "test-report.mjs")}`,
-          `--test-reporter-destination=test-results/durations-${kind}.json`,
-          ...orderedFiles,
-        ],
-        { stdio: "inherit", env: environment },
-      );
-      child.once("error", reject);
-      child.once("exit", (status) =>
-        resolve(interrupted ? 130 : (status ?? 1)),
-      );
+  if (files.length) {
+    delete process.env.NODE_TEST_CONTEXT;
+    const stream = run({
+      files: orderedFiles,
+      concurrency,
+      timeout: kind === "unit" ? 60000 : 600000,
+      signal: cancellation.signal,
+      env: environment,
+      // Randomize tests inside each isolated child, without serializing the
+      // parent scheduler. The explicit inventory retains its shuffled order.
+      execArgv: [
+        "--import",
+        join(import.meta.dirname, "../test/offline-openai.ts"),
+        ...(isolated
+          ? ["--import", join(import.meta.dirname, "test-database.mjs")]
+          : []),
+        `--test-random-seed=${seed}`,
+      ],
     });
+    stream.on("test:fail", () => {
+      code ||= 1;
+    });
+    const xml = createWriteStream(
+      `test-results/${kind === "browser" && explicitFiles.length ? "browser" : `suite-${kind}`}.xml`,
+    );
+    const timing = createWriteStream(`test-results/durations-${kind}.json`);
+    const reports = [
+      [spec, process.stdout],
+      [junit, xml],
+      [durations, timing],
+    ].map(([reporter, destination]) => {
+      const report = compose(stream, reporter);
+      report.pipe(destination, { end: destination !== process.stdout });
+      return finished(report);
+    });
+    await Promise.all([...reports, finished(xml), finished(timing)]);
+    if (interrupted) code = 130;
+  }
 } catch (error) {
   console.error(error);
   code = 1;
