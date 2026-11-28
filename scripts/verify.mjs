@@ -33,6 +33,7 @@ const tests = ["bun", ["run", "test"]];
 const hosted = [
   ["bun", ["run", "build"]],
   ["bun", ["run", "test:hosted-browser"]],
+  ["node", ["test/fix-feed-api.ts"]],
 ];
 const browser = [
   ["bun", ["run", "build:local"]],

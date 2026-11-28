@@ -1,0 +1,293 @@
+// End-to-end contract: real PostgreSQL, bounded local S3 HTTP fixture, real
+// hosted handlers and MCP tools. No providers, paid sessions, or production APIs.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { hostedAPI, csrf } from "../src/hosted-api.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
+import { projectSchema, agentSchema, evidenceText } from "../src/domain.ts";
+import { retainNativeArtifacts } from "../src/native-artifacts.ts";
+import type { AgentsAPI } from "../src/provider.ts";
+const url = process.env.LUX_TEST_DATABASE_URL;
+assert(
+  url && new URL(url).pathname.startsWith("/lux_test_"),
+  "Use a disposable test database.",
+);
+const pool = new Pool({ connectionString: url });
+const schema = `feed_${randomUUID().replaceAll("-", "")}`;
+await pool.query(`CREATE SCHEMA ${schema}`);
+const scoped = new URL(url);
+scoped.searchParams.set("options", `-c search_path=${schema}`);
+const isolated = new Pool({ connectionString: scoped.href });
+await migrate(isolated);
+const objects = new Map<string, Buffer>();
+const s3 = createServer(async (req, res) => {
+  const key = (req.url || "").split("?")[0]!;
+  if (req.method === "PUT") {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    objects.set(key, Buffer.concat(chunks));
+    res.end();
+    return;
+  }
+  const value = objects.get(key);
+  if (!value) {
+    res.writeHead(404, { "content-type": "application/xml" });
+    res.end("<Error><Code>NoSuchKey</Code></Error>");
+    return;
+  }
+  res.writeHead(200, {
+    "content-type": "application/json",
+    "content-length": String(value.length),
+  });
+  res.end(value);
+});
+await new Promise<void>((r) => s3.listen(0, "127.0.0.1", r));
+process.env.AWS_ENDPOINT_URL_S3 = `http://127.0.0.1:${(s3.address() as { port: number }).port}`;
+process.env.AWS_REGION = "us-east-1";
+process.env.AWS_ACCESS_KEY_ID = "synthetic";
+process.env.AWS_SECRET_ACCESS_KEY = "synthetic";
+process.env.S3_BUCKET = "fixture";
+process.env.APP_ORIGIN = "https://lux.example.test";
+process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+process.env.CLERK_SECRET_KEY = "synthetic";
+process.env.LUX_CSRF_SECRET = "synthetic-csrf-secret";
+const owner = `clerk:user_${randomUUID()}`;
+const store = new PostgresStore(owner, isolated);
+const reader = owner.slice(6);
+const receipts: string[] = [];
+const api = async (
+  path: string,
+  method = "GET",
+  body?: unknown,
+  user = reader,
+) =>
+  hostedAPI(
+    new Request(`https://lux.example.test/api${path}`, {
+      method,
+      headers: {
+        origin: "https://lux.example.test",
+        "x-lux-csrf": csrf(owner),
+        "content-type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+    owner,
+    undefined,
+    store,
+    { userId: user },
+  );
+try {
+  const project = await store.insert(
+    "project",
+    projectSchema.parse({ name: "Shop", origin: "https://store.example" }),
+  );
+  const agent = await store.insert(
+    "agent",
+    agentSchema.parse({ projectId: project.id }),
+  );
+  const run = await store.insert("run", {
+    agentId: agent.id,
+    state: "completed",
+    phase: "explore",
+    actions: 0,
+    deadline: Date.now() + 60000,
+    snapshot: { project, agent },
+    startedAt: new Date().toISOString(),
+    sessionId: "session",
+    completedAt: new Date().toISOString(),
+  } as any);
+  const path = "/workspace/outputs/checkout.webm";
+  const evidence = await store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "agent_report",
+    contextId: run.id,
+    action: { action: "Checkout" },
+    observation: {
+      body: `Reproduction: ${path}`,
+      url: "https://store.example/checkout",
+    },
+  });
+  const finding = await store.insert("finding", {
+    projectId: project.id,
+    runId: run.id,
+    title: "Discount blocks checkout",
+    impact: "Customers cannot place orders.",
+    suggestedFix: "Clear the removed discount.",
+    status: "confirmed",
+    severity: "medium",
+    surface: "https://store.example/checkout",
+    expected: "Order placed.",
+    actual: "Discount validation fails.",
+    steps: "Remove the discount and place an order.",
+    basis: "Observed",
+    evidenceIds: [evidence.id],
+    fingerprint: "discount",
+  });
+  const clip = Buffer.concat([
+    Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
+    Buffer.alloc(300000, 4),
+  ]);
+  let reads = 0;
+  const provider = {
+    client: {
+      beta: {
+        agents: {
+          sessions: {
+            artifacts: {
+              list: async () => ({
+                data: [
+                  {
+                    id: "clip",
+                    session_id: "session",
+                    turn_id: "turn",
+                    path,
+                    size_bytes: clip.length,
+                  },
+                ],
+              }),
+            },
+          },
+        },
+      },
+    },
+    artifactFile: async () => {
+      reads++;
+      return clip;
+    },
+  } as unknown as AgentsAPI;
+  await retainNativeArtifacts(store, run, provider, "turn", []);
+  assert.equal(reads, 1);
+  const updated = await store.get("finding", finding.id);
+  assert.equal(updated.evidenceIds.length, 2);
+  await retainNativeArtifacts(
+    store,
+    await store.get("run", run.id),
+    provider,
+    "turn",
+    [],
+  );
+  assert.equal(reads, 1);
+  receipts.push(
+    "Recording retained in private storage, linked to the correct finding, and retained idempotently.",
+  );
+  let feed = await (
+    await api("/findings/search", "POST", {
+      actionableOnly: true,
+      feedStatus: "needs_review",
+    })
+  ).json();
+  assert.equal(feed.items[0].hasRecording, true);
+  assert.equal(feed.items[0].readAt, undefined);
+  assert.equal("readBy" in feed.items[0], false);
+  const detail = await (
+    await api(`/findings/${finding.id}/reproduction`)
+  ).json();
+  assert(detail.recordingUrl);
+  assert(!JSON.stringify(detail).includes(clip.toString("base64")));
+  assert(
+    !JSON.stringify(
+      evidenceText(await store.get("evidence", updated.evidenceIds[1]!)),
+    ).includes(clip.toString("base64")),
+  );
+  const rangeResponse = await hostedAPI(
+    new Request(
+      `https://lux.example.test/api/findings/${finding.id}/recording`,
+      { headers: { Range: "bytes=10-29" } },
+    ),
+    owner,
+    undefined,
+    store,
+  );
+  assert.equal(rangeResponse.status, 206);
+  assert.equal((await rangeResponse.arrayBuffer()).byteLength, 20);
+  assert.equal(
+    rangeResponse.headers.get("Content-Range"),
+    `bytes 10-29/${clip.length}`,
+  );
+  receipts.push(
+    "Recording hydration exceeds the old 256 KB cap; private byte-range playback and metadata-only reproduction responses work.",
+  );
+  const first = await (
+    await api(`/findings/${finding.id}/read`, "PUT", {})
+  ).json();
+  assert(first.readAt);
+  assert.equal(
+    (await (await api(`/findings/${finding.id}/read`, "PUT", {})).json())
+      .readAt,
+    first.readAt,
+  );
+  feed = await (
+    await api("/findings/search", "POST", { actionableOnly: true })
+  ).json();
+  assert.equal(feed.items[0].readAt, first.readAt);
+  assert.equal((await store.get("finding", finding.id)).queueState, undefined);
+  const secondReader = "user_teammate";
+  await store.query(
+    "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,'teammate@example.test','member')",
+    [owner, secondReader],
+  );
+  await Promise.all([
+    api(`/findings/${finding.id}/read`, "PUT", {}, secondReader),
+    api(`/findings/${finding.id}/read`, "PUT", {}),
+  ]);
+  const saved = await store.get("finding", finding.id);
+  assert(saved.readBy?.[secondReader]);
+  assert.equal(saved.readBy?.[reader], first.readAt);
+  receipts.push(
+    "Per-user reads persist, concurrent readers do not overwrite one another, repeated reads preserve first-read time, and review state remains unchanged.",
+  );
+  const access = { id: "fixture", owner, scopes: ["read", "write"] };
+  const tool = await callCustomerTool(
+    "lux_put_findings_by_id_read",
+    { id: finding.id, body: {} },
+    access,
+    undefined,
+    (req, _owner, a) => hostedAPI(req, _owner, a, store),
+  );
+  assert.equal(tool.isError, false);
+  receipts.push(
+    "The generated customer MCP read-state tool uses the same hosted handler.",
+  );
+  await store.update("finding", finding.id, { queueState: "invalid" });
+  feed = await (
+    await api("/findings/search", "POST", {
+      actionableOnly: true,
+      feedStatus: "reviewed",
+    })
+  ).json();
+  assert.equal(feed.total, 1);
+  feed = await (
+    await api("/findings/search", "POST", {
+      actionableOnly: true,
+      feedStatus: "needs_review",
+    })
+  ).json();
+  assert.equal(feed.total, 0);
+  await store.update("run", run.id, {
+    completedAt: new Date(Date.now() - 40 * 86400000).toISOString(),
+  });
+  const expired = await (
+    await api(`/findings/${finding.id}/reproduction`)
+  ).json();
+  assert.equal(expired.expired, true);
+  receipts.push(
+    "Reviewed filters use workflow state; expired evidence has an explicit fallback.",
+  );
+  await mkdir("test-results/fix-feed-api", { recursive: true });
+  await writeFile(
+    "test-results/fix-feed-api/receipt.json",
+    JSON.stringify({ passed: true, receipts }, null, 2),
+  );
+  console.log(receipts.join("\n"));
+} finally {
+  await isolated.end();
+  await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+  await pool.end();
+  await new Promise<void>((r) => s3.close(() => r()));
+}

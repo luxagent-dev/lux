@@ -30,9 +30,10 @@ export const toolImageIdsSchema = z.array(z.string().uuid()).max(5);
 export function modelToolResult(output: unknown) {
   const imageEvidenceIds: string[] = [];
   const text = JSON.stringify(output, (_key, value) => {
-    if (value?.observation?.screenshot) {
-      screenshotSchema.parse(value.observation.screenshot);
-      if (imageEvidenceIds.length < 5)
+    if (value?.observation?.screenshot || value?.observation?.recording) {
+      if (value.observation.screenshot)
+        screenshotSchema.parse(value.observation.screenshot);
+      if (value.observation.screenshot && imageEvidenceIds.length < 5)
         imageEvidenceIds.push(z.string().uuid().parse(value.id));
       return evidenceText(value);
     }

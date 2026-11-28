@@ -1,3 +1,4 @@
+import { findingReadSchema } from "./finding-reading.ts";
 import { logSearchSchema } from "./operational-log-inputs.ts";
 import { launchDefaultsSchema } from "./launch-defaults.ts";
 import {
@@ -97,6 +98,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
   "POST /findings/search": findingQueueQuerySchema,
+  "PUT /findings/{id}/read": findingReadSchema,
   "POST /findings/team": z
     .object({ workspaceOwner: z.string().max(200).optional() })
     .strict(),

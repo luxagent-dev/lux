@@ -135,6 +135,19 @@ export async function callCustomerTool(
       execute(buffered, access.owner, access, store),
     );
     const contentType = response.headers.get("content-type") || "";
+    if (response.ok && contentType.startsWith("video/"))
+      return {
+        content: [
+          {
+            type: "resource_link" as const,
+            uri: request.url,
+            name: "Reproduction recording",
+            mimeType: contentType,
+            description:
+              "Private recording. Fetch with the same Lux access token.",
+          },
+        ],
+      };
     if (response.ok && contentType.startsWith("image/jpeg"))
       return {
         content: [

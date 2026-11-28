@@ -382,10 +382,28 @@ export const customerGuide = {
       "Download a finding report with selected attachments only. Network records omit headers, bodies, query strings, and fragments. Full evidence remains private.",
     ],
     [
+      "PUT",
+      "/findings/{id}/read",
+      "write",
+      "Mark this finding read for the signed-in user. Idempotent; does not review or resolve the finding. Search results include readAt for the current user.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/reproduction",
+      "read",
+      "Read saved reproduction steps and linked evidence. Includes a private recording URL when one was retained, or screenshot and text evidence otherwise.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/recording",
+      "read",
+      "Play the finding's private recording. Supports byte ranges. Returns 404 without a recording, or 410 after evidence retention expires.",
+    ],
+    [
       "POST",
       "/findings/search",
       "read",
-      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Other filters: search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, workspaceOwner. Pages contain at most 100 findings.",
+      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, workspaceOwner. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
     ],
     [
       "GET",
