@@ -1,3 +1,4 @@
+import { requireAccountNotDeleted } from "./account-status.ts";
 import {
   createHmac,
   createSign,
@@ -148,6 +149,7 @@ export async function userAccessToken(
   installationId: number,
 ) {
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     const row = (
       await store.query(
         "SELECT access_box,refresh_box,expires_at FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
@@ -272,6 +274,7 @@ export async function finishInstallation(
   state: string | null,
   code: string | null,
 ) {
+  await requireAccountNotDeleted(store);
   const selected = installationState(cookie, store.owner, state);
   ensure(
     selected.installationId && code,
@@ -307,30 +310,35 @@ export async function finishInstallation(
     "This GitHub installation is suspended.",
     409,
   );
-  await store.query(
-    `INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box,refresh_box,expires_at)
+  await store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    await store.query(
+      `INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box,refresh_box,expires_at)
      VALUES($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT(owner,installation_id) DO UPDATE SET account_login=EXCLUDED.account_login,
        github_user_id=EXCLUDED.github_user_id,access_box=EXCLUDED.access_box,
        refresh_box=EXCLUDED.refresh_box,expires_at=EXCLUDED.expires_at`,
-    [
-      store.owner,
-      selected.installationId,
-      installation.account.login,
-      user.id,
-      seal(
-        token.access_token,
-        `${store.owner}:${selected.installationId}:github:access`,
-      ),
-      token.refresh_token
-        ? seal(
-            token.refresh_token,
-            `${store.owner}:${selected.installationId}:github:refresh`,
-          )
-        : null,
-      token.expires_in ? new Date(Date.now() + token.expires_in * 1000) : null,
-    ],
-  );
+      [
+        store.owner,
+        selected.installationId,
+        installation.account.login,
+        user.id,
+        seal(
+          token.access_token,
+          `${store.owner}:${selected.installationId}:github:access`,
+        ),
+        token.refresh_token
+          ? seal(
+              token.refresh_token,
+              `${store.owner}:${selected.installationId}:github:refresh`,
+            )
+          : null,
+        token.expires_in
+          ? new Date(Date.now() + token.expires_in * 1000)
+          : null,
+      ],
+    );
+  });
   return selected.agentId;
 }
 
@@ -401,6 +409,7 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
     400,
   );
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     const existing = await store.query(
       "SELECT 1 FROM lux_deployment_rules WHERE owner=$1 AND repository_id=$2 AND environment='production'",
       [store.owner, data.repositoryId],
@@ -445,6 +454,7 @@ export async function changeDeploymentRule(
 ) {
   const uuid = z.string().uuid().parse(ruleId);
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     if (enabled === null) {
       const deleted = await store.query(
         "DELETE FROM lux_deployment_rules WHERE owner=$1 AND id=$2 RETURNING id",
@@ -489,6 +499,7 @@ export async function disconnectInstallation(
   installationId: number,
 ) {
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     const removed = await store.query(
       "DELETE FROM lux_github_installations WHERE owner=$1 AND installation_id=$2 RETURNING installation_id",
       [store.owner, installationId],
