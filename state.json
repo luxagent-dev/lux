@@ -5134,10 +5134,18 @@
       "number": 355,
       "head": "2ee1963751fc94fc696bea15463df1882797f9b0",
       "devSha": "2ee1963751fc94fc696bea15463df1882797f9b0",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T14:41:10.722Z",
       "separateRelease": true,
-      "checkId": 141012461516
+      "checkId": 141012461516,
+      "base": "21b8436779687a768177a20770e37f89ba4c0047",
+      "candidate": {
+        "sha": "1ec89405a6946dd08efc7c7ee128c269b9a74e83",
+        "tree": "8eebc07d6a2d2e7e7081e90af1f8a6e1de585cb5",
+        "base": "21b8436779687a768177a20770e37f89ba4c0047",
+        "head": "2ee1963751fc94fc696bea15463df1882797f9b0",
+        "branch": "lux-queue/candidate/355-2ee1963751fc-21b843677968"
+      }
     }
   ],
   "release": null,
