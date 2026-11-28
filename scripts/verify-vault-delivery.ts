@@ -22,6 +22,12 @@ assert(
   process.env.OPENAI_API_KEY,
   "Configure a dedicated test OPENAI_API_KEY.",
 );
+const rejected = (error: unknown) =>
+  error instanceof APIError &&
+  error.status !== undefined &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  error.status !== 408;
 const cleanupOnly = process.argv.includes("--cleanup");
 let previous: Record<string, any> | undefined;
 try {
@@ -72,16 +78,28 @@ else if(r.method==='tools/call'){fs.mkdirSync('/workspace/outputs',{recursive:tr
 else result={};console.log(JSON.stringify({jsonrpc:'2.0',id:r.id,result}));});`;
 let vaultId: string | undefined = cleanupOnly ? previous!.vaultId : undefined,
   sessionId: string | undefined = cleanupOnly ? previous!.sessionId : undefined,
+  vaultCreating = cleanupOnly ? previous!.vaultCreating !== false : false,
   sessionCreating = cleanupOnly
     ? Boolean(previous!.sessionCreating && !previous!.sessionRemoved)
     : false;
 await save();
 try {
   if (!cleanupOnly) {
-    const vault = await api.client.beta.agents.vaults.create({
-      name: "Lux synthetic qualification",
-      metadata: { lux_attempt: attempt },
-    });
+    vaultCreating = true;
+    receipt.vaultCreating = true;
+    await save();
+    const vault = await api.client.beta.agents.vaults
+      .create({
+        name: "Lux synthetic qualification",
+        metadata: { lux_attempt: attempt },
+      })
+      .catch((error) => {
+        if (rejected(error)) {
+          vaultCreating = false;
+          receipt.vaultCreating = false;
+        }
+        throw error;
+      });
     vaultId = vault.id;
     receipt.vaultId = vaultId;
     await save();
@@ -97,48 +115,56 @@ try {
     sessionCreating = true;
     receipt.sessionCreating = true;
     await save();
-    const session = await api.client.beta.agents.sessions.create({
-      agent: {
-        model: MODEL,
-        instructions:
-          "Call ping once, then execute node /workspace/proof.cjs once. Do not inspect credentials or repeat failed requests. Finish immediately with the command result.",
-        multi_agent: { enabled: false },
-        tools: [
-          {
-            type: "mcp",
-            server_label: "qualification",
-            required: true,
-            transport: {
-              type: "stdio",
-              command: "node",
-              cwd: "/workspace",
-              args: ["/workspace/mcp.cjs"],
+    const session = await api.client.beta.agents.sessions
+      .create({
+        agent: {
+          model: MODEL,
+          instructions:
+            "Call ping once, then execute node /workspace/proof.cjs once. Do not inspect credentials or repeat failed requests. Finish immediately with the command result.",
+          multi_agent: { enabled: false },
+          tools: [
+            {
+              type: "mcp",
+              server_label: "qualification",
+              required: true,
+              transport: {
+                type: "stdio",
+                command: "node",
+                cwd: "/workspace",
+                args: ["/workspace/mcp.cjs"],
+              },
             },
-          },
-        ],
-      },
-      environment: {
-        type: "openai_hosted",
-        container_size: "small",
-        network: { access: "enabled" },
-        desktop: { enabled: false },
-        files: [
-          {
-            type: "inline",
-            path: "/workspace/proof.cjs",
-            data: Buffer.from(proof).toString("base64"),
-          },
-          {
-            type: "inline",
-            path: "/workspace/mcp.cjs",
-            data: Buffer.from(mcp).toString("base64"),
-          },
-        ],
-      },
-      vault_ids: [vaultId],
-      input: "Run the qualification now.",
-      metadata: { lux_attempt: attempt },
-    });
+          ],
+        },
+        environment: {
+          type: "openai_hosted",
+          container_size: "small",
+          network: { access: "enabled" },
+          desktop: { enabled: false },
+          files: [
+            {
+              type: "inline",
+              path: "/workspace/proof.cjs",
+              data: Buffer.from(proof).toString("base64"),
+            },
+            {
+              type: "inline",
+              path: "/workspace/mcp.cjs",
+              data: Buffer.from(mcp).toString("base64"),
+            },
+          ],
+        },
+        vault_ids: [vaultId],
+        input: "Run the qualification now.",
+        metadata: { lux_attempt: attempt },
+      })
+      .catch((error) => {
+        if (rejected(error)) {
+          sessionCreating = false;
+          receipt.sessionCreating = false;
+        }
+        throw error;
+      });
     sessionId = session.id;
     receipt.sessionId = sessionId;
     await save();
@@ -192,7 +218,7 @@ try {
     else errors.push("Session cleanup remains pending.");
   }
   try {
-    if (!vaultId) {
+    if (!vaultId && vaultCreating) {
       const page = await api.client.beta.agents.vaults.list({
         metadata: { lux_attempt: attempt },
         limit: 100,
@@ -203,10 +229,12 @@ try {
       );
       vaultId = page.data[0]!.id;
     }
-    receipt.vaultId = vaultId;
-    await save();
-    const deleted = await api.client.beta.agents.vaults.delete(vaultId);
-    assert(deleted.deleted);
+    if (vaultId) {
+      receipt.vaultId = vaultId;
+      await save();
+      const deleted = await api.client.beta.agents.vaults.delete(vaultId);
+      assert(deleted.deleted);
+    }
     receipt.vaultRemoved = true;
   } catch (error) {
     if (error instanceof APIError && error.status === 404)
