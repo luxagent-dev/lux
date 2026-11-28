@@ -187,6 +187,8 @@ export interface AccountCost {
 }
 export type FindingQueueItem = Finding & {
   projectName: string;
+  readAt?: string;
+  hasRecording?: boolean;
   observationCount?: number;
 };
 export type FindingQueue = {

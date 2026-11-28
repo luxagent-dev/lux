@@ -325,6 +325,7 @@ export function DialogFrame({
   footer,
   onClose,
   wide = false,
+  closeDisabled = false,
   container,
 }: {
   id: string;
@@ -334,6 +335,7 @@ export function DialogFrame({
   footer?: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  closeDisabled?: boolean;
   container?: HTMLElement | null;
 }) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
@@ -364,6 +366,7 @@ export function DialogFrame({
               shape="square"
               icon={<XIcon />}
               aria-label={`Close ${title}`}
+              disabled={closeDisabled}
               onClick={onClose}
             />
           </ControlTooltip>
