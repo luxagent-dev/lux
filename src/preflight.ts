@@ -1,3 +1,4 @@
+import { nativePolicyError } from "./native-execution.ts";
 import type { Storage } from "./storage.ts";
 import { scopeOverlap } from "./domain.ts";
 import type { Project } from "./domain.ts";
@@ -52,7 +53,23 @@ export async function preflight(
             .map((connection) => connection.credentialEnv),
         ].filter((name): name is string => Boolean(name))),
   ];
+  const policyError =
+    agent.execution === "openai_hosted" ||
+    (agent.execution !== "local_worker" &&
+      agent.mode === "vanilla" &&
+      !agent.regression)
+      ? nativePolicyError(agent)
+      : undefined;
   const checks: PreflightCheck[] = [
+    ...(policyError
+      ? [
+          {
+            label: "Access restrictions",
+            status: "fail" as const,
+            detail: policyError,
+          },
+        ]
+      : []),
     ...(agent.apiCredentials?.length && agent.execution === "local_worker"
       ? [
           {
