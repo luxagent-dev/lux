@@ -69,15 +69,7 @@ test("software plans require pinned packages and bounded commands", () => {
   const coverage = toolDefinitions("explore", false, plan).find(
     (tool) => "name" in tool && tool.name === "coverage",
   );
-  assert(coverage && "parameters" in coverage);
-  assert.deepEqual(
-    (
-      coverage.parameters as {
-        properties: { status: { enum: string[] } };
-      }
-    ).properties.status.enum,
-    ["planned", "passed", "blocked"],
-  );
+  assert.equal(coverage, undefined);
   const verdict = toolDefinitions("verify", false, plan).find(
     (tool) => "name" in tool && tool.name === "verdict",
   );

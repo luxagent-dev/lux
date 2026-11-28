@@ -256,7 +256,8 @@ test(
           },
         })
       ).json();
-      assert.equal(setup.agent.mode, "vanilla");
+      assert.equal(setup.agent.mode, "first");
+      assert.equal(setup.agent.maxFindings, 1);
       assert.equal(setup.agent.maxMinutes, 15);
       assert.equal(setup.agent.maxCostCents, 25);
       for (const [name, value] of [

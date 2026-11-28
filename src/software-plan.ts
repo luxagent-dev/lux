@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { CLI_IDS, CLI_BIN } from "./cli-catalog.ts";
+import { CLI_IDS, CLI_BIN, type CliId } from "./cli-catalog.ts";
 
 const argument = z
   .string()
@@ -113,4 +113,46 @@ function selectedCli(plan: SoftwarePlan, program: string) {
   return plan.clis
     ?.map((id) => id.split("@")[0]!)
     .find((name) => program === name || program === `${CLI_BIN}/${name}`);
+}
+
+// Catalog binaries have fixed sources and hashes. Custom installation, setup,
+// command plans and legacy credential injection still need workspace approval.
+export function isCatalogPlan(plan: SoftwarePlan | undefined) {
+  return Boolean(
+    plan?.clis?.length &&
+    !plan.packages.length &&
+    !plan.setup.length &&
+    !plan.commands.length &&
+    !plan.credentials.length,
+  );
+}
+
+export function selectClis(plan: SoftwarePlan | undefined, ids: CliId[]) {
+  const next: SoftwarePlan = {
+    packages: [],
+    setup: [],
+    commands: [],
+    credentials: [],
+    ...plan,
+  };
+  delete next.clis;
+  if (ids.length) return softwarePlanSchema.parse({ ...next, clis: ids });
+  return next.packages.length ||
+    next.setup.length ||
+    next.commands.length ||
+    next.credentials.length
+    ? softwarePlanSchema.parse(next)
+    : undefined;
+}
+export function softwareSurfaces(plan: SoftwarePlan) {
+  return [
+    ...new Set([
+      ...plan.commands.map((command) =>
+        softwareSurface(plan, command.program, command.prefix),
+      ),
+      ...(plan.clis || []).map((id) =>
+        softwareSurface(plan, id.split("@")[0]!, []),
+      ),
+    ]),
+  ];
 }

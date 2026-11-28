@@ -1,3 +1,4 @@
+import { CLI_IDS, cliLabel } from "./cli-catalog.ts";
 import type { FileMetadata } from "./project-files.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { DEFAULT_MODEL, MODEL_IDS, MODELS } from "./models.ts";
@@ -26,10 +27,11 @@ export const settingsSections = [
   { value: "instructions", label: "Instructions" },
   { value: "rules", label: "Scope" },
   { value: "guardrails", label: "Guardrails" },
-  { value: "budget", label: "Limits and mode" },
+  { value: "budget", label: "Run limits" },
   { value: "model", label: "Model and execution" },
   { value: "tool-list", label: "MCP tools" },
   { value: "files", label: "Files" },
+  { value: "clis", label: "CLIs" },
   { value: "timing", label: "Schedule" },
   { value: "schedule", label: "Interval and windows" },
   { value: "schedule_limits", label: "Schedule limits" },
@@ -193,44 +195,31 @@ export function agentForm(
       ),
     );
   } else if (section === "budget") {
-    modal.setTitle("Run limits and mode").addLabelComponents(
-      discordField(
-        "minutes",
-        "Maximum minutes (scoped runs)",
-        String(agent.maxMinutes),
-        4,
-      ),
-      discordField(
-        "actions",
-        "Maximum actions (scoped runs)",
-        String(agent.maxActions),
-        4,
-      ),
-      discordField(
-        "findings",
-        "Maximum findings (scoped runs)",
-        String(agent.maxFindings),
-        2,
-      ),
-      discordField(
-        "costDollars",
-        "Projected cost limit ($)",
-        (agent.maxCostCents / 100).toFixed(2),
-        7,
-        true,
-        COST_LIMIT_NOTICE,
-      ),
-      select(
-        "mode",
-        "When should the run stop?",
-        [
-          ["first", "Stop at the first confirmed bug"],
-          ["coverage", "Follow the saved scope"],
-          ["vanilla", "Explore within the run limits"],
-        ],
-        [agent.mode],
-      ),
-    );
+    modal
+      .setTitle("Run limits")
+      .addLabelComponents(
+        discordField(
+          "minutes",
+          "Maximum minutes (scoped runs)",
+          String(agent.maxMinutes),
+          4,
+        ),
+        discordField("actions", "Maximum actions", String(agent.maxActions), 4),
+        discordField(
+          "findings",
+          "Maximum findings",
+          String(agent.maxFindings),
+          2,
+        ),
+        discordField(
+          "costDollars",
+          "Projected cost limit ($)",
+          (agent.maxCostCents / 100).toFixed(2),
+          7,
+          true,
+          COST_LIMIT_NOTICE,
+        ),
+      );
   } else if (section === "rule") {
     ensure(
       Number.isInteger(index) &&
@@ -387,6 +376,26 @@ export function agentForm(
         [String(agent.stopOnFinding ?? false)],
       ),
     );
+  } else if (section === "clis") {
+    const input = new StringSelectMenuBuilder()
+      .setCustomId("clis")
+      .setMinValues(0)
+      .setMaxValues(3)
+      .setRequired(false)
+      .addOptions(
+        CLI_IDS.map((id) => ({
+          value: id,
+          label: cliLabel(id),
+          default: agent.software?.clis?.includes(id) || false,
+        })),
+      );
+    modal
+      .setTitle("Select CLIs")
+      .addLabelComponents(
+        new LabelBuilder()
+          .setLabel("CLIs for this agent")
+          .setStringSelectMenuComponent(input),
+      );
   } else if (section === "files") {
     const input = new StringSelectMenuBuilder()
       .setCustomId("inputFiles")
@@ -559,7 +568,7 @@ export function agentFormCommand(
                   action === "form-budget-dollars"
                     ? costDollars()
                     : number("costCents", 1, 100000),
-                mode: one("mode"),
+                mode: number("findings", 1, 50) === 1 ? "first" : "coverage",
               }
             : section === "rule"
               ? ruleSchema.parse({
@@ -621,23 +630,25 @@ export function agentFormCommand(
                               ? { execution: one("execution") }
                               : {}),
                           }
-                        : section === "files"
-                          ? {
-                              inputFiles: selections("inputFiles")
-                                .filter((id) => id !== "none")
-                                .map((id) => z.string().uuid().parse(id)),
-                            }
-                          : {
-                              apiCredentials: (get("apiCredentials") || "")
-                                .split(/\r?\n/)
-                                .map((value) => value.trim())
-                                .filter(Boolean),
-                              mcpTools: [0, 1, 2, 3].flatMap((i) =>
-                                get(`tools${i}`)
+                        : section === "clis"
+                          ? { clis: selections("clis") }
+                          : section === "files"
+                            ? {
+                                inputFiles: selections("inputFiles")
+                                  .filter((id) => id !== "none")
+                                  .map((id) => z.string().uuid().parse(id)),
+                              }
+                            : {
+                                apiCredentials: (get("apiCredentials") || "")
                                   .split(/\r?\n/)
-                                  .map((v) => v.trim())
+                                  .map((value) => value.trim())
                                   .filter(Boolean),
-                              ),
-                            };
+                                mcpTools: [0, 1, 2, 3].flatMap((i) =>
+                                  get(`tools${i}`)
+                                    .split(/\r?\n/)
+                                    .map((v) => v.trim())
+                                    .filter(Boolean),
+                                ),
+                              };
   return `save-form ${target} ${JSON.stringify({ section, version, index, values, ...(section === "rule" ? { remove: z.enum(["save", "remove"]).parse(one("operation")) === "remove" } : {}) })}`;
 }

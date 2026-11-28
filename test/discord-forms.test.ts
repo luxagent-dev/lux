@@ -53,6 +53,7 @@ function setup() {
         agent = {
           ...agent,
           ...input,
+          software: input.software,
           cronExpression: input.cronExpression,
           scheduleStartAt: input.scheduleStartAt,
           scheduleEndAt: input.scheduleEndAt,
@@ -173,6 +174,7 @@ test("Simple creation saves manual agents and advanced settings reuse every deta
         "notifications",
         "tool-list",
         "files",
+        "clis",
         "guardrails",
       ].sort(),
     );
@@ -460,7 +462,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   for (const label of [
     "Name, role, task",
     "Scope",
-    "Limits and mode",
+    "Run limits",
     "Schedule",
     "Interval and windows",
     "Schedule limits",
@@ -635,11 +637,11 @@ test("Discord trimming cannot alter an unchanged task when saving the name or ro
 
 // Money fields must never silently multiply legacy cents, round a fractional cent,
 // reset another limit, or enable recurring runs.
-test("Run limits keep all five controls and save decimal dollars exactly", async () => {
+test("Run limits use four controls and save decimal dollars exactly", async () => {
   const s = setup();
   const modal = agentForm("budget", s.agent).toJSON();
   assert.match(modal.custom_id, /form-budget-dollars:/);
-  assert.equal(modal.components.length, 5);
+  assert.equal(modal.components.length, 4);
   for (const [input, cents] of [
     ["0.29", 29],
     [".50", 50],
@@ -733,4 +735,15 @@ test("Scope lists show permissions directly and paginate five editable rules", a
   );
   assert.equal(s.agent.rules[5]!.path, "/changed/*");
   assert.equal(s.agent.rules[0]!.path, "/area0/*");
+});
+
+test("native CLI selection saves and clears the catalog without changing the task", async () => {
+  const s = setup(),
+    task = s.agent.task;
+  await s.save("clis", {}, { clis: ["gh@2.106.0", "jq@1.8.2"] });
+  assert.deepEqual(s.agent.software?.clis, ["gh@2.106.0", "jq@1.8.2"]);
+  assert.equal(s.agent.task, task);
+  await s.save("clis", {}, { clis: [] });
+  assert.equal(s.agent.software, undefined);
+  assert.equal(s.agent.task, task);
 });

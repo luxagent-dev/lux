@@ -166,6 +166,45 @@ test("native reports accept only selected MCP tools and approved software comman
           [],
         ),
       );
+    const catalogRun = store.insert("run", {
+      ...run,
+      snapshot: {
+        ...run.snapshot,
+        agent: {
+          ...run.snapshot.agent,
+          software: {
+            clis: ["gh@2.106.0"],
+            packages: [],
+            commands: [],
+            setup: [],
+            credentials: [],
+          },
+        },
+      },
+    });
+    assert.equal(
+      (
+        await saveAutonomousFindings(
+          store,
+          catalogRun,
+          JSON.stringify({
+            findings: [{ ...bug, surface: "command://gh/" }],
+            blockers: [],
+          }),
+          [],
+        )
+      ).length,
+      1,
+    );
+    for (const surface of ["command://jq/", "command://gh/api/user"])
+      await assert.rejects(
+        saveAutonomousFindings(
+          store,
+          catalogRun,
+          JSON.stringify({ findings: [{ ...bug, surface }], blockers: [] }),
+          [],
+        ),
+      );
   } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });

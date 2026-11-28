@@ -184,20 +184,16 @@ try {
   assert.equal(await page.locator("#f-projectNotes").isVisible(), false);
   await page.getByRole("button", { name: /^Agent options/ }).click();
   const findingLimit = page.getByLabel("Maximum findings");
-  assert(await findingLimit.isHidden());
-  await choose(page.getByLabel("Stop rule"), "Follow the saved scope");
+  assert(await findingLimit.isVisible());
   assert(await findingLimit.isVisible());
   await findingLimit.fill("7");
-  await choose(page.getByLabel("Stop rule"), "First issue report");
-  assert(await findingLimit.isHidden());
-  await choose(page.getByLabel("Stop rule"), "Follow the saved scope");
   assert.equal(await findingLimit.inputValue(), "7");
   await findingLimit.fill("");
   await page.getByLabel("User role").fill("   ");
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
   await page.getByLabel("Projected cost limit (USD)").fill("0.25");
-  await choose(page.getByLabel("Stop rule"), "First issue report");
+  await findingLimit.fill("1");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Login and session behavior");
@@ -398,8 +394,7 @@ try {
     })
     .click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
-  assert(await findingLimit.isHidden());
-  await choose(page.getByLabel("Stop rule"), "Follow the saved scope");
+  assert(await findingLimit.isVisible());
   assert(await findingLimit.isVisible());
   await findingLimit.fill("7");
   assert.equal(
@@ -436,7 +431,7 @@ try {
   await page.getByRole("button", { name: /^Agent options/ }).click();
   assert(await findingLimit.isVisible());
   assert.equal(await findingLimit.inputValue(), "7");
-  await choose(page.getByLabel("Stop rule"), "First issue report");
+  await findingLimit.fill("1");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 1);
@@ -833,7 +828,6 @@ try {
   assert.equal(run.model, "gpt-6.2-sol");
   assert(run.prompts);
   assert(run.prompts?.explore.includes(run.snapshot.agent.task));
-  assert(run.prompts?.verify.includes("You are the verifier"));
   app.store.update("agent", run.agentId, { task: "A later assignment" });
   await seedRunState(app.store, run.id, "completed");
   await page.reload();

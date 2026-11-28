@@ -26,8 +26,8 @@ export function canTransitionRun(
   if (
     run.state === "stopping" &&
     ["completed", "failed"].includes(next) &&
-    run.snapshot?.agent.mode === "vanilla" &&
-    (run.execution === "openai_hosted" || !run.fixCheck)
+    (run.execution === "openai_hosted" ||
+      (run.snapshot?.agent.mode === "vanilla" && !run.fixCheck))
   )
     return true;
   if (
