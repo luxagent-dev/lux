@@ -1,8 +1,26 @@
-// A heartbeat proves that authenticated reconciliation returned. It does not
-// certify that every run or external resource has finished cleanup.
-export async function reportCronHeartbeat(
-  endpoint = process.env.LUX_CRON_HEARTBEAT_URL,
-) {
+export interface OperationalHeartbeat {
+  status: "healthy" | "degraded";
+  reconciliation: {
+    lastStartedAt: string | null;
+    lastCompletedAt: string | null;
+    failures: number;
+  };
+  backlogs: {
+    stage: string;
+    pending: number;
+    overdue: number;
+    oldestAgeSeconds: number;
+    samples: {
+      id?: string;
+      runId?: string;
+      attemptId?: string;
+      lastSuccessAt?: string;
+      failures: number;
+    }[];
+  }[];
+}
+
+async function pingMonitor(endpoint: string | undefined, body?: string) {
   if (!endpoint) return "disabled" as const;
   try {
     const url = new URL(endpoint);
@@ -12,13 +30,103 @@ export async function reportCronHeartbeat(
     if ((url.protocol !== "https:" && !local) || url.username || url.password)
       return "invalid" as const;
     const response = await fetch(url, {
-      method: "GET",
+      method: body === undefined ? "GET" : "POST",
+      ...(body === undefined
+        ? {}
+        : { body, headers: { "Content-Type": "application/json" } }),
       signal: AbortSignal.timeout(1500),
       redirect: "error",
     });
+    // Healthchecks can return HTTP 200 for an unknown or rate-limited check.
+    // Its actual success acknowledgement is the exact body "OK".
+    if (
+      response.ok &&
+      (url.hostname === "hc-ping.com" ||
+        response.headers.has("Ping-Body-Limit"))
+    ) {
+      const reader = response.body?.getReader();
+      let text = "";
+      try {
+        while (reader && text.length < 256) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          text += new TextDecoder()
+            .decode(chunk.value)
+            .slice(0, 256 - text.length);
+        }
+      } finally {
+        await reader?.cancel();
+      }
+      return text.trim() === "OK" ? ("sent" as const) : ("failed" as const);
+    }
     await response.body?.cancel();
     return response.ok ? ("sent" as const) : ("failed" as const);
   } catch {
     return "failed" as const;
   }
+}
+
+// This legacy signal proves authenticated cron completion. Backlog-aware callers
+// use reportOperationalHeartbeat so HTTP success cannot hide stalled work.
+export function reportCronHeartbeat(
+  endpoint = process.env.LUX_CRON_HEARTBEAT_URL,
+) {
+  return pingMonitor(endpoint);
+}
+
+export function reportOperationalHeartbeat(
+  report: OperationalHeartbeat,
+  endpoints: { success?: string; failure?: string } = {
+    success: process.env.LUX_CRON_HEARTBEAT_URL,
+    failure: process.env.LUX_CRON_FAILURE_URL,
+  },
+) {
+  if (!endpoints.success && !endpoints.failure)
+    return Promise.resolve("disabled" as const);
+  if (report.status === "healthy") return pingMonitor(endpoints.success);
+  // The external monitor detects a missing cron independently. Withholding
+  // success also lets an existing dead-man check detect a stalled backlog.
+  if (!endpoints.failure) return Promise.resolve("withheld" as const);
+  const payload = {
+    status: report.status,
+    action: "Inspect GET /api/v1/operator/health with operator access.",
+    reconciliation: {
+      lastStartedAt: report.reconciliation.lastStartedAt?.slice(0, 64) || null,
+      lastCompletedAt:
+        report.reconciliation.lastCompletedAt?.slice(0, 64) || null,
+      failures: report.reconciliation.failures,
+    },
+    backlogs: report.backlogs
+      .filter((stage) => stage.overdue > 0)
+      .slice(0, 7)
+      .map((stage) => ({
+        stage: stage.stage.slice(0, 64),
+        pending: stage.pending,
+        overdue: stage.overdue,
+        oldestAgeSeconds: stage.oldestAgeSeconds,
+        samples: stage.samples.slice(0, 3).map((sample) => ({
+          ...(sample.runId
+            ? { runId: sample.runId.slice(0, 64) }
+            : { id: sample.id?.slice(0, 200) }),
+          attemptId: sample.attemptId?.slice(0, 64),
+          lastSuccessAt: sample.lastSuccessAt?.slice(0, 64),
+          failures: sample.failures,
+        })),
+      })),
+  };
+  let body = JSON.stringify(payload);
+  for (
+    let index = payload.backlogs.length - 1;
+    index >= 0 && Buffer.byteLength(body) > 8192;
+    index--
+  ) {
+    while (
+      payload.backlogs[index]!.samples.length &&
+      Buffer.byteLength(body) > 8192
+    ) {
+      payload.backlogs[index]!.samples.pop();
+      body = JSON.stringify(payload);
+    }
+  }
+  return pingMonitor(endpoints.failure, body);
 }
