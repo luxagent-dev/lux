@@ -83,7 +83,10 @@ jobs:
           bun-version: 1.4.5
       - name: Install the release tools
         run: |
-          bun add --global vercel@63.1.2
+          if ! command -v vercel >/dev/null || [ "$(vercel --version)" != "63.1.2" ]; then
+            bun add --global vercel@63.1.2
+          fi
+          test "$(vercel --version)" = "63.1.2"
       - name: Recover the same release attempt
         id: recover
         working-directory: source
