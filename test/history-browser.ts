@@ -50,6 +50,24 @@ try {
         }),
       ),
     );
+  for (let index = 0; index < 150; index++)
+    app.store.insert("run", {
+      agentId: agents[40]!.id,
+      snapshot: {
+        project,
+        agent: {
+          ...agents[40]!,
+          name: `Archived run ${String(index).padStart(3, "0")}`,
+        },
+      },
+      state: "completed",
+      phase: "explore",
+      verifierSessionIds: [],
+      actions: 0,
+      deadline: Date.now(),
+      cleanPasses: 0,
+      discoveryVersion: 1,
+    });
   for (const width of [1440, 390])
     for (const colorScheme of ["light", "dark"] as const) {
       const context = await browser.newContext({
@@ -125,6 +143,33 @@ try {
       await page
         .getByRole("link", { name: "Agent 149", exact: true })
         .waitFor();
+      await page.evaluate(() => {
+        window.location.hash = "runs";
+      });
+      await page
+        .getByRole("link")
+        .filter({ hasText: "Archived run 149" })
+        .waitFor();
+      for (let number = 2; number <= 5; number++) {
+        await page
+          .getByRole("button", { name: "Next runs", exact: true })
+          .click();
+        await page.getByText(`Page ${number}`, { exact: true }).waitFor();
+      }
+      const oldRun = page
+        .getByRole("link")
+        .filter({ hasText: "Archived run 040" });
+      await oldRun.focus();
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("heading", { name: "Archived run 040", exact: true })
+        .waitFor();
+      await page.goBack();
+      await page
+        .getByRole("link")
+        .filter({ hasText: "Archived run 040" })
+        .waitFor();
+      await page.getByText("Page 5", { exact: true }).waitFor();
       const audit = await checkPage(page, policy);
       assert.deepEqual(audit.findings, []);
       assert(

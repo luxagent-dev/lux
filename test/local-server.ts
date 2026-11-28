@@ -235,21 +235,23 @@ export async function createLux(
             agents: options.boundedHistory
               ? historyResult({ kind: "agent", pageSize: 100 }).items
               : await store.list("agent"),
-            runs: (await store.list("run")).map(
-              ({
-                snapshot,
-                prompts: _prompts,
-                fixCheck: _fixCheck,
-                ...run
-              }) => ({
-                ...run,
-                projectId: snapshot.project.id,
-                agentName: snapshot.agent.name,
-                ...(snapshot.agent.regression
-                  ? { regressionResult: regressionOutcome(run) }
-                  : {}),
-              }),
-            ),
+            runs: options.boundedHistory
+              ? historyResult({ kind: "run", pageSize: 100 }).items
+              : (await store.list("run")).map(
+                  ({
+                    snapshot,
+                    prompts: _prompts,
+                    fixCheck: _fixCheck,
+                    ...run
+                  }) => ({
+                    ...run,
+                    projectId: snapshot.project.id,
+                    agentName: snapshot.agent.name,
+                    ...(snapshot.agent.regression
+                      ? { regressionResult: regressionOutcome(run) }
+                      : {}),
+                  }),
+                ),
             findings: findingResolutions(
               await store.list("finding"),
               await store.list("run"),

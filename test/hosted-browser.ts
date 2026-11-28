@@ -1458,7 +1458,10 @@ try {
         `INSERT INTO lux_records(owner,kind,id,data) SELECT $1,'finding',id,jsonb_build_object('id',id,'runId',$2::text,'projectId',$3::text,'title','Archived report','status','suspected','createdAt',now(),'surface','/history') FROM (SELECT gen_random_uuid() id FROM generate_series(1,10000)) x`,
         [historyOwner, randomUUID(), project],
       );
-      const headers = { cookie: `__session=${sessionToken(historyUser)}` };
+      const headers = {
+        cookie: `__session=${sessionToken(historyUser)}; __client_uat=${Math.floor(Date.now() / 1000)}`,
+        origin,
+      };
       const samples = [];
       let state;
       for (let index = 0; index < 3; index++) {

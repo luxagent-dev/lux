@@ -244,9 +244,8 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
   if (input.kind === "agent" && rows.length) {
     const latest = (
       await store.query(
-        `SELECT DISTINCT ON(h.data->>'agentId') ${runSummary} summary FROM lux_records h
-      WHERE h.owner=$1 AND h.kind='run' AND h.data->>'agentId'=ANY($2::text[])
-      ORDER BY h.data->>'agentId',h.sequence DESC`,
+        `SELECT ${runSummary} summary FROM unnest($2::text[]) a(agent_id)
+      CROSS JOIN LATERAL (SELECT r.* FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id ORDER BY r.sequence DESC LIMIT 1) h`,
         [store.owner, rows.map((row) => row.data.id)],
       )
     ).rows;
