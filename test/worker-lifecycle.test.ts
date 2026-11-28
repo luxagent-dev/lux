@@ -168,7 +168,7 @@ test("real worker lifecycle over HTTP", lifecycleLimits, async (t) => {
     "expired-allocation",
     "shutdown-bootstrap",
   ] as const) {
-    const check = t.test(scenario, { timeout: 10000 }, async () => {
+    const check = t.test(scenario, { timeout: 10000 }, async (context) => {
       let run = initialRun(
         scenario === "restart"
           ? "running"
@@ -183,6 +183,7 @@ test("real worker lifecycle over HTTP", lifecycleLimits, async (t) => {
       const pending: (() => void)[] = [];
       let child: ReturnType<typeof spawn> | undefined;
       let providerAborted = false;
+      let providerClosed: ReturnType<typeof once> | undefined;
       let killed = false;
       let output = "";
       const server = createServer(async (req, res) => {
@@ -191,6 +192,7 @@ test("real worker lifecycle over HTTP", lifecycleLimits, async (t) => {
         if (req.url === "/target") {
           calls.push({ operation: "target", method: req.method!, args: [] });
           run = { ...run, state: "stopping" };
+          providerClosed = once(res, "close", { signal: context.signal });
           res.on("close", () => {
             providerAborted = true;
           });
@@ -263,6 +265,7 @@ test("real worker lifecycle over HTTP", lifecycleLimits, async (t) => {
             });
           }
           providerAborted = false;
+          providerClosed = once(res, "close", { signal: context.signal });
           res.on("close", () => {
             providerAborted = true;
           });
@@ -375,6 +378,14 @@ test("real worker lifecycle over HTTP", lifecycleLimits, async (t) => {
       try {
         const [code, signal] = await once(child, "exit");
         assert.equal(signal, null, output);
+        if (
+          ["stop-create", "stop-read", "stop-write", "deadline"].includes(
+            scenario,
+          )
+        ) {
+          assert(providerClosed, "The fixture observed the provider request");
+          await providerClosed;
+        }
         const failed = [
           "stop-create",
           "heartbeat-failure",
