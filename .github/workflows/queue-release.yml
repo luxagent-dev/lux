@@ -10,7 +10,7 @@ permissions:
 jobs:
   select:
     if: vars.QUEUE_ENABLED == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:
@@ -47,7 +47,7 @@ jobs:
   deploy:
     needs: select
     if: needs.select.outputs.selected == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     environment: Production
     env:
@@ -176,7 +176,7 @@ jobs:
   finish:
     needs: [select, deploy]
     if: always() && needs.select.outputs.selected == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:
