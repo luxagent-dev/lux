@@ -1,3 +1,4 @@
+import { requireSelectedInputFiles } from "./project-files.ts";
 import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
@@ -375,6 +376,12 @@ export async function enqueue(
       "Saved API tokens require OpenAI-hosted execution.",
       409,
     );
+    ensure(
+      !local || !agent.inputFiles?.length,
+      "Uploaded files require OpenAI-hosted execution.",
+      409,
+    );
+    await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
     await requireSelectedApiCredentials(
       store,
       agent.projectId,
@@ -758,6 +765,16 @@ export async function continueRun(
       ),
       "An unfinished run overlaps this assignment. Stop it before continuing.",
       409,
+    );
+    ensure(
+      !local || !run.snapshot.agent.inputFiles?.length,
+      "Uploaded files require OpenAI-hosted execution.",
+      409,
+    );
+    await requireSelectedInputFiles(
+      store,
+      run.snapshot.project.id,
+      run.snapshot.agent.inputFiles,
     );
     await requireSelectedApiCredentials(
       store,

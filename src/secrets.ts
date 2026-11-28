@@ -72,3 +72,24 @@ export function unseal(
 }
 export const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
+
+const keyId = (value: Buffer) =>
+  createHash("sha256").update(value).digest("hex").slice(0, 16);
+export function sealRecord(value: string, context: string) {
+  const key = encryptionKeys()[0]!;
+  return `lux1.${keyId(key)}.${seal(value, context, key)}`;
+}
+export function openRecord(value: string, context: string) {
+  const parts = value.split(".");
+  ensure(
+    parts.length === 3 &&
+      parts[0] === "lux1" &&
+      /^[a-f0-9]{16}$/.test(parts[1]!),
+    "Invalid credential encryption format.",
+    503,
+  );
+  const keys = encryptionKeys();
+  const key = keys.find((key) => key.length === 32 && keyId(key) === parts[1]);
+  ensure(key, "Credential encryption key is unavailable.", 503);
+  return unseal(parts[2]!, context, key);
+}

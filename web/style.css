@@ -5034,3 +5034,15 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 #agent-fix-settings a > .contents {
   display: inline-flex;
 }
+
+.file-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.file-selection > :first-child {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

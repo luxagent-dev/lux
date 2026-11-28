@@ -196,7 +196,7 @@ export async function customerMCP(
       status: 405,
       headers: { Allow: "POST, OPTIONS" },
     });
-  const parsedBody = await jsonBody(request);
+  const parsedBody = await jsonBody(request, 1401000);
   const server = new Server(
     { name: "Lux", version: "1.0.0" },
     {
