@@ -26,7 +26,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
  if(role==='node'){
   mark(args.join(' '));if(mode==='preflight-fails')process.exit(6);
   if(args[0]==='test/local-infrastructure.ts'){
-   if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
+   if(!exists('hosted-finished')||!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
    touch('native-started');mark('native-started');
    if(mode==='native-fails')process.exit(11);
    await new Promise(r=>setTimeout(r,40));touch('native-finished');mark('native-finished');
@@ -52,7 +52,12 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
 if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-started');
  if(mode==='checks-fail'){await wait('grandchild-started');process.exit(7);}
  if(mode==='worker-fails'){setInterval(()=>{},100);return;}
+ if(args.join(' ')==='run build'&&(mode.startsWith('native-')||mode==='hosted-fails'))await wait('worker-finished');
  await new Promise(r=>setTimeout(r,30));
+ if(args.join(' ')==='run test:hosted-browser'){
+  if(mode==='hosted-fails')process.exit(12);
+  touch('hosted-finished');mark('hosted-finished');
+ }
 })();
 `;
   for (const name of ["node", "bun", "podman"])
@@ -179,6 +184,10 @@ test("native worker checks overlap independent tests only after the image is rea
       result.events.indexOf("worker-finished"),
   );
   assert(
+    result.events.indexOf("native-started") >
+      result.events.indexOf("hosted-finished"),
+  );
+  assert(
     result.events.indexOf("native-started") <
       result.events.indexOf("unit-finished"),
   );
@@ -202,6 +211,12 @@ test("native worker checks overlap independent tests only after the image is rea
       2,
     ),
   );
+});
+test("failed hosted checks never start the fixture sharing their dispatcher database", async () => {
+  const result = await verify("hosted-fails", "runtime", true);
+  assert.equal(result.status, 12, result.stderr);
+  assert(result.events.includes("worker-finished"));
+  assert(!result.events.includes("native-started"));
 });
 test("native failure and late unit failure keep the complete gate failed", async () => {
   for (const [mode, expected] of [

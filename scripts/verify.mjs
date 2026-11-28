@@ -23,7 +23,7 @@ const preflight = [
     { DATABASE_URL: process.env.LUX_TEST_DATABASE_URL },
   ],
 ];
-// Every lane is mandatory. Only artifact consumers wait for a producer.
+// Every lane is mandatory. Consumers wait for artifacts and shared fixtures.
 const quality = [
   ["bun", ["run", "lint"]],
   ["bun", ["run", "format:check"]],
@@ -162,9 +162,12 @@ async function sequence(list) {
     await run(command);
   }
 }
-async function workerLane() {
+async function workerLane(hostedChecks) {
   await run(worker, "test-results/worker-build.log");
   if (failureCode || !localWorker) return;
+  // Schemas isolate rows, but the dispatcher advisory lock is database-wide.
+  await hostedChecks;
+  if (failureCode) return;
   const image = execFileSync(
     engine,
     [
@@ -176,7 +179,7 @@ async function workerLane() {
     ],
     { encoding: "utf8", timeout: 10000 },
   ).trim();
-  // This fixture owns an isolated schema and only consumes the worker image.
+  // This fixture consumes the worker image after hosted dispatch has stopped.
   // Service-restart checks stay in local.ts after every lane has completed.
   await run([
     "node",
@@ -187,6 +190,15 @@ async function workerLane() {
     },
   ]);
 }
+function runtimeLanes() {
+  const hostedChecks = sequence(hosted);
+  return [
+    ...quality.map((check) => run(check)),
+    ...(suite === "runtime" ? [] : [run(tests)]),
+    hostedChecks,
+    workerLane(hostedChecks),
+  ];
+}
 let lanes = [];
 try {
   // All lanes require a healthy disposable database. The worker context contains
@@ -194,14 +206,7 @@ try {
   await sequence(preflight);
   if (!failureCode) {
     lanes = [
-      ...(["all", "core", "runtime"].includes(suite)
-        ? [
-            ...quality.map((check) => run(check)),
-            ...(suite === "runtime" ? [] : [run(tests)]),
-            sequence(hosted),
-            workerLane(),
-          ]
-        : []),
+      ...(["all", "core", "runtime"].includes(suite) ? runtimeLanes() : []),
       ...(suite === "unit" ? [run(tests)] : []),
       ...(suite === "browser" ? [sequence(browser)] : []),
     ];
