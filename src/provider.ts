@@ -1,3 +1,5 @@
+import { cliRuntime } from "./cli-runtime.ts";
+import type { CliId } from "./cli-catalog.ts";
 import {
   nativePolicyError,
   UnsupportedExecutionPolicy,
@@ -127,6 +129,7 @@ export class AgentsAPI {
     model: string = MODEL,
     userInstructions?: string,
     access?: {
+      clis?: CliId[];
       policy?: Parameters<typeof nativePolicyError>[0];
       credentials: Record<string, string>;
       vaultIds?: string[];
@@ -142,6 +145,7 @@ export class AgentsAPI {
     const policyError = access.policy && nativePolicyError(access.policy);
     if (policyError) throw new UnsupportedExecutionPolicy(policyError, 409);
     const browser = nativeBrowserRuntime(access.browser);
+    const clis = cliRuntime(access.clis);
     if (browser.tool.type === "mcp") {
       const taken = new Set(access.mcps.map((connection) => connection.name));
       let label = "lux_browser";
@@ -191,7 +195,12 @@ export class AgentsAPI {
       },
       environment: {
         ...browser.environment,
+        setup_commands: [
+          ...(clis.setup_commands || []),
+          ...(browser.environment.setup_commands || []),
+        ],
         files: [
+          ...clis.files,
           ...(browser.environment.files || []),
           ...(access.files || []),
           ...(access.repairSchema
