@@ -9,7 +9,7 @@ on:
       probe:
         description: Access capability to qualify
         type: choice
-        options: [vault, files, clis, cli_auth]
+        options: [vault, files, clis, cli_auth, cli_bug]
         default: vault
       runner:
         description: Existing runner for this manual check
@@ -63,7 +63,9 @@ jobs:
           LUX_ALLOWANCE_CENTS: ${{ inputs.allowance_cents }}
           LUX_ACCESS_PROBE: ${{ inputs.probe || 'vault' }}
         run: |
-          if [ "$LUX_ACCESS_PROBE" = cli_auth ]; then
+          if [ "$LUX_ACCESS_PROBE" = cli_bug ]; then
+            node scripts/verify-cli-bugs.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS"
+          elif [ "$LUX_ACCESS_PROBE" = cli_auth ]; then
             node scripts/build-native-browser.mjs
             node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --clis
           elif [ "$LUX_ACCESS_PROBE" = clis ]; then
@@ -83,11 +85,13 @@ jobs:
         run: |
           if node --input-type=module <<'JS'
           import {existsSync,readFileSync} from 'node:fs';
-          const path=['files','clis'].includes(process.env.LUX_ACCESS_PROBE)?'test-results/file-provider.json':'test-results/vault-provider.json';
+          const path=process.env.LUX_ACCESS_PROBE==='cli_bug'?'test-results/cli-evaluation.json':['files','clis'].includes(process.env.LUX_ACCESS_PROBE)?'test-results/file-provider.json':'test-results/vault-provider.json';
           process.exit(existsSync(path) && !JSON.parse(readFileSync(path,'utf8')).cleanupComplete ? 0 : 1);
           JS
           then
-            if [ "$LUX_ACCESS_PROBE" = cli_auth ]; then
+            if [ "$LUX_ACCESS_PROBE" = cli_bug ]; then
+              node scripts/verify-cli-bugs.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --cleanup
+            elif [ "$LUX_ACCESS_PROBE" = cli_auth ]; then
               node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --clis --cleanup
             elif [ "$LUX_ACCESS_PROBE" = clis ]; then
               node scripts/verify-file-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --clis --cleanup
@@ -104,5 +108,6 @@ jobs:
           path: |
             test-results/vault-provider.json
             test-results/file-provider.json
+            test-results/cli-evaluation.json
           if-no-files-found: warn
           retention-days: 30

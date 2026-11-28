@@ -1,3 +1,5 @@
+import { CLI_IDS } from "./cli-catalog.ts";
+import { selectClis, isCatalogPlan } from "./software-plan.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { agentSchema, ensure, ruleSchema } from "./domain.ts";
@@ -16,6 +18,7 @@ export const formSections = [
   "notifications",
   "tools",
   "files",
+  "clis",
 ] as const;
 export type FormSection = (typeof formSections)[number];
 export function formVersion(agent: Agent, section: FormSection) {
@@ -43,6 +46,7 @@ export function formVersion(agent: Agent, section: FormSection) {
     notifications: ["notificationEvents"],
     tools: ["mcpTools", "apiCredentials"],
     files: ["inputFiles"],
+    clis: ["software"],
   }[section];
   return createHash("sha256")
     .update(JSON.stringify(keys.map((key) => agent[key as keyof Agent])))
@@ -66,6 +70,19 @@ export function parseFormSave(argument: string, agent: Agent) {
     409,
   );
   const values = { ...data.values };
+  if (data.section === "clis") {
+    ensure(
+      !agent.software || isCatalogPlan(agent.software),
+      "Edit this custom software plan in the Lux workspace.",
+      409,
+    );
+    const values = z
+      .object({ clis: z.array(z.enum(CLI_IDS)).max(3) })
+      .strict()
+      .parse(data.values);
+    return { software: selectClis(agent.software, values.clis) ?? null };
+  }
+
   if (data.section === "basics" && Object.hasOwn(values, "taskParts")) {
     const parts = z
       .array(z.string().max(4000))
@@ -123,6 +140,7 @@ export function parseFormSave(argument: string, agent: Agent) {
     notifications: ["notificationEvents"],
     tools: ["mcpTools", "apiCredentials"],
     files: ["inputFiles"],
+    clis: ["software"],
   }[data.section];
   ensure(
     Object.keys(values).every((key) => keys.includes(key)),

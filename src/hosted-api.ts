@@ -1608,6 +1608,7 @@ async function handleHostedAPI(
         }
         const data = {
           ...input,
+          software: input.software,
           cronExpression: input.cronExpression,
           scheduleStartAt: input.scheduleStartAt,
           scheduleEndAt: input.scheduleEndAt,

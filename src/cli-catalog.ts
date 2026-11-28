@@ -55,3 +55,8 @@ export const CLI_IDS = [
 ] as const;
 export type CliId = (typeof CLI_IDS)[number];
 export const CLI_BIN = "/workspace/lux-cli/bin";
+
+export function cliLabel(id: CliId) {
+  const [name, version] = id.split("@");
+  return `${name === "stripe" ? "Stripe CLI" : name} ${version}`;
+}

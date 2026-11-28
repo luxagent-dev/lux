@@ -597,6 +597,7 @@ export async function executeDiscordCommand(
           "maxScheduledRuns",
           "maxScheduledMinutes",
           "maxScheduledCostCents",
+          "software",
         ].includes(key),
       ),
       "This setting cannot be cleared.",
@@ -628,6 +629,7 @@ export async function executeDiscordCommand(
     const candidate = {
       ...current,
       ...input,
+      software: input.software,
       cronExpression: input.cronExpression,
       scheduleStartAt: input.scheduleStartAt,
       scheduleEndAt: input.scheduleEndAt,

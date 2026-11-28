@@ -53,6 +53,7 @@ function setup() {
         agent = {
           ...agent,
           ...input,
+          software: input.software,
           cronExpression: input.cronExpression,
           scheduleStartAt: input.scheduleStartAt,
           scheduleEndAt: input.scheduleEndAt,
@@ -173,6 +174,7 @@ test("Simple creation saves manual agents and advanced settings reuse every deta
         "notifications",
         "tool-list",
         "files",
+        "clis",
         "guardrails",
       ].sort(),
     );
@@ -733,4 +735,15 @@ test("Scope lists show permissions directly and paginate five editable rules", a
   );
   assert.equal(s.agent.rules[5]!.path, "/changed/*");
   assert.equal(s.agent.rules[0]!.path, "/area0/*");
+});
+
+test("native CLI selection saves and clears the catalog without changing the task", async () => {
+  const s = setup(),
+    task = s.agent.task;
+  await s.save("clis", {}, { clis: ["gh@2.106.0", "jq@1.8.2"] });
+  assert.deepEqual(s.agent.software?.clis, ["gh@2.106.0", "jq@1.8.2"]);
+  assert.equal(s.agent.task, task);
+  await s.save("clis", {}, { clis: [] });
+  assert.equal(s.agent.software, undefined);
+  assert.equal(s.agent.task, task);
 });

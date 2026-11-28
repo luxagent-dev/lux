@@ -1,3 +1,4 @@
+import { CliSelection } from "./cli-selection.tsx";
 import { ProjectFiles } from "./project-files.tsx";
 import { HistorySelect } from "./history.tsx";
 import { ApiTokenSelection, SavedApiTokens } from "./api-credentials.tsx";
@@ -906,6 +907,13 @@ export function EditorDialog({
                   More options
                 </Collapsible.DefaultTrigger>
                 <Collapsible.DefaultPanel className="options-panel" keepMounted>
+                  {state.hosted &&
+                  (!draft.software || draft.software.clis?.length) ? (
+                    <CliSelection
+                      value={draft.software}
+                      change={(software) => update("software", software)}
+                    />
+                  ) : null}
                   <section className="setup-section">
                     <Input
                       id={editor.type === "setup" ? "f-agentName" : "f-name"}

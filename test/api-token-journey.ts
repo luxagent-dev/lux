@@ -228,6 +228,58 @@ export async function verifyApiTokenJourney({
         .getByLabel("What should Lux test?")
         .fill("Read the test API using Echo test.");
       await page.getByRole("checkbox", { name, exact: true }).check();
+      await page
+        .getByRole("button", { name: "More options", exact: true })
+        .click();
+      for (const label of ["gh 2.106.0", "Stripe CLI 1.55.15", "jq 1.8.2"])
+        await page.getByRole("checkbox", { name: label, exact: true }).check();
+      assert.equal(
+        await page
+          .locator("#editor")
+          .getByLabel("What should Lux test?")
+          .inputValue(),
+        "Read the test API using Echo test.",
+      );
+      const cliAudit = await checkPage(
+        page,
+        JSON.parse(await readFile("ui-policy.json", "utf8")),
+      );
+      assert.equal(
+        cliAudit.findings.length,
+        0,
+        JSON.stringify(cliAudit.findings),
+      );
+      await writeFile(
+        `test-results/api-token-journey/cli-${width}.json`,
+        JSON.stringify(cliAudit, null, 2),
+      );
+      await page.screenshot({
+        path: `test-results/api-token-journey/cli-${width}.png`,
+      });
+      if (width === 1440) {
+        await page.evaluate(() => (document.documentElement.style.zoom = "2"));
+        await page
+          .getByRole("checkbox", { name: "jq 1.8.2", exact: true })
+          .scrollIntoViewIfNeeded();
+        const zoomAudit = await checkPage(
+          page,
+          JSON.parse(await readFile("ui-policy.json", "utf8")),
+        );
+        assert.equal(
+          zoomAudit.findings.length,
+          0,
+          JSON.stringify(zoomAudit.findings),
+        );
+        await writeFile(
+          "test-results/api-token-journey/cli-zoom.json",
+          JSON.stringify(zoomAudit, null, 2),
+        );
+        await page.screenshot({
+          path: "test-results/api-token-journey/cli-zoom.png",
+        });
+        await page.evaluate(() => (document.documentElement.style.zoom = ""));
+      }
+
       const csv = Buffer.from("name\nAlice\nBob\n");
       await page.getByLabel("Upload file (1 MiB maximum)").setInputFiles({
         name: "customers.csv",
@@ -273,6 +325,11 @@ export async function verifyApiTokenJourney({
       await closeConnections.waitFor({ state: "hidden" });
       const agent = (await store.list("agent"))[0]!;
       assert.deepEqual(agent.apiCredentials, [name]);
+      assert.deepEqual(agent.software?.clis, [
+        "gh@2.106.0",
+        "stripe@1.55.15",
+        "jq@1.8.2",
+      ]);
       assert.deepEqual(agent.inputFiles, [file.id]);
       for (const extra of [
         { packages: [{ name: "not-approved", version: "1.0.0" }] },
@@ -295,7 +352,6 @@ export async function verifyApiTokenJourney({
       }
       await json("PATCH", `/agents/${agent.id}`, {
         mode: "vanilla",
-        software: { clis: ["gh@2.106.0", "stripe@1.55.15", "jq@1.8.2"] },
         maxMinutes: 1,
         maxCostCents: 25,
       });
@@ -427,6 +483,41 @@ export async function verifyApiTokenJourney({
             hosts: ["httpbingo.org"],
           });
       }
+      await page.goto(origin + `/#agent/${agent.id}`, {
+        waitUntil: "domcontentloaded",
+      });
+      await page
+        .getByRole("button", { name: "Edit assignment", exact: true })
+        .click();
+      const ghChoice = page.getByRole("checkbox", {
+        name: "gh 2.106.0",
+        exact: true,
+      });
+      const moreOptions = page.getByRole("button", {
+        name: "More options",
+        exact: true,
+      });
+      if ((await moreOptions.getAttribute("aria-expanded")) !== "true")
+        await moreOptions.click();
+      await ghChoice.waitFor({ state: "visible" });
+      assert(await ghChoice.isChecked());
+      await ghChoice.focus();
+      await page.keyboard.press("Space");
+      assert(!(await ghChoice.isChecked()));
+      for (const label of ["Stripe CLI 1.55.15", "jq 1.8.2"])
+        await page
+          .getByRole("checkbox", { name: label, exact: true })
+          .uncheck();
+      assert.equal(
+        await page
+          .locator("#editor")
+          .getByLabel("What should Lux test?")
+          .inputValue(),
+        "Read the test API using Echo test.",
+      );
+      await page.locator("#save-editor").click();
+      await page.locator("#editor").waitFor({ state: "hidden" });
+      assert.equal((await store.get("agent", agent.id)).software, undefined);
       assert.equal(delivered.length, 2);
       for (const value of [secret, replacement, "must-not-deliver"]) {
         assert(!JSON.stringify(configurations).includes(value));
@@ -503,6 +594,8 @@ export async function verifyApiTokenJourney({
         passed: true,
         runs,
         browserSaveAndSelection: true,
+        cliSelectionPersistedAndCleared: true,
+        cliKeyboardSelection: true,
         restReplacement: true,
         mcpRemoval: true,
         otherAccountDenied: true,
