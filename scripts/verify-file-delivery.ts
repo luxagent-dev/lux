@@ -1,3 +1,5 @@
+import { cliRuntime } from "../src/cli-runtime.ts";
+import { CLI_IDS, CLI_RELEASES } from "../src/cli-catalog.ts";
 // Manual qualification only: one disposable session, three minutes, an approved
 // allowance, and independently downloaded bytes. Never run in ordinary tests.
 import assert from "node:assert/strict";
@@ -20,6 +22,7 @@ assert(
   process.env.OPENAI_API_KEY,
   "Configure the dedicated qualification key.",
 );
+const qualifyClis = process.argv.includes("--clis");
 const cleanupOnly = process.argv.includes("--cleanup");
 const filename = "test-results/file-provider.json";
 const previous = await readFile(filename, "utf8").then(JSON.parse, (error) => {
@@ -43,13 +46,15 @@ const receipt: Record<string, any> = cleanupOnly
 await mkdir("test-results", { recursive: true });
 const save = () => writeFile(filename, JSON.stringify(receipt, null, 2));
 const api = new AgentsAPI(process.env.OPENAI_API_KEY, 10000);
-const inputs = [
-  { name: "customers.csv", bytes: Buffer.from("name\nAlice\nBob\n") },
-  {
-    name: "binary.bin",
-    bytes: Buffer.from(Array.from({ length: 256 }, (_, i) => i)),
-  },
-];
+const inputs = qualifyClis
+  ? []
+  : [
+      { name: "customers.csv", bytes: Buffer.from("name\nAlice\nBob\n") },
+      {
+        name: "binary.bin",
+        bytes: Buffer.from(Array.from({ length: 256 }, (_, i) => i)),
+      },
+    ];
 const hash = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
 await save();
@@ -57,12 +62,14 @@ try {
   if (!cleanupOnly) {
     receipt.sessionCreating = true;
     await save();
+    const runtime = cliRuntime(qualifyClis ? [...CLI_IDS] : []);
     const session = await api.client.beta.agents.sessions
       .create({
         agent: {
           model: MODEL,
-          instructions:
-            "Run node /workspace/copy.cjs once. It copies the two input files to /workspace/outputs/files/. Finish with the supplied JSON schema: findings and blockers only. No Markdown, download links, or extra report fields. Do not report a bug when the copy succeeds.",
+          instructions: qualifyClis
+            ? "Read /workspace/outputs/cli-setup.json. Verify the selected gh, stripe and jq versions are installed. Setup failure is a blocker. Return the supplied JSON schema with no findings when setup succeeds."
+            : "Run node /workspace/copy.cjs once. It copies the two input files to /workspace/outputs/files/. Finish with the supplied JSON schema: findings and blockers only. No Markdown, download links, or extra report fields. Do not report a bug when the copy succeeds.",
           tools: [],
           multi_agent: { enabled: false },
           text: {
@@ -75,8 +82,10 @@ try {
         environment: {
           type: "openai_hosted",
           container_size: "small",
-          network: { access: "disabled" },
+          network: { access: qualifyClis ? "enabled" : "disabled" },
+          setup_commands: runtime.setup_commands,
           files: [
+            ...runtime.files,
             ...inputs.map(({ name, bytes }) => ({
               type: "inline" as const,
               path: `/workspace/inputs/${name}`,
@@ -91,7 +100,9 @@ try {
             },
           ],
         },
-        input: "Copy both files with the supplied script and finish.",
+        input: qualifyClis
+          ? "Check the installed CLI versions and finish."
+          : "Copy both files with the supplied script and finish.",
         metadata: { lux_attempt: receipt.attempt },
       })
       .catch((error) => {
@@ -168,6 +179,31 @@ try {
       const bytes = await api.artifactFile(session.id, turn.id, path, 1048576);
       assert.deepEqual(bytes, file.bytes);
       receipt.files.push({ path, bytes: bytes.length, sha256: hash(bytes) });
+    }
+    if (qualifyClis) {
+      const bytes = await api.artifactFile(
+        session.id,
+        turn.id,
+        "/workspace/outputs/cli-setup.json",
+        16384,
+      );
+      const setup = JSON.parse(bytes.toString());
+      assert.equal(setup.ready, true);
+      assert.deepEqual(
+        setup.tools.map((tool: any) => tool.id),
+        [...CLI_IDS],
+      );
+      for (const tool of setup.tools) {
+        const release =
+          CLI_RELEASES[tool.id.split("@")[0] as keyof typeof CLI_RELEASES];
+        assert(tool.version.includes(release.version));
+        assert(
+          Object.values(release.assets).some(
+            (asset) => asset.sha256 === tool.sha256,
+          ),
+        );
+      }
+      receipt.cliSetup = setup;
     }
     receipt.passed = true;
   }

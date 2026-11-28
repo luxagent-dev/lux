@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { CLI_IDS, CLI_BIN } from "./cli-catalog.ts";
 
 const argument = z
   .string()
@@ -17,8 +18,19 @@ const invocation = z
 
 export const softwarePlanSchema = z
   .object({
-    packages: z.array(z.object({ name: packageName, version }).strict()).max(3),
-    setup: z.array(invocation).max(4),
+    clis: z
+      .array(z.enum(CLI_IDS))
+      .max(3)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        "Select each CLI once.",
+      )
+      .optional(),
+    packages: z
+      .array(z.object({ name: packageName, version }).strict())
+      .max(3)
+      .default([]),
+    setup: z.array(invocation).max(4).default([]),
     commands: z
       .array(
         z
@@ -29,8 +41,8 @@ export const softwarePlanSchema = z
           })
           .strict(),
       )
-      .min(1)
-      .max(8),
+      .max(8)
+      .default([]),
     credentials: z
       .array(
         z
@@ -40,12 +52,15 @@ export const softwarePlanSchema = z
           })
           .strict(),
       )
-      .max(3),
+      .max(3)
+      .default([]),
   })
   .strict()
   .refine(
-    (plan) => plan.packages.length > 0,
-    "Install at least one pinned package.",
+    (plan) =>
+      (plan.packages.length > 0 && plan.commands.length > 0) ||
+      Boolean(plan.clis?.length),
+    "Select a supported CLI or a pinned package with approved commands.",
   )
   .refine(
     (plan) =>
@@ -69,6 +84,7 @@ export function allowedSoftwareCommand(
   program: string,
   args: string[],
 ) {
+  if (selectedCli(plan, program)) return true;
   return plan.commands.some(
     (command) =>
       command.program === program &&
@@ -81,6 +97,8 @@ export function softwareSurface(
   program: string,
   args: string[],
 ) {
+  const selected = selectedCli(plan, program);
+  if (selected) return `command://${selected}/`;
   const command = plan.commands.find(
     (item) =>
       item.program === program &&
@@ -89,4 +107,10 @@ export function softwareSurface(
   return command
     ? `command://${program}/${command.prefix.map(encodeURIComponent).join("/")}`
     : "";
+}
+
+function selectedCli(plan: SoftwarePlan, program: string) {
+  return plan.clis
+    ?.map((id) => id.split("@")[0]!)
+    .find((name) => program === name || program === `${CLI_BIN}/${name}`);
 }

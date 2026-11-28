@@ -1,3 +1,5 @@
+import { cliRuntime } from "./cli-runtime.ts";
+import type { CliId } from "./cli-catalog.ts";
 import { executionSignal } from "./execution-scope.ts";
 import { observe } from "./observability.ts";
 import OpenAI from "openai";
@@ -123,6 +125,7 @@ export class AgentsAPI {
     model: string = MODEL,
     userInstructions?: string,
     access?: {
+      clis?: CliId[];
       credentials: Record<string, string>;
       vaultIds?: string[];
       files?: { type: "inline"; path: string; data: string }[];
@@ -135,6 +138,7 @@ export class AgentsAPI {
   ) {
     ensure(access?.browser, "Browser runtime authorization is required.", 503);
     const browser = nativeBrowserRuntime(access.browser);
+    const clis = cliRuntime(access.clis);
     if (browser.tool.type === "mcp") {
       const taken = new Set(access.mcps.map((connection) => connection.name));
       let label = "lux_browser";
@@ -184,7 +188,12 @@ export class AgentsAPI {
       },
       environment: {
         ...browser.environment,
+        setup_commands: [
+          ...(clis.setup_commands || []),
+          ...(browser.environment.setup_commands || []),
+        ],
         files: [
+          ...clis.files,
           ...(browser.environment.files || []),
           ...(access.files || []),
           ...(access.repairSchema
