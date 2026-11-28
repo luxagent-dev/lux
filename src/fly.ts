@@ -1,6 +1,5 @@
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
-import { WORKER_GUEST } from "./worker-size.ts";
 export type FlyMachine = WorkerMachine;
 export class Fly implements WorkerHost {
   async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -36,56 +35,15 @@ export class Fly implements WorkerHost {
     return this.request<FlyMachine | null>(`/${encodeURIComponent(id)}`);
   }
   async create(
-    runId: string,
-    attempt: string,
-    token: string,
-    expiresAt: number,
-  ) {
-    ensure(
-      process.env.FLY_IMAGE?.includes("@sha256:"),
-      "FLY_IMAGE must use an immutable image digest.",
-      503,
+    _runId: string,
+    _attempt: string,
+    _token: string,
+    _expiresAt: number,
+  ): Promise<FlyMachine> {
+    throw new UserError(
+      "Fly worker creation is retired. Use customer-paid OpenAI hosting or a local worker.",
+      409,
     );
-    ensure(
-      process.env.APP_ORIGIN?.startsWith("https://"),
-      "APP_ORIGIN must use HTTPS.",
-      503,
-    );
-    const name = `lux-${runId}`;
-    const body = {
-      name,
-      region: process.env.FLY_REGION || "iad",
-      config: {
-        image: process.env.FLY_IMAGE,
-        guest: WORKER_GUEST,
-        env: {
-          APP_ORIGIN: process.env.APP_ORIGIN,
-          LUX_RUN_ID: runId,
-          LUX_RUN_TOKEN: token,
-          LUX_EXPIRES_AT: String(expiresAt),
-        },
-        metadata: { lux_run: runId, lux_attempt: attempt },
-        restart: { policy: "no" },
-        auto_destroy: false,
-        services: [],
-      },
-    };
-    // The name is unique in Fly, so one retry cannot create a second machine.
-    for (let attemptNo = 0; attemptNo < 2; attemptNo++) {
-      try {
-        return await this.request<FlyMachine>("", "POST", body);
-      } catch (error) {
-        const existing = (await this.list().catch(() => [])).find(
-          (machine) =>
-            machine.name === name &&
-            machine.config.metadata?.lux_run === runId &&
-            machine.config.metadata.lux_attempt === attempt,
-        );
-        if (existing) return existing;
-        if (attemptNo) throw error;
-      }
-    }
-    throw new Error("Worker creation requires reconciliation.");
   }
   async destroy(machine: FlyMachine, runId: string, attempt: string) {
     ensure(
