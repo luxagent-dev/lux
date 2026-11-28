@@ -155,18 +155,32 @@ try {
     const refreshing = new Promise<void>((resolve) => {
       releaseRefresh = resolve;
     });
-    const started = page.waitForRequest(
-      (request) => new URL(request.url()).pathname === "/api/state",
-      { timeout: 15000 },
-    );
+    // A refresh already queued by the launched run can reach routing after its
+    // request event. Observe the held route itself so that an older serialized
+    // refresh cannot deadlock this check while the command waits behind it.
+    let observeRefresh!: () => void;
+    const started = new Promise<void>((resolve) => {
+      observeRefresh = resolve;
+    });
     await page.route("**/api/state*", async (route) => {
+      observeRefresh();
       await refreshing;
       await route.continue();
     });
+    let refreshTimeout: ReturnType<typeof setTimeout> | undefined;
     try {
       await command.fill("api GET /agents");
       await command.press("Enter");
-      await started;
+      await Promise.race([
+        started,
+        new Promise<never>((_, reject) => {
+          refreshTimeout = setTimeout(
+            () =>
+              reject(new Error("The command did not reach a held refresh.")),
+            15000,
+          );
+        }),
+      ]);
       assert.equal(
         await command.isDisabled(),
         true,
@@ -202,6 +216,7 @@ try {
       );
       throw error;
     } finally {
+      clearTimeout(refreshTimeout);
       releaseRefresh();
       await page.unrouteAll({ behavior: "wait" });
     }
