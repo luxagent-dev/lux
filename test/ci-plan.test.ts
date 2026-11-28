@@ -45,6 +45,22 @@ async function fixture() {
   await writeFile(join(root, "test/app-browser.ts"), "export {};\n");
   execFileSync("git", ["init", "--quiet"], { cwd: root });
   execFileSync("git", ["add", "."], { cwd: root });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=CI",
+      "-c",
+      "user.email=ci@example.test",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "commit",
+      "--quiet",
+      "-m",
+      "Fixture",
+    ],
+    { cwd: root },
+  );
   const plan = (...changed: string[]) =>
     JSON.parse(
       execFileSync(
