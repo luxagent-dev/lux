@@ -274,8 +274,28 @@ export async function verifyApiTokenJourney({
       const agent = (await store.list("agent"))[0]!;
       assert.deepEqual(agent.apiCredentials, [name]);
       assert.deepEqual(agent.inputFiles, [file.id]);
+      for (const extra of [
+        { packages: [{ name: "not-approved", version: "1.0.0" }] },
+        { setup: [{ program: "node", args: ["-e", "process.exit(0)"] }] },
+        {
+          commands: [
+            { program: "node", prefix: ["-e"], purpose: "Custom code" },
+          ],
+        },
+        { credentials: [{ label: "Custom", variable: "CUSTOM_TOKEN" }] },
+      ]) {
+        assert.equal(
+          (
+            await call("PATCH", `/agents/${agent.id}`, {
+              software: { clis: ["gh@2.106.0"], ...extra },
+            })
+          ).status,
+          403,
+        );
+      }
       await json("PATCH", `/agents/${agent.id}`, {
         mode: "vanilla",
+        software: { clis: ["gh@2.106.0", "stripe@1.55.15", "jq@1.8.2"] },
         maxMinutes: 1,
         maxCostCents: 25,
       });
@@ -286,6 +306,22 @@ export async function verifyApiTokenJourney({
         await reconcileVanillaRun(store, run.id, api);
         assert.equal((await store.get("run", run.id)).state, "running");
         assert.equal(delivered.at(-1), value);
+        const cliConfig = configurations.at(-1) as any;
+        assert.match(cliConfig.input, /GH_TOKEN/);
+        assert.match(cliConfig.input, /--request-header/);
+        const selection = cliConfig.environment.files.find(
+          (item: any) => item.path === "/workspace/lux-cli/selection.json",
+        );
+        assert.deepEqual(
+          JSON.parse(Buffer.from(selection.data, "base64").toString()),
+          ["gh@2.106.0", "stripe@1.55.15", "jq@1.8.2"],
+        );
+        assert.match(
+          cliConfig.environment.setup_commands[0].command,
+          /^env -i /,
+        );
+        assert(!JSON.stringify(cliConfig).includes(value));
+
         await retainNativeArtifacts(
           store,
           await store.get("run", run.id),
@@ -504,7 +540,10 @@ export async function verifyApiTokenJourney({
     } finally {
       try {
         for (const run of await store.list("run")) {
-          if (!["completed", "stopped", "failed"].includes(run.state)) {
+          if (
+            !run.completedAt &&
+            !["completed", "stopped", "failed"].includes(run.state)
+          ) {
             await command(store, run.id, "stop");
             for (
               let attempt = 0;
