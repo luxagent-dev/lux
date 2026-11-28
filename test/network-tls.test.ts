@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("pinned HTTPS connections verify the original hostname", async () => {
+test("HTTPS and hosted control honor proxies, address checks, and TLS hostnames", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-tls-"));
   const certificate = join(directory, "certificate.pem"),
     key = join(directory, "key.pem");
@@ -50,6 +50,20 @@ test("pinned HTTPS connections verify the original hostname", async () => {
       } finally {await new Promise(done=>server.close(done));}
     `,
       ],
+      {
+        env: {
+          ...process.env,
+          LUX_RUNTIME: "hosted",
+          NODE_EXTRA_CA_CERTS: certificate,
+          LUX_TLS_KEY: key,
+        },
+        timeout: 20000,
+        stdio: "pipe",
+      },
+    );
+    execFileSync(
+      process.execPath,
+      ["--dns-result-order=ipv4first", "test/network-proxy-fixture.ts"],
       {
         env: {
           ...process.env,
