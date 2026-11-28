@@ -130,6 +130,26 @@ test("failed source trees require an explicit bounded retry", async () => {
   );
 });
 
+// A failed merge tree is not the pinned source: syncing main must admit a
+// new source, while an unchanged source must retain its bounded retry policy.
+test("a corrected dev source is admitted when it matches a failed merge tree", async () => {
+  const f = fixture();
+  f.state.entries.push({
+    number: 9,
+    devSha: sha("b"),
+    head: sha("b"),
+    phase: "failed",
+    attempts: 2,
+    candidate: { tree: sha("3") },
+  });
+  f.moveDev(sha("c"), sha("3"));
+  const result = await scheduleBatch(f.cloud, f.state);
+  assert.equal(result.state, "submitted");
+  assert.equal(result.devSha, sha("c"));
+  assert.equal(f.pulls[0].head.sha, sha("c"));
+  assert.equal(f.state.entries[0].attempts, 2);
+});
+
 test("admission resumes after branch creation and refuses a changed pinned branch", async () => {
   const f = fixture(),
     branch = `lux-queue/batch/${sha("b")}`;
