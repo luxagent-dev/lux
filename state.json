@@ -5672,7 +5672,8 @@
     "phase": "blocked",
     "passed": false,
     "cleanupComplete": false,
-    "error": "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release."
+    "error": "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release.",
+    "alertId": 141092172587
   },
   "deployed": {
     "requestedAt": "2026-11-28T16:50:22.602Z",
