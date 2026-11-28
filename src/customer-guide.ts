@@ -60,6 +60,30 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/projects/{id}/files",
+      "read",
+      "List uploaded file names, IDs, sizes and SHA-256 hashes.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/files",
+      "write",
+      "Upload {fileId:UUID,name,contentBase64}. Maximum 1 MiB per file, 10 per project and 20 per account. Reuse the same ID and body after a lost response. Select up to four IDs in agent.inputFiles. Hosted agents receive them under /workspace/inputs/<id>/<name>.",
+    ],
+    [
+      "DELETE",
+      "/projects/{id}/files",
+      "cleanup",
+      "Remove {fileId} after project runs and cleanup finish.",
+    ],
+    [
+      "GET",
+      "/files/{id}",
+      "read",
+      "Download a private file as {id,name,size,sha256,contentBase64}. Decode base64 to obtain the original bytes.",
+    ],
+    [
+      "GET",
       "/operator/health",
       "observe",
       "Read bounded platform progress, backlog ages and affected run/attempt IDs. Requires a platform operator and observe scope.",

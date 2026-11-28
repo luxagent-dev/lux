@@ -1,4 +1,5 @@
 import { reencryptApiCredentials } from "../src/api-credentials.ts";
+import { reencryptFiles } from "../src/project-files.ts";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { ensure } from "../src/domain.ts";
 
@@ -8,9 +9,12 @@ import { ensure } from "../src/domain.ts";
 const owner = process.argv[2];
 ensure(owner, "Provide the account owner to rotate.");
 try {
-  console.log(
-    JSON.stringify(await reencryptApiCredentials(new PostgresStore(owner))),
-  );
+  const store = new PostgresStore(owner);
+  const result = await store.transaction(async () => ({
+    ...(await reencryptApiCredentials(store)),
+    filesRotated: (await reencryptFiles(store)).rotated,
+  }));
+  console.log(JSON.stringify(result));
 } finally {
   await database().end();
 }
