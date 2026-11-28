@@ -20,3 +20,14 @@ await build({
   external: ["playwright"],
   logLevel: "warning",
 });
+
+await build({
+  entryPoints: ["src/cli-installer.ts"],
+  outfile: "dist/cli-installer.cjs",
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "cjs",
+  minify: true,
+  logLevel: "warning",
+});

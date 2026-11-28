@@ -377,8 +377,8 @@ export async function enqueue(
       409,
     );
     ensure(
-      !local || !agent.inputFiles?.length,
-      "Uploaded files require OpenAI-hosted execution.",
+      !local || (!agent.inputFiles?.length && !agent.software?.clis?.length),
+      "Uploaded files and selected CLIs require OpenAI-hosted execution.",
       409,
     );
     await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
@@ -768,7 +768,7 @@ export async function continueRun(
     );
     ensure(
       !local || !run.snapshot.agent.inputFiles?.length,
-      "Uploaded files require OpenAI-hosted execution.",
+      "Uploaded files and selected CLIs require OpenAI-hosted execution.",
       409,
     );
     await requireSelectedInputFiles(
