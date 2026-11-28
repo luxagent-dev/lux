@@ -1,3 +1,4 @@
+import { isDefaultScope } from "./scope.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
@@ -38,6 +39,14 @@ export async function runCodexLocal(input: {
   localProvider?: string;
   model?: string;
 }) {
+  const restricted =
+    !isDefaultScope(input.agent.rules) ||
+    input.agent.strictBrowserScope ||
+    input.agent.requireCleanup;
+  ensure(
+    !restricted || (!input.agent.software && input.agent.mcpTools.length === 0),
+    "Locked HTTP/browser runs cannot enable CLI or external MCP tools. Those tools have independent network access. Use Lux’s HTTP and browser tools for this run.",
+  );
   const { directory } = input;
   const reportSchema = localReportSchema.extend({
     findings: localReportSchema.shape.findings.max(input.agent.maxFindings),
