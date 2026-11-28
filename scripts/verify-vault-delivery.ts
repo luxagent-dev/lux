@@ -68,10 +68,14 @@ const save = () =>
   );
 async function diagnostics(id: string) {
   const safe = (value: unknown) =>
-    redact(JSON.stringify(value), [process.env.OPENAI_API_KEY!, token]).slice(
-      0,
-      8000,
-    );
+    redact(
+      JSON.stringify(value),
+      [
+        process.env.OPENAI_API_KEY!,
+        token,
+        process.env.LUX_TEST_GITHUB_TOKEN || "",
+      ].filter(Boolean),
+    ).slice(0, 8000);
   try {
     const current = await api.retrieve(id, false);
     receipt.sessionStatus = current.status;
