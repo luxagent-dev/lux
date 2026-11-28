@@ -546,6 +546,7 @@ export interface Run extends RecordBase {
   cleanPasses: number;
   discoveryVersion: number;
   completionRequested?: boolean;
+  apiVault?: { state: "creating" | "ready" | "deleted"; id?: string };
   sessionCreating?: boolean;
   remoteClosed?: boolean;
   toolCalls?: number;

@@ -275,7 +275,7 @@ export async function deleteOpenAIKey(store: PostgresStore) {
 }
 export async function eraseDeletedAccountKey(store: PostgresStore) {
   await store.query(
-    `UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed) AND NOT EXISTS (SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data ? 'completedAt'))`,
+    `UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed) AND NOT EXISTS (SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND data->'apiVault' IS NOT NULL AND data#>>'{apiVault,state}'<>'deleted') AND NOT EXISTS (SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data ? 'completedAt'))`,
     [store.owner],
   );
 }

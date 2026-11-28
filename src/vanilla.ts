@@ -1,3 +1,7 @@
+import { prepareRunVault, deleteRunVault } from "./run-vault.ts";
+import type { ApiCredentialMetadata } from "./api-credentials.ts";
+import { apiCredentialVariable } from "./api-credentials.ts";
+import { runFinished } from "./run-transitions.ts";
 import { nativeBrowserToken } from "./native-browser-access.ts";
 import { log } from "./operational-logs.ts";
 import { findingResolutions } from "./fix-check.ts";
@@ -119,6 +123,9 @@ async function attachSession(
 
 async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   if (run.sessionCreating) {
+    // Another dispatch may still be uploading this attempt's credentials.
+    // Startup expiry or Stop moves it to cleanup; reconciliation never creates.
+    if (run.apiVault?.state === "creating") return;
     const found = await api.findAttempt(
       run.sessionAttempt!,
       Date.parse(run.createdAt),
@@ -169,7 +176,16 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       });
       return;
     }
+    for (const name of run.snapshot.agent.apiCredentials || [])
+      ensure(
+        !Object.hasOwn(credentials, apiCredentialVariable(name)),
+        "A configured credential conflicts with a selected API token.",
+        409,
+      );
     return store.update("run", run.id, {
+      ...(run.snapshot.agent.apiCredentials?.length
+        ? { apiVault: { state: "creating" as const } }
+        : {}),
       sessionCreating: true,
       sessionAttempt: attempt,
       vanillaStartedAt: new Date().toISOString(),
@@ -180,6 +196,37 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   });
   if (!claimed) return;
   run = claimed;
+  let tokenAccess: ApiCredentialMetadata[] = [];
+  if (run.apiVault) {
+    try {
+      const prepared = await prepareRunVault(store, run, api);
+      run = prepared.run;
+      tokenAccess = prepared.credentials;
+    } catch {
+      const current = await store.get("run", run.id);
+      if (runFinished(current)) return;
+      const failed = await store.update("run", run.id, {
+        state: "stopping",
+        sessionCreating: false,
+        stopReason: "API token setup failed",
+        error: "OpenAI could not prepare the selected API tokens.",
+      });
+      return finish(store, { ...failed, apiVault: current.apiVault }, api);
+    }
+  }
+  const current = await store.get("run", run.id);
+  if (["stopping", "cleaning"].includes(current.state)) {
+    const stopped = await store.update("run", run.id, {
+      sessionCreating: false,
+    });
+    return finish(store, stopped, api);
+  }
+  if (current.state === "pausing") {
+    await store.update("run", run.id, { sessionCreating: false });
+    await deleteRunVault(store, current, api);
+    return;
+  }
+  if (current.state !== "queued" || !current.sessionCreating) return;
   if (run.execution === "openai_hosted")
     await store.query(
       "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region='openai'",
@@ -195,6 +242,10 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     : [];
   const input = [
     nativeTask(run),
+    ...tokenAccess.map(
+      (credential) =>
+        `API token ${JSON.stringify(credential.name)}: use $${credential.variable} unchanged in HTTPS headers to ${credential.hosts.join(", ")}. This is a provider placeholder, not signing material.`,
+    ),
     prior.length ? `Previously saved findings: ${JSON.stringify(prior)}` : "",
     login
       ? "Saved test login is available through browser sign-in and LUX_TEST_USERNAME/LUX_TEST_PASSWORD in the environment."
@@ -211,6 +262,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       run.model,
       run.snapshot.agent.systemPrompt,
       {
+        ...(run.apiVault?.id ? { vaultIds: [run.apiVault.id] } : {}),
         credentials: {
           ...credentials,
           ...Object.fromEntries(
@@ -257,12 +309,20 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
         "UPDATE lux_reservations SET machine_started_at=NULL,machine_stopped_at=NULL WHERE owner=$1 AND attempt_id=$2 AND worker_region='openai'",
         [store.owner, attempt],
       );
-      await complete(
-        store,
-        run,
-        "failed",
-        "OpenAI could not start the hosted agent.",
-      );
+      if (!run.apiVault)
+        return complete(
+          store,
+          run,
+          "failed",
+          "OpenAI could not start the hosted agent.",
+        );
+      const failed = await store.update("run", run.id, {
+        state: "stopping",
+        sessionCreating: false,
+        stopReason: "Hosted agent setup failed",
+        error: "OpenAI could not start the hosted agent.",
+      });
+      await finish(store, failed, api);
     }
     // A network error can mean the session exists. Reconcile by attempt ID.
   }
@@ -270,7 +330,11 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
 
 async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
   if (!run.sessionId) {
-    if (run.sessionCreating && run.sessionAttempt) {
+    if (
+      run.sessionCreating &&
+      run.sessionAttempt &&
+      run.apiVault?.state !== "creating"
+    ) {
       const found = await api.findAttempt(
         run.sessionAttempt,
         Date.parse(run.createdAt),
@@ -281,7 +345,16 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       }
       return;
     }
-    await complete(store, run, "stopped");
+    if (!(await deleteRunVault(store, run, api))) return;
+    await complete(
+      store,
+      run,
+      ["API token setup failed", "Hosted agent setup failed"].includes(
+        run.stopReason || "",
+      )
+        ? "blocked"
+        : "stopped",
+    );
     return;
   }
   const cleanupAttempts = (run.nativeCleanupAttempts || 0) + 1;
@@ -352,6 +425,7 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       if (!(error instanceof APIError) || error.status !== 404) throw error;
     }
   }
+  if (!(await deleteRunVault(store, run, api))) return;
   const outstanding = (await store.forRun("resource", run.id)).filter(
     (resource) => resource.state !== "complete",
   );
@@ -423,6 +497,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         return;
       }
     }
+    if (!run.sessionId && !(await deleteRunVault(store, run, api))) return;
     await store.transaction(async () => {
       if ((await store.get("run", run.id)).state !== "pausing") return;
       await store.update("run", run.id, { state: "paused" });
