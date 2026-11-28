@@ -571,7 +571,7 @@ async function dispatchCurrent(
       log.error("Evidence retention needs another attempt.", error);
     }
   const deleted = await pool.query(
-    "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND value IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) LIMIT 20",
+    "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND (value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner)) AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) ORDER BY updated_at,owner LIMIT 20",
   );
   for (const row of deleted.rows)
     await eraseDeletedAccountKey(new PostgresStore(row.owner));

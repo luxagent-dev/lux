@@ -59,12 +59,16 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
   const next = installationAuthorization(cookie, "clerk:alice", state, "12");
   assert.equal(new URL(next.url).searchParams.get("state"), state);
   const queries: unknown[][] = [];
-  const store = new PostgresStore("clerk:alice", {
-    query: async (_sql: string, values: unknown[]) => {
+  const store = {
+    owner: "clerk:alice",
+    transaction: async (run: () => Promise<unknown>) => run(),
+    query: async (sql: string, values: unknown[]) => {
+      if (sql.includes("FROM lux_openai_keys"))
+        return { rows: [], rowCount: 0 };
       queries.push(values);
       return { rows: [], rowCount: 1 };
     },
-  } as unknown as Pool);
+  } as unknown as PostgresStore;
   let userHasInstallation = false;
   globalThis.fetch = async (input) => {
     const target = String(input);
