@@ -5966,7 +5966,7 @@
       "number": 461,
       "head": "815f42b967e129bf17d7ad187c2f588fa943b240",
       "devSha": "815f42b967e129bf17d7ad187c2f588fa943b240",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-11-28T22:52:35.773Z",
       "requestedAt": "2026-11-28T22:51:51.000Z",
       "separateRelease": true,
@@ -5978,7 +5978,10 @@
         "base": "8ebc526e6b64b1683906ddd3976904406a175fcc",
         "head": "815f42b967e129bf17d7ad187c2f588fa943b240",
         "branch": "lux-queue/candidate/461-815f42b967e1-8ebc526e6b64"
-      }
+      },
+      "integrationRunId": 46198903027,
+      "integrationConclusion": "failure",
+      "error": "Integration checks failed."
     }
   ],
   "release": null,
