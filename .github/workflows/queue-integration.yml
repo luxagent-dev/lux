@@ -1,5 +1,5 @@
 name: Queue integration
-run-name: Integrate ${{ inputs.candidate }} attempt ${{ inputs.attempt }}
+run-name: ${{ inputs.validate_main && format('Validate main {0}', inputs.candidate) || format('Integrate {0} attempt {1}', inputs.candidate, inputs.attempt) }}
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +9,10 @@ on:
       candidate:
         required: true
         type: string
+      validate_main:
+        description: Run the full suite on main
+        type: boolean
+        default: false
 concurrency:
   group: lux-queue-integration
   queue: max
@@ -21,7 +25,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - suite: core
+          - suite: runtime
+            shard: 0
+          - suite: unit
             shard: 0
           - suite: browser
             shard: 1
@@ -38,6 +44,7 @@ jobs:
       - name: Validate the candidate identity
         env:
           CANDIDATE: ${{ inputs.candidate }}
+          VALIDATE_MAIN: ${{ inputs.validate_main }}
           QUEUE_ATTEMPT: ${{ inputs.attempt }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -46,6 +53,12 @@ jobs:
           import {execFileSync} from 'node:child_process';
           assert.match(process.env.CANDIDATE,/^[a-f0-9]{40}$/);
           assert.match(process.env.QUEUE_ATTEMPT,/^[12]$/);
+          assert.equal(process.env.GITHUB_REPOSITORY,'gholtzap/lux');
+          assert.equal(process.env.GITHUB_REF,'refs/heads/main');
+          if(process.env.VALIDATE_MAIN==='true') {
+            assert.equal(process.env.CANDIDATE,process.env.GITHUB_SHA,'Manual validation requires the dispatched main commit');
+            process.exit(0);
+          }
           const file=JSON.parse(execFileSync('gh',['api','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8'}));
           const state=JSON.parse(Buffer.from(file.content,'base64').toString());
           assert(state.entries.some(e=>e.phase==='testing' && e.candidate.sha===process.env.CANDIDATE && (e.attempts||1)===Number(process.env.QUEUE_ATTEMPT)),'The candidate is not admitted to the queue');
@@ -58,7 +71,7 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/dependencies
       - name: Restore the Next.js compiler cache
-        if: matrix.suite == 'core'
+        if: matrix.suite == 'runtime'
         id: next-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -70,13 +83,13 @@ jobs:
       - run: scripts/ci-clean-local.sh
       - run: node scripts/local.ts test-${{ matrix.suite }}
       - name: Save the Next.js compiler cache
-        if: matrix.suite == 'core' && always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
+        if: matrix.suite == 'runtime' && always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .next/cache
           key: ${{ steps.next-cache.outputs.cache-primary-key }}
       - name: Require payment and cleanup receipts
-        if: matrix.suite == 'core'
+        if: matrix.suite == 'unit'
         run: |
           node --input-type=module - <<'JS'
           import assert from 'node:assert/strict';
@@ -90,7 +103,7 @@ jobs:
           assert.equal((await read('prepaid-settlement')).laterRunSettled, true);
           JS
       - name: Save the checked worker and source receipt
-        if: matrix.suite == 'core'
+        if: matrix.suite == 'runtime'
         env:
           CANDIDATE: ${{ inputs.candidate }}
           QUEUE_ATTEMPT: ${{ inputs.attempt }}
@@ -109,7 +122,7 @@ jobs:
           await writeFile('receipt.json',JSON.stringify(receipt,null,2)+'\n');
           JS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: matrix.suite == 'core'
+        if: matrix.suite == 'runtime'
         with:
           name: queue-worker-${{ inputs.candidate }}
           overwrite: true
@@ -119,7 +132,7 @@ jobs:
           compression-level: 0
           retention-days: 1
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: matrix.suite == 'core'
+        if: matrix.suite == 'runtime'
         with:
           name: queue-receipt-${{ inputs.candidate }}
           overwrite: true
@@ -133,6 +146,7 @@ jobs:
         if: always()
         run: node scripts/ci-budget.mjs
         env:
+          CI_VALIDATION_RESULT: ${{ job.status }}
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
