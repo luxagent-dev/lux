@@ -1117,57 +1117,18 @@ test("secrets are removed before storage and redirects are not followed", async 
     await s.close();
   }
 });
-test("coverage completion requires fresh evidence in a second pass", async () => {
+test("testing finishes honestly without mandatory discovery passes", async () => {
   const s = await setup();
   try {
     s.store.update("run", s.run.id, {
       snapshot: { ...s.run.snapshot, agent: { ...s.agent, mode: "coverage" } },
     });
-    const e = await s.runner.executor.http(s.run, {
-      url: "/api/correct/login",
-      method: "POST",
-      body: "{}",
-      identity: "a",
-    });
-    await s.runner.tool(s.run, "coverage", {
-      key: "invalid-login",
-      description: "Invalid credentials return 401",
-      status: "passed",
-      evidenceIds: [e.id],
-    });
     await s.runner.tool(s.run, "finish", {
-      summary: "Pass one",
-      discoveryComplete: true,
+      summary: "No qualifying bugs found in the tested login flow.",
     });
-    assert.equal(s.run.completionRequested, undefined);
-    await assert.rejects(
-      s.runner.tool(s.run, "finish", {
-        summary: "Pass two",
-        discoveryComplete: true,
-      }),
-      /fresh evidence/,
-    );
-    const second = await s.runner.executor.http(s.run, {
-      url: "/api/correct/login",
-      method: "POST",
-      body: "{}",
-      identity: "a",
-    });
-    await s.runner.tool(s.run, "coverage", {
-      key: "invalid-login",
-      description: "The second check also returned 401 for invalid credentials",
-      status: "passed",
-      evidenceIds: [second.id],
-    });
-    await s.runner.tool(s.run, "finish", {
-      summary: "Pass two with fresh evidence",
-      discoveryComplete: true,
-    });
-    assert.equal(
-      s.store.get("run", s.run.id).completionRequested,
-      true,
-      "Updating the result description for the same journey must not restart discovery",
-    );
+    assert.equal(s.run.completionRequested, true);
+    assert.equal(s.store.forRun("finding", s.run.id).length, 0);
+    assert.equal(s.run.cleanPasses, 0);
   } finally {
     await s.close();
   }
@@ -1951,7 +1912,6 @@ test("browser dependencies load outside path rules without consuming actions; re
       status: "passed",
       evidenceIds: [e.id],
     });
-    await s.runner.requireRecordedCoverage(s.run);
     await executor.browserAction(s.run, { identity: "open", action: "reload" });
     assert.equal(
       scriptRequests,
@@ -2117,15 +2077,15 @@ test("browser dependencies load outside path rules without consuming actions; re
   }
 });
 
-test("first-bug mode keeps testing when a clean checklist has no confirmed finding", async () => {
+test("first-bug mode accepts an honest no-finding result", async () => {
   const s = await setup();
   try {
     const result = await s.runner.tool(s.run, "finish", {
       summary: "No confirmed defects found",
       discoveryComplete: true,
     });
-    assert.match(JSON.stringify(result), /first confirmed bug/);
-    assert.equal(s.run.completionRequested, undefined);
+    assert.match(JSON.stringify(result), /Testing finished/);
+    assert.equal(s.run.completionRequested, true);
     assert.equal(s.run.state, "running");
   } finally {
     await s.close();
@@ -2157,41 +2117,26 @@ test("first-bug mode can report lost access after useful checks pass", async () 
   }
 });
 
-test("first-bug idle turns continue with bounded retries and unchanged limits", async () => {
+test("an incomplete idle turn does not trigger more paid investigation", async () => {
   const s = await setup();
   try {
-    let turn = 0,
-      messages = 0;
+    let messages = 0;
     s.api.latestTurn = async () =>
-      ({ id: `turn-${turn}`, status: "completed" }) as NonNullable<
+      ({ id: "finished", status: "completed" }) as NonNullable<
         Awaited<ReturnType<AgentsAPI["latestTurn"]>>
       >;
     s.api.message = async () => {
       messages++;
     };
     const deadline = s.run.deadline;
-    for (turn = 0; turn < 3; turn++) {
-      await s.runner.step(s.run.id);
-      await s.runner.step(s.run.id);
-      assert.equal(
-        messages,
-        turn + 1,
-        "An old idle turn cannot trigger another send",
-      );
-      assert.equal(s.run.state, "running");
-    }
-    s.store.update("run", s.run.id, { actions: 1 });
     await s.runner.step(s.run.id);
-    assert.equal(messages, 4, "Real test progress resets the retry allowance");
-    for (turn = 4; turn < 7; turn++) await s.runner.step(s.run.id);
-    assert.equal(messages, 6);
-    assert.equal(s.run.state, "blocked", "No-progress turns are bounded");
+    assert.equal(messages, 0);
+    assert.equal(s.run.state, "blocked");
     assert.equal(s.run.deadline, deadline);
   } finally {
     await s.close();
   }
 });
-
 test("public dependency headers omit credentials and private referrer paths", () => {
   const headers = {
     authorization: "Bearer private",

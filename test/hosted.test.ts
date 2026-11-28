@@ -1725,19 +1725,6 @@ test(
         body: "{}",
         identity: "control",
       });
-      await assert.rejects(
-        () => runner!.requireRecordedCoverage(current, [observed]),
-        /correct\/login/,
-      );
-      // Older rows have no method in their metadata. Read their verified S3 body.
-      await pool.query(
-        "UPDATE lux_records SET data=jsonb_set(data,'{action}','{}') WHERE owner=$1 AND kind='evidence' AND id=$2",
-        [owner, control.id],
-      );
-      await assert.rejects(
-        () => runner!.requireRecordedCoverage(current, [observed]),
-        /correct\/login/,
-      );
       await runner.tool(current, "coverage", {
         key: "control",
         description: "Expected rejection",

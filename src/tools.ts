@@ -108,7 +108,10 @@ export const schemas = {
     assertion: assertionSchema,
   }),
   verdict: verdictSchema,
-  finish: z.object({ summary: line, discoveryComplete: z.boolean() }),
+  finish: z.object({
+    summary: line,
+    discoveryComplete: z.boolean().optional(),
+  }),
   report_blocker: z.object({ reason: line }),
 };
 export type ToolName = keyof typeof schemas;
@@ -135,7 +138,7 @@ const descriptions: Record<ToolName, string> = {
   verdict:
     "Verifier only: confirm, reject, or leave unresolved. A confirmed verdict must include actual and steps based only on the independent reproduction; these replace the candidate text in the final report. Correct any candidate error, include relevant tested versions, and state when behavior changes across attempts. Compare known findings by affected operation, conditions, expected behavior and actual failure. Similar titles, URLs or assertions alone do not prove a duplicate. For a matching defect supply duplicateOf, duplicateReason and knownFindingsRevision; otherwise confirm a distinct bug with the revision. If reviewRequired is returned, compare the new history and resubmit using saved evidence. Confirmation needs a new failing execution from a separate identity context. Do not repeat harmful actions; leave unresolved when a safe replay is unavailable.",
   finish:
-    "Record completion of the assigned coverage pass. Cannot complete with planned, blocked, or unresolved work. Coverage mode requires two clean discovery passes.",
+    "Finish testing with a factual summary. Explain what was tested and any limits when no bug was found. Findings awaiting review must be resolved first.",
   report_blocker:
     "Pause this run when access, expected behavior, or a required dependency prevents further testing. Preserve evidence and explain the exact needed action.",
 };
