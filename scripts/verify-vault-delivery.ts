@@ -46,7 +46,9 @@ assert(
 assert(!cleanupOnly || previous, "No qualification receipt to clean up.");
 const api = new AgentsAPI(process.env.OPENAI_API_KEY);
 const attempt = cleanupOnly ? (previous!.attempt as string) : randomUUID(),
-  token = randomUUID();
+  token = qualifyClis
+    ? "sk_test_lux_" + randomUUID().replaceAll("-", "")
+    : randomUUID();
 const hash = createHash("sha256").update(token).digest("hex");
 const bearerHash = createHash("sha256")
   .update("Bearer " + token)
@@ -226,11 +228,11 @@ const gh=cp.execFileSync('/workspace/lux-cli/bin/gh',ghArgs,{encoding:'utf8',tim
 assert.equal(Number(gh.trim()),${githubId});
 result.github={command:'gh api repos/gholtzap/lux --jq .id',exitCode:0,output:gh.trim(),placeholderOnly:true};
 result.step='stripe';
-const stripeArgs=['--api-key','sk_test_lux_placeholder','--api-base','https://httpbingo.org','get','/v1/../headers','--request-header','Authorization: Bearer '+process.env.${variable}];
-const output=cp.execFileSync('/workspace/lux-cli/bin/stripe',stripeArgs,{encoding:'utf8',timeout:25000,maxBuffer:50000});
-const response=JSON.parse(output);const header=Object.entries(response.headers).find(([key])=>key.toLowerCase()==='authorization')?.[1];
-const value=Array.isArray(header)?header[0]:header;assert.equal(hash(value),'${bearerHash}');
-result.stripe={command:'stripe get /v1/../headers --request-header Authorization: Bearer [provider placeholder]',exitCode:0,approvedHostReceivedToken:true,dummyValidationKey:true};
+const stripeArgs=['--api-key','sk_test_lux_placeholder','get','/v1/balance','--request-header','Authorization: Bearer '+process.env.${variable}];
+const stripe=cp.spawnSync('/workspace/lux-cli/bin/stripe',stripeArgs,{encoding:'utf8',timeout:25000,maxBuffer:50000});
+assert.equal(stripe.status,1);assert(stripe.stderr.includes('status=401'));
+assert(stripe.stderr.includes('${"sk_test_" + "*".repeat(token.length - 12) + token.slice(-4)}'));
+result.stripe={command:'stripe get /v1/balance --request-header Authorization: Bearer [provider placeholder]',exitCode:1,httpStatus:401,receivedSyntheticKey:true,dummyValidationKey:true,expectedInvalidKey:true};
 result.passed=true;result.step='complete';
 } catch(error) {result.error=error.message;process.exitCode=1;}
 finally {fs.mkdirSync('/workspace/outputs',{recursive:true});fs.writeFileSync('/workspace/outputs/vault-proof.json',JSON.stringify(result));console.log(JSON.stringify(result));}`;
@@ -287,7 +289,10 @@ try {
         type: "environment_variable",
         secret_name: variable,
         secret_value: token,
-        networking: { type: "limited", allowed_hosts: ["httpbingo.org"] },
+        networking: {
+          type: "limited",
+          allowed_hosts: qualifyClis ? ["api.stripe.com"] : ["httpbingo.org"],
+        },
       },
     });
     if (qualifyClis)

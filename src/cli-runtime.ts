@@ -24,7 +24,16 @@ export function cliRuntime(ids: CliId[] = []) {
   };
 }
 export function cliInstructions(ids: CliId[] = []) {
-  return ids.length
-    ? `Selected CLIs are installed at ${CLI_BIN}: ${ids.join(", ")}. Check /workspace/outputs/cli-setup.json before testing and copy it to /workspace/outputs/cli-installed.json for the run evidence. Installation failure is a blocker. Use the installed absolute paths; do not upgrade or install replacements. Use command://program/ as the finding surface for a selected CLI. Use only the selected saved API token placeholders listed in this task. For gh API commands, set GH_TOKEN to the appropriate GitHub token placeholder for that command; do not run gh auth login or persist it in config. For Stripe API request commands, use --api-key sk_test_lux_placeholder --request-header "Authorization: Bearer $TOKEN_VARIABLE", replacing TOKEN_VARIABLE with the selected Stripe token variable. The dummy key only satisfies local key-format validation; the header carries the provider placeholder. This supports request commands, not stripe login or listen. Do not use real credentials as command arguments, print authentication headers, or copy credentials into outputs.`
-    : "";
+  if (!ids.length) return "";
+  return [
+    `Selected CLIs are installed at ${CLI_BIN}: ${ids.join(", ")}. Read /workspace/outputs/cli-setup.json and copy it to /workspace/outputs/cli-installed.json for run evidence. Installation failure is a blocker. Use the installed versions and command://program/ finding surfaces.`,
+    ids.some((id) => id.startsWith("gh@"))
+      ? "For gh API requests, assign the selected GitHub token placeholder to GH_TOKEN for the command. Use the token variables listed in this task. Do not run gh auth login or persist credentials in config."
+      : "",
+    ids.some((id) => id.startsWith("stripe@"))
+      ? 'For Stripe API requests, use --api-key sk_test_lux_placeholder --request-header "Authorization: Bearer $TOKEN_VARIABLE" with the selected Stripe token variable. The dummy key satisfies local format validation; the header uses the provider placeholder. Stripe login and listen are unsupported.'
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
