@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { preAcceptanceCheckpoint } from "./queue-reconcile.mjs";
 export const acceptanceRunLimitCents = 25;
 export const acceptanceRunLimitMicros = acceptanceRunLimitCents * 10000;
 const legacyAcceptanceRunLimitMicros = 100000;
@@ -68,15 +69,36 @@ export function batchAcceptanceUsedMicros(state) {
       knownCost;
     const deferred =
       release.phase === "deferred" && release.cleanupComplete === true;
-    const used = deferred
-      ? 0
-      : settled
-        ? cost
-        : Math.max(reserved, knownCost ? cost : 0);
+    const setup = release.receipt?.setupFailure;
+    const unstarted =
+      release.phase === "failed" &&
+      release.passed === false &&
+      release.cleanupComplete === true &&
+      !paid &&
+      ["sha", "mainSha", "tree"].every(
+        (key) =>
+          typeof release[key] === "string" &&
+          /^[a-f0-9]{40}$/.test(release[key]),
+      ) &&
+      (preAcceptanceCheckpoint(release, release.outcome) ||
+        (setup?.owner === release.owner &&
+          setup.attempt === 1 &&
+          Number.isSafeInteger(setup.jobId) &&
+          setup.jobId > 0 &&
+          Number.isSafeInteger(setup.failedStep?.number) &&
+          setup.failedStep.number > 0 &&
+          typeof setup.failedStep.name === "string" &&
+          setup.failedStep.name.length > 0));
+    const used =
+      deferred || unstarted
+        ? 0
+        : settled
+          ? cost
+          : Math.max(reserved, knownCost ? cost : 0);
     // Copies of one owner can occur on several PRs and on the active/deployed
     // records. Only confirmed final evidence can reduce its reservation.
     const previous = owners.get(release.owner);
-    const final = settled || deferred;
+    const final = settled || deferred || unstarted;
     if (previous === undefined || (final && !previous.final))
       owners.set(release.owner, { used, final });
     else if (final === previous.final)
