@@ -64,6 +64,19 @@ globalThis.fetch = async (input, init) => {
   }
   if (request.url.startsWith("https://api.openai.com/")) {
     if (
+      process.env.LUX_TEST_PROVIDER_ORIGIN &&
+      request.headers.get("authorization") === "Bearer sk-test-operations"
+    ) {
+      const origin = new URL(process.env.LUX_TEST_PROVIDER_ORIGIN);
+      if (origin.protocol !== "http:" || origin.hostname !== "127.0.0.1")
+        throw Error("Use the local operations provider fixture.");
+      const remote = new URL(request.url);
+      return originalFetch(
+        new Request(new URL(remote.pathname + remote.search, origin), request),
+      );
+    }
+
+    if (
       request.method !== "GET" ||
       !request.url.endsWith("/models/gpt-6.2-sol")
     )

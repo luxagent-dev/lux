@@ -1,3 +1,4 @@
+import { recordNativeProgress } from "./operation-backlog.ts";
 import { prepareRunVault, deleteRunVault } from "./run-vault.ts";
 import type { ApiCredentialMetadata } from "./api-credentials.ts";
 import { apiCredentialVariable } from "./api-credentials.ts";
@@ -730,11 +731,17 @@ export async function reconcileVanillaRun(
     409,
   );
   await store.update("run", run.id, { vanillaCheckedAt: Date.now() });
-  return observe(
-    "dispatch",
-    { runId: run.id, state: run.state, phase: run.phase },
-    () => step(store, run, injectedAPI),
-  );
+  try {
+    await observe(
+      "dispatch",
+      { runId: run.id, state: run.state, phase: run.phase },
+      () => step(store, run, injectedAPI),
+    );
+  } catch (error) {
+    await recordNativeProgress(store, run.id, false);
+    throw error;
+  }
+  await recordNativeProgress(store, run.id, true);
 }
 
 export async function dispatchVanilla(

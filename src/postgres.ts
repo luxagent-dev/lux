@@ -314,6 +314,13 @@ export class PostgresStore implements Storage {
     const clean = { ...changes } as Record<string, unknown>;
     if (kind === "run" && "state" in changes) {
       const terminal = ["completed", "stopped", "failed"];
+      if (["stopping", "cleaning"].includes(String(changes.state)))
+        clean.stoppingAt = current?.stoppingAt || new Date().toISOString();
+      if (changes.state === "queued" && "continuation" in changes) {
+        clean.stoppingAt = null;
+        clean.nativeLastReconciledAt = null;
+        clean.nativeReconciliationFailures = 0;
+      }
       clean.completedAt =
         terminal.includes(String(changes.state)) ||
         (changes.state === "blocked" &&
