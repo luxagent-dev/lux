@@ -51,6 +51,15 @@ export async function preflight(
             .map((connection) => connection.credentialEnv),
         ].filter((name): name is string => Boolean(name));
   const checks: PreflightCheck[] = [
+    ...(agent.apiCredentials?.length
+      ? [
+          {
+            label: "API tokens",
+            status: "fail" as const,
+            detail: "Hosted API token delivery is not available yet.",
+          },
+        ]
+      : []),
     executionCheck(agent.execution),
     ...(usesLogin(agent.task) && agent.mode !== "vanilla"
       ? [

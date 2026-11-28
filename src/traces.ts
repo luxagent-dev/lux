@@ -1,3 +1,4 @@
+import { openApiCredential } from "./api-credentials.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { unseal } from "./secrets.ts";
 import { APIError, APIConnectionTimeoutError } from "openai";
@@ -614,10 +615,12 @@ export async function modelTraceSecrets(
     )
   ).rows;
   const secrets = credentials.flatMap((row) => {
-    const value = unseal(
-      row.value,
-      `${store.owner}:${run.snapshot.project.id}:${row.name}`,
-    );
+    const context = `${store.owner}:${run.snapshot.project.id}:${row.name}`;
+    if (row.name.startsWith("api:"))
+      return [
+        JSON.parse(openApiCredential(row.value, context)).value as string,
+      ];
+    const value = unseal(row.value, context);
     try {
       const parsed = JSON.parse(value);
       return [
