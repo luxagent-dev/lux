@@ -1,3 +1,4 @@
+import { toolCallPhase } from "./tools.ts";
 import { runFinished } from "./run-transitions.ts";
 import { nativeExecution } from "./native-execution.ts";
 import { nativeBrowserAuthorization } from "./native-browser-access.ts";
@@ -758,7 +759,7 @@ async function providerOperation(
       .parse(args[1]);
     const saved = await store.call(
       run.id,
-      `${run.phase}:${sessionId}`,
+      toolCallPhase(run, sessionId),
       action.call_id,
     );
     ensure(

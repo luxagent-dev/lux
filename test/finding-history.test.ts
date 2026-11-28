@@ -226,7 +226,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
                 evidenceIds: [c.fresh.id],
                 knownFindingsRevision: history.revision,
               }),
-              /verified actual result and reproduction steps/,
+              /reproduced actual result and reproduction steps/,
             );
             await assert.rejects(
               store.finalizeFinding(c.run.id, {
