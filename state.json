@@ -4526,7 +4526,7 @@
       "number": 320,
       "head": "3283307be88d9b86997527bfb43857e7dcde3f94",
       "devSha": "3283307be88d9b86997527bfb43857e7dcde3f94",
-      "phase": "releasing",
+      "phase": "release-failed",
       "queuedAt": "2026-11-28T01:22:45.526Z",
       "separateRelease": false,
       "checkId": 140817367205,
@@ -4541,87 +4541,90 @@
       "integrationRunId": 46092901745,
       "integrationConclusion": "success",
       "mainSha": "4971f036cc1892e4838c249fa822f2cf27c28066",
-      "mergedAt": "2026-11-28T01:33:20.428Z"
+      "mergedAt": "2026-11-28T01:33:20.428Z",
+      "release": {
+        "owner": "46093767289",
+        "sha": "cc97770b583a5aa016d988d8f3515f16691ba274",
+        "mainSha": "4971f036cc1892e4838c249fa822f2cf27c28066",
+        "tree": "886700d31b7179197ab9d35b5b2180becb05dea6",
+        "integrationRunId": 46092901745,
+        "devSha": "3283307be88d9b86997527bfb43857e7dcde3f94",
+        "acceptanceReservedMicros": 250000,
+        "prs": [
+          320
+        ],
+        "heads": [
+          "3283307be88d9b86997527bfb43857e7dcde3f94"
+        ],
+        "selectedAt": "2026-11-28T01:34:35.158Z",
+        "phase": "failed",
+        "receipt": {
+          "sha": "cc97770b583a5aa016d988d8f3515f16691ba274",
+          "execution": "openai_hosted",
+          "url": "https://lux-1m7z2hzul-gholtzaps-projects.vercel.app",
+          "checkRunId": 46092901745,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "4971f036cc1892e4838c249fa822f2cf27c28066",
+          "queueOwner": "46093767289",
+          "tree": "886700d31b7179197ab9d35b5b2180becb05dea6",
+          "deploymentId": "dpl_JCvAcqP9aDxmabMhwWFerP1oGsCS",
+          "promotedAt": "2026-11-28T01:35:48.251Z",
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_JCvAcqP9aDxmabMhwWFerP1oGsCS",
+          "devSha": "3283307be88d9b86997527bfb43857e7dcde3f94",
+          "discord": {
+            "commit": "cc97770b583a5aa016d988d8f3515f16691ba274",
+            "machineId": "8654062a92dd08",
+            "image": "registry.fly.io/lux-gholtzap-workers@sha256:88477a88288809ca504178d8e81a7fc0f63bf8b14dc2c65ae8c0bb26dd833dff",
+            "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+            "sameMachine": true,
+            "sameVolume": true,
+            "cardVerified": true
+          }
+        },
+        "acceptance": {
+          "sha": "cc97770b583a5aa016d988d8f3515f16691ba274",
+          "passed": false,
+          "paymentMethod": "customer_key",
+          "approvedAllowanceCents": 208,
+          "testId": "77c72f20-878b-43c4-91aa-ad7a8d2ba4fa",
+          "projectId": "8255e41c-8c16-477e-8927-6f8bc659c2c9",
+          "agentId": "6a5c1817-4d94-4007-8885-351a0a4cbe2e",
+          "runId": "8172ea3f-f393-42f6-a40c-811a7f9a94da",
+          "runFailure": {
+            "state": "stopping",
+            "stopReason": "Testing blocked",
+            "error": "The configured Lux browser tools remained unavailable after the environment was ready. I could not inspect the homepage or create homepage.png and homepage.txt. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
+            "blockers": [
+              "The configured Lux browser tools remained unavailable after the environment was ready. I could not inspect the homepage or create homepage.png and homepage.txt. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
+            ],
+            "failureContext": "{\n  \"failed_operation\": \"Open the public homepage directly in the configured Lux browser, inspect its heading and navigation, and capture a screenshot.\",\n  \"requested_url\": \"https://luxagent.dev/\",\n  \"available_tool_error\": \"Unavailable. No browser call was possible. The tool discovery result was [].\",\n  \"attempt_sequence\": [\n    \"Searched for browser tools during startup. Discovery returned [].\",\n    \"Waited for the execution environment, which returned status ready.\",\n    \"Searched for browser and screenshot tools after readiness. Discovery returned [].\"\n  ],\n  \"current_browser_url\": \"Unavailable\",\n  \"page_title\": \"Unavailable\",\n  \"failure_screenshot\": \"Unavailable because no browser screenshot tool was exposed.\",\n  \"recorded_at_utc\": \"2026-11-28T01:39:25.556941+00:00\",\n  \"individual_attempt_timestamps\": \"Unavailable\"\n}\n"
+          },
+          "error": "Native acceptance failed: stopping. The configured Lux browser tools remained unavailable after the environment was ready. I could not inspect the homepage or create homepage.png and homepage.txt. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
+          "cleanupComplete": true,
+          "recordsRemoved": true,
+          "estimatedMicros": 61570,
+          "meteringUnknown": false
+        },
+        "outcome": {
+          "owner": "46093767289",
+          "sha": "cc97770b583a5aa016d988d8f3515f16691ba274",
+          "mainSha": "4971f036cc1892e4838c249fa822f2cf27c28066",
+          "tree": "886700d31b7179197ab9d35b5b2180becb05dea6",
+          "attempt": 1,
+          "phase": "accepting",
+          "at": "2026-11-28T01:37:55.127Z"
+        },
+        "cleanupComplete": true,
+        "passed": false,
+        "alertId": 140822342059,
+        "abandonedAt": "2026-11-28T01:41:48.347Z"
+      }
     }
   ],
-  "release": {
-    "owner": "46093767289",
-    "sha": "cc97770b583a5aa016d988d8f3515f16691ba274",
-    "mainSha": "4971f036cc1892e4838c249fa822f2cf27c28066",
-    "tree": "886700d31b7179197ab9d35b5b2180becb05dea6",
-    "integrationRunId": 46092901745,
-    "devSha": "3283307be88d9b86997527bfb43857e7dcde3f94",
-    "acceptanceReservedMicros": 250000,
-    "prs": [
-      320
-    ],
-    "heads": [
-      "3283307be88d9b86997527bfb43857e7dcde3f94"
-    ],
-    "selectedAt": "2026-11-28T01:34:35.158Z",
-    "phase": "failed",
-    "receipt": {
-      "sha": "cc97770b583a5aa016d988d8f3515f16691ba274",
-      "execution": "openai_hosted",
-      "url": "https://lux-1m7z2hzul-gholtzaps-projects.vercel.app",
-      "checkRunId": 46092901745,
-      "promoted": true,
-      "canonicalVerified": true,
-      "mainSha": "4971f036cc1892e4838c249fa822f2cf27c28066",
-      "queueOwner": "46093767289",
-      "tree": "886700d31b7179197ab9d35b5b2180becb05dea6",
-      "deploymentId": "dpl_JCvAcqP9aDxmabMhwWFerP1oGsCS",
-      "promotedAt": "2026-11-28T01:35:48.251Z",
-      "canonicalURL": "https://luxagent.dev",
-      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
-      "canonicalDeploymentId": "dpl_JCvAcqP9aDxmabMhwWFerP1oGsCS",
-      "devSha": "3283307be88d9b86997527bfb43857e7dcde3f94",
-      "discord": {
-        "commit": "cc97770b583a5aa016d988d8f3515f16691ba274",
-        "machineId": "8654062a92dd08",
-        "image": "registry.fly.io/lux-gholtzap-workers@sha256:88477a88288809ca504178d8e81a7fc0f63bf8b14dc2c65ae8c0bb26dd833dff",
-        "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
-        "sameMachine": true,
-        "sameVolume": true,
-        "cardVerified": true
-      }
-    },
-    "acceptance": {
-      "sha": "cc97770b583a5aa016d988d8f3515f16691ba274",
-      "passed": false,
-      "paymentMethod": "customer_key",
-      "approvedAllowanceCents": 208,
-      "testId": "77c72f20-878b-43c4-91aa-ad7a8d2ba4fa",
-      "projectId": "8255e41c-8c16-477e-8927-6f8bc659c2c9",
-      "agentId": "6a5c1817-4d94-4007-8885-351a0a4cbe2e",
-      "runId": "8172ea3f-f393-42f6-a40c-811a7f9a94da",
-      "runFailure": {
-        "state": "stopping",
-        "stopReason": "Testing blocked",
-        "error": "The configured Lux browser tools remained unavailable after the environment was ready. I could not inspect the homepage or create homepage.png and homepage.txt. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
-        "blockers": [
-          "The configured Lux browser tools remained unavailable after the environment was ready. I could not inspect the homepage or create homepage.png and homepage.txt. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)"
-        ],
-        "failureContext": "{\n  \"failed_operation\": \"Open the public homepage directly in the configured Lux browser, inspect its heading and navigation, and capture a screenshot.\",\n  \"requested_url\": \"https://luxagent.dev/\",\n  \"available_tool_error\": \"Unavailable. No browser call was possible. The tool discovery result was [].\",\n  \"attempt_sequence\": [\n    \"Searched for browser tools during startup. Discovery returned [].\",\n    \"Waited for the execution environment, which returned status ready.\",\n    \"Searched for browser and screenshot tools after readiness. Discovery returned [].\"\n  ],\n  \"current_browser_url\": \"Unavailable\",\n  \"page_title\": \"Unavailable\",\n  \"failure_screenshot\": \"Unavailable because no browser screenshot tool was exposed.\",\n  \"recorded_at_utc\": \"2026-11-28T01:39:25.556941+00:00\",\n  \"individual_attempt_timestamps\": \"Unavailable\"\n}\n"
-      },
-      "error": "Native acceptance failed: stopping. The configured Lux browser tools remained unavailable after the environment was ready. I could not inspect the homepage or create homepage.png and homepage.txt. [Failure context](/workspace/outputs/failure-context.json) · [Saved report](/workspace/outputs/report.json)",
-      "cleanupComplete": true,
-      "recordsRemoved": true,
-      "estimatedMicros": 61570,
-      "meteringUnknown": false
-    },
-    "outcome": {
-      "owner": "46093767289",
-      "sha": "cc97770b583a5aa016d988d8f3515f16691ba274",
-      "mainSha": "4971f036cc1892e4838c249fa822f2cf27c28066",
-      "tree": "886700d31b7179197ab9d35b5b2180becb05dea6",
-      "attempt": 1,
-      "phase": "accepting",
-      "at": "2026-11-28T01:37:55.127Z"
-    },
-    "cleanupComplete": true,
-    "passed": false
-  },
+  "release": null,
   "deployed": {
     "owner": "45889996386",
     "sha": "b31bf16af5a7d10cb52975d9a935a618ba16de57",
