@@ -4,7 +4,8 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY package.json bun.lock ./
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
-RUN bun install --frozen-lockfile --production --ignore-scripts
+RUN bun install --frozen-lockfile --production --ignore-scripts \
+    && rm -rf /root/.bun/install/cache
 COPY src ./src
 RUN mkdir -p /data && chown node:node /data
 COPY scripts/discord-entry.ts ./scripts/discord-entry.ts
