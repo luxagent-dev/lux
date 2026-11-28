@@ -1,34 +1,126 @@
+import { externalCheckResults } from "./ci-required-checks.mjs";
+import { setTimeout } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const run = JSON.parse(
-  execFileSync(
-    "gh",
-    [
-      "api",
-      `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
-    ],
-    { encoding: "utf8" },
-  ),
+const mode = process.argv[2] || "integration";
+const budgets = JSON.parse(
+  readFileSync(new URL("ci-budgets.json", import.meta.url), "utf8"),
 );
-const elapsedSeconds = (Date.now() - Date.parse(run.created_at)) / 1000;
+const budget = budgets[mode];
+assert(Object.hasOwn(budgets, mode), "Choose dev, integration, or production.");
 const receipt = {
-  runId: run.id,
-  sourceSha: run.head_sha,
-  createdAt: run.created_at,
-  checkedAt: new Date().toISOString(),
-  elapsedSeconds,
-  budgetSeconds: 600,
-  passed: elapsedSeconds < 600,
+  mode,
+  runId: Number(process.env.GITHUB_RUN_ID),
+  budgetSeconds: budget.maximumSeconds,
+  targetSeconds: budget.targetSeconds,
+  checkedAt: new Date(Date.now()).toISOString(),
+  passed: false,
 };
-mkdirSync("test-results", { recursive: true });
-writeFileSync(
-  "test-results/ci-budget.json",
-  JSON.stringify(receipt, null, 2) + "\n",
-);
-console.log(JSON.stringify(receipt));
+try {
+  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assert(Number.isSafeInteger(receipt.runId) && receipt.runId > 0);
+  const run = JSON.parse(
+    execFileSync(
+      "gh",
+      ["api", `repos/gholtzap/lux/actions/runs/${receipt.runId}`],
+      { encoding: "utf8", timeout: 15000 },
+    ),
+  );
+  let startedAt = run.created_at;
+  let sourceSha =
+    mode === "dev" ? process.env.CI_HEAD_SHA || run.head_sha : run.head_sha;
+  receipt.workflowSha = run.head_sha;
+  if (mode === "integration") {
+    sourceSha = JSON.parse(
+      readFileSync("test-results/verification.json", "utf8"),
+    ).sourceSha;
+    assert.match(
+      sourceSha,
+      /^[a-f0-9]{40}$/,
+      "The checked source receipt is required.",
+    );
+  }
+  let startSource = "workflow-request";
+  let correctnessPassed = process.env.CI_VALIDATION_RESULT
+    ? process.env.CI_VALIDATION_RESULT === "success"
+    : null;
+  if (mode === "production") {
+    const state = JSON.parse(readFileSync("queue-receipt.json", "utf8"));
+    const release = [state.deployed, state.release].find(
+      (value) => value?.owner === String(receipt.runId),
+    );
+    assert(release, "The finished receipt belongs to another release.");
+    startedAt = release.requestedAt;
+    sourceSha = release.sha;
+    startSource = release.requestTimeSource || "queue-admission";
+    correctnessPassed =
+      release.passed === true && release.cleanupComplete === true;
+  }
+  const start = Date.parse(startedAt);
+  assert(
+    Number.isFinite(start) && start <= Date.now(),
+    "A valid original request time is required.",
+  );
+  if (mode === "dev" && process.env.CI_HEAD_SHA) {
+    assert.match(process.env.CI_HEAD_SHA, /^[a-f0-9]{40}$/);
+    const api = (path) =>
+      JSON.parse(
+        execFileSync("gh", ["api", `repos/gholtzap/lux${path}`], {
+          encoding: "utf8",
+          timeout: 15000,
+        }),
+      );
+    const rules = api("/rules/branches/dev");
+    for (let poll = 0; poll < 60; poll++) {
+      const checks = api(
+        `/commits/${process.env.CI_HEAD_SHA}/check-runs?per_page=100`,
+      ).check_runs;
+      receipt.externalChecks = externalCheckResults(rules, checks);
+      if (
+        correctnessPassed === false ||
+        receipt.externalChecks.some((check) => check.state === "failed")
+      ) {
+        correctnessPassed = false;
+        break;
+      }
+      if (receipt.externalChecks.every((check) => check.state === "passed"))
+        break;
+      if ((Date.now() - Date.parse(startedAt)) / 1000 >= budget.maximumSeconds)
+        break;
+      await setTimeout(2000);
+    }
+    if (receipt.externalChecks.some((check) => check.state !== "passed"))
+      correctnessPassed = false;
+  }
+  const elapsedSeconds = (Date.now() - start) / 1000;
+  assert(
+    Number.isFinite(elapsedSeconds) && elapsedSeconds >= 0,
+    "A valid original request time is required.",
+  );
+  Object.assign(receipt, {
+    sourceSha,
+    startedAt,
+    startSource,
+    elapsedSeconds,
+    correctnessPassed,
+    passed:
+      correctnessPassed !== false && elapsedSeconds < budget.maximumSeconds,
+  });
+} catch (error) {
+  receipt.error = error.message;
+} finally {
+  receipt.checkedAt = new Date(Date.now()).toISOString();
+  mkdirSync("test-results", { recursive: true });
+  writeFileSync(
+    `test-results/ci-budget${mode === "production" ? "-production" : ""}.json`,
+    JSON.stringify(receipt, null, 2) + "\n",
+  );
+  console.log(JSON.stringify(receipt));
+}
 assert(
   receipt.passed,
-  "CI exceeded the ten-minute limit, including waiting and setup.",
+  receipt.error ||
+    `${mode} exceeded its time budget or did not pass validation.`,
 );

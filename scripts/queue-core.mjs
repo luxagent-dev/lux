@@ -11,8 +11,8 @@ import {
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
 /** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,testNotCreated?:boolean,estimatedMicros?:number,error?:string}} Acceptance */
-/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,acceptanceReservedMicros?:number,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
-/** @typedef {{number:number,head:string,phase:string,queuedAt:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
+/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,requestedAt?:string,requestTimeSource?:string,acceptanceReservedMicros?:number,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
+/** @typedef {{number:number,head:string,phase:string,queuedAt:string,requestedAt?:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
   version: 1,
@@ -48,7 +48,15 @@ export class Queue {
       ).length < 50
     );
   }
-  async submit(number) {
+  async submit(number, { requestedAt } = {}) {
+    if (requestedAt !== undefined) {
+      const time = Date.parse(requestedAt);
+      assert(
+        Number.isFinite(time) && time >= 0 && time <= Date.now(),
+        "Invalid release request time.",
+      );
+      requestedAt = new Date(time).toISOString();
+    }
     const pr = await this.cloud.pull(number);
     assert(
       pr.state === "open" &&
@@ -73,6 +81,7 @@ export class Queue {
       ...(devSha ? { devSha } : {}),
       phase: "queued",
       queuedAt: new Date().toISOString(),
+      ...(requestedAt ? { requestedAt } : {}),
       separateRelease: pr.files.some((p) =>
         /^(migrations\/|\.github\/|scripts\/(queue|release)|src\/(billing|prepaid|funded|security|auth))/.test(
           p,
@@ -223,7 +232,19 @@ export class Queue {
         selected.push(entry);
       }
     const last = selected.at(-1);
+    const starts = selected
+      .map((entry) => entry.requestedAt || entry.queuedAt)
+      .filter((value) => Number.isFinite(Date.parse(value)))
+      .sort((a, b) => Date.parse(a) - Date.parse(b));
     const release = {
+      ...(starts.length
+        ? {
+            requestedAt: starts[0],
+            requestTimeSource: selected.every((entry) => entry.requestedAt)
+              ? "release-request"
+              : "queue-admission",
+          }
+        : {}),
       owner,
       sha: last.candidate.sha,
       mainSha: last.mainSha,
