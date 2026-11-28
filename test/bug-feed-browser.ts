@@ -4,14 +4,16 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-feed-"));
-const output = "test-results/bug-feed";
+const engine =
+  process.env.LUX_FEED_BROWSER === "webkit" ? "webkit" : "chromium";
+const output = `test-results/bug-feed${engine === "webkit" ? "-webkit" : ""}`;
 await mkdir(output, { recursive: true });
 const app = await createLux({ directory, worker: false, port: 0 });
-const browser = await chromium.launch();
+const browser = await (engine === "webkit" ? webkit : chromium).launch();
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const reports = [];
 try {
@@ -211,6 +213,10 @@ try {
         ...reproductionReport,
       });
       await page.getByRole("button", { name: "Close", exact: true }).click();
+      await page.waitForFunction(
+        () =>
+          document.activeElement?.textContent?.trim() === "Watch reproduction",
+      );
       assert.equal(
         await page.evaluate(() => document.activeElement?.textContent?.trim()),
         "Watch reproduction",

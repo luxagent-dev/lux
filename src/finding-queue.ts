@@ -184,12 +184,27 @@ export async function listFindingQueue(
         query.actionableOnly,
       ],
     ),
-    store.list("project"),
+    store
+      .query(
+        "SELECT data->>'id' id,data->>'name' name,data->>'origin' origin FROM lux_records WHERE owner=$1 AND kind='project' ORDER BY sequence DESC LIMIT 100",
+        [store.owner],
+      )
+      .then(
+        (result) =>
+          result.rows as { id: string; name: string; origin: string }[],
+      ),
   ]);
   const projectNames = new Map(
     projects.map((project) => [project.id, project.name]),
   );
   const pageFindings = result.rows.map(({ data }) => data as Finding);
+  const pageProjects = await store.query(
+    "SELECT data->>'id' id,data->>'name' name FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
+    [store.owner, [...new Set(pageFindings.map((f) => f.projectId))]],
+  );
+  for (const project of pageProjects.rows)
+    projectNames.set(project.id, project.name);
+
   const rootIds = [
     ...new Set(
       pageFindings.map((finding) => finding.duplicateOf || finding.id),
