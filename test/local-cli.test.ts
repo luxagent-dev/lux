@@ -64,6 +64,19 @@ test("locked local runs reject opaque tools before starting Codex", async () => 
       await writeFile(
         config,
         JSON.stringify({
+          project:
+            opaque === "mcp"
+              ? {
+                  mcps: [
+                    {
+                      name: "proxy",
+                      url: "https://proxy.example.test/mcp",
+                      credentialEnv: "",
+                      tools: ["request"],
+                    },
+                  ],
+                }
+              : {},
           agent:
             opaque === "cli" ? { software } : { mcpTools: ["proxy/request"] },
         }),
