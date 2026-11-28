@@ -13,12 +13,25 @@ let unavailable = true,
   deletes = 0,
   healthyPings = 0;
 const calls: { method: string; path: string }[] = [];
+const failures: string[] = [];
 const transport = createServer((req, res) => {
   const path = new URL(req.url!, "http://fixture").pathname;
   calls.push({ method: req.method!, path });
   if (path === "/heartbeat") {
     healthyPings++;
     return res.writeHead(200).end("OK");
+  }
+  if (path === "/failure") {
+    assert.equal(req.method, "POST");
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      failures.push(body);
+      res.writeHead(200).end("OK");
+    });
+    return;
   }
   res.setHeader("Content-Type", "application/json");
   if (unavailable)
@@ -91,6 +104,7 @@ async function createAppWithBlockedParent(settings: Record<string, string>) {
 }
 const app = await createAppWithBlockedParent({
   LUX_CRON_HEARTBEAT_URL: transportOrigin + "/heartbeat",
+  LUX_CRON_FAILURE_URL: transportOrigin + "/failure",
   LUX_TEST_PROVIDER_ORIGIN: transportOrigin,
 });
 // Pool.end() can resolve before its clients finish their socket shutdown.
@@ -203,6 +217,18 @@ try {
     1,
     "A stalled run must not send a healthy heartbeat",
   );
+  await waitFor(() => failures.length === 1);
+  assert(Buffer.byteLength(failures[0]!) <= 8192);
+  assert(!failures[0]!.includes("sk-test-operations"));
+  assert(!failures[0]!.includes("Injected provider outage"));
+  const signal = JSON.parse(failures[0]!);
+  assert.equal(signal.status, "degraded");
+  assert(
+    signal.backlogs.some(
+      (stage: { stage: string; overdue: number }) =>
+        stage.stage === "stop_cleanup" && stage.overdue > 0,
+    ),
+  );
   unavailable = false;
   assert.equal((await cron()).status, 200);
   await waitFor(() => healthyPings === 2);
@@ -214,7 +240,7 @@ try {
     0,
   );
   assert(
-    calls.every((call) => call.method !== "POST"),
+    calls.every((call) => call.method !== "POST" || call.path === "/failure"),
     "Recovery must not create a second session",
   );
   await mkdir("test-results/queue/readiness/f08-progress", { recursive: true });
@@ -227,6 +253,7 @@ try {
         stalled,
         providerDeletes: deletes,
         healthyPings,
+        failureSignals: failures.length,
         sessionReused: true,
         parentDispatcherLocked: true,
         scope:
