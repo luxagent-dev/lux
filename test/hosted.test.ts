@@ -122,10 +122,13 @@ test(
       "Use a disposable test database.",
     );
     const admin = new Pool({ connectionString: url });
-    const schema = `hosted_${randomUUID().replaceAll("-", "")}`;
-    await admin.query(`CREATE SCHEMA ${schema}`);
+    // Dispatcher advisory locks are database-wide, so schemas cannot isolate
+    // this fixture from the hosted-browser lane running alongside it.
+    const testDatabase = `lux_test_hosted_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE DATABASE ${testDatabase}`);
     const isolated = new URL(url);
-    isolated.searchParams.set("options", `-c search_path=${schema}`);
+    isolated.pathname = `/${testDatabase}`;
+    isolated.searchParams.delete("options");
     process.env.DATABASE_URL = isolated.toString();
     process.env.LUX_TEST_TRANSPORT = "1";
     process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
@@ -148,15 +151,15 @@ test(
         await pool.end();
       } finally {
         try {
-          await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+          await admin.query(`DROP DATABASE ${testDatabase} WITH (FORCE)`);
         } finally {
           await admin.end();
         }
       }
     });
     assert.equal(
-      (await pool.query("SELECT current_schema() AS schema")).rows[0].schema,
-      schema,
+      (await pool.query("SELECT current_database() AS name")).rows[0].name,
+      testDatabase,
     );
     await migrate(pool);
     const objects = new Map<string, Buffer>();
