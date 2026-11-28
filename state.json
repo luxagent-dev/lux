@@ -4924,10 +4924,18 @@
       "number": 345,
       "head": "31f8729f80cd1c1399d34884d4054c654ba6bf57",
       "devSha": "31f8729f80cd1c1399d34884d4054c654ba6bf57",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T13:46:30.671Z",
       "separateRelease": true,
-      "checkId": 140998261673
+      "checkId": 140998261673,
+      "base": "da63e95bc95747b4bd866dd128cd0624655fa0ec",
+      "candidate": {
+        "sha": "64f688cd0a2ca2376d10bb74283e610ec4c521fc",
+        "tree": "34fc23636e7710eaa4c6921ae86510589ad31fb1",
+        "base": "da63e95bc95747b4bd866dd128cd0624655fa0ec",
+        "head": "31f8729f80cd1c1399d34884d4054c654ba6bf57",
+        "branch": "lux-queue/candidate/345-31f8729f80cd-da63e95bc957"
+      }
     }
   ],
   "release": null,
