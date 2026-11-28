@@ -47,7 +47,7 @@ jobs:
   deploy:
     needs: select
     if: needs.select.outputs.selected == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     environment: Production
     env:
