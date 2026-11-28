@@ -11,11 +11,9 @@ runs:
       shell: bash
       run: |
         echo "version=${ImageVersion:-ubuntu-24.04}" >> "$GITHUB_OUTPUT"
-        if [[ "$RUNNER_OS" == macOS ]]; then
-          echo "browser-cache=$HOME/Library/Caches/ms-playwright" >> "$GITHUB_OUTPUT"
-        else
-          echo "browser-cache=$HOME/.cache/ms-playwright" >> "$GITHUB_OUTPUT"
-        fi
+        browser_cache="$GITHUB_WORKSPACE/.cache/ms-playwright"
+        echo "browser-cache=$browser_cache" >> "$GITHUB_OUTPUT"
+        echo "PLAYWRIGHT_BROWSERS_PATH=$browser_cache" >> "$GITHUB_ENV"
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       id: apt
       with:
