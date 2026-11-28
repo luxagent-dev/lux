@@ -96,6 +96,30 @@ process.on("SIGTERM", stop);
 let code = 0;
 let databasesRemoved = !isolated;
 try {
+  if (isolated) {
+    const template = namespace + "template";
+    const admin = new Pool({
+      connectionString: environment.LUX_TEST_DATABASE_URL,
+      max: 1,
+    });
+    try {
+      await admin.query(`CREATE DATABASE ${template}`);
+    } finally {
+      await admin.end();
+    }
+    const url = new URL(environment.LUX_TEST_DATABASE_URL);
+    url.pathname = "/" + template;
+    url.searchParams.delete("options");
+    const pool = new Pool({ connectionString: url.toString(), max: 1 });
+    try {
+      const { migrate } = await import("./migrate.ts");
+      await migrate(pool);
+    } finally {
+      // PostgreSQL cannot clone a template with an open connection.
+      await pool.end();
+    }
+    environment.LUX_TEST_DATABASE_TEMPLATE = template;
+  }
   if (files.length) {
     delete process.env.NODE_TEST_CONTEXT;
     const stream = run({
@@ -151,7 +175,10 @@ try {
         [namespace],
       );
       for (const { datname } of rows) {
-        assert.match(datname, /^lux_test_ci_[a-f0-9]{16}_[a-f0-9]{16}$/);
+        assert.match(
+          datname,
+          /^lux_test_ci_[a-f0-9]{16}_(?:[a-f0-9]{16}|template)$/,
+        );
         await admin.query(`DROP DATABASE ${datname} WITH (FORCE)`);
       }
       databasesRemoved = true;

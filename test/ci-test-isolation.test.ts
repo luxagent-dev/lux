@@ -45,14 +45,17 @@ test('${name}', async () => {
     const start = Date.now();
     const {rows:[row]} = await pool.query("SELECT current_database() AS name, pg_try_advisory_lock(87654321) AS locked");
     assert.equal(row.locked, true);
-    await writeFile('${name}.ready', JSON.stringify({name:row.name}));
+    const template = process.env.LUX_TEST_DATABASE_TEMPLATE;
+    assert.match(template, /^lux_test_ci_[a-f0-9]{16}_template$/);
+    assert((await pool.query('SELECT max(version) AS version FROM lux_migrations')).rows[0].version > 0);
+    await writeFile('${name}.ready', JSON.stringify({name:row.name,template}));
     const deadline = Date.now() + 5000;
     while (!(await access('${name === "first" ? "second" : "first"}.ready').then(() => true, () => false))) {
       assert(Date.now() < deadline, 'Other file did not start concurrently');
       await setTimeout(10);
     }
     await pool.query(process.env.DELIBERATE_CI_CANCEL ? 'SELECT pg_sleep(30)' : 'SELECT pg_sleep(0.5)');
-    await writeFile('${name}.json', JSON.stringify({name:row.name,start,end:Date.now()}));
+    await writeFile('${name}.json', JSON.stringify({name:row.name,template,start,end:Date.now()}));
     assert(!process.env.DELIBERATE_CI_FAILURE || '${name}' !== 'second', 'Deliberate failure');
   } finally { await pool.end(); }
 });`,
@@ -136,7 +139,7 @@ test('${name}', async () => {
         const names = (
           await admin.query(
             "SELECT datname FROM pg_database WHERE datname=ANY($1::text[])",
-            [[first.name, second.name]],
+            [[first.name, second.name, first.template]],
           )
         ).rows;
         assert.deepEqual(names, []);
