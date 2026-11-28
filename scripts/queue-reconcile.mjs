@@ -118,7 +118,7 @@ export async function releaseBundles(cloud, release) {
 // A first workflow attempt can fail before it can write its own checkpoint.
 // Trust only GitHub's complete job record with a known setup prefix and every
 // production operation skipped. Unknown steps or partial records retain ownership.
-function runnerSetupFailure(jobs) {
+function runnerSetupFailure(jobs, owner) {
   const deploys = jobs?.filter((job) => job.name === "deploy") || [];
   if (deploys.length !== 1) return null;
   const job = deploys[0];
@@ -169,6 +169,8 @@ function runnerSetupFailure(jobs) {
   )
     return null;
   return {
+    owner,
+    attempt: 1,
     jobId: job.id,
     failedStep: { name: failed.name, number: failed.number },
   };
@@ -216,7 +218,7 @@ export async function reconcileRelease(
       await queue.deferRelease(release.owner);
       return "deferred";
     }
-    setupFailure = runnerSetupFailure(jobs.jobs);
+    setupFailure = runnerSetupFailure(jobs.jobs, release.owner);
   }
   const valid = [];
   for (const bundle of bundles) {

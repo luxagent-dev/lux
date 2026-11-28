@@ -4449,6 +4449,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   margin-bottom: 20px;
 }
 .finding-inbox-tabs > button {
+  min-width: 44px;
   display: flex;
   align-items: center;
   gap: 8px;
