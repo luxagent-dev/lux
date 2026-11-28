@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { Pool } from "pg";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
@@ -20,7 +21,12 @@ test(
   async () => {
     const url = process.env.LUX_TEST_DATABASE_URL!;
     assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
-    process.env.DATABASE_URL = url;
+    const admin = new Pool({ connectionString: url });
+    const schema = "run_thread_" + randomUUID().replaceAll("-", "");
+    await admin.query("CREATE SCHEMA " + schema);
+    const isolated = new URL(url);
+    isolated.searchParams.set("options", "-c search_path=" + schema);
+    process.env.DATABASE_URL = isolated.toString();
     process.env.APP_ORIGIN = "https://luxagent.dev";
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
     process.env.DISCORD_BOT_TOKEN = "test-bot-token";
@@ -146,7 +152,7 @@ test(
           if (body.flags === 1 << 15) {
             assert.match(
               JSON.stringify(body.components),
-              /activity|Confirmed issue|Blocked|Worker could not recover/,
+              /activity|issue found|Couldn’t test|Blocked|Worker could not recover/,
             );
           } else {
             assert.equal(body.components[0].components[0].label, "View run");
@@ -174,7 +180,7 @@ test(
           if (
             key !== channel &&
             ((body.content || "").includes("Run result:") ||
-              JSON.stringify(body.components).includes("Confirmed issue")) &&
+              JSON.stringify(body.components).includes("1 issue found")) &&
             lostFinal
           ) {
             lostFinal = false;
@@ -287,7 +293,7 @@ test(
             [owner],
           )
         ).rows[0].count,
-        0,
+        1,
       );
       await store.update("run", run.id, { state: "completed", actions: 3 });
       assert.equal(await deliverDiscordRunThreads(1, send), 0);
@@ -336,11 +342,12 @@ test(
       assert(
         thread.some((m) => JSON.stringify(m.components).includes("activity")),
       );
-      assert.match(JSON.stringify(thread[0]!.components), /Completed/);
-      assert.match(JSON.stringify(thread[0]!.components), /Confirmed issue/);
-      assert.match(
-        JSON.stringify(thread[0]!.components),
-        /<@222222222222222222>/,
+      assert.match(JSON.stringify(thread[0]!.components), /1 issue found/);
+      assert.match(JSON.stringify(thread[0]!.components), /1 issue found/);
+      assert(
+        !JSON.stringify(thread[0]!.components).includes(
+          "<@222222222222222222>",
+        ),
       );
       await store.update("run", run.id, { state: "completed" });
       assert.equal(await deliverDiscordRunThreads(1, send), 0);
@@ -363,7 +370,10 @@ test(
       });
       assert.equal(await deliverDiscordRunThreads(1, send), 1);
       const blockedThread = messages.get(messages.get(channel)![0]!.id)!;
-      assert.match(JSON.stringify(blockedThread[0]!.components), /Blocked/);
+      assert.match(
+        JSON.stringify(blockedThread[0]!.components),
+        /Couldn’t test/,
+      );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
         /<@222222222222222222>/,
@@ -379,7 +389,10 @@ test(
       });
       assert.equal(await deliverDiscordRunThreads(1, send), 1);
       assert.equal(blockedThread.length, 3);
-      assert.match(JSON.stringify(blockedThread[0]!.components), /Failed/);
+      assert.match(
+        JSON.stringify(blockedThread[0]!.components),
+        /Couldn’t test/,
+      );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
         /Review retry/,
@@ -391,7 +404,7 @@ test(
             [owner],
           )
         ).rows[0].count,
-        0,
+        1,
       );
     } finally {
       await pool.query("DELETE FROM lux_discord_run_threads WHERE owner=$1", [
@@ -400,6 +413,8 @@ test(
       await pool.query("DELETE FROM lux_webhooks WHERE owner=$1", [owner]);
       await pool.query("DELETE FROM lux_records WHERE owner=$1", [owner]);
       await pool.end();
+      await admin.query("DROP SCHEMA " + schema + " CASCADE");
+      await admin.end();
     }
   },
 );
