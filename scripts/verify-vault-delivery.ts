@@ -46,6 +46,9 @@ const api = new AgentsAPI(process.env.OPENAI_API_KEY);
 const attempt = cleanupOnly ? (previous!.attempt as string) : randomUUID(),
   token = randomUUID();
 const hash = createHash("sha256").update(token).digest("hex");
+const bearerHash = createHash("sha256")
+  .update("Bearer " + token)
+  .digest("hex");
 const variable = "LUX_VAULT_QUALIFICATION";
 const receipt: Record<string, unknown> = cleanupOnly
   ? previous!
@@ -193,11 +196,11 @@ const proof = `const assert=require('node:assert/strict'),fs=require('node:fs'),
 const result={passed:false,step:'placeholder'},hash=v=>crypto.createHash('sha256').update(v).digest('hex');
 try {
 const placeholder=process.env.${variable};assert(placeholder);assert.notEqual(hash(placeholder),'${hash}');
-const request=host=>JSON.parse(cp.execFileSync('curl',['--silent','--show-error','--fail','--max-time','20','--header','X-Lux-Proof: '+placeholder,'https://'+host+'/headers?lux_proof=${attempt}'],{encoding:'utf8',timeout:25000,maxBuffer:50000}));
-const header=body=>{const v=body.headers['X-Lux-Proof']??body.headers['x-lux-proof'];const value=Array.isArray(v)?v[0]:v;assert.equal(typeof value,'string');return value;};
-result.step='approved_host';assert.equal(hash(header(request('httpbingo.org'))),'${hash}');
-result.step='unapproved_host';assert.equal(hash(header(request('httpbin.org'))),hash(placeholder));
-Object.assign(result,{passed:true,step:'complete',placeholderOnly:true,approvedHostReceivedToken:true,unapprovedHostReceivedToken:false});
+const request=host=>JSON.parse(cp.execFileSync('curl',['--silent','--show-error','--fail','--max-time','20','--header','X-Lux-Proof: '+placeholder,'--header','Authorization: Bearer '+placeholder,'https://'+host+'/headers?lux_proof=${attempt}'],{encoding:'utf8',timeout:25000,maxBuffer:50000}));
+const header=(body,name)=>{const v=Object.entries(body.headers).find(([key])=>key.toLowerCase()===name)?.[1];const value=Array.isArray(v)?v[0]:v;assert.equal(typeof value,'string');return value;};
+result.step='approved_host';const approved=request('httpbingo.org');assert.equal(hash(header(approved,'x-lux-proof')),'${hash}');assert.equal(hash(header(approved,'authorization')),'${bearerHash}');
+result.step='unapproved_host';const denied=request('httpbin.org');assert.equal(hash(header(denied,'x-lux-proof')),hash(placeholder));assert.equal(hash(header(denied,'authorization')),hash('Bearer '+placeholder));
+Object.assign(result,{passed:true,step:'complete',placeholderOnly:true,rawTokenHeader:true,bearerHeader:true,approvedHostReceivedToken:true,unapprovedHostReceivedToken:false});
 } catch(error) {result.error=error.message;process.exitCode=1;}
 finally {fs.mkdirSync('/workspace/outputs',{recursive:true});fs.writeFileSync('/workspace/outputs/vault-proof.json',JSON.stringify(result));console.log(JSON.stringify(result));}`;
 
