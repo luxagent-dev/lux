@@ -45,7 +45,7 @@ export async function createHostedHTTPFixture(
       clearTimeout(force);
     }
     await pool.end();
-    await admin.query(`DROP DATABASE ${databaseName} WITH (FORCE)`);
+    await admin.query(`DROP DATABASE ${databaseName}`);
     await admin.end();
   };
   try {
