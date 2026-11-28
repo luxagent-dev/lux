@@ -146,6 +146,7 @@ jobs:
         if: always()
         run: node scripts/ci-budget.mjs
         env:
+          CI_VALIDATION_RESULT: ${{ job.status }}
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
