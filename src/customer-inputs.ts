@@ -1,3 +1,4 @@
+import { cleanupAcknowledgementSchema } from "./deleted-account-recovery-inputs.ts";
 import { findingReadSchema } from "./finding-reading.ts";
 import {
   apiCredentialSchema,
@@ -68,6 +69,7 @@ export const verifyFixInputSchema = z
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /operator/logs/search": logSearchSchema,
+  "POST /operator/cleanup/acknowledge": cleanupAcknowledgementSchema,
   "POST /reviews/search": reviewSearchSchema,
   "POST /reviews/repositories": reviewRepositoriesSchema,
   "POST /reviews/decision": reviewDecisionSchema,

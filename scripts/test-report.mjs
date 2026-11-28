@@ -1,3 +1,4 @@
+import { checkedSourceSha } from "./checked-source.mjs";
 import { relative } from "node:path";
 
 // Node emits one outer completion per isolated file, including import/setup time.
@@ -22,7 +23,11 @@ export default async function* durations(source) {
   }
   yield (
     JSON.stringify(
-      { sourceSha: process.env.GITHUB_SHA || null, files },
+      {
+        sourceSha: checkedSourceSha(),
+        workflowSha: process.env.GITHUB_SHA || null,
+        files,
+      },
       null,
       2,
     ) + "\n"

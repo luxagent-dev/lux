@@ -17,3 +17,7 @@ export const isCustomerOperation = () => customerOperation.getStore() === true;
 export function withCustomerOperation<T>(work: () => Promise<T>) {
   return customerOperation.run(true, work);
 }
+
+export function withInternalCleanup<T>(work: () => Promise<T>) {
+  return customerOperation.run(false, work);
+}
