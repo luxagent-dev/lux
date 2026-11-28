@@ -337,10 +337,14 @@ test(
       // A denied credential upload must remove its parent vault without a session.
       const denied = await new Runner(store).startRun(agent.id);
       failCredential = true;
+      failDelete = true;
       const sessionCount = calls.filter(
         (c) => c.path === "/v1/agents/sessions" && c.method === "POST",
       ).length;
       await dispatchVanilla(1, true, api);
+      assert.equal((await store.get("run", denied.id)).state, "stopping");
+      assert.equal(vaults.size, 1);
+      failDelete = false;
       await dispatchVanilla(1, false, api);
       failCredential = false;
       assert.equal(vaults.size, 0);
