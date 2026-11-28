@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 export const discordReceiptId = (receipt: string) =>
-  createHash("sha256").update(receipt).digest().readUInt32BE(0) || 1;
+  createHash("sha256").update(receipt).digest().readUInt32BE(0) & 0x7fffffff ||
+  1;
 export function hasDiscordReceipt(
   message: {
     content?: string;
