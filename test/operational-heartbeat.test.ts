@@ -67,6 +67,13 @@ test("operational heartbeat withholds false success and reports recovery", async
       }),
       "disabled",
     );
+    assert.equal(
+      await reportOperationalHeartbeat(healthy, {
+        failure: origin + "/failure",
+      }),
+      "invalid",
+      "A failure-only monitor cannot report recovery",
+    );
     assert.equal(calls.length, 0);
     assert.equal(
       await reportOperationalHeartbeat(healthy, {

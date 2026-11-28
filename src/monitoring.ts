@@ -83,6 +83,7 @@ export function reportOperationalHeartbeat(
 ) {
   if (!endpoints.success && !endpoints.failure)
     return Promise.resolve("disabled" as const);
+  if (!endpoints.success) return Promise.resolve("invalid" as const);
   if (report.status === "healthy") return pingMonitor(endpoints.success);
   // The external monitor detects a missing cron independently. Withholding
   // success also lets an existing dead-man check detect a stalled backlog.
