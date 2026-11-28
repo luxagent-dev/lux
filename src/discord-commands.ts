@@ -106,7 +106,7 @@ export function createAgentInput(
     name: rawName === undefined ? url.hostname.slice(0, 200) : rawName.trim(),
     ...(rawTask === undefined ? {} : { task: rawTask.trim() }),
     rules: rule ? [rule] : [],
-    maxFindings: 3,
+    maxFindings: 1,
     intervalMinutes: 0,
   });
   return { origin: url.origin, agent };

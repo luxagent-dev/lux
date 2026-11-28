@@ -110,7 +110,6 @@ export const schemas = {
   verdict: verdictSchema,
   finish: z.object({
     summary: line,
-    discoveryComplete: z.boolean().optional(),
   }),
   report_blocker: z.object({ reason: line }),
 };
@@ -130,7 +129,7 @@ const descriptions: Record<ToolName, string> = {
   register_cleanup:
     "Register deletion and independent absence verification for a disposable resource BEFORE creating it. Both URLs must be scoped. Browser writes require a registered resource only when requireCleanup is enabled. Use a known test identifier, not an unrelated existing record.",
   coverage:
-    "Record one distinct journey or boundary. The key identifies the journey; reuse it when repeating that check and update its description and evidence. A new key starts a new journey and resets discovery passes. Attach evidence for every tested surface, including negative controls. Passed rows need evidence. Keep possible defects planned with their failing evidence; Lux sets bug only after verification. Record blockers honestly.",
+    "Record one distinct journey or boundary. The key identifies the journey; reuse it when repeating that check and update its description and evidence. Attach evidence for every tested surface, including negative controls. Passed rows need evidence. Keep possible defects planned with their failing evidence; Lux sets bug only after verification. Record blockers honestly.",
   candidate:
     "Submit a possible defect. Explain the expected behavior and its source in basis: assignment, project notes, visible product promises, documented contracts, or an applicable public standard. The verifier must check this basis independently. assertion describes EXPECTED behavior and must evaluate false on observed evidence. A partly redacted page can start review, but confirmation needs a fresh, unredacted view of the relevant section; use browser inspect with selector. surface must be in the TEST scope. Reproduce the failure with a fresh identity in this session, then use verdict.",
   report_finding:
@@ -149,7 +148,10 @@ export function toolDefinitions(
 ): AgentToolParam[] {
   return (Object.keys(schemas) as ToolName[])
     .filter(
-      (name) => (name !== "mcp" || hasMcp) && (name !== "computer" || software),
+      (name) =>
+        name !== "coverage" &&
+        (name !== "mcp" || hasMcp) &&
+        (name !== "computer" || software),
     )
     .map((name) => {
       const parameters = z.toJSONSchema(schemas[name], {

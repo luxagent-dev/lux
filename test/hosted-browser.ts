@@ -955,10 +955,7 @@ async function verify() {
     .getByLabel("What should Lux test?")
     .fill("Invalid credentials must return 401.");
   await page.getByRole("button", { name: /^Agent options/ }).click();
-  await choose(
-    page.getByLabel("Stop rule", { exact: true }),
-    "First issue report",
-  );
+  await page.getByLabel("Maximum findings").fill("1");
   await page.getByRole("button", { name: /^Limit test scope/ }).click();
   // The opening panel moves this button; use the same motion barrier as the
   // standalone browser workflow before clicking it.
