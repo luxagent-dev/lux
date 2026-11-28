@@ -219,7 +219,7 @@ export async function finalizeFinding(
     const assertion = finding.assertion;
     ensure(
       args.actual && args.steps,
-      "Confirmation requires the independently verified actual result and reproduction steps.",
+      "Confirmation requires the freshly reproduced actual result and reproduction steps.",
     );
     verifiedReport = { actual: args.actual, steps: args.steps };
     const original = await Promise.all(
@@ -360,7 +360,10 @@ export async function finalizeFinding(
       args.decision === "confirmed" && args.duplicateOf
         ? "duplicate"
         : args.decision,
-    verification: args.explanation,
+    verification:
+      run.sessionId === run.explorerSessionId
+        ? `Reproduced by the testing agent. ${args.explanation}`
+        : args.explanation,
     ...verifiedReport,
     evidenceIds: [...new Set([...finding.evidenceIds, ...args.evidenceIds])],
     ...(verifiedAt ? { verifiedAt, observedAt } : {}),

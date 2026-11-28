@@ -132,11 +132,11 @@ const descriptions: Record<ToolName, string> = {
   coverage:
     "Record one distinct journey or boundary. The key identifies the journey; reuse it when repeating that check and update its description and evidence. A new key starts a new journey and resets discovery passes. Attach evidence for every tested surface, including negative controls. Passed rows need evidence. Keep possible defects planned with their failing evidence; Lux sets bug only after verification. Record blockers honestly.",
   candidate:
-    "Submit a possible defect. Explain the expected behavior and its source in basis: assignment, project notes, visible product promises, documented contracts, or an applicable public standard. The verifier must check this basis independently. assertion describes EXPECTED behavior and must evaluate false on observed evidence. A partly redacted page can start review, but confirmation needs a fresh, unredacted view of the relevant section; use browser inspect with selector. surface must be in the TEST scope. Verification is a separate session.",
+    "Submit a possible defect. Explain the expected behavior and its source in basis: assignment, project notes, visible product promises, documented contracts, or an applicable public standard. The verifier must check this basis independently. assertion describes EXPECTED behavior and must evaluate false on observed evidence. A partly redacted page can start review, but confirmation needs a fresh, unredacted view of the relevant section; use browser inspect with selector. surface must be in the TEST scope. Reproduce the failure with a fresh identity in this session, then use verdict.",
   report_finding:
-    "Submit a candidate for independent verification. This is an alias of candidate and cannot complete a run without a confirmed verdict. Include basis, an expected assertion that fails on saved evidence from the affected page. If surface is omitted, select evidence from one affected page. A bad reference returns an error; use inspect_run to get saved IDs and continue testing.",
+    "Submit a candidate for reproduction. This is an alias of candidate and cannot complete a run without a confirmed verdict. Include basis, an expected assertion that fails on saved evidence from the affected page. If surface is omitted, select evidence from one affected page. A bad reference returns an error; use inspect_run to get saved IDs and continue testing.",
   verdict:
-    "Verifier only: confirm, reject, or leave unresolved. A confirmed verdict must include actual and steps based only on the independent reproduction; these replace the candidate text in the final report. Correct any candidate error, include relevant tested versions, and state when behavior changes across attempts. Compare known findings by affected operation, conditions, expected behavior and actual failure. Similar titles, URLs or assertions alone do not prove a duplicate. For a matching defect supply duplicateOf, duplicateReason and knownFindingsRevision; otherwise confirm a distinct bug with the revision. If reviewRequired is returned, compare the new history and resubmit using saved evidence. Confirmation needs a new failing execution from a separate identity context. Do not repeat harmful actions; leave unresolved when a safe replay is unavailable.",
+    "After reproducing a candidate: confirm, reject, or leave unresolved. A confirmed verdict must include actual and steps based only on the fresh reproduction; these replace the candidate text in the final report. Correct any candidate error, include relevant tested versions, and state when behavior changes across attempts. Compare known findings by affected operation, conditions, expected behavior and actual failure. Similar titles, URLs or assertions alone do not prove a duplicate. For a matching defect supply duplicateOf, duplicateReason and knownFindingsRevision; otherwise confirm a distinct bug with the revision. If reviewRequired is returned, compare the new history and resubmit using saved evidence. Confirmation needs a new failing execution from a separate identity context. Do not repeat harmful actions; leave unresolved when a safe replay is unavailable.",
   finish:
     "Finish testing with a factual summary. Explain what was tested and any limits when no bug was found. Findings awaiting review must be resolved first.",
   report_blocker:
@@ -149,14 +149,7 @@ export function toolDefinitions(
 ): AgentToolParam[] {
   return (Object.keys(schemas) as ToolName[])
     .filter(
-      (name) =>
-        (name !== "mcp" || hasMcp) &&
-        (name !== "computer" || software) &&
-        (phase === "explore"
-          ? name !== "verdict"
-          : !["candidate", "report_finding", "coverage", "finish"].includes(
-              name,
-            )),
+      (name) => (name !== "mcp" || hasMcp) && (name !== "computer" || software),
     )
     .map((name) => {
       const parameters = z.toJSONSchema(schemas[name], {
@@ -183,4 +176,13 @@ export function toolDefinitions(
         parameters,
       };
     });
+}
+
+// One session can discover and reproduce a bug. Its tool journal must stay
+// stable across those phases so a repeated call cannot execute twice.
+export function toolCallPhase(
+  run: Pick<import("./domain.ts").Run, "phase" | "explorerSessionId">,
+  sessionId: string,
+) {
+  return `${sessionId === run.explorerSessionId ? "explore" : run.phase}:${sessionId}`;
 }
