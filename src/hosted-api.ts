@@ -1,3 +1,4 @@
+import { requireAccountNotDeleted } from "./account-status.ts";
 import {
   markFindingRead,
   presentFinding,
@@ -258,9 +259,12 @@ export async function hostedAPI(
   const path = new URL(request.url).pathname;
   const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
   return withLogContext({ owner, requestId: randomUUID() }, () =>
-    observe("api.request", { runId, method: request.method }, () =>
-      handleHostedAPI(request, owner, access, sharedStore, identity),
-    ),
+    observe("api.request", { runId, method: request.method }, async () => {
+      const store = sharedStore || new PostgresStore(owner);
+      await requireCurrentSchema(store);
+      await requireAccountNotDeleted(store);
+      return handleHostedAPI(request, owner, access, store, identity);
+    }),
   );
 }
 async function handleHostedAPI(

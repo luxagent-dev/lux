@@ -1,3 +1,4 @@
+import { requireAccountNotDeleted } from "./account-status.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { appOrigin } from "./agent-oauth.ts";
@@ -131,6 +132,7 @@ export async function connectLinear(
   code: string,
   verifier: string,
 ) {
+  await requireAccountNotDeleted(store);
   const token = await tokenRequest(
     new URLSearchParams({
       grant_type: "authorization_code",
@@ -147,24 +149,28 @@ export async function connectLinear(
   const workspace = z
     .object({ id: z.string(), name: z.string() })
     .parse(data.organization);
-  await store.query(
-    `INSERT INTO lux_linear_connections(owner,workspace_id,workspace_name,access_box,refresh_box,expires_at)
+  await store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    await store.query(
+      `INSERT INTO lux_linear_connections(owner,workspace_id,workspace_name,access_box,refresh_box,expires_at)
      VALUES($1,$2,$3,$4,$5,$6)
      ON CONFLICT(owner) DO UPDATE SET workspace_id=$2,workspace_name=$3,access_box=$4,
        refresh_box=$5,expires_at=$6,updated_at=now()`,
-    [
-      store.owner,
-      workspace.id,
-      workspace.name,
-      seal(token.access_token, `${store.owner}:linear:access`),
-      seal(token.refresh_token, `${store.owner}:linear:refresh`),
-      new Date(Date.now() + token.expires_in * 1000),
-    ],
-  );
+      [
+        store.owner,
+        workspace.id,
+        workspace.name,
+        seal(token.access_token, `${store.owner}:linear:access`),
+        seal(token.refresh_token, `${store.owner}:linear:refresh`),
+        new Date(Date.now() + token.expires_in * 1000),
+      ],
+    );
+  });
   return workspace;
 }
 async function accessToken(store: PostgresStore) {
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     const row = (
       await store.query(
         "SELECT access_box,refresh_box,expires_at FROM lux_linear_connections WHERE owner=$1",
@@ -215,6 +221,7 @@ export async function linearStatus(store: PostgresStore) {
 }
 export async function disconnectLinear(store: PostgresStore) {
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     const row = (
       await store.query(
         "SELECT access_box,refresh_box FROM lux_linear_connections WHERE owner=$1",
@@ -300,6 +307,7 @@ export async function linkLinearIssue(
     "Only confirmed findings can be linked.",
   );
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     ensure(
       !(await linearLink(store, findingId)),
       "This finding already has a Linear issue.",
@@ -327,6 +335,7 @@ export async function createLinearIssue(
   );
   const safe = findingReportFields(finding);
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     const existing = await linearLink(store, findingId);
     if (existing) return existing;
     const token = await accessToken(store);

@@ -547,7 +547,15 @@ test(
         (await authenticateOAuth(request(refreshed.access_token))).owner,
         alice.owner,
       );
+      const lateConsent = consentTicket(
+        alice.owner,
+        authorizationRequest(parameters()),
+      );
       await requestAccountDeletion(alice);
+      await assert.rejects(
+        approveConnection(alice, lateConsent),
+        /Account is deleted/,
+      );
       await assert.rejects(authenticateOAuth(request(refreshed.access_token)));
       await assert.rejects(refresh(refreshed.refresh_token));
       await assert.rejects(authenticateCustomer(request(rawToken.token)));

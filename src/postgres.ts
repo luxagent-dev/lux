@@ -1,3 +1,8 @@
+import {
+  isCustomerOperation,
+  requireAccountNotDeleted,
+} from "./account-status.ts";
+import type { QueryResult } from "pg";
 import { observe } from "./observability.ts";
 import {
   readKnownFindings,
@@ -47,7 +52,13 @@ export class PostgresStore implements Storage {
     this.owner = owner;
     this.pool = connection;
   }
-  query(sql: string, values: unknown[] = []) {
+  query(sql: string, values: unknown[] = []): Promise<QueryResult> {
+    if (
+      isCustomerOperation() &&
+      !this.context.getStore() &&
+      /^(INSERT|UPDATE|DELETE|WITH)\b/i.test(sql.trim())
+    )
+      return this.transaction(() => this.query(sql, values));
     return observe(
       "db.query",
       { operation: sql.trim().split(/\s+/, 1)[0]?.toUpperCase() },
@@ -64,7 +75,10 @@ export class PostgresStore implements Storage {
         "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
         [this.owner],
       );
-      const result = await this.context.run(client, fn);
+      const result = await this.context.run(client, async () => {
+        if (isCustomerOperation()) await requireAccountNotDeleted(this);
+        return fn();
+      });
       await client.query("COMMIT");
       return result;
     } catch (error) {
