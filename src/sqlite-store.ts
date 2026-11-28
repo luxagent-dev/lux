@@ -20,7 +20,8 @@ export class Store {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(join(directory, "lux.sqlite"));
     chmodSync(join(directory, "lux.sqlite"), 0o600);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+    this.db
+      .exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
       CREATE INDEX IF NOT EXISTS record_kind ON records(kind);
       CREATE INDEX IF NOT EXISTS record_run ON records(kind,json_extract(data,'$.runId'));
