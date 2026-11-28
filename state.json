@@ -4957,7 +4957,63 @@
       "31f8729f80cd1c1399d34884d4054c654ba6bf57"
     ],
     "selectedAt": "2026-11-28T13:58:58.953Z",
-    "phase": "selected"
+    "phase": "selected",
+    "receipt": {
+      "sha": "64f688cd0a2ca2376d10bb74283e610ec4c521fc",
+      "execution": "openai_hosted",
+      "url": "https://lux-rnx7e1k7v-gholtzaps-projects.vercel.app",
+      "checkRunId": 46151362259,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "9c27ef4a087b27a5055aa040c2d16ecee498e7d9",
+      "queueOwner": "46152107660",
+      "tree": "34fc23636e7710eaa4c6921ae86510589ad31fb1",
+      "deploymentId": "dpl_AP4X7qS2uxJgvMP57k9TwuY6SfLG",
+      "promotedAt": "2026-11-28T14:00:23.755Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_AP4X7qS2uxJgvMP57k9TwuY6SfLG",
+      "devSha": "31f8729f80cd1c1399d34884d4054c654ba6bf57",
+      "discord": {
+        "commit": "64f688cd0a2ca2376d10bb74283e610ec4c521fc",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:fdc79d4733c06926ca9f431224c965ef72b2a816e7b2c1c58040c1da3aa2c4c3",
+        "sourceSha256": "dd0c4592cdec01b956d8e1c8fc290f0c32888eb324200810aaa2a64f0072e9ec",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "acceptance": {
+      "sha": "64f688cd0a2ca2376d10bb74283e610ec4c521fc",
+      "passed": true,
+      "paymentMethod": "customer_key",
+      "approvedAllowanceCents": 639,
+      "testId": "ca0bc07d-e24d-47cd-9f30-b17765ae71e4",
+      "projectId": "afc1d944-2393-4b9d-8847-69457268c42c",
+      "agentId": "55bb5328-9f85-495d-8099-6708f28adbad",
+      "runId": "8724e9e2-6a5f-486f-98d5-01f6b3649c60",
+      "execution": "openai_hosted",
+      "sessionId": "sess_023aea2616eb7078806b0adf217a0c819985c5a2041c2380d1",
+      "screenshotEvidenceId": "df402fbd-e6d9-46ef-af18-30f7afc79688",
+      "evidenceId": "ea8023d4-144b-4b5b-bd38-5fee8cd3028a",
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "estimatedMicros": 107954,
+      "chargeStable": true,
+      "usageStable": true,
+      "completedAt": "2026-11-28T14:07:38.672Z",
+      "remainingFlyWorkers": 0
+    },
+    "outcome": {
+      "owner": "46152107660",
+      "sha": "64f688cd0a2ca2376d10bb74283e610ec4c521fc",
+      "mainSha": "9c27ef4a087b27a5055aa040c2d16ecee498e7d9",
+      "tree": "34fc23636e7710eaa4c6921ae86510589ad31fb1",
+      "attempt": 1,
+      "phase": "accepting",
+      "at": "2026-11-28T14:02:32.995Z"
+    }
   },
   "deployed": {
     "owner": "46098465265",
