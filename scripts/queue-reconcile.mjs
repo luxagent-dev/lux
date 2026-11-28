@@ -115,6 +115,65 @@ export async function releaseBundles(cloud, release) {
   }
   throw Error("Release evidence pagination exceeded its safety limit.");
 }
+// A first workflow attempt can fail before it can write its own checkpoint.
+// Trust only GitHub's complete job record with a known setup prefix and every
+// production operation skipped. Unknown steps or partial records retain ownership.
+function runnerSetupFailure(jobs) {
+  const deploys = jobs?.filter((job) => job.name === "deploy") || [];
+  if (deploys.length !== 1) return null;
+  const job = deploys[0];
+  if (
+    job.status !== "completed" ||
+    !["failure", "cancelled"].includes(job.conclusion)
+  )
+    return null;
+  const steps = job.steps || [];
+  const checkpoint = steps.find((step) => step.name === "Record release start");
+  if (!checkpoint) return null;
+  const setupNames = new Set([
+    "Set up job",
+    "Set up runner",
+    "Run actions/checkout@v4",
+    "Run actions/setup-node@v4",
+    "Run oven-sh/setup-bun@v2",
+    "Install the release tools",
+    "Read the selected release identity",
+  ]);
+  const setup = steps.filter((step) => step.number < checkpoint.number);
+  const failed = setup.find((step) =>
+    ["failure", "cancelled"].includes(step.conclusion),
+  );
+  const work = [
+    "Record release start",
+    "Recover the same release attempt",
+    "Check production access",
+    "Install the checked service dependencies",
+    "Prepare the selected production build",
+    "Promote the selected production build",
+    "Update the existing Discord service from the checked source",
+    "Verify the released application and final billing",
+  ];
+  if (
+    !failed ||
+    !setup.every(
+      (step) => step.status === "completed" && setupNames.has(step.name),
+    ) ||
+    !work.every((name) => {
+      const matches = steps.filter((step) => step.name === name);
+      return (
+        matches.length === 1 &&
+        matches[0].status === "completed" &&
+        matches[0].conclusion === "skipped"
+      );
+    })
+  )
+    return null;
+  return {
+    jobId: job.id,
+    failedStep: { name: failed.name, number: failed.number },
+  };
+}
+
 export async function reconcileRelease(
   cloud,
   queue,
@@ -144,6 +203,7 @@ export async function reconcileRelease(
   assert.equal(run.head_branch, "main");
   assert.equal(run.head_repository.full_name, "gholtzap/lux");
   const bundles = await releaseBundles(cloud, release);
+  let setupFailure;
   if (run.run_attempt === 1 && bundles.length === 0) {
     const jobs = await cloud.api(
       `/actions/runs/${release.owner}/attempts/1/jobs?per_page=100`,
@@ -156,6 +216,7 @@ export async function reconcileRelease(
       await queue.deferRelease(release.owner);
       return "deferred";
     }
+    setupFailure = runnerSetupFailure(jobs.jobs);
   }
   const valid = [];
   for (const bundle of bundles) {
@@ -200,16 +261,18 @@ export async function reconcileRelease(
     valid.find((b) => b.acceptance?.runId) ||
     valid[0];
   if (bundle && !conflict) Object.assign(release, durableBundle(bundle));
-  // A first attempt with a saved checkpoint before acceptance proves it never
-  // admitted paid work. Missing evidence or later attempts cannot prove that.
+  // A first-attempt checkpoint or complete GitHub setup-failure record proves
+  // no paid work started. Missing evidence and later attempts retain ownership.
   const beforeAcceptance =
-    run.run_attempt === 1 &&
-    !runIds.size &&
-    bundles.some((b) => preAcceptanceCheckpoint(release, b.outcome));
+    Boolean(setupFailure) ||
+    (run.run_attempt === 1 &&
+      !runIds.size &&
+      bundles.some((b) => preAcceptanceCheckpoint(release, b.outcome)));
   if (beforeAcceptance) {
     release.outcome = bundles.find((b) => b.outcome)?.outcome;
     await queue.finishRelease(release.owner, false, true, {
       error: "The release failed before paid acceptance.",
+      ...(setupFailure ? { setupFailure } : {}),
     });
     await cloud.releaseAlert(
       release,

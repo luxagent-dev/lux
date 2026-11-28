@@ -4400,6 +4400,401 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   background: var(--color-strong);
 }
 
+/* Findings share evidence and read state with the fix feed. */
+.findings-inbox-page .page-shell {
+  position: relative;
+  max-width: 1112px;
+  margin: 0 auto;
+  padding: 52px 56px 104px;
+}
+.findings-inbox-page .page-top {
+  margin-bottom: 28px;
+  padding-right: 0;
+  min-height: 36px;
+  align-items: center;
+}
+.finding-inbox-heading-actions {
+  position: static;
+  display: flex;
+  gap: 8px;
+}
+.finding-inbox-heading-actions svg {
+  width: 14px;
+  height: 14px;
+}
+.finding-inbox-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.finding-inbox-toolbar .search-field {
+  min-width: 0;
+  max-width: 520px;
+  width: 100%;
+}
+.finding-inbox-toolbar > [role="combobox"],
+.finding-inbox-toolbar > div:has([role="combobox"]) {
+  min-width: 148px;
+}
+.finding-inbox-toolbar button {
+  min-height: 40px;
+}
+.finding-inbox-tabs {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 20px;
+}
+.finding-inbox-tabs > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 0 12px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--color-default);
+  font-size: 13px;
+}
+.finding-inbox-tabs > button[aria-pressed="true"] {
+  color: var(--color-strong);
+  border-bottom-color: var(--color-strong);
+  font-weight: 500;
+}
+.finding-inbox-tabs > button > span {
+  font-size: 12px;
+  font-weight: 400;
+  background: var(--color-kumo-canvas);
+}
+.finding-inbox-tabs > button:last-child:not([aria-pressed]) {
+  margin-left: auto;
+}
+.finding-inbox-active {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.finding-inbox-active svg {
+  width: 14px;
+  height: 14px;
+}
+.finding-inbox .bug-feed-day {
+  border: 0;
+  margin-top: 16px;
+}
+.finding-inbox .bug-feed-day summary {
+  min-height: 48px;
+  gap: 8px;
+}
+.finding-inbox .bug-feed-day summary h2 {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 500;
+  margin: 0;
+  color: var(--color-strong);
+}
+.finding-inbox .bug-feed-day summary > span {
+  margin-left: 4px;
+}
+.finding-inbox .bug-feed-day-items {
+  padding: 0;
+}
+.finding-inbox .bug-feed-item,
+.finding-inbox .bug-feed-item + .bug-feed-item {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-kumo-base);
+  padding: 20px 24px 22px;
+  margin-bottom: 12px;
+}
+.finding-inbox .finding-report-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+.finding-inbox .fix-page-url {
+  padding-right: 0;
+  min-width: 0;
+  line-height: 20px;
+}
+.finding-report-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.finding-inbox .unread-dot {
+  position: static;
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+}
+.finding-report-tools button {
+  font-size: 12px;
+  min-height: 24px;
+  padding: 0 0 0 4px;
+  color: var(--color-default);
+}
+.finding-inbox .bug-feed-item h3 {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  margin: 0 0 4px;
+  color: var(--color-strong);
+  overflow-wrap: anywhere;
+}
+.finding-inbox .bug-feed-item h3 a {
+  text-decoration: none;
+}
+.finding-inbox .bug-feed-item h3 a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.finding-inbox .bug-feed-item > p {
+  font-size: 13px;
+  line-height: 21px;
+  margin: 0;
+  max-width: 720px;
+}
+.finding-report-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 20px;
+}
+.finding-report-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--color-default);
+  line-height: 20px;
+}
+.finding-report-meta time {
+  font-variant-numeric: tabular-nums;
+}
+.finding-severity.high,
+.finding-severity.critical {
+  color: #e9a9a6;
+}
+.finding-inbox .bug-feed-actions {
+  margin: 0;
+  gap: 16px;
+  flex-shrink: 0;
+}
+.finding-inbox .bug-feed-actions > button {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 0 10px;
+  min-height: 32px;
+}
+.finding-inbox .bug-feed-actions > button svg {
+  width: 16px;
+  height: 16px;
+}
+.finding-inbox .fix-review-link {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 0;
+}
+.finding-inbox .fix-review-link svg {
+  width: 14px;
+  height: 14px;
+}
+.finding-inbox-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 16px;
+}
+.finding-inbox-options {
+  display: grid;
+  gap: 16px;
+}
+.finding-inbox-options > button {
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+}
+.finding-inbox-options .unread-dot {
+  margin-left: auto;
+}
+.inbox-feedback {
+  margin: 16px 0;
+  line-height: 1.6;
+}
+.inbox-feedback[role="alert"] {
+  color: var(--color-kumo-danger);
+}
+.inbox-feedback button {
+  margin-top: 8px;
+}
+.inbox-loading {
+  font-size: 12px;
+  color: var(--color-default);
+  margin: 12px 0;
+}
+.finding-inbox-empty {
+  padding: 32px 0;
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+}
+.finding-inbox-bulk {
+  position: fixed;
+  z-index: 25;
+  bottom: 24px;
+  left: calc(50% + 102px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-kumo-base);
+  box-shadow: 0 8px 32px #0006;
+  white-space: nowrap;
+}
+.finding-inbox-bulk > span {
+  font-size: 12px;
+}
+.finding-reports-feed .finding-report-footer {
+  display: block;
+  margin-top: 0;
+}
+.finding-reports-feed .finding-report-tools .unread-dot {
+  position: absolute;
+}
+@media (max-width: 1100px) {
+  .finding-inbox .finding-report-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .finding-inbox .bug-feed-actions {
+    width: 100%;
+  }
+}
+@media (max-width: 900px) {
+  .findings-inbox-page .page-shell {
+    padding: 24px 20px calc(112px + env(safe-area-inset-bottom));
+  }
+  .findings-inbox-page .page-top {
+    min-height: 44px;
+    margin-bottom: 20px;
+  }
+  .finding-inbox-heading-actions {
+    gap: 8px;
+  }
+  .finding-inbox-heading-actions button {
+    min-height: 44px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .finding-inbox-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .finding-inbox-toolbar .search-field {
+    grid-column: 1/-1;
+    max-width: none;
+  }
+  .finding-inbox-toolbar button {
+    min-height: 44px;
+  }
+  .finding-inbox-toolbar > [role="combobox"],
+  .finding-inbox-toolbar > div:has([role="combobox"]) {
+    min-width: 0;
+    max-width: 220px;
+  }
+  .finding-inbox-tabs {
+    gap: 24px;
+  }
+  .finding-inbox .bug-feed-day {
+    margin-top: 16px;
+  }
+  .finding-inbox .bug-feed-item,
+  .finding-inbox .bug-feed-item + .bug-feed-item {
+    padding: 16px 16px 18px;
+  }
+  .finding-inbox .finding-report-top {
+    min-height: 28px;
+  }
+  .finding-inbox .finding-report-tools {
+    gap: 8px;
+  }
+  .finding-inbox .finding-report-tools button {
+    min-height: 44px;
+    padding: 0 4px;
+    margin: -8px -4px -8px 0;
+  }
+  .finding-inbox .finding-report-footer {
+    margin-top: 16px;
+    gap: 12px;
+  }
+  .finding-inbox .bug-feed-actions {
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .finding-inbox .bug-feed-actions > button,
+  .finding-inbox .fix-review-link {
+    min-height: 44px;
+  }
+  .finding-inbox .fix-review-link {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .finding-inbox-bulk {
+    left: 16px;
+    right: 16px;
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    transform: none;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+  }
+  .finding-inbox-bulk > span {
+    grid-column: 1/-1;
+  }
+  .finding-inbox-bulk button {
+    min-height: 44px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 900px) {
+  .finding-inbox-heading-actions > button[aria-pressed="false"] {
+    display: none;
+  }
+}
+#reproduction-viewer .dialog-body > h2,
+.fix-reproduction-steps p {
+  background: var(--color-kumo-elevated);
+}
+#reproduction-viewer,
+.finding-inbox-fields {
+  background: var(--color-kumo-elevated);
+}
+#reproduction-viewer .dialog-body {
+  background: var(--color-kumo-elevated);
+  isolation: isolate;
+}
+
 .file-selection {
   display: flex;
   align-items: center;

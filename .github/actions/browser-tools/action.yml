@@ -9,7 +9,13 @@ runs:
   steps:
     - id: image
       shell: bash
-      run: echo "version=${ImageVersion:-ubuntu-24.04}" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "version=${ImageVersion:-ubuntu-24.04}" >> "$GITHUB_OUTPUT"
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          echo "browser-cache=$HOME/Library/Caches/ms-playwright" >> "$GITHUB_OUTPUT"
+        else
+          echo "browser-cache=$HOME/.cache/ms-playwright" >> "$GITHUB_OUTPUT"
+        fi
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       id: apt
       with:
@@ -21,7 +27,7 @@ runs:
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       id: browser
       with:
-        path: ~/.cache/ms-playwright
+        path: ${{ steps.image.outputs.browser-cache }}
         key: ${{ runner.os }}-${{ runner.arch }}-chromium-${{ hashFiles('node_modules/playwright-core/browsers.json') }}
     - shell: bash
       run: bash scripts/ci-browser-tools.sh "$TOOLS_MODE"
@@ -41,25 +47,11 @@ runs:
       with:
         path: ${{ runner.temp }}/lux-apt-cache/*.deb
         key: ${{ steps.apt.outputs.cache-primary-key }}
-    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true' && steps.packages.outputs.present == 'true'
-      with:
-        path: ${{ runner.temp }}/lux-apt-cache/*.deb
-        key: ${{ steps.apt.outputs.cache-primary-key }}
-        lookup-only: true
-        fail-on-cache-miss: true
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
       if: github.ref == 'refs/heads/main' && steps.browser.outputs.cache-hit != 'true'
       with:
-        path: ~/.cache/ms-playwright
+        path: ${{ steps.image.outputs.browser-cache }}
         key: ${{ steps.browser.outputs.cache-primary-key }}
-    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: github.ref == 'refs/heads/main' && steps.browser.outputs.cache-hit != 'true'
-      with:
-        path: ~/.cache/ms-playwright
-        key: ${{ steps.browser.outputs.cache-primary-key }}
-        lookup-only: true
-        fail-on-cache-miss: true
     - shell: bash
       run: |
         mkdir -p test-results

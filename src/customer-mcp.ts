@@ -1,3 +1,4 @@
+import { canAcknowledgeDeletedAccountCleanup } from "./deleted-account-recovery-access.ts";
 import { customerInputSchemas } from "./customer-inputs.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -206,7 +207,12 @@ export async function customerMCP(
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: mcpOperations
-      .filter((entry) => access.scopes.includes(entry.permission))
+      .filter(
+        (entry) =>
+          access.scopes.includes(entry.permission) &&
+          (entry.path !== "/operator/cleanup/acknowledge" ||
+            canAcknowledgeDeletedAccountCleanup(access.owner, access)),
+      )
       .map((entry) => entry.tool),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (message, extra) =>

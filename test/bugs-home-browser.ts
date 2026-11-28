@@ -140,8 +140,7 @@ try {
   });
   await page.goto(app.origin + "/#findings");
   await page.getByText("Saved document loses text", { exact: true }).waitFor();
-  // Existing queue controls have unlabeled Kumo hidden inputs; retain the report.
-  await audit("populated", false);
+  await audit("populated");
   // A queue with closed bugs still needs its filters to retrieve those bugs.
   await page.route("**/api/findings/search", (route) =>
     route.fulfill({
@@ -158,18 +157,21 @@ try {
   await page.reload();
   await page
     .getByRole("heading", {
-      name: "No findings match these filters",
+      name: "No findings to review.",
       exact: true,
     })
     .waitFor();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   assert(
     await page
       .getByRole("combobox", { name: "Filter by state", exact: true })
       .isVisible(),
   );
+  await page.keyboard.press("Escape");
+  assert(await page.getByRole("button", { name: /Reviewed/ }).isVisible());
   assert(
     await page
-      .getByRole("searchbox", { name: "Search", exact: true })
+      .getByRole("searchbox", { name: "Search findings", exact: true })
       .isVisible(),
   );
   await page.unroute("**/api/findings/search");
@@ -196,7 +198,7 @@ try {
   await page.getByText("Saved document loses text", { exact: true }).waitFor();
   assert(
     await page
-      .getByRole("searchbox", { name: "Search", exact: true })
+      .getByRole("searchbox", { name: "Search findings", exact: true })
       .isVisible(),
   );
   await page.goto(app.origin + "/#agents");

@@ -17,7 +17,7 @@ import { scopes } from "./customer-access.ts";
 export const customerGuide = {
   version: 1,
   administration:
-    "Platform admins use /admin after signing in with their normal Clerk account. An administrator explicitly grants access by stable Clerk user ID. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. The same operator authorization applies to every request.",
+    "Platform admins use /admin after signing in with their normal Clerk account. An administrator explicitly grants access by stable Clerk user ID. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
   basePath: "/api/v1",
   model: MODEL,
   models: MODELS,
@@ -52,6 +52,12 @@ export const customerGuide = {
   launchDefaults:
     'PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. Send {} to reset. These apply only to new agents created with POST /setup start:true; explicit agent fields win. Existing agents and guided creation keep their saved settings. Example command: api PUT /account/launch-defaults {"model":"gpt-6-luna","maxCostCents":25}.',
   operations: [
+    [
+      "POST",
+      "/operator/cleanup/acknowledge",
+      "cleanup",
+      "Acknowledge independently confirmed target cleanup for a deleted account. Requires a platform operator with observe and cleanup scopes; compute, sessions and API vault cleanup must already be confirmed. Supply userId, runId, resourceIds, resolveUncertainWrite and confirmation. Returns cleanupComplete and cleanupAccessRetained. No paid session is started.",
+    ],
     [
       "GET",
       "/projects/{id}/files",
@@ -467,7 +473,7 @@ export const customerGuide = {
       "POST",
       "/findings/search",
       "read",
-      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, workspaceOwner. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
+      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
     ],
     [
       "GET",

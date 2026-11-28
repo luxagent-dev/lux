@@ -1,4 +1,5 @@
 import { uploadSchema, deleteFileSchema } from "./project-files.ts";
+import { cleanupAcknowledgementSchema } from "./deleted-account-recovery-inputs.ts";
 import { findingReadSchema } from "./finding-reading.ts";
 import {
   apiCredentialSchema,
@@ -71,6 +72,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /projects/{id}/files": uploadSchema,
   "DELETE /projects/{id}/files": deleteFileSchema,
   "POST /operator/logs/search": logSearchSchema,
+  "POST /operator/cleanup/acknowledge": cleanupAcknowledgementSchema,
   "POST /reviews/search": reviewSearchSchema,
   "POST /reviews/repositories": reviewRepositoriesSchema,
   "POST /reviews/decision": reviewDecisionSchema,

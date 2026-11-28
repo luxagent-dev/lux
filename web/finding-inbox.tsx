@@ -1,0 +1,991 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  lazy,
+  type ReactNode,
+} from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Input } from "@cloudflare/kumo/components/input";
+import { Select } from "@cloudflare/kumo/components/select";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Pagination } from "@cloudflare/kumo/components/pagination";
+import {
+  IconFilterOutline18 as FilterIcon,
+  IconChevronDownOutline18 as Down,
+  IconMagnifierOutline18 as SearchIcon,
+  IconXmarkOutline18 as RemoveIcon,
+} from "nucleo-ui-essential-outline-18";
+import { FindingReports } from "./finding-reports.tsx";
+import { DialogFrame } from "./ui.tsx";
+import { DeferredContent } from "./deferred.tsx";
+const FindingQueueSettingsDialog = lazy(() =>
+  import("./finding-queue-settings.tsx").then((m) => ({
+    default: m.FindingQueueSettingsDialog,
+  })),
+);
+import type { FindingQueue, FindingWorkspace, RequestFn } from "./model.ts";
+
+type Filters = {
+  state: string;
+  priority: string;
+  severity: string;
+  assignee: string;
+  unreadOnly: boolean;
+};
+const noFilters: Filters = {
+  state: "",
+  priority: "",
+  severity: "",
+  assignee: "",
+  unreadOnly: false,
+};
+type Changes = {
+  state?: string;
+  priority?: string;
+  assigneeId?: string | null;
+};
+type Panel =
+  | { kind: "filters"; draft: Filters }
+  | { kind: "options" | "notifications" }
+  | {
+      kind: "manage" | "assign" | "priority";
+      ids: string[];
+      draft: Changes;
+      base?: Changes;
+    };
+// Idle -> submit (1–50 selected records) -> running -> settled. A failed subset
+// remains selected with its draft; explicit retry submits only that subset.
+// Unmount stops subsequent writes; an in-flight request may still commit.
+type Mutation =
+  | { state: "idle" }
+  | { state: "running" }
+  | { state: "settled"; message: string; failed: number };
+type Notification = {
+  id: string;
+  workspaceOwner: string;
+  findingId: string;
+  title: string;
+  kind: string;
+  readAt?: string;
+};
+export function FindingInbox({
+  request,
+  search,
+  setSearch,
+  projectId,
+  setProjectId,
+  empty,
+  hasFindings,
+}: {
+  request: RequestFn;
+  search: string;
+  setSearch: (v: string) => void;
+  projectId: string;
+  setProjectId: (v: string) => void;
+  empty: ReactNode;
+  hasFindings: boolean;
+}) {
+  const [workspaces, setWorkspaces] = useState<FindingWorkspace[]>([]);
+  const [workspaceOwner, setWorkspaceOwner] = useState("");
+  const [members, setMembers] = useState<
+    { userId: string; email: string; role: string }[]
+  >([]);
+  const [queue, setQueue] = useState<FindingQueue>();
+  const [filters, setFilters] = useState<Filters>(noFilters);
+  const [status, setStatus] = useState<"needs_review" | "reviewed" | "all">(
+    "needs_review",
+  );
+  const [panel, setPanel] = useState<Panel | null>(null),
+    [settings, setSettings] = useState(false);
+  const [selecting, setSelecting] = useState(false),
+    [selected, setSelected] = useState<string[]>([]);
+  const [mutation, setMutation] = useState<Mutation>({ state: "idle" });
+  const [error, setError] = useState(""),
+    [loading, setLoading] = useState(false),
+    [revision, setRevision] = useState(0),
+    [page, setPage] = useState(1);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const sequence = useRef(0),
+    alive = useRef(true),
+    panelTrigger = useRef<HTMLElement | null>(null);
+  const inbox = useRef<HTMLElement | null>(null);
+  const busy = mutation.state === "running";
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      sequence.current++;
+    };
+  }, []);
+  const refresh = () => setRevision((v) => v + 1);
+  const loadWorkspaces = useCallback(async () => {
+    const values = await request<FindingWorkspace[]>(
+      "/api/findings/workspaces",
+    ).catch((cause) => {
+      if (alive.current)
+        setError(
+          cause instanceof Error ? cause.message : "Cannot load workspaces.",
+        );
+      return null;
+    });
+    if (!values) return;
+    if (!alive.current) return;
+    setWorkspaces(values);
+    setWorkspaceOwner((current) =>
+      values.some((w) => w.owner === current)
+        ? current
+        : (
+            values.find(
+              (w) => w.owner === localStorage.getItem("lux-finding-workspace"),
+            ) ||
+            values.find((w) => w.current) ||
+            values[0]
+          )?.owner || "",
+    );
+  }, [request]);
+  useEffect(() => {
+    void loadWorkspaces().catch((cause) => {
+      if (alive.current)
+        setError(
+          cause instanceof Error ? cause.message : "Cannot load workspaces.",
+        );
+    });
+    const update = () => void loadWorkspaces();
+    window.addEventListener("lux:finding-workspace", update);
+    return () => window.removeEventListener("lux:finding-workspace", update);
+  }, [loadWorkspaces]);
+  useEffect(() => {
+    if (!workspaceOwner) return;
+    let current = true;
+    localStorage.setItem("lux-finding-workspace", workspaceOwner);
+    void request<{ members: typeof members }>(
+      `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
+    )
+      .then((v) => {
+        if (current) setMembers(v.members);
+      })
+      .catch(() => {
+        if (current) setMembers([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [request, workspaceOwner]);
+  useEffect(() => {
+    if (!workspaceOwner) return;
+    const attempt = ++sequence.current;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError("");
+      void request<FindingQueue>("/api/findings/search", "POST", {
+        search,
+        projectId: projectId || undefined,
+        state: filters.state || undefined,
+        priority: filters.priority || undefined,
+        severity: filters.severity || undefined,
+        assigneeId:
+          filters.assignee === "unassigned"
+            ? ""
+            : filters.assignee || undefined,
+        unreadOnly: filters.unreadOnly,
+        feedStatus: status === "all" ? undefined : status,
+        includeClosed: status === "all",
+        workspaceOwner,
+        page,
+        pageSize: 50,
+      })
+        .then((value) => {
+          if (attempt === sequence.current) setQueue(value);
+        })
+        .catch((cause) => {
+          if (attempt === sequence.current)
+            setError(
+              cause instanceof Error ? cause.message : "Cannot load findings.",
+            );
+        })
+        .finally(() => {
+          if (attempt === sequence.current) setLoading(false);
+        });
+    }, 150);
+    return () => {
+      sequence.current++;
+      window.clearTimeout(timer);
+    };
+  }, [
+    request,
+    search,
+    projectId,
+    filters,
+    status,
+    workspaceOwner,
+    page,
+    revision,
+  ]);
+  useEffect(() => {
+    setPage(1);
+    setSelected([]);
+  }, [search, projectId]);
+  const loadNotifications = useCallback(async () => {
+    const values = await request<Notification[]>("/api/findings/notifications");
+    if (alive.current) setNotifications(values);
+  }, [request]);
+  useEffect(() => {
+    void loadNotifications().catch(() => undefined);
+    const update = () => {
+      if (document.visibilityState === "visible") {
+        setRevision((v) => v + 1);
+        void loadNotifications().catch(() => undefined);
+      }
+    };
+    const timer = window.setInterval(update, 30000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [loadNotifications]);
+  const open = (next: Panel, event: { currentTarget: HTMLElement }) => {
+    if (busy) return;
+    panelTrigger.current = event.currentTarget;
+    setPanel(next);
+    setMutation({ state: "idle" });
+  };
+  const closePanel = () => {
+    setPanel(null);
+    requestAnimationFrame(() => {
+      if (panelTrigger.current?.isConnected) panelTrigger.current.focus();
+      else
+        inbox.current
+          ?.querySelector<HTMLInputElement>('input[type="search"]')
+          ?.focus();
+    });
+  };
+  const close = () => {
+    if (!busy) closePanel();
+  };
+  const changeFilters = (next: Filters) => {
+    setFilters(next);
+    setPage(1);
+    setSelected([]);
+  };
+  const clear = () => {
+    setSearch("");
+    setProjectId("");
+    changeFilters(noFilters);
+  };
+  const selectedWorkspace = workspaces.find((w) => w.owner === workspaceOwner);
+  const assignees: Record<string, string> = {
+    unassigned: "Unassigned",
+    ...Object.fromEntries(
+      members.map((m) => [
+        m.userId,
+        m.role === "owner" ? "Workspace owner" : m.email || m.userId,
+      ]),
+    ),
+  };
+  const active = Object.entries(filters).filter(([, v]) => !!v) as [
+    keyof Filters,
+    string | boolean,
+  ][];
+  const hasFilters = !!(search || projectId || active.length);
+  const workflow = Object.fromEntries(
+    (queue?.workflow || []).map((s) => [s.key, s.name]),
+  );
+  const beginManage = (
+    ids: string[],
+    kind: "manage" | "assign" | "priority",
+    event: { currentTarget: HTMLElement },
+  ) => {
+    const finding = queue?.items.find((f) => f.id === ids[0]);
+    const draft: Changes =
+      kind === "manage"
+        ? {
+            priority: finding?.priority || "normal",
+            state: finding?.queueState || "triage",
+            assigneeId: finding?.assigneeId || null,
+          }
+        : {};
+    open({ kind, ids: [...ids], draft, base: { ...draft } }, event);
+  };
+  const changes: Changes =
+    panel && "ids" in panel
+      ? Object.fromEntries(
+          Object.entries(panel.draft).filter(
+            ([key, value]) => value !== panel.base?.[key as keyof Changes],
+          ),
+        )
+      : {};
+  const perform = async (ids: string[], change: Changes | "read") => {
+    if (busy || !ids.length || ids.length > 50) return;
+    setMutation({ state: "running" });
+    setError("");
+    const failed: string[] = [];
+    let completed = 0,
+      reason = "";
+    for (const id of ids) {
+      if (!alive.current) return;
+      try {
+        await request(
+          `/api/findings/${id}/${change === "read" ? "read" : "queue"}`,
+          "PUT",
+          change === "read" ? {} : change,
+        );
+        completed++;
+      } catch (cause) {
+        failed.push(id);
+        reason = cause instanceof Error ? cause.message : "Please try again.";
+      }
+    }
+    if (!alive.current) return;
+    const message = failed.length
+      ? `${completed} updated. ${failed.length} could not be updated. ${reason}`
+      : `${completed} ${completed === 1 ? "finding" : "findings"} updated.`;
+    setMutation({ state: "settled", message, failed: failed.length });
+    setSelected(failed);
+    refresh();
+    if (failed.length)
+      setPanel((current) =>
+        current && "ids" in current ? { ...current, ids: failed } : current,
+      );
+    else closePanel();
+    void loadNotifications().catch(() => undefined);
+  };
+  const markRead = (id: string, readAt: string) =>
+    setQueue((current) =>
+      current
+        ? {
+            ...current,
+            items: filters.unreadOnly
+              ? current.items.filter((f) => f.id !== id)
+              : current.items.map((f) => (f.id === id ? { ...f, readAt } : f)),
+            total:
+              current.total -
+              (filters.unreadOnly && current.items.some((f) => f.id === id)
+                ? 1
+                : 0),
+          }
+        : current,
+    );
+  const openNotification = async (item: Notification) => {
+    try {
+      if (!item.readAt)
+        await request("/api/findings/notifications/read", "POST", {
+          ids: [item.id],
+          workspaceOwner: item.workspaceOwner,
+        });
+      window.location.hash = `finding/${item.findingId}`;
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Cannot open notification.",
+      );
+    }
+  };
+  return (
+    <section
+      ref={inbox}
+      className="finding-inbox"
+      aria-label="All findings"
+      data-inbox-ready={queue ? true : undefined}
+    >
+      <header className="page-top">
+        <h1>All findings</h1>
+        <div className="finding-inbox-heading-actions">
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setSelecting((v) => !v);
+              setSelected([]);
+            }}
+            disabled={busy}
+            aria-pressed={selecting}
+          >
+            {selecting ? "Done" : "Select"}
+          </Button>
+          <Button
+            disabled={busy}
+            variant="ghost"
+            onClick={(e) => open({ kind: "options" }, e)}
+          >
+            Options
+            <Down strokeWidth={1} />
+          </Button>
+        </div>
+      </header>
+      <div className="finding-inbox-toolbar">
+        <div className="search-field">
+          <SearchIcon strokeWidth={1} />
+          <Input
+            aria-label="Search findings"
+            type="search"
+            placeholder="Search findings"
+            value={search}
+            onValueChange={setSearch}
+          />
+        </div>
+        <Select
+          aria-label="Filter by project"
+          placeholder="All projects"
+          value={projectId || null}
+          items={{
+            "": "All projects",
+            ...Object.fromEntries(
+              (queue?.projects || []).map((p) => [p.id, p.name]),
+            ),
+          }}
+          onValueChange={(v) => {
+            setProjectId(String(v || ""));
+            setPage(1);
+          }}
+        />
+        <Button
+          variant="secondary"
+          onClick={(e) => open({ kind: "filters", draft: { ...filters } }, e)}
+          disabled={busy}
+          icon={<FilterIcon strokeWidth={1} />}
+        >
+          Filters{active.length ? ` (${active.length})` : ""}
+        </Button>
+      </div>
+      <div
+        className="finding-inbox-tabs"
+        role="group"
+        aria-label="Review status"
+      >
+        {(
+          [
+            ["needs_review", "Needs review"],
+            ["reviewed", "Reviewed"],
+            ["all", "All"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            type="button"
+            key={key}
+            aria-pressed={status === key}
+            onClick={() => {
+              setStatus(key);
+              setPage(1);
+              setSelected([]);
+            }}
+          >
+            {label}
+            {status === key && queue ? <span>{queue.total}</span> : null}
+          </button>
+        ))}
+        {selecting ? (
+          <Button
+            variant="ghost"
+            onClick={() =>
+              setSelected(
+                selected.length === queue?.items.length
+                  ? []
+                  : queue?.items.map((f) => f.id) || [],
+              )
+            }
+          >
+            {selected.length === queue?.items.length
+              ? "Deselect page"
+              : "Select page"}
+          </Button>
+        ) : null}
+      </div>
+      {active.length ? (
+        <div className="finding-inbox-active">
+          {active.map(([key, value]) => (
+            <Button
+              key={key}
+              aria-label={`Remove ${key === "unreadOnly" ? "unread" : key} filter`}
+              variant="secondary"
+              onClick={() =>
+                changeFilters({
+                  ...filters,
+                  [key]: key === "unreadOnly" ? false : "",
+                })
+              }
+            >
+              {key === "state"
+                ? workflow[String(value)] || value
+                : key === "assignee"
+                  ? assignees[String(value)] || value
+                  : key === "unreadOnly"
+                    ? "Unread"
+                    : String(value)[0]!.toUpperCase() + String(value).slice(1)}
+              <RemoveIcon strokeWidth={1} />
+            </Button>
+          ))}
+          <Button variant="ghost" onClick={clear}>
+            Clear filters
+          </Button>
+        </div>
+      ) : null}
+      {error ? (
+        <div role="alert" className="inbox-feedback">
+          <p>{error}</p>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setError("");
+              refresh();
+              void loadWorkspaces();
+            }}
+          >
+            Retry findings
+          </Button>
+        </div>
+      ) : null}
+      {mutation.state === "settled" && !panel ? (
+        <p
+          role={mutation.failed ? "alert" : "status"}
+          className="inbox-feedback"
+        >
+          {mutation.message}
+        </p>
+      ) : null}
+      {loading ? (
+        <p role="status" className="inbox-loading">
+          {queue ? "Updating findings…" : "Loading findings…"}
+        </p>
+      ) : null}
+      {!queue && !loading && !error ? (
+        <p role="status">Loading findings…</p>
+      ) : null}
+      {workspaceOwner ? (
+        <FindingReports
+          key={workspaceOwner}
+          variant="inbox"
+          items={queue?.items || []}
+          focusFallback={() =>
+            inbox.current
+              ?.querySelector<HTMLInputElement>('input[type="search"]')
+              ?.focus()
+          }
+          request={request}
+          expanded={hasFilters}
+          onRead={markRead}
+          tools={(item) => (
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={(e) => beginManage([item.id], "manage", e)}
+            >
+              Manage
+            </Button>
+          )}
+          selection={
+            selecting
+              ? {
+                  render: (item) => (
+                    <Checkbox
+                      aria-label={`Select ${item.title}`}
+                      checked={selected.includes(item.id)}
+                      disabled={busy}
+                      onCheckedChange={() =>
+                        setSelected((xs) =>
+                          xs.includes(item.id)
+                            ? xs.filter((x) => x !== item.id)
+                            : [...xs, item.id],
+                        )
+                      }
+                    />
+                  ),
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {queue && !queue.items.length && !loading && !error ? (
+        <div className="finding-inbox-empty">
+          {hasFilters ? (
+            <>
+              <p>No findings match these filters.</p>
+              <Button variant="secondary" onClick={clear}>
+                Clear search and filters
+              </Button>
+            </>
+          ) : status === "reviewed" ? (
+            <p>No reviewed findings yet.</p>
+          ) : hasFindings ? (
+            <h2>No findings to review.</h2>
+          ) : selectedWorkspace?.current ? (
+            empty
+          ) : (
+            <p>No findings in this workspace.</p>
+          )}
+        </div>
+      ) : null}
+      {queue && queue.total > queue.pageSize ? (
+        <Pagination
+          page={page}
+          perPage={queue.pageSize}
+          totalCount={queue.total}
+          setPage={(v) => {
+            setPage(v);
+            setSelected([]);
+          }}
+          controls="simple"
+        />
+      ) : null}
+      {selecting && selected.length ? (
+        <div
+          className="finding-inbox-bulk"
+          role="region"
+          aria-label="Selected findings"
+        >
+          <span>{selected.length} selected</span>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={(e) => beginManage(selected, "assign", e)}
+          >
+            Assign
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={(e) => beginManage(selected, "priority", e)}
+          >
+            Priority
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => void perform(selected, "read")}
+          >
+            {busy ? "Saving…" : "Mark read"}
+          </Button>
+        </div>
+      ) : null}
+      <Dialog.Root
+        open={!!panel}
+        onOpenChange={(value) => {
+          if (!value) close();
+        }}
+      >
+        {panel ? (
+          <DialogFrame
+            id="finding-inbox-panel"
+            title={
+              panel.kind === "filters"
+                ? "Filters"
+                : panel.kind === "options"
+                  ? "Finding options"
+                  : panel.kind === "notifications"
+                    ? "Notifications"
+                    : panel.kind === "manage"
+                      ? "Manage finding"
+                      : panel.kind === "assign"
+                        ? "Assign findings"
+                        : "Set priority"
+            }
+            onClose={close}
+            closeDisabled={busy}
+            footer={
+              panel.kind === "filters" ? (
+                <>
+                  <Button
+                    variant="ghost"
+                    onClick={() =>
+                      setPanel({ ...panel, draft: { ...noFilters } })
+                    }
+                  >
+                    Reset
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      changeFilters(panel.draft);
+                      close();
+                    }}
+                  >
+                    Apply filters
+                  </Button>
+                </>
+              ) : "ids" in panel ? (
+                <>
+                  <Button variant="secondary" disabled={busy} onClick={close}>
+                    Cancel
+                  </Button>
+                  {panel.kind === "manage" ? (
+                    <a
+                      className="fix-review-link"
+                      href={`#finding/${panel.ids[0]}`}
+                      aria-disabled={busy || undefined}
+                      onClick={(event) => {
+                        if (busy) event.preventDefault();
+                        else close();
+                      }}
+                    >
+                      Open full report
+                    </a>
+                  ) : null}
+                  <Button
+                    disabled={busy || !Object.keys(changes).length}
+                    onClick={() => void perform(panel.ids, changes)}
+                  >
+                    {busy
+                      ? "Saving…"
+                      : mutation.state === "settled" && mutation.failed
+                        ? "Retry failed"
+                        : "Save changes"}
+                  </Button>
+                </>
+              ) : undefined
+            }
+          >
+            {panel.kind === "filters" ? (
+              <div className="finding-inbox-fields">
+                <Select
+                  label="Severity"
+                  aria-label="Filter by severity"
+                  value={panel.draft.severity || null}
+                  placeholder="All severities"
+                  items={{
+                    "": "All severities",
+                    critical: "Critical",
+                    high: "High",
+                    medium: "Medium",
+                    low: "Low",
+                  }}
+                  onValueChange={(v) =>
+                    setPanel({
+                      ...panel,
+                      draft: { ...panel.draft, severity: String(v || "") },
+                    })
+                  }
+                />
+                <Select
+                  label="Priority"
+                  aria-label="Filter by priority"
+                  value={panel.draft.priority || null}
+                  placeholder="All priorities"
+                  items={{
+                    "": "All priorities",
+                    urgent: "Urgent",
+                    high: "High",
+                    normal: "Normal",
+                    low: "Low",
+                  }}
+                  onValueChange={(v) =>
+                    setPanel({
+                      ...panel,
+                      draft: { ...panel.draft, priority: String(v || "") },
+                    })
+                  }
+                />
+                <Select
+                  label="State"
+                  aria-label="Filter by state"
+                  value={panel.draft.state || null}
+                  placeholder="All states"
+                  items={{ "": "All states", ...workflow }}
+                  onValueChange={(v) =>
+                    setPanel({
+                      ...panel,
+                      draft: { ...panel.draft, state: String(v || "") },
+                    })
+                  }
+                />
+                <Select
+                  label="Assignee"
+                  aria-label="Filter by assignee"
+                  value={panel.draft.assignee || null}
+                  placeholder="Anyone"
+                  items={{ "": "Anyone", ...assignees }}
+                  onValueChange={(v) =>
+                    setPanel({
+                      ...panel,
+                      draft: { ...panel.draft, assignee: String(v || "") },
+                    })
+                  }
+                />
+                <Checkbox
+                  label="Unread only"
+                  checked={panel.draft.unreadOnly}
+                  onCheckedChange={(v) =>
+                    setPanel({
+                      ...panel,
+                      draft: { ...panel.draft, unreadOnly: v },
+                    })
+                  }
+                />
+              </div>
+            ) : null}
+            {panel.kind === "options" ? (
+              <div className="finding-inbox-options">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    setSelecting(true);
+                    setSelected([]);
+                  }}
+                >
+                  Select findings
+                </Button>
+                <Select
+                  label="Workspace"
+                  aria-label="Workspace"
+                  value={workspaceOwner || null}
+                  items={Object.fromEntries(
+                    workspaces.map((w) => [
+                      w.owner,
+                      w.current ? "Personal workspace" : w.name,
+                    ]),
+                  )}
+                  onValueChange={(v) => {
+                    setQueue(undefined);
+                    setSelected([]);
+                    setSelecting(false);
+                    setMembers([]);
+                    clear();
+                    setWorkspaceOwner(String(v || ""));
+                    setPage(1);
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    setSettings(true);
+                  }}
+                >
+                  Queue settings
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => setPanel({ kind: "notifications" })}
+                >
+                  Notifications
+                  {notifications.some((n) => !n.readAt)
+                    ? ` (${notifications.filter((n) => !n.readAt).length})`
+                    : ""}
+                </Button>
+              </div>
+            ) : null}
+            {panel.kind === "notifications" ? (
+              <div className="finding-inbox-options">
+                {notifications.length ? (
+                  notifications.map((n) => (
+                    <Button
+                      key={n.id}
+                      variant="ghost"
+                      onClick={() => void openNotification(n)}
+                    >
+                      {n.title}
+                      {!n.readAt ? (
+                        <span
+                          className="unread-dot"
+                          role="img"
+                          aria-label="Unread notification"
+                        />
+                      ) : null}
+                    </Button>
+                  ))
+                ) : (
+                  <p>No notifications yet.</p>
+                )}
+              </div>
+            ) : null}
+            {"ids" in panel ? (
+              <>
+                <div className="finding-inbox-fields">
+                  {panel.kind !== "assign" ? (
+                    <Select
+                      disabled={busy}
+                      label="Priority"
+                      aria-label="Priority"
+                      value={panel.draft.priority || null}
+                      placeholder="Choose priority"
+                      items={{
+                        urgent: "Urgent",
+                        high: "High",
+                        normal: "Normal",
+                        low: "Low",
+                      }}
+                      onValueChange={(v) =>
+                        setPanel({
+                          ...panel,
+                          draft: { ...panel.draft, priority: String(v) },
+                        })
+                      }
+                    />
+                  ) : null}
+                  {panel.kind !== "priority" ? (
+                    <Select
+                      disabled={busy}
+                      label="Assignee"
+                      aria-label="Assignee"
+                      value={
+                        panel.draft.assigneeId === null
+                          ? "unassigned"
+                          : panel.draft.assigneeId || null
+                      }
+                      placeholder="Choose assignee"
+                      items={assignees}
+                      onValueChange={(v) =>
+                        setPanel({
+                          ...panel,
+                          draft: {
+                            ...panel.draft,
+                            assigneeId: v === "unassigned" ? null : String(v),
+                          },
+                        })
+                      }
+                    />
+                  ) : null}
+                  {panel.kind === "manage" ? (
+                    <Select
+                      disabled={busy}
+                      label="State"
+                      aria-label="State"
+                      value={panel.draft.state || "triage"}
+                      items={Object.fromEntries(
+                        (queue?.workflow || [])
+                          .filter(
+                            (s) =>
+                              s.category === "open" ||
+                              s.key ===
+                                queue?.items.find((f) => f.id === panel.ids[0])
+                                  ?.queueState,
+                          )
+                          .map((s) => [s.key, s.name]),
+                      )}
+                      onValueChange={(v) =>
+                        setPanel({
+                          ...panel,
+                          draft: { ...panel.draft, state: String(v) },
+                        })
+                      }
+                    />
+                  ) : null}
+                </div>
+                {mutation.state === "settled" ? (
+                  <p
+                    role={mutation.failed ? "alert" : "status"}
+                    className="inbox-feedback"
+                  >
+                    {mutation.message}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+          </DialogFrame>
+        ) : null}
+      </Dialog.Root>
+      {settings && selectedWorkspace ? (
+        <DeferredContent close={() => setSettings(false)}>
+          <FindingQueueSettingsDialog
+            workspace={selectedWorkspace}
+            request={request}
+            close={() => setSettings(false)}
+            saved={() => {
+              refresh();
+              void loadWorkspaces();
+            }}
+          />
+        </DeferredContent>
+      ) : null}
+    </section>
+  );
+}

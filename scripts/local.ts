@@ -1,9 +1,9 @@
-import { spawn, execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile, open, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseEnv, promisify } from "node:util";
+import { parseEnv } from "node:util";
 import { createServer } from "node:net";
 import { Pool } from "pg";
 import { checkedSourceSha } from "./checked-source.mjs";
@@ -302,59 +302,51 @@ async function installSeccomp() {
     process.env.LUX_WORKER_SECCOMP = profile;
     return;
   }
-  const exec = promisify(execFile);
-  const connections = JSON.parse(
-    (await exec("podman", ["system", "connection", "list", "--format", "json"]))
-      .stdout,
-  ) as { Name: string; Default: boolean; URI: string }[];
-  const connection = connections.find((c) =>
-    process.env.LUX_PODMAN_CONNECTION
-      ? c.Name === process.env.LUX_PODMAN_CONNECTION
-      : c.Default,
-  );
-  if (!connection)
-    throw new Error(
-      "Select a local Podman machine with LUX_PODMAN_CONNECTION.",
-    );
-  const machines = JSON.parse(
-    (await exec("podman", ["machine", "list", "--format", "json"])).stdout,
-  ) as { Name: string; Port: number; Running: boolean }[];
-  const machine = machines.find(
-    (m) => m.Running && String(m.Port) === new URL(connection.URI).port,
-  );
-  if (!machine)
-    throw new Error(
-      "The selected connection must use a running local Podman machine.",
-    );
-  const remote = `/tmp/${instance}/chromium-seccomp.json`;
-  await new Promise<void>((done, fail) => {
-    const child = spawn(
-      "podman",
-      [
-        "machine",
-        "ssh",
-        machine.Name,
-        `umask 077; mkdir -p /tmp/${instance}; cat > ${remote}`,
-      ],
-      { stdio: ["pipe", "ignore", "ignore"], timeout: 10000 },
-    );
-    child.once("error", fail);
-    child.once("exit", (code) =>
-      code === 0
-        ? done()
-        : fail(
-            new Error("Could not install the local Chromium security profile."),
-          ),
-    );
-    readFile(profile).then((data) => child.stdin.end(data), fail);
-  });
-  process.env.LUX_WORKER_SECCOMP = remote;
+  const volumeName = `${instance}-security`;
+  const [volume] = JSON.parse(
+    await podman(["volume", "inspect", volumeName]),
+  ) as { Mountpoint: string; Labels?: Record<string, string> }[];
+  if (
+    !volume ||
+    volume.Labels?.lux_instance !== instance ||
+    !volume.Mountpoint.startsWith("/")
+  )
+    throw new Error("Local security volume ownership does not match.");
+  const installer = `${instance}-security-install-${randomBytes(4).toString("hex")}`;
+  await podman([
+    "create",
+    "--name",
+    installer,
+    "--label",
+    `lux_instance=${instance}`,
+    "--label",
+    "lux_role=security-install",
+    "--volume",
+    `${volumeName}:/profile`,
+    postgresImage,
+    "true",
+  ]);
+  try {
+    // Podman copies into the mounted volume on the engine host, including Lima.
+    // The worker receives the same source profile through its absolute host path.
+    await podman([
+      "cp",
+      profile,
+      `${installer}:/profile/chromium-seccomp.json`,
+    ]);
+  } finally {
+    await podman(["rm", "--force", installer]);
+  }
+  process.env.LUX_WORKER_SECCOMP = `${volume.Mountpoint}/chromium-seccomp.json`;
 }
 export async function services(saved: Config) {
   await podman(["info"]);
-  await installSeccomp();
   // Persistent volumes keep records and encrypted evidence across stop/start.
-  for (const role of ["database", "evidence"]) {
+  for (const role of [
+    "database",
+    "evidence",
+    ...(process.platform === "darwin" ? ["security"] : []),
+  ]) {
     const name = `${instance}-${role}`;
     const existing = JSON.parse(
       await podman(["volume", "ls", "--format", "json"]),
@@ -371,6 +363,7 @@ export async function services(saved: Config) {
         name,
       ]);
   }
+  await installSeccomp();
   if (process.platform !== "linux") {
     const networks = JSON.parse(
       await podman(["network", "ls", "--format", "json"]),
