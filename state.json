@@ -5591,11 +5591,19 @@
       "number": 401,
       "head": "faa115aa55686d0b1d1ca9fdb98116c35ba19855",
       "devSha": "faa115aa55686d0b1d1ca9fdb98116c35ba19855",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T18:54:07.126Z",
       "requestedAt": "2026-11-28T18:53:52.000Z",
       "separateRelease": true,
-      "checkId": 141082001424
+      "checkId": 141082001424,
+      "base": "bb78c989811012fe564865b0175cb099f41e08dd",
+      "candidate": {
+        "sha": "68c66322252143d8c70b66ed3631e43fe6fdcd19",
+        "tree": "ec5946ca6deca9142ee3ca522eac9f003de6a6de",
+        "base": "bb78c989811012fe564865b0175cb099f41e08dd",
+        "head": "faa115aa55686d0b1d1ca9fdb98116c35ba19855",
+        "branch": "lux-queue/candidate/401-faa115aa5568-bb78c9898110"
+      }
     }
   ],
   "release": null,
