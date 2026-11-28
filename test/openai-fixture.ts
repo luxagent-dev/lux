@@ -2,6 +2,33 @@
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
+  const url = new URL(request.url);
+  if (
+    url.hostname === "api.clerk.com" &&
+    /^\/v1\/users\/user_token_(journey|other)_[a-f0-9-]+$/.test(url.pathname)
+  ) {
+    if (
+      request.method !== "GET" ||
+      request.headers.get("authorization") !== "Bearer sk_live_local_only"
+    )
+      throw Error("Unexpected Clerk request in token journey.");
+    return Response.json({
+      id: url.pathname.split("/").at(-1),
+      object: "user",
+      banned: false,
+      locked: false,
+      email_addresses: [],
+      phone_numbers: [],
+      web3_wallets: [],
+      external_accounts: [],
+      saml_accounts: [],
+      passkeys: [],
+      organization_memberships: [],
+      public_metadata: {},
+      private_metadata: {},
+      unsafe_metadata: {},
+    });
+  }
   if (request.url.startsWith("https://us-east-1.aws.edge.axiom.co/")) {
     if (request.headers.get("authorization") !== "Bearer local-query-only")
       throw Error("Unexpected Axiom credential in browser test.");

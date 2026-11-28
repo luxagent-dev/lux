@@ -1,4 +1,5 @@
 import { checkPage } from "./ui-audit.ts";
+import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
 import assert from "node:assert/strict";
 import { lookup } from "node:dns/promises";
@@ -80,7 +81,7 @@ const child = spawn(
       FLY_APP: "lux-test",
       FLY_API_TOKEN: "local-test",
       FLY_IMAGE: "registry.fly.io/lux-test@sha256:" + "a".repeat(64),
-      S3_BUCKET: "lux-test",
+      S3_BUCKET: process.env.S3_BUCKET || "lux-test",
       AWS_REGION: "us-east-1",
       LUX_CSRF_SECRET: secret,
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
@@ -168,6 +169,8 @@ async function verify() {
   };
   // The full hosted workflow runs in the first pass. Local mode repeats only
   // its distinct private-network contract, with the same real app and verifier.
+  if (process.env.LUX_TOKEN_JOURNEY_ONLY === "1")
+    return verifyApiTokenJourney({ origin, pool, context: signedInContext });
   if (process.env.LUX_BROWSER_LOCAL === "1") {
     const context = await signedInContext();
     const page = await context.newPage();
@@ -1467,6 +1470,7 @@ async function verify() {
   console.log(
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
+  await verifyApiTokenJourney({ origin, pool, context: signedInContext });
 }
 try {
   await verify();
