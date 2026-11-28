@@ -2,7 +2,12 @@ import { executionSignal } from "./execution-scope.ts";
 import { localTargetHostname } from "./runtime.ts";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
-import { Agent, buildConnector, fetch as undiciFetch } from "undici";
+import {
+  EnvHttpProxyAgent,
+  Pool,
+  buildConnector,
+  fetch as undiciFetch,
+} from "undici";
 import { checkServerIdentity } from "node:tls";
 import { ensure } from "./domain.ts";
 
@@ -71,14 +76,36 @@ export async function safeRequest(
   );
   const selected = addresses[0]!;
   // Pin the checked address even for an IP-literal URL. TLS still verifies the original host.
-  const connect = buildConnector({
+  const tls = {
     servername: isIP(originalHostname) ? undefined : originalHostname,
-    checkServerIdentity: (_hostname, certificate) =>
-      checkServerIdentity(originalHostname, certificate),
-  });
-  const dispatcher = new Agent({
-    connect: (options, callback) =>
-      connect({ ...options, hostname: selected.address }, callback),
+    checkServerIdentity: (
+      _hostname: string,
+      certificate: Parameters<typeof checkServerIdentity>[1],
+    ) => checkServerIdentity(originalHostname, certificate),
+  };
+  const dispatcher = new EnvHttpProxyAgent({
+    connect: buildConnector(tls),
+    requestTls: tls,
+    factory(origin, options) {
+      const connector = (options as Pool.Options).connect;
+      ensure(
+        typeof connector === "function",
+        "Request connector is unavailable.",
+      );
+      return new Pool(origin, {
+        ...options,
+        connect: (connection, callback) =>
+          connector(
+            {
+              ...connection,
+              hostname: selected.address,
+              // CONNECT must use the checked IP, while Host and TLS keep the URL host.
+              host: `${selected.family === 6 ? "[" + selected.address + "]" : selected.address}:${connection.port}`,
+            },
+            callback,
+          ),
+      });
+    },
   });
   try {
     const response = await undiciFetch(url, {
