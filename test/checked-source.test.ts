@@ -70,6 +70,17 @@ test("suite evidence identifies the checked candidate and retains the workflow S
     assert.equal(receipt.sourceSha, git("rev-parse", "HEAD"));
     assert.equal(receipt.workflowSha, env.GITHUB_SHA);
     assert.notEqual(receipt.sourceSha, receipt.workflowSha);
+    const timings = JSON.parse(
+      readFileSync(join(root, "test-results/durations-unit.json"), "utf8"),
+    );
+    assert.equal(timings.sourceSha, receipt.sourceSha);
+    assert.equal(timings.workflowSha, receipt.workflowSha);
+    assert(
+      timings.files.some(
+        (file: { file: string; passed: boolean }) =>
+          file.file === "test/source.test.ts" && file.passed,
+      ),
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
