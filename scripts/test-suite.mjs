@@ -1,12 +1,20 @@
+import { balancedTestShards } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { Pool } from "pg";
+import { run } from "node:test";
+import { spec, junit } from "node:test/reporters";
+import { compose } from "node:stream";
+import { finished } from "node:stream/promises";
+import { createWriteStream } from "node:fs";
+import durations from "./test-report.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
 const kind = process.argv[2];
 assert(["unit", "browser"].includes(kind));
 const explicitFiles = process.argv.slice(3);
-const files = explicitFiles.length
+const inventory = explicitFiles.length
   ? explicitFiles
   : JSON.parse(
       readFileSync(
@@ -15,51 +23,159 @@ const files = explicitFiles.length
       ),
     )[kind];
 assert(
-  Array.isArray(files) &&
-    files.every((path) => /^test\/[\w-]+(?:\.test)?\.ts$/.test(path)),
+  Array.isArray(inventory) &&
+    inventory.every((path) => /^test\/[\w-]+(?:\.test)?\.ts$/.test(path)),
 );
+let files = inventory;
+let shard = null;
+if (kind === "browser" && process.env.LUX_BROWSER_SHARD) {
+  const index = Number(process.env.LUX_BROWSER_SHARD);
+  const count = Number(process.env.LUX_BROWSER_SHARDS);
+  assert(
+    Number.isInteger(index) && index >= 1 && index <= count,
+    "Invalid browser shard.",
+  );
+  const durations = JSON.parse(
+    readFileSync(new URL("ci-test-durations.json", import.meta.url), "utf8"),
+  ).browser;
+  files = balancedTestShards(inventory, durations, count)[index - 1];
+  assert(files.length > 0, "An empty browser shard cannot validate a release.");
+  shard = { index, count };
+}
 mkdirSync("test-results", { recursive: true });
 const seed = Number(
-  BigInt(process.env.GITHUB_RUN_ID || Date.now()) % 4294967296n,
+  BigInt(process.env.LUX_TEST_SEED || process.env.GITHUB_RUN_ID || Date.now()) %
+    4294967296n,
 );
+// Node 24's native randomization serializes test files. Shuffle the inventory
+// ourselves so replayable file order and bounded process parallelism coexist.
+let randomState = seed;
+const orderedFiles = [...files];
+for (let index = orderedFiles.length - 1; index > 0; index--) {
+  randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
+  const next = randomState % (index + 1);
+  [orderedFiles[index], orderedFiles[next]] = [
+    orderedFiles[next],
+    orderedFiles[index],
+  ];
+}
 const started = performance.now();
 const environment = { ...process.env };
 // A nested Node test context must never turn this real test command into a no-op.
 delete environment.NODE_TEST_CONTEXT;
+const requestedConcurrency = Number(
+  process.env.LUX_TEST_CONCURRENCY || Math.min(2, availableParallelism()),
+);
+assert(
+  Number.isInteger(requestedConcurrency) &&
+    requestedConcurrency >= 1 &&
+    requestedConcurrency <= 8,
+  "Test concurrency must be between one and eight.",
+);
+const concurrency =
+  kind === "unit" && !environment.LUX_TEST_DATABASE_URL
+    ? 1
+    : requestedConcurrency;
+const namespace = `lux_test_ci_${randomBytes(8).toString("hex")}_`;
+const isolated = kind === "unit" && Boolean(environment.LUX_TEST_DATABASE_URL);
+if (isolated) {
+  assert.match(
+    new URL(environment.LUX_TEST_DATABASE_URL).pathname,
+    /^\/lux_test_[a-z0-9_]+$/,
+  );
+  environment.LUX_TEST_DATABASE_NAMESPACE = namespace;
+}
+const cancellation = new AbortController();
+let interrupted = false;
+const stop = () => {
+  interrupted = true;
+  cancellation.abort();
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
 let code = 0;
+let databasesRemoved = !isolated;
 try {
-  if (files.length)
-    execFileSync(
-      process.execPath,
-      [
+  if (files.length) {
+    delete process.env.NODE_TEST_CONTEXT;
+    const stream = run({
+      files: orderedFiles,
+      concurrency,
+      timeout: kind === "unit" ? 60000 : 600000,
+      signal: cancellation.signal,
+      env: environment,
+      // Randomize tests inside each isolated child, without serializing the
+      // parent scheduler. The explicit inventory retains its shuffled order.
+      execArgv: [
         "--import",
-        "./test/offline-openai.ts",
-        "--test",
-        // Database fixtures share advisory locks; browser fixtures are independent.
-        `--test-concurrency=${kind === "unit" ? 1 : availableParallelism()}`,
+        join(import.meta.dirname, "../test/offline-openai.ts"),
+        ...(isolated
+          ? ["--import", join(import.meta.dirname, "test-database.mjs")]
+          : []),
         `--test-random-seed=${seed}`,
-        `--test-timeout=${kind === "unit" ? 60000 : 600000}`,
-        "--test-reporter=spec",
-        "--test-reporter-destination=stdout",
-        "--test-reporter=junit",
-        `--test-reporter-destination=test-results/${kind === "browser" && explicitFiles.length ? "browser" : `suite-${kind}`}.xml`,
-        `--test-reporter=${join(import.meta.dirname, "test-report.mjs")}`,
-        `--test-reporter-destination=test-results/durations-${kind}.json`,
-        ...files,
       ],
-      { stdio: "inherit", env: environment },
+    });
+    stream.on("test:fail", () => {
+      code ||= 1;
+    });
+    const xml = createWriteStream(
+      `test-results/${kind === "browser" && explicitFiles.length ? "browser" : `suite-${kind}`}.xml`,
     );
+    const timing = createWriteStream(`test-results/durations-${kind}.json`);
+    const reports = [
+      [spec, process.stdout],
+      [junit, xml],
+      [durations, timing],
+    ].map(([reporter, destination]) => {
+      const report = compose(stream, reporter);
+      report.pipe(destination, { end: destination !== process.stdout });
+      return finished(report);
+    });
+    await Promise.all([...reports, finished(xml), finished(timing)]);
+    if (interrupted) code = 130;
+  }
 } catch (error) {
-  code = error.status || 1;
+  console.error(error);
+  code = 1;
+} finally {
+  process.off("SIGINT", stop);
+  process.off("SIGTERM", stop);
+  if (isolated) {
+    const admin = new Pool({
+      connectionString: environment.LUX_TEST_DATABASE_URL,
+      max: 1,
+    });
+    try {
+      const { rows } = await admin.query(
+        "SELECT datname FROM pg_database WHERE starts_with(datname, $1)",
+        [namespace],
+      );
+      for (const { datname } of rows) {
+        assert.match(datname, /^lux_test_ci_[a-f0-9]{16}_[a-f0-9]{16}$/);
+        await admin.query(`DROP DATABASE ${datname} WITH (FORCE)`);
+      }
+      databasesRemoved = true;
+    } catch (error) {
+      console.error(error);
+      code = 1;
+    } finally {
+      await admin.end();
+    }
+  }
 }
 writeFileSync(
   `test-results/suite-${kind}.json`,
   JSON.stringify(
     {
       files,
+      inventory,
+      shard,
       sourceSha: process.env.GITHUB_SHA || null,
       seed,
+      executionOrder: orderedFiles,
       cores: availableParallelism(),
+      concurrency,
+      databasesRemoved,
       elapsedMs: performance.now() - started,
       passed: code === 0,
     },
