@@ -1,3 +1,4 @@
+import { recordReconciliation } from "./operation-backlog.ts";
 import { log } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
 import {
@@ -123,7 +124,16 @@ async function dispatchLocked(
     if (!locked) return { processed: 0 };
     // ponytail: one dispatcher at a time; use per-run leases if reconciliation throughput requires it.
     // Read jobs only after acquiring the lock, so old cleanup cannot retire a continuation.
-    return await dispatchCurrent(host, injectedAPI, startWork);
+    const health = new PostgresStore("__operations__");
+    await recordReconciliation(health, "started");
+    try {
+      const result = await dispatchCurrent(host, injectedAPI, startWork);
+      await recordReconciliation(health, "completed");
+      return result;
+    } catch (error) {
+      await recordReconciliation(health, "failed");
+      throw error;
+    }
   } finally {
     try {
       await client.query("ROLLBACK");
