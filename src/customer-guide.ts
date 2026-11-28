@@ -54,6 +54,24 @@ export const customerGuide = {
   operations: [
     [
       "GET",
+      "/projects/{id}/api-tokens",
+      "read",
+      "List saved API token names, approved hosts and environment variable names; never token values.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/api-tokens",
+      "credentials",
+      "Save or replace {name,value,hosts:[exact API hostname]}. Stop project runs and finish cleanup first. Select names in agent.apiCredentials. Hosted delivery is unavailable until preflight confirms it.",
+    ],
+    [
+      "DELETE",
+      "/projects/{id}/api-tokens",
+      "credentials",
+      "Remove {name} after project runs and cleanup finish.",
+    ],
+    [
+      "GET",
       "/operator/logs",
       "observe",
       "Read platform log access, Axiom console link, collection counters and query limits. Requires a platform operator and observe scope.",

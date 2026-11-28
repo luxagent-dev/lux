@@ -162,6 +162,11 @@ export async function createLux(
             ),
           });
         }
+        if (
+          /^\/api\/projects\/[a-f0-9-]+\/api-tokens$/.test(path) &&
+          request.method === "GET"
+        )
+          return send(response, 200, []);
         if (path === "/api/findings/workspaces" && request.method === "GET")
           return send(response, 200, [
             {

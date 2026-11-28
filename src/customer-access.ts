@@ -75,7 +75,8 @@ export function requiredScope(
   if (/\/account\/(?:openai-key|webhook(?:\/(?:test|mention))?)$/.test(path))
     return "credentials";
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
-  if (/\/(?:login-)?credentials$/.test(path)) return "credentials";
+  if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))
+    return "credentials";
   if (method === "DELETE" || path.endsWith("/cleanup")) return "cleanup";
   if (
     /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$/.test(
