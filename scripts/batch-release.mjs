@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 // held/blocked  | cron/manual | new source, CI idle   | queued    | retain lease
 // queued/live   | schedule    | same active batch     | unchanged | no new CI
 // failed        | schedule    | unchanged source      | failed    | no retry
+// failed        | schedule    | changed source        | queued    | pin new PR
 // failed        | manual retry| first failure only    | queued    | one retry
 // testing       | CI complete | success + exact tree  | merged    | guarded merge
 // testing       | CI complete | failure/cancellation  | failed    | keep main
@@ -50,7 +51,7 @@ export async function scheduleBatch(
   if (
     last &&
     (last.devSha === devSha ||
-      last.candidate?.tree === tree ||
+      (last.phase !== "failed" && last.candidate?.tree === tree) ||
       (await cloud.tree(last.devSha)) === tree)
   ) {
     if (["merged", "releasing"].includes(last.phase))
