@@ -257,7 +257,13 @@ export async function verifyApiTokenJourney({
         path: `test-results/api-token-journey/cli-${width}.png`,
       });
       if (width === 1440) {
-        await page.evaluate(() => (document.documentElement.style.zoom = "2"));
+        const cdp = await context.newCDPSession(page);
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          width: 720,
+          height: 480,
+          deviceScaleFactor: 2,
+          mobile: false,
+        });
         await page
           .getByRole("checkbox", { name: "jq 1.8.2", exact: true })
           .scrollIntoViewIfNeeded();
@@ -277,7 +283,9 @@ export async function verifyApiTokenJourney({
         await page.screenshot({
           path: "test-results/api-token-journey/cli-zoom.png",
         });
-        await page.evaluate(() => (document.documentElement.style.zoom = ""));
+        await cdp.send("Emulation.clearDeviceMetricsOverride");
+        await cdp.detach();
+        await page.setViewportSize({ width, height: 960 });
       }
 
       const csv = Buffer.from("name\nAlice\nBob\n");
