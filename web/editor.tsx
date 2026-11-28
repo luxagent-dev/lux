@@ -1,3 +1,4 @@
+import { HistorySelect } from "./history.tsx";
 import { ApiTokenSelection, SavedApiTokens } from "./api-credentials.tsx";
 import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
 import {
@@ -747,6 +748,7 @@ export function EditorDialog({
               request={request}
               draft={draft}
               projectItems={projectItems}
+              bounded={state.bounded}
               update={update}
               configured={
                 state.savedCredentials?.[draft.projectId]?.includes("login") ??
@@ -813,6 +815,18 @@ export function EditorDialog({
                     placeholder="https://staging.example.com"
                   />
                 </section>
+              ) : state.bounded ? (
+                <HistorySelect
+                  kind="project"
+                  request={request}
+                  label="Project"
+                  value={draft.projectId}
+                  onChange={(value) => {
+                    update("projectId", value);
+                    update("apiCredentials", []);
+                  }}
+                  initialItems={projectItems}
+                />
               ) : (
                 <Select
                   id="f-projectId"
@@ -1234,6 +1248,7 @@ export function EditorDialog({
 }
 
 function CredentialFields({
+  bounded,
   request,
   draft,
   projectItems,
@@ -1242,27 +1257,69 @@ function CredentialFields({
   removeLogin,
 }: {
   request: RequestFn;
+  bounded?: boolean;
   draft: Draft;
   projectItems: Record<string, string>;
   update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
   configured: boolean;
   removeLogin: () => Promise<void>;
 }) {
+  const [loginConfigured, setLoginConfigured] = useState(configured);
+  const [statusError, setStatusError] = useState("");
+  useEffect(() => {
+    if (!bounded || !draft.projectId) return;
+    let active = true;
+    setStatusError("");
+    setLoginConfigured(false);
+    void request<{ configured: boolean }>(
+      `/api/projects/${draft.projectId}/login-credentials`,
+    )
+      .then((status) => {
+        if (active) setLoginConfigured(status.configured);
+      })
+      .catch((cause) => {
+        if (active)
+          setStatusError(
+            cause instanceof Error
+              ? cause.message
+              : "Cannot load saved login status.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [bounded, draft.projectId, request]);
   return (
     <>
-      <Select
-        id="f-projectId"
-        label={marker("Project", true)}
-        aria-label="Project"
-        value={draft.projectId}
-        onValueChange={(value) => {
-          update("projectId", String(value ?? ""));
-          update("credentialValue", "");
-          update("loginUsername", "");
-        }}
-        items={projectItems}
-        required
-      />
+      {statusError ? <p role="alert">{statusError}</p> : null}
+      {bounded ? (
+        <HistorySelect
+          kind="project"
+          request={request}
+          label="Project"
+          value={draft.projectId}
+          onChange={(value) => {
+            update("projectId", value);
+            update("credentialValue", "");
+            update("loginUsername", "");
+          }}
+          initialItems={projectItems}
+        />
+      ) : (
+        <Select
+          id="f-projectId"
+          label={marker("Project", true)}
+          aria-label="Project"
+          value={draft.projectId}
+          onValueChange={(value) => {
+            update("projectId", String(value ?? ""));
+            update("credentialValue", "");
+            update("loginUsername", "");
+          }}
+          items={projectItems}
+          required
+        />
+      )}
       <Select
         label={marker("Credential type", true)}
         aria-label="Credential type"
@@ -1280,7 +1337,7 @@ function CredentialFields({
       {draft.credentialKind === "login" ? (
         <>
           <p>
-            {configured
+            {loginConfigured
               ? "A test login is saved. Enter both fields to replace it."
               : "No test login is saved."}
           </p>
@@ -1307,7 +1364,7 @@ function CredentialFields({
             Login still needs a session scope rule. Stop project runs and wait
             for cleanup before replacing or removing this login.
           </p>
-          {configured ? (
+          {loginConfigured ? (
             <Button
               type="button"
               variant="secondary-destructive"

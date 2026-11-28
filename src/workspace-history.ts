@@ -1,59 +1,93 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { ensure } from "./domain.ts";
+import { ACTIVE, ensure } from "./domain.ts";
+import type { Run } from "./domain.ts";
+import { regressionOutcome } from "./regression-result.ts";
 import type { PostgresStore } from "./postgres.ts";
 
 export const historyQuerySchema = z
   .object({
     kind: z.enum(["run", "finding", "project", "agent"]),
+    workspaceOwner: z.string().max(200).optional(),
     pageSize: z.number().int().min(1).max(100).default(50),
     cursor: z.string().max(1000).optional(),
     projectId: z.string().uuid().optional(),
     agentId: z.string().uuid().optional(),
+    search: z.string().trim().max(200).default(""),
+    name: z.string().trim().min(1).max(200).optional(),
+    rootId: z.string().uuid().optional(),
+    rootsOnly: z.boolean().default(false),
+    status: z
+      .enum([
+        "confirmed",
+        "suspected",
+        "duplicate",
+        "unresolved",
+        "rejected",
+        "verifying",
+      ])
+      .optional(),
+    activeOnly: z.boolean().default(false),
   })
   .strict();
+const sequence = z
+  .string()
+  .regex(/^\d{1,19}$/)
+  .refine((value) => BigInt(value) <= 9223372036854775807n);
 const positionSchema = z
   .object({
-    before: z
-      .string()
-      .regex(/^\d{1,19}$/)
-      .refine((value) => BigInt(value) <= 9223372036854775807n),
-    ceiling: z
-      .string()
-      .regex(/^\d{1,19}$/)
-      .refine((value) => BigInt(value) <= 9223372036854775807n),
+    before: sequence,
+    ceiling: sequence,
     query: z.string().length(64),
+    direction: z.enum(["older", "newer"]).default("older"),
   })
   .strict();
 export const historyPageByteLimit = 384 * 1024;
-const runSummary = `jsonb_strip_nulls(jsonb_build_object(
-  'id',data->'id','agentId',data->'agentId','state',data->'state',
-  'stopReason',data->'stopReason','createdAt',data->'createdAt','updatedAt',data->'updatedAt',
-  'actions',data->'actions','projectId',data#>'{snapshot,project,id}',
-  'agentName',data#>'{snapshot,agent,name}',
-  'completedAt',data->'completedAt','uncertainWrite',data->'uncertainWrite',
-  'fixCheck',COALESCE(data->'nativeCheck',data->'fixCheck'),'fixResult',data->'fixResult',
-  'regression',COALESCE(data#>'{snapshot,agent,nativeRegression,findingId}',data#>'{snapshot,agent,regression,findingId}')))`;
-const findingSummary = `jsonb_strip_nulls(jsonb_build_object(
-  'id',data->'id','runId',data->'runId','projectId',data->'projectId',
-  'title',data->'title','surface',data->'surface','status',data->'status',
-  'createdAt',data->'createdAt','observedAt',data->'observedAt',
-  'verifiedAt',data->'verifiedAt','duplicateOf',data->'duplicateOf',
-  'duplicateReason',data->'duplicateReason','regressionOf',data->'regressionOf',
-  'resolution',data->'resolution','fixRunId',data->'fixRunId','fixedAt',data->'fixedAt'))`;
+export const workspaceByteLimit = 2 * 1024 * 1024;
+export interface HistoryRow {
+  position: string;
+  data: Record<string, unknown>;
+}
 
-// Sequence cursors give each traversal an insertion watermark. Updates remain
-// current; new records appear on refresh rather than shifting older pages.
-export async function workspaceHistory(store: PostgresStore, raw: unknown) {
+export function historySelection(owner: string, raw: unknown) {
   const input = historyQuerySchema.parse(raw);
   ensure(
     !input.agentId || input.kind === "run",
     "Agent filtering applies to runs.",
   );
+  ensure(
+    !input.activeOnly || input.kind === "run",
+    "Active filtering applies to runs.",
+  );
+  ensure(
+    !(input.rootId || input.rootsOnly || input.status) ||
+      input.kind === "finding",
+    "Finding filters apply to findings.",
+  );
+  ensure(
+    !input.name || ["agent", "project"].includes(input.kind),
+    "Name filtering applies to projects and agents.",
+  );
+  const parts: unknown[] = [owner, input.kind, input.projectId, input.agentId];
+  // Preserve cursors issued before optional search filters were introduced.
+  if (
+    input.search ||
+    input.name ||
+    input.rootId ||
+    input.rootsOnly ||
+    input.status ||
+    input.activeOnly
+  )
+    parts.push(
+      input.search,
+      input.name,
+      input.rootId,
+      input.rootsOnly,
+      input.status,
+      input.activeOnly,
+    );
   const query = createHash("sha256")
-    .update(
-      JSON.stringify([store.owner, input.kind, input.projectId, input.agentId]),
-    )
+    .update(JSON.stringify(parts))
     .digest("hex");
   let position: z.infer<typeof positionSchema> | undefined;
   if (input.cursor) {
@@ -69,6 +103,101 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
       "History cursor belongs to a different query.",
     );
   }
+  return { input, query, position };
+}
+export function historyPage(
+  rows: HistoryRow[],
+  selection: ReturnType<typeof historySelection>,
+  ceiling: string,
+) {
+  const selected: HistoryRow[] = [];
+  let bytes = 0;
+  for (const row of rows.slice(0, selection.input.pageSize)) {
+    const size = Buffer.byteLength(JSON.stringify(row.data));
+    if (bytes + size > historyPageByteLimit) break;
+    bytes += size;
+    selected.push(row);
+  }
+  ensure(
+    !rows.length || selected.length > 0,
+    "This record exceeds the history page limit. Open it by ID.",
+    413,
+  );
+  const newer = selection.position?.direction === "newer";
+  if (newer) selected.reverse();
+  const cursor = (row: HistoryRow | undefined, direction: "older" | "newer") =>
+    row
+      ? Buffer.from(
+          JSON.stringify({
+            before: row.position,
+            ceiling,
+            query: selection.query,
+            direction,
+          }),
+        ).toString("base64url")
+      : null;
+  const more = rows.length > selected.length;
+  return {
+    nextCursor: (newer ? Boolean(selection.position) : more)
+      ? cursor(selected.at(-1), "older")
+      : null,
+    previousCursor: (newer ? more : Boolean(selection.position))
+      ? cursor(selected[0], "newer")
+      : null,
+    items: selected.map((row) => row.data),
+  };
+}
+export function historyRunSummary(run: Run, confirmedFindings = 0) {
+  return {
+    id: run.id,
+    agentId: run.agentId,
+    state: run.state,
+    stopReason: run.stopReason,
+    createdAt: run.createdAt,
+    updatedAt: run.updatedAt,
+    actions: run.actions,
+    projectId: run.snapshot.project.id,
+    agentName: run.snapshot.agent.name,
+    completedAt: run.completedAt,
+    uncertainWrite: run.uncertainWrite,
+    fixCheck: run.nativeCheck || run.fixCheck,
+    fixResult: run.fixResult,
+    confirmedFindings,
+    ...(run.snapshot.agent.nativeRegression || run.snapshot.agent.regression
+      ? {
+          regression: (run.snapshot.agent.nativeRegression ||
+            run.snapshot.agent.regression)!.findingId,
+          regressionResult: regressionOutcome(run),
+        }
+      : {}),
+  };
+}
+const runSummary = `jsonb_strip_nulls(jsonb_build_object(
+  'id',h.data->'id','agentId',h.data->'agentId','state',h.data->'state',
+  'stopReason',h.data->'stopReason','createdAt',h.data->'createdAt','updatedAt',h.data->'updatedAt',
+  'actions',h.data->'actions','projectId',h.data#>'{snapshot,project,id}',
+  'agentName',h.data#>'{snapshot,agent,name}',
+  'completedAt',h.data->'completedAt','uncertainWrite',h.data->'uncertainWrite',
+  'fixCheck',COALESCE(h.data->'nativeCheck',h.data->'fixCheck'),'fixResult',h.data->'fixResult',
+  'confirmedFindings',(SELECT count(*)::int FROM lux_records f WHERE f.owner=h.owner AND f.kind='finding' AND f.data->>'runId'=h.id::text AND f.data->>'status'='confirmed'),
+  'regression',COALESCE(h.data#>'{snapshot,agent,nativeRegression,findingId}',h.data#>'{snapshot,agent,regression,findingId}')))`;
+const findingSummary = `jsonb_strip_nulls(jsonb_build_object(
+  'id',h.data->'id','runId',h.data->'runId','projectId',h.data->'projectId',
+  'title',h.data->'title','surface',h.data->'surface','status',h.data->'status',
+  'createdAt',h.data->'createdAt','observedAt',h.data->'observedAt',
+  'verifiedAt',h.data->'verifiedAt','duplicateOf',h.data->'duplicateOf',
+  'duplicateReason',h.data->'duplicateReason','regressionOf',h.data->'regressionOf',
+  'resolution',h.data->'resolution','fixRunId',h.data->'fixRunId','fixedAt',h.data->'fixedAt'))`;
+const decorateRun = (data: Record<string, unknown>) =>
+  data.regression
+    ? { ...data, regressionResult: regressionOutcome(data as unknown as Run) }
+    : data;
+
+// Each traversal has an insertion watermark. Pages have bounded rows and bytes;
+// new records appear after refreshing the first page rather than shifting history.
+export async function workspaceHistory(store: PostgresStore, raw: unknown) {
+  const selection = historySelection(store.owner, raw),
+    { input, position } = selection;
   const ceiling =
     position?.ceiling ||
     (
@@ -79,12 +208,18 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
     ).rows[0].value;
   const rows = (
     await store.query(
-      `SELECT sequence::text AS position,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "data"} AS data
-    FROM lux_records WHERE owner=$1 AND kind=$2 AND sequence<=$3::bigint
-    AND ($4::bigint IS NULL OR sequence<$4::bigint)
-    AND ($5::text IS NULL OR CASE WHEN kind='run' THEN data#>>'{snapshot,project,id}' WHEN kind='project' THEN id::text ELSE data->>'projectId' END=$5)
-    AND ($6::text IS NULL OR data->>'agentId'=$6)
-    ORDER BY sequence DESC LIMIT $7`,
+      `SELECT h.sequence::text AS position,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
+    FROM lux_records h WHERE h.owner=$1 AND h.kind=$2 AND h.sequence<=$3::bigint
+    AND ($4::bigint IS NULL OR CASE WHEN $15::boolean THEN h.sequence>$4::bigint ELSE h.sequence<$4::bigint END)
+    AND ($5::text IS NULL OR CASE WHEN h.kind='run' THEN h.data#>>'{snapshot,project,id}' WHEN h.kind='project' THEN h.id::text ELSE h.data->>'projectId' END=$5)
+    AND ($6::text IS NULL OR h.data->>'agentId'=$6)
+    AND ($8='' OR strpos(lower(concat_ws(' ',h.id::text,h.data->>'name',h.data->>'task',h.data->>'title',h.data->>'surface',h.data->>'state',h.data->>'stopReason',h.data#>>'{snapshot,agent,name}',h.data->>'origin')),lower($8))>0)
+    AND ($9::text IS NULL OR h.id::text=$9 OR h.data->>'duplicateOf'=$9)
+    AND (NOT $10::boolean OR h.data->>'duplicateOf' IS NULL)
+    AND ($11::text IS NULL OR h.data->>'status'=$11)
+    AND (NOT $12::boolean OR (h.data->>'state'=ANY($13::text[]) AND NOT(h.data->>'state'='blocked' AND h.data->>'completedAt' IS NOT NULL)))
+    AND ($14::text IS NULL OR lower(h.data->>'name')=lower($14))
+    ORDER BY h.sequence ${position?.direction === "newer" ? "ASC" : "DESC"} LIMIT $7`,
       [
         store.owner,
         input.kind,
@@ -93,31 +228,58 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
         input.projectId || null,
         input.agentId || null,
         input.pageSize + 1,
+        input.search,
+        input.rootId || null,
+        input.rootsOnly,
+        input.status || null,
+        input.activeOnly,
+        ACTIVE,
+        input.name || null,
+        position?.direction === "newer",
       ],
     )
-  ).rows;
-  const items: Record<string, unknown>[] = [];
-  let bytes = 0;
-  for (const row of rows.slice(0, input.pageSize)) {
-    const size = Buffer.byteLength(JSON.stringify(row.data));
-    if (bytes + size > historyPageByteLimit) break;
-    bytes += size;
-    items.push(row.data);
+  ).rows as HistoryRow[];
+  if (input.kind === "run")
+    for (const row of rows) row.data = decorateRun(row.data);
+  if (input.kind === "agent" && rows.length) {
+    const latest = (
+      await store.query(
+        `SELECT ${runSummary} summary FROM unnest($2::text[]) a(agent_id)
+      CROSS JOIN LATERAL (SELECT r.* FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id ORDER BY r.sequence DESC LIMIT 1) h`,
+        [store.owner, rows.map((row) => row.data.id)],
+      )
+    ).rows;
+    const byAgent = new Map(
+      latest.map((row) => [row.summary.agentId, decorateRun(row.summary)]),
+    );
+    const projects = await store.query(
+      "SELECT id::text,data->>'name' name FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
+      [store.owner, [...new Set(rows.map((row) => row.data.projectId))]],
+    );
+    const names = new Map(
+      projects.rows.map((project) => [project.id, project.name]),
+    );
+    for (const row of rows)
+      row.data = {
+        ...row.data,
+        projectName: names.get(row.data.projectId),
+        ...(byAgent.has(row.data.id)
+          ? { latestRun: byAgent.get(row.data.id) }
+          : {}),
+      };
   }
-  ensure(
-    !rows.length || items.length > 0,
-    "This record exceeds the history page limit. Open it by ID.",
-    413,
-  );
-  const nextCursor =
-    rows.length > items.length
-      ? Buffer.from(
-          JSON.stringify({
-            before: rows[items.length - 1]!.position,
-            ceiling,
-            query,
-          }),
-        ).toString("base64url")
-      : null;
-  return { items, nextCursor };
+  if (input.kind === "project" && rows.length) {
+    const names = await store.query(
+      "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY project_id,name LIMIT 1000",
+      [store.owner, rows.map((row) => row.data.id)],
+    );
+    for (const row of rows)
+      row.data = {
+        ...row.data,
+        credentialNames: names.rows
+          .filter((secret) => secret.project_id === row.data.id)
+          .map((secret) => secret.name),
+      };
+  }
+  return historyPage(rows, selection, ceiling);
 }

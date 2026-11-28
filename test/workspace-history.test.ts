@@ -67,6 +67,18 @@ test(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
         [owner, latest, JSON.stringify({ id: latest, state: "queued" })],
       );
+      const second = await query({
+        kind: "run",
+        pageSize: 17,
+        cursor: page.nextCursor,
+      });
+      const restored = await query({
+        kind: "run",
+        pageSize: 17,
+        cursor: second.previousCursor,
+      });
+      assert.deepEqual(restored.items, page.items);
+      assert.equal(restored.previousCursor, null);
       while (page.nextCursor) {
         page = await query({
           kind: "run",
@@ -106,6 +118,24 @@ test(
           hostedAPI(request, account, grant, store),
       );
       assert(!mcp.isError);
+      const mcpPage = JSON.parse(
+        mcp.content.find((item) => item.type === "text")!.text,
+      ).result;
+      assert(mcpPage.nextCursor);
+      const mcpNext = await callCustomerTool(
+        operation.tool.name,
+        { body: { kind: "run", pageSize: 1, cursor: mcpPage.nextCursor } },
+        access,
+        undefined,
+        async (request, account, grant) =>
+          hostedAPI(request, account, grant, store),
+      );
+      assert(!mcpNext.isError);
+      const mcpNextPage = JSON.parse(
+        mcpNext.content.find((item) => item.type === "text")!.text,
+      ).result;
+      assert.notEqual(mcpPage.items[0].id, mcpNextPage.items[0].id);
+      assert(mcpNextPage.previousCursor);
       await isolated.query(
         `INSERT INTO lux_records(owner,kind,id,data)
         SELECT $1,'run',gen_random_uuid(),jsonb_build_object('id',gen_random_uuid(),'state','completed','privatePayload',repeat('x',1000)) FROM generate_series(1,10000)`,

@@ -281,15 +281,20 @@ export const customerGuide = {
       "GET",
       "/state",
       "read",
-      "Projects, agents, runs, findings, and the account usage ledger",
+      "Bounded recent projects, agents, runs and finding summaries, plus account usage. Use POST /history/search for older records.",
     ],
     [
       "POST",
       "/history/search",
       "read",
-      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId or agentId, pageSize up to 100, and nextCursor as cursor to continue. New inserts appear after refreshing the first page.",
+      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. New inserts appear after refreshing the first page.",
     ],
-    ["GET", "/projects", "read", "List projects"],
+    [
+      "GET",
+      "/projects",
+      "read",
+      "Newest 100 projects; use POST /history/search for older projects",
+    ],
     ["GET", "/projects/{id}", "read", "Get a project"],
     ["POST", "/projects", "write", "Create using project schema"],
     [
@@ -316,7 +321,12 @@ export const customerGuide = {
       "credentials",
       "Remove credential: {name}; stop active runs first",
     ],
-    ["GET", "/agents", "read", "List agents"],
+    [
+      "GET",
+      "/agents",
+      "read",
+      "Newest 100 agents; use POST /history/search for older records",
+    ],
     ["GET", "/agents/{id}", "read", "Get an agent and its configuration ETag"],
     [
       "PATCH",

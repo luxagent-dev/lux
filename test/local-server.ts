@@ -1,3 +1,9 @@
+import {
+  historySelection,
+  historyPage,
+  historyRunSummary,
+  type HistoryRow,
+} from "../src/workspace-history.ts";
 import { markFindingRead, presentFinding } from "../src/finding-reading.ts";
 import {
   findingReproduction,
@@ -55,7 +61,12 @@ import {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export async function createLux(
-  options: { directory?: string; worker?: boolean; port?: number } = {},
+  options: {
+    directory?: string;
+    worker?: boolean;
+    port?: number;
+    boundedHistory?: boolean;
+  } = {},
 ) {
   const store = new Store(
     options.directory || process.env.LUX_DATA_DIR || resolve(root, "data"),
@@ -63,6 +74,52 @@ export async function createLux(
   const runner = new Runner(store, new AgentsAPI(process.env.OPENAI_API_KEY));
   const csrf = randomBytes(32).toString("base64url");
   let origin = "";
+  function historyResult(raw: unknown) {
+    const selection = historySelection("local-test", raw);
+    const { input, position } = selection;
+    const ceiling =
+      position?.ceiling ||
+      String(
+        (
+          store.db
+            .prepare(
+              "SELECT COALESCE(max(rowid),0) AS value FROM records WHERE kind=?",
+            )
+            .get(input.kind) as { value: number }
+        ).value,
+      );
+    const records = store.db
+      .prepare(
+        `SELECT rowid AS position,data FROM records WHERE kind=? AND rowid<=? ${position ? `AND rowid${position.direction === "newer" ? ">" : "<"}?` : ""} ORDER BY rowid ${position?.direction === "newer" ? "ASC" : "DESC"}`,
+      )
+      .all(input.kind, ceiling, ...(position ? [position.before] : [])) as {
+      position: number;
+      data: string;
+    }[];
+    const rows: HistoryRow[] = records
+      .map((row) => {
+        const data = JSON.parse(row.data);
+        return {
+          position: String(row.position),
+          data: input.kind === "run" ? historyRunSummary(data) : data,
+        };
+      })
+      .filter(
+        ({ data }) =>
+          (!input.projectId ||
+            (input.kind === "project" ? data.id : data.projectId) ===
+              input.projectId) &&
+          (!input.agentId || data.agentId === input.agentId) &&
+          (!input.search ||
+            JSON.stringify(data)
+              .toLowerCase()
+              .includes(input.search.toLowerCase())) &&
+          (!input.name ||
+            String(data.name).toLowerCase() === input.name.toLowerCase()),
+      );
+    return historyPage(rows.slice(0, input.pageSize + 1), selection, ceiling);
+  }
+
   function send(response: ServerResponse, status: number, data: unknown) {
     response.writeHead(status, {
       "Content-Type": "application/json",
@@ -129,6 +186,20 @@ export async function createLux(
             415,
           );
         }
+        if (path === "/api/history/search" && request.method === "POST")
+          return send(response, 200, historyResult(await body(request)));
+        const readEntity = path.match(
+          /^\/api\/(agents|projects)\/([a-f0-9-]+)$/,
+        );
+        if (readEntity && request.method === "GET")
+          return send(
+            response,
+            200,
+            store.get(
+              readEntity[1] === "agents" ? "agent" : "project",
+              readEntity[2]!,
+            ),
+          );
         if (path === "/api/state" && request.method === "GET") {
           const revision = String(
             (
@@ -144,23 +215,43 @@ export async function createLux(
             csrf,
             model: MODEL,
             keyPresent: Boolean(process.env.OPENAI_API_KEY),
-            projects: await store.list("project"),
-            agents: await store.list("agent"),
-            runs: (await store.list("run")).map(
-              ({
-                snapshot,
-                prompts: _prompts,
-                fixCheck: _fixCheck,
-                ...run
-              }) => ({
-                ...run,
-                projectId: snapshot.project.id,
-                agentName: snapshot.agent.name,
-                ...(snapshot.agent.regression
-                  ? { regressionResult: regressionOutcome(run) }
-                  : {}),
-              }),
-            ),
+            ...(options.boundedHistory
+              ? {
+                  bounded: true,
+                  history: Object.fromEntries(
+                    ["project", "agent", "run", "finding"].map((kind) => [
+                      kind,
+                      {
+                        nextCursor: historyResult({ kind, pageSize: 100 })
+                          .nextCursor,
+                      },
+                    ]),
+                  ),
+                }
+              : {}),
+            projects: options.boundedHistory
+              ? historyResult({ kind: "project", pageSize: 100 }).items
+              : await store.list("project"),
+            agents: options.boundedHistory
+              ? historyResult({ kind: "agent", pageSize: 100 }).items
+              : await store.list("agent"),
+            runs: options.boundedHistory
+              ? historyResult({ kind: "run", pageSize: 100 }).items
+              : (await store.list("run")).map(
+                  ({
+                    snapshot,
+                    prompts: _prompts,
+                    fixCheck: _fixCheck,
+                    ...run
+                  }) => ({
+                    ...run,
+                    projectId: snapshot.project.id,
+                    agentName: snapshot.agent.name,
+                    ...(snapshot.agent.regression
+                      ? { regressionResult: regressionOutcome(run) }
+                      : {}),
+                  }),
+                ),
             findings: findingResolutions(
               await store.list("finding"),
               await store.list("run"),
