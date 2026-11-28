@@ -247,6 +247,7 @@ export class Executor {
       inScope(u.href, method, run.snapshot) ||
         (background &&
           !run.snapshot.agent.strictBrowserScope &&
+          ["GET", "HEAD", "OPTIONS"].includes(method) &&
           ["http:", "https:"].includes(u.protocol) &&
           !u.username &&
           !u.password),

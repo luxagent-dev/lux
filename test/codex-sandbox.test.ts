@@ -1,0 +1,77 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+// This invokes the installed runtime sandbox only; it performs no model request.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, writeFile, mkdtemp, readFile, rm } from "node:fs/promises";
+const available =
+  spawnSync("codex", ["--version"], { encoding: "utf8" }).status === 0;
+test(
+  "the installed Codex sandbox blocks direct shell networking",
+  { skip: !available },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lux-boundary-"));
+    const workspace = join(root, "work");
+    await mkdir(workspace);
+    const ledger = join(root, "ledger");
+    await writeFile(ledger, "owner");
+    let requests = 0;
+    const server = createServer((_req, res) => {
+      requests++;
+      res.end("reachable");
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      assert.equal(await (await fetch(url)).text(), "reachable");
+      requests = 0;
+      const code = `try { require("node:fs").writeFileSync(${JSON.stringify(ledger)},"changed"); process.exit(8); } catch(error) { console.log("write denied",error.code); } fetch(${JSON.stringify(url)},{method:'POST'}).then(()=>process.exit(9),error=>console.log(String(error)))`;
+      const child = spawn(
+        "codex",
+        [
+          "sandbox",
+          "-c",
+          "sandbox_workspace_write.exclude_slash_tmp=true",
+          "-c",
+          "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+          "-c",
+          'sandbox_mode="workspace-write"',
+          "-c",
+          "sandbox_workspace_write.network_access=false",
+          "--",
+          process.execPath,
+          "-e",
+          code,
+        ],
+        { cwd: workspace, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let output = "";
+      child.stdout.on("data", (data) => (output += data));
+      child.stderr.on("data", (data) => (output += data));
+      assert.equal((await once(child, "exit"))[0], 0, output);
+      assert.equal(requests, 0, output);
+      assert.equal(await readFile(ledger, "utf8"), "owner");
+      assert.match(output, /fetch|permission|denied|permitted|network/i);
+      await mkdir("test-results", { recursive: true });
+      await writeFile(
+        "test-results/codex-sandbox.json",
+        JSON.stringify(
+          {
+            command: "node --test test/codex-sandbox.test.ts",
+            requests,
+            output,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
