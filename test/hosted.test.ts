@@ -66,11 +66,19 @@ test("credential encryption binds ciphertext to its owner and project", () => {
   assert.throws(() => unseal(encrypted.slice(0, -4) + "AAAA", "alice:project"));
 });
 
-test("Fly retries one uncertain creation with the same machine name", async () => {
+// Failure cases: legacy callers provision an unbilled worker, or the creation
+// guard prevents listing and deleting a worker that is still costing money.
+test("Fly rejects paid worker creation but preserves legacy cleanup", async (t) => {
   const previousImage = process.env.FLY_IMAGE;
   const previousOrigin = process.env.APP_ORIGIN;
-  process.env.FLY_IMAGE = "registry.fly.io/lux-test@sha256:" + "a".repeat(64);
-  process.env.APP_ORIGIN = "https://lux.example.test";
+  process.env.FLY_IMAGE = `registry.fly.io/test@sha256:${"a".repeat(64)}`;
+  process.env.APP_ORIGIN = "https://lux.test";
+  t.after(() => {
+    if (previousImage === undefined) delete process.env.FLY_IMAGE;
+    else process.env.FLY_IMAGE = previousImage;
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
+  });
   const runId = randomUUID();
   const attempt = randomUUID();
   const machine: FlyMachine = {
@@ -79,36 +87,39 @@ test("Fly retries one uncertain creation with the same machine name", async () =
     state: "started",
     config: { metadata: { lux_run: runId, lux_attempt: attempt } },
   };
-  class LostResponseFly extends Fly {
-    posts: string[] = [];
-    lists = 0;
-    override async request<T>(
-      _path: string,
-      method = "GET",
-      body?: unknown,
-    ): Promise<T> {
-      if (method === "POST") {
-        this.posts.push((body as { name: string }).name);
-        throw new Error(
-          this.posts.length === 1 ? "response lost" : "name exists",
-        );
-      }
-      return (this.lists++ ? [machine] : []) as T;
+  const calls: { path: string; method: string }[] = [];
+  let deleted = false;
+  class CleanupFly extends Fly {
+    override async request<T>(path: string, method = "GET"): Promise<T> {
+      calls.push({ path, method });
+      if (method === "DELETE") deleted = true;
+      return (path === "" ? [machine] : deleted ? null : machine) as T;
     }
   }
-  try {
-    const fly = new LostResponseFly();
-    assert.equal(
-      (await fly.create(runId, attempt, "test-token", Date.now() + 60000)).id,
-      machine.id,
-    );
-    assert.deepEqual(fly.posts, [machine.name, machine.name]);
-  } finally {
-    if (previousImage === undefined) delete process.env.FLY_IMAGE;
-    else process.env.FLY_IMAGE = previousImage;
-    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
-    else process.env.APP_ORIGIN = previousOrigin;
-  }
+  const fly = new CleanupFly();
+  await assert.rejects(
+    fly.create(runId, attempt, "test-token", Date.now() + 60000),
+    /worker creation.*retired/i,
+  );
+  assert.equal(
+    calls.length,
+    0,
+    "Creation must fail before any provider request",
+  );
+  assert.deepEqual(await fly.list(), [machine]);
+  assert.equal((await fly.get(machine.id))?.id, machine.id);
+  await fly.destroy(machine, runId, attempt);
+  assert.equal(deleted, true);
+  assert(calls.every((call) => ["GET", "DELETE"].includes(call.method)));
+  await mkdir("test-results/billing-worker-guard", { recursive: true });
+  await writeFile(
+    "test-results/billing-worker-guard/receipt.json",
+    JSON.stringify(
+      { passed: true, creationRequests: 0, cleanupDeleted: deleted, calls },
+      null,
+      2,
+    ),
+  );
 });
 
 test(
