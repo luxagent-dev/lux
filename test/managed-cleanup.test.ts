@@ -4,6 +4,8 @@ const MODEL = "gpt-6-luna";
 const MODEL_PRICE = modelPrice(MODEL);
 // Failure cases: deletion removes delayed usage, a failed read or cancellation
 // permits deletion, cleanup starts new work, or repeated settlement charges twice.
+// Concurrent checks may hold another database's dispatcher lock. Cleanup must
+// still run in its own database; separate schemas do not isolate advisory locks.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -22,13 +24,30 @@ test(
   },
   async (t) => {
     const previous = { ...process.env };
-    const schema = `cleanup_${randomUUID().replaceAll("-", "")}`;
+    const testDatabase = `lux_test_cleanup_${randomUUID().replaceAll("-", "")}`;
+    const competingDatabase = `${testDatabase}_lock`;
+    assert.match(
+      new URL(process.env.LUX_TEST_DATABASE_URL!).pathname,
+      /^\/lux_test_[a-z0-9_]+$/,
+    );
     const admin = new Pool({
       connectionString: process.env.LUX_TEST_DATABASE_URL,
     });
-    await admin.query(`CREATE SCHEMA ${schema}`);
+    await admin.query(`CREATE DATABASE ${competingDatabase}`);
+    const competingURL = new URL(process.env.LUX_TEST_DATABASE_URL!);
+    competingURL.pathname = "/" + competingDatabase;
+    competingURL.searchParams.delete("options");
+    const competingPool = new Pool({
+      connectionString: competingURL.toString(),
+    });
+    const competing = await competingPool.connect();
+    await competing.query(
+      "SELECT pg_advisory_lock(hashtextextended('lux-dispatch',0))",
+    );
+    await admin.query(`CREATE DATABASE ${testDatabase}`);
     const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
-    url.searchParams.set("options", `-c search_path=${schema}`);
+    url.pathname = "/" + testDatabase;
+    url.searchParams.delete("options");
     Object.assign(process.env, {
       DATABASE_URL: url.toString(),
       LUX_RUNTIME: "hosted",
@@ -231,6 +250,8 @@ test(
         JSON.stringify(
           {
             passed: true,
+            databaseIsolation: "separate_database",
+            competingDispatcherLocked: true,
             failures,
             deletes,
             deliveries,
@@ -242,7 +263,13 @@ test(
       );
     } finally {
       await pool.end();
-      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.query(`DROP DATABASE ${testDatabase}`);
+      await competing.query(
+        "SELECT pg_advisory_unlock(hashtextextended('lux-dispatch',0))",
+      );
+      competing.release();
+      await competingPool.end();
+      await admin.query(`DROP DATABASE ${competingDatabase}`);
       await admin.end();
       for (const name of Object.keys(process.env))
         if (!(name in previous)) delete process.env[name];
