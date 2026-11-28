@@ -33,8 +33,6 @@ test(
         "codex",
         [
           "sandbox",
-          "-C",
-          workspace,
           "-c",
           "sandbox_workspace_write.exclude_slash_tmp=true",
           "-c",
@@ -48,7 +46,7 @@ test(
           "-e",
           code,
         ],
-        { stdio: ["ignore", "pipe", "pipe"] },
+        { cwd: workspace, stdio: ["ignore", "pipe", "pipe"] },
       );
       let output = "";
       child.stdout.on("data", (data) => (output += data));
