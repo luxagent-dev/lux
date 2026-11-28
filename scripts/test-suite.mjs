@@ -1,3 +1,4 @@
+import { balancedTestShards } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -13,7 +14,7 @@ import { availableParallelism } from "node:os";
 const kind = process.argv[2];
 assert(["unit", "browser"].includes(kind));
 const explicitFiles = process.argv.slice(3);
-const files = explicitFiles.length
+const inventory = explicitFiles.length
   ? explicitFiles
   : JSON.parse(
       readFileSync(
@@ -22,9 +23,25 @@ const files = explicitFiles.length
       ),
     )[kind];
 assert(
-  Array.isArray(files) &&
-    files.every((path) => /^test\/[\w-]+(?:\.test)?\.ts$/.test(path)),
+  Array.isArray(inventory) &&
+    inventory.every((path) => /^test\/[\w-]+(?:\.test)?\.ts$/.test(path)),
 );
+let files = inventory;
+let shard = null;
+if (kind === "browser" && process.env.LUX_BROWSER_SHARD) {
+  const index = Number(process.env.LUX_BROWSER_SHARD);
+  const count = Number(process.env.LUX_BROWSER_SHARDS);
+  assert(
+    Number.isInteger(index) && index >= 1 && index <= count,
+    "Invalid browser shard.",
+  );
+  const durations = JSON.parse(
+    readFileSync(new URL("ci-test-durations.json", import.meta.url), "utf8"),
+  ).browser;
+  files = balancedTestShards(inventory, durations, count)[index - 1];
+  assert(files.length > 0, "An empty browser shard cannot validate a release.");
+  shard = { index, count };
+}
 mkdirSync("test-results", { recursive: true });
 const seed = Number(
   BigInt(process.env.LUX_TEST_SEED || process.env.GITHUB_RUN_ID || Date.now()) %
@@ -151,6 +168,8 @@ writeFileSync(
   JSON.stringify(
     {
       files,
+      inventory,
+      shard,
       sourceSha: process.env.GITHUB_SHA || null,
       seed,
       executionOrder: orderedFiles,
