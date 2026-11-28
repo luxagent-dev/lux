@@ -172,7 +172,8 @@ test("browser evidence reaches the provider and reports require fresh verificati
     assert.equal(finding.status, "candidate");
     assert.equal(store.get("run", run.id).phase, "verify");
     assert.notEqual(store.get("run", run.id).completionRequested, true);
-    store.update("run", run.id, { sessionId: "verifier" });
+    assert.equal(store.get("run", run.id).sessionId, "explorer");
+    assert.equal(store.get("run", run.id).verifierSessionIds.length, 0);
     const history = await execute("known_findings", {});
     assert(history.success);
     const verdict = {
