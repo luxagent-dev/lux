@@ -303,7 +303,8 @@ try {
     while (true) {
       assert(Date.now() < deadline, "Qualification exceeded five minutes.");
       const current = await api.retrieve(sessionId, false);
-      const estimated = modelEstimate(current.usage);
+      const latest = await api.latestTurn(sessionId);
+      const estimated = modelEstimate(latest?.usage || current.usage);
       if (estimated) {
         receipt.modelEstimatedMicros = estimated.micros;
         assert(
@@ -312,7 +313,8 @@ try {
         );
       }
       assert(current.status !== "failed", "Qualification session failed.");
-      if (current.status === "idle") break;
+      assert(latest?.status !== "failed", "Qualification turn failed.");
+      if (current.status === "idle" && latest?.status === "completed") break;
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
     const turn = await diagnostics(sessionId);
