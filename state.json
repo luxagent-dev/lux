@@ -4728,7 +4728,7 @@
       "number": 324,
       "head": "02f55d0a39b37490b0b603f536d1ff3cd15d5265",
       "devSha": "02f55d0a39b37490b0b603f536d1ff3cd15d5265",
-      "phase": "releasing",
+      "phase": "verified",
       "queuedAt": "2026-11-28T02:19:51.202Z",
       "separateRelease": false,
       "checkId": 140832229990,
@@ -4743,10 +4743,86 @@
       "integrationRunId": 46097616136,
       "integrationConclusion": "success",
       "mainSha": "da63e95bc95747b4bd866dd128cd0624655fa0ec",
-      "mergedAt": "2026-11-28T02:30:02.208Z"
+      "mergedAt": "2026-11-28T02:30:02.208Z",
+      "release": {
+        "owner": "46098465265",
+        "sha": "f432c8d6a1b89a9e14fc120151ce433e220578d4",
+        "mainSha": "da63e95bc95747b4bd866dd128cd0624655fa0ec",
+        "tree": "ce725967fda58ee2f491b75d2b43adcaffd30ace",
+        "integrationRunId": 46097616136,
+        "devSha": "02f55d0a39b37490b0b603f536d1ff3cd15d5265",
+        "acceptanceReservedMicros": 250000,
+        "prs": [
+          324
+        ],
+        "heads": [
+          "02f55d0a39b37490b0b603f536d1ff3cd15d5265"
+        ],
+        "selectedAt": "2026-11-28T02:31:25.258Z",
+        "phase": "verified",
+        "receipt": {
+          "sha": "f432c8d6a1b89a9e14fc120151ce433e220578d4",
+          "execution": "openai_hosted",
+          "url": "https://lux-4o41872j0-gholtzaps-projects.vercel.app",
+          "checkRunId": 46097616136,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "da63e95bc95747b4bd866dd128cd0624655fa0ec",
+          "queueOwner": "46098465265",
+          "tree": "ce725967fda58ee2f491b75d2b43adcaffd30ace",
+          "deploymentId": "dpl_GJoG96nWgVx8oJUWHZ4gNDTEddgt",
+          "promotedAt": "2026-11-28T02:32:31.427Z",
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_GJoG96nWgVx8oJUWHZ4gNDTEddgt",
+          "devSha": "02f55d0a39b37490b0b603f536d1ff3cd15d5265",
+          "discord": {
+            "commit": "f432c8d6a1b89a9e14fc120151ce433e220578d4",
+            "machineId": "8654062a92dd08",
+            "image": "registry.fly.io/lux-gholtzap-workers@sha256:83d7d77b65537a57040074f7fe610b8a0778511c2f9b7201c34c81d5f750f3d9",
+            "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+            "sameMachine": true,
+            "sameVolume": true,
+            "cardVerified": true
+          }
+        },
+        "acceptance": {
+          "sha": "f432c8d6a1b89a9e14fc120151ce433e220578d4",
+          "passed": true,
+          "paymentMethod": "customer_key",
+          "approvedAllowanceCents": 258,
+          "testId": "95804f66-2750-4782-95ef-62a4faca36bc",
+          "projectId": "1b5ded0e-1beb-45a0-af69-49d3d0878ecb",
+          "agentId": "2a8759bf-e20c-4908-b552-0454c6e76dd0",
+          "runId": "f2a66278-d582-41fd-bd1a-2c8ff4d87fc0",
+          "execution": "openai_hosted",
+          "sessionId": "sess_0f1f58cfe52c8296806b0a3de187f88199b5ed2cd038a6fae3",
+          "screenshotEvidenceId": "60775054-3842-49a6-99ad-da116753421f",
+          "evidenceId": "f71f3881-b078-4e50-af9c-c04b18a3f89e",
+          "cleanupComplete": true,
+          "recordsRemoved": true,
+          "estimatedMicros": 71326,
+          "chargeStable": true,
+          "usageStable": true,
+          "completedAt": "2026-11-28T02:39:33.658Z",
+          "remainingFlyWorkers": 0
+        },
+        "outcome": {
+          "owner": "46098465265",
+          "sha": "f432c8d6a1b89a9e14fc120151ce433e220578d4",
+          "mainSha": "da63e95bc95747b4bd866dd128cd0624655fa0ec",
+          "tree": "ce725967fda58ee2f491b75d2b43adcaffd30ace",
+          "attempt": 1,
+          "phase": "accepting",
+          "at": "2026-11-28T02:34:50.098Z"
+        },
+        "cleanupComplete": true,
+        "passed": true
+      }
     }
   ],
-  "release": {
+  "release": null,
+  "deployed": {
     "owner": "46098465265",
     "sha": "f432c8d6a1b89a9e14fc120151ce433e220578d4",
     "mainSha": "da63e95bc95747b4bd866dd128cd0624655fa0ec",
@@ -4761,7 +4837,7 @@
       "02f55d0a39b37490b0b603f536d1ff3cd15d5265"
     ],
     "selectedAt": "2026-11-28T02:31:25.258Z",
-    "phase": "selected",
+    "phase": "verified",
     "receipt": {
       "sha": "f432c8d6a1b89a9e14fc120151ce433e220578d4",
       "execution": "openai_hosted",
@@ -4817,81 +4893,6 @@
       "attempt": 1,
       "phase": "accepting",
       "at": "2026-11-28T02:34:50.098Z"
-    }
-  },
-  "deployed": {
-    "owner": "45889996386",
-    "sha": "b31bf16af5a7d10cb52975d9a935a618ba16de57",
-    "mainSha": "562015084a8a262ac73fa5171ccc3c05d9e4f3b4",
-    "tree": "5fbd0af9f4b68fde048abdb5fdadc3d257fd2c76",
-    "integrationRunId": 45888740032,
-    "devSha": "19f01c690da61e377f5a3e21c4866f715ae3d037",
-    "acceptanceReservedMicros": 250000,
-    "prs": [
-      250,
-      256
-    ],
-    "heads": [
-      "f427b3f66f2cde8f717afd940d6d4a942cca2fbc",
-      "19f01c690da61e377f5a3e21c4866f715ae3d037"
-    ],
-    "selectedAt": "2026-11-26T20:18:03.568Z",
-    "phase": "verified",
-    "receipt": {
-      "sha": "b31bf16af5a7d10cb52975d9a935a618ba16de57",
-      "execution": "openai_hosted",
-      "url": "https://lux-ocazhzhuj-gholtzaps-projects.vercel.app",
-      "checkRunId": 45888740032,
-      "promoted": true,
-      "canonicalVerified": true,
-      "mainSha": "562015084a8a262ac73fa5171ccc3c05d9e4f3b4",
-      "queueOwner": "45889996386",
-      "tree": "5fbd0af9f4b68fde048abdb5fdadc3d257fd2c76",
-      "deploymentId": "dpl_8PmqwwbsCiLX6dwwnxbcKsRJDpr4",
-      "promotedAt": "2026-11-26T20:19:18.153Z",
-      "canonicalURL": "https://luxagent.dev",
-      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
-      "canonicalDeploymentId": "dpl_8PmqwwbsCiLX6dwwnxbcKsRJDpr4",
-      "devSha": "19f01c690da61e377f5a3e21c4866f715ae3d037",
-      "discord": {
-        "commit": "b31bf16af5a7d10cb52975d9a935a618ba16de57",
-        "machineId": "8654062a92dd08",
-        "image": "registry.fly.io/lux-gholtzap-workers@sha256:115bb1f86db43679c0ed0e302224e47cef12832c9b7a622cfbb9f23409c32436",
-        "sourceSha256": "83cee63c57cd173fcf199786d7bd5bfa573f10188f8265834fb6c9a1f9960591",
-        "sameMachine": true,
-        "sameVolume": true,
-        "cardVerified": true
-      }
-    },
-    "acceptance": {
-      "sha": "b31bf16af5a7d10cb52975d9a935a618ba16de57",
-      "passed": true,
-      "paymentMethod": "customer_key",
-      "approvedAllowanceCents": 143,
-      "testId": "91a22c78-aae8-401a-90d0-44832e66a2fc",
-      "projectId": "0eecda3d-d84e-4125-a2a9-c5cf1f48cc00",
-      "agentId": "371fb54d-5202-4780-8737-0ff7eefa4b00",
-      "runId": "53c96654-f096-4fba-9b58-7dba2fa9a95e",
-      "execution": "openai_hosted",
-      "sessionId": "sess_07d570800bb93278806b0894f4e8a0819bb15954065fe6a933",
-      "screenshotEvidenceId": "844d3da5-8210-4bba-89a5-97ec32fbd6a4",
-      "evidenceId": "b70cfe91-86ee-4911-8905-c3f3cc4e756b",
-      "cleanupComplete": true,
-      "recordsRemoved": true,
-      "estimatedMicros": 141591,
-      "chargeStable": true,
-      "usageStable": true,
-      "completedAt": "2026-11-26T20:26:36.395Z",
-      "remainingFlyWorkers": 0
-    },
-    "outcome": {
-      "owner": "45889996386",
-      "sha": "b31bf16af5a7d10cb52975d9a935a618ba16de57",
-      "mainSha": "562015084a8a262ac73fa5171ccc3c05d9e4f3b4",
-      "tree": "5fbd0af9f4b68fde048abdb5fdadc3d257fd2c76",
-      "attempt": 1,
-      "phase": "accepting",
-      "at": "2026-11-26T20:21:23.742Z"
     },
     "cleanupComplete": true,
     "passed": true
