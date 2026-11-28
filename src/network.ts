@@ -100,7 +100,7 @@ export async function safeRequest(
               ...connection,
               hostname: selected.address,
               // CONNECT must use the checked IP, while Host and TLS keep the URL host.
-              host: `${selected.family === 6 ? "[" + selected.address + "]" : selected.address}:${connection.port}`,
+              host: `${selected.family === 6 ? "[" + selected.address + "]" : selected.address}${connection.port ? ":" + connection.port : ""}`,
             },
             callback,
           ),
