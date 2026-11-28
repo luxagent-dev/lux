@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { checkedSourceSha } from "./checked-source.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,33 +82,90 @@ if (
   volumes[0].attached_machine_id !== existing[0]?.id
 )
   throw new Error("Discord volume is attached to another machine.");
-const tag = `registry.fly.io/${app}:discord`;
-podman(
-  ["login", "registry.fly.io", "--username", "x", "--password-stdin"],
-  process.env.FLY_API_TOKEN,
-);
-console.log("Building the Discord service with Podman.");
-podman([
-  "build",
-  "--platform",
-  "linux/amd64",
-  "-f",
-  "Dockerfile.discord",
-  "-t",
-  tag,
-  ".",
-]);
-const directory = mkdtempSync(join(tmpdir(), "lux-discord-image-"));
+const preparing = process.argv.includes("--prepare-only");
+const prepared = process.argv.includes("--prepared-image");
+assert(!(preparing && prepared));
+if (preparing || prepared) {
+  const mount = existing[0]?.config.mounts?.[0];
+  assert(
+    mount && volumes[0]?.id === mount.volume,
+    "Preparation must retain the existing Discord volume.",
+  );
+}
 let image: string;
-try {
-  const path = join(directory, "digest");
-  podman(["push", "--digestfile", path, tag]);
-  const digest = readFileSync(path, "utf8").trim();
-  if (!/^sha256:[a-f0-9]{64}$/.test(digest))
-    throw new Error("Invalid pushed image digest.");
-  image = `registry.fly.io/${app}@${digest}`;
-} finally {
-  rmSync(directory, { recursive: true, force: true });
+if (prepared) {
+  const saved = JSON.parse(readFileSync("discord-image.json", "utf8"));
+  assert.equal(
+    saved.sha,
+    checkedSourceSha(),
+    "Prepared Discord source changed.",
+  );
+  assert.equal(
+    saved.machineId,
+    existing[0]?.id,
+    "The Discord machine changed.",
+  );
+  assert.deepEqual(
+    saved.mounts,
+    existing[0]?.config.mounts,
+    "The Discord volume changed.",
+  );
+  assert.match(
+    saved.image,
+    /^registry\.fly\.io\/[a-z0-9-]+@sha256:[a-f0-9]{64}$/,
+  );
+  assert(saved.image.startsWith(`registry.fly.io/${app}@`));
+  image = saved.image;
+} else {
+  const tag = `registry.fly.io/${app}:discord`;
+  podman(
+    ["login", "registry.fly.io", "--username", "x", "--password-stdin"],
+    process.env.FLY_API_TOKEN,
+  );
+  console.log("Building the Discord service with Podman.");
+  podman([
+    "build",
+    "--platform",
+    "linux/amd64",
+    "-f",
+    "Dockerfile.discord",
+    "-t",
+    tag,
+    ".",
+  ]);
+  const directory = mkdtempSync(join(tmpdir(), "lux-discord-image-"));
+  try {
+    const path = join(directory, "digest");
+    podman(["push", "--digestfile", path, tag]);
+    const digest = readFileSync(path, "utf8").trim();
+    if (!/^sha256:[a-f0-9]{64}$/.test(digest))
+      throw new Error("Invalid pushed image digest.");
+    image = `registry.fly.io/${app}@${digest}`;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+if (preparing) {
+  const sha = checkedSourceSha();
+  assert.match(sha || "", /^[a-f0-9]{40}$/);
+  assert(
+    existing[0] && existing[0].config.mounts?.length === 1,
+    "Preparation requires the existing Discord service.",
+  );
+  await writeFile(
+    "discord-image.json",
+    JSON.stringify(
+      {
+        sha,
+        image,
+        machineId: existing[0].id,
+        mounts: existing[0].config.mounts,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  process.exit(0);
 }
 const volume =
   volumes[0] ||
