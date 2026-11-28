@@ -257,8 +257,16 @@ export async function executeDiscordCommand(
   const key = (step: string) => `discord-${requestId}-${step}`;
   const noArgument = () =>
     ensure(!argument, "This command takes no arguments.");
-  const advanced = await resolveAdvancedCommand(`${name} ${argument}`, () =>
-    api.request<Agent[]>("/agents"),
+  const advanced = await resolveAdvancedCommand(
+    `${name} ${argument}`,
+    async (name) =>
+      (
+        await api.request<{ items: Agent[] }>("/history/search", "POST", {
+          kind: "agent",
+          name,
+          pageSize: 2,
+        })
+      ).items,
   ).catch((error) => {
     if (error instanceof LuxRequestError) throw error;
     throw new UserError(
@@ -338,6 +346,7 @@ export async function executeDiscordCommand(
         ? z.coerce.number().int().min(0).max(100000).parse(argument)
         : 0;
     const state = await api.request<{
+      bounded?: boolean;
       projects: Project[];
       agents: Agent[];
       runs: (Pick<Run, "id" | "state" | "createdAt"> & {
@@ -411,6 +420,9 @@ export async function executeDiscordCommand(
             .join("\n") +
           (records.length > (currentPage + 1) * pageSize
             ? `\nMore: @Lux ${search ? `runs-search ${JSON.stringify({ ...search, page: currentPage + 1 })}` : `${name} ${currentPage + 1}`}`
+            : "") +
+          (state.bounded
+            ? `\nOlder records: api POST /history/search {"kind":"${name === "projects" ? "project" : name === "agents" ? "agent" : "run"}","pageSize":25}`
             : "")
         : `No ${name === "runs-search" ? "runs" : name} yet.`,
     };

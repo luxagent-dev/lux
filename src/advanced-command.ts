@@ -64,12 +64,12 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
 }
 export async function resolveAdvancedCommand(
   text: string,
-  agents: () => Promise<{ id: string; name: string }[]>,
+  agents: (name: string) => Promise<{ id: string; name: string }[]>,
 ): Promise<AdvancedRequest | null> {
   const parsed = parseAdvancedCommand(text);
   if (parsed || !/^run\s/i.test(text.trim())) return parsed;
   const name = text.trim().slice(3).trim().toLowerCase();
-  const matches = (await agents()).filter(
+  const matches = (await agents(name)).filter(
     (agent) => agent.name.toLowerCase() === name,
   );
   if (!matches.length)

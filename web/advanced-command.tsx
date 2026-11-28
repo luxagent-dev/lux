@@ -49,8 +49,16 @@ export function AdvancedCommand({
           JSON.stringify({ fingerprint, key }),
         );
       }
-      const command = await resolveAdvancedCommand(text, () =>
-        request("/api/agents"),
+      const command = await resolveAdvancedCommand(
+        text,
+        async (name) =>
+          (
+            await request<{ items: { id: string; name: string }[] }>(
+              "/api/history/search",
+              "POST",
+              { kind: "agent", name, pageSize: 2 },
+            )
+          ).items,
       );
       if (!command)
         throw Error(

@@ -1,5 +1,5 @@
 import { listApiCredentials, saveApiCredential } from "./api-credentials.ts";
-import { workspaceHistory } from "./workspace-history.ts";
+import { workspaceHistory, workspaceByteLimit } from "./workspace-history.ts";
 import { randomUUID } from "node:crypto";
 import {
   operatorLogsStatus,
@@ -41,7 +41,6 @@ import {
   protectRegression,
   regressionSettingsSchema,
 } from "./regression-tests.ts";
-import { regressionOutcome } from "./regression-result.ts";
 import { groupFinding, groupingSchema } from "./finding-history.ts";
 import {
   credentialSchema,
@@ -862,6 +861,7 @@ async function handleHostedAPI(
               item.projectId === finding.projectId &&
               ["confirmed", "suspected", "duplicate"].includes(item.status),
           )
+          .slice(0, 100)
           .map(
             ({
               id: itemId,
@@ -1063,8 +1063,26 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
-  if (path === "/api/history/search" && method === "POST")
-    return send(await workspaceHistory(store, await jsonBody(request)));
+  if (path === "/api/history/search" && method === "POST") {
+    const input = await jsonBody(request);
+    const selectedOwner =
+      typeof input.workspaceOwner === "string" ? input.workspaceOwner : null;
+    ensure(
+      !selectedOwner || selectedOwner === owner || input.kind === "finding",
+      "Shared history contains finding summaries only.",
+      403,
+    );
+    const workspace = selectedOwner
+      ? await requireFindingWorkspace(
+          store,
+          owner,
+          selectedOwner,
+          userId,
+          access,
+        )
+      : store;
+    return send(await workspaceHistory(workspace, input));
+  }
   if (path === "/api/state" && method === "GET") {
     const version = (
       await store.query(
@@ -1077,6 +1095,7 @@ async function handleHostedAPI(
       version.value,
       version.month,
       MODEL,
+      "bounded-workspace-v1",
       localRuntime(),
       missingServices(),
       access ? null : digest(csrf(owner)),
@@ -1084,72 +1103,42 @@ async function handleHostedAPI(
     if (new URL(request.url).searchParams.get("revision") === revision)
       return send({ revision, unchanged: true });
     const [
-      projects,
-      agents,
-      runRows,
-      findingRows,
-      credentials,
+      projectPage,
+      agentPage,
+      runPage,
+      findingPage,
+      activePage,
       usage,
       openaiKey,
     ] = await Promise.all([
-      store.list("project"),
-      store.list("agent"),
-      store.query(
-        `SELECT jsonb_strip_nulls(jsonb_build_object(
-          'id',data->'id','agentId',data->'agentId','state',data->'state',
-          'stopReason',data->'stopReason','createdAt',data->'createdAt',
-          'actions',data->'actions','projectId',data#>'{snapshot,project,id}',
-          'agentName',data#>'{snapshot,agent,name}',
-          'regression',COALESCE(data#>'{snapshot,agent,nativeRegression,findingId}',data#>'{snapshot,agent,regression,findingId}'))) AS summary,
-          data->>'updatedAt' AS updated_at,
-          COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId') AS fix_finding_id,
-          data->'fixResult' AS fix_result,
-          data->>'uncertainWrite' AS uncertain_write
-         FROM lux_records WHERE owner=$1 AND kind='run' ORDER BY sequence DESC`,
-        [owner],
-      ),
-      store.query(
-        `SELECT jsonb_strip_nulls(jsonb_build_object(
-          'id',data->'id','runId',data->'runId',
-          'projectId',data->'projectId','title',data->'title',
-          'surface',data->'surface','status',data->'status',
-          'createdAt',data->'createdAt','observedAt',data->'observedAt',
-          'verifiedAt',data->'verifiedAt','duplicateOf',data->'duplicateOf',
-          'duplicateReason',data->'duplicateReason',
-          'regressionOf',data->'regressionOf')) AS summary
-         FROM lux_records WHERE owner=$1 AND kind='finding' ORDER BY sequence DESC`,
-        [owner],
-      ),
-      store.query(
-        "SELECT project_id,name FROM lux_secrets WHERE owner=$1 ORDER BY project_id,name",
-        [owner],
-      ),
+      workspaceHistory(store, { kind: "project", pageSize: 100 }),
+      workspaceHistory(store, { kind: "agent", pageSize: 100 }),
+      workspaceHistory(store, { kind: "run", pageSize: 80 }),
+      workspaceHistory(store, { kind: "finding", pageSize: 100 }),
+      workspaceHistory(store, { kind: "run", pageSize: 20, activeOnly: true }),
       usageLedger(store),
       openaiKeyStatus(store, selectedPaymentMethod()),
     ]);
-    const runs = runRows.rows.map((row) => ({
-      ...row.summary,
-      updatedAt: row.updated_at,
-      uncertainWrite: row.uncertain_write === "true",
-      ...(row.summary.regression
-        ? {
-            regressionResult: regressionOutcome({
-              state: row.summary.state,
-              fixResult: row.fix_result,
-              uncertainWrite: row.uncertain_write === "true",
-            }),
-          }
-        : {}),
-      ...(row.fix_finding_id
-        ? { fixCheck: { findingId: row.fix_finding_id } }
-        : {}),
-      ...(row.fix_result ? { fixResult: row.fix_result } : {}),
-    }));
-    const findings = findingRows.rows.map((row) => row.summary);
+    const projects = projectPage.items.map(
+        ({ credentialNames: _credentialNames, ...project }) => project,
+      ),
+      agents = agentPage.items.map(
+        ({ latestRun: _latestRun, projectName: _projectName, ...agent }) =>
+          agent,
+      );
+    const runs = [
+      ...new Map(
+        [...runPage.items, ...activePage.items].map((run) => [run.id, run]),
+      ).values(),
+    ];
+    const credentials = await store.query(
+      "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY CASE WHEN name='login' THEN 0 ELSE 1 END,project_id,name LIMIT 1000",
+      [owner, projects.map((project) => project.id)],
+    );
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
-    return send({
+    const payload = {
       revision,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
@@ -1162,11 +1151,24 @@ async function handleHostedAPI(
       ready: missingServices().length === 0,
       projects,
       agents,
-      runs: runRows.rows.map((row) => row.summary),
-      findings: findingResolutions(findings, runs),
+      runs,
+      findings: findingPage.items,
+      bounded: true,
+      history: {
+        project: projectPage.nextCursor,
+        agent: agentPage.nextCursor,
+        run: runPage.nextCursor,
+        finding: findingPage.nextCursor,
+      },
       savedCredentials,
       usage,
-    });
+    };
+    ensure(
+      Buffer.byteLength(JSON.stringify(payload)) <= workspaceByteLimit,
+      "Workspace response exceeds its size limit.",
+      413,
+    );
+    return send(payload);
   }
   if (path === "/api/projects" && method === "POST") {
     const input = hostedProject(await jsonBody(request));

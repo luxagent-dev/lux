@@ -1,3 +1,4 @@
+import { PagedHistory } from "./history.tsx";
 import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
 import {
   MAX_RUN_MINUTES,
@@ -759,62 +760,66 @@ export function WorkspaceDialog({
         <section className="workspace-projects">
           <h3>Projects</h3>
           <div className="record-list">
-            {state.projects.length ? (
-              state.projects.map((project) => {
-                const agents = state.agents.filter(
-                  (agent) => agent.projectId === project.id,
-                );
-                const configured = [
-                  ...new Set(
-                    [
-                      project.credentialEnv,
-                      ...project.mcps.map(
-                        (connection) => connection.credentialEnv,
-                      ),
-                    ].filter(Boolean),
-                  ),
-                ];
-                const credentials = configured.filter((name) =>
-                  state.savedCredentials?.[project.id]?.includes(name),
-                );
-                return (
-                  <LayerCard key={project.id} className="record-row">
-                    <div>
-                      <strong>{project.name}</strong>
-                      <p>
-                        {project.origin} · {agents.length}{" "}
-                        {agents.length === 1 ? "agent" : "agents"}
-                      </p>
-                    </div>
-                    <div className="actions">
-                      {state.hosted
-                        ? credentials.map((name) => (
-                            <Button
-                              key={name}
-                              variant="secondary"
-                              onClick={() =>
-                                void removeCredential(project.id, name)
-                              }
-                            >
-                              Remove {name}
-                            </Button>
-                          ))
-                        : null}
-                      <Button
-                        variant="secondary-destructive"
-                        onClick={() =>
-                          void deleteProject(project.id, project.name)
-                        }
-                      >
-                        Delete project
-                      </Button>
-                    </div>
-                  </LayerCard>
-                );
-              })
-            ) : (
-              <p>No projects.</p>
-            )}
+            <PagedHistory<
+              State["projects"][number] & { credentialNames?: string[] }
+            >
+              kind="project"
+              request={request}
+              empty={<p>No projects.</p>}
+            >
+              {(items) =>
+                items.map((project) => {
+                  const configured = [
+                    ...new Set(
+                      [
+                        project.credentialEnv,
+                        ...project.mcps.map(
+                          (connection) => connection.credentialEnv,
+                        ),
+                      ].filter(Boolean),
+                    ),
+                  ];
+                  const credentials = configured.filter((name) =>
+                    (
+                      project.credentialNames ||
+                      state.savedCredentials?.[project.id] ||
+                      []
+                    ).includes(name),
+                  );
+                  return (
+                    <LayerCard key={project.id} className="record-row">
+                      <div>
+                        <strong>{project.name}</strong>
+                        <p>{project.origin}</p>
+                      </div>
+                      <div className="actions">
+                        {state.hosted
+                          ? credentials.map((name) => (
+                              <Button
+                                key={name}
+                                variant="secondary"
+                                onClick={() =>
+                                  void removeCredential(project.id, name)
+                                }
+                              >
+                                Remove {name}
+                              </Button>
+                            ))
+                          : null}
+                        <Button
+                          variant="secondary-destructive"
+                          onClick={() =>
+                            void deleteProject(project.id, project.name)
+                          }
+                        >
+                          Delete project
+                        </Button>
+                      </div>
+                    </LayerCard>
+                  );
+                })
+              }
+            </PagedHistory>
           </div>
         </section>
         {state.hosted ? (
