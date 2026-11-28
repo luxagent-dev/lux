@@ -758,7 +758,7 @@ export function Dashboard({
           accountAction={accountAction}
         />
         <main
-          className={`app-main${route.name === "reviews" ? " review-page" : ""}`}
+          className={`app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}`}
         >
           {["run", "finding", "agent"].includes(route.name) ? (
             <header className="app-header">
@@ -811,7 +811,7 @@ export function Dashboard({
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
             (route.name === "runs" && state.runs.length > 0) ||
-            ["findings", "feed"].includes(route.name) ? (
+            route.name === "findings" ? (
               <div className="toolbar">
                 <div className="search-field">
                   <MagnifyingGlassIcon />
@@ -2719,6 +2719,13 @@ function FindingView({
 }) {
   const { finding, activity, workflow, workspaceOwner, canVerify } =
     queueFinding;
+  useEffect(() => {
+    void request(`/api/findings/${id}/read`, "PUT", {}).catch((cause) =>
+      notify(
+        cause instanceof Error ? cause.message : "Could not save read status.",
+      ),
+    );
+  }, [id, request, notify]);
   const [members, setMembers] = useState<
     { userId: string; email: string; role: string }[]
   >([]);

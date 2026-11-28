@@ -1,7 +1,7 @@
 import { log } from "./operational-logs.ts";
-import { deleteEvidence } from "./evidence-bucket.ts";
+import { deleteEvidenceBatch } from "./evidence-bucket.ts";
 import { database, PostgresStore } from "./postgres.ts";
-import { evidenceRetentionSchema } from "./domain.ts";
+import { evidenceRetentionSchema, ensure } from "./domain.ts";
 
 export const expiredRun = `(r.data->>'state' IN ('completed','stopped','failed')
     OR (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL))
@@ -41,100 +41,170 @@ export async function evidenceExpired(store: PostgresStore, runId: string) {
   return result.rows[0]?.expired === true;
 }
 
-// ponytail: five S3 deletes per dispatch bound cost; raise this if expired evidence builds up.
-export async function deleteExpiredEvidence(limit = 5) {
-  const candidates = await database().query(
-    `SELECT e.owner,e.id,e.data->>'runId' AS run_id,e.data->'blob'->>'key' AS key
-     FROM lux_records e JOIN lux_records r ON r.owner=e.owner
-       AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
-     LEFT JOIN lux_evidence_retention p ON p.owner=e.owner
-     WHERE e.kind='evidence' AND ${expiredRun}
-     ORDER BY e.evidence_cleanup_attempted_at NULLS FIRST,e.sequence LIMIT $1`,
-    [limit],
-  );
-  let deleted = 0;
-  for (const row of candidates.rows) {
-    const store = new PostgresStore(row.owner);
-    try {
-      await store.transaction(async () => {
-        if (!(await evidenceExpired(store, row.run_id))) return;
-        await deleteEvidence(row.owner, row.run_id, row.id, row.key);
-        await store.query(
-          "DELETE FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=$2",
-          [row.owner, row.id],
-        );
-        const remaining = await store.query(
-          "SELECT 1 FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2 LIMIT 1",
-          [row.owner, row.run_id],
-        );
-        if (!remaining.rowCount) {
-          await store.query(
-            "DELETE FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",
-            [row.owner, row.run_id],
-          );
-          await store.query(
-            "DELETE FROM lux_calls WHERE owner=$1 AND run_id=$2 AND state='done'",
-            [row.owner, row.run_id],
-          );
-          await store.query(
-            "DELETE FROM lux_rpc WHERE run_id=$1 AND state IN ('done','rejected')",
-            [row.run_id],
-          );
-        }
-        deleted++;
-      });
-    } catch (error) {
-      log.error("Evidence deletion needs another attempt.", row.id, error);
-      await store.query(
-        "UPDATE lux_records SET evidence_cleanup_attempted_at=now() WHERE owner=$1 AND kind='evidence' AND id=$2",
-        [row.owner, row.id],
-      );
-    }
-  }
-  const replay = await database().query(
-    `SELECT r.owner,r.id FROM lux_records r
-     LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
-     WHERE r.kind='run' AND ${expiredRun}
-       AND NOT EXISTS (SELECT 1 FROM lux_records e WHERE e.owner=r.owner
-         AND e.kind='evidence' AND e.data->>'runId'=r.id::text)
-       AND (EXISTS (SELECT 1 FROM lux_calls c WHERE c.owner=r.owner
-         AND c.run_id=r.id AND c.state='done')
-         OR EXISTS (SELECT 1 FROM lux_trace_secrets s WHERE s.owner=r.owner AND s.run_id=r.id)
-         OR EXISTS (SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id
-           AND q.state IN ('done','rejected')))
-     ORDER BY r.sequence LIMIT $1`,
-    [limit],
-  );
-  for (const row of replay.rows) {
-    await new PostgresStore(row.owner).query(
-      "DELETE FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2",
-      [row.owner, row.id],
+export async function evidenceMaintenanceStatus() {
+  const result = await database().query(`SELECT
+    (SELECT count(*)::int FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${expiredRun}) AS pending,
+    (SELECT min(COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')::timestamptz+make_interval(days=>COALESCE(p.days,30))) FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${expiredRun}) AS oldest_expired_at,
+    COALESCE(sum(attempted_objects),0)::text AS attempted_objects,
+    COALESCE(sum(deleted_objects),0)::text AS deleted_objects,
+    COALESCE(sum(failed_objects),0)::text AS failed_objects
+    FROM lux_evidence_maintenance`);
+  const row = result.rows[0]!;
+  return {
+    ...row,
+    oldest_expired_at: row.oldest_expired_at?.toISOString() || null,
+    oldest_expired_age_seconds: row.oldest_expired_at
+      ? Math.max(
+          0,
+          Math.floor((Date.now() - row.oldest_expired_at.getTime()) / 1000),
+        )
+      : 0,
+  };
+}
+
+async function purgeReplay(store: PostgresStore, runIds: string[]) {
+  if (!runIds.length) return;
+  const eligible = `r.owner=$1 AND r.kind='run' AND r.id=ANY($2::uuid[]) AND ${expiredRun}
+    AND NOT EXISTS(SELECT 1 FROM lux_records e WHERE e.owner=r.owner AND e.kind='evidence' AND e.data->>'runId'=r.id::text)`;
+  for (const [table, alias, terminal] of [
+    ["lux_trace_secrets", "s", "AND s.owner=r.owner"],
+    ["lux_calls", "s", "AND s.owner=r.owner AND s.state='done'"],
+    ["lux_rpc", "s", "AND s.state IN ('done','rejected')"],
+  ])
+    await store.query(
+      `DELETE FROM ${table} ${alias} USING lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE s.run_id=r.id AND ${eligible} ${terminal}`,
+      [store.owner, runIds],
     );
-    const store = new PostgresStore(row.owner);
+}
+
+// At most 100 objects and one storage request per selected account. Owner-level
+// attempt clocks survive successful deletion, so failed accounts rotate fairly.
+export async function deleteExpiredEvidence(
+  limit = 100,
+  deadline = Date.now() + 5000,
+) {
+  ensure(
+    Number.isInteger(limit) && limit >= 1 && limit <= 100,
+    "Evidence maintenance allows one to 100 objects.",
+  );
+  ensure(Number.isFinite(deadline), "Invalid evidence maintenance deadline.");
+  const started = Date.now();
+  deadline = Math.min(deadline, started + 10000);
+  if (started >= deadline) return 0;
+  const candidates = await database().query(
+    `WITH expired AS (
+    SELECT e.owner,e.id,e.sequence,e.evidence_cleanup_attempted_at,
+      m.attempted_at AS owner_attempted_at,
+      row_number() OVER(PARTITION BY e.owner ORDER BY e.evidence_cleanup_attempted_at NULLS FIRST,e.sequence) AS rank
+    FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
+    LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+    LEFT JOIN lux_evidence_maintenance m ON m.owner=e.owner
+    WHERE e.kind='evidence' AND ${expiredRun}
+      AND (e.evidence_cleanup_attempted_at IS NULL OR e.evidence_cleanup_attempted_at<now()-interval '1 minute'))
+    SELECT owner,id FROM expired ORDER BY owner_attempted_at NULLS FIRST,rank,sequence LIMIT $1`,
+    [limit],
+  );
+  const owners = new Map<string, string[]>();
+  for (const row of candidates.rows) {
+    const ids = owners.get(row.owner) || [];
+    ids.push(row.id);
+    owners.set(row.owner, ids);
+  }
+  let deleted = 0,
+    requests = 0,
+    attempted = 0;
+  for (const [owner, ids] of owners) {
+    if (Date.now() >= deadline) break;
+    const store = new PostgresStore(owner);
     try {
-      await store.transaction(async () => {
-        if (!(await evidenceExpired(store, row.id))) return;
-        const remaining = await store.query(
-          "SELECT 1 FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2 LIMIT 1",
-          [row.owner, row.id],
-        );
-        if (remaining.rowCount) return;
+      const removed = await store.transaction(async () => {
+        const rows = (
+          await store.query(
+            `SELECT e.id,e.data->>'runId' AS "runId",e.data->'blob'->>'key' AS key
+          FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
+          LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.owner=$1 AND e.kind='evidence' AND e.id=ANY($2::uuid[]) AND ${expiredRun} FOR UPDATE OF e`,
+            [owner, ids],
+          )
+        ).rows as { id: string; runId: string; key: string }[];
+        if (!rows.length || Date.now() >= deadline) return;
         await store.query(
-          "DELETE FROM lux_calls WHERE owner=$1 AND run_id=$2 AND state='done'",
-          [row.owner, row.id],
+          "UPDATE lux_records SET evidence_cleanup_attempted_at=now() WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[])",
+          [owner, rows.map((row) => row.id)],
         );
         await store.query(
-          "DELETE FROM lux_rpc WHERE run_id=$1 AND state IN ('done','rejected')",
-          [row.id],
+          `INSERT INTO lux_evidence_maintenance(owner,attempted_at,attempted_objects) VALUES($1,now(),$2)
+          ON CONFLICT(owner) DO UPDATE SET attempted_at=now(),attempted_objects=lux_evidence_maintenance.attempted_objects+$2`,
+          [owner, rows.length],
         );
+        attempted += rows.length;
+        let confirmed = new Set<string>();
+        try {
+          requests++;
+          confirmed = await deleteEvidenceBatch(owner, rows, deadline);
+        } catch {
+          log.error("Evidence storage deletion needs another attempt.", {
+            count: rows.length,
+          });
+        }
+        if (confirmed.size) {
+          await store.query(
+            "DELETE FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[])",
+            [owner, [...confirmed]],
+          );
+          await purgeReplay(store, [
+            ...new Set(
+              rows
+                .filter((row) => confirmed.has(row.id))
+                .map((row) => row.runId),
+            ),
+          ]);
+        }
+        await store.query(
+          `UPDATE lux_evidence_maintenance SET deleted_objects=deleted_objects+$2,failed_objects=failed_objects+$3,
+          last_deleted_at=CASE WHEN $2>0 THEN now() ELSE last_deleted_at END WHERE owner=$1`,
+          [owner, confirmed.size, rows.length - confirmed.size],
+        );
+        return confirmed.size;
       });
+      deleted += removed || 0;
     } catch (error) {
-      log.error(
-        "Stored tool result deletion needs another attempt.",
-        row.id,
-        error,
-      );
+      log.error("Evidence maintenance needs another attempt.", error);
     }
   }
+  if (Date.now() < deadline) {
+    const replay = await database().query(
+      `SELECT r.owner,r.id FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+      WHERE r.kind='run' AND ${expiredRun} AND NOT EXISTS(SELECT 1 FROM lux_records e WHERE e.owner=r.owner AND e.kind='evidence' AND e.data->>'runId'=r.id::text)
+      AND (EXISTS(SELECT 1 FROM lux_trace_secrets s WHERE s.owner=r.owner AND s.run_id=r.id) OR EXISTS(SELECT 1 FROM lux_calls c WHERE c.owner=r.owner AND c.run_id=r.id AND c.state='done') OR EXISTS(SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id AND q.state IN ('done','rejected')))
+      ORDER BY r.sequence LIMIT $1`,
+      [limit],
+    );
+    const groups = new Map<string, string[]>();
+    for (const row of replay.rows) {
+      const ids = groups.get(row.owner) || [];
+      ids.push(row.id);
+      groups.set(row.owner, ids);
+    }
+    for (const [owner, runIds] of groups) {
+      if (Date.now() >= deadline) break;
+      const store = new PostgresStore(owner);
+      try {
+        await store.transaction(() => purgeReplay(store, runIds));
+      } catch (error) {
+        log.error("Stored tool result deletion needs another attempt.", error);
+      }
+    }
+  }
+  const backlog =
+    Date.now() + 100 < deadline ? await evidenceMaintenanceStatus() : null;
+  log.info("evidence.maintenance", {
+    attempted,
+    deleted,
+    requests,
+    failed: attempted - deleted,
+    elapsedMs: Date.now() - started,
+    deadlineReached: Date.now() >= deadline,
+    backlog,
+  });
   return deleted;
 }

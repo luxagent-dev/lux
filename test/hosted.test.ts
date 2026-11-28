@@ -187,6 +187,20 @@ test(
             "Content-Type": "application/json",
           })
           .end(body);
+      } else if (req.method === "POST" && req.url!.includes("delete")) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const keys = [
+          ...Buffer.concat(chunks)
+            .toString()
+            .matchAll(/<Key>([^<]+)<\/Key>/g),
+        ].map((match) => match[1]!);
+        for (const object of keys) objects.delete(`/lux-test/${object}`);
+        res
+          .writeHead(200, { "Content-Type": "application/xml" })
+          .end(
+            `<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${keys.map((object) => `<Deleted><Key>${object}</Key></Deleted>`).join("")}</DeleteResult>`,
+          );
       } else if (req.method === "DELETE") {
         objects.delete(key);
         res.writeHead(204).end();

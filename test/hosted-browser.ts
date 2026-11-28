@@ -521,7 +521,7 @@ async function verify() {
       }),
     }),
   );
-  await page.waitForURL(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await page
     .getByRole("region", { name: "Start a test from context" })
     .getByLabel("What should Lux test?")

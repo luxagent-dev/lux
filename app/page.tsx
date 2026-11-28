@@ -43,16 +43,7 @@ export default async function Page() {
       );
       if (feedResponse.ok) {
         const feed: BugFeedResult = await feedResponse.json();
-        initialFeed = {
-          items: feed.items.map(({ id, title, impact, suggestedFix }) => ({
-            id,
-            title,
-            impact,
-            suggestedFix,
-          })),
-          total: feed.total,
-          pageSize: feed.pageSize,
-        };
+        initialFeed = feed;
       }
     } else initialError = (await response.json()).error;
   } catch (cause) {

@@ -1,0 +1,161 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
+import { database } from "../src/postgres.ts";
+import { digest } from "../src/secrets.ts";
+import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
+
+test(
+  "expired evidence drains fairly within request and time budgets",
+  { skip: !process.env.LUX_TEST_DATABASE_URL, timeout: 60000 },
+  async () => {
+    const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
+    assert.match(url.pathname, /^\/lux_test_/);
+    const admin = new Pool({ connectionString: url.toString() });
+    const schema = `maintenance_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    process.env.DATABASE_URL = url.toString();
+    process.env.AWS_REGION = "us-east-1";
+    process.env.AWS_ACCESS_KEY_ID = "local-test";
+    process.env.AWS_SECRET_ACCESS_KEY = "local-test";
+    process.env.S3_BUCKET = "lux-test";
+    const pool = database();
+    let requests = 0,
+      delayMs = 0;
+    const failedPrefix = `evidence/${digest("test:failed")}/`;
+    const storage = createServer(async (request, response) => {
+      assert.equal(request.method, "POST");
+      requests++;
+      const parts: Buffer[] = [];
+      for await (const part of request) parts.push(part);
+      const body = Buffer.concat(parts).toString();
+      const keys = [...body.matchAll(/<Key>([^<]+)<\/Key>/g)].map(
+        (match) => match[1]!,
+      );
+      assert(keys.length > 0 && keys.length <= 100);
+      if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (keys.some((key) => key.startsWith(failedPrefix)))
+        return response.writeHead(403).end();
+      response.writeHead(200, { "content-type": "application/xml" });
+      response.end(
+        `<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${keys.map((key) => `<Deleted><Key>${key}</Key></Deleted>`).join("")}</DeleteResult>`,
+      );
+    });
+    await new Promise<void>((resolve) =>
+      storage.listen(0, "127.0.0.1", resolve),
+    );
+    const address = storage.address();
+    assert(address && typeof address !== "string");
+    process.env.AWS_ENDPOINT_URL_S3 = `http://127.0.0.1:${address.port}`;
+    try {
+      await migrate(pool);
+      const seed = async (owner: string, count: number) => {
+        const runId = randomUUID();
+        await pool.query(
+          "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+          [
+            owner,
+            runId,
+            JSON.stringify({
+              id: runId,
+              state: "completed",
+              completedAt: "2026-01-01T00:00:00Z",
+            }),
+          ],
+        );
+        await pool.query(
+          `INSERT INTO lux_records(owner,kind,id,data) SELECT $1,'evidence',id,jsonb_build_object('id',id,'runId',$2::text,'blob',jsonb_build_object('key','evidence/'||$3||'/'||$2||'/'||id||'.json')) FROM (SELECT gen_random_uuid() id FROM generate_series(1,$4)) x`,
+          [owner, runId, digest(owner), count],
+        );
+      };
+      await seed("test:failed", 300);
+      await seed("test:healthy", 10050);
+      const before = requests;
+      const first = await deleteExpiredEvidence(20, Date.now() + 5000);
+      assert(
+        first > 0,
+        "An unavailable account must not starve another account",
+      );
+      assert(
+        requests - before <= 20,
+        "SDK retries must fit the request allowance",
+      );
+      let invocations = 1,
+        deleted = first;
+      const started = performance.now();
+      while (deleted < 10050 && invocations < 150) {
+        deleted += await deleteExpiredEvidence(100, Date.now() + 5000);
+        invocations++;
+      }
+      assert.equal(deleted, 10050);
+      const elapsedMs = performance.now() - started;
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int n FROM lux_records WHERE owner='test:healthy' AND kind='evidence'",
+          )
+        ).rows[0].n,
+        0,
+      );
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int n FROM lux_records WHERE owner='test:failed' AND kind='evidence'",
+          )
+        ).rows[0].n,
+        300,
+      );
+      await pool.query(
+        "UPDATE lux_records SET evidence_cleanup_attempted_at=NULL WHERE kind='evidence'",
+      );
+      delayMs = 2000;
+      const requestStart = requests,
+        deadlineStart = performance.now();
+      await deleteExpiredEvidence(100, Date.now() + 100);
+      const boundedMs = performance.now() - deadlineStart;
+      assert(
+        boundedMs < 1000,
+        `Expired maintenance deadline took ${boundedMs}ms`,
+      );
+      assert(requests - requestStart <= 1);
+      await assert.rejects(deleteExpiredEvidence(1000000, Date.now() + 5000));
+      await mkdir("test-results/readiness-f05", { recursive: true });
+      await writeFile(
+        "test-results/readiness-f05/receipt.json",
+        JSON.stringify(
+          {
+            passed: true,
+            workloadEvidencePerDay: 10000,
+            deleted,
+            failedAccountRetained: 300,
+            invocations,
+            elapsedMs,
+            boundedDeadlineMs: boundedMs,
+            maxRequestsPerInvocation: 100,
+            liveStorageCharges: 0,
+            s3DeleteRequestPriceUsd: 0,
+            pricingSource: "https://aws.amazon.com/s3/pricing/",
+            pricingVerifiedAt: "2026-11-28",
+            pricingScope:
+              "Amazon S3 Standard delete requests; database, compute, and telemetry charges are not measured here",
+            environment:
+              "Disposable PostgreSQL and local S3 HTTP fixture; deployed throughput unmeasured",
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      storage.closeAllConnections();
+      await new Promise<void>((resolve) => storage.close(() => resolve()));
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    }
+  },
+);
