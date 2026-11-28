@@ -1,10 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
 import * as Effect from "effect/Effect";
-import { chromium } from "playwright";
 import { Executor } from "./executor.ts";
 import { executionTask } from "./execution-scope.ts";
 import { remoteConnection, remoteStore } from "./remote.ts";
@@ -22,6 +21,7 @@ async function main() {
     await mkdir(outputDirectory, { recursive: true });
     let browser;
     try {
+      const { chromium } = await import("playwright");
       browser = await chromium.launch({
         headless: true,
         chromiumSandbox: process.platform === "linux",
@@ -58,13 +58,66 @@ async function main() {
       connection("native-browser", method, args, signal);
     const store = remoteStore(rpc);
     const executor = new Executor(store);
-    const initial = await rpc<Run>("store", "bootstrap");
+    let startup: { ready: boolean; error?: string; exitCode?: number } = {
+      ready: true,
+    };
+    if (process.env.LUX_BROWSER_STARTUP_STATUS) {
+      try {
+        startup = z
+          .object({
+            ready: z.boolean(),
+            error: z.string().optional(),
+            exitCode: z.number().int().optional(),
+          })
+          .parse(
+            JSON.parse(
+              await readFile(process.env.LUX_BROWSER_STARTUP_STATUS, "utf8"),
+            ),
+          );
+      } catch (error) {
+        startup = {
+          ready: false,
+          error: "Browser startup status is unavailable. " + String(error),
+        };
+      }
+    }
+    const initial = await rpc<Run>(
+      "store",
+      startup.ready ? "bootstrap" : "get",
+      startup.ready ? [] : ["run", runId],
+    );
     if (process.env.LUX_TEST_USERNAME && process.env.LUX_TEST_PASSWORD)
       executor.login = {
         projectId: initial.snapshot.project.id,
         username: process.env.LUX_TEST_USERNAME,
         password: process.env.LUX_TEST_PASSWORD,
       };
+    if (!startup.ready) {
+      await mkdir(outputDirectory, { recursive: true });
+      startup.error = executor.redact(
+        startup.error || "Browser startup failed.",
+      );
+      await writeFile(
+        process.env.LUX_BROWSER_STARTUP_STATUS!,
+        JSON.stringify(startup),
+      );
+      try {
+        const log = resolve(outputDirectory, "setup.log");
+        await writeFile(log, executor.redact(await readFile(log, "utf8")));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      await writeFile(
+        resolve(outputDirectory, "failure-context.json"),
+        JSON.stringify({
+          operation: "browser_setup",
+          exitCode: startup.exitCode,
+          requestedUrl: initial.snapshot.project.origin,
+          error: executor.redact(startup.error || "Browser startup failed."),
+          timestamp: new Date().toISOString(),
+        }),
+      );
+    }
     const server = new McpServer({ name: "lux-browser", version: "1.0.0" });
     const shutdown = new AbortController();
     let pendingActions: Promise<void> = Promise.resolve();
@@ -73,6 +126,12 @@ async function main() {
       signal: AbortSignal,
     ) => {
       try {
+        ensure(
+          startup.ready,
+          "Browser setup failed: " +
+            executor.redact(startup.error || "Browser startup failed."),
+          503,
+        );
         const operation = pendingActions.then(() =>
           Effect.runPromise(executionTask(task), {
             signal: AbortSignal.any([signal, shutdown.signal]),

@@ -16,9 +16,36 @@ export const NATIVE_PLAYWRIGHT_VERSION = "1.63.0";
 export const nativeBrowserLauncher = [
   "#!/bin/sh",
   "set -eu",
-  'if [ "$(id -u)" = 0 ]; then exec runuser -u lux-browser -- node /workspace/lux-browser/server.cjs "$@"; fi',
+  'if [ "$(id -u)" = 0 ] && { [ "${1:-}" = --check ] || node -e \'process.exit(JSON.parse(require("node:fs").readFileSync(process.env.LUX_BROWSER_STARTUP_STATUS,"utf8")).ready ? 0 : 1)\'; }; then exec runuser -u lux-browser -- node /workspace/lux-browser/server.cjs "$@"; fi',
   'exec node /workspace/lux-browser/server.cjs "$@"',
 ].join("\n");
+
+// A provisioning error must reach the agent's diagnostic tools and artifacts.
+// This handoff records failure; only a successful browser check grants readiness.
+export function nativeBrowserSetupCommand(
+  script = nativeBrowserSetup,
+  outputDirectory = "/workspace/outputs/browser",
+) {
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+  return [
+    "mkdir -p " + quote(outputDirectory),
+    "if sh <<'LUX_BROWSER_SETUP' >" +
+      quote(outputDirectory + "/setup.log") +
+      " 2>&1",
+    script,
+    "LUX_BROWSER_SETUP",
+    "then :; else",
+    "status=$?",
+    "node --input-type=commonjs - " +
+      quote(outputDirectory) +
+      " \"$status\" <<'LUX_BROWSER_STATUS'",
+    'const fs=require("node:fs"),path=require("node:path"),directory=process.argv[2];',
+    'const error=fs.readFileSync(path.join(directory,"setup.log"),"utf8").slice(-8000);',
+    'fs.writeFileSync(path.join(directory,"browser-startup.json"),JSON.stringify({ready:false,exitCode:Number(process.argv[3]),error}));',
+    "LUX_BROWSER_STATUS",
+    "fi",
+  ].join("\n");
+}
 export const nativeBrowserSetup = [
   "set -eu",
   "mkdir -p /workspace/lux-browser/node_modules",
@@ -57,6 +84,7 @@ export function nativeBrowserRuntime(access: NativeBrowserAccess) {
         "LUX_TEST_USERNAME",
         "LUX_TEST_PASSWORD",
         "PLAYWRIGHT_BROWSERS_PATH",
+        "LUX_BROWSER_STARTUP_STATUS",
         ...(access.credentialEnv ? [access.credentialEnv] : []),
       ],
     },
@@ -83,13 +111,15 @@ export function nativeBrowserRuntime(access: NativeBrowserAccess) {
       },
     ],
     setup_commands: [
-      { command: nativeBrowserSetup, cwd: "/workspace/lux-browser" },
+      { command: nativeBrowserSetupCommand(), cwd: "/workspace/lux-browser" },
     ],
     env: {
       LUX_BROWSER_ORIGIN: access.origin,
       LUX_BROWSER_RUN_ID: access.runId,
       LUX_BROWSER_TOKEN: access.token,
       PLAYWRIGHT_BROWSERS_PATH: "/workspace/lux-browser/browsers",
+      LUX_BROWSER_STARTUP_STATUS:
+        "/workspace/outputs/browser/browser-startup.json",
     },
   };
   return { tool, environment };
