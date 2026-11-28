@@ -1,3 +1,4 @@
+import { uploadSchema, deleteFileSchema } from "./project-files.ts";
 import { findingReadSchema } from "./finding-reading.ts";
 import {
   apiCredentialSchema,
@@ -67,6 +68,8 @@ export const verifyFixInputSchema = z
   .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "PUT /projects/{id}/files": uploadSchema,
+  "DELETE /projects/{id}/files": deleteFileSchema,
   "POST /operator/logs/search": logSearchSchema,
   "POST /reviews/search": reviewSearchSchema,
   "POST /reviews/repositories": reviewRepositoriesSchema,

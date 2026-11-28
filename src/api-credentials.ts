@@ -1,8 +1,12 @@
+import { requireProjectAccessIdle } from "./project-access.ts";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { ensure } from "./domain.ts";
-import { seal, unseal, encryptionKeys } from "./secrets.ts";
+import {
+  sealRecord as sealApiCredential,
+  openRecord as openApiCredential,
+} from "./secrets.ts";
 import type { PostgresStore } from "./postgres.ts";
 
 export const apiCredentialName = z
@@ -59,26 +63,10 @@ export type ApiCredentialMetadata = {
 };
 export const apiCredentialVariable = (name: string) =>
   `LUX_TARGET_API_${createHash("sha256").update(name).digest("hex").slice(0, 16).toUpperCase()}`;
-const keyId = (value: Buffer) =>
-  createHash("sha256").update(value).digest("hex").slice(0, 16);
-export function sealApiCredential(value: string, context: string) {
-  const key = encryptionKeys()[0]!;
-  return `lux1.${keyId(key)}.${seal(value, context, key)}`;
-}
-export function openApiCredential(value: string, context: string) {
-  const parts = value.split(".");
-  ensure(
-    parts.length === 3 &&
-      parts[0] === "lux1" &&
-      /^[a-f0-9]{16}$/.test(parts[1]!),
-    "Invalid credential encryption format.",
-    503,
-  );
-  const keys = encryptionKeys();
-  const key = keys.find((key) => key.length === 32 && keyId(key) === parts[1]);
-  ensure(key, "Credential encryption key is unavailable.", 503);
-  return unseal(parts[2]!, context, key);
-}
+export {
+  sealRecord as sealApiCredential,
+  openRecord as openApiCredential,
+} from "./secrets.ts";
 const secretName = (name: string) => `api:${name}`;
 export async function requireSelectedApiCredentials(
   store: PostgresStore,
@@ -137,21 +125,7 @@ export async function saveApiCredential(
     : apiCredentialSchema.parse(input);
   return store.transaction(async () => {
     await store.get("project", projectId);
-    const active = await store.query(
-      `SELECT 1 FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data#>>'{snapshot,project,id}'=$2 AND (
-      r.data->>'state' IN ('queued','running','verifying','pausing','paused','stopping','cleaning')
-      OR (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NULL)
-      OR (r.data->'apiVault' IS NOT NULL AND r.data#>>'{apiVault,state}' <> 'deleted')
-      OR EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.id AND NOT s.closed)
-      OR EXISTS(SELECT 1 FROM lux_jobs j WHERE j.owner=r.owner AND j.run_id=r.id AND j.state<>'retired')
-    ) LIMIT 1`,
-      [store.owner, projectId],
-    );
-    ensure(
-      !active.rowCount,
-      "Stop project runs and finish cleanup before changing API tokens.",
-      409,
-    );
+    await requireProjectAccessIdle(store, projectId);
     const credentials = remove
       ? []
       : await listApiCredentials(store, projectId);

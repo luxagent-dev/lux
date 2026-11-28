@@ -4399,3 +4399,15 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   height: 2px;
   background: var(--color-strong);
 }
+
+.file-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.file-selection > :first-child {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

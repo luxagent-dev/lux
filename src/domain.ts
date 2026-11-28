@@ -167,6 +167,11 @@ export const runStartSchema = z
   .strict();
 
 const agentFields = {
+  inputFiles: z
+    .array(z.string().uuid())
+    .max(4)
+    .refine((ids) => new Set(ids).size === ids.length, "Select each file once.")
+    .optional(),
   apiCredentials: z
     .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$/))
     .max(10)

@@ -1,3 +1,10 @@
+import { requireSelectedInputFiles } from "./project-files.ts";
+import {
+  listProjectFiles,
+  uploadProjectFile,
+  deleteProjectFile,
+  readProjectFile,
+} from "./project-files.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { readOperationalHealth } from "./operation-backlog.ts";
 import {
@@ -1389,6 +1396,22 @@ async function handleHostedAPI(
       return send({ project, agent }, 201);
     });
   }
+  const projectFiles = path.match(/^\/api\/projects\/([a-f0-9-]{36})\/files$/);
+  if (projectFiles) {
+    const id = projectFiles[1]!;
+    if (method === "GET") return send(await listProjectFiles(store, id));
+    if (method === "PUT")
+      return send(
+        await uploadProjectFile(store, id, await jsonBody(request, 1400000)),
+      );
+    if (method === "DELETE")
+      return send(
+        await deleteProjectFile(store, id, await jsonBody(request, 256)),
+      );
+  }
+  const fileDownload = path.match(/^\/api\/files\/([a-f0-9-]{36})$/);
+  if (fileDownload && method === "GET")
+    return send(await readProjectFile(store, fileDownload[1]!));
   const apiTokenMatch = path.match(
     /^\/api\/projects\/([a-f0-9-]{36})\/api-tokens$/,
   );
@@ -1609,6 +1632,27 @@ async function handleHostedAPI(
         return saved.rowCount === new Set(names).size;
       },
     );
+    if (result.agent.inputFiles?.length) {
+      let fileError =
+        result.agent.execution === "local_worker"
+          ? "Uploaded files require OpenAI-hosted execution."
+          : "";
+      try {
+        await requireSelectedInputFiles(
+          store,
+          result.project.id,
+          result.agent.inputFiles,
+        );
+      } catch {
+        fileError =
+          "A selected file was removed. Update the agent's selection.";
+      }
+      result.checks.push({
+        label: "Files",
+        status: fileError ? "fail" : "pass",
+        detail: fileError || "Selected files are available.",
+      });
+    }
     const openaiKey = await openaiKeyStatus(store, paymentMethod);
     let modelError = "";
     if (openaiKey.configured && openaiKey.validated) {

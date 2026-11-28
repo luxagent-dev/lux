@@ -39,7 +39,7 @@ export async function verifyApiTokenJourney({
     const access = {
       name: "Token journey",
       expiresInDays: 1,
-      scopes: ["read", "write", "run", "credentials"],
+      scopes: ["read", "write", "run", "credentials", "cleanup"],
     };
     const token = await createToken(store, access);
     const otherToken = await createToken(stranger, access);
@@ -203,6 +203,38 @@ export async function verifyApiTokenJourney({
         .getByLabel("What should Lux test?")
         .fill("Read the test API using Echo test.");
       await page.getByRole("checkbox", { name, exact: true }).check();
+      const csv = Buffer.from("name\nAlice\nBob\n");
+      await page.getByLabel("Upload file (1 MiB maximum)").setInputFiles({
+        name: "customers.csv",
+        mimeType: "text/csv",
+        buffer: csv,
+      });
+      await page
+        .getByRole("checkbox", { name: "customers.csv", exact: true })
+        .waitFor();
+      assert(
+        await page
+          .getByRole("checkbox", { name: "customers.csv", exact: true })
+          .isChecked(),
+      );
+      const file = (await json("GET", `/projects/${project.id}/files`))[0];
+      assert.equal(
+        (await call("GET", `/files/${file.id}`, undefined, otherToken.token))
+          .status,
+        404,
+      );
+      assert.deepEqual(
+        Buffer.from(
+          (await json("GET", `/files/${file.id}`)).contentBase64,
+          "base64",
+        ),
+        csv,
+      );
+      await json("PUT", `/projects/${project.id}/files`, {
+        fileId: randomUUID(),
+        name: "not-selected.csv",
+        contentBase64: Buffer.from("not delivered").toString("base64"),
+      });
       await page.screenshot({
         path: `test-results/api-token-journey/selected-${width}.png`,
       });
@@ -210,6 +242,7 @@ export async function verifyApiTokenJourney({
       await page.locator("#editor").waitFor({ state: "hidden" });
       const agent = (await store.list("agent"))[0]!;
       assert.deepEqual(agent.apiCredentials, [name]);
+      assert.deepEqual(agent.inputFiles, [file.id]);
       await json("PATCH", `/agents/${agent.id}`, {
         mode: "vanilla",
         maxMinutes: 1,
@@ -222,6 +255,23 @@ export async function verifyApiTokenJourney({
         await reconcileVanillaRun(store, run.id, api);
         assert.equal((await store.get("run", run.id)).state, "running");
         assert.equal(delivered.at(-1), value);
+        const inputs = (configurations.at(-1) as any).environment.files.filter(
+          (item: any) => item.path.startsWith("/workspace/inputs/"),
+        );
+        assert.equal(inputs.length, 1);
+        assert.equal(
+          inputs[0].path,
+          `/workspace/inputs/${file.id}/customers.csv`,
+        );
+        assert.deepEqual(Buffer.from(inputs[0].data, "base64"), csv);
+        assert.equal(
+          (
+            await call("DELETE", `/projects/${project.id}/files`, {
+              fileId: file.id,
+            })
+          ).status,
+          409,
+        );
         assert.equal(
           (await call("DELETE", `/projects/${project.id}/api-tokens`, { name }))
             .status,
@@ -271,6 +321,21 @@ export async function verifyApiTokenJourney({
           requestInit: { headers: { authorization: "Bearer " + token.token } },
         }),
       );
+      const fileRead = await mcp.callTool({
+        name: "lux_get_files_by_id",
+        arguments: { id: file.id },
+      });
+      assert(!fileRead.isError, JSON.stringify(fileRead));
+      const fileResult = JSON.parse(
+        (fileRead.content as { text: string }[])[0]!.text,
+      ).result;
+      assert.deepEqual(Buffer.from(fileResult.contentBase64, "base64"), csv);
+      const fileRemoved = await mcp.callTool({
+        name: "lux_delete_projects_by_id_files",
+        arguments: { id: project.id, body: { fileId: file.id } },
+      });
+      assert(!fileRemoved.isError, JSON.stringify(fileRemoved));
+      assert.equal((await call("GET", `/files/${file.id}`)).status, 404);
       const removed = await mcp.callTool({
         name: "lux_delete_projects_by_id_api_tokens",
         arguments: { id: project.id, body: { name } },
@@ -296,6 +361,8 @@ export async function verifyApiTokenJourney({
         otherAccountDenied: true,
         mutationsWaitedForCleanup: true,
         selectedOnly: true,
+        inputFileBytesMatched: true,
+        mcpFileReadAndRemoval: true,
         plaintextAbsentFromSessionAndBrowserStorage: true,
         providerCopiesRemoved: true,
       });
@@ -341,6 +408,14 @@ export async function verifyApiTokenJourney({
         for (const account of [store, stranger]) {
           await requestAccountDeletion(account);
           await eraseDeletedAccountKey(account);
+          assert.equal(
+            (
+              await account.query("SELECT 1 FROM lux_files WHERE owner=$1", [
+                account.owner,
+              ])
+            ).rowCount,
+            0,
+          );
         }
       } finally {
         await mcp.close();

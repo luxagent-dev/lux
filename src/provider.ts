@@ -125,6 +125,7 @@ export class AgentsAPI {
     access?: {
       credentials: Record<string, string>;
       vaultIds?: string[];
+      files?: { type: "inline"; path: string; data: string }[];
       mcps: Project["mcps"];
       mcpTools: string[];
       reportSchema?: z.ZodType;
@@ -185,6 +186,7 @@ export class AgentsAPI {
         ...browser.environment,
         files: [
           ...(browser.environment.files || []),
+          ...(access.files || []),
           ...(access.repairSchema
             ? [
                 {
