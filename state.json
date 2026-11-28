@@ -4660,7 +4660,68 @@
       "1c7c59a276df11ae740afc420634fcd6f977e83c"
     ],
     "selectedAt": "2026-11-28T02:09:12.003Z",
-    "phase": "selected"
+    "phase": "failed",
+    "receipt": {
+      "sha": "c506b63366fa30d0804a0b1458995c0195cd4a9a",
+      "execution": "openai_hosted",
+      "url": "https://lux-j68r8wh8c-gholtzaps-projects.vercel.app",
+      "checkRunId": 46095705474,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "6e3fa8c92281b20d376aa28f33a50f7b4cf5b8cb",
+      "queueOwner": "46096614825",
+      "tree": "7eb8986ddc325cdb8e3f73d6d2326e600019aab9",
+      "deploymentId": "dpl_9UX1CaBUU7hEh9Cc5ck77uwt6BY3",
+      "promotedAt": "2026-11-28T02:10:25.763Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_9UX1CaBUU7hEh9Cc5ck77uwt6BY3",
+      "devSha": "1c7c59a276df11ae740afc420634fcd6f977e83c",
+      "discord": {
+        "commit": "c506b63366fa30d0804a0b1458995c0195cd4a9a",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:00b2391f4951d35b637ecc7c3e5cf559f769df3f5b3fc8b628e5f6edf1da6cd1",
+        "sourceSha256": "7f053d649fc536efd038609ba291c455f8b0b0952be5c69d40e3a1c680fc5eeb",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "acceptance": {
+      "sha": "c506b63366fa30d0804a0b1458995c0195cd4a9a",
+      "passed": false,
+      "paymentMethod": "customer_key",
+      "approvedAllowanceCents": 233,
+      "testId": "08cc3a80-3bae-4d8d-8b07-1c7153249140",
+      "projectId": "ec6e8eff-115f-44fa-b6a1-28da21c8c3a8",
+      "agentId": "e8355971-c260-461e-b99b-14598d269b72",
+      "runId": "b861cd6e-09d0-437d-826b-bd3733943bb3",
+      "runFailure": {
+        "state": "stopping",
+        "stopReason": "Testing blocked",
+        "error": "The Lux browser returned net::ERR_FAILED on both attempts to open https://luxagent.dev/. The browser showed chrome-error://chromewebdata/, so the homepage heading, navigation, and homepage.png were unavailable. [Observation](/workspace/outputs/homepage.txt) · [Failure context](/workspace/outputs/failure-context.json) · [Failure screenshot](/workspace/outputs/failure-screenshot.png) · [Saved report](/workspace/outputs/report.json)",
+        "blockers": [
+          "The Lux browser returned net::ERR_FAILED on both attempts to open https://luxagent.dev/. The browser showed chrome-error://chromewebdata/, so the homepage heading, navigation, and homepage.png were unavailable. [Observation](/workspace/outputs/homepage.txt) · [Failure context](/workspace/outputs/failure-context.json) · [Failure screenshot](/workspace/outputs/failure-screenshot.png) · [Saved report](/workspace/outputs/report.json)"
+        ],
+        "failureContext": "{\n  \"operation\": \"Direct homepage navigation with Lux browser\",\n  \"requestedUrl\": \"https://luxagent.dev/\",\n  \"attemptSequence\": [\n    {\n      \"timeoutMs\": 15000,\n      \"error\": \"MCP error -32602: Input validation error: Invalid arguments for tool browser: Too big: expected number to be <=10000 at timeoutMs\"\n    },\n    {\n      \"timeoutMs\": 10000,\n      \"startedAt\": \"2026-11-28T02:13:59.808Z\",\n      \"endedAt\": \"2026-11-28T02:14:06.634Z\",\n      \"error\": \"page.goto: net::ERR_FAILED at https://luxagent.dev/\\nCall log:\\n  - navigating to \\\"https://luxagent.dev/\\\", waiting until \\\"domcontentloaded\\\"\\n\"\n    },\n    {\n      \"action\": \"inspect\",\n      \"observedAt\": \"2026-11-28T02:14:08.688Z\",\n      \"url\": \"chrome-error://chromewebdata/\"\n    },\n    {\n      \"timeoutMs\": 10000,\n      \"startedAt\": \"2026-11-28T02:14:10.257Z\",\n      \"endedAt\": \"2026-11-28T02:14:16.007Z\",\n      \"error\": \"page.goto: net::ERR_FAILED at https://luxagent.dev/\\nCall log:\\n  - navigating to \\\"https://luxagent.dev/\\\", waiting until \\\"domcontentloaded\\\"\\n\"\n    },\n    {\n      \"action\": \"screenshot\",\n      \"observedAt\": \"2026-11-28T02:14:17.752Z\",\n      \"url\": \"chrome-error://chromewebdata/\"\n    }\n  ],\n  \"currentUrl\": \"chrome-error://chromewebdata/\",\n  \"pageTitle\": \"unavailable\",\n  \"mainHeading\": \"unavailable\",\n  \"navigation\": \"unavailable\",\n  \"screenshot\": \"/workspace/outputs/failure-screenshot.png\",\n  \"browserScreenshot\": \"/workspace/outputs/browser/browser-75dec81a-8254-4a2b-b093-3682ccf69839.jpg\"\n}\n"
+      },
+      "error": "Native acceptance failed: stopping. The Lux browser returned net::ERR_FAILED on both attempts to open https://luxagent.dev/. The browser showed chrome-error://chromewebdata/, so the homepage heading, navigation, and homepage.png were unavailable. [Observation](/workspace/outputs/homepage.txt) · [Failure context](/workspace/outputs/failure-context.json) · [Failure screenshot](/workspace/outputs/failure-screenshot.png) · [Saved report](/workspace/outputs/report.json)",
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "estimatedMicros": 73811,
+      "meteringUnknown": false
+    },
+    "outcome": {
+      "owner": "46096614825",
+      "sha": "c506b63366fa30d0804a0b1458995c0195cd4a9a",
+      "mainSha": "6e3fa8c92281b20d376aa28f33a50f7b4cf5b8cb",
+      "tree": "7eb8986ddc325cdb8e3f73d6d2326e600019aab9",
+      "attempt": 1,
+      "phase": "accepting",
+      "at": "2026-11-28T02:12:35.712Z"
+    },
+    "cleanupComplete": true,
+    "passed": false
   },
   "deployed": {
     "owner": "45889996386",
