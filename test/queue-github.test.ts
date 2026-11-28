@@ -183,3 +183,48 @@ test("a diagnostic validation cannot authorize a production merge", async () => 
     null,
   );
 });
+
+// Failure cases: a transient tree write strands admitted tests; repeated failures
+// retry forever; authorization errors retry; a mutable branch update is repeated.
+test("state writes retry one uncertain immutable tree creation only", async () => {
+  for (const mode of ["transient", "persistent", "denied", "branch"] as const) {
+    const cloud = new GithubQueue();
+    cloud.parent = "old";
+    let trees = 0;
+    let updates = 0;
+    const inputs: unknown[] = [];
+    cloud.api = async (path, _method, body) => {
+      if (path === "/git/ref/heads/lux-queue-state")
+        return { object: { sha: "old" } };
+      if (path === "/git/commits/old") return { tree: { sha: "base-tree" } };
+      if (path === "/git/trees") {
+        trees++;
+        inputs.push(body);
+        if (mode !== "branch" && (trees === 1 || mode === "persistent"))
+          throw Object.assign(Error("tree unavailable"), {
+            uncertain: mode !== "denied",
+          });
+        return { sha: "new-tree" };
+      }
+      if (path === "/git/commits") return { sha: "next" };
+      if (path === "/git/refs/heads/lux-queue-state") {
+        updates++;
+        if (mode === "branch")
+          throw Object.assign(Error("branch unavailable"), { uncertain: true });
+        return {};
+      }
+      throw Error(path);
+    };
+    const saving = cloud.save({ version: 1, entries: [], release: null });
+    if (mode === "transient") {
+      await saving;
+      assert.equal(cloud.parent, "next");
+      assert.deepEqual(inputs[0], inputs[1]);
+    } else {
+      await assert.rejects(saving, /unavailable/);
+      assert.equal(cloud.parent, "old");
+    }
+    assert.equal(trees, ["transient", "persistent"].includes(mode) ? 2 : 1);
+    assert.equal(updates, ["transient", "branch"].includes(mode) ? 1 : 0);
+  }
+});
