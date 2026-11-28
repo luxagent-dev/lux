@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { Pool } from "pg";
 
 test(
@@ -24,6 +24,24 @@ test(
   },
   async () => {
     const root = await mkdtemp(join(tmpdir(), "lux-ci-isolation-"));
+    execFileSync("git", ["init", "--quiet"], { cwd: root });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=CI",
+        "-c",
+        "user.email=ci@example.test",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "Fixture",
+      ],
+      { cwd: root },
+    );
     await mkdir(join(root, "test"));
     await symlink(resolve("node_modules"), join(root, "node_modules"));
     await writeFile(join(root, "package.json"), '{"type":"module"}');
