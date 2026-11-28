@@ -1,3 +1,4 @@
+import { workspaceHistory } from "./workspace-history.ts";
 import { randomUUID } from "node:crypto";
 import {
   operatorLogsStatus,
@@ -1057,6 +1058,8 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
+  if (path === "/api/history/search" && method === "POST")
+    return send(await workspaceHistory(store, await jsonBody(request)));
   if (path === "/api/state" && method === "GET") {
     const version = (
       await store.query(

@@ -265,6 +265,12 @@ export const customerGuide = {
       "read",
       "Projects, agents, runs, findings, and the account usage ledger",
     ],
+    [
+      "POST",
+      "/history/search",
+      "read",
+      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId or agentId, pageSize up to 100, and nextCursor as cursor to continue. New inserts appear after refreshing the first page.",
+    ],
     ["GET", "/projects", "read", "List projects"],
     ["GET", "/projects/{id}", "read", "Get a project"],
     ["POST", "/projects", "write", "Create using project schema"],
