@@ -1,0 +1,150 @@
+import { isOperator } from "./account-allowances.ts";
+import { ensure } from "./domain.ts";
+import { NATIVE_RUN_SQL } from "./native-execution.ts";
+import { expiredRun } from "./evidence-retention.ts";
+import type { PostgresStore } from "./postgres.ts";
+
+export async function recordReconciliation(
+  store: PostgresStore,
+  state: "started" | "completed" | "failed",
+) {
+  await store.query(
+    `INSERT INTO lux_reconciliation_health(id,started_at,completed_at,failures)
+    VALUES('dispatch',now(),CASE WHEN $1='completed' THEN now() END,CASE WHEN $1='failed' THEN 1 ELSE 0 END)
+    ON CONFLICT(id) DO UPDATE SET
+      started_at=CASE WHEN $1='started' THEN now() ELSE lux_reconciliation_health.started_at END,
+      completed_at=CASE WHEN $1='completed' THEN now() ELSE lux_reconciliation_health.completed_at END,
+      failures=CASE WHEN $1='failed' THEN lux_reconciliation_health.failures+1 WHEN $1='completed' THEN 0 ELSE lux_reconciliation_health.failures END`,
+    [state],
+  );
+}
+export async function recordNativeProgress(
+  store: PostgresStore,
+  id: string,
+  success: boolean,
+) {
+  const result = await store.query(
+    `UPDATE lux_records SET data=jsonb_strip_nulls(data || jsonb_build_object(
+    'nativeLastReconciledAt',CASE WHEN $3::boolean THEN to_jsonb($4::text) ELSE data->'nativeLastReconciledAt' END,
+    'nativeReconciliationFailures',CASE WHEN $3::boolean THEN 0 ELSE LEAST(1000000,COALESCE((data->>'nativeReconciliationFailures')::int,0)+1) END))
+    WHERE owner=$1 AND kind='run' AND id=$2 RETURNING id`,
+    [store.owner, id, success, new Date().toISOString()],
+  );
+  ensure(result.rowCount === 1, "Run not found.", 404);
+}
+
+const thresholds = {
+  queued: 180,
+  run_reconciliation: 300,
+  stop_cleanup: 300,
+  schedule: 600,
+  notification: 900,
+  retention: 86400,
+  deleted_account: 300,
+} as const;
+type Stage = keyof typeof thresholds;
+interface Sample {
+  runId?: string;
+  attemptId?: string;
+  id?: string;
+  lastSuccessAt?: string;
+  failures: number;
+}
+interface Backlog {
+  stage: Stage;
+  pending: number;
+  overdue: number;
+  oldestAgeSeconds: number;
+  samples: Sample[];
+}
+
+// Aggregate authoritative progress. A recent attempt or a successful cron HTTP
+// response cannot reset an individual operation's last successful reconciliation.
+export async function operationalHealth(store: PostgresStore) {
+  const clock = (
+    await store.query(
+      "SELECT started_at,completed_at,failures FROM lux_reconciliation_health WHERE id='dispatch'",
+    )
+  ).rows[0];
+  const rows = (
+    await store.query(`WITH work AS (
+    SELECT 'queued' stage,r.id::text id,r.id::text run_id,r.data->>'sessionAttempt' attempt,
+      COALESCE(r.data#>>'{continuation,createdAt}',r.data->>'createdAt')::timestamptz at,
+      NULL::text last_success,0 failures FROM lux_records r
+      WHERE r.kind='run' AND r.data->>'state'='queued'
+    UNION ALL SELECT 'run_reconciliation',r.id::text,r.id::text,r.data->>'sessionAttempt',
+      COALESCE(r.data->>'nativeLastReconciledAt',r.data#>>'{continuation,createdAt}',r.data->>'createdAt')::timestamptz,
+      r.data->>'nativeLastReconciledAt',COALESCE((r.data->>'nativeReconciliationFailures')::int,0)
+      FROM lux_records r WHERE r.kind='run' AND ${NATIVE_RUN_SQL.replaceAll("data->", "r.data->").replaceAll("data ?", "r.data ?")}
+      AND r.data->>'state' IN ('queued','running','verifying','pausing','paused','stopping','cleaning','blocked')
+      AND r.data->>'completedAt' IS NULL
+    UNION ALL SELECT 'run_reconciliation',j.run_id::text,j.run_id::text,j.attempt_id::text,COALESCE(j.heartbeat_at,j.started_at,j.created_at),j.heartbeat_at::text,CASE WHEN j.error IS NULL THEN 0 ELSE 1 END FROM lux_jobs j WHERE j.state<>'retired'
+    UNION ALL SELECT 'stop_cleanup',r.id::text,r.id::text,r.data->>'sessionAttempt',
+      COALESCE(r.data->>'stoppingAt',r.data->>'createdAt')::timestamptz,r.data->>'nativeLastReconciledAt',COALESCE((r.data->>'nativeReconciliationFailures')::int,0)
+      FROM lux_records r WHERE r.kind='run' AND (r.data->>'uncertainWrite'='true' OR (r.data->'apiVault' IS NOT NULL AND r.data#>>'{apiVault,state}' IS DISTINCT FROM 'deleted') OR r.data->>'state' IN ('stopping','cleaning')
+      OR EXISTS(SELECT 1 FROM lux_records x WHERE x.owner=r.owner AND x.kind='resource' AND x.data->>'runId'=r.id::text AND x.data->>'state'<>'complete'))
+    UNION ALL SELECT 'schedule',r.id::text,NULL,NULL,to_timestamp((r.data->>'nextRunAt')::bigint/1000.0),NULL,0
+      FROM lux_records r WHERE r.kind='agent' AND (COALESCE((r.data->>'intervalMinutes')::int,0)>0 OR r.data ? 'cronExpression') AND r.data->>'nextRunAt' IS NOT NULL
+      AND (r.data->>'nextRunAt')::bigint<extract(epoch FROM now())*1000
+    UNION ALL SELECT 'notification',d.id::text,d.event_payload#>>'{run,id}',NULL,d.created_at,NULL,d.attempts
+      FROM lux_webhook_deliveries d WHERE d.status IN ('pending','sending','failed')
+    UNION ALL SELECT 'notification','discord:'||d.run_id::text,d.run_id::text,NULL,d.next_attempt_at,NULL,d.attempts FROM lux_discord_run_threads d WHERE d.status IN ('pending','sending','failed')
+    UNION ALL SELECT 'notification','slack:'||d.run_id::text,d.run_id::text,NULL,d.next_attempt_at,NULL,d.attempts FROM lux_slack_run_threads d WHERE d.status IN ('pending','sending','failed')
+    UNION ALL SELECT 'retention',e.id::text,r.id::text,NULL,
+      COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')::timestamptz+make_interval(days=>COALESCE(p.days,30)),NULL,
+      CASE WHEN e.evidence_cleanup_attempted_at IS NULL THEN 0 ELSE 1 END
+      FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
+      LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${expiredRun}
+    UNION ALL SELECT 'deleted_account',k.owner,NULL,NULL,k.deleted_at,NULL,0 FROM lux_openai_keys k
+      WHERE k.deleted_at IS NOT NULL AND (k.value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner))
+  ), assessed AS (SELECT *,(at IS NULL OR extract(epoch FROM now()-at)>CASE stage WHEN 'queued' THEN 180 WHEN 'run_reconciliation' THEN 300 WHEN 'stop_cleanup' THEN 300 WHEN 'schedule' THEN 600 WHEN 'notification' THEN 900 WHEN 'retention' THEN 86400 ELSE 300 END OR (stage='run_reconciliation' AND failures>=3) OR (stage='notification' AND failures>=5)) AS overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at NULLS FIRST,id) rank FROM assessed)
+    SELECT stage,count(*)::int pending,
+      COALESCE(max(GREATEST(0,extract(epoch FROM now()-at))),0)::float8 oldest_age_seconds,
+      count(*) FILTER(WHERE overdue)::int overdue,
+      COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',id,'runId',run_id,'attemptId',attempt,'lastSuccessAt',last_success,'failures',failures)) ORDER BY overdue DESC,at NULLS FIRST,id) FILTER(WHERE rank<=10),'[]') samples
+      FROM ranked GROUP BY stage`)
+  ).rows;
+  const backlogs: Backlog[] = (Object.keys(thresholds) as Stage[]).map(
+    (stage) => {
+      const row = rows.find((item) => item.stage === stage);
+      return {
+        stage,
+        pending: row?.pending || 0,
+        overdue: row?.overdue || 0,
+        oldestAgeSeconds: Math.round(row?.oldest_age_seconds || 0),
+        samples: row?.samples || [],
+      };
+    },
+  );
+  const reconciliation = {
+    lastStartedAt: clock?.started_at?.toISOString() || null,
+    lastCompletedAt: clock?.completed_at?.toISOString() || null,
+    failures: clock?.failures || 0,
+  };
+  const current =
+    clock?.completed_at &&
+    Date.now() - clock.completed_at.getTime() <= 180000 &&
+    !reconciliation.failures;
+  return {
+    status:
+      current && backlogs.every((item) => !item.overdue)
+        ? ("healthy" as const)
+        : ("degraded" as const),
+    reconciliation,
+    backlogs,
+  };
+}
+
+export async function readOperationalHealth(
+  store: PostgresStore,
+  access?: { owner: string; scopes: string[] },
+) {
+  ensure(isOperator(store.owner), "Operator access is required.", 403);
+  ensure(
+    !access ||
+      (access.owner === store.owner && access.scopes.includes("observe")),
+    "An observe scope is required.",
+    403,
+  );
+  return operationalHealth(store);
+}

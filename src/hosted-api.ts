@@ -1,4 +1,5 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
+import { readOperationalHealth } from "./operation-backlog.ts";
 import {
   markFindingRead,
   presentFinding,
@@ -355,6 +356,8 @@ async function handleHostedAPI(
     }
     ensure(false, "Method not allowed.", 405);
   }
+  if (path === "/api/operator/health" && method === "GET")
+    return send(await readOperationalHealth(store, access));
   const operatorAccount = path.match(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
   );
