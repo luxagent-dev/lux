@@ -5824,11 +5824,20 @@
       "number": 430,
       "head": "513b645f1ef064d03a9a4acfa8e6f24a11dfab19",
       "devSha": "513b645f1ef064d03a9a4acfa8e6f24a11dfab19",
-      "phase": "queued",
+      "phase": "failed",
       "queuedAt": "2026-11-28T20:50:30.110Z",
       "requestedAt": "2026-11-28T20:50:15.000Z",
       "separateRelease": true,
-      "checkId": 141113657762
+      "checkId": 141113657762,
+      "base": "5c3fc37636ae98d2db1d76cac36edec2cca683f4",
+      "candidate": {
+        "sha": "48943c41f702fd2113723eea470afaa12ac8cf70",
+        "tree": "40203c38889306c44acc8bf1731c9c0237a9a989",
+        "base": "5c3fc37636ae98d2db1d76cac36edec2cca683f4",
+        "head": "513b645f1ef064d03a9a4acfa8e6f24a11dfab19",
+        "branch": "lux-queue/candidate/430-513b645f1ef0-5c3fc37636ae"
+      },
+      "error": "The integration tree differs from the pinned dev source.\n+ actual - expected\n\n+ '40203c38889306c44acc8bf1731c9c0237a9a989'\n- 'f437b61bd1ef90c3877f491eedfe5c46bdd04aab'\n"
     }
   ],
   "release": null,
