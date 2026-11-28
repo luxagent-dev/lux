@@ -1,3 +1,7 @@
+import {
+  nativePolicyError,
+  UnsupportedExecutionPolicy,
+} from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
 import { observe } from "./observability.ts";
 import OpenAI from "openai";
@@ -123,6 +127,7 @@ export class AgentsAPI {
     model: string = MODEL,
     userInstructions?: string,
     access?: {
+      policy?: Parameters<typeof nativePolicyError>[0];
       credentials: Record<string, string>;
       vaultIds?: string[];
       files?: { type: "inline"; path: string; data: string }[];
@@ -134,6 +139,8 @@ export class AgentsAPI {
     },
   ) {
     ensure(access?.browser, "Browser runtime authorization is required.", 503);
+    const policyError = access.policy && nativePolicyError(access.policy);
+    if (policyError) throw new UnsupportedExecutionPolicy(policyError, 409);
     const browser = nativeBrowserRuntime(access.browser);
     if (browser.tool.type === "mcp") {
       const taken = new Set(access.mcps.map((connection) => connection.name));

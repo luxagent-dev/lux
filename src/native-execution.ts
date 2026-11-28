@@ -1,5 +1,6 @@
+import { isDefaultScope } from "./scope.ts";
 import { z } from "zod";
-import { ensure, redact } from "./domain.ts";
+import { ensure, redact, UserError } from "./domain.ts";
 import type { Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -142,4 +143,22 @@ export async function saveNativeCheck(
     });
   });
   return report;
+}
+
+// Hosted shells can access the target outside the browser adapter. Do not claim
+// browser-only checks enforce a method/path policy across that environment.
+export class UnsupportedExecutionPolicy extends UserError {}
+export function nativePolicyError(
+  agent: Pick<
+    Snapshot["agent"],
+    "rules" | "requireCleanup" | "strictBrowserScope" | "software"
+  >,
+) {
+  if (
+    !isDefaultScope(agent.rules) ||
+    agent.requireCleanup ||
+    agent.strictBrowserScope ||
+    agent.software
+  )
+    return "These access restrictions require the local Lux CLI or a local worker. The hosted sandbox cannot enforce them across shell and browser tools.";
 }
