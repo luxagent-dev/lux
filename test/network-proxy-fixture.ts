@@ -38,18 +38,34 @@ const server = createServer(
 );
 await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 const port = (server.address() as { port: number }).port;
+const plain = createProxy((request, response) => {
+  assert.equal(request.headers.host, "localhost");
+  assert.equal(request.headers["proxy-authorization"], undefined);
+  response.end("verified HTTP through proxy");
+});
+await new Promise<void>((done) => plain.listen(0, "127.0.0.1", done));
+const plainPort = (plain.address() as { port: number }).port;
 const proxy = createProxy();
 proxy.on("connect", (request, socket, head) => {
   tunnels.push(request.url!);
+  if (!/^(localhost|127\.0\.0\.1|\[::1\]):[0-9]+$/.test(request.url!)) {
+    console.error("Invalid fixture CONNECT authority: " + request.url);
+    socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    return;
+  }
   assert.equal(
     request.headers["proxy-authorization"],
     "Basic " + Buffer.from("fixture:proxy-password").toString("base64"),
   );
-  const upstream = connect(port, "127.0.0.1", () => {
-    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-    if (head.length) upstream.write(head);
-    socket.pipe(upstream).pipe(socket);
-  });
+  const upstream = connect(
+    request.url!.endsWith(":80") ? plainPort : port,
+    "127.0.0.1",
+    () => {
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) upstream.write(head);
+      socket.pipe(upstream).pipe(socket);
+    },
+  );
   for (const connection of [socket, upstream]) {
     sockets.add(connection);
     connection.on("error", () => {});
@@ -113,6 +129,19 @@ try {
   assert.match(tunnels.at(-1)!, /^(127\.0\.0\.1|\[::1\]):[0-9]+$/);
   assert.equal(hosts.at(-1), "localhost:" + unusedPort);
   const pinnedTunnel = tunnels.at(-1);
+  assert.equal(
+    (await safeRequest("https://localhost/", { allowLocal: true })).status,
+    200,
+  );
+  assert.match(tunnels.at(-1)!, /^(127\.0\.0\.1|\[::1\]):443$/);
+  assert.equal(hosts.at(-1), "localhost");
+  assert.equal(
+    (
+      await safeRequest("http://localhost/", { allowLocal: true })
+    ).bytes.toString(),
+    "verified HTTP through proxy",
+  );
+  assert.match(tunnels.at(-1)!, /^(127\.0\.0\.1|\[::1\]):80$/);
   await assert.rejects(
     safeRequest("https://127.0.0.1:" + unusedPort, { allowLocal: true }),
     (error: Error & { cause?: { code?: string } }) =>
@@ -164,6 +193,8 @@ try {
       targetViaProxy: true,
       pinnedTunnel,
       originalHostPreserved: true,
+      defaultHttpPort: true,
+      defaultHttpsPort: true,
       mismatchedCertificateRejected: true,
       privateTargetRejected: true,
       noProxyRespected: true,
@@ -173,8 +204,10 @@ try {
 } finally {
   for (const socket of sockets) socket.destroy();
   server.closeAllConnections();
+  plain.closeAllConnections();
   await Promise.all([
     new Promise<void>((done) => proxy.close(() => done())),
     new Promise<void>((done) => server.close(() => done())),
+    new Promise<void>((done) => plain.close(() => done())),
   ]);
 }
