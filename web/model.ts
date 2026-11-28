@@ -27,6 +27,7 @@ export type RunSummary = Pick<
   "id" | "agentId" | "state" | "stopReason" | "createdAt" | "actions"
 > & {
   projectId: string;
+  confirmedFindings?: number;
   agentName: string;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
 };
@@ -57,6 +58,8 @@ export type FindingSummary = Pick<
   >;
 
 export interface State {
+  bounded?: boolean;
+  history?: Record<string, { nextCursor: string | null }>;
   revision?: string;
   usage?: UsageLedger;
   hosted?: boolean;

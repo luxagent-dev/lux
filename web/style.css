@@ -4097,6 +4097,32 @@ textarea,
   min-width: 240px;
 }
 
+.history-controls {
+  flex-wrap: wrap;
+  padding: 16px 0;
+}
+.history-select {
+  position: relative;
+  min-width: 0;
+}
+.history-picker {
+  position: absolute;
+  z-index: 30;
+  background: var(--background, Canvas);
+  color: CanvasText;
+  border: 1px solid var(--border, GrayText);
+  border-radius: 8px;
+  padding: 16px;
+  width: min(360px, calc(100vw - 48px));
+  max-height: 70vh;
+  overflow: auto;
+  right: 0;
+}
+.history-picker .record-list {
+  display: grid;
+  gap: 8px;
+}
+
 /* Fixes: dates group the reports; URLs identify the failing page. */
 .fix-feed-page .page-shell {
   max-width: 1168px;

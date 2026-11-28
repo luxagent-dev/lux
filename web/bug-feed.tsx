@@ -1,6 +1,6 @@
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import type { ReactNode } from "react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, useRef } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -109,6 +109,14 @@ export function BugFeed({
   const [status, setStatus] = useState<"needs_review" | "reviewed">(
     "needs_review",
   );
+  const reproductionTrigger = useRef<HTMLButtonElement | null>(null);
+  const closeViewer = () => {
+    setViewer(null);
+    requestAnimationFrame(() => {
+      if (reproductionTrigger.current?.isConnected)
+        reproductionTrigger.current.focus();
+    });
+  };
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [readError, setReadError] = useState<{
     id: string;
@@ -341,9 +349,10 @@ export function BugFeed({
                   <div className="bug-feed-actions">
                     <Button
                       variant="ghost"
-                      onClick={() =>
-                        setViewer({ state: "loading", id: item.id })
-                      }
+                      onClick={(event) => {
+                        reproductionTrigger.current = event.currentTarget;
+                        setViewer({ state: "loading", id: item.id });
+                      }}
                       icon={item.hasRecording ? <Video /> : undefined}
                     >
                       {item.hasRecording
@@ -385,7 +394,7 @@ export function BugFeed({
       <Dialog.Root
         open={!!viewer}
         onOpenChange={(open) => {
-          if (!open) setViewer(null);
+          if (!open) closeViewer();
         }}
       >
         {viewer ? (
@@ -393,10 +402,10 @@ export function BugFeed({
             id="reproduction-viewer"
             title="Reproduction"
             wide
-            onClose={() => setViewer(null)}
+            onClose={closeViewer}
             footer={
               <>
-                <Button variant="secondary" onClick={() => setViewer(null)}>
+                <Button variant="secondary" onClick={closeViewer}>
                   Close
                 </Button>
                 <a

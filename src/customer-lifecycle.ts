@@ -1,3 +1,4 @@
+import { workspaceHistory } from "./workspace-history.ts";
 import { runFinished } from "./run-transitions.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { evaluateRunCleanup } from "./run-cleanup.ts";
@@ -246,7 +247,16 @@ export async function customerLifecycle(
       });
     }
     return send(
-      entity[2] ? await store.get(kind, entity[2]) : await store.list(kind),
+      entity[2]
+        ? await store.get(kind, entity[2])
+        : (await workspaceHistory(store, { kind, pageSize: 100 })).items.map(
+            ({
+              latestRun: _latestRun,
+              projectName: _projectName,
+              credentialNames: _credentialNames,
+              ...record
+            }) => record,
+          ),
     );
   }
   if (entity?.[2] && method === "DELETE") {

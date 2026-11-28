@@ -72,15 +72,20 @@ async function main() {
     command === "launch" && options["--data"] !== undefined
       ? `launch ${target} ${options["--data"].startsWith("@") ? await readFile(options["--data"].slice(1), "utf8") : options["--data"]}`
       : positional.join(" ");
-  const advanced = await resolveAdvancedCommand(advancedText, async () => {
-    const response = await fetch(new URL("/api/v1/agents", base), {
-      headers: { authorization: `Bearer ${token}` },
+  const advanced = await resolveAdvancedCommand(advancedText, async (name) => {
+    const response = await fetch(new URL("/api/v1/history/search", base), {
+      method: "POST",
+      body: JSON.stringify({ kind: "agent", name, pageSize: 2 }),
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
       redirect: "error",
       signal: AbortSignal.timeout(30000),
     });
     const data = await response.json();
     if (!response.ok) throw Error(data.error || "Could not resolve the agent.");
-    return data;
+    return data.items;
   });
   if (advanced) ({ method, path, body } = advanced);
   else if (["agents", "findings", "feed"].includes(command)) {
