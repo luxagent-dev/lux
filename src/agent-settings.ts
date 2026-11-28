@@ -15,6 +15,7 @@ export const formSections = [
   "schedule_limits",
   "notifications",
   "tools",
+  "files",
 ] as const;
 export type FormSection = (typeof formSections)[number];
 export function formVersion(agent: Agent, section: FormSection) {
@@ -41,6 +42,7 @@ export function formVersion(agent: Agent, section: FormSection) {
     ],
     notifications: ["notificationEvents"],
     tools: ["mcpTools", "apiCredentials"],
+    files: ["inputFiles"],
   }[section];
   return createHash("sha256")
     .update(JSON.stringify(keys.map((key) => agent[key as keyof Agent])))
@@ -120,6 +122,7 @@ export function parseFormSave(argument: string, agent: Agent) {
     ],
     notifications: ["notificationEvents"],
     tools: ["mcpTools", "apiCredentials"],
+    files: ["inputFiles"],
   }[data.section];
   ensure(
     Object.keys(values).every((key) => keys.includes(key)),

@@ -1,0 +1,19 @@
+{
+  "base": "6cad5ed",
+  "fixture": "Fieldwork / Checkout and account flows / one completed run / one confirmed discount bug. Synthetic data; no paid services.",
+  "capture": "node test/agent-details-browser.ts (--capture-before on base)",
+  "viewports": {
+    "mobile": [390, 844],
+    "desktop": [1440, 960]
+  },
+  "theme": "dark",
+  "state": "Initial viewport, dialogs closed, no focus overlay",
+  "portraitReason": "Shows the phone layout and whether its latest result is above the navigation.",
+  "sourceSha256": {
+    "web/app.tsx": "4452ff5848636a356aa47f0b3935e25df5614b9fcbc7b2e495957c0cb46696bf",
+    "web/agent-results.tsx": "68e8d5bf0a9947eb9730bc23eab56538f48049cb31b1e6ca8a695757129af1c2",
+    "web/agent-settings.tsx": "1a444a87376f81e6a87149664d48aa01a5c31d0fd7201844b1ee6eb36e9a11b5",
+    "web/repairs.tsx": "32e6811ba2ae234bfa9f9ad2396104dd73d8c1c9e1ed3e89eca2f5450238e156",
+    "web/style.css": "0b848a461d0fa9bdc73bfa2ee0e588e571f47f686018b6c5d7d698cf9a992953"
+  }
+}

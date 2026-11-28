@@ -1,18 +1,16 @@
 "use client";
 
+import { AgentLatestResult } from "./agent-results.tsx";
+import { AgentSettingsDialog } from "./agent-settings.tsx";
+
 import { runFinished } from "../src/run-transitions.ts";
 
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import { AdvancedCommandDialog } from "./advanced-command.tsx";
 
-import {
-  DEFAULT_MODEL,
-  MODEL_IDS,
-  MODELS,
-  type ModelId,
-} from "../src/models.ts";
-import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
+import { DEFAULT_MODEL, MODELS } from "../src/models.ts";
+import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
@@ -1538,7 +1536,7 @@ function WorkspaceView(props: {
       <SkeletonView />
     );
   if (props.route.name === "agent")
-    return <AgentView {...props} id={props.route.id} />;
+    return <AgentView key={props.route.id} {...props} id={props.route.id} />;
   if (props.route.name === "finding")
     return props.queueFinding ? (
       <FindingView
@@ -1786,26 +1784,15 @@ function AgentView({
   startProgress,
   openDeploymentConnection,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
-  const [savingModel, setSavingModel] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [fixesOpen, setFixesOpen] = useState(false);
+  const [fixesVersion, setFixesVersion] = useState(0);
   const agent = state.agents.find((item) => item.id === id);
   if (!agent) return <SkeletonView />;
   const runs = state.runs.filter((run) => run.agentId === id);
-  const changeModel = async (model: ModelId) => {
-    await changeExecutionSettings({ model });
-  };
-  const changeExecutionSettings = async (settings: {
-    model?: ModelId;
-    execution?: Execution;
-  }) => {
-    setSavingModel(true);
-    try {
-      await act(async () => {
-        await request(`/api/agents/${id}`, "PUT", { ...agent, ...settings });
-      });
-    } finally {
-      setSavingModel(false);
-    }
-  };
+  const settingsDisabled =
+    Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
+  const project = state.projects.find((item) => item.id === agent.projectId);
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -1822,18 +1809,19 @@ function AgentView({
     });
   };
   return (
-    <>
-      <div className="detail-head">
-        <p>{agent.task}</p>
-        <div className="actions">
-          <Button
-            variant="secondary"
-            onClick={() => openEditor({ type: "agent", id })}
-          >
-            {agent.regression || agent.nativeRegression
-              ? "Edit test settings"
-              : "Edit assignment"}
-          </Button>
+    <div className="agent-detail-view">
+      <div className="agent-detail-top">
+        <div>
+          {project ? <p className="agent-target">{project.origin}</p> : null}
+          <p className="agent-assignment">{agent.task}</p>
+          <div className="agent-run-limits">
+            <span>
+              ${(agent.maxCostCents / 100).toFixed(2)} projected cost limit
+            </span>
+            <span>{scheduleText(agent)}</span>
+          </div>
+        </div>
+        <div className="agent-primary-controls">
           {!(agent.regression || agent.nativeRegression) ? (
             <Button
               variant="secondary"
@@ -1842,20 +1830,9 @@ function AgentView({
               Copy agent
             </Button>
           ) : null}
-          {state.hosted ? (
-            <Button
-              variant="secondary"
-              onClick={() => openDeploymentConnection(id)}
-            >
-              Run after deployment
-            </Button>
-          ) : null}
-          <Button variant="secondary-destructive" onClick={() => void remove()}>
-            Delete agent
-          </Button>
           <RunButton
             agentId={id}
-            disabled={savingModel}
+            disabled={settingsOpen}
             progress={startProgress}
             onClick={() => start(id)}
           />
@@ -1867,149 +1844,183 @@ function AgentView({
           title={`Schedule disabled: ${agent.scheduleDisabledReason}`}
         />
       ) : null}
-      <DeferredContent>
-        <Repairs projectId={agent.projectId} request={request} />
-      </DeferredContent>
-      <div className="detail-grid">
-        <LayerCard className="panel">
-          <h3>Runs</h3>
+      <div className="agent-detail-grid">
+        <div className="agent-results-column">
+          <AgentLatestResult
+            key={id}
+            agentId={id}
+            request={request}
+            revision={state.revision}
+          />
           {state.bounded ? (
             <PagedHistory<RunSummary>
               kind="run"
+              revision={state.revision}
               request={request}
               query={{ agentId: id }}
-              empty={<p>No runs yet.</p>}
             >
-              {(items) => <RunList runs={items} state={state} />}
+              {(items) => (
+                <section className="agent-run-history" aria-label="Run history">
+                  <h2>Run history</h2>
+                  <RunList runs={items} state={state} compact />
+                </section>
+              )}
             </PagedHistory>
           ) : runs.length ? (
-            <RunList runs={runs} state={state} />
-          ) : (
-            <p>No runs yet.</p>
-          )}
-        </LayerCard>
-        <LayerCard className="panel">
-          <h3>Assignment</h3>
-          <Facts
-            items={[
-              ["Role", agent.role],
-              [
-                "Stop rule",
-                agent.regression
-                  ? "Saved assertion"
-                  : agent.mode === "first"
-                    ? "First issue report"
-                    : agent.mode === "vanilla"
-                      ? "Explore within limits"
-                      : "Follow the saved scope",
-              ],
-              [
-                "Limits",
-                agent.mode === "vanilla"
-                  ? `$${(agent.maxCostCents / 100).toFixed(2)} projected cost limit`
-                  : `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
-              ],
-              ["Schedule", scheduleText(agent)],
-            ]}
-          />
-          {!(agent.regression || agent.nativeRegression) ? (
-            <>
-              <label className="model-choice">
-                Model
-                <select
-                  value={agent.model || DEFAULT_MODEL}
-                  disabled={
-                    savingModel ||
-                    Boolean(startProgress) ||
-                    runs.some((run) => !terminalRun(run.state))
-                  }
-                  onChange={(event) =>
-                    void changeModel(event.target.value as ModelId)
-                  }
+            <section className="agent-run-history" aria-label="Run history">
+              <h2>Run history</h2>
+              <RunList runs={runs} state={state} compact />
+            </section>
+          ) : null}
+        </div>
+        <aside className="agent-configuration">
+          <section>
+            <div className="agent-section-heading">
+              <h2>Agent settings</h2>
+              {!(agent.regression || agent.nativeRegression) ? (
+                <Button
+                  aria-label="Edit agent settings"
+                  variant="ghost"
+                  onClick={() => setSettingsOpen(true)}
                 >
-                  {MODEL_IDS.map((id) => (
-                    <option key={id} value={id}>
-                      {MODELS[id].name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="model-choice">
-                Execution
-                <select
-                  value={agent.execution || "openai_hosted"}
-                  disabled={
-                    savingModel ||
-                    Boolean(startProgress) ||
-                    runs.some((run) => !terminalRun(run.state))
-                  }
-                  onChange={(event) =>
-                    void changeExecutionSettings({
-                      execution: event.target.value as Execution,
-                    })
-                  }
-                >
-                  {EXECUTION_IDS.map((execution) => (
-                    <option key={execution} value={execution}>
-                      {EXECUTIONS[execution]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {agent.execution === "local_worker" ? (
-                <p className="hint">
-                  Requires a local Lux instance with Podman. Model usage is
-                  billed to your OpenAI key.
-                </p>
+                  Edit
+                </Button>
               ) : null}
-              <p className="hint">
-                Standard model rates per million tokens: $
-                {MODELS[agent.model || DEFAULT_MODEL].input / 1000000} input and
-                ${MODELS[agent.model || DEFAULT_MODEL].output / 1000000} output.{" "}
-                {agent.execution !== "local_worker"
-                  ? "OpenAI bills model and sandbox usage to your key."
+            </div>
+            <Facts
+              items={[
+                ["Model", MODELS[agent.model || DEFAULT_MODEL].name],
+                ["Execution", EXECUTIONS[agent.execution || "openai_hosted"]],
+                ["Role", agent.role],
+                [
+                  "Stop rule",
+                  agent.regression || agent.nativeRegression
+                    ? "Saved expectation"
+                    : agent.mode === "first"
+                      ? "First issue report"
+                      : agent.mode === "vanilla"
+                        ? "Explore within limits"
+                        : "Follow the saved scope",
+                ],
+                ...(agent.mode !== "vanilla"
+                  ? [
+                      [
+                        "Limits",
+                        `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
+                      ] as [string, string],
+                    ]
+                  : []),
+                ["Schedule", scheduleText(agent)],
+              ]}
+            />
+            <Button
+              variant="ghost"
+              onClick={() => openEditor({ type: "agent", id })}
+            >
+              {agent.regression || agent.nativeRegression
+                ? "Edit test settings"
+                : "Edit assignment"}
+            </Button>
+            {state.hosted ? (
+              <Button
+                variant="ghost"
+                onClick={() => openDeploymentConnection(id)}
+              >
+                Run after deployment
+              </Button>
+            ) : null}
+            {agent.mode !== "vanilla" ||
+            agent.regression ||
+            agent.nativeRegression ||
+            agent.expectations?.length ? (
+              <details className="agent-scope-details">
+                <summary>Assignment details</summary>
+                {agent.mode !== "vanilla"
+                  ? agent.rules.map((rule, index) => (
+                      <p key={`${rule.path}-${index}`}>
+                        <code className="scope">
+                          {rule.methods.join(", ")} {rule.path}
+                        </code>
+                        <br />
+                        {rule.purpose} · {rule.effect}
+                      </p>
+                    ))
                   : null}
-              </p>
-            </>
-          ) : (
-            <p>The native agent checks the saved expectation.</p>
-          )}
-          {agent.mode !== "vanilla" ? <h3>Scope</h3> : null}
-          {agent.mode !== "vanilla"
-            ? agent.rules.map((rule, index) => (
-                <p key={`${rule.path}-${index}`}>
-                  <code className="scope">
-                    {rule.methods.join(", ")} {rule.path}
-                  </code>
-                  <br />
-                  {rule.purpose} · {rule.effect}
-                </p>
-              ))
-            : null}
-          {agent.nativeRegression ? (
-            <>
-              <h3>Saved expectation</h3>
-              <p>{agent.nativeRegression.expected}</p>
-              <p>{agent.nativeRegression.steps}</p>
-              <Link href={`#finding/${agent.nativeRegression.findingId}`}>
-                Original finding
-              </Link>
-            </>
-          ) : null}
-          {agent.regression ? (
-            <>
-              <h3>Saved assertion</h3>
-              <pre>{JSON.stringify(agent.regression.assertion, null, 2)}</pre>
-              <p>{agent.regression.steps.length} saved actions</p>
-              <Link href={`#finding/${agent.regression.findingId}`}>
-                Original finding
-              </Link>
-            </>
-          ) : null}
-          <ContractGoals expectations={agent.expectations} />
-        </LayerCard>
+                {agent.nativeRegression ? (
+                  <>
+                    <h3>Saved expectation</h3>
+                    <p>{agent.nativeRegression.expected}</p>
+                    <p>{agent.nativeRegression.steps}</p>
+                    <Link href={`#finding/${agent.nativeRegression.findingId}`}>
+                      Original finding
+                    </Link>
+                  </>
+                ) : null}
+                {agent.regression ? (
+                  <>
+                    <h3>Saved assertion</h3>
+                    <pre>
+                      {JSON.stringify(agent.regression.assertion, null, 2)}
+                    </pre>
+                    <p>{agent.regression.steps.length} saved actions</p>
+                    <Link href={`#finding/${agent.regression.findingId}`}>
+                      Original finding
+                    </Link>
+                  </>
+                ) : null}
+                <ContractGoals expectations={agent.expectations} />
+              </details>
+            ) : null}
+          </section>
+          <DeferredContent>
+            <Repairs
+              key={fixesVersion}
+              projectId={agent.projectId}
+              request={request}
+              configure={() => setFixesOpen(true)}
+            />
+          </DeferredContent>
+          <Button
+            variant="ghost"
+            className="agent-delete"
+            onClick={() => void remove()}
+          >
+            Delete agent
+          </Button>
+        </aside>
       </div>
-    </>
+      {settingsOpen ? (
+        <AgentSettingsDialog
+          agent={agent}
+          disabled={settingsDisabled}
+          request={request}
+          saved={() => act(async () => {})}
+          close={() => setSettingsOpen(false)}
+        />
+      ) : null}
+      {fixesOpen ? (
+        <Dialog.Root
+          open
+          onOpenChange={(open) => {
+            if (!open) setFixesOpen(false);
+          }}
+        >
+          <DialogFrame
+            id="agent-fix-settings"
+            title="Automatic fixes"
+            onClose={() => setFixesOpen(false)}
+          >
+            <DeferredContent>
+              <Repairs
+                projectId={agent.projectId}
+                request={request}
+                onChange={() => setFixesVersion((value) => value + 1)}
+              />
+            </DeferredContent>
+          </DialogFrame>
+        </Dialog.Root>
+      ) : null}
+    </div>
   );
 }
 
@@ -2118,11 +2129,13 @@ function RunList({
   state,
   page = 1,
   setPage,
+  compact = false,
 }: {
   runs: RunSummary[];
   state: State;
   page?: number;
   setPage?: (page: number) => void;
+  compact?: boolean;
 }) {
   const counts = useMemo(
     () => confirmedFindingCounts(state.findings),
@@ -2135,10 +2148,11 @@ function RunList({
         {runs.slice((current - 1) * 50, current * 50).map((run) => (
           <Link className="run-row" href={`#run/${run.id}`} key={run.id}>
             <div>
-              <span className="name">{run.agentName}</span>
+              {!compact ? <span className="name">{run.agentName}</span> : null}
               <span className="sub">
-                {date(run.createdAt)} · {run.actions} actions · confirmed
-                findings: {run.confirmedFindings ?? counts.get(run.id) ?? 0}
+                {date(run.createdAt)} ·{" "}
+                {compact ? "" : `${run.actions} actions · `}confirmed findings:{" "}
+                {run.confirmedFindings ?? counts.get(run.id) ?? 0}
               </span>
               <span className="sub">{run.stopReason ?? ""}</span>
             </div>

@@ -1,3 +1,4 @@
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // Real browser -> hosted handlers -> isolated PostgreSQL. Failures: stale searches,
 // leaked reader state, lost filter drafts, unsafe closure, partial bulk success,
 // duplicate writes on retry, and broken narrow layouts or dialog focus.
@@ -245,60 +246,11 @@ try {
       // Preserve unresolved findings. For modal-layer contrast only, require an
       // opaque measured color pair and unobstructed hit testing; never suppress
       // a measured violation or another incomplete check.
-      const resolved = new Set<string>();
-      const contrastProof = [];
-      for (const finding of report.findings) {
-        if (finding.rule !== "text-contrast" || finding.status !== "unresolved")
-          continue;
-        const proof = await page.locator(finding.selector).evaluate((el) => {
-          const style = getComputedStyle(el),
-            rect = el.getBoundingClientRect();
-          const top = document.elementFromPoint(
-            rect.left + Math.min(40, rect.width / 2),
-            rect.top + Math.min(10, rect.height / 2),
-          );
-          const colors = [style.color, style.backgroundColor].map((c) =>
-            c.match(/[\d.]+/g)!.map(Number),
-          );
-          const opaque = colors.every((c) => c.length === 3 || c[3] === 1);
-          const luminance = (c: number[]) =>
-            c
-              .slice(0, 3)
-              .map((v) => {
-                v /= 255;
-                return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-              })
-              .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i]!, 0);
-          const [a, b] = colors.map(luminance);
-          let normal = true;
-          for (let node: Element | null = el; node; node = node.parentElement) {
-            const x = getComputedStyle(node);
-            if (
-              x.opacity !== "1" ||
-              x.filter !== "none" ||
-              x.mixBlendMode !== "normal"
-            )
-              normal = false;
-          }
-          return {
-            foreground: style.color,
-            background: style.backgroundColor,
-            opaque,
-            normal,
-            unobstructed: top === el || (!!top && el.contains(top)),
-            ratio: (Math.max(a!, b!) + 0.05) / (Math.min(a!, b!) + 0.05),
-          };
-        });
-        assert(
-          proof.opaque &&
-            proof.normal &&
-            proof.unobstructed &&
-            proof.ratio >= 4.5,
-          JSON.stringify(proof),
-        );
-        contrastProof.push({ selector: finding.selector, ...proof });
-        resolved.add(finding.selector);
-      }
+      const contrastProof = await reviewUnmeasuredContrast(
+        page,
+        report.findings,
+      );
+      const resolved = new Set(contrastProof.map((item) => item.selector));
       await writeFile(
         `${output}/contrast-${state.toLowerCase()}-${width}.json`,
         JSON.stringify(contrastProof, null, 2),
