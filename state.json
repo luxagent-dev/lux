@@ -5725,7 +5725,21 @@
       "8927388c570efdd563d3af25563dbda8be1fcaca"
     ],
     "selectedAt": "2026-11-28T19:48:46.821Z",
-    "phase": "selected"
+    "phase": "failed",
+    "outcome": {
+      "owner": "46183093468",
+      "sha": "fc777db4151abc7fa39cab6cdd950f276d9794ff",
+      "mainSha": "31d3ab97e370a92d7b31c7fe0d93593ee275dac8",
+      "tree": "b27aaca45d0a98d5a0a0bfc36dd021448b6074d9",
+      "attempt": 1,
+      "phase": "selected",
+      "at": "2026-11-28T19:49:00.058Z"
+    },
+    "cleanupComplete": true,
+    "passed": false,
+    "receipt": {
+      "error": "The release failed before paid acceptance."
+    }
   },
   "deployed": {
     "requestedAt": "2026-11-28T16:50:22.602Z",
