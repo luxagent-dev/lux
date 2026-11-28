@@ -114,3 +114,15 @@ function selectedCli(plan: SoftwarePlan, program: string) {
     ?.map((id) => id.split("@")[0]!)
     .find((name) => program === name || program === `${CLI_BIN}/${name}`);
 }
+
+// Catalog binaries have fixed sources and hashes. Custom installation, setup,
+// command plans and legacy credential injection still need workspace approval.
+export function isCatalogPlan(plan: SoftwarePlan | undefined) {
+  return Boolean(
+    plan?.clis?.length &&
+    !plan.packages.length &&
+    !plan.setup.length &&
+    !plan.commands.length &&
+    !plan.credentials.length,
+  );
+}
