@@ -4,6 +4,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
 } from "@aws-sdk/client-s3";
 import { ensure, UserError } from "./domain.ts";
 import type { Evidence } from "./domain.ts";
@@ -96,4 +97,49 @@ export async function deleteEvidence(
   await s3().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }), {
     abortSignal: AbortSignal.timeout(5000),
   });
+}
+
+let deletionClient: S3Client | undefined;
+export async function deleteEvidenceBatch(
+  owner: string,
+  rows: { runId: string; id: string; key: string }[],
+  deadline = Date.now() + 5000,
+): Promise<Set<string>> {
+  ensure(
+    rows.length > 0 && rows.length <= 100,
+    "Delete between one and 100 evidence objects.",
+  );
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  for (const row of rows)
+    ensure(
+      uuid.test(row.runId) &&
+        uuid.test(row.id) &&
+        row.key === `evidence/${digest(owner)}/${row.runId}/${row.id}.json`,
+      "Invalid evidence key.",
+      500,
+    );
+  ensure(deadline > Date.now(), "Evidence maintenance deadline reached.", 503);
+  // Maintenance retries are journaled by the caller. Hidden SDK retries would
+  // exceed its request allowance and let one unavailable account monopolize it.
+  deletionClient ||= new S3Client({
+    region: process.env.AWS_REGION,
+    forcePathStyle: !!process.env.AWS_ENDPOINT_URL_S3,
+    maxAttempts: 1,
+    requestHandler: { connectionTimeout: 5000, requestTimeout: 5000 },
+  });
+  const response = await deletionClient.send(
+    new DeleteObjectsCommand({
+      Bucket: bucket(),
+      Delete: { Quiet: false, Objects: rows.map(({ key }) => ({ Key: key })) },
+    }),
+    {
+      abortSignal: AbortSignal.timeout(
+        Math.max(1, Math.min(5000, deadline - Date.now())),
+      ),
+    },
+  );
+  const confirmed = new Set(response.Deleted?.map((item) => item.Key));
+  return new Set(
+    rows.filter((row) => confirmed.has(row.key)).map((row) => row.id),
+  );
 }
