@@ -72,8 +72,10 @@ test("production acceptance stops one bounded run, returns credits, and cleans u
         hook,
         `
 import assert from 'node:assert/strict';import{createRequire,syncBuiltinESMExports}from'node:module';
+import {agentSchema} from ${JSON.stringify(fileURLToPath(new URL("../src/domain.ts", import.meta.url)))};
+import {nativePolicyError} from ${JSON.stringify(fileURLToPath(new URL("../src/native-execution.ts", import.meta.url)))};
 const require=createRequire(import.meta.url);require('node:timers/promises').setTimeout=async(ms)=>{if(!started)drainWaited+=ms;else if(cleaned)stableWaited+=ms;else if(${["finished-blocker", "finished-without-output"].includes(failure)})throw Error('Do not keep polling a finished run')};syncBuiltinESMExports();
-let started=false,stopped=false,cleaned=false,balanceReads=0,drainWaited=0,stableWaited=0;
+let started=false,stopped=false,cleaned=false,balanceReads=0,drainWaited=0,stableWaited=0,savedAgent;
 Date.now=()=>${now};
 globalThis.fetch=async(input,options={})=>{
  const url=new URL(input),path=url.pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
@@ -82,7 +84,7 @@ globalThis.fetch=async(input,options={})=>{
  if(path==='/account/openai-key'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'customer_key');return send({configured:true,validated:true,managed:false});}
  if(path==='/account/billing'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'prepaid');return send({availableUsdMicros:balanceReads++?975000:1000000});}
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
- if(path==='/agents'&&options.method==='POST'){assert.equal(body.maxCostCents,25);assert.equal(body.maxMinutes,2);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
+ if(path==='/agents'&&options.method==='POST'){savedAgent=agentSchema.parse(body);assert.equal(nativePolicyError(savedAgent),undefined,'Acceptance must use the supported hosted policy');assert.equal(body.maxCostCents,25);assert.equal(body.maxMinutes,2);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
  if(path==='/agents/agent/preflight'){assert.equal(body.paymentMethod,process.env.LUX_RELEASE_PAYMENT_METHOD);return send({ready:true});}
  if(path==='/agents/agent/runs'){assert.equal(drainWaited,${expectedDrain},'Wait only for the remaining cron drain');assert(!started);started=true;return send({id:'run'});}
  if(path==='/runs/run/control'){assert.equal(${["finished-blocker", "finished-without-output"].includes(failure)},false,'Do not stop an already finished run');assert.equal(body.command,'stop');stopped=true;return send({state:'stopping'});}
