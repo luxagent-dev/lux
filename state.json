@@ -5843,10 +5843,11 @@
       "number": 433,
       "head": "bcb4a51388aca6ed4ec14295f2fecab986243e63",
       "devSha": "bcb4a51388aca6ed4ec14295f2fecab986243e63",
-      "phase": "queued",
+      "phase": "failed",
       "queuedAt": "2026-11-28T20:54:05.350Z",
       "requestedAt": "2026-11-28T20:53:02.000Z",
-      "separateRelease": true
+      "separateRelease": true,
+      "error": "The submitted pull request head changed or closed. Submit its new head."
     }
   ],
   "release": null,
