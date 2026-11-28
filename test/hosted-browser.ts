@@ -1421,6 +1421,112 @@ async function verify() {
 }
 try {
   await verify();
+  if (
+    process.env.LUX_BROWSER_LOCAL !== "1" &&
+    process.env.LUX_ADMIN_BROWSER_ONLY !== "1"
+  ) {
+    const historyUser = `user_history_${randomUUID()}`,
+      historyOwner = `clerk:${historyUser}`,
+      project = randomUUID(),
+      agent = randomUUID();
+    try {
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3),($1,'agent',$4,$5)",
+        [
+          historyOwner,
+          project,
+          JSON.stringify({
+            id: project,
+            name: "Archived project",
+            origin: "https://history.example.test",
+          }),
+          agent,
+          JSON.stringify({
+            id: agent,
+            name: "Archived agent",
+            projectId: project,
+            task: "Keep this assignment",
+            mode: "vanilla",
+          }),
+        ],
+      );
+      await pool.query(
+        `INSERT INTO lux_records(owner,kind,id,data) SELECT $1,'run',id,jsonb_build_object('id',id,'agentId',$2::text,'state','completed','createdAt',now(),'actions',0,'snapshot',jsonb_build_object('project',jsonb_build_object('id',$3::text),'agent',jsonb_build_object('name','Archived agent')),'privatePayload',repeat('x',1000)) FROM (SELECT gen_random_uuid() id FROM generate_series(1,10000)) x`,
+        [historyOwner, agent, project],
+      );
+      await pool.query(
+        `INSERT INTO lux_records(owner,kind,id,data) SELECT $1,'finding',id,jsonb_build_object('id',id,'runId',$2::text,'projectId',$3::text,'title','Archived report','status','suspected','createdAt',now(),'surface','/history') FROM (SELECT gen_random_uuid() id FROM generate_series(1,10000)) x`,
+        [historyOwner, randomUUID(), project],
+      );
+      const headers = {
+        cookie: `__session=${sessionToken(historyUser)}; __client_uat=${Math.floor(Date.now() / 1000)}`,
+        origin,
+      };
+      const samples = [];
+      let state;
+      for (let index = 0; index < 3; index++) {
+        const started = performance.now(),
+          response = await fetch(`${origin}/api/state`, { headers }),
+          text = await response.text();
+        assert.equal(response.status, 200);
+        state = JSON.parse(text);
+        assert(state.bounded);
+        assert(Buffer.byteLength(text) < 2 * 1024 * 1024);
+        samples.push({
+          bytes: Buffer.byteLength(text),
+          localNextHttpMs: performance.now() - started,
+        });
+      }
+      const searchHeaders = {
+        ...headers,
+        origin,
+        "content-type": "application/json",
+        "x-lux-csrf": state.csrf,
+      };
+      const page = await (
+        await fetch(`${origin}/api/history/search`, {
+          method: "POST",
+          headers: searchHeaders,
+          body: JSON.stringify({ kind: "run", pageSize: 25 }),
+        })
+      ).json();
+      assert.equal(page.items.length, 25);
+      assert(page.nextCursor);
+      const second = await (
+        await fetch(`${origin}/api/history/search`, {
+          method: "POST",
+          headers: searchHeaders,
+          body: JSON.stringify({
+            kind: "run",
+            pageSize: 25,
+            cursor: page.nextCursor,
+          }),
+        })
+      ).json();
+      assert.equal(second.items.length, 25);
+      assert.notEqual(second.items[0].id, page.items[0].id);
+      await mkdir("test-results/readiness-f03-consumers", { recursive: true });
+      await writeFile(
+        "test-results/readiness-f03-consumers/next-http.json",
+        JSON.stringify(
+          {
+            passed: true,
+            runs: 10000,
+            findings: 10000,
+            samples,
+            environment:
+              "Local production Next server with real Clerk JWT verification and PostgreSQL; not deployed capacity",
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await pool.query("DELETE FROM lux_records WHERE owner=$1", [
+        historyOwner,
+      ]);
+    }
+  }
 } catch (error) {
   const page = browser.contexts().at(-1)?.pages().at(-1);
   if (page) {

@@ -3140,9 +3140,21 @@ test(
         0,
         "Queued jobs are not active workers.",
       );
+      const waitForStoppedRun = async (id: string) => {
+        const until = Date.now() + 30000;
+        do {
+          await dispatch(lostFly, fakeAPI);
+          if ((await runCleanup(alice, id)).cleanupComplete) return;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        } while (Date.now() < until);
+        assert(
+          (await runCleanup(alice, id)).cleanupComplete,
+          "Stopped test run must retire its worker and close sessions before capacity assertions",
+        );
+      };
       const lastRun = (await alice.list("run"))[0]!;
       await command(alice, lastRun.id, "stop");
-      await dispatch(lostFly, fakeAPI);
+      await waitForStoppedRun(lastRun.id);
 
       // A previous month's reservations do not reduce the new allowance.
       await pool.query(
@@ -3175,7 +3187,7 @@ test(
       );
       assert((await alice.get("agent", agent.id)).nextRunAt! > Date.now());
       await command(alice, waitingRun.id, "stop");
-      await dispatch(lostFly, fakeAPI);
+      await waitForStoppedRun(waitingRun.id);
       const oldGlobalLimit = process.env.LUX_MONTHLY_MINUTES;
       try {
         process.env.LUX_MONTHLY_MINUTES = "1";
