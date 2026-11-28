@@ -71,13 +71,31 @@ async function diagnostics(id: string) {
     const current = await api.retrieve(id, false);
     receipt.sessionStatus = current.status;
     receipt.environment = safe(current.environment);
+    if (
+      current.environment.type === "openai_hosted" &&
+      current.environment.id
+    ) {
+      try {
+        const live = await api.client.beta.agents.environments.files.list(
+          current.environment.id,
+          { path: "/workspace/outputs", limit: 20 },
+        );
+        receipt.liveFiles = live.data.map(({ path, size_bytes }) => ({
+          path,
+          bytes: size_bytes,
+        }));
+      } catch (error) {
+        receipt.liveFileReadError =
+          error instanceof APIError ? error.status : "unavailable";
+      }
+    }
     const usage = modelEstimate(current.usage);
     if (usage) receipt.modelEstimatedMicros = usage.micros;
   } catch (error) {
     receipt.sessionReadError =
       error instanceof APIError ? error.status : "unavailable";
   }
-  let turn;
+  let turn: Awaited<ReturnType<AgentsAPI["latestTurn"]>> = null;
   try {
     turn = await api.latestTurn(id);
     if (turn) {
@@ -87,6 +105,27 @@ async function diagnostics(id: string) {
         ...(turn.error ? { error: safe(turn.error) } : {}),
       };
       receipt.turnUsage = turn.usage;
+      const turnId = turn.id;
+      try {
+        const items = await api.client.beta.agents.sessions.items.list(id, {
+          limit: 100,
+          order: "desc",
+        });
+        const types = new Set([
+          "function_call",
+          "function_call_output",
+          "mcp_tool_call",
+          "shell_call",
+          "shell_call_output",
+          "local_shell_call",
+        ]);
+        receipt.toolItems = items.data
+          .filter((item) => item.turn_id === turnId && types.has(item.type))
+          .slice(0, 20)
+          .map(safe);
+      } catch {
+        receipt.toolItems = "unavailable";
+      }
       const usage = modelEstimate(turn.usage);
       if (usage)
         receipt.modelEstimatedMicros = Math.max(
@@ -210,7 +249,7 @@ try {
         agent: {
           model: MODEL,
           instructions:
-            "Call ping once, then execute node /workspace/proof.cjs once. Do not inspect credentials or repeat failed requests. Finish immediately with the command result.",
+            "Call ping once, then execute node /workspace/proof.cjs once. Do not inspect credentials or repeat failed requests. Finish immediately with the command result and these two file links: [Vault proof](sandbox:/workspace/outputs/vault-proof.json) and [stdio proof](sandbox:/workspace/outputs/stdio-proof.json).",
           multi_agent: { enabled: false },
           tools: [
             {
@@ -279,6 +318,24 @@ try {
       turn && turn.status === "completed",
       "Qualification did not complete. Inspect its saved diagnostics.",
     );
+    const artifactDeadline = Date.now() + 20000;
+    while (Date.now() < artifactDeadline) {
+      const inventory = await api.client.beta.agents.sessions.artifacts.list(
+        sessionId,
+        { limit: 100 },
+      );
+      if (
+        ["vault-proof.json", "stdio-proof.json"].every((name) =>
+          inventory.data.some(
+            (file) =>
+              file.turn_id === turn.id &&
+              file.path === "/workspace/outputs/" + name,
+          ),
+        )
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
     for (const path of ["vault-proof.json", "stdio-proof.json"]) {
       const bytes = await api.artifactFile(
         sessionId,
