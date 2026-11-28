@@ -5,6 +5,52 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { GithubQueue } from "../scripts/queue-github.mjs";
 
+// Status updates must not add a second failure point after job admission;
+// unchanged saves still reject concurrent writers, and real writes stay guarded.
+test("unchanged queue state avoids writes while retaining the commit guard", async () => {
+  const cloud = new GithubQueue();
+  let current = "old";
+  const writes: string[] = [];
+  cloud.api = async (path, method = "GET") => {
+    if (path === "/git/ref/heads/lux-queue-state")
+      return { object: { sha: current } };
+    if (path.startsWith("/contents/state.json"))
+      return {
+        content: Buffer.from(
+          JSON.stringify({ version: 1, entries: [] }),
+        ).toString("base64"),
+      };
+    if (method !== "GET") writes.push(path);
+    if (path === "/git/commits/old") return { tree: { sha: "tree" } };
+    if (path === "/git/trees") return { sha: "next-tree" };
+    if (path === "/git/commits") return { sha: "next" };
+    if (path === "/git/refs/heads/lux-queue-state") {
+      current = "next";
+      return {};
+    }
+    throw Error(path);
+  };
+  const state = await cloud.load();
+  await cloud.save(state);
+  assert.deepEqual(
+    writes,
+    [],
+    "An unchanged status update makes no write requests",
+  );
+  state.entries.push({ number: 1 });
+  await cloud.save(state);
+  assert.equal(
+    writes.length,
+    3,
+    "A state change creates a guarded tree and commit",
+  );
+  await cloud.save(state);
+  assert.equal(writes.length, 3, "A saved change is not written twice");
+  current = "someone-elses-commit";
+  await assert.rejects(cloud.save(state), /Queue state changed/);
+  assert.equal(writes.length, 3);
+});
+
 test("the queue authenticates as its app and stores state with a commit guard", async () => {
   const before = globalThis.fetch;
   const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
