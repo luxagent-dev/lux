@@ -267,6 +267,19 @@ test(
       // This fixture supplies the external absence acknowledgement; the real
       // target action and verification path are checked by native-browser.test.ts.
       await store.update("resource", resource.id, { state: "complete" });
+      await store.update("run", run.id, { uncertainWrite: true });
+      await eraseDeletedAccountKey(store);
+      assert.equal(
+        (
+          await store.query("SELECT 1 FROM lux_secrets WHERE owner=$1", [
+            store.owner,
+          ])
+        ).rowCount,
+        1,
+        "An unresolved target write retains cleanup access even after compute is closed",
+      );
+      await store.update("run", run.id, { uncertainWrite: false });
+
       await eraseDeletedAccountKey(store);
       await eraseDeletedAccountKey(store);
       await requestAccountDeletion(store);
