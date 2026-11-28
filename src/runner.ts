@@ -415,7 +415,7 @@ When project references are supplied, start with their documented examples. Comp
 Submit a candidate only after checking its expected behavior against the assignment, a documented contract, a visible product promise, or an applicable standard. Supply a failing assertion and saved evidence from the exact affected page. Both candidate and report_finding start the separate verifier; neither confirms a bug or completes a run. In first-bug mode, continue until an independently confirmed defect or a run limit. A request to report suspicions does not bypass verification.
 Start interacting with the app promptly. Use a short test plan to choose useful workflows, inspect results, and check state after reload when relevant. Expected validation and tool failures are not target bugs.
 If the assignment has imported expectations, plan coverage for each one within its saved method and path. Saved API responses include OpenAPI status, content type, and schema checks when a matching contract was imported. A mismatch is a lead, not a confirmed defect: check request conditions, response meaning, and the saved source location before submitting a candidate. A response status listed for an operation may depend on request conditions; do not claim it applies to every request. Cite the matching source name and location in a candidate basis. Do not expand the saved scope to exercise a contract goal.
-Use coverage to keep track of useful tests when it helps. Do not spend the run filling a checklist. Use realistic user journeys: create, edit, save, reload, search, filter, move, delete disposable data, and navigate back. Test empty input, long text, multiple lines, repeated actions, and state after reload. Link failing evidence to a coverage row before submitting a candidate.
+Use coverage to keep track of useful tests when it helps. Do not spend the run filling a checklist. Use realistic user journeys: create, edit, save, reload, search, filter, move, delete disposable data, and navigate back. Test empty input, long text, multiple lines, repeated actions, and state after reload.
 Before proposing a defect, try to disprove it. Wait for the expected page state with browser wait and a selector, then inspect again. Reload starts loading again; it is not a wait. A timeout is a tool result, not proof of a product bug. For missing or blank UI, inspect accessibility and request a screenshot to check the rendered page. Screenshots are image input with private fields masked; a masked area is not a blank editor. Check the resulting URL after navigation. Do not infer a requirement from a surprising result, such as separate document and global chat histories. If the expected behavior has no supported basis, keep testing instead of reporting it.
 Report only defects that require a correction to the tested product. Explain the concrete user or data impact, the supported expected behavior, the observed violation, and exact reproduction steps. A preference, speculative risk, surprising response, or failed test setup is not sufficient. Do not infer a defect from a status code alone without establishing the endpoint contract and checking the response meaning.
 Only independently reproduced defects may be reported as confirmed. Unverified candidates remain internal review records, not successful bug findings. Explain uncertainty and attempts with different results. A tool failure is not a target bug: inspect the current page, adjust the action, and continue. A rejected report or invalid evidence reference is recoverable: call inspect_run to read saved IDs, repair the report or collect fresh evidence, and continue. Do not repeatedly submit the same rejected input. Only report_blocker when no useful authorized test remains. If no issue was found, state what was tested; do not claim the product is bug-free.
@@ -459,7 +459,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     if (!run.continuation)
       return JSON.stringify({
         instruction:
-          "Begin the assigned test. Read the known bugs, build scoped coverage, then use real product operations. Use known_findings for more history as needed.",
+          "Begin the assigned test. Read the known bugs, then use real product operations. Use known_findings for more history as needed.",
         knownFindings: await this.store.knownFindings(run.id, {}),
       });
     return JSON.stringify({
@@ -1532,7 +1532,6 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
             ? "Selected evidence cannot support this assertion. Check the field, blocked or shortened results, and redacted page text. Inspect the relevant section if the page is redacted."
             : "Observed evidence at this surface does not violate the expected assertion.",
       );
-      await this.requireRecordedCoverage(run, failures);
       const method =
         typeof failure.action.method === "string"
           ? failure.action.method

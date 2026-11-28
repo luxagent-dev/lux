@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -941,15 +941,7 @@ test("first-finding completion records verified coverage and preserves the negat
       body: "{}",
       identity: "control",
     });
-    await assert.rejects(
-      s.runner.tool(s.run, "candidate", candidate(failure)),
-      /Attach the failing evidence/,
-    );
     await recordCoverage(s, [failure]);
-    await assert.rejects(
-      s.runner.tool(s.run, "candidate", candidate(failure)),
-      /Record passed or blocked coverage.*correct\/login/,
-    );
     await assert.rejects(
       s.runner.tool(s.run, "coverage", {
         key: "login",
@@ -2212,4 +2204,49 @@ test("public dependency headers omit credentials and private referrer paths", ()
     referer: "https://docs.example/",
     accept: "text/html",
   });
+});
+
+test("findings retain complete evidence without coverage bookkeeping", async () => {
+  const s = await setup();
+  try {
+    const evidence = await s.runner.executor.http(s.run, {
+      url: "/api/login",
+      method: "POST",
+      body: "{}",
+      identity: "customer",
+    });
+    await assert.rejects(
+      s.runner.tool(s.run, "candidate", {
+        ...candidate(evidence),
+        evidenceIds: [randomUUID()],
+      }),
+    );
+    const finding = (await s.runner.tool(
+      s.run,
+      "candidate",
+      candidate(evidence),
+    )) as import("../src/domain.ts").Finding;
+    assert.equal(finding.title, candidate(evidence).title);
+    assert.equal(finding.expected, "HTTP 401");
+    assert.equal(finding.actual, "HTTP 200");
+    assert.deepEqual(finding.evidenceIds, [evidence.id]);
+    assert.equal(s.store.forRun("coverage", s.run.id).length, 0);
+    assert.equal(s.store.get("evidence", evidence.id).observation.status, 200);
+    await mkdir("test-results", { recursive: true });
+    await writeFile(
+      "test-results/findings-without-checklists.json",
+      JSON.stringify(
+        {
+          command: "node --test test/core.test.ts",
+          finding,
+          evidence,
+          coverageRows: 0,
+        },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    await s.close();
+  }
 });
