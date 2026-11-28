@@ -144,6 +144,9 @@ try {
       await page.screenshot({ path: `${output}/failure.png`, fullPage: true });
       throw error;
     });
+    // Launch changes the hash before its shared refresh finishes. Wait until
+    // that refresh renders the run before intercepting the next command's one.
+    await page.locator(".run-target").waitFor();
     await page.unroute("**/api/setup");
     await page.getByRole("button", { name: "Command", exact: true }).click();
     const agents = app.store.list("agent");
