@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
-import { migrate } from "./migrate.ts";
 
 // Each Node test process owns its database. Schemas cannot isolate PostgreSQL's
 // database-wide advisory locks, including migrations, dispatch and admission.
@@ -26,10 +25,5 @@ if (
   source.searchParams.delete("options");
   process.env.LUX_TEST_DATABASE_URL = source.toString();
   process.env.DATABASE_URL = source.toString();
-  const pool = new Pool({ connectionString: source.toString(), max: 1 });
-  try {
-    await migrate(pool);
-  } finally {
-    await pool.end();
-  }
+  // Fixtures initialize their own schemas; do not replay migrations here.
 }

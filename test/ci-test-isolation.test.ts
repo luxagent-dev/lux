@@ -45,6 +45,7 @@ test('${name}', async () => {
     const start = Date.now();
     const {rows:[row]} = await pool.query("SELECT current_database() AS name, pg_try_advisory_lock(87654321) AS locked");
     assert.equal(row.locked, true);
+    assert.equal((await pool.query("SELECT to_regclass('public.lux_records') AS name")).rows[0].name, null, 'Each fixture owns its schema initialization');
     await writeFile('${name}.ready', JSON.stringify({name:row.name}));
     const deadline = Date.now() + 5000;
     while (!(await access('${name === "first" ? "second" : "first"}.ready').then(() => true, () => false))) {
