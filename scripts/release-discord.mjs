@@ -6,14 +6,33 @@ const selection = JSON.parse(await readFile("release-selection.json", "utf8"));
 if (selection.devSha) {
   assert.equal(selection.owner, process.env.GITHUB_RUN_ID);
   assert.equal(selection.sha, process.env.RELEASE_SHA);
+  if (process.argv[2] === "prepare") {
+    execFileSync(process.execPath, ["scripts/discord-release.mjs", "prepare"], {
+      stdio: "inherit",
+      timeout: 9 * 60 * 1000,
+    });
+    process.exit(0);
+  }
   const receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
   assert.equal(receipt.sha, selection.sha);
   assert.equal(receipt.queueOwner, selection.owner);
   assert.equal(receipt.canonicalVerified, true);
-  execFileSync(process.execPath, ["scripts/discord-release.mjs"], {
-    stdio: "inherit",
-    timeout: 9 * 60 * 1000,
-  });
+  if (receipt.discordPrepared)
+    await writeFile(
+      "discord-image.json",
+      JSON.stringify(receipt.discordPrepared, null, 2) + "\n",
+    );
+  execFileSync(
+    process.execPath,
+    [
+      "scripts/discord-release.mjs",
+      ...(receipt.discordPrepared ? ["--prepared-image"] : []),
+    ],
+    {
+      stdio: "inherit",
+      timeout: 9 * 60 * 1000,
+    },
+  );
   const discord = JSON.parse(
     await readFile("discord-release-receipt.json", "utf8"),
   );
