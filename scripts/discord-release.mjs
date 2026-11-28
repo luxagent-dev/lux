@@ -38,14 +38,24 @@ async function service() {
   );
   return machines[0];
 }
+const preparing = process.argv[2] === "prepare";
+const prepared = process.argv.includes("--prepared-image");
 const before = await service();
 const config = (await fly(`/machines/${before.id}`)).config;
-const result = spawnSync(process.execPath, ["scripts/discord-deploy.ts"], {
-  stdio: "inherit",
-  env: { ...process.env, ...config.env },
-  timeout: 15 * 60 * 1000,
-});
+const result = spawnSync(
+  process.execPath,
+  [
+    "scripts/discord-deploy.ts",
+    ...(preparing ? ["--prepare-only"] : prepared ? ["--prepared-image"] : []),
+  ],
+  {
+    stdio: "inherit",
+    env: { ...process.env, ...config.env },
+    timeout: 15 * 60 * 1000,
+  },
+);
 assert.equal(result.status, 0, "Discord deployment did not complete.");
+if (preparing) process.exit(0);
 const after = await service();
 assert.equal(after.id, before.id);
 assert.equal(after.state, "started");

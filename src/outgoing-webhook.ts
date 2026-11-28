@@ -1,3 +1,4 @@
+import { requireAccountNotDeleted } from "./account-status.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -233,6 +234,7 @@ async function replaceWebhook(
   value: ReturnType<typeof webhookValues>,
   details?: ConnectedDetails,
 ) {
+  await requireAccountNotDeleted(store);
   if (value.kind === "discord") {
     const previous = (
       await store.query(
@@ -250,6 +252,7 @@ async function replaceWebhook(
   }
   const id = randomUUID();
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     await store.query(
       "DELETE FROM lux_webhook_deliveries WHERE owner=$1 AND webhook_id IN (SELECT id FROM lux_webhooks WHERE owner=$1 AND kind=$2)",
       [store.owner, value.kind],

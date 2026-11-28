@@ -1,3 +1,4 @@
+import { requireAccountNotDeleted } from "./account-status.ts";
 import { isOperator } from "./account-allowances.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -95,6 +96,7 @@ export async function createToken(store: PostgresStore, input: unknown) {
     403,
   );
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     const count = await store.query(
       "SELECT count(*)::int AS n FROM lux_customer_tokens WHERE owner=$1 AND revoked_at IS NULL AND expires_at>now()",
       [store.owner],

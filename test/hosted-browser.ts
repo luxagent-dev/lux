@@ -1,3 +1,4 @@
+import { checkPage } from "./ui-audit.ts";
 import { historicalWorker } from "./historical-worker.ts";
 import assert from "node:assert/strict";
 import { lookup } from "node:dns/promises";
@@ -9,7 +10,7 @@ import {
   sign,
   createHmac,
 } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
@@ -274,6 +275,28 @@ async function verify() {
             .getAttribute("href"),
           href,
         );
+      }
+      if (path === "/support") {
+        const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+        await anonymous
+          .getByRole("heading", { name: "Prepare a first run", exact: true })
+          .waitFor();
+        for (const systemColorScheme of ["light", "dark"] as const) {
+          await anonymous.emulateMedia({ colorScheme: systemColorScheme });
+          const audit = await checkPage(anonymous, policy);
+          assert.deepEqual(audit.findings, []);
+          await mkdir("test-results/readiness-f07-contract", {
+            recursive: true,
+          });
+          await anonymous.screenshot({
+            path: `test-results/readiness-f07-contract/${width}-${systemColorScheme}.png`,
+            fullPage: true,
+          });
+          await writeFile(
+            `test-results/readiness-f07-contract/${width}-${systemColorScheme}.json`,
+            JSON.stringify(audit, null, 2),
+          );
+        }
       }
       if (path === "/support")
         assert.equal(

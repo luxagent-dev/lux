@@ -24,6 +24,7 @@ export function evaluateRunCleanup(
     cleanupComplete:
       computeRemoved &&
       !run.sessionCreating &&
+      (!run.apiVault || run.apiVault.state === "deleted") &&
       !untrackedSession &&
       sessions.every((session) => session.closed) &&
       resources.every((resource) => resource.state === "complete"),
