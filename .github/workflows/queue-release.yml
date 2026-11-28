@@ -100,12 +100,18 @@ jobs:
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
+      - name: Install the checked service dependencies
+        if: steps.recover.outputs.recovered != 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
+        working-directory: source
+        run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - name: Prepare the selected production build
         if: steps.recover.outputs.recovered != 'true'
         working-directory: source
         run: |
           node ../control/scripts/release-progress.mjs preparing
-          node ../control/scripts/release.mjs prepare
+          node ../control/scripts/release-prepare.mjs
         env:
           GH_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -126,12 +132,6 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-      - name: Install the checked service dependencies
-        if: steps.recover.outputs.completed != 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
-        working-directory: source
-        run: bun install --frozen-lockfile --ignore-scripts
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - name: Update the existing Discord service from the checked source
         if: steps.recover.outputs.completed != 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
         working-directory: source
@@ -165,6 +165,7 @@ jobs:
         with:
           name: queue-production-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            source/discord-image.json
             source/discord-release-receipt.json
             source/release-outcome.json
             source/release-receipt.json

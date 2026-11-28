@@ -48,6 +48,8 @@ test("Disconnect revokes both tokens before removing the local connection", asyn
     owner,
     transaction: async (run: () => Promise<unknown>) => run(),
     query: async (sql: string) => {
+      if (sql.includes("FROM lux_openai_keys"))
+        return { rows: [], rowCount: 0 };
       if (sql.startsWith("SELECT access_box"))
         return {
           rows: [
@@ -125,6 +127,8 @@ test("Linear issue creation recovers an existing remote issue and saves one link
       steps: "Steps",
     }),
     query: async (sql: string) => {
+      if (sql.includes("FROM lux_openai_keys"))
+        return { rows: [], rowCount: 0 };
       if (sql.includes("FROM lux_linear_links"))
         return {
           rows: saved

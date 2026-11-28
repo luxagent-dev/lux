@@ -1,3 +1,8 @@
+import {
+  isCustomerOperation,
+  requireAccountNotDeleted,
+} from "./account-status.ts";
+import type { QueryResult } from "pg";
 import { observe } from "./observability.ts";
 import {
   readKnownFindings,
@@ -47,7 +52,13 @@ export class PostgresStore implements Storage {
     this.owner = owner;
     this.pool = connection;
   }
-  query(sql: string, values: unknown[] = []) {
+  query(sql: string, values: unknown[] = []): Promise<QueryResult> {
+    if (
+      isCustomerOperation() &&
+      !this.context.getStore() &&
+      /^(INSERT|UPDATE|DELETE|WITH)\b/i.test(sql.trim())
+    )
+      return this.transaction(() => this.query(sql, values));
     return observe(
       "db.query",
       { operation: sql.trim().split(/\s+/, 1)[0]?.toUpperCase() },
@@ -64,7 +75,10 @@ export class PostgresStore implements Storage {
         "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
         [this.owner],
       );
-      const result = await this.context.run(client, fn);
+      const result = await this.context.run(client, async () => {
+        if (isCustomerOperation()) await requireAccountNotDeleted(this);
+        return fn();
+      });
       await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -427,6 +441,20 @@ export class PostgresStore implements Storage {
       turnStatus: row.turn?.status,
     };
   }
+  async rememberTraceSecrets(runId: string, secrets: string[]) {
+    for (const secret of new Set(secrets)) {
+      const hash = digest(secret);
+      await this.query(
+        "INSERT INTO lux_trace_secrets(owner,run_id,hash,value) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+        [
+          this.owner,
+          runId,
+          hash,
+          seal(secret, `${this.owner}:trace:${runId}:${hash}`),
+        ],
+      );
+    }
+  }
   async finishCall(
     runId: string,
     phase: string,
@@ -443,18 +471,7 @@ export class PostgresStore implements Storage {
       "Tool call is not awaiting a result.",
       409,
     );
-    for (const secret of new Set(secrets)) {
-      const hash = digest(secret);
-      await this.query(
-        "INSERT INTO lux_trace_secrets(owner,run_id,hash,value) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-        [
-          this.owner,
-          runId,
-          hash,
-          seal(secret, `${this.owner}:trace:${runId}:${hash}`),
-        ],
-      );
-    }
+    await this.rememberTraceSecrets(runId, secrets);
     await this.query(
       "UPDATE lux_calls SET state='done',result=$5 WHERE owner=$1 AND run_id=$2 AND phase=$3 AND call_id=$4",
       [this.owner, runId, phase, callId, JSON.stringify(result)],
