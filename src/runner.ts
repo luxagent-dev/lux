@@ -1149,25 +1149,9 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       | "candidateId"
     >,
   ): Promise<Resource> {
-    for (const [url, method] of [
-      [input.url, input.method],
-      [input.verifyUrl, "GET"],
-    ]) {
-      const safe = url!.replace(/\{\{response\.[a-zA-Z0-9_.]+\}\}/g, "pending");
-      ensure(
-        inScope(safe, method!, run.snapshot),
-        "Cleanup and absence verification must be within scope.",
-      );
-    }
-    return await this.store.insert("resource", {
-      ...input,
-      runId: run.id,
-      contextId: this.executor.identity(run, input.identity).id,
-      state: "pending",
-      phase: run.phase,
-      ...(run.phase === "verify" ? { candidateId: run.candidateId } : {}),
-    });
+    return this.executor.registerCleanup(run, input);
   }
+
   async stepFix(run: Run) {
     const check = run.fixCheck!;
     const identity = this.executor.identity(

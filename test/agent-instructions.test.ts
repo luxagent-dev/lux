@@ -82,12 +82,18 @@ test("hosted SDK session receives the shared prompt and private login environmen
         },
       ],
       mcpTools: ["support/read"],
+      browser: {
+        origin: "https://lux.test",
+        runId: "run-test",
+        token: "private-browser-token",
+      },
     },
   );
   assert.match(body!.agent.instructions, /Focus on checkout\./);
   assert.match(body!.agent.instructions, /concrete fix/i);
   assert.equal(body!.agent.multi_agent.enabled, false);
-  assert.equal(body!.agent.tools[0]!.type, "computer_use");
+  assert.equal(body!.agent.tools[0]!.type, "mcp");
+  assert.equal((body!.agent.tools[0] as { required?: boolean }).required, true);
   assert.deepEqual(body!.agent.tools[1], {
     type: "mcp",
     server_label: "support",
@@ -101,7 +107,7 @@ test("hosted SDK session receives the shared prompt and private login environmen
   assert.equal(body!.environment.env.APP_TOKEN, "private-app-token");
   assert(!body!.agent.instructions.includes("private-app-token"));
   assert.equal(body!.agent.text.format.type, "json_schema");
-  assert.equal(body!.environment.desktop.enabled, true);
+  assert.equal(body!.environment.desktop.enabled, false);
   assert.equal(body!.environment.container_size, "small");
   assert.equal(body!.environment.env.LUX_TEST_PASSWORD, "private-password");
   assert(!body!.agent.instructions.includes("private-password"));

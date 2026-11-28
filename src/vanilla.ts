@@ -1,3 +1,4 @@
+import { nativeBrowserToken } from "./native-browser-access.ts";
 import { log } from "./operational-logs.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
@@ -158,6 +159,9 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     sessionCreating: true,
     sessionAttempt: attempt,
     vanillaStartedAt: new Date().toISOString(),
+    nativeBrowserStartedAt: new Date().toISOString(),
+    nativeBrowserReadyAt: undefined,
+    nativeBrowserRequests: 0,
   });
   if (run.execution === "openai_hosted")
     await store.query(
@@ -215,6 +219,12 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
           : {}),
         mcps: run.snapshot.project.mcps,
         mcpTools: run.snapshot.agent.mcpTools,
+        browser: {
+          origin: process.env.APP_ORIGIN || "",
+          runId: run.id,
+          token: nativeBrowserToken(store.owner, run),
+          credentialEnv: run.snapshot.project.credentialEnv,
+        },
       },
     );
     await attachSession(store, run, session);
@@ -325,6 +335,18 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       if (!(error instanceof APIError) || error.status !== 404) throw error;
     }
   }
+  const outstanding = (await store.forRun("resource", run.id)).filter(
+    (resource) => resource.state !== "complete",
+  );
+  if (outstanding.length) {
+    run = await store.update("run", run.id, {
+      blockers: [
+        ...(run.blockers || []),
+        "Registered target cleanup remains unverified. Review the saved resource records.",
+      ],
+      error: "Registered target cleanup remains unverified.",
+    });
+  }
   await complete(
     store,
     run,
@@ -344,18 +366,29 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
 }
 
 async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
+  const preparingBrowser = Boolean(
+    run.nativeBrowserStartedAt && !run.nativeBrowserReadyAt,
+  );
+  const browserStartupExpired =
+    preparingBrowser &&
+    Date.now() - Date.parse(run.nativeBrowserStartedAt!) >= 180000;
   const expired =
     Date.parse(run.continuation?.createdAt || run.createdAt) +
       (runLimits(run).minutes + 10) * 60000 <=
     Date.now();
   if (
+    (browserStartupExpired && ["queued", "running"].includes(run.state)) ||
     (expired &&
       ["queued", "running", "paused", "pausing"].includes(run.state)) ||
-    (["queued", "running"].includes(run.state) && run.deadline <= Date.now())
+    (!preparingBrowser &&
+      ["queued", "running"].includes(run.state) &&
+      run.deadline <= Date.now())
   ) {
     await store.update("run", run.id, {
       state: "stopping",
-      stopReason: "Time limit reached",
+      stopReason: browserStartupExpired
+        ? "Browser startup exceeded three minutes"
+        : "Time limit reached",
     });
     return;
   }

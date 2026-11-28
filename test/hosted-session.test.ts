@@ -21,6 +21,8 @@ import { command } from "../src/hosted-runs.ts";
 import { dispatchVanilla } from "../src/vanilla.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { seal } from "../src/secrets.ts";
+import { nativeBrowserToken } from "../src/native-browser-access.ts";
+import { workerAPI } from "../src/worker-api.ts";
 
 test(
   "hosted session can pause, resume, expire and clean up without a worker",
@@ -91,6 +93,24 @@ test(
       await command(store, run.id, "resume");
       await dispatchVanilla(5, true, api);
       assert.equal((await store.get("run", run.id)).state, "running");
+      // The synthetic provider must report the same readiness handshake as MCP.
+      const attached = await store.get("run", run.id);
+      await workerAPI(
+        new Request("https://lux.test/api/worker/native-browser", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${nativeBrowserToken(owner, attached)}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            runId: run.id,
+            requestId: randomUUID(),
+            method: "bootstrap",
+            args: [],
+          }),
+        }),
+        "native-browser",
+      );
       const creates = calls.filter(
         (call) => call === "POST /v1/agents/sessions",
       ).length;

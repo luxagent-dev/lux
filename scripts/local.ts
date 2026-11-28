@@ -701,6 +701,8 @@ The local scheduler runs only while start:local runs. Workers have independent h
     await services(saved);
     if (stopping) return;
     const testing = ["test", "test-core", "test-browser"].includes(action);
+    if (action === "preflight" && process.env.LUX_TEST_PLAN)
+      await command(["scripts/build-native-browser.mjs"], process.env);
     if (testing || action === "preflight") {
       await command(
         testing
