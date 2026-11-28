@@ -15,7 +15,7 @@ permissions:
 jobs:
   audit:
     if: vars.QUEUE_ENABLED == 'true' && vars.QUEUE_PRODUCTION_HOLD == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     environment: Production
     steps:
@@ -45,7 +45,7 @@ jobs:
   close:
     if: inputs.run_id == ''
     needs: audit
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:

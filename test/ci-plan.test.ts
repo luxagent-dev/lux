@@ -117,6 +117,8 @@ test("a real error hidden from PR selection still fails the full queue command",
     const deliberatelyWrongPlan = f.plan("test/unrelated.test.ts");
     const childEnv = { ...process.env };
     delete childEnv.NODE_TEST_CONTEXT;
+    // This synthetic workspace has no committed candidate identity.
+    delete childEnv.GITHUB_SHA;
     const feedback = spawnSync(
       process.execPath,
       ["--test", ...deliberatelyWrongPlan.unit],
@@ -139,6 +141,7 @@ test("a real error hidden from PR selection still fails the full queue command",
       await readFile(join(f.root, "test-results/suite-unit.json"), "utf8"),
     );
     assert.equal(receipt.passed, false);
+    assert.equal(receipt.sourceSha, null);
     const timings = JSON.parse(
       await readFile(join(f.root, "test-results/durations-unit.json"), "utf8"),
     );
