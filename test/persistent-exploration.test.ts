@@ -141,7 +141,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
     assert.equal(store.forRun("coverage", run.id).length, 1);
     assert.notEqual(store.get("run", run.id).completionRequested, true);
     assert.equal(store.get("run", run.id).phase, "verify");
-    store.update("run", run.id, { sessionId: "verifier" });
+    assert.equal(store.get("run", run.id).sessionId, "explorer");
     const fresh = await execute("browser", {
       action: "navigate",
       url: origin + "/editor/two",
