@@ -1,3 +1,4 @@
+import { findingReadSchema } from "./finding-reading.ts";
 import {
   apiCredentialSchema,
   apiCredentialDeleteSchema,
@@ -104,6 +105,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
   "POST /findings/search": findingQueueQuerySchema,
+  "PUT /findings/{id}/read": findingReadSchema,
   "POST /history/search": historyQuerySchema,
   "POST /findings/team": z
     .object({ workspaceOwner: z.string().max(200).optional() })
