@@ -5420,10 +5420,18 @@
       "number": 381,
       "head": "df96f8d1a0a5f326bba75a31fe86bbd421f67e73",
       "devSha": "df96f8d1a0a5f326bba75a31fe86bbd421f67e73",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T16:25:57.684Z",
       "separateRelease": true,
-      "checkId": 141040837923
+      "checkId": 141040837923,
+      "base": "494ee8da88b5ebd711917b5e2df091ab44e694cd",
+      "candidate": {
+        "sha": "30eac0ee4972a42c46c9d9ddbd1b68a4d1205eb3",
+        "tree": "db78e9216af0113263c07532834bdc320d0c651f",
+        "base": "494ee8da88b5ebd711917b5e2df091ab44e694cd",
+        "head": "df96f8d1a0a5f326bba75a31fe86bbd421f67e73",
+        "branch": "lux-queue/candidate/381-df96f8d1a0a5-494ee8da88b5"
+      }
     }
   ],
   "release": null,
