@@ -790,6 +790,11 @@ export interface Coverage extends RecordBase {
   evidenceIds: string[];
 }
 export interface Resource extends RecordBase {
+  cleanupAcknowledgement?: {
+    operator: string;
+    at: string;
+    confirmation: string;
+  };
   runId: string;
   label: string;
   method: "DELETE" | "POST";
