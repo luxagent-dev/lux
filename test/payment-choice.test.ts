@@ -230,6 +230,25 @@ test(
         await api(runPath, { paymentMethod: "customer_key" })
       ).json();
       assert.equal(ownKeyRun.billing.mode, "customer_key");
+      assert.equal(ownKeyRun.execution, "openai_hosted");
+      assert.equal(
+        (
+          await store.query(
+            "SELECT count(*)::int AS count FROM lux_jobs WHERE owner=$1",
+            [store.owner],
+          )
+        ).rows[0].count,
+        0,
+      );
+      const allocation = (
+        await store.query(
+          "SELECT worker_region,worker_nanos_per_second,worker_estimated_usd_micros FROM lux_reservations WHERE owner=$1 AND run_id=$2",
+          [store.owner, ownKeyRun.id],
+        )
+      ).rows[0];
+      assert.equal(allocation.worker_region, "openai");
+      assert.equal(Number(allocation.worker_nanos_per_second), 0);
+      assert.equal(Number(allocation.worker_estimated_usd_micros), 0);
       assert.equal(
         (await accountProvider(store, false, ownKeyRun)).constructor,
         AgentsAPI,
@@ -251,6 +270,9 @@ test(
             passed: true,
             ownKeyWorksRegardlessOfRetiredBillingMode: true,
             ownKeyStartsWithManagedApi: true,
+            ownKeyExecution: ownKeyRun.execution,
+            luxPaidWorkers: 0,
+            luxWorkerCostMicros: Number(allocation.worker_estimated_usd_micros),
             prepaidStartsBlocked: true,
             scheduledStartsBlocked: true,
             creditReservationMicros: 0,
