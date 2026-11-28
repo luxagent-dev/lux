@@ -115,6 +115,8 @@ async function diagnostics(id: string) {
           "function_call",
           "function_call_output",
           "mcp_tool_call",
+          "mcp_call",
+          "command_execution",
           "shell_call",
           "shell_call_output",
           "local_shell_call",
