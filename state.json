@@ -5020,10 +5020,18 @@
       "number": 348,
       "head": "70cd12aa608d5309250ff5eae59aa6ba2befde95",
       "devSha": "70cd12aa608d5309250ff5eae59aa6ba2befde95",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T14:09:00.043Z",
       "separateRelease": false,
-      "checkId": 141003973953
+      "checkId": 141003973953,
+      "base": "9c27ef4a087b27a5055aa040c2d16ecee498e7d9",
+      "candidate": {
+        "sha": "177cf6b7fd9af2bd5a6e5e3f1cebe2d6b01c2683",
+        "tree": "53748fe5a8b9242fa08a4b615afa37e9ba46d8fa",
+        "base": "9c27ef4a087b27a5055aa040c2d16ecee498e7d9",
+        "head": "70cd12aa608d5309250ff5eae59aa6ba2befde95",
+        "branch": "lux-queue/candidate/348-70cd12aa608d-9c27ef4a087b"
+      }
     }
   ],
   "release": null,
