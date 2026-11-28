@@ -6028,11 +6028,19 @@
       "number": 468,
       "head": "a79c18ea9497dbfa92ef61bf1efa4a1ef8bdf213",
       "devSha": "a79c18ea9497dbfa92ef61bf1efa4a1ef8bdf213",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T23:32:16.505Z",
       "requestedAt": "2026-11-28T23:31:49.000Z",
       "separateRelease": true,
-      "checkId": 141156337446
+      "checkId": 141156337446,
+      "base": "8ebc526e6b64b1683906ddd3976904406a175fcc",
+      "candidate": {
+        "sha": "e1f11773f786655a07a7846b2900a5e8f46e5565",
+        "tree": "7356612b4c5bcc254a2c8d6e36c0f5dc9825eb55",
+        "base": "8ebc526e6b64b1683906ddd3976904406a175fcc",
+        "head": "a79c18ea9497dbfa92ef61bf1efa4a1ef8bdf213",
+        "branch": "lux-queue/candidate/468-a79c18ea9497-8ebc526e6b64"
+      }
     }
   ],
   "release": null,
