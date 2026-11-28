@@ -3176,6 +3176,13 @@ test(
       assert((await alice.get("agent", agent.id)).nextRunAt! > Date.now());
       await command(alice, waitingRun.id, "stop");
       await dispatch(lostFly, fakeAPI);
+      // Stop is a request. Dispatch may exhaust its work budget before retiring
+      // this worker; verify cleanup before testing a different admission gate.
+      for (let attempt = 0; attempt < 10; attempt++) {
+        if ((await runCleanup(alice, waitingRun.id)).cleanupComplete) break;
+        await dispatch(lostFly, fakeAPI);
+      }
+      assert((await runCleanup(alice, waitingRun.id)).cleanupComplete);
       const oldGlobalLimit = process.env.LUX_MONTHLY_MINUTES;
       try {
         process.env.LUX_MONTHLY_MINUTES = "1";
