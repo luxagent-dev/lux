@@ -5854,11 +5854,12 @@
       "number": 436,
       "head": "9225db4e99e61576e1042c52e2e62f23ebe4adf2",
       "devSha": "9225db4e99e61576e1042c52e2e62f23ebe4adf2",
-      "phase": "queued",
+      "phase": "failed",
       "queuedAt": "2026-11-28T20:55:47.263Z",
       "requestedAt": "2026-11-28T20:55:14.000Z",
       "separateRelease": true,
-      "checkId": 141115059027
+      "checkId": 141115059027,
+      "error": "The submitted pull request head changed or closed. Submit its new head."
     }
   ],
   "release": null,
