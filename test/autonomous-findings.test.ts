@@ -1,3 +1,4 @@
+import { z } from "zod";
 // Reports must contain user impact, a concrete suggested fix and reproduction
 // evidence. Persistence must be atomic, private, repeatable, and target-bound.
 import test from "node:test";
@@ -283,4 +284,24 @@ test("repeated hosted reports preserve one root and reopen verified fixes", asyn
     store.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+// OpenAI strict output requires every declared field. Hosted shell findings may
+// have textual evidence without a Lux browser observation ID; old reports omit it.
+test("hosted report schema requires evidenceIds but permits textual command evidence", () => {
+  const schema = z.toJSONSchema(autonomousReportSchema) as any;
+  const finding = schema.properties.findings.items;
+  assert(finding.required.includes("evidenceIds"));
+  assert.deepEqual(
+    autonomousReportSchema.parse({
+      findings: [{ ...bug, evidenceIds: [] }],
+      blockers: [],
+    }).findings[0]!.evidenceIds,
+    [],
+  );
+  assert.deepEqual(
+    autonomousReportSchema.parse({ findings: [bug], blockers: [] }).findings[0]!
+      .evidenceIds,
+    [],
+  );
 });
