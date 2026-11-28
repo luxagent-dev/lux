@@ -182,6 +182,10 @@ try {
       feedStatus: "needs_review",
     })
   ).json();
+  const unreadStart = await (
+    await api("/findings/search", "POST", { unreadOnly: true })
+  ).json();
+  assert.equal(unreadStart.total, 1);
   assert.equal(feed.items[0].hasRecording, true);
   assert.equal(feed.items[0].readAt, undefined);
   assert.equal("readBy" in feed.items[0], false);
@@ -260,10 +264,28 @@ try {
   ).json();
   assert.equal(feed.items[0].readAt, first.readAt);
   assert.equal((await store.get("finding", finding.id)).queueState, undefined);
+  assert.equal(
+    (await (await api("/findings/search", "POST", { unreadOnly: true })).json())
+      .total,
+    0,
+  );
   const secondReader = "user_teammate";
   await store.query(
     "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,'teammate@example.test','member')",
     [owner, secondReader],
+  );
+  assert.equal(
+    (
+      await (
+        await api(
+          "/findings/search",
+          "POST",
+          { unreadOnly: true, workspaceOwner: owner },
+          secondReader,
+        )
+      ).json()
+    ).total,
+    1,
   );
   await Promise.all([
     api(`/findings/${finding.id}/read`, "PUT", {}, secondReader),
