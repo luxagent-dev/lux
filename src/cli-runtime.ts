@@ -24,7 +24,16 @@ export function cliRuntime(ids: CliId[] = []) {
   };
 }
 export function cliInstructions(ids: CliId[] = []) {
-  return ids.length
-    ? `Selected CLIs are installed at ${CLI_BIN}: ${ids.join(", ")}. Check /workspace/outputs/cli-setup.json before testing. Installation failure is a blocker. Use the installed absolute paths; do not upgrade or install replacements. Use command://program/ as the finding surface for a selected CLI.`
-    : "";
+  if (!ids.length) return "";
+  return [
+    `Selected CLIs are installed at ${CLI_BIN}: ${ids.join(", ")}. Read /workspace/outputs/cli-setup.json and copy it to /workspace/outputs/cli-installed.json for run evidence. Installation failure is a blocker. Use the installed versions and command://program/ finding surfaces.`,
+    ids.some((id) => id.startsWith("gh@"))
+      ? "For gh API requests, assign the selected GitHub token placeholder to GH_TOKEN for the command. Use the token variables listed in this task. Do not run gh auth login or persist credentials in config."
+      : "",
+    ids.some((id) => id.startsWith("stripe@"))
+      ? 'For Stripe API requests, use --api-key sk_test_lux_placeholder --request-header "Authorization: Bearer $TOKEN_VARIABLE" with the selected Stripe token variable. The dummy key satisfies local format validation; the header uses the provider placeholder. Stripe login and listen are unsupported.'
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
