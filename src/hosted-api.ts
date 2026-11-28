@@ -1642,6 +1642,12 @@ async function handleHostedAPI(
         return saved.rowCount === new Set(names).size;
       },
     );
+    ensure(
+      result.agent.execution !== "local_worker" ||
+        !result.agent.software?.clis?.length,
+      "Selected CLIs require hosted execution.",
+      409,
+    );
     if (result.agent.inputFiles?.length) {
       let fileError =
         result.agent.execution === "local_worker"
