@@ -568,6 +568,7 @@ export function canSendRunInput(
 }
 
 export interface Observation {
+  recording?: { mediaType: "video/mp4" | "video/webm"; data: string };
   targetLabel?: string;
   status?: number;
   body?: string;
@@ -645,12 +646,13 @@ export const traceStepSchema = z
 export type TraceStep = z.infer<typeof traceStepSchema>;
 // Image bytes stay in private storage, not in model text prompts.
 export function evidenceText(e: Evidence): Evidence {
-  const { screenshot, ...observation } = e.observation;
+  const { screenshot, recording, ...observation } = e.observation;
   return {
     ...e,
     observation: {
       ...observation,
       ...(screenshot ? { hasScreenshot: true } : {}),
+      ...(recording ? { hasRecording: true } : {}),
     },
   };
 }
@@ -670,6 +672,9 @@ export function evidenceSummary(e: Evidence): Evidence {
       ...(e.kind === "agent_artifact" &&
       typeof e.observation.artifactId === "string"
         ? { artifactId: e.observation.artifactId }
+        : {}),
+      ...(e.observation.recording || e.observation.hasRecording
+        ? { hasRecording: true }
         : {}),
       url: e.observation.url,
       status: e.observation.status,
@@ -726,6 +731,7 @@ export const assertionComparisonSchema = z
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
+  readBy?: Record<string, string>;
   repairAutoAttemptedAt?: string;
   reportAttachments?: AttachmentSelection;
   runId: string;

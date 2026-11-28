@@ -1,3 +1,12 @@
+import {
+  markFindingRead,
+  presentFinding,
+  findingReadSchema,
+} from "./finding-reading.ts";
+import {
+  findingReproduction,
+  recordingResponse,
+} from "./finding-reproduction.ts";
 import { listApiCredentials, saveApiCredential } from "./api-credentials.ts";
 import { workspaceHistory } from "./workspace-history.ts";
 import { randomUUID } from "node:crypto";
@@ -624,7 +633,36 @@ async function handleHostedAPI(
       userId,
       access,
     );
-    return send(await listFindingQueue(workspace, input));
+    return send(await listFindingQueue(workspace, input, userId));
+  }
+  const readFindingId = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/read$/,
+  )?.[1];
+  if (readFindingId && method === "PUT") {
+    findingReadSchema.parse(await jsonBody(request));
+    const workspace = await storeForFindingMember(
+      store,
+      owner,
+      userId,
+      readFindingId,
+    );
+    return send(await markFindingRead(workspace, readFindingId, userId));
+  }
+  const reproductionMatch = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/(reproduction|recording)$/,
+  );
+  if (reproductionMatch && method === "GET") {
+    const id = reproductionMatch[1]!;
+    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const reproduction = await findingReproduction(workspace, id);
+    if (reproductionMatch[2] === "recording") {
+      ensure(!reproduction.detail.expired, "Evidence expired.", 410);
+      return recordingResponse(
+        reproduction.recording,
+        request.headers.get("range"),
+      );
+    }
+    return send(reproduction.detail);
   }
   if (
     path === "/api/findings/workflow" &&
@@ -853,7 +891,10 @@ async function handleHostedAPI(
         workspaceOwner: workspace.owner,
         canVerify: workspace.owner === owner,
         finding: {
-          ...resolved.find((item) => item.id === id)!,
+          ...presentFinding(
+            resolved.find((item) => item.id === id)!,
+            userId,
+          ),
           projectName: project.name,
         },
         groupingFindings: findings

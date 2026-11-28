@@ -144,7 +144,7 @@ async function dispatchCurrent(
   const pool = database(),
     started = Date.now();
   try {
-    await deleteExpiredEvidence(1);
+    await deleteExpiredEvidence(20, started + 1000);
   } catch (error) {
     log.error("Evidence retention needs another attempt.", error);
   }
@@ -563,7 +563,10 @@ async function dispatchCurrent(
   }
   if (Date.now() - started < 30000)
     try {
-      await deleteExpiredEvidence(4);
+      await deleteExpiredEvidence(
+        100,
+        Math.min(Date.now() + 8000, started + 38000),
+      );
     } catch (error) {
       log.error("Evidence retention needs another attempt.", error);
     }

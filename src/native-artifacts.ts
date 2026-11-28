@@ -1,3 +1,4 @@
+import { MAX_RECORDING_BYTES } from "./finding-reproduction.ts";
 import { repairPayloadSchema } from "./repair-plan.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { Run } from "./domain.ts";
@@ -28,10 +29,26 @@ export async function retainNativeArtifacts(
       a.path.startsWith("/workspace/outputs/"),
   );
   const saved = await store.forRun("evidence", run.id, false);
+  const findings = await store.forRun("finding", run.id);
+  const recordingPaths = new Set<string>();
+  for (const finding of findings) {
+    for (const id of finding.evidenceIds) {
+      const source = await store.get("evidence", id);
+      for (const path of String(source.observation.body || "").match(
+        /\/workspace\/outputs\/[A-Za-z0-9_./-]+\.(?:mp4|webm)/gi,
+      ) || [])
+        recordingPaths.add(path);
+    }
+  }
+  let recordings = saved.filter(
+    (item) => item.observation.hasRecording || item.observation.recording,
+  ).length;
   for (const artifact of artifacts
     .filter(
       (a) =>
-        /\.(txt|json|png)$/i.test(a.path) && !a.path.endsWith("/repair.json"),
+        (/\.(txt|json|png)$/i.test(a.path) ||
+          (recordingPaths.has(a.path) && /\.(mp4|webm)$/i.test(a.path))) &&
+        !a.path.endsWith("/repair.json"),
     )
     .sort(
       (a, b) =>
@@ -40,12 +57,15 @@ export async function retainNativeArtifacts(
     )
     .slice(0, 5)) {
     if (saved.some((e) => e.observation.artifactId === artifact.id)) continue;
-    if (artifact.size_bytes > 120000) continue;
+    const recording = /\.(mp4|webm)$/i.test(artifact.path);
+    if (recording && recordings++ >= 2) continue;
+    const maxBytes = recording ? MAX_RECORDING_BYTES : 120000;
+    if (artifact.size_bytes > maxBytes) continue;
     const bytes = await api.artifactFile(
       run.sessionId!,
       turnId,
       artifact.path,
-      120000,
+      maxBytes,
     );
     const png = artifact.path.endsWith(".png");
     if (png)
@@ -56,7 +76,7 @@ export async function retainNativeArtifacts(
         "Invalid screenshot artifact.",
         502,
       );
-    await store.insert("evidence", {
+    const retained = await store.insert("evidence", {
       runId: run.id,
       phase: run.phase,
       kind: "agent_artifact",
@@ -65,16 +85,41 @@ export async function retainNativeArtifacts(
       observation: {
         artifactId: artifact.id,
         url: run.snapshot.project.origin,
-        ...(png
+        ...(recording
           ? {
-              screenshot: {
-                mediaType: "image/png",
+              recording: {
+                mediaType: artifact.path.toLowerCase().endsWith(".mp4")
+                  ? ("video/mp4" as const)
+                  : ("video/webm" as const),
                 data: bytes.toString("base64"),
               },
             }
-          : { body: redact(bytes.toString("utf8"), secrets) }),
+          : png
+            ? {
+                screenshot: {
+                  mediaType: "image/png",
+                  data: bytes.toString("base64"),
+                },
+              }
+            : { body: redact(bytes.toString("utf8"), secrets) }),
       },
     });
+    for (const finding of findings) {
+      const linked = await Promise.all(
+        finding.evidenceIds.map((id) => store.get("evidence", id)),
+      );
+      if (
+        linked.some((item) =>
+          String(item.observation.body || "").includes(artifact.path),
+        )
+      ) {
+        const current = await store.get("finding", finding.id);
+        if (!current.evidenceIds.includes(retained.id))
+          await store.update("finding", finding.id, {
+            evidenceIds: [...current.evidenceIds, retained.id],
+          });
+      }
+    }
   }
   if (publish && run.repair && !run.repairResult) {
     const artifact = artifacts.find(
