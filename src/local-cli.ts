@@ -1,3 +1,4 @@
+import { runCodexLocal } from "./codex-local.ts";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -24,7 +25,9 @@ const help = `Usage: lux run <url> [--instructions text] [--output directory]
 
 Options: --config path, --methods GET,HEAD, --allow-local,
          --max-minutes number, --max-cost-cents number, --model name
-Set OPENAI_API_KEY for your own inference account. Lux needs no account or web server.
+Use an installed Codex CLI with its own sign-in or OPENAI_API_KEY.
+Use --local-provider ollama|lmstudio --model name for local inference.
+Lux needs no account or web server.
 Model usage is billed by your provider. Reports and evidence stay in the output directory.`;
 const ended = (run: Run) =>
   ["completed", "stopped", "failed", "blocked", "paused"].includes(run.state);
@@ -43,6 +46,7 @@ export async function localCli(args: string[], suppliedAPI?: AgentsAPI) {
       "max-minutes": { type: "string" },
       "max-cost-cents": { type: "string" },
       model: { type: "string" },
+      "local-provider": { type: "string" },
     },
   });
   if (values.help || !positionals.length) {
@@ -101,13 +105,30 @@ export async function localCli(args: string[], suppliedAPI?: AgentsAPI) {
     ...(values["max-cost-cents"]
       ? { maxCostCents: Number(values["max-cost-cents"]) }
       : {}),
-    ...(values.model ? { model: values.model } : {}),
+    ...(!values["local-provider"] && values.model
+      ? { model: values.model }
+      : {}),
   });
-  ensure(
-    suppliedAPI || process.env.OPENAI_API_KEY,
-    "Set OPENAI_API_KEY before starting a local run.",
-  );
+
   const directory = resolve(values.output || `.lux/runs/${randomUUID()}`);
+  if (!suppliedAPI) {
+    ensure(
+      !values["local-provider"] ||
+        ["ollama", "lmstudio"].includes(values["local-provider"]),
+      "Use ollama or lmstudio as the local provider.",
+    );
+    ensure(
+      !values["local-provider"] || values.model,
+      "Specify --model for local inference.",
+    );
+    return runCodexLocal({
+      directory,
+      project: projectInput,
+      agent: agentInput,
+      localProvider: values["local-provider"],
+      model: values.model,
+    });
+  }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const store = new Store(directory);
   const api = suppliedAPI || new AgentsAPI(process.env.OPENAI_API_KEY);

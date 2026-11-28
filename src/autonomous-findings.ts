@@ -22,6 +22,7 @@ export const autonomousReportSchema = z
             steps: text,
             suggestedFix: text,
             evidence: text,
+            evidenceIds: z.array(z.string().uuid()).min(1).max(10).optional(),
           })
           .strict(),
       )
@@ -62,6 +63,20 @@ export async function saveAutonomousFindings(
     ...(run.snapshot.agent.additionalOrigins ?? []),
   ]);
   for (const finding of report.findings) {
+    for (const id of finding.evidenceIds || []) {
+      const observation = await store.get("evidence", id);
+      ensure(
+        observation.runId === run.id && observation.kind !== "trace",
+        "Finding evidence must be an observation from this run.",
+      );
+      ensure(
+        observation.observation.url &&
+          new URL(observation.observation.url, run.snapshot.project.origin)
+            .href ===
+            new URL(finding.surface, run.snapshot.project.origin).href,
+        "Finding evidence is from a different target.",
+      );
+    }
     if (finding.surface.startsWith("mcp:")) {
       const selected = finding.surface.slice(4);
       ensure(
@@ -170,7 +185,7 @@ export async function saveAutonomousFindings(
           basis: finding.impact,
           verification: "Reproduced by the testing agent.",
           observedAt,
-          evidenceIds: [evidence.id],
+          evidenceIds: [...(input.evidenceIds || []), evidence.id],
           fingerprint: fingerprintValue,
         };
       const occurrence = (await store.insert(

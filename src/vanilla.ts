@@ -1,3 +1,4 @@
+import { UnsupportedExecutionPolicy } from "./native-execution.ts";
 import { resolveInputFiles } from "./project-files.ts";
 import { recordNativeProgress } from "./operation-backlog.ts";
 import { prepareRunVault, deleteRunVault } from "./run-vault.ts";
@@ -299,6 +300,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       run.model,
       run.snapshot.agent.systemPrompt,
       {
+        policy: run.snapshot.agent,
         ...(run.apiVault?.id ? { vaultIds: [run.apiVault.id] } : {}),
         files: await resolveInputFiles(
           store,
@@ -341,11 +343,12 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     await attachSession(store, run, session);
   } catch (error) {
     if (
-      error instanceof APIError &&
-      error.status &&
-      error.status >= 400 &&
-      error.status < 500 &&
-      error.status !== 408
+      error instanceof UnsupportedExecutionPolicy ||
+      (error instanceof APIError &&
+        error.status &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408)
     ) {
       await store.query(
         "UPDATE lux_reservations SET machine_started_at=NULL,machine_stopped_at=NULL WHERE owner=$1 AND attempt_id=$2 AND worker_region='openai'",
@@ -356,13 +359,18 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
           store,
           run,
           "failed",
-          "OpenAI could not start the hosted agent.",
+          error instanceof UnsupportedExecutionPolicy
+            ? error.message
+            : "OpenAI could not start the hosted agent.",
         );
       const failed = await store.update("run", run.id, {
         state: "stopping",
         sessionCreating: false,
         stopReason: "Hosted agent setup failed",
-        error: "OpenAI could not start the hosted agent.",
+        error:
+          error instanceof UnsupportedExecutionPolicy
+            ? error.message
+            : "OpenAI could not start the hosted agent.",
       });
       await finish(store, failed, api);
     }
