@@ -151,7 +151,7 @@ export function reportText(report: RunReport, origin: string) {
               .join("\n")}`
           : run.state === "blocked"
             ? "Testing was blocked."
-            : "No confirmed bugs found in the recorded tests.",
+            : "No issues found in this run.",
     ...(confirmed.length && suspected.length
       ? [
           `${suspected.length} suspected issue(s): ${suspected
