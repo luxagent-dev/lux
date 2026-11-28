@@ -5865,7 +5865,7 @@
       "number": 438,
       "head": "a90e8a40a561d6b7ed502df11b4cbc16ed9a9f3f",
       "devSha": "a90e8a40a561d6b7ed502df11b4cbc16ed9a9f3f",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-11-28T20:58:26.816Z",
       "requestedAt": "2026-11-28T20:58:12.000Z",
       "separateRelease": true,
@@ -5877,7 +5877,8 @@
         "base": "7a0bd3a04fd1f8463e80a48321579d7358070e13",
         "head": "a90e8a40a561d6b7ed502df11b4cbc16ed9a9f3f",
         "branch": "lux-queue/candidate/438-a90e8a40a561-7a0bd3a04fd1"
-      }
+      },
+      "error": "The integration base changed. Submit this head again after review."
     }
   ],
   "release": null,
