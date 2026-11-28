@@ -158,7 +158,11 @@ export function nativePolicyError(
     !isDefaultScope(agent.rules) ||
     agent.requireCleanup ||
     agent.strictBrowserScope ||
-    agent.software
+    Boolean(
+      agent.software?.packages.length ||
+      agent.software?.commands.length ||
+      agent.software?.setup.length,
+    )
   )
     return "These access restrictions require the local Lux CLI or a local worker. The hosted sandbox cannot enforce them across shell and browser tools.";
 }

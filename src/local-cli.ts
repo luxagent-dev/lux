@@ -115,6 +115,10 @@ export async function localCli(args: string[]) {
       ? { model: values.model }
       : {}),
   });
+  ensure(
+    !agent.software?.clis?.length,
+    "Selected CLI catalog binaries require a hosted Linux sandbox. Use an approved package command plan for local testing.",
+  );
   return runCodexLocal({
     directory: resolve(values.output || `.lux/runs/${randomUUID()}`),
     project,
