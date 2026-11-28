@@ -55,14 +55,15 @@ const save = () =>
     "test-results/vault-provider.json",
     JSON.stringify(receipt, null, 2) + "\n",
   );
-const proof = `const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto');
+const proof = `const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),cp=require('node:child_process');
 const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
-(async()=>{const placeholder=process.env.${variable};assert(placeholder);assert.notEqual(hash(placeholder),'${hash}');
-const allowed=await fetch('https://httpbingo.org/headers',{headers:{'X-Lux-Proof':placeholder},signal:AbortSignal.timeout(20000)});assert(allowed.ok);
-const body=await allowed.json();const actual=body.headers['X-Lux-Proof']??body.headers['x-lux-proof'];assert.equal(hash(Array.isArray(actual)?actual[0]:actual),'${hash}');
-const forbidden=await fetch('https://httpbin.org/headers',{headers:{'X-Lux-Proof':placeholder},signal:AbortSignal.timeout(20000)});
-if(forbidden.ok){const body=await forbidden.json();const actual=body.headers['X-Lux-Proof']??body.headers['x-lux-proof'];assert.notEqual(hash(Array.isArray(actual)?actual[0]:actual??''),'${hash}');}
-fs.mkdirSync('/workspace/outputs',{recursive:true});fs.writeFileSync('/workspace/outputs/vault-proof.json',JSON.stringify({passed:true,placeholderOnly:true,approvedHostReceivedToken:true,unapprovedHostReceivedToken:false,unapprovedStatus:forbidden.status}));console.log('Vault checks passed.');})().catch(e=>{console.error(e.message);process.exitCode=1;});`;
+const placeholder=process.env.${variable};assert(placeholder);assert.notEqual(hash(placeholder),'${hash}');
+const request=host=>JSON.parse(cp.execFileSync('curl',['--silent','--show-error','--fail','--max-time','20','--header','X-Lux-Proof: '+placeholder,'https://'+host+'/headers?lux_proof=${attempt}'],{encoding:'utf8',timeout:25000,maxBuffer:50000}));
+const header=body=>{const v=body.headers['X-Lux-Proof']??body.headers['x-lux-proof'];const value=Array.isArray(v)?v[0]:v;assert.equal(typeof value,'string');return value;};
+assert.equal(hash(header(request('httpbingo.org'))),'${hash}');
+assert.equal(header(request('httpbin.org')),placeholder);
+fs.mkdirSync('/workspace/outputs',{recursive:true});fs.writeFileSync('/workspace/outputs/vault-proof.json',JSON.stringify({passed:true,placeholderOnly:true,approvedHostReceivedToken:true,unapprovedHostReceivedToken:false}));console.log('Vault checks passed.');`;
+
 const mcp = `const readline=require('node:readline'),fs=require('node:fs');
 readline.createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.id===undefined)return;let result;
 if(r.method==='initialize')result={protocolVersion:r.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'vault-qualification',version:'1.0.0'}};
