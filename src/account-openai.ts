@@ -274,10 +274,43 @@ export async function deleteOpenAIKey(store: PostgresStore) {
   });
 }
 export async function eraseDeletedAccountKey(store: PostgresStore) {
-  await store.query(
-    `UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1 AND deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed) AND NOT EXISTS (SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data ? 'completedAt'))`,
-    [store.owner],
-  );
+  return store.transaction(async () => {
+    const deleted = await store.query(
+      "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
+      [store.owner],
+    );
+    if (!deleted.rowCount) return;
+    // Record retry progress even while a remote cleanup remains uncertain.
+    await store.query(
+      "UPDATE lux_openai_keys SET updated_at=now() WHERE owner=$1",
+      [store.owner],
+    );
+    const pending = await store.query(
+      `SELECT 1 WHERE
+      EXISTS(SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired')
+      OR EXISTS(SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed)
+      OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'state' IS DISTINCT FROM 'complete')
+      OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND (
+        data->>'sessionCreating'='true'
+        OR (${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT(data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))
+        OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(jsonb_build_array(data->>'sessionId',data->>'explorerSessionId') || COALESCE(data->'verifierSessionIds','[]'::jsonb)) s(id) WHERE s.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM lux_sessions tracked WHERE tracked.owner=$1 AND tracked.run_id=lux_records.id AND tracked.session_id=s.id AND tracked.closed))
+      ))`,
+      [store.owner],
+    );
+    if (pending.rowCount) return;
+    await store.query(
+      "UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1",
+      [store.owner],
+    );
+    for (const table of [
+      "lux_secrets",
+      "lux_github_installations",
+      "lux_trace_secrets",
+      "lux_webhooks",
+      "lux_linear_connections",
+    ])
+      await store.query(`DELETE FROM ${table} WHERE owner=$1`, [store.owner]);
+  });
 }
 export async function requestAccountDeletion(store: PostgresStore) {
   const userId = store.owner.startsWith("clerk:")
@@ -296,6 +329,10 @@ export async function requestAccountDeletion(store: PostgresStore) {
     );
     await store.query(
       "UPDATE lux_records SET data=(data-'nextRunAt'-'cronExpression') || '{\"intervalMinutes\":0}'::jsonb WHERE owner=$1 AND kind='agent'",
+      [store.owner],
+    );
+    await store.query(
+      "UPDATE lux_deployment_rules SET enabled=false WHERE owner=$1",
       [store.owner],
     );
     for (const run of await store.active()) {

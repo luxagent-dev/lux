@@ -3,6 +3,7 @@ import { log } from "./operational-logs.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
   nativeTask,
+  nativeExecution,
   NATIVE_RUN_SQL,
   nativeCheckReportSchema,
   saveNativeCheck,
@@ -409,6 +410,19 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     });
     return;
   }
+  if (
+    ["stopping", "cleaning"].includes(run.state) &&
+    !run.sessionId &&
+    !run.explorerSessionId &&
+    !run.verifierSessionIds?.length &&
+    !run.sessionCreating
+  ) {
+    const sessions = await store.query(
+      "SELECT 1 FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND NOT closed LIMIT 1",
+      [store.owner, run.id],
+    );
+    if (!sessions.rowCount) return complete(store, run, "stopped");
+  }
   const api =
     injectedAPI || (await accountProvider(store, run.state !== "queued", run));
   if (run.state === "queued") return start(store, run, api);
@@ -598,6 +612,25 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   );
 }
 
+export async function reconcileVanillaRun(
+  store: PostgresStore,
+  id: string,
+  injectedAPI?: AgentsAPI,
+) {
+  const run = await store.get("run", id);
+  ensure(
+    nativeExecution(run),
+    "This run does not use hosted agent execution.",
+    409,
+  );
+  await store.update("run", run.id, { vanillaCheckedAt: Date.now() });
+  return observe(
+    "dispatch",
+    { runId: run.id, state: run.state, phase: run.phase },
+    () => step(store, run, injectedAPI),
+  );
+}
+
 export async function dispatchVanilla(
   limit = 5,
   startWork = true,
@@ -615,13 +648,7 @@ export async function dispatchVanilla(
     runs.rows.map(async (row) => {
       const store = new PostgresStore(row.owner);
       try {
-        const run = await store.get("run", row.id);
-        await store.update("run", run.id, { vanillaCheckedAt: Date.now() });
-        await observe(
-          "dispatch",
-          { runId: run.id, state: run.state, phase: run.phase },
-          () => step(store, run, injectedAPI),
-        );
+        await reconcileVanillaRun(store, row.id, injectedAPI);
       } catch (error) {
         // Keep the run for the next dispatch. A failed provider call cannot
         // authorize a second session or skip cleanup.
