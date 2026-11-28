@@ -27,7 +27,7 @@ jobs:
       vars.QUEUE_ENABLED == 'true' &&
       (github.event_name != 'pull_request_target' || github.event.pull_request.base.ref == 'main') &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.name != 'Check' || github.event.workflow_run.pull_requests[0].base.ref == 'main')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     environment: Queue control
     steps:
