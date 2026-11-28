@@ -5946,7 +5946,7 @@
       "number": 458,
       "head": "1b72d893bef05de6fbfc2c7e1bef90ff8d6c6e17",
       "devSha": "1b72d893bef05de6fbfc2c7e1bef90ff8d6c6e17",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-11-28T22:44:52.939Z",
       "requestedAt": "2026-11-28T22:44:38.000Z",
       "separateRelease": true,
@@ -5958,7 +5958,8 @@
         "base": "c74b2de333a3aec0f5ed9fa2c11f96a494cfba5e",
         "head": "1b72d893bef05de6fbfc2c7e1bef90ff8d6c6e17",
         "branch": "lux-queue/candidate/458-1b72d893bef0-c74b2de333a3"
-      }
+      },
+      "error": "GitHub POST /git/trees failed (500)."
     }
   ],
   "release": null,
