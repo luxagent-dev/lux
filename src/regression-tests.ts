@@ -29,11 +29,11 @@ export async function saveRegression(store: Storage, findingId: string) {
     const finding = await store.get("finding", findingId);
     const source = await store.get("run", finding.runId);
     if (nativeExecution(source)) {
+      const prepared = await prepareNativeFix(store, findingId);
       const existing = (await store.list("agent")).find(
-        (a) => a.nativeRegression?.findingId === findingId,
+        (a) => a.nativeRegression?.findingId === prepared.nativeCheck.findingId,
       );
       if (existing) return existing;
-      const prepared = await prepareNativeFix(store, findingId);
       const input = agentSchema.parse({
         ...prepared.snapshot.agent,
         name: finding.title.slice(0, 200),
