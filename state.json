@@ -5966,11 +5966,19 @@
       "number": 461,
       "head": "815f42b967e129bf17d7ad187c2f588fa943b240",
       "devSha": "815f42b967e129bf17d7ad187c2f588fa943b240",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-28T22:52:35.773Z",
       "requestedAt": "2026-11-28T22:51:51.000Z",
       "separateRelease": true,
-      "checkId": 141146091787
+      "checkId": 141146091787,
+      "base": "8ebc526e6b64b1683906ddd3976904406a175fcc",
+      "candidate": {
+        "sha": "ffd9013799a65bd0d5ced1c7c07b764dd38f2314",
+        "tree": "94032708afad2363d1141253cbb97a88a79940fc",
+        "base": "8ebc526e6b64b1683906ddd3976904406a175fcc",
+        "head": "815f42b967e129bf17d7ad187c2f588fa943b240",
+        "branch": "lux-queue/candidate/461-815f42b967e1-8ebc526e6b64"
+      }
     }
   ],
   "release": null,
