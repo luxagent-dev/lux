@@ -57,7 +57,7 @@ export function requiredScope(
   path: string,
 ): (typeof scopes)[number] {
   path = path.replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
-  if (/\/operator\/logs(?:\/|$)/.test(path)) return "observe";
+  if (/\/operator\/(?:logs(?:\/|$)|health$)/.test(path)) return "observe";
   if (
     method === "POST" &&
     [

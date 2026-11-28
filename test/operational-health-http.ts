@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { projectSchema, agentSchema } from "../src/domain.ts";
+import { seal } from "../src/secrets.ts";
+
+let unavailable = true,
+  deletes = 0,
+  healthyPings = 0;
+const calls: { method: string; path: string }[] = [];
+const transport = createServer((req, res) => {
+  const path = new URL(req.url!, "http://fixture").pathname;
+  calls.push({ method: req.method!, path });
+  if (path === "/heartbeat") {
+    healthyPings++;
+    return res.writeHead(200).end("OK");
+  }
+  res.setHeader("Content-Type", "application/json");
+  if (unavailable)
+    return res.writeHead(403).end(
+      JSON.stringify({
+        error: {
+          message: "Injected provider outage",
+          type: "permission_error",
+        },
+      }),
+    );
+  if (/\/(traces|turns|artifacts|items)$/.test(path))
+    return res
+      .writeHead(200)
+      .end(JSON.stringify({ data: [], has_more: false }));
+  if (req.method === "DELETE") deletes++;
+  return res
+    .writeHead(200)
+    .end(
+      JSON.stringify({ id: "operations-session", status: "idle", usage: null }),
+    );
+}).listen(0, "127.0.0.1");
+await once(transport, "listening");
+const transportOrigin = `http://127.0.0.1:${(transport.address() as { port: number }).port}`;
+const app = await createHostedHTTPFixture({
+  LUX_CRON_HEARTBEAT_URL: transportOrigin + "/heartbeat",
+  LUX_TEST_PROVIDER_ORIGIN: transportOrigin,
+});
+const cron = () =>
+  fetch(app.origin + "/api/cron", {
+    headers: { authorization: `Bearer ${app.cronSecret}` },
+  });
+const health = async () => {
+  const response = await fetch(app.origin + "/api/operator/health", {
+    headers: app.headers(),
+  });
+  assert.equal(response.status, 200);
+  return response.json();
+};
+async function waitFor(check: () => boolean) {
+  const until = Date.now() + 3000;
+  while (!check() && Date.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  assert(check());
+}
+try {
+  assert.equal((await fetch(app.origin + "/api/operator/health")).status, 401);
+  assert.equal(
+    (
+      await fetch(app.origin + "/api/operator/health", {
+        headers: app.headers("user_regular"),
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await health()).status, "degraded");
+  assert.equal((await fetch(app.origin + "/api/cron")).status, 401);
+  assert.equal(healthyPings, 0);
+  assert.equal((await cron()).status, 200);
+  await waitFor(() => healthyPings === 1);
+  assert.equal((await health()).status, "healthy");
+  const owner = new PostgresStore(
+    `clerk:user_stalled_${randomUUID()}`,
+    app.pool,
+  );
+  const project = await owner.insert(
+    "project",
+    projectSchema.parse({ origin: "https://target.example.test" }),
+  );
+  const agent = await owner.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      mode: "vanilla",
+      maxMinutes: 1,
+    }),
+  );
+  const run = await owner.insert("run", {
+    execution: "openai_hosted",
+    agentId: agent.id,
+    snapshot: { project, agent },
+    state: "stopping",
+    phase: "explore",
+    verifierSessionIds: [],
+    actions: 0,
+    deadline: Date.now() + 60000,
+    cleanPasses: 0,
+    discoveryVersion: 1,
+    sessionId: "operations-session",
+    explorerSessionId: "operations-session",
+    sessionAttempt: randomUUID(),
+    nativeReconciliationFailures: 2,
+    stoppingAt: new Date(Date.now() - 3600000).toISOString(),
+  });
+  await owner.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+    [owner.owner, seal("sk-test-operations", `${owner.owner}:openai`)],
+  );
+  await owner.query(
+    "INSERT INTO lux_sessions(session_id,run_id,owner) VALUES('operations-session',$1,$2)",
+    [run.id, owner.owner],
+  );
+  const result = await cron();
+  assert.equal(
+    result.status,
+    200,
+    "Cron HTTP success is distinct from per-run progress",
+  );
+  assert.equal((await result.json()).health, "degraded");
+  const stalled = await health();
+  assert.equal(stalled.status, "degraded");
+  assert(
+    stalled.backlogs.find(
+      (stage: { stage: string }) => stage.stage === "stop_cleanup",
+    ).overdue > 0,
+  );
+  assert.equal(
+    (await owner.get("run", run.id)).nativeReconciliationFailures,
+    3,
+  );
+  assert.equal(
+    healthyPings,
+    1,
+    "A stalled run must not send a healthy heartbeat",
+  );
+  unavailable = false;
+  assert.equal((await cron()).status, 200);
+  await waitFor(() => healthyPings === 2);
+  assert.equal((await owner.get("run", run.id)).state, "stopped");
+  assert.equal(deletes, 1);
+  assert.equal((await health()).status, "healthy");
+  assert.equal(
+    (await owner.get("run", run.id)).nativeReconciliationFailures,
+    0,
+  );
+  assert(
+    calls.every((call) => call.method !== "POST"),
+    "Recovery must not create a second session",
+  );
+  await mkdir("test-results/queue/readiness/f08-progress", { recursive: true });
+  await writeFile(
+    "test-results/queue/readiness/f08-progress/http.json",
+    JSON.stringify(
+      {
+        passed: true,
+        runId: run.id,
+        stalled,
+        providerDeletes: deletes,
+        healthyPings,
+        sessionReused: true,
+        scope:
+          "Production Next HTTP, Clerk JWT and cron authentication, PostgreSQL, local private evidence and synthetic provider HTTP",
+      },
+      null,
+      2,
+    ),
+  );
+} finally {
+  await app.close();
+  transport.closeAllConnections();
+  await new Promise<void>((resolve) => transport.close(() => resolve()));
+}

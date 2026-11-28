@@ -390,6 +390,7 @@ async function verify() {
   }
   await anonymous.getByRole("link", { name: "Lux home", exact: true }).click();
   await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+  assert.equal((await fetch(`${origin}/api`)).status, 401);
   assert.equal((await fetch(`${origin}/api/cron`)).status, 401);
   assert.equal(
     (
@@ -446,6 +447,31 @@ async function verify() {
     "Client-supplied middleware headers must not authenticate a request.",
   );
   const context = await signedInContext();
+  const guideResponse = await context.request.get(`${origin}/api`);
+  assert.equal(guideResponse.status(), 200);
+  const browserGuide = await guideResponse.json();
+  assert(
+    browserGuide.operations.some(
+      (operation: string[]) => operation[0] === "GET" && operation[1] === "/",
+    ),
+  );
+  assert.equal(guideResponse.headers()["cache-control"], "no-store");
+  await mkdir("test-results/queue/readiness/f06-guide", { recursive: true });
+  await writeFile(
+    "test-results/queue/readiness/f06-guide/http.json",
+    JSON.stringify(
+      {
+        passed: true,
+        anonymous: 401,
+        signedIn: 200,
+        operations: browserGuide.operations.length,
+        scope:
+          "Production Next HTTP and Clerk JWT verification; no paid provider calls",
+      },
+      null,
+      2,
+    ),
+  );
   const page = await context.newPage(),
     errors: string[] = [];
   const refreshVisiblePage = () =>
