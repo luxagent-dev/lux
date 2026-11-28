@@ -115,7 +115,13 @@ try {
       });
       const page = await context.newPage();
       await page.goto(app.origin + `/#agent/${agent.id}`);
-      await page.getByRole("heading", { name: "Hexmix fixes" }).waitFor();
+      await page
+        .getByRole("button", { name: "Configure fixes", exact: true })
+        .click();
+      await page
+        .getByRole("heading", { name: "Automatic fixes", exact: true })
+        .first()
+        .waitFor();
       await page.getByRole("button", { name: "Refresh fixes" }).waitFor();
       await page.waitForLoadState("networkidle");
       const audit = async (state: string) => {
@@ -139,7 +145,7 @@ try {
         })
         .check();
       await page.getByLabel("Minutes per fix").fill("5");
-      await page.getByLabel("Projected cost limit per fix (cents)").fill("50");
+      await page.getByLabel("Projected cost limit per fix (USD)").fill("0.50");
       const savedSettings = page.waitForResponse(
         (response) =>
           response.request().method() === "PUT" &&
@@ -198,7 +204,7 @@ try {
       await page
         .getByRole("button", { name: "Fix settings", exact: true })
         .click();
-      await page.getByLabel("Projected cost limit per fix (cents)").fill("75");
+      await page.getByLabel("Projected cost limit per fix (USD)").fill("0.75");
       await page
         .getByRole("button", { name: "Refresh fixes", exact: true })
         .click();
@@ -207,9 +213,9 @@ try {
         .waitFor();
       assert.equal(
         await page
-          .getByLabel("Projected cost limit per fix (cents)")
+          .getByLabel("Projected cost limit per fix (USD)")
           .inputValue(),
-        "75",
+        "0.75",
       );
       assert(
         await page
@@ -254,7 +260,14 @@ try {
   ]) {
     const value = await promisify(execFile)(
       "bun",
-      ["run", "--silent", "lint:ui", "--ready", ".repair-panel", "--json"],
+      [
+        "run",
+        "--silent",
+        "lint:ui",
+        "--ready",
+        name === "agent" ? ".agent-fix-summary" : ".repair-panel",
+        "--json",
+      ],
       {
         env: { ...process.env, LUX_UI_URL: app.origin + "/" + hash },
         timeout: 60000,

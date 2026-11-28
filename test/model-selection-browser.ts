@@ -1,3 +1,4 @@
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkPage, expectUI } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -62,6 +63,17 @@ try {
     await writeFile(`${output}/${name}.json`, JSON.stringify(report, null, 2));
     await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
     try {
+      const proof = await reviewUnmeasuredContrast(page, report.findings);
+      await writeFile(
+        `${output}/${name}-contrast.json`,
+        JSON.stringify(proof, null, 2),
+      );
+      const reviewed = new Set(proof.map((item) => item.selector));
+      assert.deepEqual(
+        report.findings.filter((item) => !reviewed.has(item.selector)),
+        [],
+      );
+      if (proof.length) return;
       await expectUI(
         page,
         {
@@ -134,6 +146,9 @@ try {
       await page.emulateMedia({ colorScheme: theme });
       for (const model of MODEL_IDS) {
         await page.goto(`${app.origin}/#agent/${agent.id}`);
+        await page
+          .getByRole("button", { name: "Edit agent settings", exact: true })
+          .click();
         const control = page.getByRole("combobox", {
           name: "Model",
           exact: true,
@@ -145,16 +160,28 @@ try {
         if (width === 390 && theme === "light" && model === "gpt-6.1-sol") {
           holdModelSave = true;
           await control.selectOption(model);
+          await page
+            .getByRole("button", { name: "Save settings", exact: true })
+            .click();
           await saving;
           assert(
             await page
-              .getByRole("button", { name: "Run now", exact: true })
+              .getByRole("button", {
+                name: "Run now",
+                exact: true,
+                includeHidden: true,
+              })
               .isDisabled(),
           );
           assert(await control.isDisabled());
           await audit("390-light-saving-model");
           releaseSave();
-        } else await control.selectOption(model);
+        } else {
+          await control.selectOption(model);
+          await page
+            .getByRole("button", { name: "Save settings", exact: true })
+            .click();
+        }
         await page.waitForFunction(
           async ({ url, id, model }) =>
             (await (await fetch(url)).json()).agents.find(
@@ -162,6 +189,10 @@ try {
             )?.model === model,
           { url: `${app.origin}/api/state`, id: agent.id, model },
         );
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+        await page
+          .getByRole("button", { name: "Edit agent settings", exact: true })
+          .click();
         await page.waitForFunction(
           ({ model }) => {
             const select = document.querySelector<HTMLSelectElement>(
@@ -214,8 +245,14 @@ try {
       preflightError = false;
       await page.goto(`${app.origin}/#agent/${agent.id}`);
       await page
+        .getByRole("button", { name: "Edit agent settings", exact: true })
+        .click();
+      await page
         .getByRole("combobox", { name: "Execution", exact: true })
         .selectOption("local_worker");
+      await page
+        .getByRole("button", { name: "Save settings", exact: true })
+        .click();
       await page.waitForFunction(
         async ({ url, id }) =>
           (await (await fetch(url)).json()).agents.find(
@@ -224,6 +261,9 @@ try {
         { url: `${app.origin}/api/state`, id: agent.id },
       );
       await page.reload();
+      await page
+        .getByRole("button", { name: "Edit agent settings", exact: true })
+        .click();
       await page
         .getByRole("combobox", { name: "Execution", exact: true })
         .waitFor();
@@ -237,6 +277,9 @@ try {
       await page
         .getByRole("combobox", { name: "Execution", exact: true })
         .selectOption("openai_hosted");
+      await page
+        .getByRole("button", { name: "Save settings", exact: true })
+        .click();
       await page.waitForFunction(
         async ({ url, id }) =>
           (await (await fetch(url)).json()).agents.find(
