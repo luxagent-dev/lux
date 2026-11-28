@@ -1,5 +1,9 @@
 import { cliRuntime } from "./cli-runtime.ts";
 import type { CliId } from "./cli-catalog.ts";
+import {
+  nativePolicyError,
+  UnsupportedExecutionPolicy,
+} from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
 import { observe } from "./observability.ts";
 import OpenAI from "openai";
@@ -126,6 +130,7 @@ export class AgentsAPI {
     userInstructions?: string,
     access?: {
       clis?: CliId[];
+      policy?: Parameters<typeof nativePolicyError>[0];
       credentials: Record<string, string>;
       vaultIds?: string[];
       files?: { type: "inline"; path: string; data: string }[];
@@ -137,6 +142,8 @@ export class AgentsAPI {
     },
   ) {
     ensure(access?.browser, "Browser runtime authorization is required.", 503);
+    const policyError = access.policy && nativePolicyError(access.policy);
+    if (policyError) throw new UnsupportedExecutionPolicy(policyError, 409);
     const browser = nativeBrowserRuntime(access.browser);
     const clis = cliRuntime(access.clis);
     if (browser.tool.type === "mcp") {

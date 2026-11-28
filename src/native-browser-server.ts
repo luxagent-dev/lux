@@ -1,3 +1,5 @@
+import type { Storage } from "./storage.ts";
+import { Store } from "./sqlite-store.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -52,11 +54,21 @@ async function main() {
     const origin = process.env.LUX_BROWSER_ORIGIN!;
     const runId = process.env.LUX_BROWSER_RUN_ID!;
     const token = process.env.LUX_BROWSER_TOKEN!;
-    ensure(origin && runId && token, "Browser run authorization is missing.");
-    const connection = remoteConnection(origin, runId, token);
-    const rpc: RPC = (operation, method, args = [], signal) =>
-      connection("native-browser", method, args, signal);
-    const store = remoteStore(rpc);
+    const localDirectory = process.env.LUX_LOCAL_RUN_DIRECTORY;
+    ensure(
+      runId && (localDirectory || (origin && token)),
+      "Browser run authorization is missing.",
+    );
+    const connection = localDirectory
+      ? undefined
+      : remoteConnection(origin, runId, token);
+    const rpc: RPC = (operation, method, args = [], signal) => {
+      ensure(connection, "This local run has no hosted connection.");
+      return connection("native-browser", method, args, signal);
+    };
+    const store: Storage = localDirectory
+      ? new Store(localDirectory)
+      : remoteStore(rpc);
     const executor = new Executor(store);
     let startup: { ready: boolean; error?: string; exitCode?: number } = {
       ready: true,
@@ -81,11 +93,13 @@ async function main() {
         };
       }
     }
-    const initial = await rpc<Run>(
-      "store",
-      startup.ready ? "bootstrap" : "get",
-      startup.ready ? [] : ["run", runId],
-    );
+    const initial = localDirectory
+      ? await store.get("run", runId)
+      : await rpc<Run>(
+          "store",
+          startup.ready ? "bootstrap" : "get",
+          startup.ready ? [] : ["run", runId],
+        );
     if (process.env.LUX_TEST_USERNAME && process.env.LUX_TEST_PASSWORD)
       executor.login = {
         projectId: initial.snapshot.project.id,
@@ -207,6 +221,50 @@ async function main() {
           extra.signal,
         ),
     );
+    if (localDirectory) {
+      server.registerTool(
+        "http_request",
+        {
+          description:
+            "Send an HTTP request through Lux scope and credential enforcement and save its evidence.",
+          inputSchema: schemas.http_request,
+        },
+        (args, extra) =>
+          perform(
+            async () => executor.http(await store.get("run", runId), args),
+            extra.signal,
+          ),
+      );
+      if (initial.snapshot.agent.software)
+        server.registerTool(
+          "computer",
+          {
+            description:
+              "Run a command from the approved software plan and save its evidence.",
+            inputSchema: schemas.computer,
+          },
+          (args, extra) =>
+            perform(
+              async () =>
+                executor.computer(await store.get("run", runId), args),
+              extra.signal,
+            ),
+        );
+      if (initial.snapshot.agent.mcpTools.length)
+        server.registerTool(
+          "mcp",
+          {
+            description:
+              "Call a selected target MCP tool through Lux scope and credential enforcement.",
+            inputSchema: schemas.mcp,
+          },
+          (args, extra) =>
+            perform(
+              async () => executor.mcp(await store.get("run", runId), args),
+              extra.signal,
+            ),
+        );
+    }
     server.registerTool(
       "register_cleanup",
       {
@@ -259,6 +317,7 @@ async function main() {
         shutdown.abort();
         await pendingActions;
         await executor.close();
+        if (localDirectory) await store.close();
         await mkdir(outputDirectory, { recursive: true });
         await writeFile(
           resolve(outputDirectory, "browser-closed.json"),
