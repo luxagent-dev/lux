@@ -444,7 +444,7 @@ test(
           "diagnostic-receipt",
         ),
       );
-      assert.match(card, /Blocked/);
+      assert.match(card, /Couldn’t test/);
       assert.match(card, /No product behavior was verified/);
       assert(!card.includes("No confirmed bugs found"));
       assert(calls.includes("DELETE /v1/agents/sessions/blocked-session"));
