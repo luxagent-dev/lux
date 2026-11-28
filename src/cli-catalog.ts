@@ -1,5 +1,3 @@
-export const CLI_IDS = ["gh@2.106.0", "stripe@1.55.15", "jq@1.8.2"] as const;
-export type CliId = (typeof CLI_IDS)[number];
 export const CLI_RELEASES = {
   gh: {
     version: "2.106.0",
@@ -50,4 +48,10 @@ export const CLI_RELEASES = {
     },
   },
 } as const;
+export const CLI_IDS = [
+  `gh@${CLI_RELEASES.gh.version}`,
+  `stripe@${CLI_RELEASES.stripe.version}`,
+  `jq@${CLI_RELEASES.jq.version}`,
+] as const;
+export type CliId = (typeof CLI_IDS)[number];
 export const CLI_BIN = "/workspace/lux-cli/bin";
