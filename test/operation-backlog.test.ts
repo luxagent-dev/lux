@@ -151,6 +151,11 @@ test(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES('clerk:fixture','run',$1,jsonb_build_object('id',$1::uuid::text,'execution','openai_hosted','state','blocked','completedAt',$2::text,'createdAt',$2::text,'uncertainWrite',true))",
         [uncertain, old],
       );
+      const vaultRun = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES('clerk:fixture','run',$1,jsonb_build_object('id',$1::uuid::text,'execution','openai_hosted','state','blocked','completedAt',$2::text,'createdAt',$2::text,'apiVault',jsonb_build_object('operationId',$3::text,'state','creating')))",
+        [vaultRun, old, randomUUID()],
+      );
       const workerRun = randomUUID();
       await pool.query(
         "INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,state,attempt_id,created_at,expires_at,heartbeat_at) VALUES($1,'clerk:fixture','hash','encrypted','blocked',$2,$3,now(),$3)",
@@ -183,7 +188,13 @@ test(
       const report = await operationalHealth(store);
       assert.equal(report.status, "degraded");
       assert.equal(stage(report, "run_reconciliation").overdue, 4);
-      assert.equal(stage(report, "stop_cleanup").overdue, 2);
+      assert.equal(stage(report, "stop_cleanup").overdue, 3);
+      assert(
+        stage(report, "stop_cleanup").samples.some(
+          (sample) => sample.runId === vaultRun,
+        ),
+        "Closing a run cannot hide an unconfirmed provider vault",
+      );
       assert.equal(stage(report, "schedule").overdue, 1);
       assert.equal(stage(report, "notification").overdue, 1);
       assert.equal(stage(report, "retention").overdue, 1);
@@ -207,6 +218,10 @@ test(
       );
       await pool.query(
         "UPDATE lux_records SET data=data||jsonb_build_object('intervalMinutes',0) WHERE kind='agent'",
+      );
+      await pool.query(
+        "UPDATE lux_records SET data=jsonb_set(data,'{apiVault,state}','\"deleted\"') WHERE id=$1",
+        [vaultRun],
       );
       await pool.query("UPDATE lux_jobs SET state='retired'");
       await pool.query("UPDATE lux_webhook_deliveries SET status='delivered'");
