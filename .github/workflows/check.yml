@@ -90,7 +90,7 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.LUX_ACCESS_TEST_OPENAI_KEY }}
           LUX_ALLOWANCE_CENTS: ${{ inputs.allowance_cents }}
-        run: node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --inspect-session=sess_0e3cb4a82f22d837806b0aec2e384081a0a2730245f6788267
+        run: node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS"
       - name: Recover pending cleanup
         if: always()
         env:

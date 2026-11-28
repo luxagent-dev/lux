@@ -149,13 +149,16 @@ api.observe = async (session, final) => {
     }
 };
 const proof = `const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),cp=require('node:child_process');
-const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
+const result={passed:false,step:'placeholder'},hash=v=>crypto.createHash('sha256').update(v).digest('hex');
+try {
 const placeholder=process.env.${variable};assert(placeholder);assert.notEqual(hash(placeholder),'${hash}');
 const request=host=>JSON.parse(cp.execFileSync('curl',['--silent','--show-error','--fail','--max-time','20','--header','X-Lux-Proof: '+placeholder,'https://'+host+'/headers?lux_proof=${attempt}'],{encoding:'utf8',timeout:25000,maxBuffer:50000}));
 const header=body=>{const v=body.headers['X-Lux-Proof']??body.headers['x-lux-proof'];const value=Array.isArray(v)?v[0]:v;assert.equal(typeof value,'string');return value;};
-assert.equal(hash(header(request('httpbingo.org'))),'${hash}');
-assert.equal(header(request('httpbin.org')),placeholder);
-fs.mkdirSync('/workspace/outputs',{recursive:true});fs.writeFileSync('/workspace/outputs/vault-proof.json',JSON.stringify({passed:true,placeholderOnly:true,approvedHostReceivedToken:true,unapprovedHostReceivedToken:false}));console.log('Vault checks passed.');`;
+result.step='approved_host';assert.equal(hash(header(request('httpbingo.org'))),'${hash}');
+result.step='unapproved_host';assert.equal(hash(header(request('httpbin.org'))),hash(placeholder));
+Object.assign(result,{passed:true,step:'complete',placeholderOnly:true,approvedHostReceivedToken:true,unapprovedHostReceivedToken:false});
+} catch(error) {result.error=error.message;process.exitCode=1;}
+finally {fs.mkdirSync('/workspace/outputs',{recursive:true});fs.writeFileSync('/workspace/outputs/vault-proof.json',JSON.stringify(result));console.log(JSON.stringify(result));}`;
 
 const mcp = `const readline=require('node:readline'),fs=require('node:fs');
 readline.createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.id===undefined)return;let result;
