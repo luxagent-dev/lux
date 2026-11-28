@@ -2,9 +2,10 @@
 // evidence. Persistence must be atomic, private, repeatable, and target-bound.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { findingResolutions } from "../src/fix-check.ts";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
@@ -164,6 +165,120 @@ test("native reports accept only selected MCP tools and approved software comman
           [],
         ),
       );
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// Failure cases: cross-run repeats create roots; retries duplicate occurrences;
+// distinct defects merge; verified fixes hide fresh recurrences; evidence is lost.
+test("repeated hosted reports preserve one root and reopen verified fixes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-hosted-repeat-"));
+  const store = new Store(directory);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin: "https://example.com" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id, mode: "vanilla" }),
+    );
+    const firstRun = await new Runner(store).startRun(agent.id);
+    const report = JSON.stringify({ findings: [bug], blockers: [] });
+    const [root] = await saveAutonomousFindings(store, firstRun, report, []);
+    const secondRun = store.insert("run", { ...firstRun, state: "completed" });
+    await Promise.all([
+      saveAutonomousFindings(store, secondRun, report, []),
+      saveAutonomousFindings(store, secondRun, report, []),
+    ]);
+    const repeated = store.forRun("finding", secondRun.id);
+    assert.equal(repeated.length, 1);
+    assert.equal(repeated[0]!.status, "duplicate");
+    assert.equal(repeated[0]!.duplicateOf, root!.id);
+    assert.notEqual(repeated[0]!.evidenceIds[0], root!.evidenceIds[0]);
+    for (const finding of [root!, repeated[0]!])
+      store.update("finding", finding.id, {
+        observedAt: new Date(Date.now() - 5000).toISOString(),
+      });
+    const fixedAt = new Date(Date.now() - 1000).toISOString();
+    const fix = store.insert("run", {
+      ...firstRun,
+      state: "completed",
+      nativeCheck: {
+        findingId: root!.id,
+        sourceRunId: firstRun.id,
+        expected: bug.expected,
+        actual: bug.actual,
+        steps: bug.steps,
+        surface: bug.surface,
+      },
+      fixResult: {
+        status: "fixed",
+        evidenceId: root!.evidenceIds[0]!,
+        observedAt: fixedAt,
+      },
+    });
+    store.update("finding", root!.id, {
+      resolution: "fixed",
+      fixedAt,
+      fixRunId: fix.id,
+    });
+    const thirdRun = store.insert("run", { ...firstRun, state: "completed" });
+    const [recurrence] = await saveAutonomousFindings(
+      store,
+      thirdRun,
+      report,
+      [],
+    );
+    assert.equal(recurrence!.duplicateOf, root!.id);
+    assert.equal(recurrence!.regressionOf, root!.id);
+    assert.equal(store.get("finding", root!.id).resolution, "still_failing");
+    const resolved = findingResolutions(
+      store.list("finding"),
+      store.list("run"),
+    );
+    assert.equal(
+      resolved.find((f) => f.id === root!.id)!.resolution,
+      "still_failing",
+    );
+    const distinctRun = store.insert("run", {
+      ...firstRun,
+      state: "completed",
+    });
+    const [distinct] = await saveAutonomousFindings(
+      store,
+      distinctRun,
+      JSON.stringify({
+        findings: [
+          {
+            ...bug,
+            actual: "Saving the address deletes the entire customer profile.",
+          },
+        ],
+        blockers: [],
+      }),
+      [],
+    );
+    assert.equal(distinct!.duplicateOf, undefined);
+    assert.equal(store.list("finding").filter((f) => !f.duplicateOf).length, 2);
+    await mkdir("test-results/readiness-f02", { recursive: true });
+    await writeFile(
+      "test-results/readiness-f02/receipt.json",
+      JSON.stringify(
+        {
+          passed: true,
+          oneRootAcrossRepeatedRuns: true,
+          retryIdempotent: true,
+          freshEvidence: true,
+          verifiedFixReopened: true,
+          distinctDefectPreserved: true,
+        },
+        null,
+        2,
+      ),
+    );
   } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });

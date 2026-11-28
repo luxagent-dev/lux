@@ -1,3 +1,4 @@
+import { findingResolutions } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
 import { z } from "zod";
 import { ensure, fingerprint, redact } from "./domain.ts";
@@ -100,6 +101,7 @@ export async function saveAutonomousFindings(
   }
   return store.transaction(async () => {
     const saved: BugSuggestion[] = [];
+    const occurrences = await store.forRun("finding", run.id);
     for (const input of report.findings.slice(
       0,
       run.snapshot.agent.maxFindings,
@@ -109,21 +111,38 @@ export async function saveAutonomousFindings(
         run.snapshot.project.id,
         run.snapshot.agent.role,
       );
+      const matches = (finding: import("./domain.ts").Finding) =>
+        finding.fingerprint === fingerprintValue &&
+        finding.title === input.title &&
+        finding.actual === input.actual &&
+        finding.steps === input.steps;
+      if (occurrences.some(matches)) continue;
       const prior = (
         await store.searchFindingRoots(run.snapshot.project.id, {
           surface: input.surface,
           query: input.title,
           fingerprint: fingerprintValue,
         })
-      ).find(
-        (finding) =>
-          finding.runId === run.id &&
-          finding.fingerprint === fingerprintValue &&
-          finding.title === input.title &&
-          finding.actual === input.actual &&
-          finding.steps === input.steps,
-      );
-      if (prior) continue;
+      ).find(matches);
+      const observedAt = new Date().toISOString();
+      const history = prior
+        ? await store.findingHistory(run.snapshot.project.id, [prior.id])
+        : undefined;
+      const current =
+        history &&
+        findingResolutions(history.findings, history.runs).find(
+          (f) => f.id === prior!.id,
+        );
+      const regressionOf =
+        current?.resolution === "fixed" &&
+        current.fixedAt &&
+        observedAt > current.fixedAt
+          ? prior!.id
+          : undefined;
+      if (regressionOf)
+        await store.update("finding", regressionOf, {
+          resolution: "still_failing",
+        });
       const { evidence: body, ...finding } = input;
       const evidence = await store.insert("evidence", {
         runId: run.id,
@@ -138,15 +157,28 @@ export async function saveAutonomousFindings(
           ...finding,
           runId: run.id,
           projectId: run.snapshot.project.id,
-          severity: "medium",
-          status: "suspected",
+          severity: prior?.severity || "medium",
+          status: prior ? "duplicate" : "suspected",
+          ...(prior
+            ? {
+                duplicateOf: prior.id,
+                duplicateReason:
+                  "Same target, expectation, observed failure, and reproduction steps.",
+              }
+            : {}),
+          ...(regressionOf ? { regressionOf } : {}),
           basis: finding.impact,
           verification: "Reproduced by the testing agent.",
-          observedAt: new Date().toISOString(),
+          observedAt,
           evidenceIds: [evidence.id],
           fingerprint: fingerprintValue,
         };
-      saved.push((await store.insert("finding", suggestion)) as BugSuggestion);
+      const occurrence = (await store.insert(
+        "finding",
+        suggestion,
+      )) as BugSuggestion;
+      occurrences.push(occurrence);
+      saved.push(occurrence);
     }
     return saved;
   });
