@@ -5669,7 +5669,10 @@
       "ee05a9300cb3cea76ac461c8a008fc831bbf785f"
     ],
     "selectedAt": "2026-11-28T19:30:11.481Z",
-    "phase": "selected"
+    "phase": "blocked",
+    "passed": false,
+    "cleanupComplete": false,
+    "error": "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release."
   },
   "deployed": {
     "requestedAt": "2026-11-28T16:50:22.602Z",
