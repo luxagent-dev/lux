@@ -55,10 +55,16 @@ export function requiredScope(
   method: string,
   path: string,
 ): (typeof scopes)[number] {
+  path = path.replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
   if (/\/operator\/logs(?:\/|$)/.test(path)) return "observe";
   if (
     method === "POST" &&
-    ["/findings/search", "/findings/team", "/findings/workflow"].includes(path)
+    [
+      "/history/search",
+      "/findings/search",
+      "/findings/team",
+      "/findings/workflow",
+    ].includes(path)
   )
     return "read";
   if (/\/reviews\/(?:search|repositories)$/.test(path)) return "read";

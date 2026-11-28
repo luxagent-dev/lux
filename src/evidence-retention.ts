@@ -3,7 +3,8 @@ import { deleteEvidence } from "./evidence-bucket.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { evidenceRetentionSchema } from "./domain.ts";
 
-export const expiredRun = `r.data->>'state' IN ('completed','stopped','failed')
+export const expiredRun = `(r.data->>'state' IN ('completed','stopped','failed')
+    OR (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL))
   AND COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')::timestamptz
     + make_interval(days => COALESCE(p.days,30)) <= now()`;
 

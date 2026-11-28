@@ -1,3 +1,6 @@
+import { discordReceiptId } from "./discord-receipts.ts";
+import { discordFindingCopy } from "./discord-finding-presentation.ts";
+import { discordRunOutcome } from "./discord-run-outcome.ts";
 import { runFinished } from "./run-transitions.ts";
 import {
   scheduleFrequency,
@@ -563,11 +566,13 @@ export function renderDiscord(
         text(
           [
             ...(finding.impact ? [clean(finding.impact, 400)] : []),
-            `**Reproduce**\n${clean(finding.steps || "See the saved report for reproduction.", 800)}`,
-            `**Actual**\n${clean(finding.actual || "See report", 350)}`,
-            `**Expected**\n${clean(finding.expected || "See report", 350)}`,
+            `**Reproduce**\n${discordFindingCopy(finding.steps || "See the saved report for reproduction.", 800)}`,
+            `**Actual**\n${discordFindingCopy(finding.actual || "See report", 350)}`,
+            `**Expected**\n${discordFindingCopy(finding.expected || "See report", 350)}`,
             ...(finding.suggestedFix
-              ? [`**Suggested fix**\n${clean(finding.suggestedFix, 500)}`]
+              ? [
+                  `**Suggested fix**\n${discordFindingCopy(finding.suggestedFix, 500)}`,
+                ]
               : []),
           ].join("\n\n"),
         ),
@@ -582,7 +587,12 @@ export function renderDiscord(
             "Verify fix",
             `verify-fix:${finding.duplicateOf || finding.id}`,
             ButtonStyle.Secondary,
-            !finishedRun(view.run) || finding.status !== "confirmed",
+            !finishedRun(view.run) ||
+              !(
+                finding.status === "confirmed" ||
+                (finding.status === "suspected" &&
+                  view.run.snapshot.agent.mode === "vanilla")
+              ),
           ),
         ),
       );
@@ -667,7 +677,7 @@ export function renderDiscord(
       report?.findings.filter((f) => f.status === "suspected") || [];
     card.addTextDisplayComponents(
       text(
-        `${view.mention ? `<@${view.mention}>\n` : ""}### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.state.charAt(0).toUpperCase() + run.state.slice(1)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
+        `${view.mention ? `<@${view.mention}>\n` : ""}### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.fixCheck || run.nativeCheck ? run.state.charAt(0).toUpperCase() + run.state.slice(1) : discordRunOutcome(run, report?.findings)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
       ),
     );
     const compactComplete =
@@ -773,20 +783,21 @@ export function renderDiscord(
       const outstanding = report!.resources.filter(
         (r) => r.state !== "complete",
       ).length;
-      card.addTextDisplayComponents(
-        text(
-          [
-            bugs.length
-              ? `${bugs.length} confirmed ${bugs.length === 1 ? "bug" : "bugs"}.`
-              : actionable.length
-                ? `${actionable.length} suggested ${actionable.length === 1 ? "fix" : "fixes"}.`
-                : "No confirmed bugs found in the recorded tests.",
-            ...(untested ? [`${untested} untested.`] : []),
-            ...(outstanding ? [`${outstanding} resources outstanding.`] : []),
-            ...(run.stopReason ? [clean(run.stopReason, 180)] : []),
-          ].join("\n"),
-        ),
-      );
+      const resultContext = [
+        bugs.length
+          ? `${bugs.length} confirmed ${bugs.length === 1 ? "bug" : "bugs"}.`
+          : actionable.length
+            ? `${actionable.length} suggested ${actionable.length === 1 ? "fix" : "fixes"}.`
+            : "",
+        ...(untested ? [`${untested} untested.`] : []),
+        ...(outstanding ? [`${outstanding} resources outstanding.`] : []),
+        ...(run.stopReason && run.stopReason !== "Agent finished task"
+          ? [clean(run.stopReason, 180)]
+          : []),
+      ]
+        .filter(Boolean)
+        .join("\n");
+      if (resultContext) card.addTextDisplayComponents(text(resultContext));
     } else if (!ended && report) {
       const events = recordedRunActivity(report.events).slice(0, 3);
       const history = new SectionBuilder().addTextDisplayComponents(
@@ -831,7 +842,7 @@ export function renderDiscord(
                       .slice(0, 5)
                       .map((f) => clean(f.title, 150))
                       .join("\n")}`
-                  : "No confirmed bugs found in the recorded tests.",
+                  : "No issues found in this run",
             `${coverage.filter((c) => c.status === "passed").length} checks passed · ${coverage.filter((c) => c.status === "bug").length} bug · ${coverage.filter((c) => c.status === "blocked").length} blocked · ${coverage.filter((c) => c.status === "planned").length} untested`,
             `${report.findings.filter((f) => ["candidate", "unresolved"].includes(f.status)).length} findings still need verification.`,
             `**Cleanup:** ${resources.filter((r) => r.state !== "complete").length} resources outstanding · Worker ${worker?.state || "unknown"}`,
@@ -930,8 +941,10 @@ export function renderDiscord(
         ),
       );
   }
-  // The receipt lives in a native control, so history recovery does not depend on visible text.
-  if (view?.kind !== "chat-preview")
+  // Native component IDs preserve result receipts without an extra Help button.
+  if (["run", "findings"].includes(view?.kind || ""))
+    card.setId(discordReceiptId(receipt));
+  else if (view?.kind !== "chat-preview")
     card.addActionRowComponents(
       row(
         button(
@@ -954,40 +967,23 @@ export function renderDiscord(
             ]),
       ),
     );
+  const component = card.toJSON();
+  if (
+    view?.kind === "findings" &&
+    component.components[0] &&
+    component.id !== discordReceiptId(discordFindingReceipt(view.run.id))
+  )
+    component.components[0].id = discordReceiptId(
+      discordFindingReceipt(view.run.id),
+    );
   return {
     flags: MessageFlags.IsComponentsV2,
-    components: [card.toJSON()],
+    components: [component],
     allowed_mentions: { parse: [] as never[] },
   };
 }
-export function hasDiscordReceipt(
-  message: {
-    content?: string;
-    nonce?: string | number;
-    components?: unknown[];
-  },
-  receipt: string,
-) {
-  const contains = (value: unknown): boolean => {
-    if (!value || typeof value !== "object") return false;
-    const c = value as { custom_id?: string; components?: unknown[] };
-    return (
-      (c.custom_id?.startsWith("lux:receipt:") &&
-        c.custom_id.slice(12).split(":").includes(receipt)) ||
-      c.custom_id === `lux:choose-agent:${receipt}` ||
-      (c.custom_id?.startsWith("lux:settings:") &&
-        c.custom_id.endsWith(`:${receipt}`)) ||
-      (c.custom_id?.startsWith("lux:chat-cancel:") &&
-        c.custom_id.endsWith(`:${receipt}`)) ||
-      !!c.components?.some(contains)
-    );
-  };
-  return (
-    String(message.nonce) === receipt ||
-    !!message.content?.endsWith(`\nReference: ${receipt}`) ||
-    !!message.components?.some(contains)
-  );
-}
+export { discordReceiptId, hasDiscordReceipt } from "./discord-receipts.ts";
+
 export function decodeDiscordResponse(value: string): CommandResult {
   // Pending messages from the previous bot version are plain text.
   try {
