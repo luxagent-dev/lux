@@ -317,7 +317,10 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
     worker: { state: "retired" },
   } as unknown as RunReport;
   assert(finalReport(report));
-  assert.match(reportText(report, "https://lux.test"), /No confirmed bugs/);
+  assert.match(
+    reportText(report, "https://lux.test"),
+    /No issues found in this run/,
+  );
   assert(!reportText(report, "https://lux.test").includes("@everyone"));
   report.run.state = "blocked";
   report.worker = { state: "active" };
@@ -1096,7 +1099,7 @@ test("Completed run cards stay compact and finish in the original message", asyn
     ),
   );
   assert.match(json, /Open run thread/);
-  assert.match(json, /No confirmed bugs/);
+  assert.match(json, /No issues found in this run/);
   assert(!json.includes("0 checks passed"));
   for (const deleted of [false, true]) {
     const store = new DiscordStore(":memory:", "completion");
