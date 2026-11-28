@@ -6,10 +6,10 @@ import { checkedSourceSha } from "./checked-source.mjs";
 const sourceSha = checkedSourceSha();
 const suite = process.argv[2] || "all";
 const localWorker = process.argv.includes("--local-worker");
-if (!["all", "core", "browser"].includes(suite))
+if (!["all", "core", "runtime", "unit", "browser"].includes(suite))
   throw new Error("Unknown validation suite.");
-if (localWorker && suite === "browser")
-  throw new Error("Local worker checks belong to the core suite.");
+if (localWorker && ["browser", "unit"].includes(suite))
+  throw new Error("Use --local-worker with all, core, or runtime.");
 
 const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
 if (engine !== "podman")
@@ -142,7 +142,8 @@ async function run([command, args, environment], logPath) {
       signal,
       ...(logPath ? { logPath } : {}),
     });
-    const snapshot = JSON.stringify({ sourceSha, stages }, null, 2) + "\n";
+    const snapshot =
+      JSON.stringify({ sourceSha, suite, stages }, null, 2) + "\n";
     receiptWrites = receiptWrites.then(() =>
       writeFile("test-results/verification.json", snapshot),
     );
@@ -193,14 +194,15 @@ try {
   await sequence(preflight);
   if (!failureCode) {
     lanes = [
-      ...(suite !== "browser"
+      ...(["all", "core", "runtime"].includes(suite)
         ? [
             ...quality.map((check) => run(check)),
-            run(tests),
+            ...(suite === "runtime" ? [] : [run(tests)]),
             sequence(hosted),
             workerLane(),
           ]
         : []),
+      ...(suite === "unit" ? [run(tests)] : []),
       ...(suite === "browser" ? [sequence(browser)] : []),
     ];
     await Promise.all(lanes);

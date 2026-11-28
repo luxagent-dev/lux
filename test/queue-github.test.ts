@@ -162,3 +162,24 @@ test("accepted batches remove both owned temporary source branches", async () =>
     "/git/refs/heads/lux-queue/batch/" + "b".repeat(40),
   ]);
 });
+
+test("a diagnostic validation cannot authorize a production merge", async () => {
+  const cloud = new GithubQueue();
+  cloud.api = async () => ({
+    workflow_runs: [
+      {
+        display_title: "Validate main candidate",
+        head_branch: "main",
+        head_repository: { full_name: "gholtzap/lux" },
+        id: 123,
+        event: "workflow_dispatch",
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
+  });
+  assert.equal(
+    await cloud.integration({ candidate: { sha: "candidate", tree: "tree" } }),
+    null,
+  );
+});

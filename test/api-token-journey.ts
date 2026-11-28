@@ -1,0 +1,365 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { mkdir, writeFile } from "node:fs/promises";
+import type { Pool } from "pg";
+import type { BrowserContext, Locator } from "playwright";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { PostgresStore } from "../src/postgres.ts";
+import { createToken } from "../src/customer-access.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import { reconcileVanillaRun } from "../src/vanilla.ts";
+import { command } from "../src/hosted-runs.ts";
+import {
+  requestAccountDeletion,
+  eraseDeletedAccountKey,
+} from "../src/account-openai.ts";
+
+// Exercise the actual Next routes, browser forms, REST authentication and MCP.
+// Only the provider is synthetic; the separate live qualification owns its proof.
+export async function verifyApiTokenJourney({
+  origin,
+  pool,
+  context: signedInContext,
+}: {
+  origin: string;
+  pool: Pool;
+  context: (id: string) => Promise<BrowserContext>;
+}) {
+  const receipts = [];
+  await mkdir("test-results/api-token-journey", { recursive: true });
+  for (const width of [1440, 390]) {
+    const user = `user_token_journey_${randomUUID()}`;
+    const store = new PostgresStore(`clerk:${user}`, pool);
+    const stranger = new PostgresStore(
+      `clerk:user_token_other_${randomUUID()}`,
+      pool,
+    );
+    const access = {
+      name: "Token journey",
+      expiresInDays: 1,
+      scopes: ["read", "write", "run", "credentials"],
+    };
+    const token = await createToken(store, access);
+    const otherToken = await createToken(stranger, access);
+    const context = await signedInContext(user);
+    const page = await context.newPage();
+    await page.setViewportSize({ width, height: 960 });
+    const call = (
+      method: string,
+      path: string,
+      body?: unknown,
+      bearer = token.token,
+    ) =>
+      fetch(origin + "/api/v1" + path, {
+        method,
+        headers: {
+          authorization: "Bearer " + bearer,
+          "content-type": "application/json",
+          ...(method === "GET"
+            ? {}
+            : {
+                "Idempotency-Key":
+                  "journey_" + randomUUID().replaceAll("-", ""),
+              }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const json = async (method: string, path: string, body?: unknown) => {
+      const response = await call(method, path, body);
+      const result = await response.json();
+      assert(
+        response.ok,
+        JSON.stringify({ path, status: response.status, result }),
+      );
+      return result;
+    };
+    const choose = async (control: Locator, name: string) => {
+      await control.click();
+      await page.getByRole("option", { name, exact: true }).click();
+    };
+    const settings = async (name: string) => {
+      if (width === 390)
+        await page.getByRole("button", { name: "More", exact: true }).click();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByText(name, { exact: true }).click();
+    };
+    const vaults = new Set<string>(),
+      sessions = new Map<string, any>();
+    const delivered: string[] = [],
+      configurations: unknown[] = [];
+    const provider = createServer(async (request, response) => {
+      const path = new URL(request.url!, "http://fixture.test").pathname;
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const body = chunks.length
+        ? JSON.parse(Buffer.concat(chunks).toString())
+        : undefined;
+      const reply = (value: unknown) => {
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify(value));
+      };
+      if (path === "/v1/vaults" && request.method === "POST") {
+        const id = "vault_" + randomUUID();
+        vaults.add(id);
+        return reply({ id, metadata: body.metadata });
+      }
+      if (/\/vaults\/[^/]+\/credentials$/.test(path)) {
+        delivered.push(body.auth.secret_value);
+        assert.deepEqual(body.auth.networking, {
+          type: "limited",
+          allowed_hosts: ["httpbingo.org"],
+        });
+        return reply({ id: "credential_" + randomUUID() });
+      }
+      if (path.startsWith("/v1/vaults/") && request.method === "DELETE") {
+        vaults.delete(path.split("/").at(-1)!);
+        return reply({ deleted: true });
+      }
+      if (path === "/v1/agents/sessions" && request.method === "POST") {
+        assert.deepEqual(body.vault_ids, [...vaults]);
+        configurations.push(body);
+        const session = {
+          id: "sess_" + randomUUID(),
+          status: "idle",
+          usage: null,
+          metadata: body.metadata,
+          environment: { type: "openai_hosted", id: "env_fixture" },
+        };
+        sessions.set(session.id, session);
+        return reply(session);
+      }
+      if (/\/(turns|items|artifacts|traces|files)$/.test(path))
+        return reply({ data: [], has_more: false });
+      if (path.startsWith("/v1/agents/sessions/")) {
+        const id = path.split("/")[4]!;
+        if (request.method === "DELETE") {
+          sessions.delete(id);
+          return reply({ id, deleted: true });
+        }
+        if (sessions.has(id)) return reply(sessions.get(id));
+      }
+      response.statusCode = 404;
+      reply({ error: { message: "Unknown synthetic provider request" } });
+    });
+    await new Promise<void>((resolve) =>
+      provider.listen(0, "127.0.0.1", resolve),
+    );
+    const api = new AgentsAPI("sk-test-browser-openai");
+    api.client.baseURL = `http://127.0.0.1:${(provider.address() as import("node:net").AddressInfo).port}/v1`;
+    const mcp = new Client({ name: "token-journey", version: "1.0.0" });
+    try {
+      const project = await json("POST", "/projects", {
+        name: "Token journey",
+        origin: "https://httpbingo.org",
+      });
+      await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
+      await settings("OpenAI key");
+      await page
+        .getByLabel("OpenAI API key", { exact: true })
+        .fill("sk-test-browser-openai");
+      await page
+        .getByRole("button", { name: "Validate and save", exact: true })
+        .click();
+      await page.locator("#openai-editor").waitFor({ state: "hidden" });
+      await settings("Credentials");
+      await choose(
+        page.getByLabel("Credential type", { exact: true }),
+        "API token",
+      );
+      const name = "Echo test",
+        secret = "journey_" + randomUUID(),
+        replacement = "replaced_" + randomUUID();
+      await page.getByLabel("Token name").fill(name);
+      await page.getByLabel("Allowed API hosts").fill("httpbingo.org");
+      await page.getByLabel("Credential value").fill(secret);
+      await page.locator("#save-editor").click();
+      await page.locator("#editor").waitFor({ state: "hidden" });
+      assert(
+        !JSON.stringify(
+          await json("GET", `/projects/${project.id}/api-tokens`),
+        ).includes(secret),
+      );
+      assert.equal(
+        (
+          await call(
+            "GET",
+            `/projects/${project.id}/api-tokens`,
+            undefined,
+            otherToken.token,
+          )
+        ).status,
+        404,
+      );
+      await json("PUT", `/projects/${project.id}/api-tokens`, {
+        name: "Not selected",
+        value: "must-not-deliver",
+        hosts: ["httpbingo.org"],
+      });
+      await page.locator("#new-agent").click();
+      await page
+        .locator("#editor")
+        .getByLabel("What should Lux test?")
+        .fill("Read the test API using Echo test.");
+      await page.getByRole("checkbox", { name, exact: true }).check();
+      await page.screenshot({
+        path: `test-results/api-token-journey/selected-${width}.png`,
+      });
+      await page.locator("#save-editor").click();
+      await page.locator("#editor").waitFor({ state: "hidden" });
+      const agent = (await store.list("agent"))[0]!;
+      assert.deepEqual(agent.apiCredentials, [name]);
+      await json("PATCH", `/agents/${agent.id}`, {
+        mode: "vanilla",
+        maxMinutes: 1,
+        maxCostCents: 25,
+      });
+      const runs: string[] = [];
+      for (const value of [secret, replacement]) {
+        const run = await json("POST", `/agents/${agent.id}/runs`, {});
+        runs.push(run.id);
+        await reconcileVanillaRun(store, run.id, api);
+        assert.equal((await store.get("run", run.id)).state, "running");
+        assert.equal(delivered.at(-1), value);
+        assert.equal(
+          (await call("DELETE", `/projects/${project.id}/api-tokens`, { name }))
+            .status,
+          409,
+        );
+        assert.equal(
+          (
+            await call("PUT", `/projects/${project.id}/api-tokens`, {
+              name,
+              value: replacement,
+              hosts: ["httpbingo.org"],
+            })
+          ).status,
+          409,
+        );
+        await json("POST", `/runs/${run.id}/control`, { command: "stop" });
+        for (
+          let attempt = 0;
+          attempt < 3 && (await store.get("run", run.id)).state !== "stopped";
+          attempt++
+        )
+          await reconcileVanillaRun(store, run.id, api);
+        assert.equal((await store.get("run", run.id)).state, "stopped");
+        assert.equal(vaults.size, 0);
+        assert.equal(sessions.size, 0);
+        if (value === secret)
+          await json("PUT", `/projects/${project.id}/api-tokens`, {
+            name,
+            value: replacement,
+            hosts: ["httpbingo.org"],
+          });
+      }
+      assert.equal(delivered.length, 2);
+      for (const value of [secret, replacement, "must-not-deliver"]) {
+        assert(!JSON.stringify(configurations).includes(value));
+        assert(
+          !JSON.stringify(
+            await page.evaluate(() => ({
+              local: { ...localStorage },
+              session: { ...sessionStorage },
+            })),
+          ).includes(value),
+        );
+      }
+      await mcp.connect(
+        new StreamableHTTPClientTransport(new URL(origin + "/mcp"), {
+          requestInit: { headers: { authorization: "Bearer " + token.token } },
+        }),
+      );
+      const removed = await mcp.callTool({
+        name: "lux_delete_projects_by_id_api_tokens",
+        arguments: { id: project.id, body: { name } },
+      });
+      assert(!removed.isError, JSON.stringify(removed));
+      assert.equal(
+        (await json("GET", `/projects/${project.id}/api-tokens`)).some(
+          (item: { name: string }) => item.name === name,
+        ),
+        false,
+      );
+      assert.equal(
+        (await call("POST", `/agents/${agent.id}/runs`, {})).status,
+        409,
+      );
+      receipts.push({
+        width,
+        passed: true,
+        runs,
+        browserSaveAndSelection: true,
+        restReplacement: true,
+        mcpRemoval: true,
+        otherAccountDenied: true,
+        mutationsWaitedForCleanup: true,
+        selectedOnly: true,
+        plaintextAbsentFromSessionAndBrowserStorage: true,
+        providerCopiesRemoved: true,
+      });
+    } catch (error) {
+      await page
+        .screenshot({
+          path: `test-results/api-token-journey/failure-${width}.png`,
+          fullPage: true,
+        })
+        .catch(() => {});
+      await writeFile(
+        `test-results/api-token-journey/failure-${width}.json`,
+        JSON.stringify(
+          {
+            error: String(error),
+            url: page.url(),
+            text: await page
+              .locator("body")
+              .innerText()
+              .catch(() => "Unavailable"),
+          },
+          null,
+          2,
+        ),
+      );
+      throw error;
+    } finally {
+      try {
+        for (const run of await store.list("run")) {
+          if (!["completed", "stopped", "failed"].includes(run.state)) {
+            await command(store, run.id, "stop");
+            for (
+              let attempt = 0;
+              attempt < 3 &&
+              (await store.get("run", run.id)).state !== "stopped";
+              attempt++
+            )
+              await reconcileVanillaRun(store, run.id, api);
+          }
+        }
+        assert.equal(vaults.size, 0);
+        assert.equal(sessions.size, 0);
+        for (const account of [store, stranger]) {
+          await requestAccountDeletion(account);
+          await eraseDeletedAccountKey(account);
+        }
+      } finally {
+        await mcp.close();
+        await context.close();
+        provider.closeAllConnections();
+        await new Promise<void>((resolve) => provider.close(() => resolve()));
+      }
+    }
+  }
+  await writeFile(
+    "test-results/api-token-journey/receipt.json",
+    JSON.stringify(
+      {
+        passed: true,
+        provider: "synthetic; live header substitution is verified separately",
+        receipts,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+}
