@@ -1,3 +1,4 @@
+import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { createWriteStream } from "node:fs";
 import durations from "./test-report.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
+const sourceSha = checkedSourceSha();
 const kind = process.argv[2];
 assert(["unit", "browser"].includes(kind));
 const explicitFiles = process.argv.slice(3);
@@ -170,7 +172,8 @@ writeFileSync(
       files,
       inventory,
       shard,
-      sourceSha: process.env.GITHUB_SHA || null,
+      sourceSha,
+      workflowSha: process.env.GITHUB_SHA || null,
       seed,
       executionOrder: orderedFiles,
       cores: availableParallelism(),
