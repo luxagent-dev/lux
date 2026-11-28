@@ -85,6 +85,13 @@ if (
 const preparing = process.argv.includes("--prepare-only");
 const prepared = process.argv.includes("--prepared-image");
 assert(!(preparing && prepared));
+if (preparing || prepared) {
+  const mount = existing[0]?.config.mounts?.[0];
+  assert(
+    mount && volumes[0]?.id === mount.volume,
+    "Preparation must retain the existing Discord volume.",
+  );
+}
 let image: string;
 if (prepared) {
   const saved = JSON.parse(readFileSync("discord-image.json", "utf8"));
