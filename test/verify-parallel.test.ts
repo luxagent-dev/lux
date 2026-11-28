@@ -27,6 +27,8 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   mark(args.join(' '));if(mode==='preflight-fails')process.exit(6);
   if(args[0]==='test/local-infrastructure.ts'){
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
+   if(mode==='native-warm-image'&&!exists('production-build-finished'))process.exit(22);
+   if(mode==='native-browser-contention'&&exists('hosted-active'))process.exit(23);
    touch('native-started');mark('native-started');
    if(mode==='native-fails')process.exit(11);
    await new Promise(r=>setTimeout(r,40));touch('native-finished');mark('native-finished');
@@ -41,9 +43,12 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    require('node:child_process').spawn(process.execPath,['-e',"setTimeout(()=>require('node:fs').writeFileSync(process.env.VERIFY_ROOT+'/escaped','yes'),1800)"],{stdio:'ignore'});
    touch('grandchild-started');process.on('SIGTERM',()=>{});setInterval(()=>{},100);return;
   }
+  if(mode==='native-warm-image'){await wait('production-build-started');touch('worker-finished');mark('worker-finished');return;}
   await new Promise(r=>setTimeout(r,80));touch('worker-finished');mark('worker-finished');return;
  }
  mark('check '+args.join(' '));touch('checks-started');
+ if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
+ if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await new Promise(r=>setTimeout(r,100));touch('production-build-finished');mark('production-build-finished');}
  if(mode==='unit-fails')process.exit(7);
  if(args.join(' ')==='run test'&&mode.startsWith('native-')){
   await wait('native-finished');mark('unit-finished');
@@ -201,6 +206,62 @@ test("native worker checks overlap independent tests only after the image is rea
       null,
       2,
     ),
+  );
+});
+test("native browser workers wait for hosted browsers without waiting for unit tests", async () => {
+  const result = await verify("native-browser-contention", "core", true);
+  assert.equal(result.status, 0, result.stderr);
+  assert(
+    result.events.indexOf("hosted-finished") <
+      result.events.indexOf("native-started"),
+  );
+  assert(
+    result.events.indexOf("native-started") <
+      result.events.indexOf("unit-finished"),
+  );
+  await mkdir("test-results/ci-runtime-browser-order", { recursive: true });
+  await writeFile(
+    "test-results/ci-runtime-browser-order/receipt.json",
+    JSON.stringify(
+      {
+        passed: true,
+        command: "node --test test/verify-parallel.test.ts",
+        events: result.events,
+        stages: result.receipt.stages,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+});
+test("warm worker images wait for the production build before native browser checks", async () => {
+  const result = await verify("native-warm-image", "core", true);
+  assert.equal(result.status, 0, result.stderr);
+  assert(
+    result.events.indexOf("worker-finished") <
+      result.events.indexOf("production-build-finished"),
+  );
+  assert(
+    result.events.indexOf("production-build-finished") <
+      result.events.indexOf("native-started"),
+  );
+  assert(
+    result.events.indexOf("native-started") <
+      result.events.indexOf("unit-finished"),
+  );
+  await mkdir("test-results/ci-native-build-order", { recursive: true });
+  await writeFile(
+    "test-results/ci-native-build-order/receipt.json",
+    JSON.stringify(
+      {
+        passed: true,
+        command: "node --test test/verify-parallel.test.ts",
+        events: result.events,
+        stages: result.receipt.stages,
+      },
+      null,
+      2,
+    ) + "\n",
   );
 });
 test("native failure and late unit failure keep the complete gate failed", async () => {
