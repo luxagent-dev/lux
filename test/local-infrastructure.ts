@@ -146,6 +146,10 @@ class ScriptedAPI extends AgentsAPI {
   override async retrieve(id: string) {
     const session = sessions.get(id)!;
     const run = await store.get("run", session.runId);
+    if (run.phase === "verify" && !session.verify) {
+      session.verify = true;
+      session.step = 0;
+    }
     const evidence = await store.forRun("evidence", run.id);
     const observed = evidence.find(
       (e) =>
@@ -185,6 +189,10 @@ class ScriptedAPI extends AgentsAPI {
               body: "{}",
               identity: "verifier",
             },
+          ],
+          [
+            "known_findings",
+            { surface: "/api/login", query: "Invalid login returns success" },
           ],
           [
             "verdict",
@@ -393,7 +401,7 @@ class ScriptedAPI extends AgentsAPI {
           ? [
               {
                 type: "function_call",
-                call_id: `${id}-${session.step}`,
+                call_id: `${id}-${session.verify ? "verify" : "explore"}-${session.step}`,
                 turn_id: `turn-${id}`,
                 name: step[0],
                 arguments: step[1],
@@ -662,6 +670,11 @@ try {
   );
   const findings = await store.forRun("finding", run.id);
   assert.equal(findings.filter((f) => f.status === "confirmed").length, 1);
+  assert.equal(
+    [...sessions.values()].filter((session) => session.runId === run.id).length,
+    1,
+    "Reproduction must continue in the same provider session.",
+  );
   assert.equal(
     (await store.forRun("coverage", run.id)).find((row) => row.key === "login")!
       .status,
