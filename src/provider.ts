@@ -124,6 +124,7 @@ export class AgentsAPI {
     userInstructions?: string,
     access?: {
       credentials: Record<string, string>;
+      vaultIds?: string[];
       mcps: Project["mcps"];
       mcpTools: string[];
       reportSchema?: z.ZodType;
@@ -207,6 +208,7 @@ export class AgentsAPI {
             : {}),
         },
       },
+      ...(access.vaultIds?.length ? { vault_ids: access.vaultIds } : {}),
       input: task,
       metadata: { lux_run: runId, lux_attempt: attempt },
     });

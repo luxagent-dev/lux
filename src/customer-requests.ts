@@ -1,3 +1,7 @@
+import {
+  requireAccountNotDeleted,
+  withCustomerOperation,
+} from "./account-status.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 import {
@@ -10,6 +14,14 @@ import {
 import { jsonBody, csrf } from "./hosted-api.ts";
 import { requiredScope, requireSchedulePermission } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
+
+function executeCustomerRequest(
+  request: Request,
+  execute: (request: Request, store?: PostgresStore) => Promise<Response>,
+  sharedStore?: PostgresStore,
+) {
+  return withCustomerOperation(() => execute(request, sharedStore));
+}
 
 // The account lock also covers the normal UI operations. A lost response must
 // not create another project, agent, test, or billable run when it is retried.
@@ -41,7 +53,7 @@ export async function customerRequest(
         path,
       ))
   )
-    return execute(request);
+    return executeCustomerRequest(request, execute, sharedStore);
   const key = request.headers.get("idempotency-key");
   ensure(
     key && /^[A-Za-z0-9_-]{16,100}$/.test(key),
@@ -82,6 +94,7 @@ export async function customerRequest(
   const store = sharedStore || new PostgresStore(owner);
   // The handler must use this store so admission and the receipt commit together.
   return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
     if (request.method === "PATCH" && replayAgentEdit) {
       const current = await store.get("agent", path.split("/").at(-1)!);
       const patch = agentPatchSchema.parse(body);
@@ -120,7 +133,9 @@ export async function customerRequest(
         },
       });
     }
-    const response = await execute(bufferedRequest, store);
+    const response = await withCustomerOperation(() =>
+      execute(bufferedRequest, store),
+    );
     if (response.ok)
       await store.query(
         "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,$4,$5)",
@@ -144,7 +159,7 @@ export async function sessionRequest(
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
 ) {
   if (request.method === "GET" || !request.headers.has("idempotency-key"))
-    return execute(request);
+    return executeCustomerRequest(request, execute);
   ensure(
     process.env.APP_ORIGIN &&
       request.headers.get("origin") === process.env.APP_ORIGIN,
