@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { AgentsAPI } from "../src/provider.ts";
-import { MODEL } from "../src/domain.ts";
+import { MODEL, redact } from "../src/domain.ts";
 import { modelEstimate } from "../src/costs.ts";
 
 const allowance = Number(
@@ -61,6 +61,93 @@ const save = () =>
     "test-results/vault-provider.json",
     JSON.stringify(receipt, null, 2) + "\n",
   );
+async function diagnostics(id: string) {
+  const safe = (value: unknown) =>
+    redact(JSON.stringify(value), [process.env.OPENAI_API_KEY!, token]).slice(
+      0,
+      8000,
+    );
+  try {
+    const current = await api.retrieve(id, false);
+    receipt.sessionStatus = current.status;
+    receipt.environment = safe(current.environment);
+    const usage = modelEstimate(current.usage);
+    if (usage) receipt.modelEstimatedMicros = usage.micros;
+  } catch (error) {
+    receipt.sessionReadError =
+      error instanceof APIError ? error.status : "unavailable";
+  }
+  let turn;
+  try {
+    turn = await api.latestTurn(id);
+    if (turn) {
+      receipt.turn = {
+        id: turn.id,
+        status: turn.status,
+        ...(turn.error ? { error: safe(turn.error) } : {}),
+      };
+      receipt.turnUsage = turn.usage;
+      const usage = modelEstimate(turn.usage);
+      if (usage)
+        receipt.modelEstimatedMicros = Math.max(
+          Number(receipt.modelEstimatedMicros || 0),
+          usage.micros,
+        );
+      try {
+        receipt.finalAnswer = redact(await api.finalAnswer(id, turn.id), [
+          process.env.OPENAI_API_KEY!,
+          token,
+        ]).slice(0, 8000);
+      } catch {
+        receipt.finalAnswer = "unavailable";
+      }
+    }
+  } catch (error) {
+    receipt.turnReadError =
+      error instanceof APIError ? error.status : "unavailable";
+  }
+  try {
+    const page = await api.client.beta.agents.sessions.artifacts.list(id, {
+      limit: 20,
+    });
+    receipt.artifacts = page.data.map(({ id, path, turn_id, size_bytes }) => ({
+      id,
+      path,
+      turnId: turn_id,
+      bytes: size_bytes,
+    }));
+  } catch (error) {
+    receipt.artifactReadError =
+      error instanceof APIError ? error.status : "unavailable";
+  }
+  await save();
+  return turn;
+}
+const inspect = process.argv
+  .find((arg) => arg.startsWith("--inspect-session="))
+  ?.split("=")[1];
+if (inspect) {
+  assert(
+    /^sess_[a-zA-Z0-9_-]+$/.test(inspect),
+    "Invalid qualification session ID.",
+  );
+  receipt.inspectionOnly = true;
+  receipt.noResourcesCreated = true;
+  receipt.cleanupComplete = true;
+  receipt.sessionId = inspect;
+  await diagnostics(inspect);
+  console.log(JSON.stringify(receipt, null, 2));
+  process.exit(0);
+}
+// Diagnostics must never prevent the existing cancellation/deletion primitive.
+api.observe = async (session, final) => {
+  if (final)
+    try {
+      await diagnostics(session.id);
+    } catch {
+      receipt.diagnosticsError = "Unavailable before cleanup.";
+    }
+};
 const proof = `const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),cp=require('node:child_process');
 const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
 const placeholder=process.env.${variable};assert(placeholder);assert.notEqual(hash(placeholder),'${hash}');
@@ -184,8 +271,11 @@ try {
       if (current.status === "idle") break;
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
-    const turn = await api.latestTurn(sessionId);
-    assert(turn, "No completed qualification turn.");
+    const turn = await diagnostics(sessionId);
+    assert(
+      turn && turn.status === "completed",
+      "Qualification did not complete. Inspect its saved diagnostics.",
+    );
     for (const path of ["vault-proof.json", "stdio-proof.json"]) {
       const bytes = await api.artifactFile(
         sessionId,
