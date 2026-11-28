@@ -1,3 +1,4 @@
+import type { FileMetadata } from "./project-files.ts";
 import {
   operationalLogs,
   flushLogs,
@@ -893,9 +894,18 @@ export async function runDiscordBot() {
                 : z.coerce.number().int().min(0).max(99).parse(rawIndex);
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            const agent = section
+            const loaded = section
               ? await Promise.race([
-                  api.request<Agent>(`/agents/${target}`),
+                  (async () => {
+                    const agent = await api.request<Agent>(`/agents/${target}`);
+                    const files =
+                      section === "files"
+                        ? await api.request<FileMetadata[]>(
+                            `/projects/${agent.projectId}/files`,
+                          )
+                        : [];
+                    return { agent, files };
+                  })(),
                   new Promise<never>((_, reject) => {
                     timer = setTimeout(
                       () =>
@@ -910,8 +920,8 @@ export async function runDiscordBot() {
                 ])
               : undefined;
             await interaction.showModal(
-              section && agent
-                ? agentForm(section, agent, index)
+              section && loaded
+                ? agentForm(section, loaded.agent, index, loaded.files)
                 : discordModal(
                     action as "create" | "message" | "find-runs",
                     target,

@@ -284,6 +284,10 @@ export async function customerLifecycle(
           "DELETE FROM lux_secrets WHERE owner=$1 AND project_id=$2",
           [store.owner, id],
         );
+        await store.query(
+          "DELETE FROM lux_files WHERE owner=$1 AND project_id=$2",
+          [store.owner, id],
+        );
       }
       await store.query(
         "DELETE FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",

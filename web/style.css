@@ -4794,3 +4794,15 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   background: var(--color-kumo-elevated);
   isolation: isolate;
 }
+
+.file-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.file-selection > :first-child {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

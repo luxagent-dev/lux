@@ -1,3 +1,4 @@
+import { ProjectFiles } from "./project-files.tsx";
 import { HistorySelect } from "./history.tsx";
 import { ApiTokenSelection, SavedApiTokens } from "./api-credentials.tsx";
 import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
@@ -68,6 +69,7 @@ type Draft = {
   credentialEnv: string;
   credentialHosts: string;
   apiCredentials: string[];
+  inputFiles: string[];
   allowLocal: boolean;
   mcps: string;
   agentName: string;
@@ -162,6 +164,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     credentialEnv: "",
     credentialHosts: "",
     apiCredentials: source?.apiCredentials ?? [],
+    inputFiles: source?.inputFiles ?? [],
     allowLocal: false,
     mcps: "",
     agentName: editor.copy
@@ -292,6 +295,7 @@ export function EditorDialog({
   const [scopeError, setScopeError] = useState("");
   const [scopeOpen, setScopeOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [filesBusy, setFilesBusy] = useState(false);
   const [projectOptionsOpen, setProjectOptionsOpen] = useState(false);
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(
@@ -411,7 +415,7 @@ export function EditorDialog({
   };
 
   async function save(runNow: boolean, connectKind?: "slack" | "discord") {
-    if (saving) return;
+    if (saving || filesBusy) return;
     setSaving(true);
     setError("");
     try {
@@ -552,6 +556,7 @@ export function EditorDialog({
           .map((value) => value.trim())
           .filter(Boolean),
         apiCredentials: draft.apiCredentials,
+        inputFiles: draft.inputFiles,
         software: draft.software,
         mode: draft.mode,
         model: draft.model,
@@ -701,7 +706,7 @@ export function EditorDialog({
                 id="save-editor"
                 form="editor-form"
                 type="submit"
-                disabled={saving}
+                disabled={saving || filesBusy}
               >
                 {editor.type === "setup" ||
                 (editor.type === "agent" && !editor.id && !editor.copy)
@@ -717,7 +722,7 @@ export function EditorDialog({
                 className="primary-action"
                 form="editor-form"
                 type="submit"
-                disabled={saving}
+                disabled={saving || filesBusy}
               >
                 {editor.rerun ? "Save and run now" : "Start testing"}
               </Button>
@@ -824,6 +829,7 @@ export function EditorDialog({
                   onChange={(value) => {
                     update("projectId", value);
                     update("apiCredentials", []);
+                    update("inputFiles", []);
                   }}
                   initialItems={projectItems}
                 />
@@ -836,6 +842,7 @@ export function EditorDialog({
                   onValueChange={(value) => {
                     update("projectId", String(value ?? ""));
                     update("apiCredentials", []);
+                    update("inputFiles", []);
                   }}
                   items={projectItems}
                   placeholder="Select project"
@@ -848,6 +855,17 @@ export function EditorDialog({
                   selected={draft.apiCredentials}
                   request={request}
                   change={(names) => update("apiCredentials", names)}
+                />
+              ) : null}
+              {state.hosted && editor.type === "agent" && draft.projectId ? (
+                <ProjectFiles
+                  key={draft.projectId}
+                  projectId={draft.projectId}
+                  busy={filesBusy || saving}
+                  setBusy={setFilesBusy}
+                  selected={draft.inputFiles}
+                  request={request}
+                  change={(ids) => update("inputFiles", ids)}
                 />
               ) : null}
               <section className="setup-section">
@@ -1201,7 +1219,7 @@ export function EditorDialog({
                               key={kind}
                               type="button"
                               variant="secondary"
-                              disabled={saving}
+                              disabled={saving || filesBusy}
                               onClick={() => {
                                 const form = document.getElementById(
                                   "editor-form",

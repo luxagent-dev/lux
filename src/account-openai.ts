@@ -306,6 +306,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
     );
     for (const table of [
       "lux_secrets",
+      "lux_files",
       "lux_github_installations",
       "lux_trace_secrets",
       "lux_webhooks",
