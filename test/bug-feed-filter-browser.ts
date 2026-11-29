@@ -189,7 +189,6 @@ try {
           ),
         );
         await audit("retry-recovered");
-        await page.getByRole("button", { name: "Search", exact: true }).click();
         const search = page.getByRole("searchbox", { name: "Search fixes" });
         const held = holdNext();
         const oldResponse = page.waitForResponse(

@@ -128,7 +128,6 @@ try {
       await page
         .getByRole("option", { name: "example.com", exact: true })
         .click();
-      await page.getByRole("button", { name: "Search", exact: true }).click();
       const search = page.getByRole("searchbox", { name: "Search fixes" });
       await search.fill("address");
       await page.getByRole("button", { name: "Next", exact: true }).click();
