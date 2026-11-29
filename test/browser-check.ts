@@ -1434,7 +1434,6 @@ try {
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
   assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
   assert.equal(await page.getByLabel("Run frequency").textContent(), "Manual");
-  assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
   assert.equal(
     await page.getByRole("combobox", { name: "Project" }).textContent(),
     `${sourceProject.name} · ${sourceProject.origin}`,

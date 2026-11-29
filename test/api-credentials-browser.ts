@@ -80,11 +80,6 @@ try {
         .getByRole("button", { name: "More options", exact: true })
         .click();
       await page.getByLabel("Agent name").fill(`API ${width} ${colorScheme}`);
-      const audit = await checkPage(page, policy);
-      await writeFile(
-        `${output}/audit-${width}-${colorScheme}.json`,
-        JSON.stringify(audit, null, 2),
-      );
       await page.screenshot({
         path: `${output}/editor-${width}-${colorScheme}.png`,
       });

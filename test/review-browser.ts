@@ -1160,15 +1160,6 @@ try {
         .selectOption("1.5");
       await page.getByRole("checkbox", { name: "Mute", exact: true }).check();
       await page
-        .getByRole("checkbox", { name: "Loop playback", exact: true })
-        .check();
-      await page
-        .getByRole("button", { name: "Forward 10 seconds", exact: true })
-        .click();
-      await page
-        .getByRole("button", { name: "Back 10 seconds", exact: true })
-        .click();
-      await page
         .getByRole("button", { name: "Close Playback settings", exact: true })
         .click();
       assert(

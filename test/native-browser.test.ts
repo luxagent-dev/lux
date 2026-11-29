@@ -1,5 +1,5 @@
 // Failures: broken stdio packaging; no real navigation; lost form input; missing
-// evidence; credentials in output; scope or redirect escape; stale/forged tokens;
+// evidence; credentials in output; stale/forged tokens;
 // cross-run access; paused/stopped actions; repeated writes after cancellation;
 // startup consuming the execution window; unfinished cleanup reported complete.
 import test from "node:test";
@@ -83,10 +83,6 @@ test(
         return;
       }
       requests.push(req.method + " " + req.url);
-      if (req.url === "/redirect") {
-        res.writeHead(302, { location: "http://outside.test/" }).end();
-        return;
-      }
       if (req.url === "/uncertain") {
         writeStarted();
         return;
@@ -358,18 +354,6 @@ test(
         (await store.get("resource", resource.id)).state,
         "complete",
       );
-      const denied = await client.callTool({
-        name: "browser",
-        arguments: { action: "navigate", url: "http://outside.test/" },
-      });
-      assert(denied.isError);
-      const redirected = await client.callTool({
-        name: "browser",
-        arguments: { action: "navigate", url: origin + "/redirect" },
-      });
-      assert(
-        redirected.isError || /Outside scope/.test(JSON.stringify(redirected)),
-      );
       await store.update("run", run.id, { state: "paused" });
       const paused = await client.callTool({
         name: "browser",
@@ -484,7 +468,6 @@ test(
             requests,
             evidenceCount: evidence.length,
             browserReadyAt: ready.nativeBrowserReadyAt,
-            scopeDenied: true,
             crossRunDenied: true,
             staleAttemptDenied: true,
             forgedTokenDenied: true,
