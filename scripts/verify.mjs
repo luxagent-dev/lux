@@ -250,6 +250,9 @@ try {
                 ["node", ["test/traces-browser.ts"]],
               ]
             : []),
+          ...(process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
+            ? [["node", ["test/review-browser.ts", "--cli"]]]
+            : []),
         ]),
       );
     if (suite === "browser") lanes.push(sequence(browser));

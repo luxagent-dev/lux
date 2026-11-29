@@ -77,7 +77,8 @@ jobs:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
       LUX_BROWSER_SHARD: ${{ matrix.shard }}
-      LUX_BROWSER_SHARDS: 2
+      LUX_BROWSER_SHARDS: 1
+      LUX_CI_REVIEW_CLI_LANE: unit
       LUX_CI_TRACE_LANE: unit
     steps: &validation-steps
       - name: Validate the candidate identity
@@ -118,6 +119,9 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-app-${{ inputs.candidate }}"
           node scripts/ci-production-build.mjs restore
+      - name: Use two isolated browser files
+        if: matrix.suite == 'browser'
+        run: echo 'LUX_TEST_CONCURRENCY=2' >> "$GITHUB_ENV"
       - run: node scripts/local.ts test-${{ matrix.suite }}
         env:
           LUX_CI_WORKER_EXPORT: ${{ matrix.suite == 'runtime' && 'true' || '' }}
@@ -131,6 +135,7 @@ jobs:
           const read = async name => JSON.parse(await readFile(`test-results/${name}/receipt.json`, 'utf8'));
           const trace=await read('agent-traces');
           assert(trace.runId && trace.checks.includes('No browser errors'));
+          JSON.parse(await readFile('artifacts/reviews/lintapple.json','utf8'));
           assert.equal((await read('managed-payments')).passed, true);
           const admission = await read('payment-choice');
           assert.equal(admission.prepaidStartsBlocked, true);
@@ -218,8 +223,6 @@ jobs:
             shard: 0
           - suite: browser
             shard: 1
-          - suite: browser
-            shard: 2
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     env: *validation-env

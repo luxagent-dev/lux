@@ -30,6 +30,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
 (async()=>{
  if(role==='node'){
   mark(args.join(' '));if(mode==='preflight-fails')process.exit(6);
+  if(mode==='review-cli-fails'&&args.includes('--cli'))process.exit(13);
   if(args[0]==='test/local-infrastructure.ts'){
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
    if(mode==='native-warm-image'&&!exists('production-build-finished'))process.exit(22);
@@ -335,6 +336,17 @@ test("production integration requires both runtime and unit validation jobs", as
   assert.deepEqual(workflow.jobs.unit.steps, workflow.jobs.test.steps);
   assert.equal(workflow.jobs.unit.env.LUX_CI_TRACE_LANE, "unit");
   assert(suites.includes("browser"));
+  assert.deepEqual(workflow.jobs.test.strategy.matrix.include, [
+    { suite: "runtime", shard: 0 },
+    { suite: "browser", shard: 1 },
+  ]);
+  assert.equal(workflow.jobs.test.env.LUX_BROWSER_SHARDS, 1);
+  assert.equal(workflow.jobs.unit.env.LUX_CI_REVIEW_CLI_LANE, "unit");
+  const browserParallelism = workflow.jobs.test.steps.find(
+    (step: { name?: string }) => step.name === "Use two isolated browser files",
+  );
+  assert.match(browserParallelism.if, /matrix.suite == 'browser'/);
+  assert.match(browserParallelism.run, /LUX_TEST_CONCURRENCY=2/);
   const receipts = workflow.jobs.test.steps.find(
     (step: { name?: string }) =>
       step.name === "Require payment and cleanup receipts",
@@ -422,4 +434,28 @@ test("the independent unit lane owns one complete trace browser check", async ()
     unit.events.indexOf("check run test") <
       unit.events.indexOf("test/traces-browser.ts"),
   );
+});
+
+// The full CLI policy audit must remain mandatory after unit work releases its
+// memory. A failed audit cannot be hidden by successful unit or browser checks.
+test("unit validation runs the complete review CLI audit after tests", async () => {
+  const environment = {
+    LUX_CI_REVIEW_CLI_LANE: "unit",
+    LUX_CI_TRACE_LANE: "unit",
+  };
+  const result = await verify("pass", "unit", false, environment);
+  assert.equal(result.status, 0, result.stderr);
+  const audits = result.receipt.stages.filter(
+    (stage: any) =>
+      stage.args.includes("test/review-browser.ts") &&
+      stage.args.includes("--cli"),
+  );
+  assert.equal(audits.length, 1);
+  assert(
+    result.events.indexOf("check run test") <
+      result.events.indexOf("test/review-browser.ts --cli"),
+  );
+  const failed = await verify("review-cli-fails", "unit", false, environment);
+  assert.equal(failed.status, 13, failed.stderr);
+  assert.equal(failed.receipt.stages.at(-1).state, "failed");
 });
