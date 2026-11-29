@@ -48,13 +48,15 @@ export async function validateProviderKey(
   key: string,
   model?: string,
 ) {
+  if (provider === "openai") {
+    ensure(
+      /^sk-(?!admin-)[A-Za-z0-9_-]{7,}$/.test(key),
+      "Use a valid OpenAI project key, not an administrator key.",
+      422,
+    );
+  }
   try {
     if (provider === "openai") {
-      ensure(
-        /^sk-(?!admin-)[A-Za-z0-9_-]{7,}$/.test(key),
-        "Use a valid OpenAI project key, not an administrator key.",
-        422,
-      );
       await new AgentsAPI(key, 10000).client.models.list();
       return;
     }
@@ -122,6 +124,14 @@ export async function changeSavedProviderKey(
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
     const current = await storedProviderKey(store, body.provider, body.id);
+    if (data?.createOnly) {
+      ensure(
+        body.id !== "default" && !current.configured,
+        "This key alias already exists or is reserved. Choose another alias.",
+        409,
+      );
+      ensure(data.apiKey, "Provide an API key to create a billing key.");
+    }
     if (!remove && !("apiKey" in body && body.apiKey)) {
       ensure(
         current.configured,

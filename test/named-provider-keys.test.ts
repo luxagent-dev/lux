@@ -119,6 +119,29 @@ test(
             name: id === "acme" ? "Acme production" : "Personal",
             apiKey: `sk-${id}-original`,
           });
+        await assert.rejects(
+          () =>
+            api("PUT", "/account/provider-keys", {
+              provider,
+              id: "acme",
+              name: "Duplicate",
+              apiKey: "sk-new-account",
+              createOnly: true,
+            }),
+          (error: any) => error.status === 409 && /alias/.test(error.message),
+        );
+        if (provider === "openai")
+          await assert.rejects(
+            () =>
+              api("PUT", "/account/provider-keys", {
+                provider,
+                id: "acme",
+                name: "Mistaken update",
+                apiKey: "not-a-project-key",
+              }),
+            (error: any) =>
+              error.status === 422 && /project key/.test(error.message),
+          );
         for (const [tool, body] of [
           [
             "lux_put_account_provider_keys",

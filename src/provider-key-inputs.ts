@@ -1,14 +1,31 @@
 import { z } from "zod";
-export const providerKeyIdSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
+export const providerKeyIdSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9_-]{0,39}$/)
+  .refine(
+    (id) => id !== "reset",
+    "The alias reset is reserved. Choose another alias.",
+  );
 export const savedProviderKeySchema = z
   .object({
     provider: z.enum(["openai", "anthropic", "google"]),
     id: providerKeyIdSchema,
     name: z.string().trim().min(1).max(80),
     apiKey: z.string().trim().min(1).max(512).optional(),
+    createOnly: z.boolean().optional(),
   })
   .strict();
 export const providerKeyChoiceSchema = savedProviderKeySchema.pick({
   provider: true,
   id: true,
 });
+
+export function providerKeyAlias(name: string) {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!slug) return "";
+  const alias = (/^[a-z]/.test(slug) ? slug : "key-" + slug).slice(0, 40);
+  return ["default", "reset"].includes(alias) ? alias + "-key" : alias;
+}

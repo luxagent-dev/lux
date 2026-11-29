@@ -1,3 +1,4 @@
+import { providerKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
 import {
@@ -394,6 +395,15 @@ export function OpenAISettingsDialog({
   const selected = keys.find((k) => k.id === selectedId);
   const adding = selectedId === "__new";
   const label = name ?? selected?.name ?? "";
+  const aliasProblem = !adding
+    ? ""
+    : ["default", "reset"].includes(alias)
+      ? "Choose another alias. This alias is reserved."
+      : alias && !/^[a-z][a-z0-9_-]{0,39}$/.test(alias)
+        ? "Start with a letter. Use letters, numbers, hyphens, or underscores."
+        : keys.some((item) => item.id === alias)
+          ? "This alias is already in use. Choose another alias."
+          : "";
   const reset = () => {
     setName(null);
     setAlias("");
@@ -420,6 +430,7 @@ export function OpenAISettingsDialog({
           {
             provider,
             id: adding ? alias : selectedId,
+            ...(adding && action === "saving" ? { createOnly: true } : {}),
             ...(action === "saving"
               ? { name: label, ...(key.trim() ? { apiKey: key.trim() } : {}) }
               : {}),
@@ -485,7 +496,7 @@ export function OpenAISettingsDialog({
                 !label.trim() ||
                 (adding &&
                   (!key.trim() ||
-                    alias === "default" ||
+                    !!aliasProblem ||
                     !/^[a-z][a-z0-9_-]{0,39}$/.test(alias)))
               }
             >
@@ -567,14 +578,7 @@ export function OpenAISettingsDialog({
                 required
                 onValueChange={(value) => {
                   setName(value);
-                  if (adding)
-                    setAlias(
-                      value
-                        .toLowerCase()
-                        .replace(/[^a-z0-9]+/g, "-")
-                        .replace(/^-+|-+$/g, "")
-                        .slice(0, 40),
-                    );
+                  if (adding) setAlias(providerKeyAlias(value));
                 }}
               />
               {adding ? (
@@ -587,6 +591,9 @@ export function OpenAISettingsDialog({
                   disabled={busy}
                   onValueChange={setAlias}
                 />
+              ) : null}
+              {aliasProblem ? (
+                <p className="form-error">{aliasProblem}</p>
               ) : null}
               <Input
                 id="openai-key"

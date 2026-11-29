@@ -149,6 +149,16 @@ try {
             .getByRole("button", { name: "Validate and save", exact: true })
             .isDisabled(),
         );
+        await page.getByLabel("Key name", { exact: true }).fill("123 Acme");
+        assert.equal(
+          await page.getByLabel("Key alias", { exact: true }).inputValue(),
+          "key-123-acme",
+        );
+        await page.getByLabel("Key name", { exact: true }).fill("Reset");
+        assert.equal(
+          await page.getByLabel("Key alias", { exact: true }).inputValue(),
+          "reset-key",
+        );
         await page.getByLabel("Key name", { exact: true }).fill("Acme");
         await page
           .getByLabel(new RegExp(`${label} API key`))
