@@ -45,11 +45,17 @@ async function retainArtifactPass(
   await retainGeneratedFiles(store, run, api, turnId, artifacts, secrets);
   const saved = await store.forRun("evidence", run.id, false);
   const findings = await store.forRun("finding", run.id);
+  // Evidence is immutable. Reuse only its body within this pass, without
+  // retaining screenshots or recordings in the cache.
+  const evidenceBodies = new Map<string, string>();
   const recordingPaths = new Set<string>();
   for (const finding of findings) {
     for (const id of finding.evidenceIds) {
+      if (evidenceBodies.has(id)) continue;
       const source = await store.get("evidence", id);
-      for (const path of String(source.observation.body || "").match(
+      const body = String(source.observation.body || "");
+      evidenceBodies.set(id, body);
+      for (const path of body.match(
         /\/workspace\/outputs\/[A-Za-z0-9_./-]+\.(?:mp4|webm)/gi,
       ) || [])
         recordingPaths.add(path);
@@ -128,12 +134,9 @@ async function retainArtifactPass(
       },
     });
     for (const finding of findings) {
-      const linked = await Promise.all(
-        finding.evidenceIds.map((id) => store.get("evidence", id)),
-      );
       if (
-        linked.some((item) =>
-          String(item.observation.body || "").includes(artifact.path),
+        finding.evidenceIds.some((id) =>
+          evidenceBodies.get(id)?.includes(artifact.path),
         )
       ) {
         const current = await store.get("finding", finding.id);
