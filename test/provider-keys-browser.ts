@@ -134,6 +134,7 @@ try {
           .click();
         await page.getByRole("dialog").waitFor({ state: "hidden" });
         assert(!configured[provider]);
+        await page.unrouteAll({ behavior: "wait" });
         await page.close();
       }
   await writeFile(
@@ -144,7 +145,13 @@ try {
     "Provider keys: save, reload, and removal passed at both sizes and themes.",
   );
 } finally {
-  await browser.close();
-  await app.close();
-  await rm(directory, { recursive: true, force: true });
+  try {
+    for (const context of browser.contexts())
+      for (const page of context.pages())
+        await page.unrouteAll({ behavior: "wait" });
+  } finally {
+    await browser.close();
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 }
