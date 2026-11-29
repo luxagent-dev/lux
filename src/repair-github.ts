@@ -10,6 +10,7 @@ import {
   repairFilePath,
   repairSubmissionSchema,
 } from "./repair-plan.ts";
+import { requireRepairRepository } from "./repair-plan.ts";
 import type { RepairSettings, RepairResult } from "./repair-plan.ts";
 export type RepairGithub = (
   path: string,
@@ -68,13 +69,14 @@ export async function repairGithub(
   };
 }
 export async function validateRepairRepository(api: RepairGithub) {
-  const repo = await api("/repos/gholtzap/hexmix");
+  const repository = requireRepairRepository();
+  const repo = await api(`/repos/${repository}`);
   ensure(
-    repo.full_name?.toLowerCase() === "gholtzap/hexmix" &&
+    repo.full_name?.toLowerCase() === repository.toLowerCase() &&
       !repo.private &&
       repo.default_branch === "main" &&
       repo.permissions?.push,
-    "Hexmix must be public, use main, and permit branch writes.",
+    `${repository} must be public, use main, and permit branch writes.`,
     409,
   );
   return repo;
@@ -128,7 +130,7 @@ export async function publishRepair(
     "Both a fix and its regression check are required.",
   );
   ensure(
-    plan.repository === "gholtzap/hexmix" &&
+    plan.repository === requireRepairRepository() &&
       /^lux\/fix-[a-f0-9-]{36}$/.test(plan.branch),
     "Invalid repair branch.",
   );
@@ -171,7 +173,7 @@ export async function publishRepair(
     return null;
   });
   if (claimed) return claimed;
-  const prefix = "/repos/gholtzap/hexmix";
+  const prefix = `/repos/${plan.repository}`;
   const base = await api(prefix + "/git/ref/heads/main");
   ensure(
     base.object.sha === plan.baseSha,
@@ -224,7 +226,7 @@ export async function publishRepair(
       : { ref: `refs/heads/${plan.branch}`, sha: commit.sha },
   );
   const mediaUrl = (phase: "before" | "after") =>
-    `https://raw.githubusercontent.com/gholtzap/hexmix/${commit.sha}/${payload.media[phase].path}`;
+    `https://raw.githubusercontent.com/${plan.repository}/${commit.sha}/${payload.media[phase].path}`;
   const manifest = {
     commit: commit.sha,
     kind: payload.kind,

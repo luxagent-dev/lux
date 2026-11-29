@@ -17,7 +17,11 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ensure } from "./domain.ts";
-import { repairFilePath, repairSubmissionSchema } from "./repair-plan.ts";
+import {
+  repairFilePath,
+  repairSubmissionSchema,
+  requireRepairRepository,
+} from "./repair-plan.ts";
 import type { RepairSubmission, RepairPayload } from "./repair-plan.ts";
 
 type Command = { code: number; output: string };
@@ -87,7 +91,7 @@ export class RepairWorkspace {
     if (this.ready) return;
     if (!this.root) {
       ensure(
-        this.plan.repository === "gholtzap/hexmix",
+        this.plan.repository === requireRepairRepository(),
         "Unsupported repair repository.",
       );
       this.root = await mkdtemp(join(tmpdir(), "lux-repair-"));
@@ -97,7 +101,7 @@ export class RepairWorkspace {
         "--filter=blob:none",
         "--no-checkout",
         "--depth=1",
-        "https://github.com/gholtzap/hexmix.git",
+        `https://github.com/${this.plan.repository}.git`,
         ".",
       ]);
       await this.command("git", [

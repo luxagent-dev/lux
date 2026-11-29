@@ -5,7 +5,11 @@ import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
 import type { RepairGithub } from "./repair-github.ts";
-import { repairSettingsSchema } from "./repair-plan.ts";
+import {
+  repairRepository,
+  repairSettingsSchema,
+  requireRepairRepository,
+} from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
 export type RepairRequest = RepairRequestInput & { findingId: string };
@@ -37,8 +41,9 @@ export async function prepareRepair(
     409,
   );
   const project = await store.get("project", finding.projectId);
+  const repository = requireRepairRepository();
   const settings = repairSettingsSchema.parse(project.repairSettings);
-  ensure(settings.enabled, "Enable Hexmix fixes for this project first.", 409);
+  ensure(settings.enabled, "Enable draft fixes for this project first.", 409);
   const previous = (await store.list("run"))
     .filter((r) => r.repair?.findingId === finding.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
@@ -79,7 +84,7 @@ export async function prepareRepair(
   const api =
     injected || (await repairGithub(store as PostgresStore, settings));
   await validateRepairRepository(api);
-  const base = await api("/repos/gholtzap/hexmix/git/ref/heads/main");
+  const base = await api(`/repos/${repository}/git/ref/heads/main`);
   if (previous?.repairResult)
     ensure(
       previous.repair!.baseSha === base.object.sha,
@@ -88,7 +93,7 @@ export async function prepareRepair(
     );
   if (previous?.repairResult) {
     const pr = await api(
-      `/repos/gholtzap/hexmix/pulls/${previous.repairResult.number}`,
+      `/repos/${repository}/pulls/${previous.repairResult.number}`,
     );
     ensure(
       pr.state === "open" &&
@@ -119,7 +124,7 @@ export async function prepareRepair(
     snapshot,
     repair: {
       findingId: finding.id,
-      repository: settings.repository,
+      repository,
       baseSha: base.object.sha,
       startSha: previous?.repairResult?.commit || base.object.sha,
       branch: previous?.repair?.branch || `lux/fix-${finding.id}`,
@@ -139,8 +144,11 @@ export async function repairStatus(store: Storage, projectId: string) {
     (r) => r.repair && r.snapshot.project.id === projectId,
   );
   return {
-    settings:
-      project.repairSettings || repairSettingsSchema.parse({ enabled: false }),
+    settings: {
+      ...(project.repairSettings ||
+        repairSettingsSchema.parse({ enabled: false })),
+      repository: repairRepository(),
+    },
     attempts: runs.map((r) => ({
       id: r.id,
       state: r.state,

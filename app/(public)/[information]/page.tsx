@@ -128,7 +128,7 @@ const pages: Record<string, PublicPage> = {
       ],
       [
         "Draft fixes",
-        "Automatic draft fixes are limited to the Hexmix pilot repository. Review changes and their checks before merging.",
+        "Automatic draft fixes are limited to the single repository the server operator configures. Review changes and their checks before merging.",
       ],
       [
         "Report a problem",

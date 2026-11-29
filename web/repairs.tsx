@@ -226,7 +226,9 @@ export function Repairs({
                 />
               </div>
               <p className="hint">
-                gholtzap/hexmix · Up to 3 automatic fixes per day.
+                {status?.settings.repository ||
+                  "No repository configured (set LUX_REPAIR_REPOSITORY)"}{" "}
+                · Up to 3 automatic fixes per day.
               </p>
               <div className="actions">
                 <Button type="submit" variant="secondary" disabled={busy}>
