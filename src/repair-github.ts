@@ -6,11 +6,12 @@ import type { PostgresStore } from "./postgres.ts";
 import { github, githubClient, userAccessToken } from "./github-deployments.ts";
 import { localRuntime } from "./runtime.ts";
 import {
+  regressionPath,
   repairPayloadSchema,
   repairFilePath,
   repairSubmissionSchema,
+  repairWorkspaceConfig,
 } from "./repair-plan.ts";
-import { requireRepairRepository } from "./repair-plan.ts";
 import type { RepairSettings, RepairResult } from "./repair-plan.ts";
 export type RepairGithub = (
   path: string,
@@ -41,7 +42,7 @@ export async function repairGithub(
     }
     ensure(
       permitted,
-      "The connected GitHub app needs Contents and Pull requests write access for Hexmix.",
+      "The connected GitHub app needs Contents and Pull requests write access.",
       409,
     );
     return githubClient(token);
@@ -68,15 +69,22 @@ export async function repairGithub(
     });
   };
 }
-export async function validateRepairRepository(api: RepairGithub) {
-  const repository = requireRepairRepository();
+export async function validateRepairRepository(
+  api: RepairGithub,
+  repository: string | undefined,
+): Promise<{ full_name: string; default_branch: string }> {
+  ensure(repository, "Choose a GitHub repository before enabling fixes.", 409);
   const repo = await api(`/repos/${repository}`);
   ensure(
     repo.full_name?.toLowerCase() === repository.toLowerCase() &&
-      !repo.private &&
-      repo.default_branch === "main" &&
+      typeof repo.default_branch === "string" &&
       repo.permissions?.push,
-    `${repository} must be public, use main, and permit branch writes.`,
+    `The connected GitHub account cannot push branches to ${repository}.`,
+    409,
+  );
+  ensure(
+    !repo.private,
+    `${repository} is private. Draft fixes currently support public repositories only.`,
     409,
   );
   return repo;
@@ -107,7 +115,9 @@ export async function publishRepair(
       /AssertionError|assertion|expect\(/i.test(baseline.output),
     "A failing baseline assertion is required.",
   );
-  for (const name of ["after", "test", "typecheck", "lint:ui"])
+  const workspace = repairWorkspaceConfig(plan.workspace);
+  const baseBranch = plan.baseBranch || "main";
+  for (const name of ["after", ...workspace.checkScripts])
     ensure(
       payload.checks.findLast((c) => c.name === name)?.code === 0,
       `${name} must pass before publication.`,
@@ -117,20 +127,19 @@ export async function publishRepair(
     "Duplicate source files.",
   );
   for (const file of payload.files) {
-    repairFilePath(file.path);
+    repairFilePath(file.path, workspace.sourcePaths);
     ensure(
       Buffer.from(file.content, "base64").length <= 200000,
       "Source file is too large.",
     );
   }
   ensure(
-    payload.files.some((f) => f.path === "scripts/lux-regression.mts") &&
-      (plan.pullNumber ||
-        payload.files.some((f) => f.path !== "scripts/lux-regression.mts")),
+    payload.files.some((f) => f.path === regressionPath) &&
+      (plan.pullNumber || payload.files.some((f) => f.path !== regressionPath)),
     "Both a fix and its regression check are required.",
   );
   ensure(
-    plan.repository === requireRepairRepository() &&
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(plan.repository) &&
       /^lux\/fix-[a-f0-9-]{36}$/.test(plan.branch),
     "Invalid repair branch.",
   );
@@ -174,10 +183,10 @@ export async function publishRepair(
   });
   if (claimed) return claimed;
   const prefix = `/repos/${plan.repository}`;
-  const base = await api(prefix + "/git/ref/heads/main");
+  const base = await api(prefix + `/git/ref/heads/${baseBranch}`);
   ensure(
     base.object.sha === plan.baseSha,
-    "Main changed. Review and restart this fix on the latest base.",
+    `${baseBranch} changed. Review and restart this fix on the latest base.`,
     409,
   );
   if (plan.pullNumber) {
@@ -186,7 +195,7 @@ export async function publishRepair(
       pr.state === "open" &&
         pr.head.ref === plan.branch &&
         pr.head.sha === plan.startSha &&
-        pr.base.ref === "main",
+        pr.base.ref === baseBranch,
       "The reviewed PR changed. Reload before updating it.",
       409,
     );
@@ -245,7 +254,7 @@ export async function publishRepair(
       body,
       ...(plan.pullNumber
         ? {}
-        : { head: plan.branch, base: "main", draft: true }),
+        : { head: plan.branch, base: baseBranch, draft: true }),
     },
   );
   ensure(

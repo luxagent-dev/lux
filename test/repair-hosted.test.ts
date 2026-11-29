@@ -76,9 +76,9 @@ test(
               },
             ],
           };
-        else if (path === "/repos/gholtzap/hexmix")
+        else if (path === "/repos/acme/shop")
           data = {
-            full_name: "gholtzap/hexmix",
+            full_name: "acme/shop",
             private: false,
             default_branch: "main",
             permissions: { push: true },
@@ -110,7 +110,7 @@ test(
       );
       const project = await store.insert(
         "project",
-        projectSchema.parse({ origin: "https://hexmix.app" }),
+        projectSchema.parse({ origin: "https://shop.example" }),
       );
       const agent = await store.insert(
         "agent",
@@ -165,6 +165,7 @@ test(
             "PUT",
             {
               enabled: true,
+              repository: "acme/shop",
               installationId: 42,
               maxMinutes: 5,
               maxCostCents: 50,
@@ -178,6 +179,7 @@ test(
         (
           await request(`/projects/${project.id}/repairs`, "PUT", {
             enabled: true,
+            repository: "acme/shop",
             installationId: 42,
             maxMinutes: 5,
             maxCostCents: 50,
@@ -193,6 +195,7 @@ test(
         (
           await request(`/projects/${project.id}/repairs`, "PUT", {
             enabled: true,
+            repository: "acme/shop",
             installationId: 42,
             maxMinutes: 6,
             maxCostCents: 50,
@@ -329,7 +332,7 @@ test(
         state: "completed",
         repairResult: {
           number: 123,
-          url: "https://github.com/gholtzap/hexmix/pull/123",
+          url: "https://github.com/acme/shop/pull/123",
           commit,
           state: "draft",
         },

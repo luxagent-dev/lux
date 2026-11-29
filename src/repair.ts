@@ -5,11 +5,7 @@ import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
 import type { RepairGithub } from "./repair-github.ts";
-import {
-  repairRepository,
-  repairSettingsSchema,
-  requireRepairRepository,
-} from "./repair-plan.ts";
+import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
 export type RepairRequest = RepairRequestInput & { findingId: string };
@@ -41,8 +37,9 @@ export async function prepareRepair(
     409,
   );
   const project = await store.get("project", finding.projectId);
-  const repository = requireRepairRepository();
-  const settings = repairSettingsSchema.parse(project.repairSettings);
+  const settings = repairSettingsSchema.parse(
+    project.repairSettings || { enabled: false },
+  );
   ensure(settings.enabled, "Enable draft fixes for this project first.", 409);
   const previous = (await store.list("run"))
     .filter((r) => r.repair?.findingId === finding.id)
@@ -83,12 +80,19 @@ export async function prepareRepair(
   }
   const api =
     injected || (await repairGithub(store as PostgresStore, settings));
-  await validateRepairRepository(api);
-  const base = await api(`/repos/${repository}/git/ref/heads/main`);
+  // A new version of an open fix keeps the repository and base branch of its PR.
+  const repository = previous?.repairResult
+    ? previous.repair!.repository
+    : settings.repository!;
+  const repo = await validateRepairRepository(api, repository);
+  const baseBranch =
+    (previous?.repairResult && previous.repair!.baseBranch) ||
+    repo.default_branch;
+  const base = await api(`/repos/${repository}/git/ref/heads/${baseBranch}`);
   if (previous?.repairResult)
     ensure(
       previous.repair!.baseSha === base.object.sha,
-      "Main changed. Review the current base before another fix version.",
+      `${baseBranch} changed. Review the current base before another fix version.`,
       409,
     );
   if (previous?.repairResult) {
@@ -99,7 +103,7 @@ export async function prepareRepair(
       pr.state === "open" &&
         pr.head.sha === previous.repairResult.commit &&
         pr.head.ref === previous.repair!.branch &&
-        pr.base.ref === "main",
+        pr.base.ref === baseBranch,
       "The reviewed PR changed. Reload it before another attempt.",
       409,
     );
@@ -125,6 +129,8 @@ export async function prepareRepair(
     repair: {
       findingId: finding.id,
       repository,
+      baseBranch,
+      workspace: repairWorkspaceConfig(settings),
       baseSha: base.object.sha,
       startSha: previous?.repairResult?.commit || base.object.sha,
       branch: previous?.repair?.branch || `lux/fix-${finding.id}`,
@@ -144,11 +150,9 @@ export async function repairStatus(store: Storage, projectId: string) {
     (r) => r.repair && r.snapshot.project.id === projectId,
   );
   return {
-    settings: {
-      ...(project.repairSettings ||
-        repairSettingsSchema.parse({ enabled: false })),
-      repository: repairRepository(),
-    },
+    settings: repairSettingsSchema.parse(
+      project.repairSettings || { enabled: false },
+    ),
     attempts: runs.map((r) => ({
       id: r.id,
       state: r.state,

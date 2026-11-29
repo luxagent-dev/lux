@@ -54,7 +54,7 @@ export const customerGuide = {
   repairs:
     "Enable draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
   reviewQueue:
-    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} returns open PRs and exact-commit visual evidence. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub. Automatic fixes remain the Hexmix pilot.",
+    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} returns open PRs and exact-commit visual evidence. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub.",
   launchDefaults:
     'PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. Send {} to reset. These apply only to new agents created with POST /setup start:true; explicit agent fields win. Existing agents and guided creation keep their saved settings. Example command: api PUT /account/launch-defaults {"model":"gpt-6-luna","maxCostCents":25}.',
   operations: [
@@ -182,7 +182,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/repairs",
       "credentials",
-      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). At most three automatic attempts per project per day. The repository is the server's LUX_REPAIR_REPOSITORY.",
+      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). At most three automatic attempts per project per day. Required when enabled: repository (owner/name from the connected GitHub app). Optional: startScript (default dev), buildScript, checkScripts (default [test]), sourcePaths (default [src]).",
     ],
     [
       "POST",

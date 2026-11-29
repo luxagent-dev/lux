@@ -65,8 +65,6 @@ const started = performance.now();
 const environment = { ...process.env };
 // A nested Node test context must never turn this real test command into a no-op.
 delete environment.NODE_TEST_CONTEXT;
-// Repair tests use the Hexmix pilot repository as their fixture.
-environment.LUX_REPAIR_REPOSITORY ??= "gholtzap/hexmix";
 const requestedConcurrency = Number(
   process.env.LUX_TEST_CONCURRENCY || Math.min(2, availableParallelism()),
 );

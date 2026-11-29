@@ -18,11 +18,16 @@ import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ensure } from "./domain.ts";
 import {
+  regressionPath,
   repairFilePath,
   repairSubmissionSchema,
-  requireRepairRepository,
+  repairWorkspaceConfig,
 } from "./repair-plan.ts";
-import type { RepairSubmission, RepairPayload } from "./repair-plan.ts";
+import type {
+  RepairSubmission,
+  RepairPayload,
+  RepairWorkspaceConfig,
+} from "./repair-plan.ts";
 
 type Command = { code: number; output: string };
 const environment = () => ({
@@ -40,6 +45,24 @@ const environment = () => ({
         : ".cache/ms-playwright",
     ),
 });
+// Install with the package manager that the repository's lockfile names.
+const installers: [lockfile: string, program: string, args: string[]][] = [
+  [
+    "package-lock.json",
+    "npm",
+    ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+  ],
+  [
+    "npm-shrinkwrap.json",
+    "npm",
+    ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+  ],
+  [
+    "pnpm-lock.yaml",
+    "corepack",
+    ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
+  ],
+];
 function stop(child: ReturnType<typeof spawn>) {
   if (child.pid)
     try {
@@ -80,18 +103,26 @@ export class RepairWorkspace {
     baseSha: string;
     startSha: string;
   };
+  private config: RepairWorkspaceConfig;
   constructor(
-    plan: { id: string; repository: string; baseSha: string; startSha: string },
+    plan: {
+      id: string;
+      repository: string;
+      baseSha: string;
+      startSha: string;
+      workspace?: Partial<RepairWorkspaceConfig>;
+    },
     fixtureRoot?: string,
   ) {
     this.plan = plan;
+    this.config = repairWorkspaceConfig(plan.workspace);
     if (fixtureRoot) this.root = fixtureRoot;
   }
   private async prepare() {
     if (this.ready) return;
     if (!this.root) {
       ensure(
-        this.plan.repository === requireRepairRepository(),
+        /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(this.plan.repository),
         "Unsupported repair repository.",
       );
       this.root = await mkdtemp(join(tmpdir(), "lux-repair-"));
@@ -120,12 +151,14 @@ export class RepairWorkspace {
       await this.command("git", ["checkout", "--detach", this.plan.startSha]);
     }
     this.media = await mkdtemp(join(tmpdir(), "lux-repair-media-"));
-    await this.command("npm", [
-      "ci",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-    ]);
+    const files = await readdir(this.root);
+    const installer = installers.find(([lockfile]) => files.includes(lockfile));
+    ensure(
+      installer,
+      "Draft fixes need a committed package-lock.json, npm-shrinkwrap.json, or pnpm-lock.yaml.",
+      409,
+    );
+    await this.command(installer[1], installer[2]);
     this.ready = true;
   }
   private async command(
@@ -150,7 +183,7 @@ export class RepairWorkspace {
         !/[\\\u0000-\u001f]/.test(path),
       "Invalid repair path.",
     );
-    if (writing) repairFilePath(path);
+    if (writing) repairFilePath(path, this.config.sourcePaths);
     const target = resolve(this.root, path);
     let current = this.root;
     for (const part of path.split("/")) {
@@ -187,7 +220,7 @@ export class RepairWorkspace {
   async write(path: string, content: string, oldText?: string) {
     await this.prepare();
     const file = await this.path(path, true);
-    if (path === "scripts/lux-regression.mts")
+    if (path === regressionPath)
       ensure(
         !this.baseline,
         "The regression check is frozen and must stay unchanged.",
@@ -217,17 +250,15 @@ export class RepairWorkspace {
       await this.command("git", ["restore", "next-env.d.ts"]);
   }
   private latestChecks() {
-    return ["before", "after", "test", "typecheck", "lint:ui"].flatMap(
-      (name) => {
-        const check = this.checks.findLast((item) => item.name === name);
-        if (!check) return [];
-        const output =
-          check.output.length > 4000
-            ? check.output.slice(0, 2000) + "\n…\n" + check.output.slice(-2000)
-            : check.output;
-        return [{ ...check, output }];
-      },
-    );
+    return ["before", "after", ...this.config.checkScripts].flatMap((name) => {
+      const check = this.checks.findLast((item) => item.name === name);
+      if (!check) return [];
+      const output =
+        check.output.length > 4000
+          ? check.output.slice(0, 2000) + "\n…\n" + check.output.slice(-2000)
+          : check.output;
+      return [{ ...check, output }];
+    });
   }
   private async digest() {
     ensure(
@@ -246,8 +277,7 @@ export class RepairWorkspace {
     ).output
       .split("\0")
       .filter(Boolean);
-    if (!paths.includes("scripts/lux-regression.mts"))
-      paths.push("scripts/lux-regression.mts");
+    if (!paths.includes(regressionPath)) paths.push(regressionPath);
     ensure(paths.length <= 20, "A fix can change at most 20 files.");
     const hash = createHash("sha256");
     for (const path of paths.sort()) {
@@ -258,28 +288,32 @@ export class RepairWorkspace {
     return hash.digest("hex");
   }
   private async start() {
-    await this.command("npm", ["run", "build:browser"]);
+    if (this.config.buildScript)
+      await this.command("npm", ["run", this.config.buildScript]);
     const listener = createServer();
     await new Promise<void>((r) => listener.listen(0, "127.0.0.1", r));
     const port = (listener.address() as { port: number }).port;
     await new Promise<void>((r) => listener.close(() => r()));
     const origin = `http://127.0.0.1:${port}`;
-    this.server = spawn(
-      "npm",
-      ["run", "dev", "--", "--hostname", "127.0.0.1", "--port", String(port)],
-      {
-        cwd: this.root,
-        env: { ...environment(), PORT: String(port) },
-        detached: true,
-        stdio: "ignore",
+    this.server = spawn("npm", ["run", this.config.startScript], {
+      cwd: this.root,
+      env: {
+        ...environment(),
+        PORT: String(port),
+        HOST: "127.0.0.1",
+        HOSTNAME: "127.0.0.1",
       },
-    );
+      detached: true,
+      stdio: "ignore",
+    });
     const server = this.server;
     server.on("error", () => {});
     for (let i = 0; i < 120; i++) {
       executionSignal()?.throwIfAborted();
       if (server.exitCode !== null)
-        throw new Error("The repair preview server stopped.");
+        throw new Error(
+          `"npm run ${this.config.startScript}" exited before the app responded.`,
+        );
       try {
         const r = await fetch(origin, {
           signal: AbortSignal.any([
@@ -291,13 +325,15 @@ export class RepairWorkspace {
       } catch {}
       await new Promise((r) => setTimeout(r, 250));
     }
-    throw new Error("The repair preview did not start.");
+    throw new Error(
+      `The app did not respond. Check that "npm run ${this.config.startScript}" serves it on the PORT environment variable.`,
+    );
   }
   async check(phase: "before" | "after") {
     await this.prepare();
     this.checked = "";
     await this.restoreGeneratedTypes();
-    const regression = await this.path("scripts/lux-regression.mts", true);
+    const regression = await this.path(regressionPath, true);
     const hash = createHash("sha256")
       .update(await readFile(regression))
       .digest("hex");
@@ -311,11 +347,11 @@ export class RepairWorkspace {
         .split("\n")
         .filter(Boolean);
       ensure(
-        changed.every((path) => path === "scripts/lux-regression.mts"),
+        changed.every((path) => path === regressionPath),
         "The before check must use unchanged source.",
       );
       if (this.plan.startSha !== this.plan.baseSha) {
-        await this.command("git", ["restore", "scripts/lux-regression.mts"]);
+        await this.command("git", ["restore", regressionPath]);
         await this.command("git", ["checkout", "--detach", this.plan.baseSha]);
         await writeFile(regression, frozen);
       }
@@ -328,8 +364,6 @@ export class RepairWorkspace {
     await mkdir(phaseMedia, { recursive: true });
     let origin = "";
     try {
-      if (phase === "before")
-        await this.command("npm", ["run", "--if-present", "typecheck:scripts"]);
       origin = await this.start();
       const result = await execute(
         this.root,
@@ -337,7 +371,7 @@ export class RepairWorkspace {
         [
           "--import",
           fileURLToPath(new URL("./repair-recording.mjs", import.meta.url)),
-          "scripts/lux-regression.mts",
+          regressionPath,
         ],
         {
           APP_URL: origin,
@@ -389,7 +423,7 @@ export class RepairWorkspace {
         result.code === 0,
         "The regression still fails: " + result.output.slice(-2000),
       );
-      for (const command of ["test", "typecheck", "lint:ui"]) {
+      for (const command of this.config.checkScripts) {
         const checked = await execute(this.root, "npm", ["run", command], {
           APP_URL: origin,
         });
@@ -430,8 +464,7 @@ export class RepairWorkspace {
     ).output
       .split("\0")
       .filter(Boolean);
-    if (!paths.includes("scripts/lux-regression.mts"))
-      paths.push("scripts/lux-regression.mts");
+    if (!paths.includes(regressionPath)) paths.push(regressionPath);
     const files = [];
     for (const path of paths) {
       await this.path(path, true);
@@ -445,7 +478,7 @@ export class RepairWorkspace {
     }
     ensure(
       this.plan.startSha !== this.plan.baseSha ||
-        files.some((f) => f.path !== "scripts/lux-regression.mts"),
+        files.some((f) => f.path !== regressionPath),
       "A source fix is required.",
     );
     const media = {} as RepairPayload["media"];

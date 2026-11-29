@@ -15,7 +15,7 @@ You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, D
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
 - **Pinned CLI tools.** Sandboxes can install checksum-verified `gh`, `stripe`, and `jq`.
 - **Integrations.** Signed webhooks, Slack, Discord, Linear, and GitHub (PR visual review and deployment status).
-- **Draft fixes (pilot).** For one public repository configured by the operator, Lux can open a draft PR with a fix for a confirmed bug and a regression check for it. See [Draft fixes](#draft-fixes).
+- **Draft fixes.** Lux can open a draft PR with a fix and a regression check for a confirmed bug in a project's GitHub repository. See [Draft fixes](#draft-fixes).
 
 ## Quick start: standalone CLI
 
@@ -107,13 +107,17 @@ Agents create accounts and records only through scoped product operations. Lux m
 
 ## Draft fixes
 
-Draft fixes are a pilot. They target a single public GitHub repository that the server operator sets in `LUX_REPAIR_REPOSITORY` (`owner/name`). If that variable is empty, the feature is off. The repository needs:
+Lux can open a draft pull request that fixes a confirmed bug. Set this up per project under **Automatic fixes**:
 
-- a `main` branch
-- `test`, `typecheck`, and `lint:ui` scripts
-- source under `src/` or `browser/`
+1. Connect the Lux GitHub app with Contents and Pull requests write access.
+2. Choose the repository. It must be public. Fixes branch from its default branch.
+3. Tell Lux how to run the app:
+   - **Start script**: the `package.json` script that serves the app on the `PORT` environment variable (default `dev`).
+   - **Build script**: optional; runs before each start.
+   - **Check scripts**: scripts that must pass after the fix (default `test`).
+   - **Source folders**: folders the fix may change (default `src`).
 
-Lux writes a regression check first, which must fail before the fix and pass after it. The fix is then opened as a draft PR with before and after media. Lux never merges.
+The repository needs a committed `package-lock.json` or `pnpm-lock.yaml`, and Playwright as a dev dependency. Lux first writes `scripts/lux-regression.mts`, a browser check that must fail before the fix and pass after it. It then opens a draft PR with before and after recordings. Lux never merges.
 
 ## Hosted deployment
 
