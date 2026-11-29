@@ -174,9 +174,9 @@ export function modelRates(model: ModelId, now = Date.now()) {
   const price = MODELS[model];
   // Published introductory prices expire without requiring a catalog release.
   const increase = ["gemini-4-carbon", "gemini-4-argon"].includes(model)
-    ? "2026-12-01T00:00:00-08:00"
+    ? "2026-12-01T00:00:00Z"
     : ["gemini-3.8-flash", "gemini-3.6-flash"].includes(model)
-      ? "2027-01-01T00:00:00-08:00"
+      ? "2027-01-01T00:00:00Z"
       : undefined;
   const multiplier = increase && now >= Date.parse(increase) ? 2 : 1;
   return {
