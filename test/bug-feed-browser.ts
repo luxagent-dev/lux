@@ -8,6 +8,28 @@ import { join } from "node:path";
 import { chromium, webkit } from "playwright";
 import type { RequestListener } from "node:http";
 import { createLux } from "./local-server.ts";
+import type { Locator, Page } from "playwright";
+// A tooltip must sit beside the control it names, not beside a wrapper.
+async function tooltipBeside(page: Page, control: Locator, label: string) {
+  const tip = page.locator("[role=tooltip]").filter({ hasText: label });
+  await tip.waitFor({ state: "visible" });
+  // Wait past open and collapse animations, then measure the settled layout.
+  await page.waitForTimeout(700);
+  const [a, b] = await Promise.all([control.boundingBox(), tip.boundingBox()]);
+  assert(a && b, `${label} control and tooltip must be visible.`);
+  const gapX = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), 0);
+  const gapY = Math.max(b.y - (a.y + a.height), a.y - (b.y + b.height), 0);
+  const overlaps =
+    b.x < a.x + a.width &&
+    a.x < b.x + b.width &&
+    b.y < a.y + a.height &&
+    a.y < b.y + b.height;
+  assert(!overlaps, `${label} tooltip must not cover its control.`);
+  assert(
+    Math.max(gapX, gapY) <= 12,
+    `${label} tooltip must sit beside its control; gap ${gapX}x${gapY}.`,
+  );
+}
 import { agentSchema, projectSchema } from "../src/domain.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-feed-"));
 const engine =
@@ -126,6 +148,26 @@ try {
       await page.goto(app.origin);
       await page.getByRole("heading", { name: finding.title }).waitFor();
       assert.equal(await page.locator(".bug-feed-item").count(), 2);
+      if (width > 768) {
+        const collapse = page.getByRole("button", {
+          name: "Collapse sidebar",
+          exact: true,
+        });
+        await collapse.hover();
+        await tooltipBeside(page, collapse, "Collapse sidebar");
+        await collapse.click();
+        const expand = page.getByRole("button", {
+          name: "Expand sidebar",
+          exact: true,
+        });
+        await expand.hover();
+        await tooltipBeside(page, expand, "Expand sidebar");
+        await expand.click();
+        await page.mouse.move(width - 1, 1);
+        await page
+          .getByRole("button", { name: "Collapse sidebar", exact: true })
+          .waitFor();
+      }
       const currentCard = page.locator(`[data-finding-id="${finding.id}"]`);
       await page.screenshot({
         path: `${output}/${width}-${colorScheme}-verification.png`,
@@ -247,6 +289,29 @@ try {
       await dialog
         .getByText("Recording temporarily unavailable.", { exact: true })
         .waitFor();
+      await page.waitForTimeout(700);
+      assert.equal(
+        await page
+          .locator("[role=tooltip]")
+          .filter({ hasText: /^Close$/ })
+          .isVisible(),
+        false,
+        "Opening a dialog must not show its close tooltip.",
+      );
+      assert.equal(
+        await dialog
+          .getByRole("button", { name: "Close", exact: true })
+          .count(),
+        0,
+        "The reproduction dialog closes from its heading button only.",
+      );
+      const closeControl = dialog.getByRole("button", {
+        name: "Close Reproduction",
+        exact: true,
+      });
+      await closeControl.hover();
+      await tooltipBeside(page, closeControl, "Close");
+      await page.mouse.move(1, 1);
       assert.equal(
         await page.locator(".bug-feed-item").first().getAttribute("data-read"),
         "false",
@@ -306,7 +371,17 @@ try {
         ...reproductionReport,
         contrastProof,
       });
-      await page.getByRole("button", { name: "Close", exact: true }).click();
+      const reviewFix = page
+        .getByRole("dialog")
+        .getByRole("link", { name: /^Review (fix|report)$/ });
+      assert.equal(
+        await reviewFix.evaluate((e) => getComputedStyle(e).backgroundColor),
+        "rgb(237, 237, 238)",
+        "The review link is the dialog's primary button.",
+      );
+      await page
+        .getByRole("button", { name: "Close Reproduction", exact: true })
+        .click();
       await page.waitForFunction(
         () =>
           document.activeElement?.textContent?.trim() === "Watch reproduction",
