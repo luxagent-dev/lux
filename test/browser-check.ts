@@ -90,7 +90,7 @@ try {
     await page.keyboard.press("Tab");
     await trigger.focus();
     const tooltip = page.getByRole("tooltip", {
-      name: "Toggle sidebar",
+      name: state === "collapsed" ? "Expand sidebar" : "Collapse sidebar",
       exact: true,
     });
     await tooltip.waitFor({ state: "visible" });

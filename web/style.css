@@ -2186,7 +2186,7 @@ textarea,
 }
 
 .control-tooltip:not([data-dismissed]):hover > [role="tooltip"],
-.control-tooltip:not([data-dismissed]):focus-within > [role="tooltip"] {
+.control-tooltip:not([data-dismissed]):has(:focus-visible) > [role="tooltip"] {
   display: block;
 }
 
@@ -3723,6 +3723,14 @@ textarea,
   display: grid;
   gap: 8px;
 }
+.finding-fix-first {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.finding-fix-first .repair-panel {
+  margin-bottom: 0;
+}
 .run-findings-list,
 .run-finding-detail {
   display: none;
@@ -4276,6 +4284,18 @@ details.command-result:not([open]) > pre {
   width: 16px;
   height: 16px;
   stroke-width: 1px;
+}
+/* The reproduction dialog's only footer action is its primary next step. */
+.dialog-footer .fix-review-link {
+  min-height: 36px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-weight: 500;
+  color: #171719;
+  background: #ededee;
+}
+.dialog-footer .fix-review-link:hover {
+  background: #ffffff;
 }
 .unread-dot {
   position: absolute;
