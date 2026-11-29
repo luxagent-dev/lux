@@ -19,6 +19,7 @@ import {
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
+import { findingReviewLabel } from "../src/finding-reading.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import {
   BugFeed,
@@ -3037,6 +3038,9 @@ function RunView(
   const confirmedCount = detail.findings.filter(
     (finding) => finding.status === "confirmed",
   ).length;
+  const unconfirmedCount = detail.findings.filter((finding) =>
+    unconfirmedStatuses.includes(finding.status),
+  ).length;
   const outcome =
     run.fixCheck || run.nativeCheck
       ? run.snapshot.agent.regression
@@ -3055,20 +3059,22 @@ function RunView(
                     ? "Fix check completed"
                     : "Checking the fix"
       : confirmedCount
-        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}`
-        : run.state === "completed"
-          ? "No confirmed bugs found"
-          : run.state === "failed"
-            ? "Testing failed"
-            : run.state === "blocked"
-              ? "Testing blocked"
-              : run.state === "stopped"
-                ? "Testing stopped"
-                : run.state === "queued"
-                  ? "Waiting to start"
-                  : run.state === "paused"
-                    ? "Testing paused"
-                    : "Testing in progress";
+        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} suspected` : ""}`
+        : run.state === "completed" && unconfirmedCount
+          ? `${unconfirmedCount} suspected ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
+          : run.state === "completed"
+            ? "No confirmed bugs found"
+            : run.state === "failed"
+              ? "Testing failed"
+              : run.state === "blocked"
+                ? "Testing blocked"
+                : run.state === "stopped"
+                  ? "Testing stopped"
+                  : run.state === "queued"
+                    ? "Waiting to start"
+                    : run.state === "paused"
+                      ? "Testing paused"
+                      : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     !terminal &&
@@ -3876,15 +3882,11 @@ function RunOverview({
         <Collapsible.Root
           className="run-disclosure"
           data-run-disclosure="observations"
-          open={disclosures.observations || false}
+          open={disclosures.observations ?? true}
           onOpenChange={(open) => setDisclosure("observations", open)}
         >
           <Collapsible.DefaultTrigger>
-            {suspected.length + pending.length}{" "}
-            {suspected.length + pending.length === 1
-              ? "observation"
-              : "observations"}{" "}
-            awaiting verification
+            Suspected bugs
           </Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel>
             {[...suspected, ...pending].map((finding) => (
@@ -4179,6 +4181,8 @@ function FindingAttachments({
   );
 }
 
+const unconfirmedStatuses = ["suspected", "candidate", "unresolved"];
+
 function FindingSummaryCard({
   finding,
   detail,
@@ -4192,10 +4196,14 @@ function FindingSummaryCard({
         <h3>
           <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
         </h3>
-        <StatusBadge value={finding.severity} />
-        {finding.status === "suspected" ? (
-          <StatusBadge value="suspected" />
-        ) : null}
+        <span className="finding-summary-badges">
+          <StatusBadge value={finding.severity} />
+          {finding.status === "suspected" ? (
+            <StatusBadge value="suspected" />
+          ) : finding.status !== "confirmed" ? (
+            <StatusBadge value="awaiting_verification" />
+          ) : null}
+        </span>
       </div>
       <p>{finding.impact || finding.actual}</p>
       <FindingEvidence
@@ -4204,13 +4212,8 @@ function FindingSummaryCard({
         expired={detail.evidenceExpired}
       />
       <div className="finding-summary-footer">
-        <span className="hint">
-          {finding.status === "confirmed"
-            ? "Confirmed"
-            : "Awaiting verification"}
-        </span>
         <Link className="finding-review-link" href={`#finding/${finding.id}`}>
-          Review finding
+          {findingReviewLabel(finding)}
         </Link>
       </div>
     </section>

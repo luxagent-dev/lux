@@ -922,6 +922,13 @@ pre {
   justify-content: space-between;
   gap: 16px;
 }
+.finding-summary-badges {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .finding-summary h3,
 .finding-summary p {
   margin: 0;
@@ -3639,7 +3646,7 @@ textarea,
 .finding-summary-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 16px;
 }
 

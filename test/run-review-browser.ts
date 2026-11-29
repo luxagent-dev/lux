@@ -95,20 +95,48 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
-      .getByRole("heading", { name: "2 confirmed bugs", exact: true })
+      .getByRole("heading", {
+        name: "2 confirmed bugs, 1 suspected",
+        exact: true,
+      })
       .waitFor();
-    assert.equal(
-      await page
-        .getByRole("heading", { name: "Coupon may be ignored" })
-        .count(),
-      0,
-    );
-    await page
-      .getByRole("button", { name: "1 observation awaiting verification" })
-      .click();
+    // Suspected bugs are listed open, under a plain heading, without a click.
+    const suspectedToggle = page.getByRole("button", {
+      name: "Suspected bugs",
+      exact: true,
+    });
+    assert.equal(await suspectedToggle.getAttribute("aria-expanded"), "true");
     await page
       .getByRole("heading", { name: "Coupon may be ignored" })
       .waitFor();
+    const coupon = page
+      .locator(".finding-summary")
+      .filter({ hasText: "Coupon may be ignored" });
+    // Suspected bugs are not verified, so they open to the report, as in the feed.
+    assert.equal(
+      await coupon
+        .getByRole("link", { name: "Review report", exact: true })
+        .count(),
+      1,
+    );
+    assert.equal(await page.getByText("Awaiting verification").count(), 0);
+    assert.equal(await page.getByText("Review finding").count(), 0);
+    // Severity and status sit together at the right edge of the row.
+    const badges = await coupon.evaluate((card) => {
+      const heading = card.querySelector(".finding-summary-heading")!;
+      const group = heading.querySelector(".finding-summary-badges")!;
+      const labels = [...group.querySelectorAll(".badge")].map(
+        (badge) => badge.textContent,
+      );
+      return {
+        labels,
+        gap:
+          heading.getBoundingClientRect().right -
+          group.getBoundingClientRect().right,
+      };
+    });
+    assert.deepEqual(badges.labels, ["High", "Suspected"]);
+    assert(Math.abs(badges.gap) <= 1, `Badges end ${badges.gap}px early`);
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth,
@@ -135,7 +163,7 @@ try {
     assert.equal(
       await summary
         .getByRole("link", {
-          name: width >= 1100 ? "Open full report" : "Review finding",
+          name: width >= 1100 ? "Open full report" : "Review fix",
           exact: true,
         })
         .getAttribute("href"),
@@ -216,7 +244,7 @@ try {
       const review = page
         .locator(".finding-summary")
         .filter({ hasText: "Cart total does not update" })
-        .getByRole("link", { name: "Review finding", exact: true });
+        .getByRole("link", { name: "Review fix", exact: true });
       await review.scrollIntoViewIfNeeded();
       const top = await page.evaluate(() => window.scrollY);
       assert(top > 0);
@@ -231,7 +259,10 @@ try {
         .getByRole("link", { name: "Back to run", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "2 confirmed bugs", exact: true })
+        .getByRole("heading", {
+          name: "2 confirmed bugs, 1 suspected",
+          exact: true,
+        })
         .waitFor();
       await page.waitForFunction(
         (expected) => Math.abs(window.scrollY - expected) <= 3,
@@ -567,7 +598,41 @@ try {
   await app.store.remove("finding", finding.id);
   for (const item of app.store.list("finding"))
     await app.store.remove("finding", item.id);
+  const unconfirmed = app.store.insert("finding", {
+    projectId: project.id,
+    runId: run.id,
+    title: "Saved card may be charged twice",
+    impact: "A customer could pay twice for one order.",
+    severity: "medium",
+    surface: "https://example.com/checkout",
+    expected: "One charge.",
+    actual: "Two pending charges appear.",
+    steps: "Pay with a saved card and refresh.",
+    basis: "Observed once.",
+    evidenceIds: [],
+    status: "suspected",
+    fingerprint: "double-charge",
+  });
   const page = await newPage();
+  await page.goto(`${app.origin}/#run/${run.id}`);
+  // A completed run with only suspected bugs must not claim it found nothing.
+  await page
+    .getByRole("heading", { name: "1 suspected bug to review", exact: true })
+    .waitFor();
+  assert.equal(
+    await page
+      .getByRole("heading", { name: "No confirmed bugs found" })
+      .count(),
+    0,
+  );
+  // Without a suggested fix the link names the report, not a fix.
+  await page
+    .locator(".finding-summary")
+    .filter({ hasText: unconfirmed.title })
+    .getByRole("link", { name: "Review report", exact: true })
+    .waitFor();
+  await app.store.remove("finding", unconfirmed.id);
+  await page.goto("about:blank");
   await page.goto(`${app.origin}/#run/${run.id}`);
   await page
     .getByRole("heading", { name: "No confirmed bugs found", exact: true })

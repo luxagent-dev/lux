@@ -13,7 +13,7 @@ import {
   IconVideoOutline18 as Video,
 } from "nucleo-ui-essential-outline-18";
 import type { Evidence, Finding } from "../src/domain.ts";
-import { failureSurface } from "../src/finding-reading.ts";
+import { failureSurface, findingReviewLabel } from "../src/finding-reading.ts";
 import type { RequestFn } from "./model.ts";
 import { DialogFrame, StatusBadge } from "./ui.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
@@ -33,11 +33,6 @@ export type BugFeedItem = Pick<
   status?: Finding["status"];
   actual?: string;
 };
-function reviewLabel(item?: Pick<BugFeedItem, "status" | "suggestedFix">) {
-  return item?.suggestedFix && item.status !== "suspected"
-    ? "Review fix"
-    : "Review report";
-}
 type Reproduction = {
   finding: {
     id: string;
@@ -309,7 +304,7 @@ export function FindingReports({
                         className="fix-review-link"
                         href={`#finding/${item.id}`}
                       >
-                        {reviewLabel(item)}
+                        {findingReviewLabel(item)}
                         <Right strokeWidth={1} />
                       </a>
                     </div>
@@ -338,7 +333,9 @@ export function FindingReports({
                 href={`#finding/${viewer.id}`}
                 onClick={() => setViewer(null)}
               >
-                {reviewLabel(items.find((item) => item.id === viewer.id))}
+                {findingReviewLabel(
+                  items.find((item) => item.id === viewer.id),
+                )}
               </a>
             }
           >
