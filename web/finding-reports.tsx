@@ -15,7 +15,7 @@ import {
 import type { Evidence, Finding } from "../src/domain.ts";
 import { failureSurface } from "../src/finding-reading.ts";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, StatusBadge } from "./ui.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
 export type BugFeedItem = Pick<
   Finding,
@@ -163,6 +163,10 @@ export function FindingReports({
     if (viewer?.state === "ready") void markRead(viewer.id);
   }, [viewer]);
   const groups = new Map<string, { label: string; items: BugFeedItem[] }>();
+  const severityRank = (item: BugFeedItem) =>
+    variant === "feed"
+      ? ["critical", "high", "medium", "low"].indexOf(item.severity || "") >>> 0
+      : 0;
   for (const item of [...items].sort(
     (a, b) =>
       b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
@@ -172,6 +176,9 @@ export function FindingReports({
       groups.set(key, { label: dayLabel(item.createdAt, timeZone), items: [] });
     groups.get(key)!.items.push(item);
   }
+  // Within a day, the feed puts the most severe fixes first.
+  for (const group of groups.values())
+    group.items.sort((a, b) => severityRank(a) - severityRank(b));
   const DayHeading = variant === "inbox" ? "h2" : "h3";
   const ItemHeading = variant === "inbox" ? "h3" : "h2";
   return (
@@ -209,6 +216,16 @@ export function FindingReports({
                 >
                   <div className="finding-report-top">
                     {selection?.render(item)}
+                    {variant === "feed" && !read ? (
+                      <span
+                        className="unread-dot"
+                        role="img"
+                        aria-label="Unread"
+                      />
+                    ) : null}
+                    {variant === "feed" && item.severity ? (
+                      <StatusBadge value={item.severity} />
+                    ) : null}
                     {target.href ? (
                       <a
                         className="fix-page-url"
@@ -222,7 +239,7 @@ export function FindingReports({
                       <span className="fix-page-url">{target.label}</span>
                     )}
                     <div className="finding-report-tools">
-                      {!read ? (
+                      {variant === "inbox" && !read ? (
                         <span
                           className="unread-dot"
                           role="img"

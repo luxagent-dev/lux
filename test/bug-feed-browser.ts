@@ -179,12 +179,6 @@ try {
         ),
         false,
       );
-      const searchToggle = page.getByRole("button", {
-        name: "Search",
-        exact: true,
-      });
-      await searchToggle.focus();
-      await page.keyboard.press("Enter");
       const search = page.getByRole("searchbox", {
         name: "Search fixes",
         exact: true,
@@ -193,18 +187,12 @@ try {
       await page
         .getByText("No fixes match these filters.", { exact: true })
         .waitFor();
-      await searchToggle.click();
       await page.screenshot({
         path: `${output}/${width}-${colorScheme}-active-search.png`,
         animations: "disabled",
       });
       assert(await search.isVisible(), "An active query must stay visible.");
       assert.equal(await search.inputValue(), "no matching delivery address");
-      assert.equal(await searchToggle.getAttribute("aria-expanded"), "true");
-      assert(
-        await search.evaluate((input) => document.activeElement === input),
-        "Search focuses the active query instead of hiding it.",
-      );
       const searchReport = await checkPage(page, policy);
       reports.push({
         width,
@@ -214,9 +202,7 @@ try {
       });
       await search.fill("");
       await page.getByRole("heading", { name: finding.title }).waitFor();
-      assert(await search.isVisible(), "Clearing keeps the editor open.");
-      await searchToggle.click();
-      assert(await search.isHidden(), "An empty search can collapse.");
+      assert(await search.isVisible(), "The search field stays visible.");
       const report = await checkPage(page, policy);
       reports.push({ width, colorScheme, ...report });
       await page.screenshot({
@@ -330,6 +316,117 @@ try {
         0,
       );
       assert.deepEqual(errors, []);
+      await page.close();
+    }
+  const urgent = app.store.insert("finding", {
+    ...finding,
+    title: "Expired card confirms the order",
+    impact: "Orders are confirmed without payment.",
+    severity: "high",
+    surface: "https://example.com/checkout",
+    fingerprint: "expired-card",
+  });
+  const minor = app.store.insert("finding", {
+    ...finding,
+    title: "Promo error stays after clearing the code",
+    impact: "Customers think a valid order has a problem.",
+    severity: "low",
+    surface: "https://example.com/cart",
+    fingerprint: "promo-error",
+  });
+  app.store.update("finding", finding.id, {
+    readBy: { "local-test": new Date().toISOString() },
+  });
+  for (const width of [390, 1440])
+    for (const colorScheme of ["dark", "light"] as const) {
+      const page = await browser.newPage({
+        viewport: { width, height: 960 },
+        colorScheme,
+      });
+      await page.goto(app.origin);
+      const today = page
+        .locator(".bug-feed-day")
+        .filter({ has: page.getByText("Today", { exact: true }) });
+      await today.getByRole("heading", { name: urgent.title }).waitFor();
+      const items = today.locator(".bug-feed-item");
+      assert.deepEqual(await items.locator("h2").allTextContents(), [
+        urgent.title,
+        finding.title,
+        minor.title,
+      ]);
+      const rows = await items.evaluateAll((articles) =>
+        articles.map((article) => {
+          const top = article.querySelector(".finding-report-top")!;
+          const badge = top.querySelector(".badge");
+          const url = top.querySelector(".fix-page-url")!;
+          const dot = top.querySelector(".unread-dot");
+          const box = (element: Element | null) =>
+            element ? element.getBoundingClientRect() : null;
+          return {
+            severity: badge?.textContent,
+            badgeBeforeUrl:
+              !!badge &&
+              !!(
+                badge.compareDocumentPosition(url) &
+                Node.DOCUMENT_POSITION_FOLLOWING
+              ),
+            dotLeftOfBadge: dot
+              ? box(dot)!.right <= box(badge)!.left
+              : undefined,
+            titleLeft: Math.round(box(article.querySelector("h2"))!.left),
+            badgeLeft: Math.round(box(badge)!.left),
+          };
+        }),
+      );
+      assert.deepEqual(
+        rows.map((row) => row.severity),
+        ["High", "Medium", "Low"],
+      );
+      assert(rows.every((row) => row.badgeBeforeUrl));
+      assert.deepEqual(
+        rows.map((row) => row.dotLeftOfBadge),
+        [true, undefined, true],
+        "Unread items show the dot before the severity badge.",
+      );
+      assert.equal(
+        new Set(rows.flatMap((row) => [row.titleLeft, row.badgeLeft])).size,
+        1,
+        "Read and unread items share one left edge.",
+      );
+      const search = page.getByRole("searchbox", {
+        name: "Search fixes",
+        exact: true,
+      });
+      assert(await search.isVisible(), "The search field is always visible.");
+      assert.equal(
+        await page.getByRole("button", { name: "Search", exact: true }).count(),
+        0,
+      );
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth > innerWidth,
+        ),
+        false,
+      );
+      reports.push({
+        width,
+        colorScheme,
+        state: "severity order",
+        ...(await checkPage(page, policy)),
+      });
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}-severity.png`,
+        fullPage: true,
+      });
+      await search.fill("Promo");
+      await page.waitForFunction(
+        () => document.querySelectorAll(".bug-feed-item").length === 1,
+      );
+      await page.getByRole("heading", { name: minor.title }).waitFor();
+      await search.fill("");
+      await page.waitForFunction(
+        () => document.querySelectorAll(".bug-feed-item").length === 4,
+      );
       await page.close();
     }
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
