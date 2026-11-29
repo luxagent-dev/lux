@@ -57,7 +57,9 @@ import {
   IconBugOutline18 as BugIcon,
   IconChevronLeftOutline18 as CaretLeftIcon,
   IconClipboardOutline18 as ClipboardTextIcon,
+  IconGauge3Outline18 as UsageIcon,
   IconGear2Outline18 as GearIcon,
+  IconInboxArrowDownOutline18 as InboxIcon,
   IconLockOutline18 as KeyIcon,
   IconTasks2Outline18 as ListChecksIcon,
   IconMagnifierOutline18 as MagnifyingGlassIcon,
@@ -206,7 +208,11 @@ const LinearFindingDialog = lazy(() =>
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: RobotIcon },
+  { path: "runs", label: "Runs", icon: ListChecksIcon },
+  { path: "findings", label: "All findings", icon: InboxIcon },
 ] as const;
+// The mobile bar has room for two destinations beside Command and More.
+const mobileBarItems = navigationItems.slice(0, 2);
 
 type DialogName =
   | "command"
@@ -748,7 +754,7 @@ export function Dashboard({
   const section =
     route.name === "run"
       ? "runs"
-      : ["finding", "findings"].includes(route.name)
+      : route.name === "finding"
         ? "feed"
         : route.name === "agent"
           ? "agents"
@@ -1208,7 +1214,7 @@ function WorkspaceSidebar({
   section: string;
   children: ReactNode;
 }) {
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile, open } = useSidebar();
   const go = (path: string) => {
     navigate(path);
     if (isMobile) setOpenMobile(false);
@@ -1250,7 +1256,10 @@ function WorkspaceSidebar({
             <div className="workspace-actions">{children}</div>
           </Sidebar.MenuItem>
         </Sidebar.Menu>
-        <ControlTooltip label="Toggle sidebar" portal>
+        <ControlTooltip
+          label={open ? "Collapse sidebar" : "Expand sidebar"}
+          portal
+        >
           <Sidebar.Trigger />
         </ControlTooltip>
       </Sidebar.Footer>
@@ -1284,23 +1293,13 @@ function workspaceSettingsActions(
         ]
       : []),
     {
-      label: "Run history",
-      icon: <ListChecksIcon />,
-      select: () => navigate("runs"),
-    },
-    {
-      label: "All findings",
-      icon: <BugIcon />,
-      select: () => navigate("findings"),
-    },
-    {
       label: "Pull requests",
       icon: <ClipboardTextIcon />,
       select: () => navigate("reviews"),
     },
     {
       label: "Usage and billing",
-      icon: <ListChecksIcon />,
+      icon: <UsageIcon />,
       select: () => navigate("usage"),
     },
     {
@@ -1436,6 +1435,7 @@ function MobileNavigation({
                   className="mobile-menu-row"
                   key={item.path}
                   type="button"
+                  aria-current={section === item.path ? "page" : undefined}
                   onClick={() => go(item.path)}
                 >
                   <item.icon />
@@ -1453,7 +1453,7 @@ function MobileNavigation({
           )}
         </div>
         <div className="mobile-menu-bar">
-          {navigationItems.slice(0, 3).map((item) => (
+          {mobileBarItems.map((item) => (
             <button
               key={item.path}
               type="button"
@@ -2528,6 +2528,19 @@ function FindingView({
           finding={finding}
           evidence={runDetail?.evidence}
           evidenceExpired={runDetail?.evidenceExpired}
+          fix={
+            canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
+              <DeferredContent>
+                <Repairs
+                  key={finding.id}
+                  projectId={finding.projectId}
+                  findingId={finding.id}
+                  request={request}
+                  onChange={() => void refresh(true)}
+                />
+              </DeferredContent>
+            ) : null
+          }
         >
           {evidenceState.state === "failed" ? (
             <div role="alert">
@@ -2585,17 +2598,6 @@ function FindingView({
                 setLinearOpen(false);
                 clearResumeLinearFinding();
               }}
-            />
-          </DeferredContent>
-        ) : null}
-        {canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
-          <DeferredContent>
-            <Repairs
-              key={finding.id}
-              projectId={finding.projectId}
-              findingId={finding.id}
-              request={request}
-              onChange={() => void refresh(true)}
             />
           </DeferredContent>
         ) : null}
@@ -3133,7 +3135,7 @@ function RunView(
           >
             Run details
           </Button>
-          {(run.state === "completed" ||
+          {(["completed", "failed"].includes(run.state) ||
             (run.state === "blocked" && terminal)) &&
           !run.fixCheck &&
           !run.nativeCheck &&
@@ -3202,7 +3204,7 @@ function RunView(
               render={<Button variant="secondary">More</Button>}
             />
             <DropdownMenu.Content align="end">
-              {run.state === "completed" &&
+              {["completed", "failed"].includes(run.state) &&
               !run.fixCheck &&
               !run.nativeCheck &&
               state.agents.some((agent) => agent.id === run.agentId) ? (
@@ -3261,19 +3263,16 @@ function RunView(
           {resumeBlocker && resumeBlocker !== run.error ? (
             <p>{resumeBlocker}</p>
           ) : null}
-          <div className="actions">
-            <Button variant="secondary" onClick={() => setRunTab("activity")}>
-              Review activity
-            </Button>
-            {state.agents.some((agent) => agent.id === run.agentId) ? (
+          {state.agents.some((agent) => agent.id === run.agentId) ? (
+            <div className="actions">
               <Button
                 variant="secondary"
                 onClick={() => openEditor({ type: "agent", id: run.agentId })}
               >
                 Review agent settings
               </Button>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </section>
       ) : null}
       {detail.resources.length ||
@@ -3803,6 +3802,11 @@ function RunOverview({
       {run.stopReason &&
       (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
+      ) : null}
+      {run.state === "failed" && !findings.length ? (
+        <p className="hint">
+          No findings. This run failed before it reported anything.
+        </p>
       ) : null}
       {confirmed.length ? (
         <div className="run-findings-workspace">
