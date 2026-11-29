@@ -15,7 +15,8 @@ if (
   const name =
     namespace +
     createHash("sha256").update(process.argv[1]).digest("hex").slice(0, 16);
-  const admin = new Pool({ connectionString: source.toString(), max: 1 });
+  const controlURL = source.toString();
+  const admin = new Pool({ connectionString: controlURL, max: 1 });
   try {
     await admin.query(`CREATE DATABASE ${name}`);
   } finally {
@@ -26,4 +27,19 @@ if (
   process.env.LUX_TEST_DATABASE_URL = source.toString();
   process.env.DATABASE_URL = source.toString();
   // Fixtures initialize their own schemas; do not replay migrations here.
+  // Release a completed file's database before its process exits. The parent
+  // still removes the namespace after a forced exit or interrupted suite.
+  process.once("beforeExit", () => {
+    void (async () => {
+      const cleanup = new Pool({ connectionString: controlURL, max: 1 });
+      try {
+        await cleanup.query(`DROP DATABASE ${name} WITH (FORCE)`);
+      } finally {
+        await cleanup.end();
+      }
+    })().catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+  });
 }

@@ -1,5 +1,6 @@
 // Failures: concurrent files share database locks, failure is swallowed, cleanup
-// drops the source database, or an interrupted suite leaves temporary databases.
+// drops the source database, finished files retain databases, or an interrupted
+// suite leaves temporary databases.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -76,6 +77,22 @@ test('${name}', async () => {
   } finally { await pool.end(); }
 });`,
         );
+      await writeFile(
+        join(root, "test/checker.test.ts"),
+        `
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Pool} from 'pg';
+import {writeFile} from 'node:fs/promises';
+test('finished files release their databases before another file starts', async () => {
+  const pool = new Pool({connectionString: process.env.LUX_TEST_DATABASE_URL});
+  try {
+    const {rows} = await pool.query('SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [process.env.LUX_TEST_DATABASE_NAMESPACE]);
+    await writeFile('checker.json', JSON.stringify(rows));
+    assert(rows.length <= 2, 'Finished files retained their databases');
+  } finally { await pool.end(); }
+});`,
+      );
       for (const outcome of ["pass", "fail", "cancel"]) {
         const failure = outcome === "fail";
         for (const name of ["first", "second"])
@@ -83,6 +100,7 @@ test('${name}', async () => {
         const env: NodeJS.ProcessEnv = {
           ...process.env,
           LUX_TEST_CONCURRENCY: "2",
+          LUX_TEST_SEED: "2",
           DELIBERATE_CI_FAILURE: failure ? "1" : "",
           DELIBERATE_CI_CANCEL: outcome === "cancel" ? "1" : "",
         };
@@ -96,6 +114,7 @@ test('${name}', async () => {
             "unit",
             "test/first.test.ts",
             "test/second.test.ts",
+            "test/checker.test.ts",
           ],
           { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] },
         );
@@ -148,6 +167,12 @@ test('${name}', async () => {
           ),
         );
         assert.notEqual(first.name, second.name);
+        if (outcome !== "cancel") {
+          const live = JSON.parse(
+            await readFile(join(root, "checker.json"), "utf8"),
+          );
+          assert(live.length <= 2, "Only active files may retain databases");
+        }
         if (outcome !== "cancel")
           assert(
             Math.max(first.start, second.start) <
