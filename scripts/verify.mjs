@@ -38,7 +38,9 @@ const hosted = [
 const browser = [
   ["bun", ["run", "build:local"]],
   ["bun", ["run", "test:browser"]],
-  ["node", ["test/traces-browser.ts"]],
+  ...(process.env.LUX_CI_TRACE_LANE === "unit"
+    ? []
+    : [["node", ["test/traces-browser.ts"]]]),
 ];
 const worker = [
   engine,
@@ -168,8 +170,6 @@ async function workerLane(hostedChecks) {
   if (failureCode || !localWorker) return;
   // Build the image in parallel, then release the hosted browser lane's CPU
   // and memory before starting real browser workers on the same runner.
-  await hostedChecks;
-  if (failureCode) return;
   const image = execFileSync(
     engine,
     [
@@ -181,16 +181,32 @@ async function workerLane(hostedChecks) {
     ],
     { encoding: "utf8", timeout: 10000 },
   ).trim();
-  // This fixture owns an isolated schema and only consumes the worker image.
-  // Service-restart checks stay in local.ts after every lane has completed.
-  await run([
-    "node",
-    ["test/local-infrastructure.ts"],
-    {
-      LUX_RUNTIME: "local",
-      LUX_WORKER_IMAGE: image,
-    },
-  ]);
+  const archive =
+    process.env.LUX_CI_WORKER_EXPORT === "true"
+      ? run([
+          engine,
+          ["save", "--format", "oci-archive", "-o", "worker.oci", image],
+        ])
+      : Promise.resolve();
+  const nativeChecks = (async () => {
+    await hostedChecks;
+    if (failureCode) return;
+    // This fixture owns an isolated schema and only consumes the worker image.
+    // Service-restart checks stay in local.ts after every lane has completed.
+    await run([
+      "node",
+      ["test/local-infrastructure.ts"],
+      { LUX_RUNTIME: "local", LUX_WORKER_IMAGE: image },
+    ]);
+  })();
+  // Export is independent of validation, but both must finish successfully.
+  // run() cancels sibling process groups and preserves the first failure.
+  await Promise.all([archive, nativeChecks]);
+  if (process.env.LUX_CI_WORKER_EXPORT === "true" && !failureCode)
+    await writeFile(
+      "test-results/prepared-worker.json",
+      JSON.stringify({ sha: sourceSha, image }),
+    );
 }
 let lanes = [];
 try {
@@ -224,7 +240,18 @@ try {
         workerLane(hostedChecks),
       );
     }
-    if (suite === "unit") lanes.push(run(tests));
+    if (suite === "unit")
+      lanes.push(
+        sequence([
+          tests,
+          ...(process.env.LUX_CI_TRACE_LANE === "unit"
+            ? [
+                ["bun", ["run", "build:local"]],
+                ["node", ["test/traces-browser.ts"]],
+              ]
+            : []),
+        ]),
+      );
     if (suite === "browser") lanes.push(sequence(browser));
     await Promise.all(lanes);
     if (suite === "all" && !failureCode) {
