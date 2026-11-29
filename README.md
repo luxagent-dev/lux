@@ -2,7 +2,26 @@
 
 Create a software test agent with a specific assignment. Run it against a browser screen, HTTP endpoint, or MCP tool. Pause, resume, guide, or stop it. Review confirmed findings with the recorded evidence.
 
-Lux uses **gpt-5.6-luna only** through the OpenAI Agents API. Each run has one explorer. A candidate starts a separate, visible verification session. Agents cannot create subagents.
+Each agent runs on a model you choose from one of three managed-agent providers:
+
+| Provider | Models | Runs through | Key |
+| --- | --- | --- | --- |
+| OpenAI | `gpt-6.2-sol` (default), `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna` | OpenAI Agents API | Your OpenAI key, or prepaid Lux credit |
+| Anthropic | `claude-sonnet-5-5` | Claude Managed Agents | Your Anthropic key |
+| Google | `gemini-4-hydrogen` | Google Managed Agents | Your Google (Gemini) key |
+
+Each run saves its model and a price snapshot, and continuations keep them. Preflight checks provider access before a run starts. Pause, resume, guidance, stop, cleanup, findings, and evidence work the same way for every provider.
+
+Each run has one explorer. A candidate starts a separate, visible verification session. Agents cannot create subagents.
+
+### Provider keys
+
+Save an Anthropic or Google key in account settings, or with `PUT /account/provider-keys/anthropic` or `PUT /account/provider-keys/google` and `{"apiKey": "..."}`. Lux validates the key before saving it, stores it encrypted, and only ever returns its status. A key cannot be changed or removed while that provider has unfinished runs or cleanup. Model, sandbox, and tool usage are billed to the provider account that owns the key.
+
+Provider differences to know:
+
+- **Google:** messages sent during an active run are queued until the current interaction stops. Token limits are checked between model steps, so a run can overshoot by one step. Lux hosts the agent's browser in a temporary, isolated Vercel Sandbox, includes its estimated compute in run cost, and deletes it after cleanup. Google's own sandbox compute is unbilled during its preview.
+- **Anthropic:** each run gets its own Claude Managed Agents environment, which Lux deletes during cleanup.
 
 ## Run locally
 
@@ -109,12 +128,14 @@ npm run test:browser
 npm run test:live
 ```
 
-The live check uses the `.env` key and incurs Luna API usage. It tests only an isolated local fixture: one known login defect and one correct rejection. It saves redacted results under `test-results/` and removes its OpenAI sessions. Other tests require no API key.
+The live check uses the `.env` key and incurs OpenAI API usage. It tests only an isolated local fixture: one known login defect and one correct rejection. It saves redacted results under `test-results/` and removes its OpenAI sessions. Other tests require no API key.
+
+Paid Anthropic and Google acceptance checks are separate and never run by default. `node test/live-managed-provider.ts anthropic` (or `google`) needs `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`, a disposable `LUX_TEST_DATABASE_URL`, a temporary HTTPS tunnel in `LUX_TEST_PUBLIC_ORIGIN`, and an explicit spending cap of at most $1 in `LUX_LIVE_ALLOWANCE_CENTS`.
 
 For manual evaluation, run `npm run demo` and add `http://127.0.0.1:3200` as a local project. Its login endpoint deliberately returns the wrong HTTP status for invalid credentials.
 
 ## Implementation
 
-Strict TypeScript on Node.js, the official OpenAI and MCP SDKs, and Playwright. Next.js reuses the native HTML dashboard and existing test engine. PostgreSQL owns hosted run state and admission; each Fly worker has only run-scoped access. S3 stores evidence bodies. Local mode retains its separate SQLite store and loopback server. The SQLite recovery descriptions above refer to local mode; see the deployment guide for hosted limits and recovery.
+Strict TypeScript on Node.js, the official OpenAI, Anthropic, and MCP SDKs, a Google Managed Agents client, Vercel Sandbox for hosted Google browsers, and Playwright. Next.js reuses the native HTML dashboard and existing test engine. PostgreSQL owns hosted run state and admission; each Fly worker has only run-scoped access. S3 stores evidence bodies. Local mode retains its separate SQLite store and loopback server. The SQLite recovery descriptions above refer to local mode; see the deployment guide for hosted limits and recovery.
 
-Official API references: [sessions](https://developers.openai.com/api/docs/guides/agents-api/sessions), [function tools](https://developers.openai.com/api/docs/guides/agents-api/tools/functions), and [Luna](https://developers.openai.com/api/docs/models/gpt-5.6-luna).
+Official API references: OpenAI [sessions](https://developers.openai.com/api/docs/guides/agents-api/sessions) and [function tools](https://developers.openai.com/api/docs/guides/agents-api/tools/functions); pricing for [OpenAI models](https://developers.openai.com/api/docs/models/gpt-6.2-sol), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), and [Google](https://aistudio.google.com/docs/pricing).
