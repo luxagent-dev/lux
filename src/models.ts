@@ -85,22 +85,8 @@ export const MODELS = {
     22500000,
     "Long-context ceiling",
   ),
-  "gpt-5.4-pro": entry(
-    "GPT-5.4 Pro",
-    60000000,
-    60000000,
-    270000000,
-    "Long-context ceiling; caching unavailable",
-  ),
   "gpt-5.4-mini": entry("GPT-5.4 mini", 750000, 75000, 4500000),
   "gpt-5.2": entry("GPT-5.2", 1750000, 175000, 14000000),
-  "gpt-5.2-pro": entry(
-    "GPT-5.2 Pro",
-    21000000,
-    21000000,
-    168000000,
-    "Caching unavailable",
-  ),
   "claude-sonnet-5-5": entry("Claude Sonnet 5.5", 2000000, 100000, 10000000),
   "claude-opus-5-5": entry("Claude Opus 5.5", 4000000, 200000, 20000000),
   "claude-haiku-5-5": entry(

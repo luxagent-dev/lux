@@ -149,7 +149,21 @@ try {
     for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme });
-      for (const model of MODEL_IDS) {
+      // Every alias is exercised over HTTP in model-catalog.test.ts. Render
+      // each provider, rate-note state, and the original model choices here.
+      for (const model of MODEL_IDS.filter((id) =>
+        [
+          "gpt-6.2-sol",
+          "gpt-6.2-astra",
+          "gpt-6-luna",
+          "gpt-6.1-sol",
+          "gpt-6.1-terra",
+          "claude-sonnet-5-5",
+          "claude-haiku-5-5",
+          "gemini-4-hydrogen",
+          "gemini-4-carbon",
+        ].includes(id),
+      )) {
         await page.goto(`${app.origin}/#agent/${agent.id}`);
         await page
           .getByRole("button", { name: "Edit agent settings", exact: true })

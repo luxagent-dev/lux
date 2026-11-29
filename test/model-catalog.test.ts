@@ -32,10 +32,8 @@ const published = {
     "gpt-5.5",
     "gpt-5.5-pro",
     "gpt-5.4",
-    "gpt-5.4-pro",
     "gpt-5.4-mini",
     "gpt-5.2",
-    "gpt-5.2-pro",
   ],
   anthropic: [
     "claude-fable-5-2",
@@ -136,6 +134,8 @@ test("published models survive API saves, Discord forms and run snapshots", asyn
     }
     for (const model of [
       "anything",
+      "gpt-5.4-pro",
+      "gpt-5.2-pro",
       "claude-opus-4-20250514",
       "gemini-3-pro-image",
       "gpt-image-2.6-flare",
