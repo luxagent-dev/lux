@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, webkit } from "playwright";
+import type { RequestListener } from "node:http";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-feed-"));
@@ -15,6 +16,20 @@ await mkdir(output, { recursive: true });
 const app = await createLux({ directory, worker: false, port: 0 });
 const browser = await (engine === "webkit" ? webkit : chromium).launch();
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const failures = new Map<string, string>();
+const original = app.server.listeners("request")[0] as RequestListener;
+app.server.removeAllListeners("request");
+app.server.on("request", (request, response) => {
+  const path = new URL(request.url || "/", app.origin).pathname;
+  const message = failures.get(path);
+  if (message) {
+    failures.delete(path);
+    response.writeHead(503, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: message }));
+    return;
+  }
+  original(request, response);
+});
 const reports = [];
 try {
   const project = app.store.insert(
@@ -138,27 +153,13 @@ try {
         fullPage: true,
         animations: "disabled",
       });
-      await page.route(
-        `**/api/findings/${finding.id}/reproduction`,
-        (route) =>
-          route.fulfill({
-            status: 503,
-            contentType: "application/json",
-            body: JSON.stringify({
-              error: "Recording temporarily unavailable.",
-            }),
-          }),
-        { times: 1 },
+      failures.set(
+        `/api/findings/${finding.id}/reproduction`,
+        "Recording temporarily unavailable.",
       );
-      await page.route(
-        `**/api/findings/${finding.id}/read`,
-        (route) =>
-          route.fulfill({
-            status: 503,
-            contentType: "application/json",
-            body: JSON.stringify({ error: "Read status unavailable." }),
-          }),
-        { times: 1 },
+      failures.set(
+        `/api/findings/${finding.id}/read`,
+        "Read status unavailable.",
       );
       await page
         .getByRole("button", { name: "Watch reproduction", exact: true })
@@ -186,6 +187,17 @@ try {
       await dialog
         .getByRole("button", { name: "Retry read status", exact: true })
         .click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector(".bug-feed-item")
+            ?.getAttribute("data-read") === "true",
+      );
+      assert.equal(
+        failures.size,
+        0,
+        "Both temporary HTTP failures must have been exercised.",
+      );
       const video = page.getByLabel("Bug reproduction recording");
       await video.evaluate(async (v: HTMLVideoElement) => {
         await v.play();
