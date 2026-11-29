@@ -118,3 +118,167 @@ test("Anthropic sessions preserve native lifecycle, usage, events, and cleanup",
   );
   assert(!requests.some((r) => r.path.includes("openai")));
 });
+
+// Failures: latestTurn reads every history page twice, selects an older turn,
+// drops pending tools or terminal states, reuses stale history between calls,
+// or accepts a partial history after the bounded read limit.
+// Event                     | Condition            | Derived turn
+// user.message              | no terminal event    | in_progress
+// session.status_idle       | end_turn             | completed
+// session.status_idle       | requires_action      | waiting
+// session.status_idle       | other stop reason    | failed
+// user.interrupt            | even after idle      | cancelled
+// session.status_terminated | failed session       | failed
+import { mkdir, writeFile } from "node:fs/promises";
+
+test("Anthropic latest turn reads each history page once and preserves fresh turn states", async (t) => {
+  let status = "idle";
+  let tail: any[] = [];
+  let sessionReads = 0;
+  const cursors: (string | null)[] = [];
+  const event = (id: string, type: string, fields: object = {}) => ({
+    id,
+    type,
+    processed_at: "2026-11-28T00:00:02Z",
+    ...fields,
+  });
+  const message = (id: string) =>
+    event(id, "user.message", {
+      content: [{ type: "text", text: "Test" }],
+    });
+  const idle = (type: string) =>
+    event("idle", "session.status_idle", {
+      stop_reason: {
+        type,
+        ...(type === "requires_action" ? { event_ids: ["tool"] } : {}),
+      },
+    });
+  let unlimited = false;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      assert.equal(url.hostname, "api.anthropic.com");
+      assert.equal(request.method, "GET");
+      if (url.pathname.endsWith("/events")) {
+        const after = url.searchParams.get("page");
+        cursors.push(after);
+        return Response.json({
+          data: unlimited
+            ? [message(`page-${cursors.length}`)]
+            : after
+              ? tail
+              : [message("old"), idle("end_turn")],
+          next_page: unlimited
+            ? `page-${cursors.length}`
+            : after
+              ? null
+              : "idle",
+        });
+      }
+      assert.equal(url.pathname, "/v1/sessions/sesn_test");
+      sessionReads++;
+      return Response.json({
+        id: "sesn_test",
+        status,
+        created_at: "2026-11-28T00:00:00Z",
+        agent: {
+          id: "agent_test",
+          model: { id: "claude-sonnet-5-5" },
+          system: null,
+        },
+        usage: { input_tokens: 20, output_tokens: 10 },
+        metadata: {},
+      });
+    },
+  );
+  const api = new AnthropicAgentsAPI("synthetic-test-key");
+  const scenarios = [
+    { status: "idle", events: [idle("end_turn")], expected: "completed" },
+    {
+      status: "idle",
+      events: [
+        event("tool", "agent.custom_tool_use", {
+          name: "echo",
+          input: { value: "ok" },
+        }),
+        idle("requires_action"),
+      ],
+      expected: "waiting",
+    },
+    { status: "idle", events: [idle("max_tokens")], expected: "failed" },
+    {
+      status: "idle",
+      events: [event("interrupt", "user.interrupt"), idle("end_turn")],
+      expected: "cancelled",
+    },
+    { status: "running", events: [], expected: "in_progress" },
+    {
+      status: "terminated",
+      events: [event("terminated", "session.status_terminated")],
+      expected: "failed",
+    },
+  ];
+  for (const [index, scenario] of scenarios.entries()) {
+    status = scenario.status;
+    const turnId = `new-${index}`;
+    tail = [message(turnId), ...scenario.events];
+    cursors.length = 0;
+    const before = sessionReads;
+    const turn = await api.latestTurn("sesn_test");
+    assert.equal(
+      turn?.id,
+      turnId,
+      "each call sees the new turn on the final page",
+    );
+    assert.equal(turn?.status, scenario.expected);
+    assert.equal(sessionReads - before, 1);
+    assert.deepEqual(cursors, [null, "idle"], "each history page is read once");
+    if (scenario.expected === "waiting") {
+      const session = await api.retrieve("sesn_test", false);
+      assert.equal(session.status, "requires_action");
+      assert.deepEqual(session.required_actions, [
+        {
+          type: "function_call",
+          call_id: "tool",
+          name: "echo",
+          arguments: { value: "ok" },
+          turn_id: turnId,
+        },
+      ]);
+    }
+  }
+  unlimited = true;
+  cursors.length = 0;
+  await assert.rejects(
+    () => api.latestTurn("sesn_test"),
+    /history exceeds the bounded read limit/,
+  );
+  assert.equal(
+    cursors.length,
+    21,
+    "an oversized history still stops at the existing limit",
+  );
+  await mkdir("test-results/anthropic-turn-history", { recursive: true });
+  await writeFile(
+    "test-results/anthropic-turn-history/receipt.json",
+    JSON.stringify(
+      {
+        command:
+          "node --import ./test/offline-openai.ts --test test/anthropic-agents.test.ts",
+        environment: "synthetic provider HTTP; no paid requests",
+        historyPages: 2,
+        historyRequestsPerLatestTurn: 2,
+        sessionRequestsPerLatestTurn: 1,
+        states: scenarios.map((s) => s.expected),
+        pendingToolsPreserved: true,
+        laterCallsSeeNewTurns: true,
+        boundedHistoryRejectionPreserved: true,
+      },
+      null,
+      2,
+    ),
+  );
+});

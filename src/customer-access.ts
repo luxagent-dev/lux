@@ -76,7 +76,7 @@ export function requiredScope(
   if (path.endsWith("/account/evidence-retention") && method === "PUT")
     return "cleanup";
   if (
-    /\/account\/(?:openai-key|provider-keys\/(?:anthropic|google)|webhook(?:\/(?:test|mention))?)$/.test(
+    /\/account\/(?:openai-key|provider-keys(?:\/(?:anthropic|google))?|webhook(?:\/(?:test|mention))?)$/.test(
       path,
     )
   )

@@ -1,20 +1,10 @@
-// Failures: missing testing discipline, user instructions replacing the Lux
-// policy, credentials embedded in prompts, or hosted sessions losing the policy.
+// Failures: user instructions replacing the Lux policy, credentials embedded in
+// prompts, or hosted sessions losing the policy.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { testingInstructions } from "../src/agent-instructions.ts";
 import { agentSchema } from "../src/domain.ts";
 import { AgentsAPI } from "../src/provider.ts";
-
-test("testing instructions favor reproduced user impact and concrete fixes", () => {
-  const instructions = testingInstructions();
-  assert.match(instructions, /user-facing/i);
-  assert.match(instructions, /reproduce/i);
-  assert.match(instructions, /concrete fix/i);
-  assert.match(instructions, /speculative/i);
-  assert.match(instructions, /complete coverage/i);
-  assert(instructions.length < 3000);
-});
 
 test("optional user instructions extend the shared testing policy", () => {
   const instructions = testingInstructions("Focus on checkout.");

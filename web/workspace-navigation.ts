@@ -7,6 +7,7 @@ type Position = {
   findingId?: string;
   focusId?: string;
   tab?: string;
+  feedDays?: Record<string, boolean>;
 };
 const key = (route: Route) => JSON.stringify(route);
 
@@ -16,7 +17,6 @@ export function useWorkspaceNavigation(
   runTab: string,
 ) {
   const positions = useRef(new Map<string, Position>());
-  // Where each finding page was opened from, so its back link returns there.
   const origins = useRef(new Map<string, Route>());
   const started = useRef(false);
   const current = useRef({ route, runTab });
@@ -67,6 +67,16 @@ export function useWorkspaceNavigation(
       findingId: selected?.dataset.findingId,
       focusId: active?.dataset.findingId,
       tab: previous.route.name === "run" ? previous.runTab : undefined,
+      feedDays:
+        previous.route.name === "feed"
+          ? Object.fromEntries(
+              [
+                ...document.querySelectorAll<HTMLDetailsElement>(
+                  "[data-feed-day]",
+                ),
+              ].map((day) => [day.dataset.feedDay!, day.open]),
+            )
+          : undefined,
     };
     positions.current.delete(key(previous.route));
     positions.current.set(key(previous.route), position);
@@ -79,24 +89,51 @@ export function useWorkspaceNavigation(
   useLayoutEffect(() => {
     if (!ready || pending.current?.key !== key(route)) return;
     const saved = pending.current.position;
-    pending.current = undefined;
-    if (saved.focusId) {
-      const link = [
-        ...document.querySelectorAll<HTMLAnchorElement>(
-          ".finding-review-link, .run-finding-option",
-        ),
-      ].find(
-        (element) =>
-          element.offsetParent !== null &&
-          element.closest<HTMLElement>("[data-finding-id]")?.dataset
-            .findingId === saved.focusId,
-      );
-      link?.focus({ preventScroll: true });
-    }
-    window.scrollTo({ top: saved.top, behavior: "instant" });
+    const restore = () => {
+      if (pending.current?.key !== key(route)) return true;
+      if (route.name === "feed" && !document.querySelector("[data-feed-ready]"))
+        return false;
+      for (const day of document.querySelectorAll<HTMLDetailsElement>(
+        "[data-feed-day]",
+      )) {
+        const open = saved.feedDays?.[day.dataset.feedDay!];
+        if (open !== undefined) day.open = open;
+      }
+      if (saved.focusId) {
+        const link = [
+          ...document.querySelectorAll<HTMLAnchorElement>(
+            ".finding-review-link, .fix-review-link, .run-finding-option",
+          ),
+        ].find(
+          (element) =>
+            element.offsetParent !== null &&
+            element.closest<HTMLElement>("[data-finding-id]")?.dataset
+              .findingId === saved.focusId,
+        );
+        const fallback = document.querySelector<HTMLElement>(
+          '.bug-feed input[type="search"], .bug-feed .fix-feed-tabs button[aria-pressed="true"]',
+        );
+        (link || fallback)?.focus({ preventScroll: true });
+      }
+      window.scrollTo({ top: saved.top, behavior: "instant" });
+      pending.current = undefined;
+      return true;
+    };
+    if (restore()) return;
+    const observer = new MutationObserver(() => {
+      if (restore()) observer.disconnect();
+    });
+    observer.observe(document.querySelector(".app-main") || document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-feed-ready"],
+    });
+    return () => observer.disconnect();
   }, [ready, route]);
   return {
     rememberRoute,
+    initialRender: !started.current,
     origin: origins.current.get(key(route)),
     returnFindingId: positions.current.get(key(route))?.findingId || "",
     returnDisclosures: positions.current.get(key(route))?.disclosures,

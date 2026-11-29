@@ -57,6 +57,7 @@ ${discordSlashCommands
 
 One step: /lux launch target:https://example.com model:gpt-6-luna
 Other actions: api METHOD /path JSON. Start a saved agent: run <name or ID>.
+Billing accounts: /lux keys, /lux key agent:<name> key:<alias>, /lux default-key provider:<provider> key:<alias>. Launch or run with key:<alias>.
 Use @Lux feed to read suggested fixes. Keep keys and passwords in Lux settings.`;
 
 const uuid = z.uuid();
@@ -294,6 +295,34 @@ export async function executeDiscordCommand(
         runId: run.id,
         card: { kind: "run", run },
       };
+    if (name === "keys" || name === "default-key") {
+      const keys = (
+        result as {
+          keys: {
+            provider: string;
+            id: string;
+            name: string;
+            isDefault: boolean;
+          }[];
+        }
+      ).keys;
+      return {
+        text: keys.length
+          ? keys
+              .map(
+                (k) =>
+                  `${k.provider}: ${safeText(k.name)} (${k.id})${k.isDefault ? " · default" : ""}`,
+              )
+              .join("\n")
+          : "No billing keys saved. Add one in Lux settings.",
+      };
+    }
+    if (name === "key") {
+      const agent = result as Agent;
+      return {
+        text: `${safeText(agent.name)} uses ${agent.providerKeyId ? `billing key ${agent.providerKeyId}` : "the provider default"} for future runs.`,
+      };
+    }
     if (["models", "model", "default-model", "config"].includes(name)) {
       const text = modelCommandResult(advanced.path, result);
       if (text) return { text: safeText(text) };
@@ -596,6 +625,7 @@ export async function executeDiscordCommand(
     ensure(
       cleared.every((key) =>
         [
+          "providerKeyId",
           "cronExpression",
           "scheduleStartAt",
           "scheduleEndAt",

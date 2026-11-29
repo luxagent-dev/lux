@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { artifactInventory } from "./artifact-inventory.ts";
 import type { ManagedSession, ManagedUsage } from "./managed-session.ts";
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import type {
@@ -15,6 +17,12 @@ import { managedSandbox } from "./managed-sandbox.ts";
 import type { AgentSessionItem } from "openai/resources/beta/agents/agents";
 
 type PageOptions = { limit: number; order: "asc" | "desc"; after?: string };
+type TraceSnapshot = {
+  api: AnthropicAgentsAPI;
+  sessionId: string;
+  events?: Promise<BetaManagedAgentsSessionEvent[]>;
+};
+const traceSnapshots = new AsyncLocalStorage<{ current?: TraceSnapshot }>();
 const seconds = (date: string) => Date.parse(date) / 1000;
 export function anthropicUsage(
   usage: BetaManagedAgentsSessionUsage,
@@ -167,7 +175,25 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       }),
     );
   }
+  override async withTraceSnapshot<T>(id: string, capture: () => Promise<T>) {
+    const scope: { current?: TraceSnapshot } = {
+      current: { api: this, sessionId: id },
+    };
+    try {
+      return await traceSnapshots.run(scope, capture);
+    } finally {
+      // Release history even from async work that outlives the capture.
+      scope.current = undefined;
+    }
+  }
   private async timeline(id: string) {
+    const snapshot = traceSnapshots.getStore()?.current;
+    if (snapshot?.api !== this || snapshot.sessionId !== id)
+      return this.readTimeline(id);
+    // Share the in-flight read too. A failed capture drops it before retrying.
+    return (snapshot.events ??= this.readTimeline(id));
+  }
+  private async readTimeline(id: string) {
     const events: BetaManagedAgentsSessionEvent[] = [];
     let page = await this.events(id);
     for (let i = 0; i < 20; i++) {
@@ -305,12 +331,12 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     };
   }
   override async latestTurn(id: string) {
-    return (
-      this.turnsFrom(
-        await this.retrieve(id, false),
-        await this.timeline(id),
-      ).at(-1) || null
+    const page = await this.listTurns(
+      id,
+      { limit: 1, order: "desc" },
+      { timeout: this.anthropic.timeout },
     );
+    return page.data[0] || null;
   }
   override async finalAnswer(id: string, turnId: string) {
     let current = "";
@@ -459,8 +485,8 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       path.startsWith("/workspace/outputs/") && !path.split("/").includes(".."),
       "Invalid artifact path.",
     );
-    const artifact = (await this.listArtifacts(id)).data.find(
-      (f) => f.path === path && f.turn_id === turnId,
+    const artifact = (await artifactInventory(this, id, turnId)).data.find(
+      (f) => f.session_id === id && f.path === path && f.turn_id === turnId,
     );
     ensure(
       artifact && artifact.size_bytes <= maxBytes,
