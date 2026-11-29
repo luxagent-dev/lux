@@ -28,7 +28,10 @@ export const screenshotSchema = z
   );
 export const toolImageIdsSchema = z.array(z.string().uuid()).max(5);
 
-export function modelToolResult(output: unknown) {
+export function modelToolResult(
+  output: unknown,
+  browser?: import("./browser-observation.ts").BrowserObservationPresenter,
+) {
   const imageEvidenceIds: string[] = [];
   const presented =
     output &&
@@ -36,7 +39,9 @@ export function modelToolResult(output: unknown) {
     "kind" in output &&
     output.kind === "browser" &&
     "observation" in output
-      ? compactBrowserEvidence(output as Evidence)
+      ? browser
+        ? browser.present(output as Evidence)
+        : compactBrowserEvidence(output as Evidence)
       : output;
   const text = JSON.stringify(presented, (_key, value) => {
     if (value?.observation?.screenshot || value?.observation?.recording) {
