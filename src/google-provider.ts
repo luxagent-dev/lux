@@ -349,6 +349,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
         error.status !== 408
           ? "rejected"
           : "uncertain";
+      // Journal write is advisory; a save failure must not block the provider response.
       await this.journal.save(r).catch(() => {});
       throw error;
     }
