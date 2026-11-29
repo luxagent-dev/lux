@@ -2,7 +2,7 @@ import { CliSelection } from "./cli-selection.tsx";
 import { ProjectFiles } from "./project-files.tsx";
 import { HistorySelect } from "./history.tsx";
 import { ApiTokenSelection, SavedApiTokens } from "./api-credentials.tsx";
-import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
+import { COST_LIMIT_OVERAGE, COST_LIMIT_STOP } from "../src/run-cost-copy.ts";
 import {
   useEffect,
   useMemo,
@@ -40,7 +40,7 @@ import {
   type State,
   type WebhookStatus,
 } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, Disclosure } from "./ui.tsx";
 import { previewSchedule } from "../src/schedule.ts";
 import type { ModelId } from "../src/models.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
@@ -870,8 +870,7 @@ export function EditorDialog({
                   onValueChange={(value) => update("task", value)}
                   placeholder="Check that a user cannot sign in with the wrong password."
                 />
-                <details>
-                  <summary>Additional instructions</summary>
+                <Disclosure label="Additional instructions">
                   <InputArea
                     id="f-systemPrompt"
                     label="Instructions"
@@ -880,7 +879,7 @@ export function EditorDialog({
                     value={draft.systemPrompt}
                     onValueChange={(value) => update("systemPrompt", value)}
                   />
-                </details>
+                </Disclosure>
               </section>
               <Input
                 id="f-maxCostDollars"
@@ -893,8 +892,12 @@ export function EditorDialog({
                 onValueChange={(value) => update("maxCostDollars", value)}
                 description={
                   <>
+                    {/* One sentence per line keeps each line's contrast measurable. */}
                     <span className="budget-consequence">
-                      {COST_LIMIT_NOTICE}
+                      {COST_LIMIT_STOP}
+                    </span>
+                    <span className="budget-consequence">
+                      {COST_LIMIT_OVERAGE}
                     </span>
                   </>
                 }
@@ -1856,8 +1859,7 @@ function ScheduleSettings({
             Manual runs do not use scheduled limits.
           </p>
           {frequency !== "cron" ? (
-            <details>
-              <summary>Choose days and times</summary>
+            <Disclosure label="Choose days and times">
               <Checkbox.Group
                 className="schedule-days"
                 legend="Schedule days (UTC)"
@@ -1889,7 +1891,7 @@ function ScheduleSettings({
               <p className="hint">
                 An end time of 00:00 means the end of the day.
               </p>
-            </details>
+            </Disclosure>
           ) : null}
         </fieldset>
       ) : null}

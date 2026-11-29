@@ -844,7 +844,10 @@ test("Compact agent reviews show limits and keep settings as a receipt-bearing c
   assert(!json.includes("### Start"));
   assert.match(json, /15 minutes/);
   assert.match(json, /0.25/);
-  assert.match(json, /Final cost may exceed this limit/);
+  assert.match(
+    json,
+    /Lux stops the run at this cost[.] Late usage can add more[.]/,
+  );
   assert.match(json, /Start run/);
   assert.match(json, /Advanced settings/);
   assert(!json.includes('"label":"Cancel"'));

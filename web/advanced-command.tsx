@@ -1,5 +1,5 @@
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, Disclosure } from "./ui.tsx";
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -129,32 +129,29 @@ export function AdvancedCommand({
         >
           {result.state === "pending" ? "Running…" : "Execute"}
         </Button>
-        <details className="command-help">
-          <summary>Syntax</summary>
-          <div>
-            <p>
-              <code>launch &lt;URL&gt; --model &lt;model&gt;</code>
-            </p>
-            <p>
-              <code>models</code>
-            </p>
-            <p>
-              <code>{'model "agent name or ID" [model]'}</code>
-            </p>
-            <p>
-              <code>default-model [model or reset]</code>
-            </p>
-            <p>
-              <code>run &lt;agent name or ID&gt;</code>
-            </p>
-            <p>
-              <code>api METHOD /path [JSON]</code>
-            </p>
-            <a href="/api" target="_blank" rel="noreferrer">
-              API operations
-            </a>
-          </div>
-        </details>
+        <Disclosure label="Syntax" className="command-help">
+          <p>
+            <code>launch &lt;URL&gt; --model &lt;model&gt;</code>
+          </p>
+          <p>
+            <code>models</code>
+          </p>
+          <p>
+            <code>{'model "agent name or ID" [model]'}</code>
+          </p>
+          <p>
+            <code>default-model [model or reset]</code>
+          </p>
+          <p>
+            <code>run &lt;agent name or ID&gt;</code>
+          </p>
+          <p>
+            <code>api METHOD /path [JSON]</code>
+          </p>
+          <a href="/api" target="_blank" rel="noreferrer">
+            API operations
+          </a>
+        </Disclosure>
       </form>
       {result.state === "error" ? (
         <div role="alert" className="command-error">
@@ -171,12 +168,13 @@ export function AdvancedCommand({
             )}
           </div>
         ) : (
-          <details className="command-result" open>
-            <summary>
-              <span role="status">Command completed</span>
-            </summary>
+          <Disclosure
+            className="command-result"
+            defaultOpen
+            label={<span role="status">Command completed</span>}
+          >
             <pre>{JSON.stringify(result.data, null, 2)}</pre>
-          </details>
+          </Disclosure>
         )
       ) : null}
     </section>

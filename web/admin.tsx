@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Disclosure } from "./ui.tsx";
 import { logSearchSchema } from "../src/operational-log-inputs.ts";
 import type {
   operatorLogsStatus,
@@ -251,20 +252,22 @@ export default function Admin({
               const message =
                 typeof event.message === "string" ? event.message : "Log event";
               return (
-                <details
+                <Disclosure
                   key={`${index}-${String(raw._time || "")}`}
                   className="admin-event"
+                  label={
+                    <>
+                      <span className="admin-event-message">{message}</span>
+                      <span className="admin-event-meta">
+                        {[event.level, event.service, raw._time]
+                          .filter((value) => typeof value === "string")
+                          .join(" · ")}
+                      </span>
+                    </>
+                  }
                 >
-                  <summary>
-                    <span className="admin-event-message">{message}</span>
-                    <span className="admin-event-meta">
-                      {[event.level, event.service, raw._time]
-                        .filter((value) => typeof value === "string")
-                        .join(" · ")}
-                    </span>
-                  </summary>
                   <pre>{JSON.stringify(event, null, 2)}</pre>
-                </details>
+                </Disclosure>
               );
             })}
           </>

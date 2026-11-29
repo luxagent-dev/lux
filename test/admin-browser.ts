@@ -90,7 +90,7 @@ export async function verifyAdmin({
         .getByText("Worker connection failed", { exact: true })
         .waitFor();
       await page
-        .locator("summary")
+        .locator(".admin-event [aria-expanded]")
         .filter({ hasText: "Worker connection failed" })
         .focus();
       await page.keyboard.press("Enter");
@@ -118,7 +118,7 @@ export async function verifyAdmin({
       assert.equal(query.runId, "11111111-1111-4111-8111-111111111111");
       assert.equal(Date.parse(query.end) - Date.parse(query.start), 3600000);
       assert.match(query.start, /^2026-11-20/);
-      await page.locator("summary").click();
+      await page.locator(".admin-event [aria-expanded]").click();
       const report = await checkPage(page, policy);
       await writeFile(
         `${output}/${width}-${colorScheme}.json`,

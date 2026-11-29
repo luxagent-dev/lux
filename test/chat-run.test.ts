@@ -39,7 +39,10 @@ test("chat preview offers a Start control and stale requests cannot start", asyn
   const slack = slackChatPreview(agent, "1234567890.123456");
   assert.match(slack.text, /1sc signed-in access check/);
   assert.match(slack.text, /Projected cost limit: \$1\.00/);
-  assert.match(slack.text, /Final cost may exceed this limit/);
+  assert.match(
+    slack.text,
+    /Lux stops the run at this cost[.] Late usage can add more[.]/,
+  );
   assert.doesNotMatch(slack.text, /estimated cost/i);
   assert.match(JSON.stringify(slack.blocks), /lux_chat_start/);
   const discord = renderDiscord(
@@ -117,7 +120,10 @@ test("Discord approval separates the brief and limits without a Help row", () =>
   assert.match(encoded, /Find any user facing bugs you can find/);
   assert.match(encoded, /24 hours/);
   assert.match(encoded, /Projected cost limit/);
-  assert.match(encoded, /Final cost may exceed this limit/);
+  assert.match(
+    encoded,
+    /Lux stops the run at this cost[.] Late usage can add more[.]/,
+  );
   assert.doesNotMatch(encoded, /Estimated cost/);
   assert.match(encoded, /\$1\.00/);
   assert.doesNotMatch(encoded, /1440 minutes|Start agent|"Help"/);

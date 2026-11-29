@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { date } from "./model.ts";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
@@ -432,5 +433,32 @@ export function RunButton({
     >
       <span aria-live="polite">{label}</span>
     </Button>
+  );
+}
+
+// The one disclosure row for the workspace: the label on the left and the
+// chevron on the right, the same as "More options" in the agent form. Content
+// stays mounted so closed form fields keep their values.
+export function Disclosure({
+  label,
+  className,
+  defaultOpen = false,
+  children,
+}: {
+  label: ReactNode;
+  className?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Collapsible.Root
+      className={className ? `disclosure ${className}` : "disclosure"}
+      defaultOpen={defaultOpen}
+    >
+      <Collapsible.DefaultTrigger>{label}</Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel keepMounted>
+        {children}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }

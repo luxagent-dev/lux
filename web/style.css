@@ -1111,9 +1111,10 @@ pre {
   padding-left: 8px;
   border-left: 1px solid var(--color-border);
 }
-.trace-tree summary {
+.trace-tree .trace-linked {
   margin: 4px 12px;
-  cursor: pointer;
+}
+.trace-linked > [data-kumo-part="default-trigger"] {
   color: var(--color-subtle);
   font-size: 12px;
 }
@@ -1516,16 +1517,6 @@ pre {
 .deployment-rule strong {
   font-weight: 500;
 }
-.connection-controls summary {
-  color: var(--color-kumo-contrast);
-  cursor: pointer;
-}
-.connection-controls[open] > * + * {
-  margin-top: 12px;
-}
-.connection-controls:not([open]) > :not(summary) {
-  display: none;
-}
 .chat-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1535,10 +1526,6 @@ pre {
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--color-kumo-line);
-}
-.chat-advanced summary {
-  cursor: pointer;
-  font-size: 13px;
 }
 .chat-advanced form {
   margin-top: 16px;
@@ -1602,7 +1589,8 @@ pre {
 .label-copy small,
 button small,
 [data-project-options] small,
-[data-agent-options] small {
+[data-agent-options] small,
+.agent-scope-details small {
   color: var(--color-kumo-subtle);
   font-size: 12px;
   font-weight: 400;
@@ -3858,25 +3846,11 @@ textarea,
   color: var(--color-default);
   opacity: 1;
 }
-.advanced-command summary {
-  cursor: pointer;
-}
 .command-help {
   grid-column: 3;
 }
-.command-help[open] {
+.command-help[data-open] {
   grid-column: 1 / -1;
-}
-.command-help:not([open]) > div,
-details.command-result:not([open]) > pre {
-  display: none;
-}
-.command-help > div {
-  margin-top: 8px;
-  padding: 16px;
-  background: var(--color-kumo-base);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
 }
 .command-help code {
   display: block;
@@ -4042,17 +4016,14 @@ details.command-result:not([open]) > pre {
 .admin-event {
   border-top: 1px solid var(--color-border);
 }
-.admin-event summary {
-  cursor: pointer;
+.admin-event > [data-kumo-part="default-trigger"] {
   padding: 16px 0;
   overflow-wrap: anywhere;
-}
-.admin-event-message {
-  margin-left: 8px;
+  text-align: left;
 }
 .admin-event-meta {
   display: block;
-  margin: 8px 0 0 24px;
+  margin: 8px 0 0;
   color: var(--color-default);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -4966,11 +4937,8 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-scope-details {
   margin-top: 16px;
 }
-.agent-scope-details summary,
-.agent-model-rates summary {
+.disclosure > [data-kumo-part="default-trigger"] {
   min-height: 36px;
-  cursor: pointer;
-  padding: 8px 0;
 }
 .agent-scope-details pre,
 .agent-scope-details .scope {
