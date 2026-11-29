@@ -6134,22 +6134,11 @@
       "number": 470,
       "head": "860a886a36c2bfac40670e52429811e8141b7605",
       "devSha": "860a886a36c2bfac40670e52429811e8141b7605",
-      "phase": "failed",
+      "phase": "queued",
       "queuedAt": "2026-11-28T23:51:57.923Z",
       "requestedAt": "2026-11-28T23:51:43.000Z",
       "separateRelease": true,
-      "checkId": 141161200605,
-      "base": "0e0427a969e539ab291c3808ee1892f2828a278f",
-      "candidate": {
-        "sha": "5b9193de5da2c833e6e5fa2c09a4e45fbf73fcfb",
-        "tree": "f477e4c40d0617b1a537036f2515c40fe5ca70e6",
-        "base": "0e0427a969e539ab291c3808ee1892f2828a278f",
-        "head": "860a886a36c2bfac40670e52429811e8141b7605",
-        "branch": "lux-queue/candidate/470-860a886a36c2-0e0427a969e5"
-      },
-      "integrationRunId": 46203716131,
-      "integrationConclusion": "failure",
-      "error": "Integration checks failed."
+      "attempts": 2
     }
   ],
   "release": null,
