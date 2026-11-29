@@ -1153,7 +1153,7 @@ export async function runDiscordBot() {
           else
             store.finish(
               row.id,
-              `Command failed: ${error instanceof z.ZodError ? error.issues.map((i) => i.message).join("; ") : safeText(error instanceof Error ? error.message : "Unknown failure")}. No automatic new run was requested. Use status or agents to check saved state.`,
+              `Command failed: ${error instanceof z.ZodError ? error.issues.map((i) => i.message).join("; ") : safeText(error instanceof Error ? error.message : "Unknown failure")}`,
             );
         }
       }
