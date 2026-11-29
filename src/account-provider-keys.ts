@@ -1,3 +1,4 @@
+import { requireProviderKeyFree } from "./provider-key-changes.ts";
 import { z } from "zod";
 import { GoogleAgentsAPI, memoryGoogleJournal } from "./google-provider.ts";
 import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
@@ -47,17 +48,20 @@ export async function providerKey(
 export async function validateProviderKey(
   provider: ProviderId,
   key: string,
-  model = provider === "google" ? "gemini-4-hydrogen" : "claude-sonnet-5-5",
+  model?: string,
 ) {
   try {
     if (provider === "google") {
       const api = new GoogleAgentsAPI(key, memoryGoogleJournal(), 10000);
-      await api.request("/models/" + encodeURIComponent(model));
+      await api.request(
+        model ? "/models/" + encodeURIComponent(model) : "/models?pageSize=1",
+      );
       await api.request("/environments?page_size=1");
       return;
     }
     const api = new AnthropicAgentsAPI(key, 10000);
-    await api.anthropic.models.retrieve(model);
+    if (model) await api.anthropic.models.retrieve(model);
+    else await api.anthropic.models.list({ limit: 1 });
     await api.anthropic.beta.sessions.list({ limit: 1 });
   } catch {
     throw new UserError(
@@ -75,22 +79,17 @@ export async function changeProviderKey(
   const key = remove ? null : providerKeySchema.parse(input).apiKey;
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
-    ensure(
-      !(await store.active()).length &&
-        !(
-          await store.query(
-            "SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed LIMIT 1",
-            [store.owner],
-          )
-        ).rowCount &&
-        !(
-          await store.query(
-            "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired' LIMIT 1",
-            [store.owner],
-          )
-        ).rowCount,
-      "Stop runs and wait for cleanup before changing provider keys.",
-      409,
+    const current = (
+      await store.query(
+        "SELECT value FROM lux_provider_keys WHERE owner=$1 AND provider=$2",
+        [store.owner, provider],
+      )
+    ).rows[0]?.value;
+    await requireProviderKeyFree(
+      store,
+      provider,
+      current ? unseal(current, `${store.owner}:${provider}`) : null,
+      key,
     );
     if (key) await validateProviderKey(provider, key);
     await store.query(

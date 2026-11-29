@@ -284,9 +284,9 @@ test(
       const run = await enqueue(alice, agent.id);
       await assert.rejects(
         () => saveOpenAIKey(alice, { apiKey: "sk-test-replacement" }),
-        /Stop all runs/,
+        /Stop OpenAI runs/,
       );
-      await assert.rejects(() => deleteOpenAIKey(alice), /Stop all runs/);
+      await assert.rejects(() => deleteOpenAIKey(alice), /Stop OpenAI runs/);
       const job = (
         await pool.query(
           "UPDATE lux_jobs SET state='active',machine_id='fake-machine',started_at=now() WHERE run_id=$1 RETURNING *",

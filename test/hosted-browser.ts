@@ -1090,7 +1090,9 @@ async function verify() {
   await page
     .getByRole("heading", { name: "Provider keys", exact: true })
     .waitFor();
-  await page.getByText(/Validation checks access to gpt-6.2-sol\./).waitFor();
+  await page
+    .getByText("Usage is billed to your OpenAI account.", { exact: true })
+    .waitFor();
   assert.equal(
     (await pool.query("SELECT 1 FROM lux_jobs WHERE owner=$1", [owner]))
       .rowCount,
@@ -1106,7 +1108,7 @@ async function verify() {
     .waitFor();
   assert.equal(
     await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
-    "",
+    "sk-test-invalid-openai",
   );
   await page
     .getByLabel("OpenAI API key", { exact: true })
@@ -1280,7 +1282,7 @@ async function verify() {
   await page.getByRole("button", { name: "Remove key", exact: true }).click();
   await page
     .locator("#openai-error")
-    .filter({ hasText: "Stop all runs" })
+    .filter({ hasText: "Stop OpenAI runs" })
     .waitFor();
   await page
     .getByRole("button", { name: "Close Provider keys", exact: true })
