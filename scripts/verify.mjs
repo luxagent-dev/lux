@@ -251,7 +251,7 @@ try {
               ]
             : []),
           ...(process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
-            ? [["node", ["test/review-browser.ts", "--cli"]]]
+            ? [["node", ["test/review-browser.ts", "--cli-only"]]]
             : []),
         ]),
       );

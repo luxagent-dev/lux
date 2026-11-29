@@ -30,7 +30,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
 (async()=>{
  if(role==='node'){
   mark(args.join(' '));if(mode==='preflight-fails')process.exit(6);
-  if(mode==='review-cli-fails'&&args.includes('--cli'))process.exit(13);
+  if(mode==='review-cli-fails'&&args.includes('--cli-only'))process.exit(13);
   if(args[0]==='test/local-infrastructure.ts'){
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
    if(mode==='native-warm-image'&&!exists('production-build-finished'))process.exit(22);
@@ -449,12 +449,12 @@ test("unit validation runs the complete review CLI audit after tests", async () 
   const audits = result.receipt.stages.filter(
     (stage: any) =>
       stage.args.includes("test/review-browser.ts") &&
-      stage.args.includes("--cli"),
+      stage.args.includes("--cli-only"),
   );
   assert.equal(audits.length, 1);
   assert(
     result.events.indexOf("check run test") <
-      result.events.indexOf("test/review-browser.ts --cli"),
+      result.events.indexOf("test/review-browser.ts --cli-only"),
   );
   const failed = await verify("review-cli-fails", "unit", false, environment);
   assert.equal(failed.status, 13, failed.stderr);

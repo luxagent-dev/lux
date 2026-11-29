@@ -8,6 +8,17 @@ import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { listReviews, decideReview } from "../src/reviews.ts";
+const options = new Set([
+  "--heading-only",
+  "--tooltips-only",
+  "--record-findings",
+  "--cli-only",
+  "--fullscreen-only",
+  "--desktop",
+  "--source-only",
+]);
+for (const option of process.argv.slice(2))
+  assert(options.has(option), `Unknown review browser option: ${option}`);
 const directory = await mkdtemp(join(tmpdir(), "lux-reviews-"));
 const output = "artifacts/reviews/ui";
 const measure = profileUi(output);
