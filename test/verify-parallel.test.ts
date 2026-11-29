@@ -43,12 +43,12 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    require('node:child_process').spawn(process.execPath,['-e',"setTimeout(()=>require('node:fs').writeFileSync(process.env.VERIFY_ROOT+'/escaped','yes'),1800)"],{stdio:'ignore'});
    touch('grandchild-started');process.on('SIGTERM',()=>{});setInterval(()=>{},100);return;
   }
-  if(mode==='native-warm-image'){await wait('production-build-started');touch('worker-finished');mark('worker-finished');return;}
+  if(mode==='native-warm-image'){await wait('production-build-started');mark('worker-finished');touch('worker-finished');return;}
   await new Promise(r=>setTimeout(r,80));touch('worker-finished');mark('worker-finished');return;
  }
  mark('check '+args.join(' '));touch('checks-started');
  if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
- if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await new Promise(r=>setTimeout(r,100));touch('production-build-finished');mark('production-build-finished');}
+ if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await wait('worker-finished');touch('production-build-finished');mark('production-build-finished');}
  if(mode==='unit-fails')process.exit(7);
  if(args.join(' ')==='run test'&&mode.startsWith('native-')){
   await wait('native-finished');mark('unit-finished');
