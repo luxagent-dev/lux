@@ -57,7 +57,9 @@ import {
   IconBugOutline18 as BugIcon,
   IconChevronLeftOutline18 as CaretLeftIcon,
   IconClipboardOutline18 as ClipboardTextIcon,
+  IconGauge3Outline18 as UsageIcon,
   IconGear2Outline18 as GearIcon,
+  IconInboxArrowDownOutline18 as InboxIcon,
   IconLockOutline18 as KeyIcon,
   IconTasks2Outline18 as ListChecksIcon,
   IconMagnifierOutline18 as MagnifyingGlassIcon,
@@ -206,7 +208,11 @@ const LinearFindingDialog = lazy(() =>
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: RobotIcon },
+  { path: "runs", label: "Runs", icon: ListChecksIcon },
+  { path: "findings", label: "All findings", icon: InboxIcon },
 ] as const;
+// The mobile bar has room for two destinations beside Command and More.
+const mobileBarItems = navigationItems.slice(0, 2);
 
 type DialogName =
   | "command"
@@ -748,7 +754,7 @@ export function Dashboard({
   const section =
     route.name === "run"
       ? "runs"
-      : ["finding", "findings"].includes(route.name)
+      : route.name === "finding"
         ? "feed"
         : route.name === "agent"
           ? "agents"
@@ -1284,23 +1290,13 @@ function workspaceSettingsActions(
         ]
       : []),
     {
-      label: "Run history",
-      icon: <ListChecksIcon />,
-      select: () => navigate("runs"),
-    },
-    {
-      label: "All findings",
-      icon: <BugIcon />,
-      select: () => navigate("findings"),
-    },
-    {
       label: "Pull requests",
       icon: <ClipboardTextIcon />,
       select: () => navigate("reviews"),
     },
     {
       label: "Usage and billing",
-      icon: <ListChecksIcon />,
+      icon: <UsageIcon />,
       select: () => navigate("usage"),
     },
     {
@@ -1436,6 +1432,7 @@ function MobileNavigation({
                   className="mobile-menu-row"
                   key={item.path}
                   type="button"
+                  aria-current={section === item.path ? "page" : undefined}
                   onClick={() => go(item.path)}
                 >
                   <item.icon />
@@ -1453,7 +1450,7 @@ function MobileNavigation({
           )}
         </div>
         <div className="mobile-menu-bar">
-          {navigationItems.slice(0, 3).map((item) => (
+          {mobileBarItems.map((item) => (
             <button
               key={item.path}
               type="button"
