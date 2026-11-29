@@ -944,7 +944,11 @@ export function overlap(a: AgentInput, b: AgentInput): boolean {
           (y) =>
             x.purpose === "test" &&
             y.purpose === "test" &&
-            x.methods.some((m) => y.methods.includes(m)) &&
+            x.methods.some(
+              (m) =>
+                !["GET", "HEAD", "OPTIONS"].includes(m) &&
+                y.methods.includes(m),
+            ) &&
             (matches(x.path.replace(/\*$/, ""), y.path) ||
               matches(y.path.replace(/\*$/, ""), x.path)),
         ),

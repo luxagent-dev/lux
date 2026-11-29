@@ -173,7 +173,7 @@ export class Runner {
       );
       ensure(
         !conflict,
-        `This scope overlaps with ${conflict?.snapshot.agent.name}. Stop that run or narrow the assignment.`,
+        `This scope overlaps with ${conflict?.snapshot.agent.name}. Stop run ${conflict?.id} or narrow the assignment.`,
         409,
       );
       const repair = fix && "repair" in fix ? fix.repair : undefined;
