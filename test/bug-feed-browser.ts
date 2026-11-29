@@ -363,7 +363,7 @@ try {
     const review = page
       .locator(".bug-feed-item")
       .filter({ hasText: finding.title })
-      .getByRole("link", { name: "Review fix" });
+      .getByRole("link", { name: /^Review (fix|report)$/ });
     await review.scrollIntoViewIfNeeded();
     const feedTop = await page.evaluate(() => window.scrollY);
     await review.click();
@@ -394,7 +394,10 @@ try {
       .first()
       .click();
     await page.getByRole("heading", { name: finding.title }).waitFor();
-    assert.equal(await back("Back to findings").getAttribute("href"), "#findings");
+    assert.equal(
+      await back("Back to findings").getAttribute("href"),
+      "#findings",
+    );
     await page.goto(app.origin + `/#run/${run.id}`);
     await page
       .getByRole("button", { name: /awaiting verification/ })
