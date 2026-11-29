@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { setupSchema } from "../src/domain.ts";
+import { COST_LIMIT_OVERAGE, COST_LIMIT_STOP } from "../src/run-cost-copy.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-start-browser-"));
 const output = "test-results/start-craft";
@@ -92,9 +93,10 @@ try {
         .click();
       await page.getByLabel("Projected cost limit (USD)").waitFor();
       assert(
-        await page
-          .getByText("Final cost may exceed this limit.", { exact: true })
-          .isVisible(),
+        await page.getByText(COST_LIMIT_STOP, { exact: true }).isVisible(),
+      );
+      assert(
+        await page.getByText(COST_LIMIT_OVERAGE, { exact: true }).isVisible(),
       );
       await capture("limits");
       await page

@@ -9,6 +9,7 @@ import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { IconInboxArrowDownOutline18 as DownloadIcon } from "nucleo-ui-essential-outline-18";
 import { describeTrace, traceContent } from "./trace-model.ts";
 import { date } from "./model.ts";
+import { Disclosure } from "./ui.tsx";
 import type { Detail, RequestFn } from "./model.ts";
 import type { Evidence } from "../src/domain.ts";
 
@@ -221,12 +222,15 @@ export function TraceView({
                 </div>
               ) : null}
               {hasChildren ? (
-                <details
-                  open={step?.type === "session" || step?.type === "turn"}
+                <Disclosure
+                  className="trace-linked"
+                  defaultOpen={
+                    step?.type === "session" || step?.type === "turn"
+                  }
+                  label={`${byParent.get(id)!.length} linked steps`}
                 >
-                  <summary>{byParent.get(id)!.length} linked steps</summary>
                   {tree(id, new Set([...ancestors, id]))}
-                </details>
+                </Disclosure>
               ) : null}
             </li>
           );

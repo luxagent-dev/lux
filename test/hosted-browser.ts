@@ -596,7 +596,9 @@ async function verify() {
   await page.getByRole("heading", { name: "Review test plan" }).waitFor();
   const review = await page.locator("#quickstart-review").innerText();
   assert(review.includes("Projected cost limit: $0.25"));
-  assert(review.includes("Final cost may exceed this limit."));
+  assert(
+    review.includes("Lux stops the run at this cost. Late usage can add more."),
+  );
   assert(!review.includes("NaN"));
   await page.getByText("example-cli@1.2.3").waitFor();
   await page.getByText("example search …").waitFor();

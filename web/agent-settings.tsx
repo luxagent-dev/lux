@@ -14,7 +14,7 @@ import {
 import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
 import type { Agent } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, Disclosure } from "./ui.tsx";
 
 type SaveState = { phase: "editing"; error?: string } | { phase: "saving" };
 export function AgentSettingsDialog({
@@ -173,8 +173,7 @@ export function AgentSettingsDialog({
               ? "Requires a local Lux instance with Podman. Model usage is billed to your provider account."
               : "Your provider bills model and sandbox usage to your key."}
           </p>
-          <details className="agent-model-rates">
-            <summary>Model rates</summary>
+          <Disclosure className="agent-model-rates" label="Model rates">
             <p className="hint">
               ${modelRates(model).input / 1000000} input and $
               {modelRates(model).output / 1000000} output per million tokens.
@@ -182,7 +181,7 @@ export function AgentSettingsDialog({
             {MODELS[model].pricingNote ? (
               <p className="hint">{MODELS[model].pricingNote}.</p>
             ) : null}
-          </details>
+          </Disclosure>
           {state.phase === "editing" && state.error ? (
             <div role="alert" className="error-text">
               <p>{state.error}</p>

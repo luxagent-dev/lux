@@ -111,6 +111,7 @@ import {
 import {
   EmptyState,
   DialogFrame,
+  Disclosure,
   ControlTooltip,
   StatusBadge,
   RunButton,
@@ -2020,8 +2021,10 @@ function AgentView({
             agent.regression ||
             agent.nativeRegression ||
             agent.expectations?.length ? (
-              <details className="agent-scope-details">
-                <summary>Assignment details</summary>
+              <Disclosure
+                className="agent-scope-details"
+                label="Assignment details"
+              >
                 {agent.mode !== "vanilla"
                   ? agent.rules.map((rule, index) => (
                       <p key={`${rule.path}-${index}`}>
@@ -2056,7 +2059,7 @@ function AgentView({
                   </>
                 ) : null}
                 <ContractGoals expectations={agent.expectations} />
-              </details>
+              </Disclosure>
             ) : null}
           </section>
           <DeferredContent>
@@ -2132,19 +2135,17 @@ function ContractGoals({
           <small>
             Source: {item.source.name}, {item.source.location}
           </small>
-          <details>
-            <summary>View source text</summary>
+          <Disclosure label="View source text">
             <span className="contract-source">{item.source.excerpt}</span>
-          </details>
+          </Disclosure>
           {item.response?.content.some(
             (entry) => entry.schema !== undefined,
           ) ? (
-            <details>
-              <summary>View response schema</summary>
+            <Disclosure label="View response schema">
               <pre className="contract-schema">
                 {JSON.stringify(item.response.content, null, 2)}
               </pre>
-            </details>
+            </Disclosure>
           ) : null}
         </div>
       ))}

@@ -87,7 +87,7 @@ test("Fix checks review before starting and update one new card in the original 
   assert.match(json, /Start verification/);
   assert.match(json, /10 min/);
   assert.match(json, /0.25/);
-  assert.match(json, /Final cost may exceed/);
+  assert.match(json, /Lux stops the run at this cost/);
   const inbox = new DiscordStore(":memory:", "verification-review");
   inbox.add(
     "review",

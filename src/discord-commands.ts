@@ -1,3 +1,4 @@
+import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { modelCommandResult } from "./model-command.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
@@ -693,7 +694,7 @@ export async function executeDiscordCommand(
       ensure(nextRuns.length, "This schedule has no future run.");
       const confirmation = `apply-schedule ${current.id} ${JSON.stringify({ form: JSON.parse(formText), base, revision })}`;
       return {
-        text: `${scheduleFrequency(candidate)} · ${scheduleReviewZone(candidate)}\nTarget: ${safeText(project.origin)}\nPer run: ${candidate.maxMinutes} min; projected cost limit $${((candidate.maxCostCents || 0) / 100).toFixed(2)}. Final cost may exceed this limit.\nTo ${scheduleEnabled(current) ? "save" : "enable"}, send: ${confirmation}`,
+        text: `${scheduleFrequency(candidate)} · ${scheduleReviewZone(candidate)}\nTarget: ${safeText(project.origin)}\nPer run: ${candidate.maxMinutes} min; projected cost limit $${((candidate.maxCostCents || 0) / 100).toFixed(2)}. ${COST_LIMIT_NOTICE}\nTo ${scheduleEnabled(current) ? "save" : "enable"}, send: ${confirmation}`,
         card: {
           kind: "schedule-review",
           review: {
