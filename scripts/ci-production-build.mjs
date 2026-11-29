@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { readFile, writeFile, rm } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+async function hash(path) {
+  const value = createHash("sha256");
+  for await (const chunk of createReadStream(path)) value.update(chunk);
+  return value.digest("hex");
+}
+function identity() {
+  const git = (ref) =>
+    execFileSync("git", ["rev-parse", ref], {
+      encoding: "utf8",
+      timeout: 10000,
+    }).trim();
+  return {
+    sha: git("HEAD"),
+    tree: git("HEAD^{tree}"),
+    runId: process.env.GITHUB_RUN_ID || "local",
+    runAttempt: process.env.GITHUB_RUN_ATTEMPT || "1",
+    nodeMajor: Number(process.versions.node.split(".")[0]),
+  };
+}
+export async function validateProductionBuild(receipt, expected, archive) {
+  for (const key of ["sha", "tree", "runId", "runAttempt", "nodeMajor"])
+    assert.equal(
+      receipt[key],
+      expected[key],
+      `Production build ${key} mismatch.`,
+    );
+  assert.equal(receipt.passed, true, "Production build did not pass.");
+  assert(
+    typeof receipt.buildId === "string" && receipt.buildId.trim().length > 0,
+    "Production build is incomplete.",
+  );
+  assert.equal(
+    receipt.archiveSha256,
+    await hash(archive),
+    "Production build archive changed.",
+  );
+}
+export async function reuseProductionBuild() {
+  const receipt = JSON.parse(await readFile("next-build.json", "utf8"));
+  await validateProductionBuild(receipt, identity(), "next-build.tgz");
+  assert.equal(
+    (await readFile(".next/BUILD_ID", "utf8")).trim(),
+    receipt.buildId,
+    "Restored production build is incomplete.",
+  );
+  return receipt;
+}
+async function main() {
+  const operation = process.argv[2];
+  assert(["create", "restore"].includes(operation));
+  if (operation === "create") {
+    const result = spawnSync("bun", ["run", "build"], { stdio: "inherit" });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, "Production build failed.");
+    const buildId = (await readFile(".next/BUILD_ID", "utf8")).trim();
+    assert(buildId, "Production build is incomplete.");
+    execFileSync(
+      "tar",
+      [
+        "--dereference",
+        "--exclude=.next/cache",
+        "-czf",
+        "next-build.tgz",
+        ".next",
+        "dist",
+      ],
+      { stdio: "inherit" },
+    );
+    await writeFile(
+      "next-build.json",
+      JSON.stringify(
+        {
+          ...identity(),
+          passed: true,
+          buildId,
+          archiveSha256: await hash("next-build.tgz"),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  } else {
+    const receipt = JSON.parse(await readFile("next-build.json", "utf8"));
+    await validateProductionBuild(receipt, identity(), "next-build.tgz");
+    await rm(".next", {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+    execFileSync("tar", ["-xzf", "next-build.tgz"], { stdio: "inherit" });
+    await reuseProductionBuild();
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  await main();
