@@ -1,3 +1,5 @@
+import { MANAGED_BROWSER_PRICE } from "./managed-browser-price.ts";
+import { modelProvider } from "./models.ts";
 import { runFinished } from "./run-transitions.ts";
 import { z } from "zod";
 import type { Run } from "./domain.ts";
@@ -103,10 +105,14 @@ export async function recordReservation(
   minutes: number,
   execution: "worker" | "hosted" = "worker",
 ) {
-  const price =
-    execution === "hosted"
+  const googleBrowser =
+    execution === "hosted" &&
+    modelProvider((await store.get("run", runId)).model) === "google";
+  const price = googleBrowser
+    ? MANAGED_BROWSER_PRICE
+    : execution === "hosted"
       ? {
-          region: "openai",
+          region: modelProvider((await store.get("run", runId)).model),
           size: "small",
           version: "hosted-sandbox-separate",
           nanos: 0,
@@ -123,13 +129,14 @@ export async function recordReservation(
       store.owner,
       minutes,
       price?.region ?? null,
-      price && !["local", "openai"].includes(price.region)
+      price &&
+      !["local", "openai", "anthropic", "google"].includes(price.region)
         ? process.env.FLY_APP
         : null,
       price?.size ?? null,
       price?.version ?? null,
       price?.nanos ?? null,
-      execution === "hosted" ? 0 : null,
+      execution === "hosted" && !googleBrowser ? 0 : null,
     ],
   );
 }
@@ -229,17 +236,17 @@ export async function settleReservation(
         store.owner,
         attemptId,
         charged,
-        !job
+        !job && reservation.worker_region !== "google"
           ? 0
           : reservation.machine_started_at
             ? workerEstimate(
                 reservation.machine_started_at,
-                reservation.machine_stopped_at || job.compute_stopped_at,
+                reservation.machine_stopped_at || job?.compute_stopped_at,
                 reservation.worker_nanos_per_second === null
                   ? null
                   : Number(reservation.worker_nanos_per_second),
               )
-            : job.started_at
+            : job?.started_at
               ? null
               : 0,
       ],

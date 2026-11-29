@@ -112,6 +112,11 @@ try {
         hosted: true,
         prepaid: true,
         keyPresent: true,
+        providerKeys: {
+          openai: { configured: true, validated: true },
+          anthropic: { configured: true, validated: true },
+          google: { configured: true, validated: true },
+        },
         ready: true,
       },
     });

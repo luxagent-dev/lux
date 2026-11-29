@@ -38,8 +38,9 @@ export function OAuthConsent({
         ))}
       </ul>
       <p>
-        Runs use {prepaid ? "your prepaid credits" : "your OpenAI key"} and Lux
-        account limits. You can disconnect this application in Settings. The
+        Runs use{" "}
+        {prepaid ? "your prepaid credits" : "your selected provider key"} and
+        Lux account limits. You can disconnect this application in Settings. The
         connection expires after 90 days.
       </p>
       <form action="/oauth/consent" method="post">
@@ -152,7 +153,7 @@ export function AgentConnectionDialog({
           After connection, ask your agent to use Lux.{" "}
           {prepaid
             ? "Add credits in Billing and credits before a run can start."
-            : "Your OpenAI key must be saved before a run can start."}{" "}
+            : "Your provider key must be saved before a run can start."}{" "}
           Target account passwords are separate from your Lux sign-in.
         </p>
         <h2>Connected applications</h2>

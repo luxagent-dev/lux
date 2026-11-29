@@ -24,16 +24,20 @@ export const customerGuide = {
   models: MODELS,
   executions: EXECUTIONS,
   executionSelection:
-    'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage still uses your OpenAI key.',
+    'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
   cliSelection: `For hosted runs, set software.clis to selected entries from ${JSON.stringify(CLI_IDS)} and apiCredentials to the saved token names. Example: api PATCH /agents/{id} {"software":{"clis":["${CLI_IDS[0]}"]},"apiCredentials":["GitHub test repo"]}. Lux installs verified binaries under /workspace/lux-cli/bin. gh uses a token placeholder in GH_TOKEN. Stripe supports API request commands through --request-header with a dummy local validation key; login and listen are unsupported. Catalog selection installs tools; it does not restrict the sandbox shell. Custom packages, setup and command restrictions require workspace approval and local execution.`,
   modelSelection:
-    "Set model on an agent to gpt-6.2-sol, gpt-6-luna, gpt-6.1-sol, or gpt-6.1-terra. Omit it for GPT-6.2 Sol. New runs save the model and price snapshot. Preflight checks access before a run starts.",
+    "Set model on an agent to gpt-6.2-sol, gpt-6-luna, gpt-6.1-sol, gpt-6.1-terra, claude-sonnet-5-5, or gemini-4-hydrogen. Omit it for GPT-6.2 Sol. New runs save the model and price snapshot. Preflight checks access before a run starts.",
   advancedCommands:
     "Web: Command in navigation or Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux launch or /lux command text:<command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: launch <URL> [agent settings as JSON]; run <agent name or ID>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
   defaults: { ...DEFAULT_TEST, intervalMinutes: 0 },
+  providerKeys:
+    "Choose Gemini 4 Hydrogen to use Google Managed Agents. Save a Google key with PUT /account/provider-keys/google and {apiKey}. Active-run messages are queued until the current interaction stops. Google token limits are checked between model steps and can overshoot by one step. All run controls and evidence endpoints are shared. Google sandbox compute is unbilled during preview. Lux hosts the isolated browser in a temporary Vercel Sandbox, includes its estimated compute in run costs, and deletes it after cleanup.",
+  anthropicKeys:
+    "Choose Claude Sonnet 5.5 to use Claude Managed Agents. Save a dedicated Anthropic key with PUT /account/provider-keys/anthropic and {apiKey}; GET returns status only. Model, sandbox, and selected tool usage are billed to that provider account. Keys remain encrypted and cannot change until runs and cleanup finish. All run controls and evidence endpoints are shared across providers.",
   openaiKey:
     "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Stop runs and wait for session cleanup before replacing or deleting the key. Model usage and OpenAI-hosted sandboxes are billed to this key. Local workers use Podman without a hosted sandbox charge. Prepaid runs and new credit purchases have been removed. Historical balances and receipts remain readable.",
   outgoingWebhook:
@@ -283,6 +287,42 @@ export const customerGuide = {
       "/account/cost-alert",
       "write",
       "Set {thresholdCents} to a positive USD cent amount, or null to disable. Estimates include model and worker use for runs started in the UTC month. One alert is sent per month to connected destinations.",
+    ],
+    [
+      "GET",
+      "/account/provider-keys/anthropic",
+      "read",
+      "Anthropic key status; never the saved key",
+    ],
+    [
+      "PUT",
+      "/account/provider-keys/anthropic",
+      "credentials",
+      "Validate and save {apiKey} for Claude Managed Agents",
+    ],
+    [
+      "DELETE",
+      "/account/provider-keys/anthropic",
+      "credentials",
+      "Remove the Anthropic key after runs and cleanup finish",
+    ],
+    [
+      "GET",
+      "/account/provider-keys/google",
+      "read",
+      "Google key status; never the saved key",
+    ],
+    [
+      "PUT",
+      "/account/provider-keys/google",
+      "credentials",
+      "Validate and save {apiKey} for Gemini Managed Agents",
+    ],
+    [
+      "DELETE",
+      "/account/provider-keys/google",
+      "credentials",
+      "Remove the Google key after runs and cleanup finish",
     ],
     ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
     [

@@ -10,7 +10,12 @@ import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import { AdvancedCommandDialog } from "./advanced-command.tsx";
 
-import { DEFAULT_MODEL, MODELS } from "../src/models.ts";
+import {
+  DEFAULT_MODEL,
+  MODELS,
+  modelProvider,
+  type ProviderId,
+} from "../src/models.ts";
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
@@ -255,6 +260,7 @@ export function Dashboard({
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [dialog, setDialog] = useState<DialogName>();
+  const [keyProvider, setKeyProvider] = useState<ProviderId>("openai");
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -677,9 +683,19 @@ export function Dashboard({
     setEditor(next);
   };
   const start = (agentId: string) => {
-    if (state?.hosted && !state.keyPresent)
+    const provider = modelProvider(
+      state?.agents.find((a) => a.id === agentId)?.model,
+    );
+    const ready = state?.providerKeys?.[provider];
+    if (
+      state?.hosted &&
+      !(ready
+        ? ready.configured && ready.validated
+        : provider === "openai" && state.keyPresent)
+    ) {
+      setKeyProvider(provider);
       setDialog(state.prepaid ? "billing" : "openai");
-    else if (!preflightRef.current) {
+    } else if (!preflightRef.current) {
       preflightRef.current = agentId;
       setNotice("");
       setStartPhase("checking");
@@ -1026,6 +1042,7 @@ export function Dashboard({
         {dialog === "openai" ? (
           <DeferredContent close={() => setDialog(undefined)}>
             <OpenAISettingsDialog
+              initialProvider={keyProvider}
               model={state.model}
               request={request}
               close={() => setDialog(undefined)}
@@ -1255,7 +1272,7 @@ function workspaceSettingsActions(
             select: () => setDialog("tokens"),
           },
           {
-            label: "OpenAI key",
+            label: "Provider keys",
             icon: <KeyIcon />,
             select: () => setDialog("openai"),
           },

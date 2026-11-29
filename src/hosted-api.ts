@@ -1,3 +1,9 @@
+import {
+  providerIdSchema,
+  providerKeyStatus,
+  changeProviderKey,
+} from "./account-provider-keys.ts";
+import { modelProvider, PROVIDERS } from "./models.ts";
 import { listGeneratedFiles, readGeneratedFile } from "./generated-files.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import {
@@ -513,6 +519,22 @@ async function handleHostedAPI(
     );
     ensure(result.rowCount, "API token not found.", 404);
     return send({ revoked: true });
+  }
+  const providerKeyRoute = path.match(
+    /^\/api\/account\/provider-keys\/(anthropic|google)$/,
+  );
+  if (providerKeyRoute) {
+    const provider = providerIdSchema.parse(providerKeyRoute[1]);
+    if (method === "GET") return send(await providerKeyStatus(store, provider));
+    if (method === "PUT" || method === "DELETE")
+      return send(
+        await changeProviderKey(
+          store,
+          provider,
+          method === "PUT" ? await jsonBody(request, 2048) : undefined,
+          method === "DELETE",
+        ),
+      );
   }
   if (path === "/api/account/openai-key") {
     if (method === "GET") return send(await openaiKeyStatus(store));
@@ -1210,6 +1232,11 @@ async function handleHostedAPI(
       prepaid: false,
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
+      providerKeys: {
+        openai: openaiKey,
+        anthropic: await providerKeyStatus(store, "anthropic"),
+        google: await providerKeyStatus(store, "google"),
+      },
       hosted: true,
       operator: isOperator(owner),
       localTargets: localRuntime(),
@@ -1671,7 +1698,11 @@ async function handleHostedAPI(
         detail: fileError || "Selected files are available.",
       });
     }
-    const openaiKey = await openaiKeyStatus(store, paymentMethod);
+    const selectedProvider = modelProvider(result.agent.model);
+    const openaiKey =
+      selectedProvider === "openai"
+        ? await openaiKeyStatus(store, paymentMethod)
+        : await providerKeyStatus(store, selectedProvider);
     let modelError = "";
     if (openaiKey.configured && openaiKey.validated) {
       try {
@@ -1688,7 +1719,7 @@ async function handleHostedAPI(
       }
     }
     result.checks.unshift({
-      label: "OpenAI access",
+      label: `${PROVIDERS[selectedProvider]} access`,
       status:
         openaiKey.configured && openaiKey.validated && !modelError
           ? "pass"
@@ -1699,7 +1730,7 @@ async function handleHostedAPI(
           ? `${MODELS[result.agent.model || MODEL].name} is ready.`
           : paymentMethod === "prepaid"
             ? "Lux OpenAI access is unavailable."
-            : "Add and validate the account OpenAI key before this run."),
+            : `Add and validate the account ${PROVIDERS[selectedProvider]} key before this run.`),
     });
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);

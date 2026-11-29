@@ -283,10 +283,10 @@ export async function activeRunCount(store: PostgresStore) {
 async function reserveAllowance(
   store: PostgresStore,
   reservedMinutes: number,
-  replay = false,
-  paymentMethod?: PaymentMethod,
+  _replay = false,
+  _paymentMethod?: PaymentMethod,
 ) {
-  if (!replay) await accountProvider(store, false, undefined, paymentMethod);
+  // Provider access is checked for the selected model before admission.
   const defaults = await accountLimits(store);
   await store.query(
     "INSERT INTO lux_limits(owner,concurrent_runs,monthly_minutes) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
@@ -790,6 +790,7 @@ export async function continueRun(
       429,
     );
     const reservedMinutes = data.additionalMinutes + 10;
+    await checkModelAccess(store, run.model || MODEL, runBillingMode(run));
     await reserveAllowance(store, reservedMinutes, false, runBillingMode(run));
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)

@@ -31,3 +31,14 @@ await build({
   minify: true,
   logLevel: "warning",
 });
+
+await build({
+  entryPoints: ["src/sandbox-browser-bridge.ts"],
+  outfile: "dist/sandbox-browser-bridge.cjs",
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "cjs",
+  minify: true,
+  logLevel: "warning",
+});
