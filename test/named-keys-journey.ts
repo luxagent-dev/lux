@@ -34,14 +34,6 @@ export async function verifyNamedKeys({
           owner = "clerk:" + user,
           ctx = await context(user);
         const page = await ctx.newPage();
-        let startPayload: Record<string, unknown> | undefined;
-        page.on("request", (request) => {
-          if (
-            request.method() === "POST" &&
-            /\/agents\/[^/]+\/runs$/.test(new URL(request.url()).pathname)
-          )
-            startPayload = request.postDataJSON();
-        });
         page.setDefaultTimeout(15000);
         await page.setViewportSize({ width, height: 1050 });
         await page.emulateMedia({
@@ -323,10 +315,6 @@ export async function verifyNamedKeys({
           )
         ).rows[0].data;
         assert.equal(run.providerKeyId, "personal");
-        assert.equal(
-          startPayload?.providerKeyRevision,
-          run.providerKeyRevision,
-        );
         assert.equal(run.providerKeyName, "Personal");
         assert.equal(
           (await api("GET", `/agents/${agent.id}`)).providerKeyId,

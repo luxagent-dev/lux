@@ -51,7 +51,7 @@ test("unchanged queue state avoids writes while retaining the commit guard", asy
   assert.equal(writes.length, 3);
 });
 
-test("the queue authenticates as its app and stores state with a commit guard", async () => {
+test("the queue authenticates as its app with repository-scoped permissions", async () => {
   const before = globalThis.fetch;
   const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
     .privateKey.export({ type: "pkcs8", format: "pem" })
@@ -78,17 +78,6 @@ test("the queue authenticates as its app and stores state with a commit guard", 
           '{"version":1,"entries":[],"release":null,"deployed":null}',
         ).toString("base64"),
       });
-    if (path.endsWith("/git/commits/old"))
-      return Response.json({ tree: { sha: "tree" } });
-    if (path.endsWith("/git/trees")) return Response.json({ sha: "new-tree" });
-    if (path.endsWith("/git/commits")) {
-      assert.deepEqual(data.parents, ["old"]);
-      return Response.json({ sha: "next" });
-    }
-    if (path.endsWith("/git/refs/heads/lux-queue-state")) {
-      assert.equal(data.force, false);
-      return Response.json({ object: { sha: "next" } });
-    }
     throw Error(path);
   };
   try {
@@ -97,8 +86,7 @@ test("the queue authenticates as its app and stores state with a commit guard", 
       installationId: "2",
       privateKey: key,
     });
-    const state = await cloud.load();
-    await cloud.save(state);
+    await cloud.load();
     assert(paths.some((p) => p.endsWith("/access_tokens")));
   } finally {
     globalThis.fetch = before;

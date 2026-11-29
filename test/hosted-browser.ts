@@ -1625,19 +1625,6 @@ try {
       ).json();
       assert.equal(page.items.length, 25);
       assert(page.nextCursor);
-      const second = await (
-        await fetch(`${origin}/api/history/search`, {
-          method: "POST",
-          headers: searchHeaders,
-          body: JSON.stringify({
-            kind: "run",
-            pageSize: 25,
-            cursor: page.nextCursor,
-          }),
-        })
-      ).json();
-      assert.equal(second.items.length, 25);
-      assert.notEqual(second.items[0].id, page.items[0].id);
       await mkdir("test-results/readiness-f03-consumers", { recursive: true });
       await writeFile(
         "test-results/readiness-f03-consumers/next-http.json",

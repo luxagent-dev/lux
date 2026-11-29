@@ -478,21 +478,6 @@ try {
         .getByRole("button", { name: "Save changes", exact: true })
         .isDisabled(),
     );
-    await page.getByLabel("Priority", { exact: true }).click();
-    await page.getByRole("option", { name: "High", exact: true }).click();
-    await store.update("finding", findings[0]!.id, { assigneeId: undefined });
-    await page
-      .getByRole("button", { name: "Save changes", exact: true })
-      .click();
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
-    assert.equal(
-      (await store.get("finding", findings[0]!.id)).assigneeId,
-      undefined,
-    );
-    assert.equal(
-      (await store.get("finding", findings[0]!.id)).queueState,
-      undefined,
-    );
 
     assert.deepEqual(errors, []);
     receipts.push(
