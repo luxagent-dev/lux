@@ -35,7 +35,7 @@ import { ZodError } from "zod";
 import { providerTurnError } from "./provider.ts";
 import {
   saveAutonomousFindings,
-  autonomousReportSchema,
+  parseAutonomousReport,
   autonomousReportText,
 } from "./autonomous-findings.ts";
 import type { Run } from "./domain.ts";
@@ -695,7 +695,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
           reportError = "The agent could not complete the saved check.";
       } else {
         await saveAutonomousFindings(store, run, safeAnswer, secrets);
-        const report = autonomousReportSchema.parse(JSON.parse(safeAnswer));
+        const report = parseAutonomousReport(safeAnswer);
         blockers = report.blockers;
         resultText = autonomousReportText(report);
       }

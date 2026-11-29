@@ -31,6 +31,12 @@ export const autonomousReportSchema = z
   })
   .strict();
 
+export function parseAutonomousReport(answer: string) {
+  const trimmed = answer.trim();
+  const fenced = /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(trimmed);
+  return autonomousReportSchema.parse(JSON.parse(fenced?.[1] ?? trimmed));
+}
+
 export function autonomousReportText(
   report: z.infer<typeof autonomousReportSchema>,
 ) {
@@ -55,9 +61,7 @@ export async function saveAutonomousFindings(
     answer.length <= 100000,
     "The agent report exceeds the storage limit.",
   );
-  const report = autonomousReportSchema.parse(
-    JSON.parse(redact(answer, secrets)),
-  );
+  const report = parseAutonomousReport(redact(answer, secrets));
   const origins = new Set([
     run.snapshot.project.origin,
     ...(run.snapshot.agent.additionalOrigins ?? []),
