@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compactBrowserEvidence } from "./browser-observation.ts";
 import {
   ensure,
   redact,
@@ -29,7 +30,15 @@ export const toolImageIdsSchema = z.array(z.string().uuid()).max(5);
 
 export function modelToolResult(output: unknown) {
   const imageEvidenceIds: string[] = [];
-  const text = JSON.stringify(output, (_key, value) => {
+  const presented =
+    output &&
+    typeof output === "object" &&
+    "kind" in output &&
+    output.kind === "browser" &&
+    "observation" in output
+      ? compactBrowserEvidence(output as Evidence)
+      : output;
+  const text = JSON.stringify(presented, (_key, value) => {
     if (value?.observation?.screenshot || value?.observation?.recording) {
       if (value.observation.screenshot)
         screenshotSchema.parse(value.observation.screenshot);
