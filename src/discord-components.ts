@@ -798,6 +798,8 @@ export function renderDiscord(
         .filter(Boolean)
         .join("\n");
       if (resultContext) card.addTextDisplayComponents(text(resultContext));
+    } else if (run.state === "queued") {
+      card.addTextDisplayComponents(text("Waiting to start."));
     } else if (!ended && report) {
       const events = recordedRunActivity(report.events).slice(0, 3);
       const history = new SectionBuilder().addTextDisplayComponents(
