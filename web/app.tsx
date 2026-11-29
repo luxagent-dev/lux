@@ -2528,6 +2528,19 @@ function FindingView({
           finding={finding}
           evidence={runDetail?.evidence}
           evidenceExpired={runDetail?.evidenceExpired}
+          fix={
+            canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
+              <DeferredContent>
+                <Repairs
+                  key={finding.id}
+                  projectId={finding.projectId}
+                  findingId={finding.id}
+                  request={request}
+                  onChange={() => void refresh(true)}
+                />
+              </DeferredContent>
+            ) : null
+          }
         >
           {evidenceState.state === "failed" ? (
             <div role="alert">
@@ -2585,17 +2598,6 @@ function FindingView({
                 setLinearOpen(false);
                 clearResumeLinearFinding();
               }}
-            />
-          </DeferredContent>
-        ) : null}
-        {canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
-          <DeferredContent>
-            <Repairs
-              key={finding.id}
-              projectId={finding.projectId}
-              findingId={finding.id}
-              request={request}
-              onChange={() => void refresh(true)}
             />
           </DeferredContent>
         ) : null}
