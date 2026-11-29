@@ -11,7 +11,7 @@ import { hostedAPI, csrf } from "../src/hosted-api.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { projectSchema, agentSchema, evidenceText } from "../src/domain.ts";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
-import type { AgentsAPI } from "../src/provider.ts";
+import { AgentsAPI } from "../src/provider.ts";
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
   url && new URL(url).pathname.startsWith("/lux_test_"),
@@ -134,7 +134,7 @@ try {
     Buffer.alloc(300000, 4),
   ]);
   let reads = 0;
-  const provider = {
+  const provider = Object.assign(new AgentsAPI("sk-test-feed"), {
     client: {
       beta: {
         agents: {
@@ -160,7 +160,7 @@ try {
       reads++;
       return clip;
     },
-  } as unknown as AgentsAPI;
+  });
   await retainNativeArtifacts(store, run, provider, "turn", []);
   assert.equal(reads, 1);
   const updated = await store.get("finding", finding.id);

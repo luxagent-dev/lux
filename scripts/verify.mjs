@@ -2,6 +2,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { openSync, closeSync } from "node:fs";
 import { checkedSourceSha } from "./checked-source.mjs";
+import { reuseProductionBuild } from "./ci-production-build.mjs";
 
 const sourceSha = checkedSourceSha();
 const suite = process.argv[2] || "all";
@@ -198,7 +199,21 @@ try {
   await sequence(preflight);
   if (!failureCode) {
     if (["all", "core", "runtime"].includes(suite)) {
-      const productionBuild = run(hosted[0]);
+      const productionBuild =
+        process.env.LUX_CI_PRODUCTION_BUILD === "true"
+          ? reuseProductionBuild().then((receipt) => {
+              stages.push({
+                command: "checked-production-build",
+                args: [],
+                state: "passed",
+                exitCode: 0,
+                sourceSha: receipt.sha,
+                runId: receipt.runId,
+                runAttempt: receipt.runAttempt,
+                reused: true,
+              });
+            })
+          : run(hosted[0]);
       const hostedChecks = productionBuild.then(() =>
         sequence(hosted.slice(1)),
       );

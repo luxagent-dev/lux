@@ -20,7 +20,66 @@ permissions:
   contents: read
   actions: read
 jobs:
+  prepare:
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+    steps:
+      - name: Validate the candidate identity
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          VALIDATE_MAIN: ${{ inputs.validate_main }}
+          QUEUE_ATTEMPT: ${{ inputs.attempt }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
+          assert.match(process.env.CANDIDATE,/^[a-f0-9]{40}$/);
+          assert.match(process.env.QUEUE_ATTEMPT,/^[12]$/);
+          assert.equal(process.env.GITHUB_REPOSITORY,'gholtzap/lux');
+          assert.equal(process.env.GITHUB_REF,'refs/heads/main');
+          if(process.env.VALIDATE_MAIN==='true') {
+            assert.equal(process.env.CANDIDATE,process.env.GITHUB_SHA,'Manual validation requires the dispatched main commit');
+            process.exit(0);
+          }
+          const file=JSON.parse(execFileSync('gh',['api','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8'}));
+          const state=JSON.parse(Buffer.from(file.content,'base64').toString());
+          assert(state.entries.some(e=>e.phase==='testing' && e.candidate.sha===process.env.CANDIDATE && (e.attempts||1)===Number(process.env.QUEUE_ATTEMPT)),'The candidate is not admitted to the queue');
+          JS
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate }}
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - name: Restore the Next.js compiler cache
+        id: next-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-${{ github.sha }}-${{ inputs.candidate }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-
+      - name: Build the exact production application before test fanout
+        run: node scripts/ci-production-build.mjs create
+      - name: Save the Next.js compiler cache
+        if: always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: queue-app-${{ inputs.candidate }}
+          path: |
+            next-build.tgz
+            next-build.json
+          retention-days: 1
   test:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -70,24 +129,18 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - uses: ./.github/actions/dependencies
-      - name: Restore the Next.js compiler cache
-        if: matrix.suite == 'runtime'
-        id: next-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .next/cache
-          key: ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-${{ github.sha }}-${{ inputs.candidate }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-
       - uses: ./.github/actions/browser-tools
       - run: scripts/ci-clean-local.sh
+      - name: Restore the checked production application
+        if: matrix.suite == 'runtime'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-app-${{ inputs.candidate }}"
+          node scripts/ci-production-build.mjs restore
       - run: node scripts/local.ts test-${{ matrix.suite }}
-      - name: Save the Next.js compiler cache
-        if: matrix.suite == 'runtime' && always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .next/cache
-          key: ${{ steps.next-cache.outputs.cache-primary-key }}
+        env:
+          LUX_CI_PRODUCTION_BUILD: ${{ matrix.suite == 'runtime' && 'true' || '' }}
       - name: Require payment and cleanup receipts
         if: matrix.suite == 'unit'
         run: |

@@ -113,7 +113,7 @@ test(
       );
       assert.equal((await store.get("agent", agent.id)).model, "gpt-6-luna");
       assert.match(configured.text, /GPT-6 Luna/);
-      assert.match(configured.text, /OpenAI-hosted sandbox/);
+      assert.match(configured.text, /Hosted sandbox/);
       const instructions = "x".repeat(12000);
       await executeChatCommand({
         ...input,
