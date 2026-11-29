@@ -161,6 +161,7 @@ export async function accountProvider(
           // Cancel paid model work even when trace storage or reads fail. Keep
           // the session open so cleanup can retry capture without data loss.
           if (!["idle", "failed"].includes(session.status))
+            // Best-effort cancellation; session may already be finished.
             await api.cancel(session.id).catch(() => {});
           const message =
             "Trace capture needs another attempt. Model cancellation was requested; session cleanup is pending.";

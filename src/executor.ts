@@ -690,6 +690,7 @@ export class Executor {
           );
           identity.blocked.push(message);
           await this.store.event(run.id, `Browser request blocked: ${message}`);
+          // Route may already be handled; abort failure is harmless.
           await route.abort().catch(() => {});
         }
       };
@@ -760,6 +761,7 @@ export class Executor {
   ): Promise<Evidence> {
     const signal = executionSignal();
     const abort = () => {
+      // Best-effort cleanup; browser may already be closed.
       void this.browser?.close().catch(() => {});
     };
     signal?.throwIfAborted();
@@ -769,6 +771,7 @@ export class Executor {
     } finally {
       signal?.removeEventListener("abort", abort);
       if (signal?.aborted) {
+        // Best-effort cleanup; browser may already be closed.
         await this.browser?.close().catch(() => {});
         // Route handlers journal uncertain writes after their fetch is aborted.
         // They must settle before registered resource cleanup can begin.
@@ -1239,6 +1242,7 @@ export class Executor {
         identity,
       );
     } finally {
+      // Best-effort cleanup; MCP client may already be disconnected.
       await client.close().catch(() => {});
     }
   }

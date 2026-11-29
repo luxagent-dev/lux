@@ -659,6 +659,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         [store.owner, pending.rows.map((row) => row.id)],
       );
     } catch {
+      // Best-effort cancellation; session may already be finished.
       await api.cancel(run.sessionId).catch(() => {});
       await store.query(
         "UPDATE lux_commands SET state='uncertain' WHERE owner=$1 AND id=ANY($2::uuid[])",
