@@ -61,7 +61,7 @@ export async function prepareRunVault(
   try {
     let vault;
     try {
-      vault = await api.client.beta.agents.vaults.create({
+      vault = await api.vaultCreate({
         name: "Lux run API tokens",
         metadata: identity(store, run),
       });
@@ -92,7 +92,7 @@ export async function prepareRunVault(
       credentials.map((credential) => credential.value),
     );
     for (const credential of credentials)
-      await api.client.beta.agents.vaults.credentials.create(vault.id, {
+      await api.vaultCredential(vault.id, {
         name: credential.name,
         auth: {
           type: "environment_variable",
@@ -113,7 +113,7 @@ export async function prepareRunVault(
   } catch {
     // Provider errors can echo credential input. Never log their raw bodies.
     throw new UserError(
-      "OpenAI could not prepare the selected API tokens. Cleanup is pending.",
+      "The provider could not prepare the selected API tokens. Cleanup is pending.",
       503,
     );
   }
@@ -129,7 +129,7 @@ export async function deleteRunVault(
     let id = run.apiVault.id;
     if (!id) {
       const metadata = identity(store, run);
-      const page = await api.client.beta.agents.vaults.list({
+      const page = await api.vaultList({
         metadata,
         limit: 100,
       });
@@ -163,7 +163,7 @@ export async function deleteRunVault(
       await saveVault(store, run, "creating", id);
     }
     try {
-      const result = await api.client.beta.agents.vaults.delete(id);
+      const result = await api.vaultDelete(id);
       ensure(result.deleted, "Vault deletion was not confirmed.", 502);
     } catch (error) {
       if (!(error instanceof APIError) || error.status !== 404) throw error;
@@ -171,9 +171,6 @@ export async function deleteRunVault(
     await saveVault(store, run, "deleted", id);
     return true;
   } catch {
-    throw new UserError(
-      "OpenAI API token cleanup is pending. Lux will retry.",
-      503,
-    );
+    throw new UserError("API token cleanup is pending. Lux will retry.", 503);
   }
 }

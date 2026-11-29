@@ -504,7 +504,7 @@ async function verify() {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
       .getByRole("menuitem", {
-        name: name === "OpenAI key" ? /^OpenAI key(?:\s|$)/ : name,
+        name: name === "Provider keys" ? /^Provider keys(?:\s|$)/ : name,
         exact: true,
       })
       .click();
@@ -1008,7 +1008,7 @@ async function verify() {
     .click();
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page
-    .getByRole("heading", { name: "Your OpenAI key", exact: true })
+    .getByRole("heading", { name: "Provider keys", exact: true })
     .waitFor();
   await page.getByText(/Validation checks access to gpt-6.2-sol\./).waitFor();
   assert.equal(
@@ -1192,7 +1192,7 @@ async function verify() {
     throw error;
   }
   await page.keyboard.press("Escape");
-  await openSetting("OpenAI key");
+  await openSetting("Provider keys");
   assert.equal(
     await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
     "",
@@ -1203,7 +1203,7 @@ async function verify() {
     .filter({ hasText: "Stop all runs" })
     .waitFor();
   await page
-    .getByRole("button", { name: "Close Your OpenAI key", exact: true })
+    .getByRole("button", { name: "Close Provider keys", exact: true })
     .click();
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();

@@ -70,6 +70,10 @@ export interface State {
   csrf: string;
   model: string;
   keyPresent: boolean;
+  providerKeys?: Record<
+    string,
+    { configured: boolean; validated: boolean; updatedAt: string | null }
+  >;
   projects: Project[];
   agents: Agent[];
   runs: RunSummary[];

@@ -18,10 +18,7 @@ export async function retainNativeArtifacts(
   publish = true,
 ) {
   if (run.nativeArtifactsSaved === turnId) return;
-  const page = await api.client.beta.agents.sessions.artifacts.list(
-    run.sessionId!,
-    { limit: 100 },
-  );
+  const page = await api.listArtifacts(run.sessionId!);
   ensure(Array.isArray(page.data), "Artifact inventory is unavailable.", 502);
   const artifacts = page.data.filter(
     (a) =>
@@ -48,7 +45,7 @@ export async function retainNativeArtifacts(
   for (const artifact of artifacts
     .filter(
       (a) =>
-        (/\.(txt|json|png)$/i.test(a.path) ||
+        (/\.(txt|json|png|jpe?g)$/i.test(a.path) ||
           (recordingPaths.has(a.path) && /\.(mp4|webm)$/i.test(a.path))) &&
         !a.path.endsWith("/repair.json") &&
         !a.path.startsWith("/workspace/outputs/files/"),
@@ -71,11 +68,18 @@ export async function retainNativeArtifacts(
       maxBytes,
     );
     const png = artifact.path.endsWith(".png");
+    const jpeg = /\.jpe?g$/i.test(artifact.path);
     if (png)
       ensure(
         bytes
           .subarray(0, 8)
           .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+        "Invalid screenshot artifact.",
+        502,
+      );
+    if (jpeg)
+      ensure(
+        bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255,
         "Invalid screenshot artifact.",
         502,
       );
@@ -97,10 +101,10 @@ export async function retainNativeArtifacts(
                 data: bytes.toString("base64"),
               },
             }
-          : png
+          : png || jpeg
             ? {
                 screenshot: {
-                  mediaType: "image/png",
+                  mediaType: jpeg ? "image/jpeg" : "image/png",
                   data: bytes.toString("base64"),
                 },
               }

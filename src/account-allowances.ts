@@ -1,3 +1,4 @@
+import { modelProvider } from "./models.ts";
 import { runFinished } from "./run-transitions.ts";
 import { z } from "zod";
 import type { Run } from "./domain.ts";
@@ -106,7 +107,7 @@ export async function recordReservation(
   const price =
     execution === "hosted"
       ? {
-          region: "openai",
+          region: modelProvider((await store.get("run", runId)).model),
           size: "small",
           version: "hosted-sandbox-separate",
           nanos: 0,
@@ -123,7 +124,7 @@ export async function recordReservation(
       store.owner,
       minutes,
       price?.region ?? null,
-      price && !["local", "openai"].includes(price.region)
+      price && !["local", "openai", "anthropic"].includes(price.region)
         ? process.env.FLY_APP
         : null,
       price?.size ?? null,

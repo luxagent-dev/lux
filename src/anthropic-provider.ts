@@ -1,0 +1,805 @@
+import type { ManagedSession, ManagedUsage } from "./managed-session.ts";
+import Anthropic, { toFile } from "@anthropic-ai/sdk";
+import type {
+  BetaManagedAgentsSession,
+  BetaManagedAgentsSessionUsage,
+} from "@anthropic-ai/sdk/resources/beta/sessions/sessions";
+import type { BetaManagedAgentsSessionEvent } from "@anthropic-ai/sdk/resources/beta/sessions/events";
+import { APIError } from "openai";
+import { AgentsAPI } from "./provider.ts";
+import type { PendingAction, ToolResult } from "./provider.ts";
+import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
+import { ensure, redact } from "./domain.ts";
+import { executionSignal } from "./execution-scope.ts";
+import { managedSandbox } from "./managed-sandbox.ts";
+import type { AgentSessionItem } from "openai/resources/beta/agents/agents";
+
+type PageOptions = { limit: number; order: "asc" | "desc"; after?: string };
+const seconds = (date: string) => Date.parse(date) / 1000;
+export function anthropicUsage(
+  usage: BetaManagedAgentsSessionUsage,
+): ManagedUsage | null {
+  if (usage.input_tokens === undefined || usage.output_tokens === undefined)
+    return null;
+  const cached = usage.cache_read_input_tokens || 0;
+  const five = usage.cache_creation?.ephemeral_5m_input_tokens || 0;
+  const hour = usage.cache_creation?.ephemeral_1h_input_tokens || 0;
+  const input = usage.input_tokens + cached + five + hour;
+  return {
+    input_tokens: input,
+    input_tokens_details: { cached_tokens: cached },
+    output_tokens: usage.output_tokens,
+    output_tokens_details: { reasoning_tokens: 0 },
+    total_tokens: input + usage.output_tokens,
+    cache_write_5m_tokens: five,
+    cache_write_1h_tokens: hour,
+    provider_tool_micros:
+      (usage.server_tool_use?.web_search_requests || 0) * 10000,
+    runtime_micros: Math.ceil(((usage.active_seconds || 0) * 80000) / 3600),
+  };
+}
+export class AnthropicAgentsAPI extends AgentsAPI {
+  readonly anthropic: Anthropic;
+  budgetCents = 100;
+  override get providerName() {
+    return "Anthropic";
+  }
+  constructor(key: string, timeout = 30000) {
+    super(undefined, timeout);
+    this.anthropic = new Anthropic({
+      apiKey: key,
+      maxRetries: 0,
+      timeout,
+      fetch: (input, init) => {
+        const signal = executionSignal();
+        return fetch(input, {
+          ...init,
+          ...(signal
+            ? {
+                signal: AbortSignal.any([
+                  signal,
+                  ...(init?.signal ? [init.signal] : []),
+                ]),
+              }
+            : {}),
+        });
+      },
+      defaultHeaders: { "anthropic-beta": "managed-agents-2026-04-01" },
+    });
+  }
+  override get apiKey() {
+    return this.anthropic.apiKey || "";
+  }
+  private async call<T>(operation: () => PromiseLike<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      if (error instanceof Anthropic.APIError)
+        throw APIError.generate(
+          error.status,
+          {
+            message: redact(`Anthropic request failed (${error.status}).`, [
+              this.apiKey,
+            ]),
+            type: "provider_error",
+            code: "anthropic_provider_error",
+          },
+          undefined,
+          error.headers,
+        );
+      throw error;
+    }
+  }
+  private normalize(session: BetaManagedAgentsSession): ManagedSession {
+    ensure(
+      session.id &&
+        ["running", "idle", "terminated", "rescheduling"].includes(
+          session.status,
+        ),
+      "Anthropic returned an invalid session.",
+      502,
+    );
+    ensure(
+      session.agent.model?.id && Number.isFinite(seconds(session.created_at)),
+      "Anthropic returned invalid session metadata.",
+      502,
+    );
+    return {
+      id: session.id,
+      created_at: seconds(session.created_at),
+      metadata: session.metadata || {},
+      status:
+        session.status === "idle" || !!session.archived_at
+          ? "idle"
+          : session.status === "terminated" && !session.archived_at
+            ? "failed"
+            : "in_progress",
+      usage: anthropicUsage(session.usage),
+      required_actions: [],
+      error:
+        session.status === "terminated" && !session.archived_at
+          ? "Anthropic session terminated."
+          : null,
+      agent: {
+        id: session.agent.id,
+        model: session.agent.model.id,
+        instructions: session.agent.system,
+      },
+    };
+  }
+  override async retrieve(id: string, observe = true) {
+    const session = this.normalize(
+      await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
+    );
+    if (session.status === "idle") {
+      const events = await this.timeline(id);
+      const idle = events.findLast((e) => e.type === "session.status_idle");
+      if (
+        idle?.type === "session.status_idle" &&
+        idle.stop_reason.type === "requires_action"
+      ) {
+        const pending = new Set(idle.stop_reason.event_ids);
+        const turn = this.turnsFrom(session, events).at(-1);
+        session.required_actions = events.flatMap((e) =>
+          e.type === "agent.custom_tool_use" && pending.has(e.id)
+            ? [
+                {
+                  type: "function_call" as const,
+                  call_id: e.id,
+                  name: e.name,
+                  arguments: e.input,
+                  turn_id: turn?.id || e.id,
+                },
+              ]
+            : [],
+        );
+        if (session.required_actions.length) session.status = "requires_action";
+      }
+    }
+    if (observe) await this.observe?.(session, false);
+    return session;
+  }
+  private async events(id: string, after?: string, limit = 100) {
+    return this.call(() =>
+      this.anthropic.beta.sessions.events.list(id, {
+        limit,
+        ...(after ? { after } : {}),
+      }),
+    );
+  }
+  private async timeline(id: string) {
+    const events: BetaManagedAgentsSessionEvent[] = [];
+    let page = await this.events(id);
+    for (let i = 0; i < 20; i++) {
+      events.push(...page.data);
+      if (!page.hasNextPage()) return events;
+      page = await this.call(() => page.getNextPage());
+    }
+    throw new Error("Anthropic history exceeds the bounded read limit.");
+  }
+  private turnsFrom(
+    session: ManagedSession,
+    events: BetaManagedAgentsSessionEvent[],
+  ) {
+    type Turn = NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+    const turns: Turn[] = [];
+    let current: Turn | undefined;
+    for (const event of events) {
+      if (event.type === "user.message") {
+        current = {
+          id: event.id,
+          object: "agent.session.turn",
+          session_id: session.id,
+          status: "in_progress",
+          created_at: seconds(event.processed_at || new Date().toISOString()),
+          started_at: seconds(event.processed_at || new Date().toISOString()),
+          completed_at: null,
+          usage: null,
+          error: null,
+          inactiveToolTurn: false,
+        } as Turn;
+        turns.push(current);
+      }
+      if (!current) continue;
+      if (event.type === "user.interrupt") current.status = "cancelled";
+      if (event.type === "session.status_idle") {
+        if (current.status !== "cancelled")
+          current.status =
+            event.stop_reason.type === "end_turn"
+              ? "completed"
+              : event.stop_reason.type === "requires_action"
+                ? "waiting"
+                : "failed";
+        current.completed_at = seconds(event.processed_at);
+        if (current.status === "failed")
+          current.error = {
+            code: "server_error",
+            message: `Anthropic stopped: ${event.stop_reason.type}`,
+          };
+      }
+      if (event.type === "session.status_terminated" && session.error) {
+        current.status = "failed";
+        current.error = {
+          code: "server_error",
+          message: "Anthropic session terminated.",
+        };
+      }
+    }
+    // Session usage is cumulative. Keep it on the session record rather than
+    // duplicating the same total onto each conversation turn.
+    return turns;
+  }
+  override async listItems(
+    id: string,
+    params: PageOptions,
+    _options: { timeout: number },
+  ) {
+    const events = await this.timeline(id);
+    let turnId = "";
+    const data: AgentSessionItem[] = events.map((event) => {
+      if (event.type === "user.message") turnId = event.id;
+      if (event.type === "agent.message" || event.type === "user.message")
+        return {
+          id: event.id,
+          type: "message",
+          role: event.type === "agent.message" ? "assistant" : "user",
+          phase: event.type === "agent.message" ? "final_answer" : null,
+          turn_id: turnId,
+          status: "completed",
+          content: event.content.flatMap((b) =>
+            b.type === "text" ? [{ type: "output_text", text: b.text }] : [],
+          ),
+        } as AgentSessionItem;
+      return {
+        id: event.id,
+        type: "command_execution",
+        turn_id: turnId,
+        status: "is_error" in event && event.is_error ? "failed" : "completed",
+        name:
+          "name" in event
+            ? event.name
+            : event.type.replaceAll(".", " ").replaceAll("_", " "),
+        command: event.type,
+        output: JSON.stringify(event),
+        created_at: seconds(event.processed_at || new Date().toISOString()),
+      } as unknown as AgentSessionItem;
+    });
+    if (params.order === "desc") data.reverse();
+    const start = params.after
+      ? data.findIndex((item) => item.id === params.after) + 1
+      : 0;
+    ensure(
+      !params.after || start > 0,
+      "Anthropic trace cursor is unavailable.",
+      502,
+    );
+    return {
+      data: data.slice(start, start + params.limit),
+      has_more: start + params.limit < data.length,
+    };
+  }
+  override async listTurns(
+    id: string,
+    params: PageOptions,
+    _options: { timeout: number },
+  ) {
+    const turns = this.turnsFrom(
+      this.normalize(
+        await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
+      ),
+      await this.timeline(id),
+    );
+    if (params.order === "desc") turns.reverse();
+    const start = params.after
+      ? turns.findIndex((t) => t.id === params.after) + 1
+      : 0;
+    ensure(
+      !params.after || start > 0,
+      "Anthropic turn cursor is unavailable.",
+      502,
+    );
+    return {
+      data: turns.slice(start, start + params.limit),
+      has_more: start + params.limit < turns.length,
+    };
+  }
+  override async latestTurn(id: string) {
+    return (
+      this.turnsFrom(
+        await this.retrieve(id, false),
+        await this.timeline(id),
+      ).at(-1) || null
+    );
+  }
+  override async finalAnswer(id: string, turnId: string) {
+    let current = "";
+    let answer = "";
+    for (const event of await this.timeline(id)) {
+      if (event.type === "user.message") current = event.id;
+      if (current === turnId && event.type === "agent.message")
+        answer = event.content
+          .flatMap((b) => (b.type === "text" ? [b.text] : []))
+          .join("\n");
+    }
+    return answer;
+  }
+  override async message(id: string, message: string) {
+    await this.call(() =>
+      this.anthropic.beta.sessions.events.send(id, {
+        events: [
+          { type: "user.message", content: [{ type: "text", text: message }] },
+        ],
+      }),
+    );
+    return;
+  }
+  override async cancel(id: string) {
+    await this.call(() =>
+      this.anthropic.beta.sessions.events.send(id, {
+        events: [{ type: "user.interrupt" }],
+      }),
+    );
+    return;
+  }
+  override async browserAccess() {
+    return false;
+  }
+  override async findAttempt(attempt: string, since: number) {
+    let page = await this.call(() =>
+      this.anthropic.beta.sessions.list({
+        limit: 100,
+        "created_at[gte]": new Date(since - 60000).toISOString(),
+        include_archived: true,
+      }),
+    );
+    for (let i = 0; i < 4; i++) {
+      const found = page.data.find((s) => s.metadata?.lux_attempt === attempt);
+      if (found) return this.normalize(found);
+      if (!page.hasNextPage()) return undefined;
+      page = await this.call(() => page.getNextPage());
+    }
+    throw new Error(
+      "Anthropic session reconciliation requires another attempt.",
+    );
+  }
+  override async listDiagnostics(id: string) {
+    const page = await this.events(id);
+    return { data: page.data as unknown[], has_more: page.hasNextPage() };
+  }
+  override async vaultCreate(input: Parameters<AgentsAPI["vaultCreate"]>[0]) {
+    const v = await this.call(() =>
+      this.anthropic.beta.vaults.create({
+        display_name: input.name,
+        metadata: input.metadata,
+      }),
+    );
+    return { id: v.id, metadata: v.metadata };
+  }
+  override async vaultCredential(
+    id: string,
+    input: Parameters<AgentsAPI["vaultCredential"]>[1],
+  ) {
+    await this.call(() =>
+      this.anthropic.beta.vaults.credentials.create(id, {
+        display_name: input.name,
+        auth: input.auth,
+      }),
+    );
+  }
+  override async vaultList(input: Parameters<AgentsAPI["vaultList"]>[0]) {
+    const matches: { id: string; metadata: Record<string, string> }[] = [];
+    let page = await this.call(() =>
+      this.anthropic.beta.vaults.list({ limit: input.limit }),
+    );
+    for (let index = 0; index < 8; index++) {
+      matches.push(
+        ...page.data
+          .filter((v) =>
+            Object.entries(input.metadata).every(
+              ([key, value]) => v.metadata[key] === value,
+            ),
+          )
+          .map((v) => ({ id: v.id, metadata: v.metadata })),
+      );
+      if (!page.hasNextPage())
+        return { data: matches, hasNextPage: () => false };
+      page = await this.call(() => page.getNextPage());
+    }
+    throw new Error(
+      "Anthropic vault reconciliation exceeds the bounded read limit.",
+    );
+  }
+  override async vaultDelete(id: string) {
+    await this.call(() => this.anthropic.beta.vaults.delete(id));
+    return { deleted: true };
+  }
+  override async listArtifacts(id: string) {
+    const page = await this.call(() =>
+      this.anthropic.beta.files.list({ scope_id: id, limit: 100 }),
+    );
+    ensure(
+      !page.hasNextPage(),
+      "Anthropic artifact inventory exceeds the read limit.",
+      502,
+    );
+    const turn = await this.latestTurn(id);
+    ensure(
+      turn && ["completed", "cancelled", "failed"].includes(turn.status),
+      "Anthropic artifacts require a stopped turn.",
+      409,
+    );
+    return {
+      data: page.data
+        .filter(
+          (f) => f.downloadable && seconds(f.created_at) >= turn.created_at,
+        )
+        .sort((a, b) => seconds(b.created_at) - seconds(a.created_at))
+        .map((f) => ({
+          id: f.id,
+          created_at: seconds(f.created_at),
+          environment_id: "anthropic",
+          object: "agent.session.artifact" as const,
+          path:
+            "/workspace/outputs/" + f.filename.replace(/^.*\/outputs\//, ""),
+          session_id: id,
+          turn_id: turn.id,
+          size_bytes: f.size_bytes,
+        })),
+      has_more: false,
+    };
+  }
+  override async artifactFile(
+    id: string,
+    turnId: string,
+    path: string,
+    maxBytes: number,
+  ) {
+    ensure(
+      path.startsWith("/workspace/outputs/") && !path.split("/").includes(".."),
+      "Invalid artifact path.",
+    );
+    const artifact = (await this.listArtifacts(id)).data.find(
+      (f) => f.path === path && f.turn_id === turnId,
+    );
+    ensure(
+      artifact && artifact.size_bytes <= maxBytes,
+      "A bounded artifact from the completed turn is required.",
+      409,
+    );
+    const response = await this.call(() =>
+      this.anthropic.files.download(artifact.id),
+    );
+    ensure(response.body, "Anthropic artifact content is unavailable.", 502);
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    try {
+      for (;;) {
+        const p = await reader.read();
+        if (p.done) break;
+        bytes += p.value.length;
+        ensure(bytes <= maxBytes, "Artifact exceeds the storage limit.", 409);
+        chunks.push(p.value);
+      }
+    } finally {
+      await reader.cancel();
+    }
+    return Buffer.concat(chunks);
+  }
+  override async create(
+    instructions: string,
+    tools: Parameters<AgentsAPI["create"]>[1],
+    input: string,
+    runId: string,
+    attempt = "",
+    model = "claude-sonnet-5-5",
+  ) {
+    ensure(
+      tools.every((t) => t.type === "function"),
+      "Anthropic worker tools must be functions.",
+      409,
+    );
+    const metadata = { lux_run: runId, lux_attempt: attempt };
+    const environment = await this.call(() =>
+      this.anthropic.beta.environments.create({
+        name: `Lux ${attempt}`,
+        metadata,
+        config: { type: "cloud", networking: { type: "limited" } },
+      }),
+    );
+    await this.resources?.remember("environment", environment.id);
+    const agent = await this.call(() =>
+      this.anthropic.beta.agents.create({
+        name: `Lux ${attempt}`,
+        model,
+        system: instructions,
+        metadata,
+        tools: tools.flatMap((t) =>
+          t.type === "function"
+            ? [
+                {
+                  type: "custom" as const,
+                  name: t.name,
+                  description: t.description || "",
+                  input_schema: { ...t.parameters, type: "object" as const },
+                },
+              ]
+            : [],
+        ),
+      }),
+    );
+    await this.resources?.remember("agent", agent.id);
+    return this.normalize(
+      await this.call(() =>
+        this.anthropic.beta.sessions.create({
+          agent: agent.id,
+          environment_id: environment.id,
+          metadata,
+          budget: {
+            type: "limit",
+            max_list_cost: {
+              amount: String(Math.max(1, this.budgetCents - 5)),
+              currency: "USD",
+            },
+          },
+          initial_events: [
+            { type: "user.message", content: [{ type: "text", text: input }] },
+          ],
+        }),
+      ),
+    );
+  }
+  override async result(id: string, action: PendingAction, result: ToolResult) {
+    const content: import("@anthropic-ai/sdk/resources/beta/sessions/events").BetaManagedAgentsUserCustomToolResultEventParams["content"] =
+      [{ type: "text", text: result.success ? result.output : result.error }];
+    if (result.success && result.imageEvidenceIds?.length) {
+      ensure(this.readImage, "Private image evidence is unavailable.", 502);
+      for (const imageId of toolImageIdsSchema.parse(result.imageEvidenceIds)) {
+        const image = screenshotSchema.parse(await this.readImage(imageId));
+        content.push({
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: image.mediaType,
+            data: image.data,
+          },
+        });
+      }
+    }
+    await this.call(() =>
+      this.anthropic.beta.sessions.events.send(id, {
+        events: [
+          {
+            type: "user.custom_tool_result",
+            custom_tool_use_id: action.call_id,
+            is_error: !result.success,
+            content,
+          },
+        ],
+      }),
+    );
+  }
+  override async createVanilla(
+    ...args: Parameters<AgentsAPI["createVanilla"]>
+  ) {
+    const request = this.vanillaRequest(...args);
+    const runtime = managedSandbox(request);
+    const metadata = request.metadata;
+    const uploads: string[] = [];
+    let agentId: string | undefined;
+    let environmentId: string | undefined;
+    try {
+      const environment = await this.call(() =>
+        this.anthropic.beta.environments.create({
+          name: `Lux ${metadata.lux_attempt}`,
+          metadata,
+          config: {
+            type: "cloud",
+            networking: { type: "unrestricted" },
+            packages: {
+              npm: ["playwright@1.63.0"],
+              apt: ["passwd", "util-linux"],
+            },
+          },
+        }),
+      );
+      environmentId = environment.id;
+      await this.resources?.remember("environment", environment.id);
+      const mcpServers = request.agent.tools.flatMap((t) =>
+        t.type === "mcp" && t.transport?.type === "http"
+          ? [
+              {
+                type: "url" as const,
+                name: t.server_label,
+                url: t.transport.server_url,
+              },
+            ]
+          : [],
+      );
+      const vaultIds = [...(request.vault_ids || [])];
+      const authenticated = request.agent.tools.filter(
+        (t) =>
+          t.type === "mcp" &&
+          t.transport?.type === "http" &&
+          t.transport.authorization,
+      );
+      if (authenticated.length) {
+        const vault = await this.vaultCreate({
+          name: "Lux selected MCP access",
+          metadata,
+        });
+        await this.resources?.remember("vault", vault.id);
+        vaultIds.push(vault.id);
+        for (const tool of authenticated) {
+          if (tool.type !== "mcp" || tool.transport?.type !== "http") continue;
+          const transport = tool.transport;
+          await this.call(() =>
+            this.anthropic.beta.vaults.credentials.create(vault.id, {
+              display_name: tool.server_label,
+              auth: {
+                type: "static_bearer",
+                mcp_server_url: transport.server_url,
+                token: transport.authorization!.replace(/^Bearer /, ""),
+              },
+            }),
+          );
+        }
+      }
+      const agent = await this.call(() =>
+        this.anthropic.beta.agents.create({
+          name: `Lux ${metadata.lux_attempt}`,
+          model: args[4] || "claude-sonnet-5-5",
+          system: runtime.instructions,
+          metadata,
+          tools: [
+            {
+              type: "agent_toolset_20260401",
+              default_config: { permission_policy: { type: "always_allow" } },
+            },
+            ...mcpServers.map((s) => ({
+              type: "mcp_toolset" as const,
+              mcp_server_name: s.name,
+              default_config: {
+                enabled: false,
+                permission_policy: { type: "always_allow" as const },
+              },
+              configs: (
+                request.agent.tools.find(
+                  (t) => t.type === "mcp" && t.server_label === s.name,
+                ) as { allowed_tools: string[] }
+              ).allowed_tools.map((name) => ({
+                name,
+                enabled: true,
+                permission_policy: { type: "always_allow" as const },
+              })),
+            })),
+          ],
+          mcp_servers: mcpServers,
+        }),
+      );
+      agentId = agent.id;
+      await this.resources?.remember("agent", agent.id);
+      const resources: { type: "file"; file_id: string; mount_path: string }[] =
+        [];
+      for (const [name, content] of [
+        ["lux-config.json", runtime.config],
+        ["lux-bootstrap.cjs", runtime.bootstrap],
+      ] as const) {
+        const file = await this.call(async () =>
+          this.anthropic.files.upload({
+            file: await toFile(
+              Buffer.from(content),
+              `${metadata.lux_attempt}-${name}`,
+            ),
+          }),
+        );
+        uploads.push(file.id);
+        await this.resources?.remember("file", file.id);
+        resources.push({
+          type: "file" as const,
+          file_id: file.id,
+          mount_path: `/mnt/session/uploads/${name}`,
+        });
+      }
+      const session = await this.call(() =>
+        this.anthropic.beta.sessions.create({
+          agent: agent.id,
+          environment_id: environment.id,
+          resources,
+          metadata: { ...metadata, lux_uploads: uploads.join(",") },
+          vault_ids: vaultIds,
+          budget: {
+            type: "limit",
+            max_list_cost: {
+              amount: String(Math.max(1, this.budgetCents - 5)),
+              currency: "USD",
+            },
+          },
+          initial_events: [
+            {
+              type: "user.message",
+              content: [{ type: "text", text: args[0] }],
+            },
+          ],
+        }),
+      );
+      return this.normalize(session);
+    } catch (error) {
+      // A lost session-create response may have started paid work. Its parent
+      // resources carry the attempt identity and remain for reconciliation.
+      if (
+        error instanceof APIError &&
+        error.status &&
+        error.status < 500 &&
+        error.status !== 408
+      ) {
+        if (this.resources) await this.cleanupAttempt();
+        else {
+          for (const id of uploads)
+            await this.call(() => this.anthropic.files.delete(id));
+          if (agentId)
+            await this.call(() => this.anthropic.beta.agents.archive(agentId!));
+          if (environmentId)
+            await this.call(() =>
+              this.anthropic.beta.environments.delete(environmentId!),
+            );
+        }
+      }
+      throw error;
+    }
+  }
+  override async cleanupAttempt() {
+    for (const resource of (await this.resources?.pending()) || []) {
+      try {
+        if (resource.kind === "file")
+          await this.call(() => this.anthropic.files.delete(resource.id));
+        else if (resource.kind === "agent")
+          await this.call(() =>
+            this.anthropic.beta.agents.archive(resource.id),
+          );
+        else if (resource.kind === "vault") await this.vaultDelete(resource.id);
+        else if (resource.kind === "environment")
+          await this.call(() =>
+            this.anthropic.beta.environments.delete(resource.id),
+          );
+        else throw new Error("Unknown Anthropic resource kind.");
+      } catch (error) {
+        if (!(error instanceof APIError) || error.status !== 404) throw error;
+      }
+      await this.resources?.closed(resource.id);
+    }
+  }
+  override async delete(id: string) {
+    const raw = await this.call(() =>
+      this.anthropic.beta.sessions.retrieve(id),
+    );
+    const session = this.normalize(raw);
+    ensure(
+      ["idle", "failed"].includes(session.status),
+      "Stop the Anthropic session before deleting it.",
+      409,
+    );
+    await this.observe?.(session, true);
+    // Archive first to release the sandbox even if later artifact deletion fails.
+    await this.call(() => this.anthropic.beta.sessions.archive(id));
+    if (this.resources) {
+      await this.call(() => this.anthropic.beta.sessions.delete(id));
+      await this.cleanupAttempt();
+    } else {
+      for (const file of (raw.metadata.lux_uploads || "")
+        .split(",")
+        .filter(Boolean))
+        await this.call(() => this.anthropic.files.delete(file));
+      if (raw.agent.id)
+        await this.call(() => this.anthropic.beta.agents.archive(raw.agent.id));
+      await this.call(() =>
+        this.anthropic.beta.environments.delete(raw.environment_id),
+      );
+    }
+    if (!this.resources)
+      await this.call(() => this.anthropic.beta.sessions.delete(id));
+    return { id, object: "agent.session.deleted", deleted: true } as Awaited<
+      ReturnType<AgentsAPI["delete"]>
+    >;
+  }
+}

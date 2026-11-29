@@ -190,7 +190,7 @@ const agentFields = {
     .enum(MODEL_IDS)
     .optional()
     .describe(
-      "OpenAI model for new runs. Defaults to gpt-6.2-sol. Existing runs keep their saved model and prices.",
+      "Model for new runs. Defaults to gpt-6.2-sol. Existing runs keep their saved model and prices.",
     ),
   name: short.default("Find any bug"),
   task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),

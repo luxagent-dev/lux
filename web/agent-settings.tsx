@@ -147,8 +147,8 @@ export function AgentSettingsDialog({
           ) : null}
           <p className="hint">
             {execution === "local_worker"
-              ? "Requires a local Lux instance with Podman. Model usage is billed to your OpenAI key."
-              : "OpenAI bills model and sandbox usage to your key."}
+              ? "Requires a local Lux instance with Podman. Model usage is billed to your provider account."
+              : "Your provider bills model and sandbox usage to your key."}
           </p>
           <details className="agent-model-rates">
             <summary>Model rates</summary>

@@ -1,3 +1,4 @@
+import { PROVIDERS, type ProviderId } from "../src/models.ts";
 import { PagedHistory } from "./history.tsx";
 import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
 import {
@@ -274,10 +275,12 @@ export function PreflightDialog({
 
 export function OpenAISettingsDialog({
   model,
+  initialProvider,
   request,
   close,
   refresh,
 }: {
+  initialProvider?: ProviderId;
   model: string;
   request: RequestFn;
   close: () => void;
@@ -288,30 +291,45 @@ export function OpenAISettingsDialog({
     validated: boolean;
     updatedAt: string | null;
   }>();
+  const [provider, setProvider] = useState<ProviderId>(
+    initialProvider || "openai",
+  );
+  const endpoint =
+    provider === "openai"
+      ? "/api/account/openai-key"
+      : `/api/account/provider-keys/${provider}`;
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
+    let current = true;
     request<{
       configured: boolean;
       validated: boolean;
       updatedAt: string | null;
-    }>("/api/account/openai-key")
-      .then(setStatus)
-      .catch((cause) =>
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not load key settings.",
-        ),
+    }>(endpoint)
+      .then((value) => {
+        if (current) setStatus(value);
+      })
+      .catch(
+        (cause) =>
+          current &&
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not load key settings.",
+          ),
       );
-  }, [request]);
+    return () => {
+      current = false;
+    };
+  }, [request, endpoint]);
   const change = async (remove: boolean) => {
     setSaving(true);
     setError("");
     try {
       await request(
-        "/api/account/openai-key",
+        endpoint,
         remove ? "DELETE" : "PUT",
         remove ? undefined : { apiKey: key },
       );
@@ -330,10 +348,10 @@ export function OpenAISettingsDialog({
   const description = !status
     ? "Loading key status…"
     : status.configured && !status.validated
-      ? "OpenAI rejected the saved key or its model access. Stop runs and complete cleanup before saving a valid key."
+      ? `${PROVIDERS[provider]} rejected the saved key or model access. Stop runs and complete cleanup before saving a valid key.`
       : status.configured
         ? `Key configured. Last validated: ${status.updatedAt ? date(status.updatedAt) : "Unknown"}.`
-        : "No key saved. Add one to select your own OpenAI account for a run.";
+        : `No ${PROVIDERS[provider]} key saved.`;
   return (
     <Dialog.Root
       open
@@ -344,7 +362,7 @@ export function OpenAISettingsDialog({
     >
       <DialogFrame
         id="openai-editor"
-        title="Your OpenAI key"
+        title="Provider keys"
         description={description}
         onClose={close}
         footer={
@@ -375,14 +393,29 @@ export function OpenAISettingsDialog({
             void change(false);
           }}
         >
-          <p>
-            Use a dedicated OpenAI project key for Lux. Model usage is charged
-            to your OpenAI account. Do not use an administrator key. The key
-            stays encrypted on the server and is never sent to a worker.
-          </p>
+          <label className="field">
+            <span>Provider</span>
+            <select
+              aria-label="Provider"
+              value={provider}
+              disabled={saving}
+              onChange={(event) => {
+                setProvider(event.target.value as ProviderId);
+                setKey("");
+                setStatus(undefined);
+                setError("");
+              }}
+            >
+              {Object.entries(PROVIDERS).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
           <Input
             id="openai-key"
-            label="OpenAI API key"
+            label={`${PROVIDERS[provider]} API key`}
             type="password"
             required
             autoComplete="off"
@@ -392,9 +425,11 @@ export function OpenAISettingsDialog({
             onValueChange={setKey}
           />
           <p className="hint">
-            Validation checks access to {model}. It does not confirm available
-            quota. Stop all runs and wait for cleanup before replacing or
-            removing the key.
+            Usage is billed to your {PROVIDERS[provider]} account. Validation
+            checks access to{" "}
+            {provider === "openai" ? model : "Claude Managed Agents"}. It does
+            not confirm available quota. Stop all runs and wait for cleanup
+            before replacing or removing the key.
           </p>
           {error ? (
             <p id="openai-error" className="form-error" role="alert">

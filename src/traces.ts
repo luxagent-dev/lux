@@ -192,8 +192,8 @@ export async function captureSessionTrace(
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
     if (Date.now() >= deadline) return false;
     const before = after;
-    const page = await api.client.beta.agents.sessions.items
-      .list(
+    const page = await api
+      .listItems(
         session.id,
         {
           limit: 100,
@@ -353,8 +353,8 @@ export async function captureSessionTrace(
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
     if (Date.now() >= deadline) return false;
     const before = turnAfter;
-    const page = await api.client.beta.agents.sessions.turns
-      .list(
+    const page = await api
+      .listTurns(
         session.id,
         {
           limit: 100,
@@ -427,11 +427,7 @@ export async function captureProviderDiagnostics(
   let status = "completed";
   let payload: unknown;
   try {
-    const page = await api.client.beta.agents.sessions.traces.list(
-      sessionId,
-      { limit: 20, order: "desc" },
-      { timeout: 8000, maxRetries: 0 },
-    );
+    const page = await api.listDiagnostics(sessionId);
     const traces = [];
     let bytes = 0;
     let truncated = !!page.has_more;

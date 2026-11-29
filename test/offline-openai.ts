@@ -1,4 +1,4 @@
-import { MODEL_IDS } from "../src/models.ts";
+import { MODEL_IDS, modelProvider } from "../src/models.ts";
 
 // Test preload only. Individual vendor tests replace fetch for authentication,
 // access failures, usage and sessions. Unmocked model discovery is synthetic;
@@ -6,12 +6,15 @@ import { MODEL_IDS } from "../src/models.ts";
 const transport = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
-  if (url.hostname !== "api.openai.com") return transport(input, init);
+  if (!["api.openai.com", "api.anthropic.com"].includes(url.hostname))
+    return transport(input, init);
   const request = new Request(input, init);
   const model = /^\/v1\/models\/([^/]+)$/.exec(url.pathname)?.[1];
   if (
     request.method === "GET" &&
+    url.hostname === "api.openai.com" &&
     model &&
+    modelProvider(model) === "openai" &&
     MODEL_IDS.includes(model as (typeof MODEL_IDS)[number])
   )
     return Response.json({

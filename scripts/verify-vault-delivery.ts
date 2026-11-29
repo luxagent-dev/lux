@@ -79,7 +79,7 @@ async function diagnostics(id: string) {
       ].filter(Boolean),
     ).slice(0, 8000);
   try {
-    const current = await api.retrieve(id, false);
+    const current = await api.client.beta.agents.sessions.retrieve(id);
     receipt.sessionStatus = current.status;
     receipt.environment = safe(current.environment);
     if (

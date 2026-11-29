@@ -75,7 +75,11 @@ export function requiredScope(
   if (method === "GET") return "read";
   if (path.endsWith("/account/evidence-retention") && method === "PUT")
     return "cleanup";
-  if (/\/account\/(?:openai-key|webhook(?:\/(?:test|mention))?)$/.test(path))
+  if (
+    /\/account\/(?:openai-key|provider-keys\/anthropic|webhook(?:\/(?:test|mention))?)$/.test(
+      path,
+    )
+  )
     return "credentials";
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
   if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))
