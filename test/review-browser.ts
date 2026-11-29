@@ -8,6 +8,17 @@ import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { listReviews, decideReview } from "../src/reviews.ts";
+const options = new Set([
+  "--heading-only",
+  "--tooltips-only",
+  "--record-findings",
+  "--cli-only",
+  "--fullscreen-only",
+  "--desktop",
+  "--source-only",
+]);
+for (const option of process.argv.slice(2))
+  assert(options.has(option), `Unknown review browser option: ${option}`);
 const directory = await mkdtemp(join(tmpdir(), "lux-reviews-"));
 const output = "artifacts/reviews/ui";
 const measure = profileUi(output);
@@ -218,9 +229,11 @@ app.server.on("request", async (req, res) => {
   return original(req, res);
 });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
-const browser = await chromium.launch(
-  process.platform === "darwin" ? { channel: "chrome" } : {},
-);
+let browser = cliOnly
+  ? null
+  : await chromium.launch(
+      process.platform === "darwin" ? { channel: "chrome" } : {},
+    );
 const reports: any[] = [];
 try {
   for (const width of cliOnly
@@ -235,7 +248,7 @@ try {
       fail = false;
       connected = true;
       mediaFailed = false;
-      const context = await browser.newContext({
+      const context = await browser!.newContext({
         viewport: { width, height: 1000 },
         colorScheme: theme,
         permissions: ["clipboard-read", "clipboard-write"],
@@ -1329,7 +1342,16 @@ try {
   empty = false;
   fail = false;
   reset();
-  if (cliOnly || (!headingOnly && !tooltipsOnly && !recordFindings)) {
+  if (
+    cliOnly ||
+    (!headingOnly &&
+      !tooltipsOnly &&
+      !recordFindings &&
+      process.env.LUX_CI_REVIEW_CLI_LANE !== "unit")
+  ) {
+    // The CLI owns a separate browser. Release the functional-test browser first.
+    await browser?.close();
+    browser = null;
     const result = await promisify(execFile)(
       "bun",
       [
@@ -1353,7 +1375,7 @@ try {
 } finally {
   if (!cliOnly)
     await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
-  await browser.close();
+  await browser?.close();
   await app.close();
   await rm(directory, { recursive: true, force: true });
 }
