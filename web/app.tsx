@@ -3088,7 +3088,7 @@ function RunView(
           >
             Run details
           </Button>
-          {(run.state === "completed" ||
+          {(["completed", "failed"].includes(run.state) ||
             (run.state === "blocked" && terminal)) &&
           !run.fixCheck &&
           !run.nativeCheck &&
@@ -3157,7 +3157,7 @@ function RunView(
               render={<Button variant="secondary">More</Button>}
             />
             <DropdownMenu.Content align="end">
-              {run.state === "completed" &&
+              {["completed", "failed"].includes(run.state) &&
               !run.fixCheck &&
               !run.nativeCheck &&
               state.agents.some((agent) => agent.id === run.agentId) ? (
@@ -3216,19 +3216,16 @@ function RunView(
           {resumeBlocker && resumeBlocker !== run.error ? (
             <p>{resumeBlocker}</p>
           ) : null}
-          <div className="actions">
-            <Button variant="secondary" onClick={() => setRunTab("activity")}>
-              Review activity
-            </Button>
-            {state.agents.some((agent) => agent.id === run.agentId) ? (
+          {state.agents.some((agent) => agent.id === run.agentId) ? (
+            <div className="actions">
               <Button
                 variant="secondary"
                 onClick={() => openEditor({ type: "agent", id: run.agentId })}
               >
                 Review agent settings
               </Button>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </section>
       ) : null}
       {detail.resources.length ||
@@ -3755,6 +3752,11 @@ function RunOverview({
       {run.stopReason &&
       (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
+      ) : null}
+      {run.state === "failed" && !findings.length ? (
+        <p className="hint">
+          No findings. This run failed before it reported anything.
+        </p>
       ) : null}
       {confirmed.length ? (
         <div className="run-findings-workspace">
