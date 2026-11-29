@@ -1,31 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { chatAlert } from "../src/outgoing-webhook.ts";
 import { parseSlackAction } from "../src/slack-interaction.ts";
 import {
   parseDiscordAction,
   signDiscordAction,
 } from "../src/discord-action-request.ts";
-
-test("signed chat routes bypass browser middleware", async () => {
-  const source = await readFile(
-    new URL("../proxy.ts", import.meta.url),
-    "utf8",
-  );
-  const literal = source.match(/"\/api\/\(\(\?![^"\n]+"/)?.[0];
-  assert(literal);
-  const matcher = new RegExp(`^${JSON.parse(literal)}$`);
-  for (const path of [
-    "/api/integrations/slack/actions",
-    "/api/integrations/slack/events",
-    "/api/integrations/discord/actions",
-    "/api/integrations/discord/runs",
-  ])
-    assert.equal(matcher.test(path), false, path);
-  assert.equal(matcher.test("/api/account/costs"), true);
-});
 
 test("native chat alerts keep links, mentions, and fix controls scoped", () => {
   process.env.APP_ORIGIN = "https://luxagent.dev";

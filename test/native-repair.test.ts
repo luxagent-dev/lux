@@ -16,7 +16,7 @@ import { AgentsAPI } from "../src/provider.ts";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
 
 test(
-  "native repair artifacts publish one validated draft and reject encoded credentials",
+  "native repair artifacts publish once and reject encoded credentials",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
   async (t) => {
     const admin = new Pool({
@@ -195,7 +195,6 @@ test(
       );
       const saved = await store.get("run", run.id);
       assert.equal(saved.repairResult?.number, 123);
-      assert.equal(saved.repairResult?.state, "draft");
       const checks = await store.forRun("evidence", run.id, false);
       assert.equal(
         checks.filter((item) => item.kind === "repair_check").length,

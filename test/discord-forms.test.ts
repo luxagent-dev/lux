@@ -306,7 +306,8 @@ test("Every editable agent field has a native form and preserves other fields", 
   await s.execute(
     `configure ${agentId} ${JSON.stringify({ expectations: imported })}`,
   );
-  await s.save("model", {}, { model: ["gpt-6.1-terra"] });
+  await s.save("model", { billing_key: "acme" }, { model: ["gpt-6.1-terra"] });
+  assert.equal(s.agent.providerKeyId, "acme");
   assert.equal(s.agent.model, "gpt-6.1-terra");
   await assert.rejects(s.save("model", {}, { model: ["unknown-model"] }));
   await s.save("basics", {
@@ -488,6 +489,7 @@ test("Every editable agent field has a native form and preserves other fields", 
       "apiCredentials",
       "inputFiles",
       "model",
+      "providerKeyId",
       "execution",
       "mode",
       "maxFindings",

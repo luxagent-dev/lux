@@ -1,3 +1,4 @@
+import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -21,7 +22,7 @@ try {
         colorScheme,
       });
       await page.goto(app.origin + "/#agents");
-      await page.locator("#new-agent").click();
+      await openManualAgentEditor(page);
       await page.locator("#editor").waitFor({ state: "visible" });
       if (await page.getByLabel("Application URL").count())
         await page.getByLabel("Application URL").fill("https://example.com");

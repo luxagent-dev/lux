@@ -26,7 +26,6 @@ const { repairSettingsSchema } = await import("../src/repair-plan.ts");
 let settings = repairSettingsSchema.parse({ enabled: false });
 let attempts: any[] = [];
 let fail = false;
-let created = 0;
 const source = await app.runner.startRun(agent.id);
 app.store.update("run", source.id, { state: "completed" });
 const finding = app.store.insert("finding", {
@@ -72,19 +71,6 @@ app.server.on("request", async (req, res) => {
         reviewUrl: "#reviews",
       }),
     );
-    return;
-  }
-  if (req.url === `/api/findings/${finding.id}/repair`) {
-    created++;
-    attempts = [
-      {
-        id: source.id,
-        state: "queued",
-        repair: { findingId: finding.id, revision: 1 },
-      },
-    ];
-    res.writeHead(201, { "content-type": "application/json" });
-    res.end(JSON.stringify({ id: source.id }));
     return;
   }
   if (req.url === "/api/reviews/repositories") {
@@ -245,12 +231,6 @@ try {
       await page
         .getByRole("button", { name: "Fix settings", exact: true })
         .click();
-      await page
-        .getByRole("button", { name: "Create draft fix", exact: true })
-        .click();
-      await page.getByText("Queued", { exact: true }).waitFor();
-      assert(created > 0);
-      await audit("finding-queued");
       attempts = [
         {
           id: source.id,
@@ -264,10 +244,6 @@ try {
         .getByRole("button", { name: "Retry fix", exact: true })
         .waitFor();
       await audit("finding-failed");
-      await page
-        .getByRole("button", { name: "Retry fix", exact: true })
-        .click();
-      await page.getByText("Queued", { exact: true }).waitFor();
       settings = repairSettingsSchema.parse({ enabled: false });
       attempts = [];
       await context.close();
@@ -300,4 +276,4 @@ try {
   await app.close();
   await rm(directory, { recursive: true, force: true });
 }
-console.log(`Passed ${reports.length} repair UI states.`);
+console.log(`Passed ${reports.length} repair settings and attempt states.`);

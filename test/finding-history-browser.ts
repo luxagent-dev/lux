@@ -268,26 +268,6 @@ try {
     closeReason: undefined,
   });
   await page.unroute(`**/api/findings/${original.id}/queue`);
-  await writeFile(
-    `${output}/receipt.json`,
-    JSON.stringify(
-      {
-        passed: true,
-        command: "node test/finding-history-browser.ts",
-        syntheticQueueWrites: writes,
-        verified: [
-          "evidence before administration",
-          "cancel without a write",
-          "retain reason after failed save",
-          "retry",
-          "reopen reason dialog",
-        ],
-        reports: reports.length,
-      },
-      null,
-      2,
-    ),
-  );
 
   await page
     .getByRole("button", { name: "Bug history and grouping", exact: true })

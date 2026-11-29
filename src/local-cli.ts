@@ -36,9 +36,18 @@ Cost limits use completed-turn usage; in-flight usage can exceed them.`;
 
 export async function localCli(args: string[]) {
   if (
-    ["models", "model", "default-model", "config", "launch", "api"].includes(
-      args[0] || "",
-    )
+    [
+      "models",
+      "model",
+      "default-model",
+      "config",
+      "launch",
+      "api",
+      "keys",
+      "key",
+      "default-key",
+    ].includes(args[0] || "") ||
+    (args[0] === "run" && args.includes("--key"))
   ) {
     if (args[0] === "config" && args.includes("--local"))
       return localModelCommand(args);

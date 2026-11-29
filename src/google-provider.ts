@@ -1,3 +1,4 @@
+import { artifactInventory } from "./artifact-inventory.ts";
 import {
   createManagedBrowser,
   activateManagedBrowser,
@@ -852,7 +853,12 @@ export class GoogleAgentsAPI extends AgentsAPI {
         allowed_tools: [
           {
             mode: "auto",
-            tools: ["browser", "register_cleanup", "verify_cleanup"],
+            tools: [
+              "browser",
+              "read_evidence",
+              "register_cleanup",
+              "verify_cleanup",
+            ],
           },
         ],
       });
@@ -954,9 +960,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
       "Invalid artifact path.",
     );
     const r = await this.session(id);
-    const artifact = (await this.listArtifacts(id)).data.find(
-      (f: { path: string; turn_id: string }) =>
-        f.path === path && f.turn_id === turnId,
+    const artifact = (await artifactInventory(this, id, turnId)).data.find(
+      (f) => f.session_id === id && f.path === path && f.turn_id === turnId,
     );
     ensure(
       artifact && artifact.size_bytes <= maxBytes,

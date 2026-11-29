@@ -71,6 +71,7 @@ export interface State {
   model: string;
   defaultModel?: string;
   keyPresent: boolean;
+  billingKeys?: import("../src/provider-key-storage.ts").SavedProviderKey[];
   providerKeys?: Record<
     string,
     { configured: boolean; validated: boolean; updatedAt: string | null }
@@ -250,6 +251,13 @@ export type FindingQueueDetail = {
 };
 
 export interface Preflight {
+  billingAccount?: {
+    id: string;
+    revision?: number;
+    name: string;
+    provider: import("../src/models.ts").ProviderId;
+    keys: import("../src/provider-key-storage.ts").SavedProviderKey[];
+  };
   model?: import("../src/models.ts").ModelId;
   ready: boolean;
   checks: {

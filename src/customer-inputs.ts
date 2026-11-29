@@ -1,3 +1,7 @@
+import {
+  savedProviderKeySchema,
+  providerKeyChoiceSchema,
+} from "./provider-key-inputs.ts";
 import { uploadSchema, deleteFileSchema } from "./project-files.ts";
 import { cleanupAcknowledgementSchema } from "./deleted-account-recovery-inputs.ts";
 import { findingReadSchema } from "./finding-reading.ts";
@@ -86,6 +90,9 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
     .strict(),
   "PUT /account": accountLimitsSchema,
   "PUT /account/evidence-retention": evidenceRetentionSchema,
+  "PUT /account/provider-keys": savedProviderKeySchema,
+  "DELETE /account/provider-keys": providerKeyChoiceSchema,
+  "PUT /account/provider-key-default": providerKeyChoiceSchema,
   "PUT /account/openai-key": openAIKeySchema,
   "PUT /account/provider-keys/anthropic": openAIKeySchema,
   "PUT /account/provider-keys/google": openAIKeySchema,

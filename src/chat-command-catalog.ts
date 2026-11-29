@@ -39,7 +39,24 @@ const page: Field = {
 
 export const discordSlashCommands: readonly Command[] = [
   { name: "help", description: "Show what Lux can do" },
-  { name: "run", description: "Choose an agent and review a run" },
+  {
+    name: "run",
+    description: "Start an agent or choose one",
+    fields: [
+      {
+        name: "agent",
+        description: "Saved agent name or ID",
+        kind: "string",
+        maxLength: 200,
+      },
+      {
+        name: "key",
+        description: "Billing key alias for this run",
+        kind: "string",
+        maxLength: 40,
+      },
+    ],
+  },
   {
     name: "projects",
     description: "List projects",
@@ -49,6 +66,47 @@ export const discordSlashCommands: readonly Command[] = [
   { name: "agents", description: "Choose a saved agent", fields: [page] },
   { name: "runs", description: "List runs", fields: [page] },
   { name: "create", description: "Open the agent creation form" },
+  { name: "keys", description: "List saved billing keys" },
+  {
+    name: "key",
+    description: "Choose an agent billing key",
+    fields: [
+      {
+        name: "agent",
+        description: "Saved agent name or ID",
+        kind: "string",
+        required: true,
+        maxLength: 200,
+      },
+      {
+        name: "key",
+        description: "Billing key alias, or reset",
+        kind: "string",
+        required: true,
+        maxLength: 40,
+      },
+    ],
+  },
+  {
+    name: "default-key",
+    description: "Set a provider billing key default",
+    fields: [
+      {
+        name: "provider",
+        description: "openai, anthropic, or google",
+        kind: "string",
+        required: true,
+        maxLength: 20,
+      },
+      {
+        name: "key",
+        description: "Saved billing key alias",
+        kind: "string",
+        required: true,
+        maxLength: 40,
+      },
+    ],
+  },
   { name: "models", description: "List accepted models" },
   {
     name: "model",
@@ -100,6 +158,12 @@ export const discordSlashCommands: readonly Command[] = [
         kind: "string",
         maxLength: 100,
         autocomplete: true,
+      },
+      {
+        name: "key",
+        description: "Billing key alias for this agent",
+        kind: "string",
+        maxLength: 40,
       },
       {
         name: "settings",

@@ -105,7 +105,9 @@ export async function acknowledgeDeletedAccountCleanup(
       EXISTS(SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND value IS NOT NULL)
       OR EXISTS(SELECT 1 FROM lux_secrets WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_github_installations WHERE owner=$1)
-      OR EXISTS(SELECT 1 FROM lux_trace_secrets WHERE owner=$1)`,
+      OR EXISTS(SELECT 1 FROM lux_trace_secrets WHERE owner=$1)
+      OR EXISTS(SELECT 1 FROM lux_saved_provider_keys WHERE owner=$1)
+      OR EXISTS(SELECT 1 FROM lux_provider_keys WHERE owner=$1)`,
           [store.owner],
         );
         return {

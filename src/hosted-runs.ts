@@ -1,3 +1,5 @@
+import { selectedProviderKey } from "./provider-key-storage.ts";
+import { modelProvider } from "./models.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -333,6 +335,7 @@ export async function enqueue(
   paymentMethod?: PaymentMethod,
   repairRequest?: RepairRequest,
   expectedFixReview?: string,
+  billingKey?: { id?: string; revision?: number },
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -409,7 +412,22 @@ export async function enqueue(
         409,
       );
     }
-    await checkModelAccess(store, agent.model || MODEL, method);
+    const selectedKey =
+      method === "prepaid"
+        ? undefined
+        : await selectedProviderKey(
+            store,
+            modelProvider(agent.model),
+            billingKey?.id ?? agent.providerKeyId,
+            false,
+            billingKey?.revision,
+          );
+    await checkModelAccess(
+      store,
+      agent.model || MODEL,
+      method,
+      selectedKey?.id,
+    );
     const reservedMinutes =
       (method === "prepaid"
         ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
@@ -427,6 +445,12 @@ export async function enqueue(
       source,
       method,
     );
+    if (selectedKey)
+      run = await store.update("run", run.id, {
+        providerKeyId: selectedKey.id,
+        providerKeyRevision: selectedKey.revision,
+        providerKeyName: selectedKey.name,
+      });
     const attemptId = randomUUID();
     if (local) {
       run = await store.update("run", run.id, { execution: "local_worker" });
@@ -790,7 +814,13 @@ export async function continueRun(
       429,
     );
     const reservedMinutes = data.additionalMinutes + 10;
-    await checkModelAccess(store, run.model || MODEL, runBillingMode(run));
+    await checkModelAccess(
+      store,
+      run.model || MODEL,
+      runBillingMode(run),
+      run.providerKeyId || "default",
+      run.providerKeyRevision || 1,
+    );
     await reserveAllowance(store, reservedMinutes, false, runBillingMode(run));
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)

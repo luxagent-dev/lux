@@ -80,12 +80,15 @@ test(
       },
     ].map((file) => ({ session_id: sessionId, turn_id: turnId, ...file }));
     let interrupt = true;
+    let inventoryRequests = 0;
     const requested: string[] = [];
     const server = createServer((req, res) => {
       res.setHeader("content-type", "application/json");
       const path = new URL(req.url!, "http://fixture").pathname;
-      if (path.endsWith("/artifacts"))
+      if (path.endsWith("/artifacts")) {
+        inventoryRequests++;
         return res.end(JSON.stringify({ data: artifacts, has_more: false }));
+      }
       const id = path.split("/").at(-2)!;
       requested.push(id);
       if (id === "binary" && interrupt) {
@@ -142,13 +145,24 @@ test(
         );
       await assert.rejects(copy, /Interrupted|500/);
       assert.equal(
+        inventoryRequests,
+        1,
+        "one inventory for the interrupted pass",
+      );
+      assert.equal(
         (await store.forRun("evidence", run.id, false)).filter(
           (e) => e.kind === "generated_file",
         ).length,
         1,
       );
       await Promise.all([copy(), copy()]);
+      assert.equal(inventoryRequests, 3, "concurrent passes each fetch once");
       await copy();
+      assert.equal(
+        inventoryRequests,
+        4,
+        "a later pass fetches fresh inventory",
+      );
       const files = await (await call(`/runs/${run.id}/files`)).json();
       assert.equal(files.length, 2);
       const rows = await store.forRun("evidence", run.id, false);
@@ -188,6 +202,7 @@ test(
         });
       }
       await retainNativeArtifacts(store, run, api, "turn_more", [], false);
+      assert.equal(inventoryRequests, 5, "a new turn fetches fresh inventory");
       assert.equal(
         (await (await call(`/runs/${run.id}/files`)).json()).length,
         4,
@@ -223,6 +238,8 @@ test(
             csvRows: 2,
             binaryBytes: binary.length,
             interruptedTransferRecovered: true,
+            retentionPasses: 5,
+            inventoryRequests,
             concurrentCopiesDeduplicated: true,
             invalidPathsAndOversizeDenied: true,
             secretFileOmitted: true,
