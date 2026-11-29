@@ -235,6 +235,7 @@ try {
     await externalSDK;
     await route.abort();
   });
+  const issuedAt = String(Math.floor(Date.now() / 1000));
   await context.addCookies([
     {
       name: "__session",
@@ -245,7 +246,7 @@ try {
     },
     {
       name: "__client_uat",
-      value: String(Math.floor(Date.now() / 1000)),
+      value: issuedAt,
       url: origin,
     },
   ]);

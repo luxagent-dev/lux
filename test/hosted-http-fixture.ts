@@ -87,7 +87,7 @@ export async function createHostedHTTPFixture(
       return `${data}.${sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")}`;
     };
     const headers = (sub = operatorUserId) => ({
-      cookie: `__session=${token(sub)}; __client_uat=${Math.floor(Date.now() / 1000)}`,
+      cookie: `__client_uat=${Math.floor(Date.now() / 1000)}; __session=${token(sub)}`,
       origin,
     });
     child = spawn(

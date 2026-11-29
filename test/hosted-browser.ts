@@ -150,6 +150,7 @@ async function verify() {
   ) => {
     const context = await browser.newContext();
     await holdClerk(context);
+    const issuedAt = String(Math.floor(Date.now() / 1000));
     const jwt = sessionToken(sub, claims);
     await context.addCookies([
       {
@@ -161,7 +162,7 @@ async function verify() {
       },
       {
         name: "__client_uat",
-        value: String(Math.floor(Date.now() / 1000)),
+        value: issuedAt,
         url: origin,
       },
     ]);
@@ -1362,6 +1363,7 @@ async function verify() {
     records.rows[0]!.data.snapshot.agent.projectId,
   );
   const other = await browser.newContext();
+  const otherIssuedAt = String(Math.floor(Date.now() / 1000));
   const otherJWT = sessionToken(`user_${randomUUID()}`);
   await other.addCookies([
     {
@@ -1373,7 +1375,7 @@ async function verify() {
     },
     {
       name: "__client_uat",
-      value: String(Math.floor(Date.now() / 1000)),
+      value: otherIssuedAt,
       url: origin,
     },
   ]);
@@ -1509,7 +1511,7 @@ try {
         [historyOwner, randomUUID(), project],
       );
       const headers = {
-        cookie: `__session=${sessionToken(historyUser)}; __client_uat=${Math.floor(Date.now() / 1000)}`,
+        cookie: `__client_uat=${Math.floor(Date.now() / 1000)}; __session=${sessionToken(historyUser)}`,
         origin,
       };
       const samples = [];
