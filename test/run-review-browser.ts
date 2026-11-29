@@ -112,9 +112,10 @@ try {
     const coupon = page
       .locator(".finding-summary")
       .filter({ hasText: "Coupon may be ignored" });
+    // Suspected bugs are not verified, so they open to the report, as in the feed.
     assert.equal(
       await coupon
-        .getByRole("link", { name: "Review fix", exact: true })
+        .getByRole("link", { name: "Review report", exact: true })
         .count(),
       1,
     );

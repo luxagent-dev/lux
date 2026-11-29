@@ -463,9 +463,8 @@ try {
     );
     await page.goto(app.origin + "/#findings");
     await page
-      .locator("article, section, li")
-      .filter({ hasText: finding.title })
-      .getByRole("link", { name: /Review report/ })
+      .locator(`a[href="#finding/${finding.id}"]`)
+      .filter({ hasText: /Review report/ })
       .first()
       .click();
     await page.getByRole("heading", { name: finding.title }).waitFor();
@@ -474,10 +473,6 @@ try {
       "#findings",
     );
     await page.goto(app.origin + `/#run/${run.id}`);
-    await page
-      .getByRole("button", { name: /awaiting verification/ })
-      .first()
-      .click();
     await page
       .locator(".finding-summary")
       .filter({ hasText: finding.title })
