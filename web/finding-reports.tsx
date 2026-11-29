@@ -33,6 +33,11 @@ export type BugFeedItem = Pick<
   status?: Finding["status"];
   actual?: string;
 };
+function reviewLabel(item?: Pick<BugFeedItem, "status" | "suggestedFix">) {
+  return item?.suggestedFix && item.status !== "suspected"
+    ? "Review fix"
+    : "Review report";
+}
 type Reproduction = {
   finding: {
     id: string;
@@ -195,11 +200,6 @@ export function FindingReports({
             {group.items.map((item) => {
               const target = failureSurface(item.surface),
                 read = !!(item.readAt || readTimes[item.id]);
-              const reviewLabel =
-                variant === "inbox" &&
-                (!item.suggestedFix || item.status === "suspected")
-                  ? "Review report"
-                  : "Review fix";
               return (
                 <article
                   className="bug-feed-item"
@@ -239,23 +239,31 @@ export function FindingReports({
                     <p>{item.impact || item.actual}</p>
                   ) : null}
                   <div className="finding-report-footer">
-                    {variant === "inbox" ? (
+                    {variant === "inbox" || item.status === "suspected" ? (
                       <div className="finding-report-meta">
-                        <span
-                          className={`finding-severity ${item.severity || ""}`}
-                        >
-                          {item.severity
-                            ? item.severity[0]!.toUpperCase() +
-                              item.severity.slice(1) +
-                              " severity"
-                            : null}
-                        </span>
-                        <time dateTime={item.createdAt}>
-                          {new Date(item.createdAt).toLocaleTimeString(
-                            undefined,
-                            { timeZone, hour: "numeric", minute: "2-digit" },
-                          )}
-                        </time>
+                        {variant === "inbox" ? (
+                          <>
+                            <span
+                              className={`finding-severity ${item.severity || ""}`}
+                            >
+                              {item.severity
+                                ? item.severity[0]!.toUpperCase() +
+                                  item.severity.slice(1) +
+                                  " severity"
+                                : null}
+                            </span>
+                            <time dateTime={item.createdAt}>
+                              {new Date(item.createdAt).toLocaleTimeString(
+                                undefined,
+                                {
+                                  timeZone,
+                                  hour: "numeric",
+                                  minute: "2-digit",
+                                },
+                              )}
+                            </time>
+                          </>
+                        ) : null}
                         {item.status === "suspected" ? (
                           <span>Needs verification</span>
                         ) : null}
@@ -284,7 +292,7 @@ export function FindingReports({
                         className="fix-review-link"
                         href={`#finding/${item.id}`}
                       >
-                        {reviewLabel}
+                        {reviewLabel(item)}
                         <Right strokeWidth={1} />
                       </a>
                     </div>
@@ -317,7 +325,7 @@ export function FindingReports({
                   href={`#finding/${viewer.id}`}
                   onClick={() => setViewer(null)}
                 >
-                  Review fix
+                  {reviewLabel(items.find((item) => item.id === viewer.id))}
                   <Right />
                 </a>
               </>

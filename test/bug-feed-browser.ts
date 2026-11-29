@@ -1,4 +1,5 @@
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -13,6 +14,7 @@ const engine =
   process.env.LUX_FEED_BROWSER === "webkit" ? "webkit" : "chromium";
 const output = `test-results/bug-feed${engine === "webkit" ? "-webkit" : ""}`;
 await mkdir(output, { recursive: true });
+await rm(join(output, "receipt.json"), { force: true });
 const app = await createLux({ directory, worker: false, port: 0 });
 const browser = await (engine === "webkit" ? webkit : chromium).launch();
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
@@ -30,7 +32,12 @@ app.server.on("request", (request, response) => {
   }
   original(request, response);
 });
-const reports = [];
+const reports: (Awaited<ReturnType<typeof checkPage>> & {
+  width: number;
+  colorScheme: string;
+  state?: string;
+  contrastProof?: { selector: string }[];
+})[] = [];
 try {
   const project = app.store.insert(
     "project",
@@ -93,6 +100,7 @@ try {
   const older = app.store.insert("finding", {
     ...finding,
     title: "Yesterday’s address failure",
+    status: "confirmed",
     evidenceIds: [evidence.id],
   });
   app.store.db
@@ -118,6 +126,31 @@ try {
       await page.goto(app.origin);
       await page.getByRole("heading", { name: finding.title }).waitFor();
       assert.equal(await page.locator(".bug-feed-item").count(), 2);
+      const currentCard = page.locator(`[data-finding-id="${finding.id}"]`);
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}-verification.png`,
+        animations: "disabled",
+      });
+      assert(
+        await currentCard
+          .getByText("Needs verification", { exact: true })
+          .isVisible(),
+      );
+      assert.equal(
+        (await currentCard.locator(".fix-review-link").innerText()).trim(),
+        "Review report",
+      );
+      const confirmedCard = page.locator(`[data-finding-id="${older.id}"]`);
+      assert.equal(
+        await confirmedCard
+          .getByText("Needs verification", { exact: true })
+          .count(),
+        0,
+      );
+      assert.equal(
+        (await confirmedCard.locator(".fix-review-link").textContent())?.trim(),
+        "Review fix",
+      );
       await page
         .getByRole("link", { name: "example.com/addresses", exact: true })
         .first()
@@ -205,6 +238,12 @@ try {
         .click();
       await page.getByRole("dialog").waitFor();
       const dialog = page.getByRole("dialog");
+      assert.equal(
+        await dialog
+          .getByRole("link", { name: "Review report", exact: true })
+          .count(),
+        1,
+      );
       await dialog
         .getByText("Recording temporarily unavailable.", { exact: true })
         .waitFor();
@@ -252,6 +291,10 @@ try {
             ?.getAttribute("data-read") === "true",
       );
       const reproductionReport = await checkPage(page, policy);
+      const contrastProof = await reviewUnmeasuredContrast(
+        page,
+        reproductionReport.findings,
+      );
       await page.screenshot({
         path: `${output}/${width}-${colorScheme}-reproduction.png`,
         fullPage: true,
@@ -261,6 +304,7 @@ try {
         colorScheme,
         state: "reproduction",
         ...reproductionReport,
+        contrastProof,
       });
       await page.getByRole("button", { name: "Close", exact: true }).click();
       await page.waitForFunction(
@@ -290,8 +334,36 @@ try {
     }
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
   assert(
-    reports.every((report) => report.findings.length === 0),
+    reports.every((report) =>
+      report.findings.every(
+        (finding) =>
+          finding.rule === "text-contrast" &&
+          finding.status === "unresolved" &&
+          report.contrastProof?.some(
+            (proof) => proof.selector === finding.selector,
+          ),
+      ),
+    ),
     "See test-results/bug-feed/report.json for UI policy findings.",
+  );
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify(
+      {
+        passed: true,
+        command:
+          "node --import ./test/offline-openai.ts test/bug-feed-browser.ts",
+        synthetic: true,
+        checks: [
+          "Suspected reports show Needs verification and Review report",
+          "Confirmed reports retain Review fix",
+          "Reproduction dialog retains Review report through failure and retry",
+          "Search, recording, read state and keyboard focus work at phone/desktop in both system schemes",
+        ],
+      },
+      null,
+      2,
+    ),
   );
 } finally {
   await browser.close();
