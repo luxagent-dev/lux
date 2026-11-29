@@ -6786,11 +6786,19 @@
       "number": 507,
       "head": "083a4776d9f0848083a6c624a43274df725039a7",
       "devSha": "083a4776d9f0848083a6c624a43274df725039a7",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-29T07:39:57.345Z",
       "requestedAt": "2026-11-29T07:39:42.000Z",
       "separateRelease": false,
-      "checkId": 141271420089
+      "checkId": 141271420089,
+      "base": "dbaab3725eb7f72220dedefefbc14ccda69884d4",
+      "candidate": {
+        "sha": "88d93a7960991b1e247449f52b1e9a42b25526f1",
+        "tree": "116ff8cd04daa8720babd2144b3c65618377a40a",
+        "base": "dbaab3725eb7f72220dedefefbc14ccda69884d4",
+        "head": "083a4776d9f0848083a6c624a43274df725039a7",
+        "branch": "lux-queue/candidate/507-083a4776d9f0-dbaab3725eb7"
+      }
     }
   ],
   "release": null,
