@@ -118,11 +118,8 @@ try {
     await page.setViewportSize({ width, height: 960 });
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
-      .getByRole("button", {
-        name: "1 observation awaiting verification",
-        exact: true,
-      })
-      .click();
+      .getByRole("button", { name: "Suspected bugs", exact: true })
+      .waitFor();
     await page
       .getByRole("link", { name: suspected.title, exact: true })
       .waitFor();

@@ -65,3 +65,7 @@ export function failureSurface(value: string): {
     return { label: value || "Target not recorded" };
   }
 }
+// A finding with a suggested fix opens to that fix; otherwise to its report.
+export function findingReviewLabel(finding: Pick<Finding, "suggestedFix">) {
+  return finding.suggestedFix ? "Review fix" : "Review report";
+}
