@@ -3714,6 +3714,14 @@ textarea,
   display: grid;
   gap: 8px;
 }
+.finding-fix-first {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.finding-fix-first .repair-panel {
+  margin-bottom: 0;
+}
 .run-findings-list,
 .run-finding-detail {
   display: none;

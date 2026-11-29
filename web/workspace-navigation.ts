@@ -16,6 +16,9 @@ export function useWorkspaceNavigation(
   runTab: string,
 ) {
   const positions = useRef(new Map<string, Position>());
+  // Where each finding page was opened from, so its back link returns there.
+  const origins = useRef(new Map<string, Route>());
+  const started = useRef(false);
   const current = useRef({ route, runTab });
   current.current = { route, runTab };
   const pending = useRef<{ key: string; position: Position } | undefined>(
@@ -30,7 +33,19 @@ export function useWorkspaceNavigation(
   }, []);
   const rememberRoute = useCallback((next: Route) => {
     const previous = current.current;
+    const initial = !started.current;
+    started.current = true;
     if (key(previous.route) === key(next)) return;
+    if (!initial && next.name === "finding") {
+      const origin =
+        previous.route.name === "finding"
+          ? origins.current.get(key(previous.route))
+          : previous.route;
+      origins.current.delete(key(next));
+      if (origin) origins.current.set(key(next), origin);
+      if (origins.current.size > 20)
+        origins.current.delete(origins.current.keys().next().value!);
+    }
     const selected = document.querySelector<HTMLAnchorElement>(
       ".run-finding-option[aria-current=true]",
     );
@@ -82,6 +97,7 @@ export function useWorkspaceNavigation(
   }, [ready, route]);
   return {
     rememberRoute,
+    origin: origins.current.get(key(route)),
     returnFindingId: positions.current.get(key(route))?.findingId || "",
     returnDisclosures: positions.current.get(key(route))?.disclosures,
   };

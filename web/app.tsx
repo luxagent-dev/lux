@@ -244,7 +244,7 @@ export function Dashboard({
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
-  const { rememberRoute, returnFindingId, returnDisclosures } =
+  const { rememberRoute, origin, returnFindingId, returnDisclosures } =
     useWorkspaceNavigation(
       route,
       Boolean(
@@ -776,13 +776,9 @@ export function Dashboard({
               {route.name === "run" ? (
                 <BackLink href="#runs">All runs</BackLink>
               ) : route.name === "finding" ? (
-                queueFinding ? (
-                  <BackLink href={`#run/${queueFinding.finding.runId}`}>
-                    Back to run
-                  </BackLink>
-                ) : (
-                  <BackLink href="#feed">All fixes</BackLink>
-                )
+                <BackLink href={findingReturn(origin).href}>
+                  {findingReturn(origin).label}
+                </BackLink>
               ) : route.name === "agent" ? (
                 <BackLink href="#agents">All agents</BackLink>
               ) : null}
@@ -2483,6 +2479,19 @@ function FindingView({
           finding={finding}
           evidence={runDetail?.evidence}
           evidenceExpired={runDetail?.evidenceExpired}
+          fix={
+            canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
+              <DeferredContent>
+                <Repairs
+                  key={finding.id}
+                  projectId={finding.projectId}
+                  findingId={finding.id}
+                  request={request}
+                  onChange={() => void refresh(true)}
+                />
+              </DeferredContent>
+            ) : null
+          }
         >
           {evidenceState.state === "failed" ? (
             <div role="alert">
@@ -2540,17 +2549,6 @@ function FindingView({
                 setLinearOpen(false);
                 clearResumeLinearFinding();
               }}
-            />
-          </DeferredContent>
-        ) : null}
-        {canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
-          <DeferredContent>
-            <Repairs
-              key={finding.id}
-              projectId={finding.projectId}
-              findingId={finding.id}
-              request={request}
-              onChange={() => void refresh(true)}
             />
           </DeferredContent>
         ) : null}
@@ -4701,6 +4699,17 @@ function Facts({ items }: { items: [string, string][] }) {
       ))}
     </dl>
   );
+}
+
+function findingReturn(origin?: Route) {
+  if (origin?.name === "run")
+    return { href: `#run/${origin.id}`, label: "Back to run" };
+  if (origin?.name === "agent")
+    return { href: `#agent/${origin.id}`, label: "Back to agent" };
+  if (origin?.name === "findings")
+    return { href: "#findings", label: "All findings" };
+  if (origin?.name === "runs") return { href: "#runs", label: "All runs" };
+  return { href: "#feed", label: "All fixes" };
 }
 
 function BackLink({ href, children }: { href: string; children: ReactNode }) {
