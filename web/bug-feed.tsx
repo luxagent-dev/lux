@@ -1,7 +1,7 @@
 import { FindingReports, type BugFeedItem } from "./finding-reports.tsx";
 import { failureSurface } from "../src/finding-reading.ts";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -36,6 +36,8 @@ export function BugFeed({
   const [query, setQuery] = useState(search);
   const [site, setSite] = useState(projectId);
   const [showSearch, setShowSearch] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchVisible = showSearch || query !== "";
   const [status, setStatus] = useState<"needs_review" | "reviewed">(
     "needs_review",
   );
@@ -116,15 +118,21 @@ export function BugFeed({
           />
           <Button
             variant="ghost"
-            onClick={() => setShowSearch((value) => !value)}
-            aria-expanded={showSearch}
+            onClick={() => {
+              if (query) {
+                setShowSearch(true);
+                searchInput.current?.focus();
+              } else setShowSearch((value) => !value);
+            }}
+            aria-expanded={searchVisible}
           >
             Search
           </Button>
         </div>
       </div>
-      {showSearch ? (
+      {searchVisible ? (
         <Input
+          ref={searchInput}
           type="search"
           autoFocus
           aria-label="Search fixes"
