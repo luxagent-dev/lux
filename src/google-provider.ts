@@ -1,0 +1,1056 @@
+import {
+  createManagedBrowser,
+  activateManagedBrowser,
+  managedBrowserArtifacts,
+  managedBrowserFile,
+  stopManagedBrowser,
+  type BrowserAllocation,
+} from "./managed-browser.ts";
+import { MANAGED_BROWSER_PRICE } from "./managed-browser-price.ts";
+import { randomUUID } from "node:crypto";
+import { APIError } from "openai";
+import type { AgentSessionItem } from "openai/resources/beta/agents/agents";
+import { AgentsAPI, type PendingAction, type ToolResult } from "./provider.ts";
+import type { ManagedSession, ManagedUsage } from "./managed-session.ts";
+import { ensure, UserError, redact } from "./domain.ts";
+import { digest } from "./secrets.ts";
+import { executionSignal } from "./execution-scope.ts";
+import { managedSandbox } from "./managed-sandbox.ts";
+import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
+import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
+export { memoryGoogleJournal } from "./google-journal.ts";
+
+type Step = {
+  id?: string;
+  type: string;
+  name?: string;
+  arguments?: unknown;
+  call_id?: string;
+  content?: { type: string; text?: string }[];
+  [key: string]: unknown;
+};
+type Interaction = {
+  id: string;
+  status: string;
+  created?: string;
+  updated?: string;
+  steps?: Step[];
+  usage?: Record<string, number>;
+  error?: unknown;
+};
+type SessionRecord = GoogleRecord & {
+  kind: "session";
+  phase:
+    | "preparing"
+    | "ready"
+    | "starting"
+    | "uncertain"
+    | "rejected"
+    | "closing"
+    | "closed";
+  created: number;
+  model: string;
+  instructions: string;
+  tools: unknown[];
+  environment?: string;
+  turns: Interaction[];
+  queued: string[];
+  results: Record<string, unknown>;
+  budgetCents: number;
+  cancelRequested?: boolean;
+  browser?: BrowserAllocation;
+};
+type Vault = GoogleRecord & {
+  kind: "vault";
+  credentials: { id: string; variable?: string; hosts: string[] }[];
+  closed: boolean;
+};
+type PageOptions = { limit: number; order: "asc" | "desc"; after?: string };
+// Transitions: absent -> preparing (claim identity); preparing -> ready after
+// environment/uploads; ready -> starting before POST; starting -> ready only
+// after saving its ID, otherwise uncertain. No uncertain POST is ever replayed.
+// ready+active message -> queued; ready+stopped message -> starting. Stop clears
+// queued input before cancellation; closing deletes children before closed.
+export class GoogleAgentsAPI extends AgentsAPI {
+  budgetCents = 100;
+  private key: string;
+  private journal: GoogleJournal;
+  private timeout: number;
+  override get providerName() {
+    return "Google";
+  }
+  override get apiKey() {
+    return this.key;
+  }
+  constructor(key: string, journal: GoogleJournal, timeout = 30000) {
+    super(undefined, timeout);
+    this.key = key;
+    this.journal = journal;
+    this.timeout = timeout;
+  }
+  private async response(
+    path: string,
+    method = "GET",
+    body?: unknown,
+  ): Promise<Response> {
+    const response = await fetch(
+      "https://generativelanguage.googleapis.com" + path,
+      {
+        method,
+        redirect: "error",
+        headers: {
+          "x-goog-api-key": this.key,
+          "content-type": "application/json",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(this.timeout),
+          ...(executionSignal() ? [executionSignal()!] : []),
+        ]),
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw APIError.generate(
+        response.status,
+        {
+          message: `Google request failed (${response.status}).`,
+          type: "provider_error",
+          code: "google_provider_error",
+        },
+        undefined,
+        response.headers,
+      );
+    }
+    return response;
+  }
+  async request(path: string, method = "GET", body?: unknown): Promise<any> {
+    const r = await this.response("/v1beta" + path, method, body);
+    const text = await r.text();
+    return text ? JSON.parse(text) : {};
+  }
+  private async session(id: string) {
+    const r = await this.journal.get(id);
+    ensure(r?.kind === "session", "Google session is unavailable.", 404);
+    return r as SessionRecord;
+  }
+  private valid(raw: Interaction): Interaction {
+    ensure(
+      typeof raw.id === "string" &&
+        raw.id.length > 0 &&
+        [
+          "in_progress",
+          "queued",
+          "completed",
+          "requires_action",
+          "incomplete",
+          "cancelled",
+          "failed",
+        ].includes(raw.status),
+      "Google returned an invalid interaction.",
+      502,
+    );
+    if (raw.usage)
+      for (const key of [
+        "total_input_tokens",
+        "total_cached_tokens",
+        "total_output_tokens",
+        "total_thought_tokens",
+      ])
+        ensure(
+          raw.usage[key] === undefined ||
+            (Number.isSafeInteger(raw.usage[key]) && raw.usage[key]! >= 0),
+          "Google returned invalid token usage.",
+          502,
+        );
+    if (raw.steps)
+      ensure(Array.isArray(raw.steps), "Google returned invalid steps.", 502);
+    return raw;
+  }
+  private active(raw?: Interaction) {
+    return !!raw && ["in_progress", "queued"].includes(raw.status);
+  }
+  private usage(r: SessionRecord): ManagedUsage | null {
+    if (!r.turns.some((t) => t.usage)) return null;
+    const total = (key: string) =>
+      r.turns.reduce((n, t) => n + (t.usage?.[key] || 0), 0);
+    const input = total("total_input_tokens"),
+      thought = total("total_thought_tokens"),
+      output = total("total_output_tokens") + thought;
+    return {
+      input_tokens: input,
+      input_tokens_details: { cached_tokens: total("total_cached_tokens") },
+      output_tokens: output,
+      output_tokens_details: { reasoning_tokens: thought },
+      total_tokens: input + output,
+    };
+  }
+  private normalize(r: SessionRecord): ManagedSession {
+    const last = r.turns.at(-1);
+    const pending =
+      r.phase === "ready" && last?.status === "requires_action"
+        ? (last.steps || []).filter(
+            (s) => s.type === "function_call" && !r.results[s.id!],
+          )
+        : [];
+    for (const step of pending)
+      ensure(
+        typeof step.id === "string" &&
+          typeof step.name === "string" &&
+          step.arguments !== null &&
+          typeof step.arguments === "object",
+        "Google returned an invalid function call.",
+        502,
+      );
+    const failed =
+      ["uncertain", "rejected"].includes(r.phase) ||
+      last?.status === "failed" ||
+      last?.status === "incomplete";
+    return {
+      id: r.id,
+      created_at: r.created,
+      metadata: r.metadata,
+      agent: {
+        id: "antigravity-preview-09-2026",
+        model: r.model,
+        instructions: r.instructions,
+      },
+      usage: this.usage(r),
+      status:
+        r.phase === "closed"
+          ? "idle"
+          : failed
+            ? "failed"
+            : pending.length
+              ? "requires_action"
+              : ["preparing", "starting"].includes(r.phase) ||
+                  this.active(last) ||
+                  r.queued.length
+                ? "in_progress"
+                : "idle",
+      error: failed
+        ? last?.status === "incomplete"
+          ? "Google agent reached its token limit."
+          : "Google interaction could not finish. Cleanup is required."
+        : null,
+      required_actions: pending.map((s) => ({
+        type: "function_call",
+        call_id: s.id!,
+        name: s.name!,
+        arguments: s.arguments as Record<string, unknown>,
+        turn_id: last!.id,
+      })),
+    };
+  }
+  private async refresh(r: SessionRecord) {
+    if (r.phase !== "ready") return r;
+    const last = r.turns.at(-1);
+    if (last) {
+      const next = this.valid(
+        await this.request("/interactions/" + encodeURIComponent(last.id)),
+      );
+      if (JSON.stringify(last) !== JSON.stringify(next)) {
+        r.turns[r.turns.length - 1] = next;
+        await this.journal.save(r);
+      }
+    }
+    return r;
+  }
+  override async retrieve(id: string, observe = true) {
+    let r = await this.refresh(await this.session(id));
+    if (
+      r.phase === "ready" &&
+      !this.active(r.turns.at(-1)) &&
+      r.turns.at(-1)?.status !== "requires_action" &&
+      r.queued.length
+    ) {
+      const input = r.queued.join("\n");
+      r.queued = [];
+      r = await this.start(r, input);
+    }
+    const current = this.normalize(r);
+    if (observe) await this.observe?.(current, false);
+    return current;
+  }
+  private async start(r: SessionRecord, input: unknown) {
+    ensure(
+      r.phase === "ready",
+      "Google interaction creation is already claimed. Cleanup is required.",
+      409,
+    );
+    ensure(r.turns.length < 100, "Google session turn limit reached.", 409);
+    const spent = this.usage(r);
+    // Cached tokens do not count toward Google's cap. Use the highest model
+    // rate for the remaining allowance, reserve 5 cents for a final model step.
+    const micros = spent
+      ? Math.ceil(
+          ((spent.input_tokens - spent.input_tokens_details.cached_tokens) *
+            1500000 +
+            spent.input_tokens_details.cached_tokens * 75000 +
+            spent.output_tokens * 7500000) /
+            1000000,
+        )
+      : 0;
+    const remaining = r.budgetCents * 10000 - micros - 50000;
+    ensure(remaining > 0, "Google run cost limit reached.", 409);
+    r.phase = "starting";
+    await this.journal.save(r);
+    let bound = false;
+    try {
+      const previous = r.turns.at(-1)?.id;
+      const raw = this.valid(
+        await this.request("/interactions", "POST", {
+          agent: "antigravity-preview-09-2026",
+          agent_config: {
+            type: "antigravity",
+            model: r.model,
+            max_total_tokens: String(Math.max(1, Math.floor(remaining / 7.5))),
+          },
+          environment: r.environment,
+          background: true,
+          system_instruction: r.instructions,
+          tools: r.tools,
+          input,
+          ...(previous ? { previous_interaction_id: previous } : {}),
+          labels: r.metadata,
+        }),
+      );
+      // Bind the response to the latest revision when stop arrived during
+      // allocation. Retry only the local write, never the paid provider POST.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        r = await this.session(r.id);
+        if (!r.turns.some((t) => t.id === raw.id)) r.turns.push(raw);
+        r.results = {};
+        r.phase = "ready";
+        try {
+          await this.journal.save(r);
+          bound = true;
+          break;
+        } catch (error) {
+          if (attempt === 2) {
+            await this.resources?.remember("interaction", raw.id);
+            throw error;
+          }
+        }
+      }
+      await this.resources?.remember("interaction", raw.id);
+      if (r.cancelRequested) {
+        await this.cancel(r.id);
+        return this.session(r.id);
+      }
+      return r;
+    } catch (error) {
+      if (bound) throw error;
+      r = await this.session(r.id);
+      r.phase =
+        error instanceof APIError &&
+        error.status &&
+        error.status < 500 &&
+        error.status !== 408
+          ? "rejected"
+          : "uncertain";
+      await this.journal.save(r).catch(() => {});
+      throw error;
+    }
+  }
+  private async prepare(
+    instructions: string,
+    tools: unknown[],
+    runId: string,
+    attempt: string,
+    model: string,
+    env: Record<string, unknown> = {},
+  ) {
+    const id = "luxg_" + digest(attempt || runId).slice(0, 40);
+    ensure(
+      !(await this.journal.get(id)),
+      "Google attempt already exists. Reconcile it before starting another.",
+      409,
+    );
+    const r: SessionRecord = {
+      id,
+      revision: 0,
+      kind: "session",
+      metadata: { lux_run: runId, lux_attempt: attempt },
+      phase: "preparing",
+      created: Date.now() / 1000,
+      model,
+      instructions,
+      tools,
+      turns: [],
+      queued: [],
+      results: {},
+      budgetCents: this.budgetCents,
+    };
+    await this.journal.save(r);
+    let environment;
+    try {
+      environment = await this.request("/environments", "POST", {
+        env: { ...env, LUX_RUN_ID: runId, LUX_ATTEMPT: attempt },
+      });
+    } catch (error) {
+      if (
+        error instanceof APIError &&
+        error.status &&
+        error.status < 500 &&
+        error.status !== 408
+      ) {
+        r.phase = "rejected";
+        await this.journal.save(r);
+      }
+      throw error;
+    }
+    ensure(
+      typeof environment.id === "string",
+      "Google returned no environment ID.",
+      502,
+    );
+    r.environment = environment.id;
+    await this.journal.save(r);
+    await this.resources?.remember("environment", environment.id);
+    return r;
+  }
+  override async create(
+    instructions: string,
+    tools: Parameters<AgentsAPI["create"]>[1],
+    input: string,
+    runId: string,
+    attempt = "",
+    model = "gemini-4-hydrogen",
+  ) {
+    ensure(
+      tools.every((t) => t.type === "function"),
+      "Google worker tools must be functions.",
+      409,
+    );
+    const r = await this.prepare(
+      instructions,
+      tools.map((t) => {
+        ensure(t.type === "function", "Function required.");
+        return {
+          type: "function",
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters,
+        };
+      }),
+      runId,
+      attempt,
+      model,
+    );
+    r.phase = "ready";
+    await this.journal.save(r);
+    return this.normalize(await this.start(r, input));
+  }
+  override async findAttempt(attempt: string, _since: number) {
+    const matches = await this.journal.list({ lux_attempt: attempt });
+    const r = matches.find((v) => v.kind === "session") as
+      | SessionRecord
+      | undefined;
+    return r ? this.normalize(r) : undefined;
+  }
+  override async message(id: string, message: string) {
+    let r = await this.refresh(await this.session(id));
+    ensure(r.phase === "ready", "Google session cannot receive input.", 409);
+    if (
+      this.active(r.turns.at(-1)) ||
+      r.turns.at(-1)?.status === "requires_action"
+    ) {
+      ensure(r.queued.length < 20, "Google steering queue is full.", 409);
+      r.queued.push(message);
+      await this.journal.save(r);
+    } else r = await this.start(r, message);
+  }
+  override async result(id: string, action: PendingAction, result: ToolResult) {
+    const r = await this.refresh(await this.session(id));
+    const current = this.normalize(r);
+    const pending = current.required_actions.find(
+      (a) => a.type === "function_call" && a.call_id === action.call_id,
+    );
+    ensure(pending, "Google tool call is no longer pending.", 409);
+    const content: unknown[] = [
+      { type: "text", text: result.success ? result.output : result.error },
+    ];
+    if (result.success && result.imageEvidenceIds?.length) {
+      ensure(this.readImage, "Private image evidence is unavailable.", 502);
+      for (const imageId of toolImageIdsSchema.parse(result.imageEvidenceIds)) {
+        const image = screenshotSchema.parse(await this.readImage(imageId));
+        content.push({
+          type: "image",
+          mime_type: image.mediaType,
+          data: image.data,
+        });
+      }
+    }
+    r.results[action.call_id] = {
+      type: "function_result",
+      name: action.name,
+      call_id: action.call_id,
+      result: content,
+      is_error: !result.success,
+    };
+    await this.journal.save(r);
+    if (!this.normalize(r).required_actions.length)
+      await this.start(r, Object.values(r.results));
+  }
+  override async cancel(id: string) {
+    const r = await this.refresh(await this.session(id));
+    if (r.phase === "closed") return;
+    r.queued = [];
+    r.cancelRequested = ["starting", "preparing"].includes(r.phase);
+    if (
+      r.phase === "preparing" &&
+      (!r.environment || Date.now() / 1000 - r.created > 180)
+    )
+      r.phase = r.environment ? "rejected" : "uncertain";
+    await this.journal.save(r);
+    for (const turn of r.turns) {
+      if (this.active(turn) || turn.status === "requires_action") {
+        const raw = await this.request(
+          "/interactions/" + encodeURIComponent(turn.id) + "/cancel",
+          "POST",
+          {},
+        );
+        const next = raw.id
+          ? this.valid(raw)
+          : this.valid(
+              await this.request(
+                "/interactions/" + encodeURIComponent(turn.id),
+              ),
+            );
+        Object.assign(turn, next);
+      }
+    }
+    await this.journal.save(r);
+  }
+  override async browserAccess() {
+    return false;
+  }
+  private turn(r: SessionRecord, t: Interaction) {
+    return {
+      id: t.id,
+      object: "agent.session.turn",
+      session_id: r.id,
+      status: this.active(t)
+        ? "in_progress"
+        : t.status === "requires_action"
+          ? "waiting"
+          : t.status === "completed"
+            ? "completed"
+            : t.status === "cancelled"
+              ? "cancelled"
+              : "failed",
+      created_at: t.created ? Date.parse(t.created) / 1000 : r.created,
+      started_at: r.created,
+      completed_at: this.active(t) ? null : Date.now() / 1000,
+      usage: this.usage({ ...r, turns: [t] }),
+      error: ["incomplete", "failed"].includes(t.status)
+        ? {
+            code: "server_error",
+            message:
+              t.status === "incomplete"
+                ? "Google agent reached its token limit."
+                : "Google agent failed.",
+          }
+        : null,
+      inactiveToolTurn: false,
+    } as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+  }
+  override async latestTurn(id: string) {
+    const r = await this.refresh(await this.session(id));
+    const last = r.turns.at(-1);
+    return last ? this.turn(r, last) : null;
+  }
+  override async finalAnswer(id: string, turnId: string) {
+    const r = await this.refresh(await this.session(id));
+    return (r.turns.find((t) => t.id === turnId)?.steps || [])
+      .filter((s) => s.type === "model_output")
+      .flatMap((s) =>
+        (s.content || [])
+          .filter((c) => c.type === "text")
+          .map((c) => c.text || ""),
+      )
+      .join("\n");
+  }
+  private page<T extends { id: string | null }>(
+    data: T[],
+    params: PageOptions,
+  ) {
+    if (params.order === "desc") data.reverse();
+    const start = params.after
+      ? data.findIndex((t) => t.id === params.after) + 1
+      : 0;
+    ensure(
+      !params.after || start > 0,
+      "Google history cursor is unavailable.",
+      502,
+    );
+    return {
+      data: data.slice(start, start + params.limit),
+      has_more: start + params.limit < data.length,
+    };
+  }
+  override async listTurns(
+    id: string,
+    params: PageOptions,
+    _options: { timeout: number },
+  ) {
+    const r = await this.refresh(await this.session(id));
+    return this.page(
+      r.turns.map((t) => this.turn(r, t)),
+      params,
+    );
+  }
+  override async listItems(
+    id: string,
+    params: PageOptions,
+    _options: { timeout: number },
+  ) {
+    const r = await this.refresh(await this.session(id));
+    const data: AgentSessionItem[] = r.turns.flatMap((t) =>
+      (t.steps || []).map((s, i) => {
+        const common = {
+          id: t.id + ":" + (s.id || i),
+          turn_id: t.id,
+          status: "completed",
+        };
+        return (
+          s.type === "model_output"
+            ? {
+                ...common,
+                type: "message",
+                role: "assistant",
+                phase: "final_answer",
+                content: (s.content || []).flatMap((c) =>
+                  c.type === "text"
+                    ? [{ type: "output_text", text: c.text || "" }]
+                    : [],
+                ),
+              }
+            : {
+                ...common,
+                type: "command_execution",
+                name: s.name || s.type,
+                command: s.type,
+                output: JSON.stringify(s),
+              }
+        ) as AgentSessionItem;
+      }),
+    );
+    return this.page(data, params);
+  }
+  override async listDiagnostics(id: string) {
+    const r = await this.refresh(await this.session(id));
+    return { data: r.turns as unknown[], has_more: false };
+  }
+  private async vault(id: string) {
+    const r = await this.journal.get(id);
+    ensure(r?.kind === "vault", "Google credential group is unavailable.", 404);
+    return r as Vault;
+  }
+  override async vaultCreate(input: Parameters<AgentsAPI["vaultCreate"]>[0]) {
+    const id = "luxgv_" + digest(JSON.stringify(input.metadata)).slice(0, 40);
+    const existing = await this.journal.get(id);
+    if (existing) return { id, metadata: existing.metadata };
+    const r: Vault = {
+      id,
+      revision: 0,
+      kind: "vault",
+      metadata: input.metadata,
+      credentials: [],
+      closed: false,
+    };
+    await this.journal.save(r);
+    return { id, metadata: r.metadata };
+  }
+  override async vaultCredential(
+    id: string,
+    input: Parameters<AgentsAPI["vaultCredential"]>[1],
+  ) {
+    const r = await this.vault(id);
+    ensure(!r.closed, "Google credential group is closed.", 409);
+    const auth = input.auth;
+    const credential = "lux-" + digest(id + auth.secret_name).slice(0, 40);
+    ensure(
+      !r.credentials.some((c) => c.id === credential),
+      "Google credential creation is already claimed.",
+      409,
+    );
+    r.credentials.push({
+      id: credential,
+      variable: auth.secret_name,
+      hosts: auth.networking.allowed_hosts,
+    });
+    await this.journal.save(r);
+    await this.request("/credentials", "POST", {
+      id: credential,
+      type: "environment_variable",
+      value: auth.secret_value,
+      trusted_domains: auth.networking.allowed_hosts,
+      injection_location: "header",
+    });
+  }
+  override async vaultList(input: Parameters<AgentsAPI["vaultList"]>[0]) {
+    return {
+      data: (await this.journal.list(input.metadata))
+        .filter((v) => v.kind === "vault")
+        .map((v) => ({ id: v.id, metadata: v.metadata })),
+      hasNextPage: () => false,
+    };
+  }
+  private async remove(path: string) {
+    try {
+      await this.request(path, "DELETE");
+    } catch (error) {
+      if (!(error instanceof APIError) || error.status !== 404) throw error;
+    }
+  }
+  override async vaultDelete(id: string) {
+    const r = await this.vault(id);
+    for (const c of r.credentials)
+      await this.remove("/credentials/" + encodeURIComponent(c.id));
+    r.closed = true;
+    await this.journal.save(r);
+    return { deleted: true };
+  }
+  private async upload(environment: string, name: string, content: string) {
+    const path =
+      "/upload/v1beta/environments/" +
+      encodeURIComponent(environment) +
+      "/files/mnt/session/uploads/" +
+      name +
+      "?overwrite=true";
+    const begin = await fetch(
+      "https://generativelanguage.googleapis.com" + path,
+      {
+        method: "PUT",
+        redirect: "error",
+        headers: {
+          "x-goog-api-key": this.key,
+          "X-Goog-Upload-Protocol": "resumable",
+          "X-Goog-Upload-Command": "start",
+          "X-Goog-Upload-Header-Content-Length": String(
+            Buffer.byteLength(content),
+          ),
+          "X-Goog-Upload-Header-Content-Type": "application/octet-stream",
+        },
+        signal: AbortSignal.timeout(this.timeout),
+      },
+    );
+    ensure(begin.ok, "Google upload could not start.", 502);
+    const location = begin.headers.get("x-goog-upload-url");
+    ensure(location, "Google upload URL is unavailable.", 502);
+    const url = new URL(location);
+    ensure(
+      url.protocol === "https:" &&
+        url.hostname === "generativelanguage.googleapis.com",
+      "Google returned an invalid upload destination.",
+      502,
+    );
+    const end = await fetch(url, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        "x-goog-api-key": this.key,
+        "X-Goog-Upload-Offset": "0",
+        "X-Goog-Upload-Command": "upload, finalize",
+        "content-type": "application/octet-stream",
+      },
+      body: content,
+      signal: AbortSignal.timeout(this.timeout),
+    });
+    ensure(end.ok, "Google upload did not finish.", 502);
+    await end.body?.cancel();
+  }
+  override async createVanilla(
+    ...args: Parameters<AgentsAPI["createVanilla"]>
+  ) {
+    const request = this.vanillaRequest(...args),
+      runtime = managedSandbox(request, true),
+      env: Record<string, unknown> = {};
+    for (const id of request.vault_ids || []) {
+      for (const c of (await this.vault(id)).credentials)
+        if (c.variable) env[c.variable] = { credential: c.id };
+    }
+    const tools: unknown[] = [{ type: "code_execution" }];
+    for (const [i, tool] of request.agent.tools.entries())
+      if (tool.type === "mcp" && tool.transport?.type === "http") {
+        let credential: string | undefined;
+        if (tool.transport.authorization) {
+          credential = "lux-" + randomUUID();
+          await this.resources?.remember("credential", credential);
+          await this.request("/credentials", "POST", {
+            id: credential,
+            type: "bearer_token",
+            token: tool.transport.authorization.replace(/^Bearer /, ""),
+          });
+        }
+        tools.push({
+          type: "mcp_server",
+          name: "luxmcp" + i,
+          url: tool.transport.server_url,
+          allowed_tools: [{ mode: "auto", tools: tool.allowed_tools }],
+          ...(credential ? { credential } : {}),
+        });
+      }
+    const r = await this.prepare(
+      runtime.instructions,
+      tools,
+      args[1],
+      args[2],
+      args[4] || "gemini-4-hydrogen",
+      env,
+    );
+    try {
+      const browserName = "lux-browser-" + r.id.slice(5);
+      await this.resources?.remember("browser", browserName);
+      const minutes = args[6]?.browserMinutes || 10;
+      const timeout = Math.min(
+        (Math.min(minutes, 25) + 5) * 60000,
+        Math.floor(
+          (Math.max(1, this.budgetCents - 5) * 10000000) /
+            MANAGED_BROWSER_PRICE.nanos,
+        ) * 1000,
+      );
+      r.browser = await createManagedBrowser(
+        browserName,
+        request,
+        timeout,
+        async () => (await this.session(r.id)).phase === "preparing",
+      );
+      r.budgetCents -= Math.ceil(
+        ((timeout / 1000) * MANAGED_BROWSER_PRICE.nanos) / 10000000,
+      );
+      await this.journal.save(r);
+      // The logical session exists before model work. Publish its identity so the
+      // same run-bound browser authorization works during managed-agent setup.
+      await this.sessionPrepared?.(this.normalize(r));
+      await activateManagedBrowser(r.browser, request.environment.env || {});
+      const credential = "lux-" + randomUUID();
+      await this.resources?.remember("credential", credential);
+      await this.request("/credentials", "POST", {
+        id: credential,
+        type: "bearer_token",
+        token: r.browser.token,
+      });
+      r.tools.push({
+        type: "mcp_server",
+        name: "luxbrowser",
+        url: r.browser.url,
+        credential,
+        allowed_tools: [
+          {
+            mode: "auto",
+            tools: ["browser", "register_cleanup", "verify_cleanup"],
+          },
+        ],
+      });
+      const config = JSON.parse(runtime.config);
+      await this.upload(
+        r.environment!,
+        "lux-config.json",
+        JSON.stringify(config),
+      );
+      await this.upload(r.environment!, "lux-bootstrap.cjs", runtime.bootstrap);
+      const latest = await this.session(r.id);
+      ensure(latest.phase === "preparing", "Google setup was cancelled.", 409);
+      r.revision = latest.revision;
+      r.cancelRequested = latest.cancelRequested;
+      r.phase = "ready";
+      await this.journal.save(r);
+      return this.normalize(await this.start(r, args[0]));
+    } catch (error) {
+      const current = await this.session(r.id);
+      if (current.phase === "preparing") {
+        current.phase = "rejected";
+        await this.journal.save(current);
+      }
+      throw new UserError(
+        "Google managed-agent setup failed. " +
+          redact(
+            error instanceof Error ? error.message : "Cleanup is pending.",
+            [
+              this.apiKey,
+              process.env.VERCEL_TOKEN || "",
+              ...Object.values(request.environment.env || {}),
+            ],
+          ),
+        502,
+      );
+    }
+  }
+  override async listArtifacts(id: string) {
+    const r = await this.refresh(await this.session(id)),
+      turn = r.turns.at(-1);
+    ensure(
+      turn && !this.active(turn),
+      "Google artifacts require a stopped turn.",
+      409,
+    );
+    const page = await this.request(
+      "/environments/" +
+        encodeURIComponent(r.environment!) +
+        "/files/workspace/outputs?recursive=true&page_size=1000",
+    );
+    ensure(
+      !page.next_page_token,
+      "Google artifact inventory exceeds the read limit.",
+      502,
+    );
+    const start = turn.created ? Date.parse(turn.created) / 1000 : r.created;
+    return {
+      data: [
+        ...(r.browser
+          ? (await managedBrowserArtifacts(r.browser))
+              .filter((f) => f.created_at >= start)
+              .map((f) => ({
+                ...f,
+                id: "browser:" + f.path,
+                environment_id: r.browser!.name,
+                object: "agent.session.artifact" as const,
+                session_id: id,
+                turn_id: turn.id,
+              }))
+          : []),
+        ...(page.files || [])
+          .filter(
+            (f: any) =>
+              f.type === "file" &&
+              Date.parse(f.modified || f.created) / 1000 >= start,
+          )
+          .map((f: any) => ({
+            id: f.path,
+            created_at: Date.parse(f.modified || f.created) / 1000,
+            environment_id: r.environment!,
+            object: "agent.session.artifact" as const,
+            path: "/" + f.path.replace(/^\//, ""),
+            session_id: id,
+            turn_id: turn.id,
+            size_bytes: Number(f.size_bytes),
+          })),
+      ],
+      has_more: false,
+    };
+  }
+  override async artifactFile(
+    id: string,
+    turnId: string,
+    path: string,
+    maxBytes: number,
+  ) {
+    ensure(
+      path.startsWith("/workspace/outputs/") && !path.split("/").includes(".."),
+      "Invalid artifact path.",
+    );
+    const r = await this.session(id);
+    const artifact = (await this.listArtifacts(id)).data.find(
+      (f: { path: string; turn_id: string }) =>
+        f.path === path && f.turn_id === turnId,
+    );
+    ensure(
+      artifact && artifact.size_bytes <= maxBytes,
+      "A bounded artifact from the completed turn is required.",
+      409,
+    );
+    if (artifact.id.startsWith("browser:") && r.browser)
+      return managedBrowserFile(r.browser, path, maxBytes);
+    const response = await this.response(
+      "/v1beta/environments/" +
+        encodeURIComponent(r.environment!) +
+        "/files/" +
+        path.slice(1).split("/").map(encodeURIComponent).join("/") +
+        "?alt=media",
+    );
+    ensure(response.body, "Google artifact content is unavailable.", 502);
+    const reader = response.body.getReader(),
+      chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        size += part.value.length;
+        ensure(size <= maxBytes, "Artifact exceeds the storage limit.", 409);
+        chunks.push(part.value);
+      }
+    } finally {
+      await reader.cancel();
+    }
+    return Buffer.concat(chunks);
+  }
+  override async delete(id: string) {
+    const r = await this.refresh(await this.session(id));
+    if (r.phase === "closed")
+      return { id, object: "agent.session.deleted", deleted: true } as Awaited<
+        ReturnType<AgentsAPI["delete"]>
+      >;
+    if (["starting", "uncertain"].includes(r.phase)) {
+      if (r.environment)
+        await this.remove("/environments/" + encodeURIComponent(r.environment));
+      throw new Error(
+        "Google interaction start is uncertain. Its sandbox was released; session cleanup requires provider confirmation.",
+      );
+    }
+    ensure(
+      r.phase !== "preparing" || r.environment,
+      "Google environment creation is uncertain. Cleanup requires provider confirmation.",
+      409,
+    );
+    ensure(
+      !r.turns.some((t) => this.active(t)),
+      "Stop the Google session before deleting it.",
+      409,
+    );
+    if (r.phase !== "closing") await this.observe?.(this.normalize(r), true);
+    r.phase = "closing";
+    r.queued = [];
+    await this.journal.save(r);
+    for (const t of r.turns) {
+      await this.remove("/interactions/" + encodeURIComponent(t.id));
+      await this.resources?.closed(t.id);
+    }
+    if (r.environment) {
+      await this.remove("/environments/" + encodeURIComponent(r.environment));
+      await this.resources?.closed(r.environment);
+    }
+    if (r.browser) {
+      await stopManagedBrowser(r.browser.name);
+      await this.resources?.closed(r.browser.name);
+    }
+    await this.cleanupAttempt();
+    r.phase = "closed";
+    await this.journal.save(r);
+    return { id, object: "agent.session.deleted", deleted: true } as Awaited<
+      ReturnType<AgentsAPI["delete"]>
+    >;
+  }
+  override async cleanupAttempt() {
+    for (const resource of (await this.resources?.pending()) || []) {
+      if (resource.kind === "interaction") {
+        try {
+          const current = this.valid(
+            await this.request(
+              "/interactions/" + encodeURIComponent(resource.id),
+            ),
+          );
+          if (this.active(current))
+            await this.request(
+              "/interactions/" + encodeURIComponent(resource.id) + "/cancel",
+              "POST",
+              {},
+            );
+        } catch (error) {
+          if (!(error instanceof APIError) || error.status !== 404) throw error;
+        }
+        await this.remove("/interactions/" + encodeURIComponent(resource.id));
+      } else if (resource.kind === "environment")
+        await this.remove("/environments/" + encodeURIComponent(resource.id));
+      else if (resource.kind === "browser")
+        await stopManagedBrowser(resource.id);
+      else if (resource.kind === "credential")
+        await this.remove("/credentials/" + encodeURIComponent(resource.id));
+      else throw new Error("Unknown Google resource kind.");
+      await this.resources?.closed(resource.id);
+    }
+  }
+}

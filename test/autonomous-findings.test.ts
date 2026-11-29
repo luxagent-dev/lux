@@ -12,6 +12,7 @@ import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import {
   autonomousReportSchema,
+  parseAutonomousReport,
   saveAutonomousFindings,
 } from "../src/autonomous-findings.ts";
 
@@ -28,6 +29,29 @@ const bug = {
   evidence:
     "Both saved addresses omitted apartment 4B after reload; the save response omitted the apartment field.",
 };
+
+// Formatting must not bypass JSON syntax or strict report validation. Reject
+// surrounding prose, multiple blocks, unsupported languages and extra fields.
+test("report parsing accepts one JSON fence and preserves strict validation", () => {
+  const json = JSON.stringify({ findings: [bug], blockers: [] });
+  const expected = autonomousReportSchema.parse(JSON.parse(json));
+  for (const answer of [
+    json,
+    `  ${json}\n`,
+    `\`\`\`json\n${json}\n\`\`\``,
+    `\`\`\`\n${json}\n\`\`\``,
+  ])
+    assert.deepEqual(parseAutonomousReport(answer), expected);
+  for (const answer of [
+    `Report: \`\`\`json\n${json}\n\`\`\``,
+    `\`\`\`json\n${json}\n\`\`\`\nDone`,
+    `\`\`\`json\n${json}\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``,
+    `\`\`\`javascript\n${json}\n\`\`\``,
+    `\`\`\`json\n{"findings":[],"blockers":[],"extra":true}\n\`\`\``,
+    `\`\`\`json\n{broken}\n\`\`\``,
+  ])
+    assert.throws(() => parseAutonomousReport(answer));
+});
 
 test("the report contract requires actionable facts without a mandatory checklist", () => {
   assert.equal(

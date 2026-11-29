@@ -2,6 +2,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
+import {
+  GoogleAgentsAPI,
+  memoryGoogleJournal,
+} from "../src/google-provider.ts";
 import { AnthropicAgentsAPI } from "../src/anthropic-provider.ts";
 import { modelEstimate } from "../src/costs.ts";
 import { modelPrice } from "../src/models.ts";
@@ -10,10 +14,34 @@ assert(
   Number.isInteger(budget) && budget > 5 && budget <= 50,
   "Set an explicit acceptance allowance of at most 50 cents.",
 );
-assert(process.env.ANTHROPIC_API_KEY);
-const api = new AnthropicAgentsAPI(process.env.ANTHROPIC_API_KEY);
+const provider = process.argv[2] || "anthropic";
+assert(["anthropic", "google"].includes(provider));
+const model = provider === "google" ? "gemini-4-hydrogen" : "claude-sonnet-5-5";
+const key =
+  provider === "google"
+    ? process.env.GEMINI_API_KEY
+    : process.env.ANTHROPIC_API_KEY;
+assert(key);
+const api =
+  provider === "google"
+    ? new GoogleAgentsAPI(key, memoryGoogleJournal())
+    : new AnthropicAgentsAPI(key);
 api.budgetCents = budget;
 const pending = new Map<string, string>();
+const transport = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const response = await transport(input, init);
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (
+    url.hostname === "generativelanguage.googleapis.com" &&
+    url.pathname.endsWith("/interactions") &&
+    init?.method === "POST"
+  ) {
+    const raw = await response.clone().json();
+    console.log(JSON.stringify({ interactionId: raw.id, status: raw.status }));
+  }
+  return response;
+};
 api.resources = {
   remember: async (kind, id) => {
     pending.set(id, kind);
@@ -24,7 +52,7 @@ api.resources = {
   },
 };
 const receipt: Record<string, unknown> = {
-  provider: "anthropic",
+  provider,
   budgetCents: budget,
   startedAt: new Date().toISOString(),
 };
@@ -48,13 +76,33 @@ try {
     "Verify the echo tool.",
     randomUUID(),
     randomUUID(),
-    "claude-sonnet-5-5",
+    model,
   );
   id = session.id;
   receipt.sessionId = id;
+  if (provider === "google") {
+    await api.message(
+      id,
+      "This queued instruction must be discarded when paused.",
+    );
+    await api.cancel(id);
+    for (let i = 0; i < 30; i++) {
+      const stopped = await api.retrieve(id, false);
+      if (["idle", "failed"].includes(stopped.status)) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    assert.equal((await api.retrieve(id, false)).status, "idle");
+    receipt.pauseCancelled = true;
+    await api.message(
+      id,
+      "Resume: verify echo with lux-agent-parity, then finish.",
+    );
+    receipt.resumed = true;
+  }
   let supplied = false;
-  for (let i = 0; i < 80; i++) {
-    const current = await api.retrieve(id, false);
+  for (let i = 0; i < (provider === "google" ? 200 : 80); i++) {
+    const current: import("../src/managed-session.ts").ManagedSession =
+      await api.retrieve(id, false);
     if (current.status === "requires_action") {
       assert(!supplied, "The provider repeated a completed tool call.");
       const action = current.required_actions.find(
@@ -76,7 +124,7 @@ try {
       receipt.usage = current.usage;
       receipt.estimatedMicros = modelEstimate(
         current.usage,
-        modelPrice("claude-sonnet-5-5"),
+        modelPrice(model),
       )?.micros;
       receipt.passed = true;
       break;
@@ -94,12 +142,18 @@ try {
     error instanceof Error ? error.message : "Tool acceptance failed";
   process.exitCode = 1;
 } finally {
-  if (id) await api.closeSession(id);
-  await api.cleanupAttempt();
+  try {
+    if (id) await api.closeSession(id);
+    await api.cleanupAttempt();
+  } catch (error) {
+    receipt.cleanupError =
+      error instanceof Error ? error.message : "Cleanup failed";
+    process.exitCode = 1;
+  }
   receipt.remainingResources = pending.size;
-  await mkdir("test-results/live-anthropic", { recursive: true });
+  await mkdir(`test-results/live-${provider}`, { recursive: true });
   await writeFile(
-    "test-results/live-anthropic/custom-tools.json",
+    `test-results/live-${provider}/custom-tools.json`,
     JSON.stringify(receipt, null, 2),
   );
   console.log(JSON.stringify(receipt));

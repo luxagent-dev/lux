@@ -35,7 +35,7 @@ import { ZodError } from "zod";
 import { providerTurnError } from "./provider.ts";
 import {
   saveAutonomousFindings,
-  autonomousReportSchema,
+  parseAutonomousReport,
   autonomousReportText,
 } from "./autonomous-findings.ts";
 import type { Run } from "./domain.ts";
@@ -61,7 +61,7 @@ async function complete(
         [store.owner, run.id, run.sessionId],
       );
     await store.query(
-      "UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic') AND machine_started_at IS NOT NULL",
+      "UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic','google') AND machine_started_at IS NOT NULL",
       [store.owner, run.sessionAttempt],
     );
     await store.update("run", run.id, {
@@ -131,7 +131,7 @@ async function attachSession(
       sessionId: session.id,
       explorerSessionId: session.id,
       sessionCreating: false,
-      state: ["stopping", "pausing"].includes(current.state)
+      state: ["stopping", "pausing", "paused"].includes(current.state)
         ? current.state
         : "running",
       vanillaStartedAt: run.vanillaStartedAt || new Date().toISOString(),
@@ -264,9 +264,15 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   if (current.state !== "queued" || !current.sessionCreating) return;
   if (run.execution === "openai_hosted")
     await store.query(
-      "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic')",
+      "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic','google')",
       [store.owner, attempt],
     );
+  api.sessionPrepared = async (session) => {
+    await attachSession(store, run, session);
+    await store.update("run", run.id, {
+      nativeBrowserStartedAt: new Date().toISOString(),
+    });
+  };
   const prior = run.continuation
     ? (await store.forRun("finding", run.id)).slice(0, 20).map((finding) => ({
         title: finding.title,
@@ -303,6 +309,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       run.snapshot.agent.systemPrompt,
       {
         policy: run.snapshot.agent,
+        browserMinutes: runLimits(run).minutes,
         ...(run.apiVault?.id ? { vaultIds: [run.apiVault.id] } : {}),
         clis: run.snapshot.agent.software?.clis,
         files: await resolveInputFiles(
@@ -688,7 +695,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
           reportError = "The agent could not complete the saved check.";
       } else {
         await saveAutonomousFindings(store, run, safeAnswer, secrets);
-        const report = autonomousReportSchema.parse(JSON.parse(safeAnswer));
+        const report = parseAutonomousReport(safeAnswer);
         blockers = report.blockers;
         resultText = autonomousReportText(report);
       }

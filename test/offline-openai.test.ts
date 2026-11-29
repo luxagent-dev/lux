@@ -23,6 +23,7 @@ test("offline tests block unmocked OpenAI work and preserve local HTTP", async (
       await assert.rejects(fetch('https://api.openai.com/v1/agents/sessions',{method:'POST',headers:{authorization:'Bearer never-send-this-key'}}),/Offline tests/);
       await assert.rejects(fetch('https://api.anthropic.com/v1/sessions',{method:'POST'}),/Offline tests/);
       await assert.rejects(fetch('https://api.openai.com/v1/models/claude-sonnet-5-5'),/Offline tests/);
+      await assert.rejects(fetch('https://api.vercel.com/v4/sandboxes',{method:'POST'}),/Offline tests/);
       const server=createServer(async(request,response)=>{let body='';for await(const chunk of request)body+=chunk;response.end(body||'local fixture')});
       await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
       try {

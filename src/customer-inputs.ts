@@ -85,6 +85,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /account/evidence-retention": evidenceRetentionSchema,
   "PUT /account/openai-key": openAIKeySchema,
   "PUT /account/provider-keys/anthropic": openAIKeySchema,
+  "PUT /account/provider-keys/google": openAIKeySchema,
   "PUT /account/webhook": webhookInputSchema,
   "PUT /account/webhook/mention": webhookMentionSchema,
   "POST /projects": projectSchema,

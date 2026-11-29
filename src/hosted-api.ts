@@ -521,7 +521,7 @@ async function handleHostedAPI(
     return send({ revoked: true });
   }
   const providerKeyRoute = path.match(
-    /^\/api\/account\/provider-keys\/(anthropic)$/,
+    /^\/api\/account\/provider-keys\/(anthropic|google)$/,
   );
   if (providerKeyRoute) {
     const provider = providerIdSchema.parse(providerKeyRoute[1]);
@@ -1235,6 +1235,7 @@ async function handleHostedAPI(
       providerKeys: {
         openai: openaiKey,
         anthropic: await providerKeyStatus(store, "anthropic"),
+        google: await providerKeyStatus(store, "google"),
       },
       hosted: true,
       operator: isOperator(owner),

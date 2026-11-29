@@ -1,5 +1,6 @@
 // Keep one standard Lux browser MCP process for the sandbox's lifetime. Hosted
 // harnesses without stdio MCP support call it through a loopback-only shell CLI.
+import { browserMcpHTTP } from "./browser-mcp-http.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createServer } from "node:http";
@@ -7,7 +8,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 const configPath = "/workspace/lux-browser/bridge.json";
 async function main() {
-  if (process.argv[2] !== "serve") {
+  if (!["serve", "http"].includes(process.argv[2] || "")) {
     const config = JSON.parse(await readFile(configPath, "utf8"));
     const operation = process.argv[2];
     const response = await fetch(
@@ -49,6 +50,18 @@ async function main() {
     ),
   });
   await client.connect(transport);
+  if (process.argv[2] === "http") {
+    const token = process.env.LUX_BROWSER_MCP_TOKEN;
+    if (!token) throw new Error("Browser authorization is missing.");
+    const server = browserMcpHTTP(client, token);
+    await new Promise<void>((resolve) =>
+      server.listen(8000, "0.0.0.0", resolve),
+    );
+    await writeFile(configPath, JSON.stringify({ port: 8000 }), {
+      mode: 0o600,
+    });
+    return;
+  }
   const token = randomBytes(32).toString("hex");
   const server = createServer(async (request, response) => {
     try {

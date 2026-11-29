@@ -425,11 +425,16 @@ export function OpenAISettingsDialog({
             onValueChange={setKey}
           />
           <p className="hint">
-            Usage is billed to your {PROVIDERS[provider]} account. Validation
-            checks access to{" "}
-            {provider === "openai" ? model : "Claude Managed Agents"}. It does
-            not confirm available quota. Stop all runs and wait for cleanup
-            before replacing or removing the key.
+            Model usage is billed to your {PROVIDERS[provider]} account.{" "}
+            {provider === "google" ? "Lux hosts the isolated browser. " : ""}
+            Validation checks access to{" "}
+            {provider === "openai"
+              ? model
+              : provider === "anthropic"
+                ? "Claude Managed Agents"
+                : "Gemini Managed Agents"}
+            . It does not confirm available quota. Stop all runs and wait for
+            cleanup before replacing or removing the key.
           </p>
           {error ? (
             <p id="openai-error" className="form-error" role="alert">

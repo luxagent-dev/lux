@@ -6,7 +6,18 @@ import { MODEL_IDS, modelProvider } from "../src/models.ts";
 const transport = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
-  if (!["api.openai.com", "api.anthropic.com"].includes(url.hostname))
+  if (
+    ["api.vercel.com", "vercel.com"].includes(url.hostname) &&
+    url.pathname.includes("/sandboxes")
+  )
+    throw new Error("Offline tests require a synthetic sandbox transport.");
+  if (
+    ![
+      "api.openai.com",
+      "api.anthropic.com",
+      "generativelanguage.googleapis.com",
+    ].includes(url.hostname)
+  )
     return transport(input, init);
   const request = new Request(input, init);
   const model = /^\/v1\/models\/([^/]+)$/.exec(url.pathname)?.[1];
