@@ -1,3 +1,4 @@
+import { artifactInventory } from "./artifact-inventory.ts";
 import type { ManagedSession, ManagedUsage } from "./managed-session.ts";
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import type {
@@ -459,8 +460,8 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       path.startsWith("/workspace/outputs/") && !path.split("/").includes(".."),
       "Invalid artifact path.",
     );
-    const artifact = (await this.listArtifacts(id)).data.find(
-      (f) => f.path === path && f.turn_id === turnId,
+    const artifact = (await artifactInventory(this, id, turnId)).data.find(
+      (f) => f.session_id === id && f.path === path && f.turn_id === turnId,
     );
     ensure(
       artifact && artifact.size_bytes <= maxBytes,
