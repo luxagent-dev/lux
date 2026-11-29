@@ -39,6 +39,33 @@ export function rejectedAcceptanceSetup(acceptance, sha) {
   );
 }
 
+// Preflight rejection precedes the paid POST /runs request. Older Node
+// assertion receipts have one exact message; recorded request intent blocks it.
+export function rejectedAcceptancePreflight(acceptance, sha) {
+  if (
+    !acceptance ||
+    acceptance.sha !== sha ||
+    acceptance.passed !== false ||
+    "runId" in acceptance ||
+    ![undefined, false].includes(acceptance.runRequested) ||
+    ![undefined, true].includes(acceptance.chargeStable) ||
+    !["testId", "projectId", "agentId"].every(
+      (key) =>
+        typeof acceptance[key] === "string" &&
+        acceptance[key].length > 0 &&
+        acceptance[key].length <= 256,
+    ) ||
+    !["chargedMicros", "estimatedMicros"].every(
+      (key) => acceptance[key] === undefined || acceptance[key] === 0,
+    )
+  )
+    return false;
+  if ("preflight" in acceptance) return acceptance.preflight?.ready === false;
+  return /^Production acceptance preflight failed\.\s+false !== true\s*$/.test(
+    acceptance.error || "",
+  );
+}
+
 export function validateReleaseIdentity(release, receipt) {
   for (const key of ["sha", "mainSha", "tree"])
     assert.equal(receipt[key], release[key], `Release ${key} differs.`);
