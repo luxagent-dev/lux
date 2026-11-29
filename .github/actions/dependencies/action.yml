@@ -14,15 +14,16 @@ runs:
       with:
         node-version: 24.19.0
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: runner.environment != 'self-hosted'
       id: dependencies
       with:
         path: node_modules
         key: deps-v2-bun1.4.5-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock') }}
-    - if: steps.dependencies.outputs.cache-hit != 'true'
+    - if: runner.environment == 'self-hosted' || steps.dependencies.outputs.cache-hit != 'true'
       shell: bash
       run: bun install --frozen-lockfile
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+      if: runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
       with:
         path: node_modules
         key: ${{ steps.dependencies.outputs.cache-primary-key }}
@@ -31,7 +32,7 @@ runs:
         mkdir -p test-results
         node --input-type=module - <<'JS'
         import {writeFileSync} from 'node:fs';
-        writeFileSync('test-results/ci-dependencies.json',JSON.stringify({hit:process.env.CACHE_HIT==='true',key:process.env.CACHE_KEY,node:process.version},null,2)+'\n');
+        writeFileSync('test-results/ci-dependencies.json',JSON.stringify({strategy:process.env.RUNNER_ENVIRONMENT==='self-hosted'?'bun-package-cache':'locked-tree-cache',hit:process.env.CACHE_HIT==='true',key:process.env.CACHE_KEY||null,node:process.version},null,2)+'\n');
         JS
       env:
         CACHE_HIT: ${{ steps.dependencies.outputs.cache-hit }}
