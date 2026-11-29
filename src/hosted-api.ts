@@ -1247,8 +1247,12 @@ async function handleHostedAPI(
         ({ credentialNames: _credentialNames, ...project }) => project,
       ),
       agents = agentPage.items.map(
-        ({ latestRun: _latestRun, projectName: _projectName, ...agent }) =>
-          agent,
+        ({
+          latestRun: _latestRun,
+          projectName: _projectName,
+          projectOrigin: _projectOrigin,
+          ...agent
+        }) => agent,
       );
     const runs = [
       ...new Map(

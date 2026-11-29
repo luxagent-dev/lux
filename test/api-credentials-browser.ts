@@ -1,3 +1,4 @@
+import { openManualAgentEditor } from "./agent-actions.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -61,7 +62,7 @@ try {
         },
       );
       await page.goto(app.origin + "/#agents");
-      await page.locator("#new-agent").click();
+      await openManualAgentEditor(page);
       await page
         .locator("#editor")
         .getByLabel("What should Lux test?")
