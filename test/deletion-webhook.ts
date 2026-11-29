@@ -104,7 +104,7 @@ export async function verifyDeletionWebhook(
     assert.equal((await store.get("run", run.id)).state, "stopping");
     const stale = await fetch(`${origin}/api/state`, {
       headers: {
-        cookie: `__session=${token(user)}; __client_uat=${Math.floor(Date.now() / 1000)}`,
+        cookie: `__client_uat=${Math.floor(Date.now() / 1000)}; __session=${token(user)}`,
         origin,
       },
     });
