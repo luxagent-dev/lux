@@ -146,6 +146,44 @@ try {
         ),
         false,
       );
+      const searchToggle = page.getByRole("button", {
+        name: "Search",
+        exact: true,
+      });
+      await searchToggle.focus();
+      await page.keyboard.press("Enter");
+      const search = page.getByRole("searchbox", {
+        name: "Search fixes",
+        exact: true,
+      });
+      await search.fill("no matching delivery address");
+      await page
+        .getByText("No fixes match these filters.", { exact: true })
+        .waitFor();
+      await searchToggle.click();
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}-active-search.png`,
+        animations: "disabled",
+      });
+      assert(await search.isVisible(), "An active query must stay visible.");
+      assert.equal(await search.inputValue(), "no matching delivery address");
+      assert.equal(await searchToggle.getAttribute("aria-expanded"), "true");
+      assert(
+        await search.evaluate((input) => document.activeElement === input),
+        "Search focuses the active query instead of hiding it.",
+      );
+      const searchReport = await checkPage(page, policy);
+      reports.push({
+        width,
+        colorScheme,
+        state: "active search",
+        ...searchReport,
+      });
+      await search.fill("");
+      await page.getByRole("heading", { name: finding.title }).waitFor();
+      assert(await search.isVisible(), "Clearing keeps the editor open.");
+      await searchToggle.click();
+      assert(await search.isHidden(), "An empty search can collapse.");
       const report = await checkPage(page, policy);
       reports.push({ width, colorScheme, ...report });
       await page.screenshot({
