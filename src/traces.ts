@@ -207,6 +207,7 @@ export async function captureSessionTrace(
     let blocked = false;
     for (const item of page.data) {
       if (Date.now() >= deadline) return false;
+      // SAFETY: SDK item type lacks a `status` field; widen to access the runtime property
       const object = item as unknown as Record<string, unknown>;
       if (
         object.status === "in_progress" ||

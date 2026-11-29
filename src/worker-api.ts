@@ -245,6 +245,7 @@ async function storeOperation(
     return store.insert(
       kind,
       (kind === "evidence"
+        // SAFETY: kind is "evidence" here; narrows generic record data to the evidence shape
         ? redactEvidence(data as unknown as Records["evidence"], secrets)
         : redactRecord(data, secrets)) as Omit<
         Records[typeof kind],

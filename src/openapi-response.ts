@@ -7,6 +7,7 @@ import type { ContractExpectation, ResponseContractCheck } from "./domain.ts";
 
 const legacy = new Ajv({ strict: false });
 const current = new Ajv2020({ strict: false });
+// SAFETY: CJS/ESM interop — ajv-formats default export is the addFormats function at runtime
 const addFormats = formats.default as unknown as (ajv: Ajv | Ajv2020) => void;
 addFormats(legacy);
 addFormats(current);
