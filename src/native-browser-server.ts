@@ -14,7 +14,7 @@ import type { RPC } from "./remote.ts";
 import { ensure, redact } from "./domain.ts";
 import type { Run, Evidence } from "./domain.ts";
 import { screenshotSchema } from "./finding-report.ts";
-import { compactBrowserEvidence } from "./browser-observation.ts";
+import { BrowserObservationPresenter } from "./browser-observation.ts";
 import { schemas, cleanupSchema, descriptions } from "./tools.ts";
 
 const outputDirectory = resolve(
@@ -150,6 +150,7 @@ async function main() {
     const server = new McpServer({ name: "lux-browser", version: "1.0.0" });
     const shutdown = new AbortController();
     let pendingActions: Promise<void> = Promise.resolve();
+    const browserObservations = new BrowserObservationPresenter();
     let browserStarted = process.env.LUX_BROWSER_LAZY_START !== "1";
     const perform = async (
       task: () => Promise<Evidence | unknown>,
@@ -192,7 +193,7 @@ async function main() {
         }
         const presented =
           evidence.kind === "browser" && !full
-            ? compactBrowserEvidence(evidence)
+            ? browserObservations.present(evidence)
             : evidence;
         const content: (
           | { type: "text"; text: string }

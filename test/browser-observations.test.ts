@@ -92,7 +92,7 @@ test(
     const server = createServer((_req, res) =>
       res.writeHead(200, { "content-type": "text/html" }).end(`
     <h1>Observation fixture</h1>
-    ${Array.from({ length: 90 }, (_, i) => `<a id="link-${i}" href="/page-${i}">Documentation page ${i}</a>`).join("")}
+    ${Array.from({ length: 120 }, (_, i) => `<a id="link-${i}" href="/page-${i}">Documentation page ${i}</a>`).join("")}
     <section id="form"><label>Search<input id="search"></label><button id="submit" onclick="document.querySelector('#result').textContent='Unexpected validation error'">Search</button><p id="result"></p></section>
     <input type="password" value="private-password">
     <button id="dialog" onclick="alert('Unexpected dialog')">Open dialog</button>`),
@@ -161,6 +161,20 @@ test(
       const page = await call({ action: "navigate", url: origin });
       assert(Array.isArray(page.evidence.observation.controls.columns));
       const saved = store.get("evidence", page.evidence.id);
+      assert.equal(page.evidence.observation.controlRange.total, 124);
+      assert.equal(page.evidence.observation.controlRange.nextOffset, 100);
+      const remainder = await call({ action: "inspect", controlOffset: 100 });
+      assert.equal(remainder.evidence.observation.controlRange.offset, 100);
+      assert.equal(remainder.evidence.observation.controlRange.returned, 24);
+      assert.equal(
+        remainder.evidence.observation.controlRange.nextOffset,
+        null,
+      );
+      assert(
+        expand(remainder.evidence.observation.controls).some(
+          (row) => row.selector === "#search",
+        ),
+      );
       for (const control of saved.observation.controls as Record<
         string,
         unknown
@@ -187,6 +201,29 @@ test(
         true,
       );
       await call({ action: "fill", selector: "#search", value: "webhook" });
+      const unchanged = await call({ action: "press", key: "End" });
+      assert.equal(unchanged.evidence.observation.body, undefined);
+      assert.equal(unchanged.evidence.observation.controls, undefined);
+      assert(unchanged.evidence.observation.unchanged.body);
+      const originalUnchanged = store.get("evidence", unchanged.evidence.id);
+      const repeatedFullChars = JSON.stringify(
+        compactBrowserEvidence(originalUnchanged),
+      ).length;
+      assert(unchanged.text.length < repeatedFullChars * 0.2);
+      const completeUnchanged = await client.callTool({
+        name: "read_evidence",
+        arguments: { evidenceId: unchanged.evidence.id },
+      });
+      const completeText = (completeUnchanged.content as { text: string }[])[0]!
+        .text;
+      assert.deepEqual(
+        JSON.parse(completeText).observation.controls,
+        originalUnchanged.observation.controls,
+      );
+      const explicit = await call({ action: "inspect" });
+      assert(explicit.evidence.observation.body);
+      assert(explicit.evidence.observation.controls);
+      assert.equal(explicit.evidence.observation.unchanged, undefined);
       await call({ action: "click", selector: "#submit" });
       const inspected = await call({ action: "inspect", selector: "#form" });
       assert.match(
@@ -194,6 +231,8 @@ test(
         /Unexpected validation error/,
       );
       assert(expand(inspected.evidence.observation.controls).length < 5);
+      const resized = await call({ action: "resize", width: 800, height: 600 });
+      assert(resized.evidence.observation.body);
       const screenshot = await call({ action: "screenshot" });
       assert(
         (screenshot.result.content as { type: string }[]).some(
@@ -215,6 +254,9 @@ test(
             modelCalls: 0,
             originalChars,
             compactChars: page.text.length,
+            repeatedFullChars,
+            unchangedChars: unchanged.text.length,
+            paginationPreserved: true,
             controlsPreserved: (saved.observation.controls as unknown[]).length,
             validationPreserved: true,
             dialogPreserved: true,

@@ -55,6 +55,7 @@ import {
   fundedRunMinutes,
 } from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
+import { BrowserObservationPresenter } from "./browser-observation.ts";
 import { modelToolResult } from "./finding-report.ts";
 import {
   traceStep,
@@ -73,6 +74,7 @@ export class Runner {
   timer?: ReturnType<typeof setInterval>;
   heartbeat?: ReturnType<typeof setInterval>;
   closing = false;
+  private browserObservations = new BrowserObservationPresenter();
   repairWorkspaces = new Map<string, RepairWorkspace>();
   publishRepair?: (run: Run, payload: RepairPayload) => Promise<RepairResult>;
   tools(run: Run) {
@@ -832,6 +834,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
               activeTrace.delete(run.id);
             }
           }),
+          this.browserObservations,
         );
       } catch (error) {
         result = {

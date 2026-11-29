@@ -43,3 +43,90 @@ export function shellToolText(result: {
     .join("\n");
   return result.isError ? `Error: ${text}` : text;
 }
+
+// Model output state, independent of immutable saved evidence.
+// No baseline / changed frame -> full output, remember the current fields.
+// Same frame + equal field -> reference the last output that included that field.
+// Changed field / explicit inspect -> include it and replace its baseline.
+// Scoped inspect / incomplete / oversized -> full output, no baseline update.
+// More than 32 contexts -> evict the oldest; its next output is full again.
+type BrowserBaseline = {
+  frame: string;
+  lastId: string;
+  body: { value: string; id: string };
+  controls: { value: string; id: string };
+};
+export class BrowserObservationPresenter {
+  private previous = new Map<string, BrowserBaseline>();
+
+  present(evidence: import("./domain.ts").Evidence) {
+    const view = compactBrowserEvidence(evidence);
+    const observation = evidence.observation;
+    const action = String(evidence.action.action);
+    const key = JSON.stringify([
+      evidence.runId,
+      evidence.phase,
+      evidence.trace?.sessionId,
+      evidence.contextId,
+    ]);
+    const scoped =
+      ["inspect", "accessibility"].includes(action) &&
+      (evidence.action.selector || evidence.action.controlOffset);
+    if (
+      scoped ||
+      typeof observation.body !== "string" ||
+      !Array.isArray(observation.controls)
+    )
+      return view;
+    const controls = JSON.stringify(observation.controls);
+    if (controls.length + observation.body.length > 256000) {
+      this.previous.delete(key);
+      return view;
+    }
+    const frame = JSON.stringify([
+      observation.url,
+      observation.viewport,
+      observation.tabs,
+      observation.controlRange,
+    ]);
+    const previous = this.previous.get(key);
+    const next: BrowserBaseline = {
+      frame,
+      lastId: evidence.id,
+      body: { value: observation.body, id: evidence.id },
+      controls: { value: controls, id: evidence.id },
+    };
+    const unchanged: Partial<Record<"body" | "controls", string>> = {};
+    if (
+      previous &&
+      previous.frame === frame &&
+      previous.lastId !== evidence.id &&
+      ![
+        "navigate",
+        "reload",
+        "resize",
+        "tab",
+        "close_tab",
+        "inspect",
+        "accessibility",
+      ].includes(action)
+    ) {
+      if (previous.body.value === observation.body) {
+        view.observation.body = undefined;
+        unchanged.body = previous.body.id;
+        next.body = previous.body;
+      }
+      if (previous.controls.value === controls) {
+        view.observation.controls = undefined;
+        unchanged.controls = previous.controls.id;
+        next.controls = previous.controls;
+      }
+      if (Object.keys(unchanged).length) view.observation.unchanged = unchanged;
+    }
+    this.previous.delete(key);
+    this.previous.set(key, next);
+    if (this.previous.size > 32)
+      this.previous.delete(this.previous.keys().next().value!);
+    return view;
+  }
+}
