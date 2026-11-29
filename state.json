@@ -6154,7 +6154,7 @@
       "number": 472,
       "head": "e1dd36da28858ac01433b7934089a91d40cd1ffb",
       "devSha": "e1dd36da28858ac01433b7934089a91d40cd1ffb",
-      "phase": "releasing",
+      "phase": "release-failed",
       "queuedAt": "2026-11-29T00:14:15.906Z",
       "requestedAt": "2026-11-29T00:14:01.000Z",
       "separateRelease": true,
@@ -6170,164 +6170,167 @@
       "integrationRunId": 46205497293,
       "integrationConclusion": "success",
       "mainSha": "ca61da566d40957834323f5bb383854a52de4fe7",
-      "mergedAt": "2026-11-29T00:23:11.353Z"
+      "mergedAt": "2026-11-29T00:23:11.353Z",
+      "release": {
+        "requestedAt": "2026-11-29T00:14:01.000Z",
+        "requestTimeSource": "release-request",
+        "owner": "46206157295",
+        "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
+        "mainSha": "ca61da566d40957834323f5bb383854a52de4fe7",
+        "tree": "0bfd2f3615c338c54990cc0882499758097e4dfb",
+        "integrationRunId": 46205497293,
+        "devSha": "e1dd36da28858ac01433b7934089a91d40cd1ffb",
+        "acceptanceReservedMicros": 250000,
+        "prs": [
+          472
+        ],
+        "heads": [
+          "e1dd36da28858ac01433b7934089a91d40cd1ffb"
+        ],
+        "selectedAt": "2026-11-29T00:23:44.899Z",
+        "phase": "failed",
+        "receipt": {
+          "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
+          "execution": "openai_hosted",
+          "url": "https://lux-fhezhwajr-gholtzaps-projects.vercel.app",
+          "checkRunId": 46205497293,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "ca61da566d40957834323f5bb383854a52de4fe7",
+          "queueOwner": "46206157295",
+          "tree": "0bfd2f3615c338c54990cc0882499758097e4dfb",
+          "deploymentId": "dpl_Fisgxa3VAYeHM8pdHsdiMe2792At",
+          "discordPrepared": {
+            "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
+            "image": "registry.fly.io/lux-gholtzap-workers@sha256:4147d49965acbd86da502d7690b9bcfa033926444c10ef6ec6731ce5c36b3534",
+            "machineId": "8654062a92dd08",
+            "mounts": [
+              {
+                "encrypted": true,
+                "path": "/data",
+                "size_gb": 1,
+                "volume": "vol_vz8mmyj68zkn019v",
+                "name": "lux_discord"
+              }
+            ]
+          },
+          "promotedAt": "2026-11-29T00:26:29.463Z",
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_Fisgxa3VAYeHM8pdHsdiMe2792At",
+          "devSha": "e1dd36da28858ac01433b7934089a91d40cd1ffb",
+          "discord": {
+            "commit": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
+            "machineId": "8654062a92dd08",
+            "image": "registry.fly.io/lux-gholtzap-workers@sha256:4147d49965acbd86da502d7690b9bcfa033926444c10ef6ec6731ce5c36b3534",
+            "sourceSha256": "dd0c4592cdec01b956d8e1c8fc290f0c32888eb324200810aaa2a64f0072e9ec",
+            "sameMachine": true,
+            "sameVolume": true,
+            "cardVerified": true
+          }
+        },
+        "acceptance": {
+          "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
+          "passed": false,
+          "paymentMethod": "customer_key",
+          "approvedAllowanceCents": 349,
+          "testId": "fd4929a6-ada3-485b-8c7b-f4c89c189d5f",
+          "projectId": "51f7953e-1621-49eb-acfb-18db194e86fd",
+          "agentId": "4dff685e-62ac-486e-a254-97eccd7a78ac",
+          "preflight": {
+            "ready": true,
+            "model": "gpt-6.2-sol",
+            "checks": [
+              {
+                "label": "Agent availability",
+                "status": "pass",
+                "detail": "Lux is ready to start agents."
+              },
+              {
+                "label": "OpenAI access",
+                "status": "pass",
+                "detail": "GPT-6.2 Sol is ready."
+              },
+              {
+                "label": "Execution",
+                "status": "pass",
+                "detail": "OpenAI-hosted sandbox"
+              },
+              {
+                "label": "Projected cost limit",
+                "status": "pass",
+                "detail": "This run has a $0.25 projected cost limit."
+              },
+              {
+                "label": "Test scope",
+                "status": "pass",
+                "detail": "The hosted agent can use shell and network access."
+              },
+              {
+                "label": "Run conflict",
+                "status": "pass",
+                "detail": "No overlapping active run was found."
+              },
+              {
+                "label": "Credentials",
+                "status": "pass",
+                "detail": "This project does not require a stored credential."
+              },
+              {
+                "label": "Target access",
+                "status": "pass",
+                "detail": "The target answered with HTTP 302. Browser controls have not been tested."
+              },
+              {
+                "label": "Account allowance",
+                "status": "pass",
+                "detail": "115 minutes used and 0 reserved of your 3000-minute monthly limit. This run reserves 12 more minutes. 0 of 2 concurrent run slots are occupied."
+              },
+              {
+                "label": "Platform allowance",
+                "status": "pass",
+                "detail": "Lux checked hosted agent capacity and the platform time allowance."
+              }
+            ],
+            "reservation": {
+              "minutes": 12,
+              "actions": 0,
+              "maxCostCents": 25,
+              "remainingAfterRun": 2873
+            }
+          },
+          "runId": "2ba12823-a875-4596-873c-b5503bd57e78",
+          "runFailure": {
+            "state": "stopping",
+            "stopReason": "Testing blocked",
+            "error": "The execution environment was still starting at the end of the requested time window. The Lux browser tool was unavailable, and the workspace shell returned “No usable execution environment is available. Wait for an environment to become available before using this tool.” The browser never opened https://luxagent.dev/, so the actual browser URL, page title, heading, and navigation could not be observed. The screenshot, observation, failure diagnostics, and report file could not be saved.",
+            "blockers": [
+              "The execution environment was still starting at the end of the requested time window. The Lux browser tool was unavailable, and the workspace shell returned “No usable execution environment is available. Wait for an environment to become available before using this tool.” The browser never opened https://luxagent.dev/, so the actual browser URL, page title, heading, and navigation could not be observed. The screenshot, observation, failure diagnostics, and report file could not be saved."
+            ]
+          },
+          "error": "Native acceptance failed: stopping. The execution environment was still starting at the end of the requested time window. The Lux browser tool was unavailable, and the workspace shell returned “No usable execution environment is available. Wait for an environment to become available before using this tool.” The browser never opened https://luxagent.dev/, so the actual browser URL, page title, heading, and navigation could not be observed. The screenshot, observation, failure diagnostics, and report file could not be saved.",
+          "cleanupComplete": true,
+          "recordsRemoved": true,
+          "estimatedMicros": 87959,
+          "meteringUnknown": false
+        },
+        "outcome": {
+          "owner": "46206157295",
+          "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
+          "mainSha": "ca61da566d40957834323f5bb383854a52de4fe7",
+          "tree": "0bfd2f3615c338c54990cc0882499758097e4dfb",
+          "attempt": 1,
+          "phase": "accepting",
+          "at": "2026-11-29T00:27:04.282Z"
+        },
+        "cleanupComplete": true,
+        "passed": false,
+        "alertId": 141171556107,
+        "abandonedAt": "2026-11-29T00:32:49.172Z"
+      }
     }
   ],
-  "release": {
-    "requestedAt": "2026-11-29T00:14:01.000Z",
-    "requestTimeSource": "release-request",
-    "owner": "46206157295",
-    "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
-    "mainSha": "ca61da566d40957834323f5bb383854a52de4fe7",
-    "tree": "0bfd2f3615c338c54990cc0882499758097e4dfb",
-    "integrationRunId": 46205497293,
-    "devSha": "e1dd36da28858ac01433b7934089a91d40cd1ffb",
-    "acceptanceReservedMicros": 250000,
-    "prs": [
-      472
-    ],
-    "heads": [
-      "e1dd36da28858ac01433b7934089a91d40cd1ffb"
-    ],
-    "selectedAt": "2026-11-29T00:23:44.899Z",
-    "phase": "failed",
-    "receipt": {
-      "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
-      "execution": "openai_hosted",
-      "url": "https://lux-fhezhwajr-gholtzaps-projects.vercel.app",
-      "checkRunId": 46205497293,
-      "promoted": true,
-      "canonicalVerified": true,
-      "mainSha": "ca61da566d40957834323f5bb383854a52de4fe7",
-      "queueOwner": "46206157295",
-      "tree": "0bfd2f3615c338c54990cc0882499758097e4dfb",
-      "deploymentId": "dpl_Fisgxa3VAYeHM8pdHsdiMe2792At",
-      "discordPrepared": {
-        "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
-        "image": "registry.fly.io/lux-gholtzap-workers@sha256:4147d49965acbd86da502d7690b9bcfa033926444c10ef6ec6731ce5c36b3534",
-        "machineId": "8654062a92dd08",
-        "mounts": [
-          {
-            "encrypted": true,
-            "path": "/data",
-            "size_gb": 1,
-            "volume": "vol_vz8mmyj68zkn019v",
-            "name": "lux_discord"
-          }
-        ]
-      },
-      "promotedAt": "2026-11-29T00:26:29.463Z",
-      "canonicalURL": "https://luxagent.dev",
-      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
-      "canonicalDeploymentId": "dpl_Fisgxa3VAYeHM8pdHsdiMe2792At",
-      "devSha": "e1dd36da28858ac01433b7934089a91d40cd1ffb",
-      "discord": {
-        "commit": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
-        "machineId": "8654062a92dd08",
-        "image": "registry.fly.io/lux-gholtzap-workers@sha256:4147d49965acbd86da502d7690b9bcfa033926444c10ef6ec6731ce5c36b3534",
-        "sourceSha256": "dd0c4592cdec01b956d8e1c8fc290f0c32888eb324200810aaa2a64f0072e9ec",
-        "sameMachine": true,
-        "sameVolume": true,
-        "cardVerified": true
-      }
-    },
-    "acceptance": {
-      "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
-      "passed": false,
-      "paymentMethod": "customer_key",
-      "approvedAllowanceCents": 349,
-      "testId": "fd4929a6-ada3-485b-8c7b-f4c89c189d5f",
-      "projectId": "51f7953e-1621-49eb-acfb-18db194e86fd",
-      "agentId": "4dff685e-62ac-486e-a254-97eccd7a78ac",
-      "preflight": {
-        "ready": true,
-        "model": "gpt-6.2-sol",
-        "checks": [
-          {
-            "label": "Agent availability",
-            "status": "pass",
-            "detail": "Lux is ready to start agents."
-          },
-          {
-            "label": "OpenAI access",
-            "status": "pass",
-            "detail": "GPT-6.2 Sol is ready."
-          },
-          {
-            "label": "Execution",
-            "status": "pass",
-            "detail": "OpenAI-hosted sandbox"
-          },
-          {
-            "label": "Projected cost limit",
-            "status": "pass",
-            "detail": "This run has a $0.25 projected cost limit."
-          },
-          {
-            "label": "Test scope",
-            "status": "pass",
-            "detail": "The hosted agent can use shell and network access."
-          },
-          {
-            "label": "Run conflict",
-            "status": "pass",
-            "detail": "No overlapping active run was found."
-          },
-          {
-            "label": "Credentials",
-            "status": "pass",
-            "detail": "This project does not require a stored credential."
-          },
-          {
-            "label": "Target access",
-            "status": "pass",
-            "detail": "The target answered with HTTP 302. Browser controls have not been tested."
-          },
-          {
-            "label": "Account allowance",
-            "status": "pass",
-            "detail": "115 minutes used and 0 reserved of your 3000-minute monthly limit. This run reserves 12 more minutes. 0 of 2 concurrent run slots are occupied."
-          },
-          {
-            "label": "Platform allowance",
-            "status": "pass",
-            "detail": "Lux checked hosted agent capacity and the platform time allowance."
-          }
-        ],
-        "reservation": {
-          "minutes": 12,
-          "actions": 0,
-          "maxCostCents": 25,
-          "remainingAfterRun": 2873
-        }
-      },
-      "runId": "2ba12823-a875-4596-873c-b5503bd57e78",
-      "runFailure": {
-        "state": "stopping",
-        "stopReason": "Testing blocked",
-        "error": "The execution environment was still starting at the end of the requested time window. The Lux browser tool was unavailable, and the workspace shell returned “No usable execution environment is available. Wait for an environment to become available before using this tool.” The browser never opened https://luxagent.dev/, so the actual browser URL, page title, heading, and navigation could not be observed. The screenshot, observation, failure diagnostics, and report file could not be saved.",
-        "blockers": [
-          "The execution environment was still starting at the end of the requested time window. The Lux browser tool was unavailable, and the workspace shell returned “No usable execution environment is available. Wait for an environment to become available before using this tool.” The browser never opened https://luxagent.dev/, so the actual browser URL, page title, heading, and navigation could not be observed. The screenshot, observation, failure diagnostics, and report file could not be saved."
-        ]
-      },
-      "error": "Native acceptance failed: stopping. The execution environment was still starting at the end of the requested time window. The Lux browser tool was unavailable, and the workspace shell returned “No usable execution environment is available. Wait for an environment to become available before using this tool.” The browser never opened https://luxagent.dev/, so the actual browser URL, page title, heading, and navigation could not be observed. The screenshot, observation, failure diagnostics, and report file could not be saved.",
-      "cleanupComplete": true,
-      "recordsRemoved": true,
-      "estimatedMicros": 87959,
-      "meteringUnknown": false
-    },
-    "outcome": {
-      "owner": "46206157295",
-      "sha": "e2c99ad6a33906b3120c1c26908a354ea263e3b5",
-      "mainSha": "ca61da566d40957834323f5bb383854a52de4fe7",
-      "tree": "0bfd2f3615c338c54990cc0882499758097e4dfb",
-      "attempt": 1,
-      "phase": "accepting",
-      "at": "2026-11-29T00:27:04.282Z"
-    },
-    "cleanupComplete": true,
-    "passed": false
-  },
+  "release": null,
   "deployed": {
     "requestedAt": "2026-11-28T16:50:22.602Z",
     "requestTimeSource": "queue-admission",
