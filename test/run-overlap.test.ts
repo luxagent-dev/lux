@@ -6,18 +6,20 @@ import { join } from "node:path";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { HTTP_METHODS } from "../src/scope.ts";
 import { createLux } from "./local-server.ts";
+import { createTarget } from "./target.ts";
 
 // Failures: safe methods block each other; mixed scopes bypass the write guard;
 // queued writes, MCP tools or commands lose protection; a second run for the same
 // agent starts; rejected requests save a run; finished runs keep blocking starts.
 test("HTTP run admission permits shared reads and preserves conflict guards", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-run-overlap-"));
+  const target = await createTarget();
   const lux = await createLux({ directory, port: 0, worker: false });
   const receipt: unknown[] = [];
   try {
     const project = lux.store.insert(
       "project",
-      projectSchema.parse({ origin: "https://docs.example.test" }),
+      projectSchema.parse({ origin: target.origin, allowLocal: true }),
     );
     const { csrf } = await (await fetch(`${lux.origin}/api/state`)).json();
     for (const method of HTTP_METHODS) {
@@ -47,6 +49,23 @@ test("HTTP run admission permits shared reads and preserves conflict guards", as
       assert.equal(firstResponse.status, 201);
       const firstRun = await firstResponse.json();
       assert.equal(firstRun.state, "queued");
+      const conflictStatus = async (id: string) => {
+        const response = await fetch(
+          `${lux.origin}/api/agents/${id}/preflight`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-lux-csrf": csrf },
+            body: "{}",
+          },
+        );
+        assert.equal(response.status, 200);
+        const preflight = await response.json();
+        return preflight.checks.find(
+          (check: { label: string }) => check.label === "Run conflict",
+        ).status;
+      };
+      assert.equal(await conflictStatus(first.id), "fail");
+      assert.equal(await conflictStatus(second.id), safe ? "pass" : "fail");
       const before = lux.store.list("run").length;
       const response = await start(second.id);
       const result = await response.json();
@@ -119,6 +138,7 @@ test("HTTP run admission permits shared reads and preserves conflict guards", as
     );
   } finally {
     await lux.close();
+    await target.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
