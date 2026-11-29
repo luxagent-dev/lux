@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 // GitHub's immutable batch PR and the existing queue own these states. A schedule
 // admits at most one new snapshot; only an operator can request one bounded retry.
 // Current       | Event       | Condition             | Next      | Effect
-// idle/verified | schedule    | new source, free slot | queued    | pin PR
+// idle/verified | schedule    | unchecked main/source | queued    | pin PR
 // held/blocked  | cron/manual | new source, CI idle   | queued    | retain lease
 // queued/live   | schedule    | same active batch     | unchanged | no new CI
 // failed        | schedule    | unchanged source      | failed    | no retry
@@ -52,7 +52,8 @@ export async function scheduleBatch(
     last &&
     (last.devSha === devSha ||
       (last.phase !== "failed" && last.candidate?.tree === tree) ||
-      (await cloud.tree(last.devSha)) === tree)
+      (await cloud.tree(last.devSha)) === tree) &&
+    (last.phase !== "verified" || last.mainSha === mainSha)
   ) {
     if (["merged", "releasing"].includes(last.phase))
       return {
@@ -75,8 +76,8 @@ export async function scheduleBatch(
       number: last.number,
     };
   }
-  if (tree === (await cloud.tree(mainSha)))
-    return { state: "unchanged", devSha, tree, mainSha };
+  // Equal trees do not prove this main commit was validated. The verified
+  // snapshot guard above prevents duplicate work after a checked merge.
   const open = await cloud.api("/pulls?state=open&base=main&per_page=100");
   assert(
     open.length < 100,
