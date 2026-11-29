@@ -30,6 +30,9 @@ test("typing /lux lists the main tasks and retains old command handling", () => 
       "agents",
       "runs",
       "create",
+      "keys",
+      "key",
+      "default-key",
       "models",
       "model",
       "default-model",
@@ -37,7 +40,7 @@ test("typing /lux lists the main tasks and retains old command handling", () => 
       "command",
     ],
   );
-  assert.equal(discordSlashCommands.length, 30);
+  assert.equal(discordSlashCommands.length, 33);
   assert(
     definition.options?.every(
       (option) => option.type === ApplicationCommandOptionType.Subcommand,

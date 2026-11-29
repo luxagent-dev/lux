@@ -1,3 +1,4 @@
+import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { CliSelection } from "./cli-selection.tsx";
 import { ProjectFiles } from "./project-files.tsx";
 import { HistorySelect } from "./history.tsx";
@@ -42,7 +43,13 @@ import {
 } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
 import { previewSchedule } from "../src/schedule.ts";
-import type { ModelId } from "../src/models.ts";
+import {
+  DEFAULT_MODEL,
+  MODEL_IDS,
+  MODELS,
+  modelProvider,
+  type ModelId,
+} from "../src/models.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -63,6 +70,7 @@ type ScopeRow = {
 
 type Draft = {
   model?: ModelId;
+  providerKeyId?: string | null;
   projectId: string;
   projectOrigin: string;
   projectName: string;
@@ -151,6 +159,7 @@ function draftFor(editor: EditorState, state: State): Draft {
   return {
     // A new agent omits its model so the account default applies.
     model: source?.model,
+    providerKeyId: source?.providerKeyId,
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
     projectOrigin: "",
@@ -552,6 +561,7 @@ export function EditorDialog({
         software: draft.software,
         mode: maxFindings === 1 ? "first" : "coverage",
         model: draft.model,
+        providerKeyId: draft.providerKeyId,
         maxFindings,
         maxMinutes,
         maxActions,
@@ -882,6 +892,42 @@ export function EditorDialog({
                   />
                 </details>
               </section>
+              {state.hosted ? (
+                <>
+                  <label className="model-choice">
+                    Model
+                    <select
+                      aria-label="Model"
+                      value={draft.model || state.defaultModel || DEFAULT_MODEL}
+                      disabled={saving}
+                      onChange={(event) => {
+                        const next = event.target.value as ModelId;
+                        if (
+                          modelProvider(next) !==
+                          modelProvider(
+                            draft.model || (state.defaultModel as ModelId),
+                          )
+                        )
+                          update("providerKeyId", null);
+                        update("model", next);
+                      }}
+                    >
+                      {MODEL_IDS.map((id) => (
+                        <option key={id} value={id}>
+                          {MODELS[id].name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <ProviderKeySelect
+                    model={draft.model || (state.defaultModel as ModelId)}
+                    value={draft.providerKeyId}
+                    change={(value) => update("providerKeyId", value)}
+                    request={request}
+                    disabled={saving}
+                  />
+                </>
+              ) : null}
               <Input
                 id="f-maxCostDollars"
                 label={marker("Projected cost limit (USD)", true)}

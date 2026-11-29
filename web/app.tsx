@@ -290,6 +290,7 @@ export function Dashboard({
   const [deploymentAgentId, setDeploymentAgentId] = useState<string>();
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
+  const [reviewBillingKey, setReviewBillingKey] = useState(false);
   const preflightRef = useRef("");
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -682,13 +683,17 @@ export function Dashboard({
     if (regression) return setRegressionEditorId(regression.id);
     setEditor(next);
   };
-  const start = (agentId: string) => {
+  const start = (agentId: string, review = false) => {
     const provider = modelProvider(
       state?.agents.find((a) => a.id === agentId)?.model,
     );
     const ready = state?.providerKeys?.[provider];
     if (
       state?.hosted &&
+      !state.agents.find((a) => a.id === agentId)?.providerKeyId &&
+      !state.billingKeys?.some(
+        (k) => k.provider === provider && k.configured,
+      ) &&
       !(ready
         ? ready.configured && ready.validated
         : provider === "openai" && state.keyPresent)
@@ -699,6 +704,7 @@ export function Dashboard({
       preflightRef.current = agentId;
       setNotice("");
       setStartPhase("checking");
+      setReviewBillingKey(review);
       setPreflightAgent(agentId);
     }
   };
@@ -1109,6 +1115,7 @@ export function Dashboard({
           >
             <PreflightDialog
               agentId={preflightAgent}
+              review={reviewBillingKey}
               prepaid={!!state.hosted && !!state.prepaid}
               onProgress={setStartPhase}
               request={request}
@@ -1532,7 +1539,7 @@ function WorkspaceView(props: {
   act: (action: () => Promise<void>) => Promise<void>;
   refresh: (forceQueueFinding?: boolean) => Promise<void>;
   openEditor: (editor: EditorState) => void;
-  start: (id: string) => void;
+  start: (id: string, review?: boolean) => void;
   startProgress?: RunStartProgress;
   notify: (message: string) => void;
   confirmChoice: (
@@ -1734,7 +1741,7 @@ function AgentRow({
   agent: Agent;
   state: State;
   openEditor: (editor: EditorState) => void;
-  start: (id: string) => void;
+  start: (id: string, review?: boolean) => void;
   startProgress?: RunStartProgress;
 }) {
   const run = latestRun || state.runs.find((item) => item.agentId === agent.id);
@@ -1874,6 +1881,18 @@ function AgentView({
               Copy agent
             </Button>
           ) : null}
+          {state.hosted &&
+          (state.billingKeys?.filter(
+            (key) => key.provider === modelProvider(agent.model),
+          ).length || 0) > 1 ? (
+            <Button
+              variant="secondary"
+              disabled={settingsOpen || settingsDisabled}
+              onClick={() => start(id, true)}
+            >
+              Run with another key
+            </Button>
+          ) : null}
           <RunButton
             agentId={id}
             disabled={settingsOpen}
@@ -1934,6 +1953,18 @@ function AgentView({
             <Facts
               items={[
                 ["Model", MODELS[agent.model || DEFAULT_MODEL].name],
+                [
+                  "Billing account",
+                  state.billingKeys?.find(
+                    (key) =>
+                      key.provider === modelProvider(agent.model) &&
+                      (agent.providerKeyId
+                        ? key.id === agent.providerKeyId
+                        : key.isDefault),
+                  )?.name ||
+                    agent.providerKeyId ||
+                    "Provider default",
+                ],
                 ["Execution", EXECUTIONS[agent.execution || "openai_hosted"]],
                 ["Role", agent.role],
                 [
@@ -2034,6 +2065,7 @@ function AgentView({
       {settingsOpen ? (
         <AgentSettingsDialog
           agent={agent}
+          hosted={state.hosted}
           disabled={settingsDisabled}
           request={request}
           saved={() => act(async () => {})}
@@ -3576,6 +3608,9 @@ function RunDetails({ detail }: { detail: Detail }) {
         <Facts
           items={[
             ["Model", run.model || "Not recorded"],
+            ...(run.providerKeyName
+              ? [["Billing account", run.providerKeyName] as [string, string]]
+              : []),
             ...(detail.sessionsStarted === undefined
               ? []
               : [

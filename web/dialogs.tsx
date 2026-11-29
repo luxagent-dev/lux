@@ -1,3 +1,5 @@
+import type { SavedProviderKey } from "../src/provider-key-storage.ts";
+import { ProviderKeySelect } from "./provider-key-select.tsx";
 import {
   DEFAULT_MODEL,
   MODEL_IDS,
@@ -103,12 +105,14 @@ export function ConfirmDialog({
 
 export function PreflightDialog({
   agentId,
+  review = false,
   prepaid = false,
   onProgress,
   request,
   close,
 }: {
   agentId: string;
+  review?: boolean;
   prepaid?: boolean;
   onProgress: (phase: RunStartPhase) => void;
   request: RequestFn;
@@ -116,40 +120,52 @@ export function PreflightDialog({
 }) {
   const paymentMethod: PaymentMethod = prepaid ? "prepaid" : "customer_key";
   const [result, setResult] = useState<Preflight>();
+  const [providerKeyId, setProviderKeyId] = useState<string>();
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   const [open, setOpen] = useState(false);
+  const needsReview = useRef(review || prepaid);
   useEffect(() => {
     let active = true;
     setResult(undefined);
     setError("");
-    if (prepaid) {
+    if (prepaid || review) {
       setOpen(true);
       onProgress("review");
     }
-    const input = prepaid ? { paymentMethod } : {};
+    const input = {
+      ...(prepaid ? { paymentMethod } : {}),
+      ...(providerKeyId ? { providerKeyId } : {}),
+    };
     request<Preflight>(`/api/agents/${agentId}/preflight`, "POST", input)
       .then(async (value) => {
         if (!active) return;
-        if (!prepaid && value.ready) {
+        if (!prepaid && !review && !needsReview.current && value.ready) {
           setStarting(true);
           onProgress("starting");
           const run = await request<Run>(
             `/api/agents/${agentId}/runs`,
             "POST",
-            {},
+            value.billingAccount
+              ? {
+                  providerKeyId: value.billingAccount.id,
+                  providerKeyRevision: value.billingAccount.revision,
+                }
+              : {},
           );
           if (!active) return;
           close();
           navigate(`run/${run.id}`);
           return;
         }
+        needsReview.current = true;
         setResult(value);
         setOpen(true);
         onProgress("review");
       })
       .catch((cause) => {
         if (active) {
+          needsReview.current = true;
           setStarting(false);
           setError(
             cause instanceof Error ? cause.message : "The run check failed.",
@@ -161,23 +177,43 @@ export function PreflightDialog({
     return () => {
       active = false;
     };
-  }, [agentId, request, onProgress, prepaid, paymentMethod]);
+  }, [
+    agentId,
+    request,
+    onProgress,
+    prepaid,
+    paymentMethod,
+    providerKeyId,
+    review,
+  ]);
   const start = async () => {
     setStarting(true);
     onProgress("starting");
     setError("");
     try {
-      const run = await request<Run>(
-        `/api/agents/${agentId}/runs`,
-        "POST",
-        prepaid ? { paymentMethod } : {},
-      );
+      const run = await request<Run>(`/api/agents/${agentId}/runs`, "POST", {
+        ...(prepaid ? { paymentMethod } : {}),
+        ...(result?.billingAccount
+          ? {
+              providerKeyId: result.billingAccount.id,
+              providerKeyRevision: result.billingAccount.revision,
+            }
+          : {}),
+      });
       close();
       navigate(`run/${run.id}`);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "The agent could not start.",
       );
+      if (result?.billingAccount) {
+        const latest = await request<Preflight>(
+          `/api/agents/${agentId}/preflight`,
+          "POST",
+          { providerKeyId: result.billingAccount.id },
+        ).catch(() => undefined);
+        if (latest) setResult(latest);
+      }
     } finally {
       setStarting(false);
       onProgress("review");
@@ -228,6 +264,22 @@ export function PreflightDialog({
         ) : null}
         {result ? (
           <>
+            {!prepaid && result.billingAccount ? (
+              <>
+                <ProviderKeySelect
+                  model={result.model}
+                  value={providerKeyId || result.billingAccount.id}
+                  change={(value) => setProviderKeyId(value || undefined)}
+                  request={request}
+                  disabled={starting}
+                  keys={result.billingAccount.keys}
+                  inheritLabel="Use agent setting"
+                />
+                <p className="hint">
+                  Billed through {result.billingAccount.name}.
+                </p>
+              </>
+            ) : null}
             <div className="preflight-list">
               {result.checks
                 .filter(
@@ -287,109 +339,138 @@ export function OpenAISettingsDialog({
   close,
   refresh,
 }: {
-  initialProvider?: ProviderId;
   model: string;
+  initialProvider?: ProviderId;
   request: RequestFn;
   close: () => void;
   refresh: () => Promise<void>;
 }) {
-  type KeyStatus = {
-    configured: boolean;
-    validated: boolean;
-    updatedAt: string | null;
-  };
-  const [status, setStatus] = useState<
+  type Catalog = { keys: SavedProviderKey[] };
+  const [catalog, setCatalog] = useState<
     | { state: "loading" }
-    | { state: "ready"; value: KeyStatus }
     | { state: "error"; message: string }
+    | { state: "ready"; value: Catalog }
   >({ state: "loading" });
   const [provider, setProvider] = useState<ProviderId>(
     initialProvider || "openai",
   );
-  const endpoint =
-    provider === "openai"
-      ? "/api/account/openai-key"
-      : `/api/account/provider-keys/${provider}`;
+  const [selection, setSelection] = useState("");
+  const [name, setName] = useState<string | null>(null);
+  const [alias, setAlias] = useState("");
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
-  const [mutation, setMutation] = useState<"idle" | "saving" | "removing">(
-    "idle",
-  );
+  const [mutation, setMutation] = useState<
+    "idle" | "saving" | "removing" | "defaulting"
+  >("idle");
   const [retry, setRetry] = useState(0);
-  const saving = mutation !== "idle";
+  const busy = mutation !== "idle";
   useEffect(() => {
-    let current = true;
-    setStatus({ state: "loading" });
-    request<KeyStatus>(endpoint)
+    let active = true;
+    setCatalog({ state: "loading" });
+    request<Catalog>("/api/account/provider-keys")
       .then((value) => {
-        if (current) setStatus({ state: "ready", value });
+        if (active) setCatalog({ state: "ready", value });
       })
       .catch((cause) => {
-        if (current)
-          setStatus({
+        if (active)
+          setCatalog({
             state: "error",
             message:
               cause instanceof Error
                 ? cause.message
-                : "Could not load key settings.",
+                : "Could not load billing keys.",
           });
       });
     return () => {
-      current = false;
+      active = false;
     };
-  }, [request, endpoint, retry]);
-  const change = async (remove: boolean) => {
-    if (saving) return;
-    setMutation(remove ? "removing" : "saving");
+  }, [request, retry]);
+  const keys =
+    catalog.state === "ready"
+      ? catalog.value.keys.filter((k) => k.provider === provider)
+      : [];
+  const selectedId =
+    selection || keys.find((k) => k.isDefault)?.id || keys[0]?.id || "__new";
+  const selected = keys.find((k) => k.id === selectedId);
+  const adding = selectedId === "__new";
+  const label = name ?? selected?.name ?? "";
+  const reset = () => {
+    setName(null);
+    setAlias("");
+    setKey("");
+    setError("");
+  };
+  const change = async (action: "saving" | "removing" | "defaulting") => {
+    if (busy) return;
+    setMutation(action);
     setError("");
     try {
-      await request(
-        endpoint,
-        remove ? "DELETE" : "PUT",
-        remove ? undefined : { apiKey: key.trim() },
-      );
-      setKey("");
-      close();
-      await refresh();
+      if (action === "defaulting") {
+        const value = await request<Catalog>(
+          "/api/account/provider-key-default",
+          "PUT",
+          { provider, id: selectedId },
+        );
+        setCatalog({ state: "ready", value });
+        await refresh();
+      } else {
+        await request(
+          "/api/account/provider-keys",
+          action === "removing" ? "DELETE" : "PUT",
+          {
+            provider,
+            id: adding ? alias : selectedId,
+            ...(action === "saving"
+              ? { name: label, ...(key.trim() ? { apiKey: key.trim() } : {}) }
+              : {}),
+          },
+        );
+        setKey("");
+        await refresh();
+        close();
+      }
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Could not save key settings.",
+        cause instanceof Error ? cause.message : "Could not save billing keys.",
       );
     } finally {
       setMutation("idle");
     }
   };
-  const description =
-    status.state === "loading"
-      ? "Loading key status…"
-      : status.state === "error"
-        ? status.message
-        : status.value.configured && !status.value.validated
-          ? "Your saved key needs validation."
-          : status.value.configured
-            ? `Key configured. Last validated: ${status.value.updatedAt ? date(status.value.updatedAt) : "Unknown"}.`
-            : `No ${PROVIDERS[provider]} key saved.`;
   return (
     <Dialog.Root
       open
+      disablePointerDismissal={busy}
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !busy) close();
       }}
-      disablePointerDismissal={saving}
     >
       <DialogFrame
         id="openai-editor"
         title="Provider keys"
-        description={description}
+        description={
+          catalog.state === "loading"
+            ? "Loading key status…"
+            : catalog.state === "error"
+              ? catalog.message
+              : selected
+                ? selected.validated
+                  ? selected.isDefault
+                    ? "Default billing account."
+                    : "Key validated."
+                  : "Your saved key needs validation."
+                : `No ${PROVIDERS[provider]} key selected.`
+        }
         onClose={close}
+        closeDisabled={busy}
         footer={
           <>
-            {status.state === "ready" && status.value.configured ? (
+            {selected ? (
               <Button
                 id="remove-openai"
                 variant="secondary-destructive"
-                disabled={saving}
-                onClick={() => void change(true)}
+                disabled={busy}
+                onClick={() => void change("removing")}
               >
                 {mutation === "removing" ? "Removing…" : "Remove key"}
               </Button>
@@ -398,9 +479,23 @@ export function OpenAISettingsDialog({
               id="save-openai"
               form="openai-form"
               type="submit"
-              disabled={saving || !key.trim()}
+              disabled={
+                busy ||
+                catalog.state !== "ready" ||
+                !label.trim() ||
+                (adding &&
+                  (!key.trim() ||
+                    alias === "default" ||
+                    !/^[a-z][a-z0-9_-]{0,39}$/.test(alias)))
+              }
             >
-              {mutation === "saving" ? "Validating…" : "Validate and save"}
+              {mutation === "saving"
+                ? "Saving…"
+                : key.trim()
+                  ? "Validate and save"
+                  : adding
+                    ? "Validate and save"
+                    : "Save name"}
             </Button>
           </>
         }
@@ -409,22 +504,21 @@ export function OpenAISettingsDialog({
           id="openai-form"
           onSubmit={(event) => {
             event.preventDefault();
-            void change(false);
+            void change("saving");
           }}
         >
-          <label className="field">
-            <span>Provider</span>
+          <label className="model-choice">
+            Provider
             <select
               aria-label="Provider"
               value={provider}
-              disabled={saving}
+              disabled={busy}
               onChange={(event) => {
                 const next = event.target.value as ProviderId;
                 if (next === provider) return;
                 setProvider(next);
-                setKey("");
-                setStatus({ state: "loading" });
-                setError("");
+                setSelection("");
+                reset();
               }}
             >
               {Object.entries(PROVIDERS).map(([id, label]) => (
@@ -434,31 +528,94 @@ export function OpenAISettingsDialog({
               ))}
             </select>
           </label>
-          {status.state === "error" ? (
+          {catalog.state === "error" ? (
             <Button
               type="button"
               variant="secondary"
-              onClick={() => setRetry((value) => value + 1)}
-              disabled={saving}
+              onClick={() => setRetry((v) => v + 1)}
             >
               Retry loading key status
             </Button>
           ) : null}
-          <Input
-            id="openai-key"
-            label={`${PROVIDERS[provider]} API key`}
-            type="password"
-            disabled={saving}
-            required
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={512}
-            value={key}
-            onValueChange={setKey}
-          />
-          <p className="hint">
-            Usage is billed to your {PROVIDERS[provider]} account.
-          </p>
+          {catalog.state === "ready" ? (
+            <>
+              <label className="model-choice">
+                Saved key
+                <select
+                  aria-label="Saved key"
+                  value={selectedId}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setSelection(event.target.value);
+                    reset();
+                  }}
+                >
+                  {keys.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      {k.name}
+                      {k.isDefault ? " (default)" : ""}
+                    </option>
+                  ))}
+                  <option value="__new">Add a key</option>
+                </select>
+              </label>
+              <Input
+                label="Key name"
+                value={label}
+                maxLength={80}
+                disabled={busy}
+                required
+                onValueChange={(value) => {
+                  setName(value);
+                  if (adding)
+                    setAlias(
+                      value
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, "-")
+                        .replace(/^-+|-+$/g, "")
+                        .slice(0, 40),
+                    );
+                }}
+              />
+              {adding ? (
+                <Input
+                  label="Key alias"
+                  value={alias}
+                  maxLength={40}
+                  pattern="[a-z][a-z0-9_-]{0,39}"
+                  required
+                  disabled={busy}
+                  onValueChange={setAlias}
+                />
+              ) : null}
+              <Input
+                id="openai-key"
+                label={`${PROVIDERS[provider]} API key`}
+                type="password"
+                value={key}
+                required={adding}
+                disabled={busy}
+                autoComplete="off"
+                spellCheck={false}
+                onValueChange={setKey}
+              />
+              {selected && !selected.isDefault ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy || !selected.validated}
+                  onClick={() => void change("defaulting")}
+                >
+                  {mutation === "defaulting"
+                    ? "Saving default…"
+                    : "Use as default"}
+                </Button>
+              ) : null}
+              <p className="hint">
+                Usage is billed to your {PROVIDERS[provider]} account.
+              </p>
+            </>
+          ) : null}
           {error ? (
             <p id="openai-error" className="form-error" role="alert">
               {error}

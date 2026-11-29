@@ -52,7 +52,16 @@ export function discordSlashCommand(
   if (!name) return options.getString("command", true);
   const command = discordSlashCommands.find((item) => item.name === name);
   ensure(command, "Unknown Lux command.");
-  if (name === "run") return "agents";
+  if (name === "run") {
+    const agent = options.getString("agent"),
+      key = options.getString("key");
+    ensure(agent || !key, "Choose an agent when selecting a billing key.");
+    return agent
+      ? `run ${JSON.stringify(agent)}${key ? ` --key ${JSON.stringify(key)}` : ""}`
+      : "agents";
+  }
+  if (name === "key")
+    return `key ${JSON.stringify(options.getString("agent", true))} ${JSON.stringify(options.getString("key", true))}`;
   if (name === "command") return options.getString("text", true);
   if (name === "model") {
     const agent = options.getString("agent", true);
@@ -67,14 +76,19 @@ export function discordSlashCommand(
     const target = options.getString("target", true);
     const model = options.getString("model");
     const text = options.getString("settings");
-    if (!model) return `launch ${target}${text ? ` ${text}` : ""}`;
+    const key = options.getString("key");
+    if (!model && !key) return `launch ${target}${text ? ` ${text}` : ""}`;
     const settings = text ? JSON.parse(text) : {};
     ensure(
       settings && typeof settings === "object" && !Array.isArray(settings),
       "Supply settings as a JSON object.",
     );
-    ensure(settings.model === undefined, "Choose the model once.");
-    return `launch ${target} ${JSON.stringify({ ...settings, model: acceptedModel(model) })}`;
+    ensure(!model || settings.model === undefined, "Choose the model once.");
+    ensure(
+      !key || settings.providerKeyId === undefined,
+      "Choose the billing key once.",
+    );
+    return `launch ${target} ${JSON.stringify({ ...settings, ...(model ? { model: acceptedModel(model) } : {}), ...(key ? { providerKeyId: key } : {}) })}`;
   }
   const values = (command.fields || []).map((field) => {
     const value =

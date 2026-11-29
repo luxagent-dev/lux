@@ -179,6 +179,13 @@ export function agentForm(
         false,
         "Local workers require a local Lux instance with Podman.",
       ),
+      discordField(
+        "billing_key",
+        "Billing key alias",
+        agent.providerKeyId || "reset",
+        40,
+        false,
+      ),
     );
   } else if (section === "guardrails") {
     modal.setTitle("Optional guardrails").addLabelComponents(
@@ -650,6 +657,11 @@ export function agentFormCommand(
                         }
                       : section === "model"
                         ? {
+                            providerKeyId:
+                              get("billing_key").trim() &&
+                              get("billing_key").trim() !== "reset"
+                                ? get("billing_key").trim()
+                                : null,
                             ...(selectedModels.length
                               ? { model: selectedModels[0] }
                               : {}),

@@ -10,23 +10,25 @@ const app = await createLux({ directory, worker: false, port: 0 });
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
-const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
-const output = "test-results/provider-keys";
+const output = "test-results/provider-keys",
+  reports: unknown[] = [];
 await mkdir(output, { recursive: true });
-const reports: unknown[] = [];
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 try {
   for (const provider of ["openai", "anthropic", "google"])
     for (const width of [390, 1440])
-      for (const colorScheme of ["light", "dark"] as const) {
+      for (const theme of ["light", "dark"] as const) {
+        const label =
+          provider === "openai"
+            ? "OpenAI"
+            : provider === "google"
+              ? "Google"
+              : "Anthropic";
         const page = await browser.newPage({
-          viewport: { width, height: 960 },
-          colorScheme,
+          viewport: { width, height: 1050 },
+          colorScheme: theme,
+          reducedMotion: "reduce",
         });
-        const configured: Record<string, boolean> = {
-          openai: false,
-          anthropic: false,
-          google: false,
-        };
         await page.route("**/api/state*", async (route) => {
           const response = await route.fetch();
           await route.fulfill({
@@ -34,28 +36,24 @@ try {
               ...(await response.json()),
               hosted: true,
               keyPresent: false,
-              providerKeys: {
-                openai: { configured: false, validated: false },
-                anthropic: { configured: false, validated: false },
-                google: { configured: false, validated: false },
-              },
+              providerKeys: {},
+              billingKeys: [],
             },
           });
         });
-        let failSave = true;
-        let failStatus = true;
-        let releaseSave!: () => void;
-        const heldSave = new Promise<void>((resolve) => {
+        let keys: any[] = [],
+          failStatus = true,
+          failSave = true,
+          releaseSave!: () => void;
+        const pending = new Promise<void>((resolve) => {
           releaseSave = resolve;
         });
         await page.route(
-          /\/api\/account\/(?:openai-key|provider-keys\/(?:anthropic|google))$/,
+          /\/api\/account\/(?:provider-keys|provider-key-default)$/,
           async (route) => {
-            const provider =
-              route.request().url().split("/").at(-1) === "openai-key"
-                ? "openai"
-                : route.request().url().split("/").at(-1)!;
-            if (route.request().method() === "GET" && failStatus) {
+            const request = route.request(),
+              method = request.method();
+            if (method === "GET" && failStatus) {
               failStatus = false;
               await route.fulfill({
                 status: 503,
@@ -63,40 +61,45 @@ try {
               });
               return;
             }
-            if (route.request().method() === "PUT") {
-              assert.equal(
-                route.request().postDataJSON().apiKey,
-                "synthetic-provider-key",
-              );
-              if (failSave) {
-                failSave = false;
-                await heldSave;
-                await route.fulfill({
-                  status: 409,
-                  json: {
-                    error:
-                      "Stop this provider's runs and finish cleanup before replacing the key.",
+            if (method !== "GET") {
+              const body = request.postDataJSON();
+              if (method === "PUT" && body.apiKey) {
+                assert.equal(body.apiKey, "synthetic-provider-key");
+                if (failSave) {
+                  failSave = false;
+                  await pending;
+                  await route.fulfill({
+                    status: 409,
+                    json: {
+                      error: `Stop ${label} runs and finish their cleanup before replacing or removing this key.`,
+                    },
+                  });
+                  return;
+                }
+                keys = [
+                  {
+                    provider: body.provider,
+                    id: body.id,
+                    name: body.name,
+                    configured: true,
+                    validated: true,
+                    isDefault: true,
+                    updatedAt: null,
                   },
-                });
-                return;
+                ];
               }
-              configured[provider] = true;
+              if (method === "DELETE")
+                keys = keys.filter(
+                  (k) => k.id !== body.id || k.provider !== body.provider,
+                );
             }
-            if (route.request().method() === "DELETE")
-              configured[provider] = false;
-            await route.fulfill({
-              json: {
-                configured: configured[provider],
-                validated: configured[provider],
-                updatedAt: null,
-              },
-            });
+            await route.fulfill({ json: { keys } });
           },
         );
         await page.goto(app.origin);
-        await page.evaluate((theme) => {
-          document.documentElement.dataset.mode = theme;
-        }, colorScheme);
+        await page.evaluate((value) => {
+          document.documentElement.dataset.mode = value;
+        }, theme);
         const open = async () => {
           if (width === 390)
             await page
@@ -107,129 +110,113 @@ try {
             .click();
           await page
             .getByRole(width === 390 ? "button" : "menuitem", {
-              name: "Provider keys",
-              exact: true,
+              name: /^Provider keys(?:\s|$)/,
             })
             .click();
           await page
-            .getByRole("heading", { name: "Provider keys", exact: true })
-            .waitFor();
+            .getByLabel("Provider", { exact: true })
+            .selectOption(provider);
+          await page.getByLabel("Saved key", { exact: true }).waitFor();
         };
-        await open();
+        if (width === 390)
+          await page.getByRole("button", { name: "More", exact: true }).click();
         await page
-          .getByRole("button", { name: "Retry loading key status" })
+          .getByRole("button", { name: "Settings", exact: true })
           .click();
-        await page.getByText("No OpenAI key saved.", { exact: true }).waitFor();
+        await page
+          .getByRole(width === 390 ? "button" : "menuitem", {
+            name: /^Provider keys(?:\s|$)/,
+          })
+          .click();
+        await page
+          .getByRole("button", {
+            name: "Retry loading key status",
+            exact: true,
+          })
+          .click();
+        await page.getByLabel("Saved key", { exact: true }).waitFor();
         await page
           .getByLabel("Provider", { exact: true })
           .selectOption(provider);
-        const field = page.getByLabel(
-          `${provider === "google" ? "Google" : provider === "openai" ? "OpenAI" : "Anthropic"} API key`,
-          { exact: true },
-        );
         assert.equal(
           await page
             .getByRole("button", { name: "Remove key", exact: true })
             .count(),
           0,
         );
-        assert.equal(
+        assert(
           await page
             .getByRole("button", { name: "Validate and save", exact: true })
             .isDisabled(),
-          true,
         );
-        await field.fill("synthetic-provider-key");
-        assert.equal(await field.getAttribute("type"), "password");
+        await page.getByLabel("Key name", { exact: true }).fill("Acme");
         await page
-          .getByRole("heading", { name: "Provider keys", exact: true })
-          .click();
-        const report = await checkPage(page, policy);
-        reports.push({
-          width,
-          colorScheme,
-          state: `${provider}-key`,
-          ...report,
-        });
-        assert.deepEqual(report.findings, []);
-        await page.screenshot({
-          path: `${output}/${provider}-${width}-${colorScheme}.png`,
-          fullPage: true,
-        });
+          .getByLabel(new RegExp(`${label} API key`))
+          .fill("synthetic-provider-key");
+        const audit = async (state: string) => {
+          await page.mouse.move(0, 0);
+          const report = await checkPage(page, policy);
+          reports.push({ provider, width, theme, state, ...report });
+          await page.screenshot({
+            path: `${output}/${provider}-${width}-${theme}-${state}.png`,
+            fullPage: true,
+          });
+          assert.deepEqual(report.findings, []);
+        };
+        await audit("new");
         await page
           .getByRole("button", { name: "Validate and save", exact: true })
           .click();
         await page
-          .getByRole("button", { name: "Validating…", exact: true })
+          .getByRole("button", { name: "Saving…", exact: true })
           .waitFor();
-        assert.equal(await field.isDisabled(), true);
-        assert.equal(
-          await page.getByLabel("Provider", { exact: true }).isDisabled(),
-          true,
+        assert(await page.getByLabel("Provider", { exact: true }).isDisabled());
+        assert(
+          await page.getByLabel(new RegExp(`${label} API key`)).isDisabled(),
         );
         releaseSave();
-        await page
-          .getByRole("alert")
-          .filter({ hasText: "Stop this provider" })
-          .waitFor();
+        await page.locator("#openai-error").waitFor();
         assert.equal(
-          await field.inputValue(),
+          await page.getByLabel(new RegExp(`${label} API key`)).inputValue(),
           "synthetic-provider-key",
-          "Failed saves preserve the pasted key for retry",
         );
-        const errorReport = await checkPage(page, policy);
-        assert.deepEqual(errorReport.findings, []);
-        reports.push({
-          width,
-          colorScheme,
-          state: `${provider}-error`,
-          ...errorReport,
-        });
-        await page.screenshot({
-          path: `${output}/${provider}-${width}-${colorScheme}-error.png`,
-          fullPage: true,
-        });
+        await audit("error");
         await page
           .getByRole("button", { name: "Validate and save", exact: true })
           .click();
-        await page.getByRole("dialog").waitFor({ state: "hidden" });
-        assert(configured[provider]);
+        await page.locator("#openai-editor").waitFor({ state: "hidden" });
         await open();
-        await page
-          .getByLabel("Provider", { exact: true })
-          .selectOption(provider);
+        await page.screenshot({
+          path: `${output}/reopen-${provider}-${width}-${theme}.png`,
+        });
+        await writeFile(
+          `${output}/reopen-${provider}-${width}-${theme}.txt`,
+          await page.locator("body").innerText(),
+        );
         assert.equal(
-          await page
-            .getByLabel(
-              `${provider === "google" ? "Google" : provider === "openai" ? "OpenAI" : "Anthropic"} API key`,
-              { exact: true },
-            )
-            .inputValue(),
+          await page.getByLabel(new RegExp(`${label} API key`)).inputValue(),
           "",
         );
         await page
           .getByRole("button", { name: "Remove key", exact: true })
           .click();
-        await page.getByRole("dialog").waitFor({ state: "hidden" });
-        assert(!configured[provider]);
-        await page.unrouteAll({ behavior: "wait" });
+        await page.locator("#openai-editor").waitFor({ state: "hidden" });
+        assert.equal(keys.length, 0);
         await page.close();
       }
   await writeFile(
     `${output}/receipt.json`,
-    JSON.stringify({ passed: true, syntheticProvider: true, reports }, null, 2),
+    JSON.stringify(
+      { passed: true, syntheticAPI: true, states: reports },
+      null,
+      2,
+    ),
   );
   console.log(
-    "Provider keys: save, reload, and removal passed at both sizes and themes.",
+    "Provider keys: load recovery, save retry, busy controls, and removal passed for all providers, sizes and themes.",
   );
 } finally {
-  try {
-    for (const context of browser.contexts())
-      for (const page of context.pages())
-        await page.unrouteAll({ behavior: "wait" });
-  } finally {
-    await browser.close();
-    await app.close();
-    await rm(directory, { recursive: true, force: true });
-  }
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
 }

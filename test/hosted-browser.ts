@@ -1,3 +1,4 @@
+import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyModelCommands } from "./model-command-journey.ts";
 import { checkPage } from "./ui-audit.ts";
 import { verifyApiTokenJourney } from "./api-token-journey.ts";
@@ -169,6 +170,8 @@ async function verify() {
     ]);
     return context;
   };
+  if (process.env.LUX_NAMED_KEYS_ONLY === "1")
+    return verifyNamedKeys({ origin, pool, context: signedInContext });
   // The full hosted workflow runs in the first pass. Local mode repeats only
   // its distinct private-network contract, with the same real app and verifier.
   if (process.env.LUX_TOKEN_JOURNEY_ONLY === "1")
@@ -1098,21 +1101,18 @@ async function verify() {
       .rowCount,
     0,
   );
-  await page
-    .getByLabel("OpenAI API key", { exact: true })
-    .fill("sk-test-invalid-openai");
+  await page.getByLabel(/OpenAI API key/).fill("sk-test-invalid-openai");
+  await page.getByLabel("Key name", { exact: true }).fill("Personal");
   await page.getByRole("button", { name: "Validate and save" }).click();
   await page
     .locator("#openai-error")
     .filter({ hasText: "Your OpenAI key was rejected" })
     .waitFor();
   assert.equal(
-    await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
+    await page.getByLabel(/OpenAI API key/).inputValue(),
     "sk-test-invalid-openai",
   );
-  await page
-    .getByLabel("OpenAI API key", { exact: true })
-    .fill("sk-test-browser-openai");
+  await page.getByLabel(/OpenAI API key/).fill("sk-test-browser-openai");
   await page.getByRole("button", { name: "Validate and save" }).click();
   await page.locator("#openai-editor").waitFor({ state: "hidden" });
   assert(
@@ -1275,10 +1275,7 @@ async function verify() {
   }
   await page.keyboard.press("Escape");
   await openSetting("Provider keys");
-  assert.equal(
-    await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
-    "",
-  );
+  assert.equal(await page.getByLabel(/OpenAI API key/).inputValue(), "");
   await page.getByRole("button", { name: "Remove key", exact: true }).click();
   await page
     .locator("#openai-error")
@@ -1552,10 +1549,12 @@ async function verify() {
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
   await verifyApiTokenJourney({ origin, pool, context: signedInContext });
+  await verifyNamedKeys({ origin, pool, context: signedInContext });
 }
 try {
   await verify();
   if (
+    process.env.LUX_NAMED_KEYS_ONLY !== "1" &&
     process.env.LUX_BROWSER_LOCAL !== "1" &&
     process.env.LUX_ADMIN_BROWSER_ONLY !== "1"
   ) {
