@@ -84,7 +84,7 @@ globalThis.fetch=async(input,options={})=>{
  if(path==='/account/openai-key'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'customer_key');return send({configured:true,validated:true,managed:false});}
  if(path==='/account/billing'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'prepaid');return send({availableUsdMicros:balanceReads++?975000:1000000});}
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
- if(path==='/agents'&&options.method==='POST'){savedAgent=agentSchema.parse(body);assert.equal(nativePolicyError(savedAgent),undefined,'Acceptance must use the supported hosted policy');assert.equal(body.maxCostCents,25);assert.equal(body.maxMinutes,2);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
+ if(path==='/agents'&&options.method==='POST'){savedAgent=agentSchema.parse(body);assert.equal(nativePolicyError(savedAgent),undefined,'Acceptance must use the supported hosted policy');assert.equal(body.maxCostCents,25);assert.equal(body.maxMinutes,5);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
  if(path==='/agents/agent/preflight'){assert.equal(body.paymentMethod,process.env.LUX_RELEASE_PAYMENT_METHOD);return send({ready:true});}
  if(path==='/agents/agent/runs'){assert.equal(drainWaited,${expectedDrain},'Wait only for the remaining cron drain');assert(!started);started=true;return send({id:'run'});}
  if(path==='/runs/run/control'){assert.equal(${["finished-blocker", "finished-without-output"].includes(failure)},false,'Do not stop an already finished run');assert.equal(body.command,'stop');stopped=true;return send({state:'stopping'});}
