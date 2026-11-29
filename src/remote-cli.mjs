@@ -25,6 +25,8 @@ To choose a model and execution in one request:
 To copy an agent: api POST /agents/<ID>/copy '{"name":"Copy","start":true}'
 Use execution "local_worker" with local Lux and Podman, or "openai_hosted".
 List model choices with models. Launch with --model <model>.
+Use keys to list billing accounts, key <agent> <alias|reset> to set an agent,
+and default-key <provider> <alias> to set a default. Launch or run with --key <alias>.
 
 Set LUX_API_TOKEN to your Lux API token. LUX_URL defaults to
 https://luxagent.dev. Output is JSON. --data @file reads a JSON file.
@@ -40,7 +42,9 @@ export async function remoteCli(args = process.argv.slice(2)) {
   const options = {};
   const positional = [];
   for (let index = 0; index < args.length; index++) {
-    if (["--data", "--idempotency-key", "--model"].includes(args[index])) {
+    if (
+      ["--data", "--idempotency-key", "--model", "--key"].includes(args[index])
+    ) {
       const key = args[index];
       if (options[key] !== undefined || args[index + 1] === undefined)
         throw Error(`Supply ${key} once with a value.`);
@@ -80,13 +84,23 @@ export async function remoteCli(args = process.argv.slice(2)) {
     throw Error("Choose --model or --data for launch settings.");
   if (command === "launch" && options["--model"] !== undefined && rest.length)
     throw Error("Choose --model or positional JSON for launch settings.");
+  if (options["--key"] !== undefined && !["launch", "run"].includes(command))
+    throw Error("Use --key with launch or run, or key <agent> <alias>.");
   let method, path, body;
   const advancedText =
     command === "launch" && options["--data"] !== undefined
       ? `launch ${target} ${options["--data"].startsWith("@") ? await readFile(options["--data"].slice(1), "utf8") : options["--data"]}`
       : command === "launch" && options["--model"] !== undefined
         ? `launch ${target} --model ${JSON.stringify(options["--model"])}`
-        : ["model", "default-model", "config", "models"].includes(command)
+        : [
+              "model",
+              "default-model",
+              "config",
+              "models",
+              "keys",
+              "key",
+              "default-key",
+            ].includes(command)
           ? [
               command,
               ...positional.slice(1).map((part) => JSON.stringify(part)),
@@ -160,6 +174,20 @@ export async function remoteCli(args = process.argv.slice(2)) {
     body = JSON.parse(
       input.startsWith("@") ? await readFile(input.slice(1), "utf8") : input,
     );
+  }
+  if (options["--key"] !== undefined) {
+    const id = options["--key"];
+    if (!/^[a-z][a-z0-9_-]{0,39}$/.test(id))
+      throw Error("Use a saved key alias, such as acme.");
+    if (command === "launch") {
+      if (body.agent.providerKeyId !== undefined)
+        throw Error("Choose the billing key once.");
+      body.agent.providerKeyId = id;
+    } else {
+      if (body?.providerKeyId !== undefined)
+        throw Error("Choose the billing key once.");
+      body = { ...body, providerKeyId: id };
+    }
   }
   if (method === "GET" && body !== undefined)
     throw Error("GET does not accept a body.");

@@ -1648,6 +1648,10 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   color: var(--color-kumo-subtle);
   font-size: 12px;
 }
+:root[data-mode="light"] #editor .budget-consequence,
+:root[data-mode="light"] #openai-editor label .text-kumo-subtle {
+  color: var(--color-gray-700, #404040);
+}
 :root[data-mode="light"] #openai-editor .form-error {
   color: var(--color-red-700, #b91c1c);
 }

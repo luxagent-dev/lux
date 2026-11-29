@@ -27,11 +27,13 @@ export const customerGuide = {
     'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
   cliSelection: `For hosted runs, set software.clis to selected entries from ${JSON.stringify(CLI_IDS)} and apiCredentials to the saved token names. Example: api PATCH /agents/{id} {"software":{"clis":["${CLI_IDS[0]}"]},"apiCredentials":["GitHub test repo"]}. Lux installs verified binaries under /workspace/lux-cli/bin. gh uses a token placeholder in GH_TOKEN. Stripe supports API request commands through --request-header with a dummy local validation key; login and listen are unsupported. Catalog selection installs tools; it does not restrict the sandbox shell. Custom packages, setup and command restrictions require workspace approval and local execution.`,
   advancedCommands:
-    "Web: Command in navigation or Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux launch or /lux command text:<command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
+    "Web: Command in navigation or Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux launch or /lux command text:<command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID> [--key alias]; keys; key <agent name or ID> <alias or reset>; default-key <provider> <alias>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
   defaults: { ...DEFAULT_TEST, intervalMinutes: 0 },
+  namedProviderKeys:
+    'Save named keys with PUT /account/provider-keys and {provider,id,name,apiKey}. The alias id is immutable, lowercase, and scoped to its provider. Omit apiKey to rename. GET lists safe metadata only. PUT /account/provider-key-default with {provider,id} sets that provider’s default. Existing keys use alias default. Agents can set providerKeyId or use null to follow their provider default. POST /agents/{id}/runs and /preflight accept providerKeyId for a one-run override. Resolution is run override, agent setting, then provider default. Admission pins the key ID, name and secret revision; retries, cleanup and continuation cannot switch credentials. Replacement/removal requires that key’s work to finish. A replaced key requires a new run. Defaults never silently substitute a missing key. Commands: keys; key "Checkout tests" acme; default-key anthropic acme; run "Checkout tests" --key acme. Keep secret values out of chat.',
   providerKeys:
     "Choose Gemini 4 Hydrogen to use Google Managed Agents. Save a Google key with PUT /account/provider-keys/google and {apiKey}. Active-run messages are queued until the current interaction stops. Google token limits are checked between model steps and can overshoot by one step. All run controls and evidence endpoints are shared. Google sandbox compute is unbilled during preview. Lux hosts the isolated browser in a temporary Vercel Sandbox, includes its estimated compute in run costs, and deletes it after cleanup.",
   anthropicKeys:
@@ -335,6 +337,30 @@ export const customerGuide = {
       "/account/provider-keys/google",
       "credentials",
       "Remove the Google key after runs and cleanup finish",
+    ],
+    [
+      "GET",
+      "/account/provider-keys",
+      "read",
+      "List named billing keys and provider defaults; never returns secrets",
+    ],
+    [
+      "PUT",
+      "/account/provider-keys",
+      "credentials",
+      "Save or rename a billing key with {provider,id,name,apiKey?}. Omit apiKey to rename.",
+    ],
+    [
+      "DELETE",
+      "/account/provider-keys",
+      "credentials",
+      "Remove {provider,id} when its runs and cleanup have finished",
+    ],
+    [
+      "PUT",
+      "/account/provider-key-default",
+      "write",
+      "Set the default billing key with {provider,id}; existing runs retain their selected key",
     ],
     ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
     [
