@@ -97,13 +97,69 @@ test("scheduled admission pins dev once and a repeated schedule creates no extra
 test("unchanged sources and an owned release do not start CI", async () => {
   for (const mode of ["unchanged", "release-owned", "pending-batch"]) {
     const f = fixture();
-    if (mode === "unchanged") f.sameTree();
+    if (mode === "unchanged") {
+      f.sameTree();
+      f.state.entries.push({
+        number: 9,
+        devSha: sha("9"),
+        phase: "verified",
+        candidate: { tree: sha("1") },
+        integrationRunId: 1,
+        mainSha: sha("a"),
+      });
+    }
     if (mode === "release-owned") f.state.release = { owner: "other" };
     if (mode === "pending-batch")
       f.state.entries.push({ devSha: sha("9"), phase: "merged" });
     const result = await scheduleBatch(f.cloud, f.state);
     assert(["unchanged", "waiting"].includes(result.state));
     assert(!f.calls.some((c) => c.method === "POST"));
+  }
+});
+
+// A direct merge can make main and dev identical without a checked snapshot.
+// Matching content must not suppress the first real validation; repeated
+// schedules and already verified content must still avoid duplicate work.
+test("matching main content without a verified snapshot is validated once", async () => {
+  for (const previous of [false, true]) {
+    const f = fixture();
+    f.sameTree();
+    // A prior verified tree still does not cover an unrecorded main commit.
+    if (previous)
+      f.state.entries.push({
+        number: 9,
+        devSha: sha("9"),
+        phase: "verified",
+        candidate: { tree: sha("1") },
+        integrationRunId: 1,
+        mainSha: sha("8"),
+      });
+    const submitted = await scheduleBatch(f.cloud, f.state);
+    assert.equal(submitted.state, "submitted");
+    assert.equal(f.pulls.length, 1);
+    const waiting = await scheduleBatch(f.cloud, f.state);
+    assert.equal(waiting.state, "waiting");
+    assert.equal(f.pulls.length, 1);
+    f.state.entries.push({
+      number: submitted.number,
+      devSha: submitted.devSha,
+      mainSha: submitted.mainSha,
+      phase: "verified",
+      candidate: { tree: sha("1") },
+      integrationRunId: 1,
+    });
+    f.calls.length = 0;
+    assert.equal((await scheduleBatch(f.cloud, f.state)).state, "unchanged");
+    assert(!f.calls.some((call) => call.method === "POST"));
+    await mkdir("test-results/queue", { recursive: true });
+    await writeFile(
+      `test-results/queue/direct-merge-recovery-${previous ? "previous-main" : "new-source"}.json`,
+      JSON.stringify(
+        { passed: true, submitted, waiting, duplicatePulls: 0 },
+        null,
+        2,
+      ) + "\n",
+    );
   }
 });
 
