@@ -1,10 +1,11 @@
 import { FindingReports, type BugFeedItem } from "./finding-reports.tsx";
 import { failureSurface } from "../src/finding-reading.ts";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
+import { IconMagnifierOutline18 as MagnifyingGlassIcon } from "nucleo-ui-essential-outline-18";
 import type { RequestFn } from "./model.ts";
 
 export type FixFeedView = {
@@ -12,14 +13,12 @@ export type FixFeedView = {
   site: string;
   page: number;
   status: "needs_review" | "reviewed";
-  showSearch: boolean;
 };
 export const initialFixFeedView: FixFeedView = {
   query: "",
   site: "",
   page: 1,
   status: "needs_review",
-  showSearch: false,
 };
 
 export type BugFeedResult = {
@@ -60,7 +59,7 @@ export function BugFeed({
   empty?: ReactNode;
   initialFeed?: BugFeedResult;
 }) {
-  const { query, site, page, status, showSearch } = view;
+  const { query, site, page, status } = view;
   const key = JSON.stringify([query, site, page, status]);
   const [response, setResponse] = useState<FeedState>(() =>
     initialFeed && !query && !site && page === 1 && status === "needs_review"
@@ -73,8 +72,6 @@ export function BugFeed({
     response.key === key && response.state === "error" ? response.message : "";
   const projects = feedProjects(response);
   const [retry, setRetry] = useState(0);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const searchVisible = showSearch || query !== "";
   useEffect(() => {
     let current = true;
     setResponse((value) => beginFeedRequest(value, key));
@@ -151,35 +148,18 @@ export function BugFeed({
               ),
             }}
           />
-          <Button
-            variant="ghost"
-            onClick={() => {
-              if (query) {
-                setView((current) => ({ ...current, showSearch: true }));
-                searchInput.current?.focus();
-              } else
-                setView((current) => ({
-                  ...current,
-                  showSearch: !current.showSearch,
-                }));
-            }}
-            aria-expanded={searchVisible}
-          >
-            Search
-          </Button>
+          <div className="search-field">
+            <MagnifyingGlassIcon />
+            <Input
+              type="search"
+              aria-label="Search fixes"
+              placeholder="Search fixes or URLs"
+              value={query}
+              onValueChange={(value) => filter({ query: value })}
+            />
+          </div>
         </div>
       </div>
-      {searchVisible ? (
-        <Input
-          ref={searchInput}
-          type="search"
-          autoFocus
-          aria-label="Search fixes"
-          placeholder="Search fixes or URLs"
-          value={query}
-          onValueChange={(value) => filter({ query: value })}
-        />
-      ) : null}
       {error ? (
         <div role="alert">
           <p>{error}</p>

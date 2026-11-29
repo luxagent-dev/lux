@@ -4198,6 +4198,24 @@ details.command-result:not([open]) > pre {
   background: none;
   max-width: 240px;
 }
+.fix-feed-filters .search-field {
+  width: 240px;
+}
+/* Unread dots sit in the day gutter so read and unread text share one edge. */
+.finding-reports-feed .finding-report-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.finding-reports-feed .finding-report-top .unread-dot {
+  position: absolute;
+  left: -16px;
+  right: auto;
+  top: 50%;
+  translate: 0 -50%;
+}
 .bug-feed-day {
   border-bottom: 1px solid var(--color-border);
 }
@@ -4305,16 +4323,10 @@ details.command-result:not([open]) > pre {
   background: #ffffff;
 }
 .unread-dot {
-  position: absolute;
-  right: 0;
-  top: 22px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #599dff;
-}
-.bug-feed-item + .bug-feed-item .unread-dot {
-  top: 30px;
 }
 /* The existing dialog owns focus, Escape, and background inertness. */
 .lux-dialog:has(#reproduction-viewer) {
@@ -4380,6 +4392,14 @@ details.command-result:not([open]) > pre {
   .fix-feed-filters {
     justify-content: space-between;
     min-height: 48px;
+    gap: 8px;
+  }
+  .fix-feed-filters .search-field {
+    flex: 1;
+    width: auto;
+  }
+  .finding-reports-feed .finding-report-top .unread-dot {
+    left: -11px;
   }
   .bug-feed-day-items {
     padding-left: 0;
@@ -4389,12 +4409,6 @@ details.command-result:not([open]) > pre {
   }
   .bug-feed-item {
     padding-top: 12px;
-  }
-  .bug-feed-item .unread-dot {
-    top: 18px;
-  }
-  .bug-feed-item + .bug-feed-item .unread-dot {
-    top: 30px;
   }
   .lux-dialog:has(#reproduction-viewer) {
     top: 0;
@@ -4424,12 +4438,6 @@ details.command-result:not([open]) > pre {
   .fix-reproduction-media video {
     max-height: 40dvh;
   }
-}
-.fix-feed-page .page-top .primary-action {
-  background: transparent;
-  color: var(--color-strong);
-  --text-color-kumo-default: var(--color-strong);
-  box-shadow: none;
 }
 body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"] {
   background: transparent;
@@ -4724,9 +4732,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 .finding-reports-feed .finding-report-meta {
   margin-top: 8px;
-}
-.finding-reports-feed .finding-report-tools .unread-dot {
-  position: absolute;
 }
 @media (max-width: 1100px) {
   .finding-inbox .finding-report-footer {
