@@ -4,11 +4,11 @@ Create a software test agent with a specific assignment. Run it against a browse
 
 Each agent runs on a model you choose from one of three managed-agent providers:
 
-| Provider | Models | Runs through | Key |
-| --- | --- | --- | --- |
-| OpenAI | `gpt-6.2-sol` (default), `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna` | OpenAI Agents API | Your OpenAI key, or prepaid Lux credit |
-| Anthropic | `claude-sonnet-5-5` | Claude Managed Agents | Your Anthropic key |
-| Google | `gemini-4-hydrogen` | Google Managed Agents | Your Google (Gemini) key |
+| Provider  | Models                                                                | Runs through          | Key                                    |
+| --------- | --------------------------------------------------------------------- | --------------------- | -------------------------------------- |
+| OpenAI    | `gpt-6.2-sol` (default), `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna` | OpenAI Agents API     | Your OpenAI key, or prepaid Lux credit |
+| Anthropic | `claude-sonnet-5-5`                                                   | Claude Managed Agents | Your Anthropic key                     |
+| Google    | `gemini-4-hydrogen`                                                   | Google Managed Agents | Your Google (Gemini) key               |
 
 Each run saves its model and a price snapshot, and continuations keep them. Preflight checks provider access before a run starts. Pause, resume, guidance, stop, cleanup, findings, and evidence work the same way for every provider.
 
