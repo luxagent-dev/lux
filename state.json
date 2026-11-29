@@ -6605,7 +6605,139 @@
       "049b30dcc6a849d1ee29f80671c3e19a5fd63fd6"
     ],
     "selectedAt": "2026-11-29T05:04:24.988Z",
-    "phase": "selected"
+    "phase": "selected",
+    "receipt": {
+      "sha": "303c7e2cca2057061f2b1848ba4661e0104e3963",
+      "execution": "openai_hosted",
+      "url": "https://lux-5n967n364-gholtzaps-projects.vercel.app",
+      "checkRunId": 46226752770,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "91acb239f61d812e0f41f689bb30af0a2d5c05b7",
+      "queueOwner": "46227499402",
+      "tree": "e48e54982779c7cf9fb9a448357417d424856f2f",
+      "deploymentId": "dpl_7T3977RT8kPkdzzCcqpY7PKRCZCK",
+      "discordPrepared": {
+        "sha": "303c7e2cca2057061f2b1848ba4661e0104e3963",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:eabeb4d9b16731d923a9abaf0a78fd77a4a5c92ce67e4c9454a25eb4689593e9",
+        "machineId": "8654062a92dd08",
+        "mounts": [
+          {
+            "encrypted": true,
+            "path": "/data",
+            "size_gb": 1,
+            "volume": "vol_vz8mmyj68zkn019v",
+            "name": "lux_discord"
+          }
+        ]
+      },
+      "promotedAt": "2026-11-29T05:07:09.822Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_7T3977RT8kPkdzzCcqpY7PKRCZCK",
+      "devSha": "049b30dcc6a849d1ee29f80671c3e19a5fd63fd6",
+      "discord": {
+        "commit": "303c7e2cca2057061f2b1848ba4661e0104e3963",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:eabeb4d9b16731d923a9abaf0a78fd77a4a5c92ce67e4c9454a25eb4689593e9",
+        "sourceSha256": "dd0c4592cdec01b956d8e1c8fc290f0c32888eb324200810aaa2a64f0072e9ec",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "acceptance": {
+      "sha": "303c7e2cca2057061f2b1848ba4661e0104e3963",
+      "passed": true,
+      "paymentMethod": "customer_key",
+      "approvedAllowanceCents": 374,
+      "testId": "c8d3b3c3-090e-4a58-8512-73f79638ded2",
+      "projectId": "04d9dbe6-9290-4a89-8199-d3ffe3a4aaff",
+      "agentId": "450fc15e-ef64-4ebf-a20a-64d0e6af744b",
+      "preflight": {
+        "ready": true,
+        "model": "gpt-6.2-sol",
+        "checks": [
+          {
+            "label": "Agent availability",
+            "status": "pass",
+            "detail": "Lux is ready to start agents."
+          },
+          {
+            "label": "OpenAI access",
+            "status": "pass",
+            "detail": "GPT-6.2 Sol is ready."
+          },
+          {
+            "label": "Execution",
+            "status": "pass",
+            "detail": "Hosted sandbox"
+          },
+          {
+            "label": "Projected cost limit",
+            "status": "pass",
+            "detail": "This run has a $0.25 projected cost limit."
+          },
+          {
+            "label": "Test scope",
+            "status": "pass",
+            "detail": "The hosted agent can use shell and network access."
+          },
+          {
+            "label": "Run conflict",
+            "status": "pass",
+            "detail": "No overlapping active run was found."
+          },
+          {
+            "label": "Credentials",
+            "status": "pass",
+            "detail": "This project does not require a stored credential."
+          },
+          {
+            "label": "Target access",
+            "status": "pass",
+            "detail": "The target answered with HTTP 302. Browser controls have not been tested."
+          },
+          {
+            "label": "Account allowance",
+            "status": "pass",
+            "detail": "124 minutes used and 0 reserved of your 3000-minute monthly limit. This run reserves 15 more minutes. 0 of 2 concurrent run slots are occupied."
+          },
+          {
+            "label": "Platform allowance",
+            "status": "pass",
+            "detail": "Lux checked hosted agent capacity and the platform time allowance."
+          }
+        ],
+        "reservation": {
+          "minutes": 15,
+          "actions": 0,
+          "maxCostCents": 25,
+          "remainingAfterRun": 2861
+        }
+      },
+      "runId": "57629f29-c46a-49d3-9734-1c3f20e6421c",
+      "execution": "openai_hosted",
+      "sessionId": "sess_06720c3104d8c9aa806b0bb379ae9c819880b2a9eebaa9e946",
+      "screenshotEvidenceId": "4eb5bf35-d0e7-49b1-a660-e01cda1e6a48",
+      "evidenceId": "412b2726-44ab-4307-8c9f-e681d5a284d9",
+      "cleanupComplete": true,
+      "recordsRemoved": true,
+      "estimatedMicros": 115530,
+      "chargeStable": true,
+      "usageStable": true,
+      "completedAt": "2026-11-29T05:13:33.032Z",
+      "remainingFlyWorkers": 0
+    },
+    "outcome": {
+      "owner": "46227499402",
+      "sha": "303c7e2cca2057061f2b1848ba4661e0104e3963",
+      "mainSha": "91acb239f61d812e0f41f689bb30af0a2d5c05b7",
+      "tree": "e48e54982779c7cf9fb9a448357417d424856f2f",
+      "attempt": 1,
+      "phase": "accepting",
+      "at": "2026-11-29T05:07:42.617Z"
+    }
   },
   "deployed": {
     "requestedAt": "2026-11-29T00:57:02.000Z",
