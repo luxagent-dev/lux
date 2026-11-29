@@ -6569,11 +6569,19 @@
       "number": 491,
       "head": "049b30dcc6a849d1ee29f80671c3e19a5fd63fd6",
       "devSha": "049b30dcc6a849d1ee29f80671c3e19a5fd63fd6",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-11-29T04:52:23.115Z",
       "requestedAt": "2026-11-29T04:51:52.000Z",
       "separateRelease": false,
-      "checkId": 141233187621
+      "checkId": 141233187621,
+      "base": "0b1ca13f2ca29baff73bb3b024d6afe0f76a76e9",
+      "candidate": {
+        "sha": "303c7e2cca2057061f2b1848ba4661e0104e3963",
+        "tree": "e48e54982779c7cf9fb9a448357417d424856f2f",
+        "base": "0b1ca13f2ca29baff73bb3b024d6afe0f76a76e9",
+        "head": "049b30dcc6a849d1ee29f80671c3e19a5fd63fd6",
+        "branch": "lux-queue/candidate/491-049b30dcc6a8-0b1ca13f2ca2"
+      }
     }
   ],
   "release": null,
