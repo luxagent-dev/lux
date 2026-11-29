@@ -4,6 +4,7 @@ type Field = {
   kind: "string" | "integer";
   required?: boolean;
   maxLength?: number;
+  autocomplete?: boolean;
   min?: number;
   max?: number;
 };
@@ -48,6 +49,40 @@ export const discordSlashCommands: readonly Command[] = [
   { name: "agents", description: "Choose a saved agent", fields: [page] },
   { name: "runs", description: "List runs", fields: [page] },
   { name: "create", description: "Open the agent creation form" },
+  { name: "models", description: "List accepted models" },
+  {
+    name: "model",
+    description: "Show or change an agent model",
+    fields: [
+      {
+        name: "agent",
+        description: "Saved agent name or ID",
+        kind: "string",
+        required: true,
+        maxLength: 200,
+      },
+      {
+        name: "model",
+        description: "Model for future runs",
+        kind: "string",
+        maxLength: 100,
+        autocomplete: true,
+      },
+    ],
+  },
+  {
+    name: "default-model",
+    description: "Show or change your default model",
+    fields: [
+      {
+        name: "model",
+        description: "Model for new agents, or reset",
+        kind: "string",
+        maxLength: 100,
+        autocomplete: true,
+      },
+    ],
+  },
   {
     name: "launch",
     description: "Create and start an agent in one command",
@@ -58,6 +93,13 @@ export const discordSlashCommands: readonly Command[] = [
         kind: "string",
         required: true,
         maxLength: 500,
+      },
+      {
+        name: "model",
+        description: "Model for this agent",
+        kind: "string",
+        maxLength: 100,
+        autocomplete: true,
       },
       {
         name: "settings",

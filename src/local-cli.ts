@@ -1,3 +1,10 @@
+import { remoteCli } from "./remote-cli.mjs";
+import {
+  localModelCommand,
+  localModelPreferences,
+} from "./local-model-preferences.ts";
+import { acceptedModel } from "./model-command.ts";
+import { DEFAULT_MODEL, modelProvider } from "./models.ts";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
@@ -11,16 +18,33 @@ const help = `Usage: lux run <url> [--instructions text] [--output directory]
        lux status <directory>
        lux stop <directory>
        lux report <directory>
+       lux models
+       lux model <agent name or ID> [model]
+       lux default-model [model|reset]
+       lux config get|set|unset default-model [model] [--local]
+       lux launch <url> --model <model>
+
+Account commands use LUX_API_TOKEN and LUX_URL. --local changes only this machine's standalone default.
 
 Options: --config path, --methods GET,HEAD, --allow-local,
          --max-minutes number, --max-cost-cents number,
          --max-findings number, --max-actions number, --model name
 Use an installed Codex CLI with its own sign-in or OPENAI_API_KEY.
 Use --local-provider ollama|lmstudio --model name for local inference.
-Lux needs no account or web server. Reports stay in the output directory.
+Standalone runs need no Lux account or web server. Reports stay in the output directory.
 Cost limits use completed-turn usage; in-flight usage can exceed them.`;
 
 export async function localCli(args: string[]) {
+  if (
+    ["models", "model", "default-model", "config", "launch", "api"].includes(
+      args[0] || "",
+    )
+  ) {
+    if (args[0] === "config" && args.includes("--local"))
+      return localModelCommand(args);
+    await remoteCli(args);
+    return 0;
+  }
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -86,6 +110,18 @@ export async function localCli(args: string[]) {
   const config = values.config
     ? JSON.parse(await readFile(values.config, "utf8"))
     : {};
+  const chosenModel = values["local-provider"]
+    ? undefined
+    : acceptedModel(
+        values.model ||
+          config.agent?.model ||
+          (await localModelPreferences()).model ||
+          DEFAULT_MODEL,
+      );
+  ensure(
+    !chosenModel || modelProvider(chosenModel) === "openai",
+    "Standalone runs currently support OpenAI models. Use the connected model command for Claude or Gemini.",
+  );
   const project = projectSchema.parse({
     ...config.project,
     origin: target,
@@ -111,9 +147,7 @@ export async function localCli(args: string[]) {
     ...(values["max-actions"]
       ? { maxActions: Number(values["max-actions"]) }
       : {}),
-    ...(!values["local-provider"] && values.model
-      ? { model: values.model }
-      : {}),
+    ...(chosenModel ? { model: chosenModel } : {}),
   });
   ensure(
     !agent.software?.clis?.length,
@@ -124,7 +158,7 @@ export async function localCli(args: string[]) {
     project,
     agent,
     localProvider: values["local-provider"],
-    model: values.model,
+    model: values["local-provider"] ? values.model : chosenModel,
   });
 }
 

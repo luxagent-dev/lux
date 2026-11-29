@@ -39,6 +39,8 @@ import { agentPatchSchema, agentCopySchema } from "./domain.ts";
 import {
   launchDefaults,
   launchDefaultsSchema,
+  launchDefaultsPatchSchema,
+  patchLaunchDefaults,
   withDefaultModel,
 } from "./launch-defaults.ts";
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
@@ -47,7 +49,7 @@ import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { observe } from "./observability.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
-import { MODELS } from "./models.ts";
+import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
 import {
   reviewGithub,
   listReviews,
@@ -1284,7 +1286,24 @@ async function handleHostedAPI(
       ),
     );
   }
+  if (path === "/api/models" && method === "GET")
+    return send({
+      defaultModel: DEFAULT_MODEL,
+      models: MODEL_IDS.map((id) => ({
+        id,
+        name: MODELS[id].name,
+        provider: modelProvider(id),
+        rates: modelPrice(id),
+      })),
+    });
   if (path === "/api/account/launch-defaults") {
+    if (method === "PATCH") {
+      const patch = launchDefaultsPatchSchema.parse(await jsonBody(request));
+      return store.transaction(async () => {
+        await requireAccountNotDeleted(store);
+        return send(await patchLaunchDefaults(store, patch));
+      });
+    }
     if (method === "GET") return send(await launchDefaults(store));
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));

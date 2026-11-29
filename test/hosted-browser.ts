@@ -1,3 +1,4 @@
+import { verifyModelCommands } from "./model-command-journey.ts";
 import { checkPage } from "./ui-audit.ts";
 import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
@@ -702,7 +703,7 @@ async function verify() {
   const modelSaved = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/account/launch-defaults") &&
-      r.request().method() === "PUT",
+      r.request().method() === "PATCH",
   );
   await page
     .getByRole("button", { name: "Save default model", exact: true })
@@ -727,7 +728,7 @@ async function verify() {
   const openaiSaved = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/account/launch-defaults") &&
-      r.request().method() === "PUT",
+      r.request().method() === "PATCH",
   );
   await page
     .getByRole("button", { name: "Save default model", exact: true })
@@ -761,6 +762,7 @@ async function verify() {
   await page.waitForFunction(() =>
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2,900"),
   );
+  await verifyModelCommands(page, new PostgresStore(owner, pool));
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await openSetting("Connections");
   await page.locator(".chat-destination").nth(3).waitFor();

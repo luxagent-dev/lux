@@ -26,9 +26,18 @@ export async function reviewUnmeasuredContrast(
           break;
         }
       }
-      const colors = [style.color, background].map((c) =>
-        c.match(/[\d.]+/g)!.map(Number),
-      );
+      // Let the browser convert CSS colors (including lab/oklch) to sRGB.
+      // Parsing every computed color as rgb gives a false ratio for Kumo colors.
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      const colors = [style.color, background].map((color) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
+        return [r!, g!, b!, alpha! / 255];
+      });
       const opaque = colors.every((c) => c.length === 3 || c[3] === 1);
       const luminance = (c: number[]) =>
         c

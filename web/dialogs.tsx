@@ -697,12 +697,7 @@ export function WorkspaceDialog({
     event.preventDefault();
     setError("");
     try {
-      // PUT replaces all launch defaults, so keep the other saved fields.
-      const saved = await request<Record<string, unknown>>(
-        "/api/account/launch-defaults",
-      );
-      await request("/api/account/launch-defaults", "PUT", {
-        ...saved,
+      await request("/api/account/launch-defaults", "PATCH", {
         model: defaultModel,
       });
       await refresh();

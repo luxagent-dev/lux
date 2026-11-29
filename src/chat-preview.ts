@@ -8,7 +8,7 @@ import { DEFAULT_MODEL, MODELS, type ModelId } from "./models.ts";
 import { EXECUTIONS } from "./execution.ts";
 
 export const slackChatHelp =
-  "Use @Lux feed for suggested fixes, @Lux agents for saved agents, or @Lux test <agent name> to review a run. Use @Lux status <run ID>, pause <run ID>, resume <run ID>, stop <run ID>, or message <run ID> <text>. Use @Lux create <URL> | <name> | <task> to save an agent, and configure <agent ID> <JSON> to edit it. One step: @Lux launch <URL> [agent settings as JSON]. Start directly: @Lux run <agent name or ID>. Any API action: @Lux api METHOD /path [JSON].";
+  'Use @Lux feed for suggested fixes, @Lux agents for saved agents, or @Lux test <agent name> to review a run. Use @Lux status <run ID>, pause <run ID>, resume <run ID>, stop <run ID>, or message <run ID> <text>. Use @Lux create <URL> | <name> | <task> to save an agent, and configure <agent ID> <JSON> to edit it. Models: @Lux models; @Lux model "agent name or ID" <model>; @Lux default-model [model or reset]. One step: @Lux launch <URL> --model <model>. Start directly: @Lux run <agent name or ID>. Any API action: @Lux api METHOD /path [JSON].';
 
 export const chatAgentHasLimits = (agent: ChatAgent) =>
   agent.maxMinutes > 0 && agent.maxCostCents > 0;

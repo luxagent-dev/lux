@@ -1,3 +1,4 @@
+import { modelCommandResult } from "./model-command.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
 import {
@@ -54,7 +55,7 @@ ${discordSlashCommands
   .map(({ name, description }) => `/lux ${name} — ${description}`)
   .join("\n")}
 
-One step: /lux command text:launch https://example.com {"model":"gpt-6-luna","maxCostCents":25}
+One step: /lux launch target:https://example.com model:gpt-6-luna
 Other actions: api METHOD /path JSON. Start a saved agent: run <name or ID>.
 Use @Lux feed to read suggested fixes. Keep keys and passwords in Lux settings.`;
 
@@ -293,6 +294,10 @@ export async function executeDiscordCommand(
         runId: run.id,
         card: { kind: "run", run },
       };
+    if (["models", "model", "default-model", "config"].includes(name)) {
+      const text = modelCommandResult(advanced.path, result);
+      if (text) return { text: safeText(text) };
+    }
     const json = JSON.stringify(result, null, 2);
     return {
       text: `Command completed.\n${safeText(json).slice(0, 2800)}${json.length > 2800 ? "\nUse the API or CLI for the full response." : ""}`,

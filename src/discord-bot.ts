@@ -50,6 +50,7 @@ import { signDiscordAction } from "./discord-action-request.ts";
 import {
   discordSlashCommand,
   discordSlashDefinition,
+  discordModelChoices,
 } from "./discord-slash.ts";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
@@ -603,6 +604,22 @@ export async function runDiscordBot() {
     }
   });
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.isAutocomplete() && interaction.commandName === "lux") {
+      try {
+        const focused = interaction.options.getFocused(true);
+        await interaction.respond(
+          focused.name === "model"
+            ? discordModelChoices(
+                String(focused.value),
+                interaction.options.getSubcommand() === "default-model",
+              )
+            : [],
+        );
+      } catch (error) {
+        log.error("Discord model autocomplete failed", error);
+      }
+      return;
+    }
     if (
       (interaction.isButton() || interaction.isStringSelectMenu()) &&
       interaction.customId.startsWith("lux:chat-")
@@ -1097,7 +1114,7 @@ export async function runDiscordBot() {
             store.begin(row.id);
             const command = parseDiscordCommand(row.content);
             const result =
-              command.name === "config"
+              command.name === "config" && !command.argument
                 ? {
                     text: `Lux account connected.\nServer: ${config.guildId}\nChannel: ${config.channelId}\nAllowed user: ${config.userId}\nAPI: ${config.origin}\nHistory recovery: ${historyReady ? "ready" : "permission required"}\nUse limits to inspect your account allowance. API credentials expire; replace DISCORD_LUX_API_TOKEN before expiry. Keep secrets in Lux settings.`,
                   }
