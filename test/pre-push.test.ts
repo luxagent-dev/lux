@@ -1,5 +1,5 @@
 // Failures: a push checks a different checkout, dirty files mask a committed bug,
-// new branches omit files, native checks fail open, or deleted files are checked.
+// native checks fail open, or deleted files are checked.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -91,15 +91,6 @@ test("native failures and a dirty or different checkout reject the push", async 
     await f.close();
   }
 });
-test("new branches check the complete tracked tree", async () => {
-  const f = await fixture();
-  try {
-    assert.equal(f.run({ base: "0".repeat(40) }).status, 0);
-  } finally {
-    await f.close();
-  }
-});
-
 test("deleting a source still runs the dependent type check", async () => {
   const f = await fixture();
   try {

@@ -1,3 +1,4 @@
+import { openManualAgentEditor, openAgentActions } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
 import { chromium, type Locator } from "playwright";
 import assert from "node:assert/strict";
@@ -89,7 +90,7 @@ try {
     await page.keyboard.press("Tab");
     await trigger.focus();
     const tooltip = page.getByRole("tooltip", {
-      name: "Toggle sidebar",
+      name: state === "collapsed" ? "Expand sidebar" : "Collapse sidebar",
       exact: true,
     });
     await tooltip.waitFor({ state: "visible" });
@@ -160,7 +161,7 @@ try {
   assert(
     await page.getByText("API key configured", { exact: true }).isHidden(),
   );
-  await page.locator("#new-agent").click();
+  await openManualAgentEditor(page);
   await page
     .getByLabel("Projected cost limit (USD)")
     .waitFor({ state: "visible" });
@@ -288,12 +289,8 @@ try {
     .click();
   process.env.OPENAI_API_KEY = "local-test-not-real";
   await page.goto(app.origin + "/#agents");
-  await page
-    .getByRole("button", {
-      name: "Edit Login and session behavior",
-      exact: true,
-    })
-    .click();
+  await openAgentActions(page, "Login and session behavior");
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await choose(page.getByLabel("Run frequency"), "Hourly");
   await page.getByRole("button", { name: /^Limit test scope/ }).click();
@@ -401,12 +398,8 @@ try {
     end: "17:00",
     maxRunsPerMonth: 12,
   });
-  await page
-    .getByRole("button", {
-      name: "Edit Login and session behavior",
-      exact: true,
-    })
-    .click();
+  await openAgentActions(page, "Login and session behavior");
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
   assert(await findingLimit.isVisible());
   assert(await findingLimit.isVisible());
@@ -436,12 +429,8 @@ try {
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 7);
-  await page
-    .getByRole("button", {
-      name: "Edit Login and session behavior",
-      exact: true,
-    })
-    .click();
+  await openAgentActions(page, "Login and session behavior");
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
   assert(await findingLimit.isVisible());
   assert.equal(await findingLimit.inputValue(), "7");
@@ -449,12 +438,8 @@ try {
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.equal(app.store.get("agent", savedAgent.id).maxFindings, 1);
-  await page
-    .getByRole("button", {
-      name: "Edit Login and session behavior",
-      exact: true,
-    })
-    .click();
+  await openAgentActions(page, "Login and session behavior");
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await choose(page.getByLabel("Run frequency"), "Manual");
   await page.locator("#save-editor").click();
@@ -494,8 +479,9 @@ try {
       },
     });
   });
+  await openAgentActions(page, "Login and session behavior");
   await page
-    .getByRole("button", { name: "Run now", exact: true })
+    .getByRole("menuitem", { name: "Run now", exact: true })
     .evaluate((button) => {
       (button as HTMLButtonElement).click();
       (button as HTMLButtonElement).click();
@@ -1337,7 +1323,7 @@ try {
     animations: "disabled",
   });
   await page.goto(app.origin + "/#agents");
-  await page.getByRole("table").waitFor();
+  await page.getByRole("list", { name: "Agents", exact: true }).waitFor();
   assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -1346,7 +1332,7 @@ try {
   );
   assert.equal(
     await page
-      .locator("table")
+      .locator(".agent-list")
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
     true,
   );
@@ -1370,10 +1356,10 @@ try {
   });
   assert(
     await page
-      .locator(".table-card")
+      .locator(".agent-list")
       .evaluate((element) => element.scrollWidth <= element.clientWidth),
   );
-  for (const button of await page.locator("table button").all()) {
+  for (const button of await page.locator(".agent-list button").all()) {
     const bounds = await button.boundingBox();
     assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
   }
@@ -1434,7 +1420,6 @@ try {
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
   assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
   assert.equal(await page.getByLabel("Run frequency").textContent(), "Manual");
-  assert.equal(await page.locator("#f-intervalMinutes").isVisible(), false);
   assert.equal(
     await page.getByRole("combobox", { name: "Project" }).textContent(),
     `${sourceProject.name} · ${sourceProject.origin}`,
@@ -1599,29 +1584,57 @@ try {
       name: `Inventory agent ${index}`,
     });
   await page.goto(app.origin + "/#agents");
-  await page
-    .getByText(`${app.store.list("agent").length} agents`, { exact: true })
-    .waitFor();
-  assert.equal(await page.locator("tbody tr").count(), 50);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".agent-list-row").length === 50,
+  );
+  assert.equal(
+    await page
+      .getByRole("list", { name: "Agents", exact: true })
+      .getByRole("listitem")
+      .count(),
+    50,
+  );
+  assert.equal(await page.locator(".agent-list-row").count(), 50);
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await page.waitForFunction(
-    () => document.querySelectorAll("tbody tr").length < 50,
+    () => document.querySelectorAll(".agent-list-row").length < 50,
   );
   await page.getByLabel("Search", { exact: true }).fill("Inventory agent 54");
-  await page.getByText("1 agent", { exact: true }).waitFor();
-  assert.equal(await page.locator("tbody tr").count(), 1);
+  await page
+    .getByRole("link", { name: "Inventory agent 54", exact: true })
+    .waitFor();
+  assert.equal(await page.locator(".agent-list-row").count(), 1);
   await choose(page.getByLabel("Filter by project"), destination.name);
   await page.getByRole("heading", { name: "No matching agents" }).waitFor();
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
-  await page
-    .getByText(`${app.store.list("agent").length} agents`, { exact: true })
-    .waitFor();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".agent-list-row").length === 50,
+  );
+  assert.equal(
+    await page
+      .getByRole("list", { name: "Agents", exact: true })
+      .getByRole("listitem")
+      .count(),
+    50,
+  );
   const search = page.getByLabel("Search", { exact: true });
   assert.equal(await search.inputValue(), "");
   await page.waitForFunction(
     () => document.activeElement?.getAttribute("aria-label") === "Search",
   );
-  await page.locator("#new-agent").click();
+  // The header's Create agent button looks the same on every page.
+  const createStyle = () =>
+    page.locator("#new-agent").evaluate((button) => {
+      const style = getComputedStyle(button);
+      return `${style.backgroundColor} ${style.color} ${style.boxShadow} ${style.borderTopWidth} ${button.getBoundingClientRect().height}`;
+    });
+  const agentsCreateStyle = await createStyle();
+  await page.goto(app.origin + "/#feed");
+  await page.locator("#new-agent").waitFor();
+  assert.equal(await createStyle(), agentsCreateStyle);
+  await page.goto(app.origin + "/#agents");
+  await page.getByLabel("Search", { exact: true }).waitFor();
+  await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
   assert.equal(await page.getByLabel("Agent name").inputValue(), "");
   await page
@@ -1647,9 +1660,8 @@ try {
   assert.equal(new URL(page.url()).hash, `#agent/${defaultAgent.id}`);
   await page.locator("#agents-nav").click();
   await page.getByLabel("Search", { exact: true }).fill(defaultAgent.name);
-  await page
-    .getByRole("button", { name: `Edit ${defaultAgent.name}`, exact: true })
-    .click();
+  await openAgentActions(page, defaultAgent.name);
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
   await scopeToggle.click();
   await waitForMotion();
@@ -1663,9 +1675,8 @@ try {
     app.store.get("agent", defaultAgent.id).rules[0]?.path,
     "/restricted",
   );
-  await page
-    .getByRole("button", { name: `Edit ${defaultAgent.name}`, exact: true })
-    .click();
+  await openAgentActions(page, defaultAgent.name);
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   assert.equal(await scopeToggle.getAttribute("aria-expanded"), "false");
   await scopeToggle.click();
   assert.equal(
@@ -1692,12 +1703,16 @@ try {
     "The mobile menu must have room for touch.",
   );
   const agentControls = await mobile
-    .locator(".table-card td:last-child button")
+    .locator(".agent-list-row > button")
     .evaluateAll((buttons) =>
       buttons.map((button) => button.getBoundingClientRect()),
     );
   assert(agentControls.every((box) => box.height >= 44 && box.width >= 44));
-  assert.equal(agentControls[0]?.top, agentControls[1]?.top);
+  assert(agentControls.length > 0);
+  assert.equal(
+    agentControls.length,
+    await mobile.locator(".agent-list-row").count(),
+  );
   await menuTrigger.click();
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "true");
   assert(
@@ -1831,12 +1846,7 @@ try {
   await mobile.setViewportSize({ width: 768, height: 900 });
   await mobile.goto(`${app.origin}/#agents`);
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
-  assert.equal(
-    await mobile
-      .locator(".table-card th:nth-child(2)")
-      .evaluate((cell) => getComputedStyle(cell).display),
-    "none",
-  );
+  assert(await mobile.locator(".agent-list-meta").first().isVisible());
   assert(
     await mobile
       .locator(".lux-sidebar")
@@ -2005,7 +2015,7 @@ try {
       await layoutPage.setViewportSize({ width, height: 844 });
       await layoutPage.emulateMedia({ colorScheme: theme });
       await layoutPage.goto(app.origin + "/#agents");
-      await layoutPage.locator("#new-agent").click();
+      await openManualAgentEditor(layoutPage);
       await layoutPage.locator("#editor").waitFor();
       await layoutPage.waitForFunction(() =>
         document

@@ -14,7 +14,8 @@ import type { RPC } from "./remote.ts";
 import { ensure, redact } from "./domain.ts";
 import type { Run, Evidence } from "./domain.ts";
 import { screenshotSchema } from "./finding-report.ts";
-import { schemas, cleanupSchema } from "./tools.ts";
+import { BrowserObservationPresenter } from "./browser-observation.ts";
+import { schemas, cleanupSchema, descriptions } from "./tools.ts";
 
 const outputDirectory = resolve(
   process.env.LUX_BROWSER_OUTPUT_DIR || "/workspace/outputs/browser",
@@ -149,10 +150,12 @@ async function main() {
     const server = new McpServer({ name: "lux-browser", version: "1.0.0" });
     const shutdown = new AbortController();
     let pendingActions: Promise<void> = Promise.resolve();
+    const browserObservations = new BrowserObservationPresenter();
     let browserStarted = process.env.LUX_BROWSER_LAZY_START !== "1";
     const perform = async (
       task: () => Promise<Evidence | unknown>,
       signal: AbortSignal,
+      full = false,
     ) => {
       try {
         ensure(
@@ -188,6 +191,10 @@ async function main() {
           await mkdir(outputDirectory, { recursive: true });
           await writeFile(artifactPath, Buffer.from(screenshot.data, "base64"));
         }
+        const presented =
+          evidence.kind === "browser" && !full
+            ? browserObservations.present(evidence)
+            : evidence;
         const content: (
           | { type: "text"; text: string }
           | { type: "image"; data: string; mimeType: string }
@@ -196,9 +203,12 @@ async function main() {
             type: "text",
             text: JSON.stringify(
               redact({
-                ...evidence,
+                ...presented,
                 observation: evidence.observation
-                  ? { ...evidence.observation, screenshot: undefined }
+                  ? {
+                      ...presented.observation,
+                      screenshot: undefined,
+                    }
                   : undefined,
                 artifactPath,
               }),
@@ -229,8 +239,7 @@ async function main() {
     server.registerTool(
       "browser",
       {
-        description:
-          "Use the isolated headless browser to test the approved target. Navigate, inspect controls, fill, click, and capture masked screenshots. Screenshot results include a saved file path. Use {{login:username}} and {{login:password}} for saved login fields. Register target cleanup before writes and verify deletion before finishing.",
+        description: descriptions.browser,
         inputSchema: schemas.browser,
       },
       (args, extra) =>
@@ -238,6 +247,27 @@ async function main() {
           async () =>
             executor.browserAction(await store.get("run", runId), args),
           extra.signal,
+        ),
+    );
+    server.registerTool(
+      "read_evidence",
+      {
+        description: descriptions.read_evidence,
+        inputSchema: schemas.read_evidence,
+      },
+      (args, extra) =>
+        perform(
+          async () => {
+            const evidence = await store.get("evidence", args.evidenceId);
+            ensure(
+              evidence.runId === runId && evidence.kind !== "trace",
+              "Evidence is outside this run.",
+              403,
+            );
+            return evidence;
+          },
+          extra.signal,
+          true,
         ),
     );
     if (localDirectory) {

@@ -253,6 +253,7 @@ export async function customerLifecycle(
             ({
               latestRun: _latestRun,
               projectName: _projectName,
+              projectOrigin: _projectOrigin,
               credentialNames: _credentialNames,
               ...record
             }) => record,

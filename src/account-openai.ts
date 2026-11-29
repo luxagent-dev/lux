@@ -1,3 +1,8 @@
+import {
+  storedProviderKey,
+  selectedProviderKey,
+  writeProviderKey,
+} from "./provider-key-storage.ts";
 import { requireProviderKeyFree } from "./provider-key-changes.ts";
 import { GoogleAgentsAPI } from "./google-provider.ts";
 import { postgresGoogleJournal } from "./google-journal.ts";
@@ -10,7 +15,7 @@ import { openAIKeySchema } from "./customer-inputs.ts";
 import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
 import { FundedAPI } from "./funded-provider.ts";
-import { seal, unseal } from "./secrets.ts";
+import { unseal } from "./secrets.ts";
 import {
   isAccountDeleted,
   requireAccountNotDeleted,
@@ -88,16 +93,11 @@ export async function openaiKeyStatus(
       updatedAt: null,
       model: MODEL,
     };
-  const row = (
-    await store.query(
-      "SELECT value IS NOT NULL AS configured,validated,updated_at,deleted_at FROM lux_openai_keys WHERE owner=$1",
-      [store.owner],
-    )
-  ).rows[0];
+  const key = await storedProviderKey(store, "openai");
   return {
-    configured: !!row?.configured && !row?.deleted_at,
-    validated: !!row?.validated && !row?.deleted_at,
-    updatedAt: row?.updated_at || null,
+    configured: key.configured,
+    validated: key.validated,
+    updatedAt: key.updatedAt,
     model: MODEL,
   };
 }
@@ -106,6 +106,8 @@ export async function accountProvider(
   cleanup = false,
   run?: Run,
   paymentMethod?: PaymentMethod,
+  providerKeyId?: string,
+  providerKeyRevision?: number,
 ) {
   function traced(api: AgentsAPI) {
     if (run)
@@ -179,7 +181,13 @@ export async function accountProvider(
   }
   const provider = modelProvider(run?.model);
   if (provider !== "openai") {
-    const key = await providerKey(store, provider, cleanup);
+    const key = await providerKey(
+      store,
+      provider,
+      cleanup,
+      run ? run.providerKeyId || "default" : providerKeyId,
+      run ? run.providerKeyRevision || 1 : providerKeyRevision,
+    );
     const api =
       provider === "google"
         ? new GoogleAgentsAPI(
@@ -232,38 +240,37 @@ export async function accountProvider(
       new AgentsAPI(process.env.OPENAI_API_KEY, cleanup ? 10000 : 30000),
     );
   }
-  const row = (
-    await store.query(
-      "SELECT value,validated,deleted_at FROM lux_openai_keys WHERE owner=$1",
-      [store.owner],
-    )
-  ).rows[0];
-  if (!row?.value || (!cleanup && (!row.validated || row.deleted_at)))
-    throw new OpenAIKeyError(
-      "openai_key_required",
-      "Save your own OpenAI key in account settings before starting a run.",
-      409,
-    );
-  return traced(
-    new AgentsAPI(
-      unseal(row.value, `${store.owner}:openai`),
-      cleanup ? 10000 : 30000,
-    ),
+  const key = await selectedProviderKey(
+    store,
+    "openai",
+    run ? run.providerKeyId || "default" : providerKeyId,
+    cleanup,
+    run ? run.providerKeyRevision || 1 : providerKeyRevision,
   );
+  return traced(new AgentsAPI(key.apiKey, cleanup ? 10000 : 30000));
 }
 export async function checkModelAccess(
   store: PostgresStore,
   model: string,
   paymentMethod?: PaymentMethod,
+  providerKeyId?: string,
+  revision?: number,
 ) {
   const provider = modelProvider(model);
   if (provider !== "openai")
     return validateProviderKey(
       provider,
-      await providerKey(store, provider),
+      await providerKey(store, provider, false, providerKeyId, revision),
       model,
     );
-  const api = await accountProvider(store, false, undefined, paymentMethod);
+  const api = await accountProvider(
+    store,
+    false,
+    undefined,
+    paymentMethod,
+    providerKeyId,
+    revision,
+  );
   try {
     await api.client.models.retrieve(model);
   } catch (error) {
@@ -272,17 +279,15 @@ export async function checkModelAccess(
 }
 
 async function requireOpenAIKeyFree(store: PostgresStore, next: string | null) {
-  const current = (
-    await store.query("SELECT value FROM lux_openai_keys WHERE owner=$1", [
-      store.owner,
-    ])
-  ).rows[0]?.value;
+  const current = await storedProviderKey(store, "openai");
   await requireProviderKeyFree(
     store,
     "openai",
-    current ? unseal(current, `${store.owner}:openai`) : null,
+    current.value ? unseal(current.value, `${store.owner}:openai`) : null,
     next,
+    current.id,
   );
+  return current;
 }
 export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
   const { apiKey } = openAIKeySchema.parse(input);
@@ -294,27 +299,21 @@ export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
     );
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
-    await requireOpenAIKeyFree(store, apiKey);
+    const current = await requireOpenAIKeyFree(store, apiKey);
     try {
       await new AgentsAPI(apiKey, 10000).client.models.list();
     } catch (error) {
       throw providerError(error, true);
     }
-    await store.query(
-      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true) ON CONFLICT(owner) DO UPDATE SET value=EXCLUDED.value,validated=true,updated_at=now()",
-      [store.owner, seal(apiKey, `${store.owner}:openai`)],
-    );
+    await writeProviderKey(store, "openai", current.id, apiKey, current.name);
     return openaiKeyStatus(store);
   });
 }
 export async function deleteOpenAIKey(store: PostgresStore) {
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
-    await requireOpenAIKeyFree(store, null);
-    await store.query(
-      "UPDATE lux_openai_keys SET value=NULL,validated=false,updated_at=now() WHERE owner=$1",
-      [store.owner],
-    );
+    const current = await requireOpenAIKeyFree(store, null);
+    await writeProviderKey(store, "openai", current.id, null, current.name);
     return openaiKeyStatus(store);
   });
 }
@@ -352,6 +351,8 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       "lux_github_installations",
       "lux_trace_secrets",
       "lux_provider_keys",
+      "lux_saved_provider_keys",
+      "lux_provider_key_defaults",
       "lux_google_journal",
       "lux_provider_resources",
       "lux_webhooks",

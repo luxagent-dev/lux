@@ -416,6 +416,9 @@ pre {
   height: 18px;
   stroke-width: 1px;
 }
+.mobile-menu-row[aria-current="page"] {
+  background: var(--color-kumo-fill);
+}
 .mobile-menu-row:hover,
 .mobile-menu-bar button:hover {
   background: var(--color-kumo-fill-hover);
@@ -449,6 +452,7 @@ pre {
   background: var(--color-kumo-base);
 }
 .quickstart-card form,
+.quickstart-dialog-content form,
 .quickstart-plan {
   display: grid;
   gap: 16px;
@@ -917,6 +921,13 @@ pre {
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
+}
+.finding-summary-badges {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .finding-summary h3,
 .finding-summary p {
@@ -1636,6 +1647,10 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   color: var(--color-kumo-subtle);
   font-size: 12px;
 }
+:root[data-mode="light"] #editor .budget-consequence,
+:root[data-mode="light"] #openai-editor label .text-kumo-subtle {
+  color: var(--color-gray-700, #404040);
+}
 :root[data-mode="light"] #openai-editor .form-error {
   color: var(--color-red-700, #b91c1c);
 }
@@ -2166,7 +2181,7 @@ textarea,
 }
 
 .control-tooltip:not([data-dismissed]):hover > [role="tooltip"],
-.control-tooltip:not([data-dismissed]):focus-within > [role="tooltip"] {
+.control-tooltip:not([data-dismissed]):has(:focus-visible) > [role="tooltip"] {
   display: block;
 }
 
@@ -3125,6 +3140,7 @@ textarea,
 }
 .mobile-menu-shell[data-view="main"] .mobile-menu-row {
   flex-shrink: 0;
+  margin-top: 0;
 }
 .review-summary {
   background: var(--color-kumo-elevated);
@@ -3618,7 +3634,7 @@ textarea,
 .finding-summary-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 16px;
 }
 
@@ -3701,6 +3717,14 @@ textarea,
 .finding-content section {
   display: grid;
   gap: 8px;
+}
+.finding-fix-first {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.finding-fix-first .repair-panel {
+  margin-bottom: 0;
 }
 .run-findings-list,
 .run-finding-detail {
@@ -4145,6 +4169,24 @@ textarea,
   background: none;
   max-width: 240px;
 }
+.fix-feed-filters .search-field {
+  width: 240px;
+}
+/* Unread dots sit in the day gutter so read and unread text share one edge. */
+.finding-reports-feed .finding-report-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.finding-reports-feed .finding-report-top .unread-dot {
+  position: absolute;
+  left: -16px;
+  right: auto;
+  top: 50%;
+  translate: 0 -50%;
+}
 .bug-feed-day {
   border-bottom: 1px solid var(--color-border);
 }
@@ -4239,17 +4281,23 @@ textarea,
   height: 16px;
   stroke-width: 1px;
 }
+/* The reproduction dialog's only footer action is its primary next step. */
+.dialog-footer .fix-review-link {
+  min-height: 36px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-weight: 500;
+  color: #171719;
+  background: #ededee;
+}
+.dialog-footer .fix-review-link:hover {
+  background: #ffffff;
+}
 .unread-dot {
-  position: absolute;
-  right: 0;
-  top: 22px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #599dff;
-}
-.bug-feed-item + .bug-feed-item .unread-dot {
-  top: 30px;
 }
 /* The existing dialog owns focus, Escape, and background inertness. */
 .lux-dialog:has(#reproduction-viewer) {
@@ -4315,6 +4363,14 @@ textarea,
   .fix-feed-filters {
     justify-content: space-between;
     min-height: 48px;
+    gap: 8px;
+  }
+  .fix-feed-filters .search-field {
+    flex: 1;
+    width: auto;
+  }
+  .finding-reports-feed .finding-report-top .unread-dot {
+    left: -11px;
   }
   .bug-feed-day-items {
     padding-left: 0;
@@ -4324,12 +4380,6 @@ textarea,
   }
   .bug-feed-item {
     padding-top: 12px;
-  }
-  .bug-feed-item .unread-dot {
-    top: 18px;
-  }
-  .bug-feed-item + .bug-feed-item .unread-dot {
-    top: 30px;
   }
   .lux-dialog:has(#reproduction-viewer) {
     top: 0;
@@ -4359,12 +4409,6 @@ textarea,
   .fix-reproduction-media video {
     max-height: 40dvh;
   }
-}
-.fix-feed-page .page-top .primary-action {
-  background: transparent;
-  color: var(--color-strong);
-  --text-color-kumo-default: var(--color-strong);
-  box-shadow: none;
 }
 body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"] {
   background: transparent;
@@ -4657,8 +4701,8 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   display: block;
   margin-top: 0;
 }
-.finding-reports-feed .finding-report-tools .unread-dot {
-  position: absolute;
+.finding-reports-feed .finding-report-meta {
+  margin-top: 8px;
 }
 @media (max-width: 1100px) {
   .finding-inbox .finding-report-footer {
@@ -5038,4 +5082,68 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.agent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--color-kumo-line);
+}
+.agent-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--color-kumo-line);
+}
+.agent-list-copy {
+  min-width: 0;
+}
+.agent-list .name {
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.agent-list-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  min-height: 20px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--color-kumo-subtle);
+  overflow-wrap: anywhere;
+}
+.agent-list-row > button {
+  min-height: 44px;
+}
+.agent-actions-menu {
+  min-width: 160px;
+  padding: 8px;
+}
+.agent-actions-menu [role="menuitem"] {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.toolbar.agent-toolbar {
+  grid-template-columns: minmax(0, 250px) 156px;
+  gap: 8px;
+  margin: 16px 0;
+}
+.compact-history-controls {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+@media (max-width: 900px) {
+  .toolbar.agent-toolbar {
+    grid-template-columns: minmax(0, 1fr) 132px;
+  }
+  .agent-list-row {
+    padding: 12px 4px;
+  }
 }

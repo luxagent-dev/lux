@@ -39,12 +39,13 @@ export function QuickStart({
   refresh,
   start,
   manual,
+  modal,
 }: {
   request: RequestFn;
   refresh: () => Promise<void>;
   start: (agentId: string) => void;
-  // Opens the full agent form. Offered while the workspace has no agents,
-  // when this card is the only way to start.
+  modal?: { open: boolean; onOpenChange: (open: boolean) => void };
+  // Opens the existing full agent form.
   manual?: () => void;
 }) {
   const [prompt, setPrompt] = useState("");
@@ -96,6 +97,7 @@ export function QuickStart({
       setProposal(undefined);
       setPrompt("");
       setValues({});
+      modal?.onOpenChange(false);
       start(saved.agent.id);
     } catch (cause) {
       setError(
@@ -108,44 +110,71 @@ export function QuickStart({
     }
   }
 
+  const closePrompt = () => {
+    if (!working) modal?.onOpenChange(false);
+  };
+  const closeReview = () => {
+    if (!working) setProposal(undefined);
+  };
+  const form = (
+    <section
+      className={modal ? "quickstart-dialog-content" : "quickstart-card"}
+      aria-label="Start a test from context"
+    >
+      <form onSubmit={prepare}>
+        <InputArea
+          label="What should Lux test?"
+          value={prompt}
+          onValueChange={setPrompt}
+          required
+          rows={3}
+          maxLength={11_500}
+          placeholder="https://example.com"
+        />
+        <div className="quickstart-actions">
+          <Button type="submit" className="primary-action" disabled={working}>
+            {working ? "Preparing test…" : "Prepare test"}
+          </Button>
+          {manual ? (
+            <Button
+              id={modal ? undefined : "new-agent"}
+              variant="ghost"
+              onClick={manual}
+              disabled={working}
+            >
+              Set up manually
+            </Button>
+          ) : null}
+        </div>
+      </form>
+      {error && !proposal ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
   return (
     <>
-      <section
-        className="quickstart-card"
-        aria-label="Start a test from context"
-      >
-        <form onSubmit={prepare}>
-          <InputArea
-            label="What should Lux test?"
-            value={prompt}
-            onValueChange={setPrompt}
-            required
-            rows={3}
-            maxLength={11_500}
-            placeholder="https://example.com"
-          />
-          <div className="quickstart-actions">
-            <Button type="submit" className="primary-action" disabled={working}>
-              {working ? "Preparing test…" : "Prepare test"}
-            </Button>
-            {manual ? (
-              <Button
-                id="new-agent"
-                variant="ghost"
-                onClick={manual}
-                disabled={working}
-              >
-                Set up manually
-              </Button>
-            ) : null}
-          </div>
-        </form>
-        {error && !proposal ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </section>
+      {modal ? (
+        <Dialog.Root
+          open={modal.open && !proposal}
+          onOpenChange={(open) => {
+            if (!open) closePrompt();
+          }}
+        >
+          <DialogFrame
+            id="quickstart-create"
+            title="Create agent"
+            onClose={closePrompt}
+            closeDisabled={working}
+          >
+            {form}
+          </DialogFrame>
+        </Dialog.Root>
+      ) : (
+        form
+      )}
       {proposal ? (
         <Dialog.Root
           open
@@ -157,7 +186,8 @@ export function QuickStart({
             id="quickstart-review"
             title="Review test plan"
             description={proposal.project.origin}
-            onClose={() => setProposal(undefined)}
+            onClose={closeReview}
+            closeDisabled={working}
             wide
             footer={
               <>

@@ -1,3 +1,4 @@
+import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import type { NativeCheck } from "./native-execution.ts";
 import type {
   RepairPlan,
@@ -163,10 +164,31 @@ export type ContractExpectation = z.infer<typeof contractExpectationSchema>;
 export const paymentMethodSchema = z.enum(["prepaid", "customer_key"]);
 export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
 export const runStartSchema = z
-  .object({ paymentMethod: paymentMethodSchema.optional() })
-  .strict();
+  .object({
+    paymentMethod: paymentMethodSchema.optional(),
+    providerKeyId: providerKeyIdSchema.optional(),
+    providerKeyRevision: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "Expected billing key revision from preflight. A changed key rejects admission.",
+      ),
+  })
+  .strict()
+  .refine(
+    (v) => v.providerKeyRevision === undefined || !!v.providerKeyId,
+    "A key revision requires its key alias.",
+  );
 
 const agentFields = {
+  providerKeyId: providerKeyIdSchema
+    .nullable()
+    .optional()
+    .describe(
+      "Saved billing key alias for this model provider. Omit or use null to follow the provider default.",
+    ),
   inputFiles: z
     .array(z.string().uuid())
     .max(4)
@@ -460,6 +482,9 @@ export const ACTIVE: RunState[] = [
   "blocked",
 ];
 export interface Run extends RecordBase {
+  providerKeyId?: string;
+  providerKeyRevision?: number;
+  providerKeyName?: string;
   execution?: "openai_hosted" | "local_worker";
   nativeCheck?: NativeCheck;
   nativeArtifactsSaved?: string;
@@ -944,7 +969,11 @@ export function overlap(a: AgentInput, b: AgentInput): boolean {
           (y) =>
             x.purpose === "test" &&
             y.purpose === "test" &&
-            x.methods.some((m) => y.methods.includes(m)) &&
+            x.methods.some(
+              (m) =>
+                !["GET", "HEAD", "OPTIONS"].includes(m) &&
+                y.methods.includes(m),
+            ) &&
             (matches(x.path.replace(/\*$/, ""), y.path) ||
               matches(y.path.replace(/\*$/, ""), x.path)),
         ),
