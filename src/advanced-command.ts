@@ -12,6 +12,34 @@ const object = (text: string) => {
 export function parseAdvancedCommand(text: string): AdvancedRequest | null {
   if (text.length > 100000) throw Error("Command is too long.");
   const value = text.trim();
+  if (/^(?:keys|key|default-key)(?:\s|$)/i.test(value)) {
+    const words = commandWords(value);
+    const command = words[0]!.toLowerCase();
+    if (command === "keys") {
+      if (words.length !== 1)
+        throw Error("Use keys to list saved billing accounts.");
+      return { method: "GET", path: "/account/provider-keys" };
+    }
+    if (command === "default-key") {
+      if (
+        words.length !== 3 ||
+        !["openai", "anthropic", "google"].includes(words[1]!)
+      )
+        throw Error("Use default-key <openai|anthropic|google> <key alias>.");
+      return {
+        method: "PUT",
+        path: "/account/provider-key-default",
+        body: { provider: words[1], id: keyAlias(words[2]!) },
+      };
+    }
+    const choice = keySelection(words);
+    if (!uuid.test(choice.reference)) return null;
+    return {
+      method: "PATCH",
+      path: `/agents/${choice.reference}`,
+      body: { providerKeyId: choice.id },
+    };
+  }
   if (/^(?:models|model|default-model|config)(?:\s|$)/i.test(value)) {
     const words = commandWords(value);
     const command = words[0]!.toLowerCase();
@@ -72,11 +100,21 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
     const settings = match[2]?.startsWith("--")
       ? (() => {
           const flags = commandWords(match[2]);
-          if (flags.length !== 2 || flags[0] !== "--model")
-            throw Error(
-              "Use launch <URL> --model <model> or launch <URL> [JSON].",
-            );
-          return { model: acceptedModel(flags[1]!) };
+          const settings: Record<string, unknown> = {};
+          for (let i = 0; i < flags.length; i += 2) {
+            const flag = flags[i],
+              v = flags[i + 1];
+            if (!v || !["--model", "--key"].includes(flag!))
+              throw Error(
+                "Use launch <URL> [--model <model>] [--key <key alias>] or launch <URL> [JSON].",
+              );
+            const field = flag === "--model" ? "model" : "providerKeyId";
+            if (settings[field] !== undefined)
+              throw Error(`Supply ${flag} once.`);
+            settings[field] =
+              flag === "--model" ? acceptedModel(v) : keyAlias(v);
+          }
+          return settings;
         })()
       : match[2]
         ? object(match[2])
@@ -109,11 +147,14 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
     if (method === "GET" && data) throw Error("GET does not accept a body.");
     return { method, path, ...(data ? { body: object(data) } : {}) };
   }
-  if (/^run(?:\s|$)/i.test(value)) {
-    const reference = value.slice(3).trim();
-    if (!reference) throw Error("Use run <agent name or ID>.");
-    if (uuid.test(reference))
-      return { method: "POST", path: `/agents/${reference}/runs`, body: {} };
+  if (/^run\s/i.test(value)) {
+    const choice = runSelection(commandWords(value));
+    if (uuid.test(choice.reference))
+      return {
+        method: "POST",
+        path: `/agents/${choice.reference}/runs`,
+        body: choice.body,
+      };
     return null;
   }
   return null;
@@ -124,12 +165,16 @@ export async function resolveAdvancedCommand(
 ): Promise<AdvancedRequest | null> {
   const parsed = parseAdvancedCommand(text);
   if (parsed) return parsed;
-  const isModel = /^model\s/i.test(text.trim());
-  if (!isModel && !/^run\s/i.test(text.trim())) return null;
-  const choice = isModel ? modelSelection(commandWords(text)) : undefined;
-  const name = (
-    choice ? choice.reference : text.trim().slice(3).trim()
-  ).toLowerCase();
+  const command = text.trim().split(/\s/, 1)[0]?.toLowerCase();
+  const isModel = command === "model",
+    isKey = command === "key";
+  if (!isModel && !isKey && command !== "run") return null;
+  const choice = isModel
+    ? modelSelection(commandWords(text))
+    : isKey
+      ? keySelection(commandWords(text))
+      : runSelection(commandWords(text));
+  const name = choice.reference.toLowerCase();
   const matches = (await agents(name)).filter(
     (agent) => agent.name.toLowerCase() === name,
   );
@@ -137,13 +182,25 @@ export async function resolveAdvancedCommand(
     throw Error("Agent not found. Use its saved name or ID.");
   if (matches.length !== 1)
     throw Error("Agent name is ambiguous. Use a unique agent ID.");
-  return choice
-    ? {
-        method: choice.model ? "PATCH" : "GET",
-        path: `/agents/${matches[0]!.id}`,
-        ...(choice.model ? { body: { model: choice.model } } : {}),
-      }
-    : { method: "POST", path: `/agents/${matches[0]!.id}/runs`, body: {} };
+  if (isModel) {
+    const model = (choice as ReturnType<typeof modelSelection>).model;
+    return {
+      method: model ? "PATCH" : "GET",
+      path: `/agents/${matches[0]!.id}`,
+      ...(model ? { body: { model } } : {}),
+    };
+  }
+  if (isKey)
+    return {
+      method: "PATCH",
+      path: `/agents/${matches[0]!.id}`,
+      body: { providerKeyId: (choice as ReturnType<typeof keySelection>).id },
+    };
+  return {
+    method: "POST",
+    path: `/agents/${matches[0]!.id}/runs`,
+    body: (choice as ReturnType<typeof runSelection>).body,
+  };
 }
 
 export function normalizeSlackCommand(text: string) {
@@ -161,4 +218,30 @@ function modelSelection(words: string[]) {
   if (!reference || reference.length > 200)
     throw Error("Supply an agent name or ID of at most 200 characters.");
   return { reference, model };
+}
+
+function keyAlias(value: string) {
+  if (!/^[a-z][a-z0-9_-]{0,39}$/.test(value))
+    throw Error("Use a saved key alias, such as acme.");
+  return value;
+}
+function keySelection(words: string[]) {
+  if (words.length < 3)
+    throw Error('Use key "agent name or ID" <key alias or reset>.');
+  return {
+    reference: words.slice(1, -1).join(" "),
+    id: words.at(-1) === "reset" ? null : keyAlias(words.at(-1)!),
+  };
+}
+function runSelection(words: string[]) {
+  const flag = words.indexOf("--key");
+  if (flag < 0) return { reference: words.slice(1).join(" "), body: {} };
+  if (flag < 2 || flag !== words.length - 2)
+    throw Error(
+      'Use run "agent name or ID" [--key <key alias>]. Supply --key once.',
+    );
+  return {
+    reference: words.slice(1, flag).join(" "),
+    body: { providerKeyId: keyAlias(words[flag + 1]!) },
+  };
 }

@@ -10,11 +10,13 @@ export async function requireProviderKeyFree(
   provider: ProviderId,
   current: string | null,
   next: string | null,
+  keyId = "default",
 ) {
   if (!current || current === next) return;
   const usesKey = (run: Run | null) =>
     !run ||
     (modelProvider(run.model) === provider &&
+      (run.providerKeyId || "default") === keyId &&
       (provider !== "openai" || runBillingMode(run) !== "prepaid"));
   const active = await store.active();
   const pending = await store.query(

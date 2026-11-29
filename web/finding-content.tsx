@@ -8,13 +8,23 @@ export function FindingContent({
   finding,
   evidence,
   evidenceExpired,
+  fix,
   children,
 }: {
   finding: Finding;
   evidence?: Evidence[];
   evidenceExpired?: boolean;
+  /** When set, the suggested fix and this fix panel lead the report. */
+  fix?: ReactNode;
   children?: ReactNode;
 }) {
+  const fixFirst = fix !== undefined;
+  const suggested = finding.suggestedFix ? (
+    <section>
+      <h3>Suggested fix</h3>
+      <p>{finding.suggestedFix}</p>
+    </section>
+  ) : null;
   return (
     <div className="finding-content">
       {finding.impact ? (
@@ -27,6 +37,12 @@ export function FindingContent({
           <StatusBadge value={finding.resolution} />
         ) : null}
       </div>
+      {fixFirst && (suggested || fix) ? (
+        <div className="finding-fix-first">
+          {suggested}
+          {fix}
+        </div>
+      ) : null}
       {evidence ? (
         <FindingEvidence
           finding={finding}
@@ -50,12 +66,7 @@ export function FindingContent({
         <h3>Steps to reproduce</h3>
         <p className="reproduction-steps">{finding.steps || "Not recorded."}</p>
       </section>
-      {finding.suggestedFix ? (
-        <section>
-          <h3>Suggested fix</h3>
-          <p>{finding.suggestedFix}</p>
-        </section>
-      ) : null}
+      {fixFirst ? null : suggested}
       {finding.verification ? (
         <section>
           <h3>Verification</h3>

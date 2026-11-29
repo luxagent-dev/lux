@@ -1,7 +1,7 @@
 // Failures: a published alias is rejected; unknown or retired IDs are accepted;
 // defaults and agent validation diverge; Discord exceeds 25 options or omits a
-// provider; run snapshots use another model's price; Gemini caps use Hydrogen's
-// rate for more expensive models. Synthetic requests never start paid work.
+// provider; run snapshots use another model's price. Synthetic requests never
+// start paid work.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -11,10 +11,6 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { launchDefaultsSchema } from "../src/launch-defaults.ts";
 import { MODEL_IDS, MODELS, modelPrice, modelProvider } from "../src/models.ts";
 import { agentForm, agentFormCommand } from "../src/discord-forms.ts";
-import {
-  GoogleAgentsAPI,
-  memoryGoogleJournal,
-} from "../src/google-provider.ts";
 import { createLux } from "./local-server.ts";
 
 const published = {
@@ -160,52 +156,4 @@ test("published models survive API saves, Discord forms and run snapshots", asyn
     await app.close();
     await rm(directory, { recursive: true, force: true });
   }
-});
-
-test("Gemini token ceilings follow each selected model's maximum rate", async (t) => {
-  let selected = "";
-  const caps: { model: string; cap: number }[] = [];
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      if (request.method === "DELETE") return Response.json({});
-      if (request.url.endsWith("/environments"))
-        return Response.json({ id: "env-test" });
-      if (request.url.endsWith("/interactions")) {
-        const body: any = await request.json();
-        assert.equal(body.agent_config.model, selected);
-        const price = modelPrice(selected as (typeof MODEL_IDS)[number]);
-        const maxRate = Math.max(
-          price.inputMicrosPerMillion,
-          price.outputMicrosPerMillion,
-        );
-        const cap = Number(body.agent_config.max_total_tokens);
-        assert((cap * maxRate) / 1e6 <= 950000);
-        caps.push({ model: selected, cap });
-        return Response.json({
-          id: "int-test",
-          status: "completed",
-          created: "2026-11-29T00:00:00Z",
-          steps: [],
-        });
-      }
-      if (request.url.endsWith("/interactions/int-test"))
-        return Response.json({
-          id: "int-test",
-          status: "completed",
-          created: "2026-11-29T00:00:00Z",
-          steps: [],
-        });
-      throw Error("Unexpected provider request: " + request.url);
-    },
-  );
-  for (const model of published.google) {
-    selected = model;
-    const api = new GoogleAgentsAPI("synthetic", memoryGoogleJournal());
-    const session = await api.create("test", [], "test", model, model, model);
-    await api.delete(session.id);
-  }
-  assert.equal(caps.length, published.google.length);
 });

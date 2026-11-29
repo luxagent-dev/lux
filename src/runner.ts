@@ -55,6 +55,7 @@ import {
   fundedRunMinutes,
 } from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
+import { BrowserObservationPresenter } from "./browser-observation.ts";
 import { modelToolResult } from "./finding-report.ts";
 import {
   traceStep,
@@ -73,6 +74,7 @@ export class Runner {
   timer?: ReturnType<typeof setInterval>;
   heartbeat?: ReturnType<typeof setInterval>;
   closing = false;
+  private browserObservations = new BrowserObservationPresenter();
   repairWorkspaces = new Map<string, RepairWorkspace>();
   publishRepair?: (run: Run, payload: RepairPayload) => Promise<RepairResult>;
   tools(run: Run) {
@@ -173,7 +175,7 @@ export class Runner {
       );
       ensure(
         !conflict,
-        `This scope overlaps with ${conflict?.snapshot.agent.name}. Stop that run or narrow the assignment.`,
+        `This scope overlaps with ${conflict?.snapshot.agent.name}. Stop run ${conflict?.id} or narrow the assignment.`,
         409,
       );
       const repair = fix && "repair" in fix ? fix.repair : undefined;
@@ -832,6 +834,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
               activeTrace.delete(run.id);
             }
           }),
+          this.browserObservations,
         );
       } catch (error) {
         result = {
@@ -1190,6 +1193,10 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         run.id,
         schemas.known_findings.parse(raw),
       );
+    if (name === "read_evidence") {
+      const { evidenceId } = schemas.read_evidence.parse(raw);
+      return { evidence: (await this.evidenceFor(run, [evidenceId]))[0] };
+    }
     if (name === "inspect_run") {
       const { evidenceIds } = schemas.inspect_run.parse(raw);
       const saved = await this.store.forRun("evidence", run.id, false);

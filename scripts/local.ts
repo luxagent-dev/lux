@@ -627,7 +627,6 @@ Use a Clerk development instance configured for localhost. For a managed relay, 
 Set LUX_PODMAN_CONNECTION to select an existing Podman connection.
 For a target on this computer, use its normal localhost URL and allow local network access in its project. The worker maps loopback URLs to this computer.
 Ctrl-C stops this app and its containers. bun run local:stop also stops containers after an interrupted session.
-bun run test:live runs two bounded paid model checks through the local API. Set LUX_LOCAL_API_TOKEN in .env.local first; it needs read, write, run, and cleanup scopes.
 Records and keys stay in .lux-local/config.json and the named Podman volumes. Back up all three together. Old SQLite files stay untouched.
 bun run test:local runs the offline local infrastructure checks. It does not need Clerk or OpenAI keys.
 The local scheduler runs only while start:local runs. Workers have independent hard time limits.`);

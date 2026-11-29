@@ -184,9 +184,8 @@ export async function verifyApiTokenJourney({
         .getByRole("heading", { name: "Agents", exact: true })
         .waitFor();
       await settings("Provider keys");
-      await page
-        .getByLabel("OpenAI API key", { exact: true })
-        .fill("sk-test-browser-openai");
+      await page.getByLabel("Key name", { exact: true }).fill("Personal");
+      await page.getByLabel(/OpenAI API key/).fill("sk-test-browser-openai");
       await page
         .getByRole("button", { name: "Validate and save", exact: true })
         .click();

@@ -25,7 +25,7 @@ const feed: BugFeedResult = {
 const directory = await mkdtemp(join(tmpdir(), "lux-feed-hydration-"));
 await build({
   stdin: {
-    contents: `import React from 'react';import{renderToString}from'react-dom/server';import{BugFeed}from ${JSON.stringify(resolve("web/bug-feed.tsx"))};export function render(feed){return renderToString(React.createElement(BugFeed,{request:async()=>feed,search:'',projectId:'',runs:[],initialFeed:feed}))}`,
+    contents: `import React from 'react';import{renderToString}from'react-dom/server';import{BugFeed,initialFixFeedView}from ${JSON.stringify(resolve("web/bug-feed.tsx"))};export function render(feed){return renderToString(React.createElement(BugFeed,{request:async()=>feed,view:initialFixFeedView,setView:()=>{},initialFeed:feed}))}`,
     resolveDir: process.cwd(),
     loader: "tsx",
   },
@@ -39,7 +39,7 @@ const markup = renderer.default.render(feed);
 
 await build({
   stdin: {
-    contents: `import React from 'react';import{hydrateRoot}from'react-dom/client';import{BugFeed}from ${JSON.stringify(resolve("web/bug-feed.tsx"))};const feed=${JSON.stringify(feed)};window.hydrationErrors=[];hydrateRoot(document.getElementById('root'),React.createElement(BugFeed,{request:async()=>feed,search:'',projectId:'',runs:[],initialFeed:feed}),{onRecoverableError:e=>window.hydrationErrors.push(e.message)});`,
+    contents: `import React from 'react';import{hydrateRoot}from'react-dom/client';import{BugFeed,initialFixFeedView}from ${JSON.stringify(resolve("web/bug-feed.tsx"))};const feed=${JSON.stringify(feed)};window.hydrationErrors=[];hydrateRoot(document.getElementById('root'),React.createElement(BugFeed,{request:async()=>feed,view:initialFixFeedView,setView:()=>{},initialFeed:feed}),{onRecoverableError:e=>window.hydrationErrors.push(e.message)});`,
     resolveDir: process.cwd(),
     loader: "tsx",
   },

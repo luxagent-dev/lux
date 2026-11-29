@@ -1,0 +1,111 @@
+{
+  "contract": "Populated workspaces show compact agent rows; Create agent reveals the existing planning form. Empty workspaces keep the inline form.",
+  "transitions": [
+    [
+      "closed",
+      "Create agent",
+      "workspace populated",
+      "prompt",
+      "keep draft; focus prompt"
+    ],
+    [
+      "prompt",
+      "close / Escape",
+      "not preparing",
+      "closed",
+      "keep draft; return focus to Create agent"
+    ],
+    [
+      "prompt",
+      "Prepare test",
+      "valid prompt; not working",
+      "preparing",
+      "existing plan request once"
+    ],
+    [
+      "preparing",
+      "success",
+      "current request",
+      "review",
+      "replace prompt dialog with existing review"
+    ],
+    [
+      "preparing",
+      "failure",
+      "current request",
+      "prompt",
+      "retain draft and expose retry"
+    ],
+    [
+      "review",
+      "cancel / Escape",
+      "not saving",
+      "prompt",
+      "retain original prompt"
+    ],
+    [
+      "review",
+      "Start run",
+      "credentials complete; not saving",
+      "saving",
+      "existing approve operation"
+    ],
+    [
+      "saving",
+      "success",
+      "saved agent",
+      "closed",
+      "clear draft; refresh; existing guarded start"
+    ],
+    [
+      "saving",
+      "failure",
+      "current request",
+      "review",
+      "retain review and credentials"
+    ],
+    [
+      "prompt",
+      "Set up manually",
+      "not working",
+      "closed",
+      "existing editor; preserve planning draft"
+    ],
+    [
+      "menu closed",
+      "Actions / Enter",
+      "row available",
+      "menu open",
+      "Kumo keyboard menu"
+    ],
+    ["menu open", "Escape", "always", "menu closed", "return focus to Actions"],
+    [
+      "menu open",
+      "Run now",
+      "no active run or global start",
+      "checking",
+      "existing guarded start; visible progress"
+    ],
+    [
+      "menu open",
+      "Open run / Edit",
+      "existing rules",
+      "menu closed",
+      "navigate / existing editor"
+    ]
+  ],
+  "failures": [
+    "duplicate starts",
+    "hidden progress",
+    "draft lost on close",
+    "nested dialogs steal focus",
+    "review close while saving",
+    "long names clipped",
+    "project filter overflows",
+    "single-page Refresh removed",
+    "multiple pages inaccessible",
+    "history retry loses query",
+    "bounded and unbounded disagree",
+    "empty workspace requires extra click"
+  ]
+}
