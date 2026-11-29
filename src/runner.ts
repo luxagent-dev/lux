@@ -1190,6 +1190,10 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         run.id,
         schemas.known_findings.parse(raw),
       );
+    if (name === "read_evidence") {
+      const { evidenceId } = schemas.read_evidence.parse(raw);
+      return { evidence: (await this.evidenceFor(run, [evidenceId]))[0] };
+    }
     if (name === "inspect_run") {
       const { evidenceIds } = schemas.inspect_run.parse(raw);
       const saved = await this.store.forRun("evidence", run.id, false);

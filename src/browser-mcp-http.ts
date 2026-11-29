@@ -7,7 +7,12 @@ import {
   CallToolRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-const allowed = new Set(["browser", "register_cleanup", "verify_cleanup"]);
+const allowed = new Set([
+  "browser",
+  "read_evidence",
+  "register_cleanup",
+  "verify_cleanup",
+]);
 export function browserMcpHTTP(
   client: Pick<Client, "listTools" | "callTool">,
   token: string,

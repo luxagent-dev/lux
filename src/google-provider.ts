@@ -852,7 +852,12 @@ export class GoogleAgentsAPI extends AgentsAPI {
         allowed_tools: [
           {
             mode: "auto",
-            tools: ["browser", "register_cleanup", "verify_cleanup"],
+            tools: [
+              "browser",
+              "read_evidence",
+              "register_cleanup",
+              "verify_cleanup",
+            ],
           },
         ],
       });
