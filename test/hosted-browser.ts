@@ -1090,7 +1090,9 @@ async function verify() {
   await page
     .getByRole("heading", { name: "Provider keys", exact: true })
     .waitFor();
-  await page.getByText(/Validation checks access to gpt-6.2-sol\./).waitFor();
+  await page
+    .getByText("Usage is billed to your OpenAI account.", { exact: true })
+    .waitFor();
   assert.equal(
     (await pool.query("SELECT 1 FROM lux_jobs WHERE owner=$1", [owner]))
       .rowCount,
