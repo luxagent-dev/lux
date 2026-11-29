@@ -249,7 +249,8 @@ export function Repairs({
                   ))}
                 </select>
                 <span className="hint">
-                  Public repositories only. Up to 3 automatic fixes per day.
+                  Public repositories only. Fixes run in a hosted sandbox
+                  without saved credentials. Up to 3 per day.
                 </span>
               </label>
               <Collapsible.Root>

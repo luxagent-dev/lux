@@ -108,10 +108,16 @@ export async function prepareRepair(
       409,
     );
   }
+  // Fix runs execute the repository's own install, build and test scripts.
+  // They run only in a provider-hosted sandbox and carry no saved secrets:
+  // no project or MCP credentials, API tokens, input files or test logins.
   const snapshot: Snapshot = {
-    project,
+    project: { ...project, credentialEnv: "", mcps: [] },
     agent: {
       ...source.snapshot.agent,
+      execution: "openai_hosted",
+      apiCredentials: undefined,
+      inputFiles: undefined,
       mode: "first",
       intervalMinutes: 0,
       cronExpression: undefined,

@@ -117,7 +117,7 @@ Lux can open a draft pull request that fixes a confirmed bug. Set this up per pr
    - **Check scripts**: scripts that must pass after the fix (default `test`).
    - **Source folders**: folders the fix may change (default `src`).
 
-The repository needs a committed `package-lock.json` or `pnpm-lock.yaml`, and Playwright as a dev dependency. Lux first writes `scripts/lux-regression.mts`, a browser check that must fail before the fix and pass after it. It then opens a draft PR with before and after recordings. Lux never merges.
+Fixes always run in your model provider's hosted sandbox, never on a local worker, and without the project's saved credentials, API tokens, test logins or input files. That's because they run the repository's own install, build and test scripts. The repository needs a committed `package-lock.json` or `pnpm-lock.yaml`, and Playwright as a dev dependency. Lux first writes `scripts/lux-regression.mts`, a browser check that must fail before the fix and pass after it. It then opens a draft PR with before and after recordings. Lux never merges.
 
 ## Hosted deployment
 

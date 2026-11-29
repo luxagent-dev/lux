@@ -22,5 +22,6 @@ Areas of particular interest:
 - escaping an agent's scope, or reaching private or metadata network addresses from hosted runs
 - exposure of saved keys, vault values, cookies, or generated passwords
 - worker credentials that grant more than run-scoped access
+- draft-fix runs reaching saved secrets: they run repository scripts and must receive none
 
 Only test against your own deployment or local instance. Do not test the hosted service in ways that affect other users.
