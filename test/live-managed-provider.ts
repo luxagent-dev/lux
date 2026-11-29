@@ -14,7 +14,7 @@ import { reconcileVanillaRun } from "../src/vanilla.ts";
 import { runCost } from "../src/costs.ts";
 import { accountProvider } from "../src/account-openai.ts";
 const provider = process.argv[2] || "anthropic";
-assert.equal(provider, "anthropic");
+assert(["anthropic", "google"].includes(provider));
 const budgetCents = Number(process.env.LUX_LIVE_ALLOWANCE_CENTS);
 assert(
   Number.isInteger(budgetCents) && budgetCents > 5 && budgetCents <= 100,
@@ -128,10 +128,14 @@ const receipt: Record<string, unknown> = {
 };
 let runId: string | undefined;
 try {
-  const key = process.env.ANTHROPIC_API_KEY!;
+  const key = (
+    provider === "google"
+      ? process.env.GEMINI_API_KEY
+      : process.env.ANTHROPIC_API_KEY
+  )!;
   assert(key);
   assert.equal(
-    (await api("PUT", "/account/provider-keys/anthropic", { apiKey: key }))
+    (await api("PUT", `/account/provider-keys/${provider}`, { apiKey: key }))
       .status,
     200,
   );
@@ -144,9 +148,9 @@ try {
     agentSchema.parse({
       projectId: project.id,
       name: "Find the counter defect",
-      model: "claude-sonnet-5-5",
+      model: provider === "google" ? "gemini-4-hydrogen" : "claude-sonnet-5-5",
       maxCostCents: budgetCents,
-      maxMinutes: 1,
+      maxMinutes: provider === "google" ? 3 : 1,
       maxActions: 12,
       maxFindings: 1,
       task: `Use the configured Lux browser to visit ${origin}/target. The page promises that Increment adds one. Click it once and inspect the count. Report the reproducible defect, save a screenshot, and finish immediately. Do not inspect any other page.`,
@@ -162,10 +166,19 @@ try {
   assert.equal(start.status, 201, JSON.stringify(started));
   assert(runId, JSON.stringify(started));
   receipt.runId = runId;
-  const deadline = Date.now() + 300000;
+  const deadline = Date.now() + (provider === "google" ? 360000 : 300000);
   let last = "";
   while (Date.now() < deadline) {
-    await reconcileVanillaRun(store, runId);
+    try {
+      await reconcileVanillaRun(store, runId);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !["TimeoutError", "APIConnectionTimeoutError"].includes(error.name)
+      )
+        throw error;
+      receipt.readTimeouts = Number(receipt.readTimeouts || 0) + 1;
+    }
     const run = await store.get("run", runId);
     if (run.state !== last) {
       console.log(
@@ -215,13 +228,18 @@ try {
 } catch (e) {
   receipt.passed = false;
   receipt.error = redact(e instanceof Error ? e.message : String(e), [
-    process.env.ANTHROPIC_API_KEY || "",
+    (provider === "google"
+      ? process.env.GEMINI_API_KEY
+      : process.env.ANTHROPIC_API_KEY) || "",
   ]);
   process.exitCode = 1;
 } finally {
   if (runId) {
     let run = await store.get("run", runId);
-    if (!["completed", "stopped", "failed"].includes(run.state)) {
+    if (
+      !["completed", "stopped", "failed"].includes(run.state) &&
+      !run.completedAt
+    ) {
       if (!["stopping", "cleaning"].includes(run.state))
         await store.update("run", runId, {
           state: "stopping",

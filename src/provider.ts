@@ -56,6 +56,7 @@ export class AgentsAPI {
   }
   readImage?: (evidenceId: string) => Promise<unknown>;
   observe?: (session: ManagedSession, final: boolean) => Promise<void>;
+  sessionPrepared?: (session: ManagedSession) => Promise<void>;
   constructor(key?: string, timeout = 30000) {
     this.client = new OpenAI({
       apiKey: key || "missing",
@@ -150,6 +151,7 @@ export class AgentsAPI {
     userInstructions?: string,
     access?: {
       clis?: CliId[];
+      browserMinutes?: number;
       policy?: Parameters<typeof nativePolicyError>[0];
       credentials: Record<string, string>;
       vaultIds?: string[];

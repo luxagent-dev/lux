@@ -1,3 +1,4 @@
+import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import type { Storage } from "./storage.ts";
 import { Store } from "./sqlite-store.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -19,6 +20,15 @@ const outputDirectory = resolve(
   process.env.LUX_BROWSER_OUTPUT_DIR || "/workspace/outputs/browser",
 );
 async function main() {
+  // Provider images may use Node 22, which does not enable proxy-aware fetch
+  // through NODE_USE_ENV_PROXY. Control RPCs use the sandbox's egress proxy.
+  if (
+    process.env.HTTPS_PROXY ||
+    process.env.HTTP_PROXY ||
+    process.env.https_proxy ||
+    process.env.http_proxy
+  )
+    setGlobalDispatcher(new EnvHttpProxyAgent());
   if (process.argv.includes("--check")) {
     await mkdir(outputDirectory, { recursive: true });
     let browser;
@@ -97,8 +107,12 @@ async function main() {
       ? await store.get("run", runId)
       : await rpc<Run>(
           "store",
-          startup.ready ? "bootstrap" : "get",
-          startup.ready ? [] : ["run", runId],
+          startup.ready && process.env.LUX_BROWSER_LAZY_START !== "1"
+            ? "bootstrap"
+            : "get",
+          startup.ready && process.env.LUX_BROWSER_LAZY_START !== "1"
+            ? []
+            : ["run", runId],
         );
     if (process.env.LUX_TEST_USERNAME && process.env.LUX_TEST_PASSWORD)
       executor.login = {
@@ -135,6 +149,7 @@ async function main() {
     const server = new McpServer({ name: "lux-browser", version: "1.0.0" });
     const shutdown = new AbortController();
     let pendingActions: Promise<void> = Promise.resolve();
+    let browserStarted = process.env.LUX_BROWSER_LAZY_START !== "1";
     const perform = async (
       task: () => Promise<Evidence | unknown>,
       signal: AbortSignal,
@@ -146,11 +161,15 @@ async function main() {
             executor.redact(startup.error || "Browser startup failed."),
           503,
         );
-        const operation = pendingActions.then(() =>
-          Effect.runPromise(executionTask(task), {
+        const operation = pendingActions.then(async () => {
+          if (!browserStarted && connection) {
+            await rpc("store", "bootstrap", []);
+            browserStarted = true;
+          }
+          return Effect.runPromise(executionTask(task), {
             signal: AbortSignal.any([signal, shutdown.signal]),
-          }),
-        );
+          });
+        });
         pendingActions = operation.then(
           () => undefined,
           () => undefined,

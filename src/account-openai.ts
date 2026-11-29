@@ -1,3 +1,5 @@
+import { GoogleAgentsAPI } from "./google-provider.ts";
+import { postgresGoogleJournal } from "./google-journal.ts";
 import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
 import { modelProvider, PROVIDERS } from "./models.ts";
 import { providerKey, validateProviderKey } from "./account-provider-keys.ts";
@@ -171,10 +173,15 @@ export async function accountProvider(
   }
   const provider = modelProvider(run?.model);
   if (provider !== "openai") {
-    const api = new AnthropicAgentsAPI(
-      await providerKey(store, provider, cleanup),
-      cleanup ? 10000 : 30000,
-    );
+    const key = await providerKey(store, provider, cleanup);
+    const api =
+      provider === "google"
+        ? new GoogleAgentsAPI(
+            key,
+            postgresGoogleJournal(store),
+            cleanup ? 10000 : 30000,
+          )
+        : new AnthropicAgentsAPI(key, cleanup ? 10000 : 30000);
     if (run?.sessionAttempt)
       api.resources = {
         remember: async (kind, id) => {
@@ -353,6 +360,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       "lux_github_installations",
       "lux_trace_secrets",
       "lux_provider_keys",
+      "lux_google_journal",
       "lux_provider_resources",
       "lux_webhooks",
       "lux_linear_connections",

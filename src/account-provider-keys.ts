@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GoogleAgentsAPI, memoryGoogleJournal } from "./google-provider.ts";
 import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
 import { PROVIDERS, type ProviderId } from "./models.ts";
 import { ensure, UserError } from "./domain.ts";
@@ -7,7 +8,7 @@ import type { PostgresStore } from "./postgres.ts";
 export const providerKeySchema = z
   .object({ apiKey: z.string().trim().min(1).max(512) })
   .strict();
-export const providerIdSchema = z.enum(["anthropic"]);
+export const providerIdSchema = z.enum(["anthropic", "google"]);
 export async function providerKeyStatus(
   store: PostgresStore,
   provider: ProviderId,
@@ -45,9 +46,15 @@ export async function providerKey(
 export async function validateProviderKey(
   provider: ProviderId,
   key: string,
-  model = "claude-sonnet-5-5",
+  model = provider === "google" ? "gemini-4-hydrogen" : "claude-sonnet-5-5",
 ) {
   try {
+    if (provider === "google") {
+      const api = new GoogleAgentsAPI(key, memoryGoogleJournal(), 10000);
+      await api.request("/models/" + encodeURIComponent(model));
+      await api.request("/environments?page_size=1");
+      return;
+    }
     const api = new AnthropicAgentsAPI(key, 10000);
     await api.anthropic.models.retrieve(model);
     await api.anthropic.beta.sessions.list({ limit: 1 });
