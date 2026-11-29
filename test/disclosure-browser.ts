@@ -7,6 +7,7 @@ import { chromium, type Page } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { COST_LIMIT_OVERAGE, COST_LIMIT_STOP } from "../src/run-cost-copy.ts";
+import { openManualAgentEditor } from "./agent-actions.ts";
 
 // Every disclosure in the workspace uses the same row: a full-width button
 // with its label on the left and a chevron on the right. The browser's
@@ -91,8 +92,7 @@ try {
       colorScheme: "dark",
     });
     await page.goto(app.origin + "/#agents");
-    await page.locator("#new-agent").click();
-    await page.locator("#editor").waitFor({ state: "visible" });
+    await openManualAgentEditor(page);
     assert(await page.getByText(COST_LIMIT_STOP, { exact: true }).isVisible());
     assert(
       await page.getByText(COST_LIMIT_OVERAGE, { exact: true }).isVisible(),
