@@ -69,6 +69,7 @@ export interface State {
   ready?: boolean;
   csrf: string;
   model: string;
+  defaultModel?: string;
   keyPresent: boolean;
   providerKeys?: Record<
     string,

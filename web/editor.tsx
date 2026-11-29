@@ -42,7 +42,7 @@ import {
 } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
 import { previewSchedule } from "../src/schedule.ts";
-import { DEFAULT_MODEL, type ModelId } from "../src/models.ts";
+import type { ModelId } from "../src/models.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -62,7 +62,7 @@ type ScopeRow = {
 };
 
 type Draft = {
-  model: ModelId;
+  model?: ModelId;
   projectId: string;
   projectOrigin: string;
   projectName: string;
@@ -149,7 +149,8 @@ function draftFor(editor: EditorState, state: State): Draft {
     })),
   );
   return {
-    model: source?.model || DEFAULT_MODEL,
+    // A new agent omits its model so the account default applies.
+    model: source?.model,
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
     projectOrigin: "",

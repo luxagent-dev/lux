@@ -1,4 +1,12 @@
-import { PROVIDERS, type ProviderId } from "../src/models.ts";
+import {
+  DEFAULT_MODEL,
+  MODEL_IDS,
+  MODELS,
+  PROVIDERS,
+  modelProvider,
+  type ModelId,
+  type ProviderId,
+} from "../src/models.ts";
 import { PagedHistory } from "./history.tsx";
 import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
 import {
@@ -21,7 +29,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Loader } from "@cloudflare/kumo/components/loader";
-import "@cloudflare/kumo/components/select";
+import { Select } from "@cloudflare/kumo/components/select";
 import type { Run, PaymentMethod } from "../src/domain.ts";
 import type {
   Account,
@@ -628,6 +636,9 @@ export function WorkspaceDialog({
   const [concurrent, setConcurrent] = useState("");
   const [minutes, setMinutes] = useState("");
   const [retentionDays, setRetentionDays] = useState("30");
+  const [defaultModel, setDefaultModel] = useState<ModelId>(
+    (state.defaultModel as ModelId | undefined) || DEFAULT_MODEL,
+  );
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     if (!state.hosted) return;
@@ -679,6 +690,28 @@ export function WorkspaceDialog({
         cause instanceof Error
           ? cause.message
           : "Could not save evidence retention.",
+      );
+    }
+  };
+  const saveDefaultModel = async (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    try {
+      // PUT replaces all launch defaults, so keep the other saved fields.
+      const saved = await request<Record<string, unknown>>(
+        "/api/account/launch-defaults",
+      );
+      await request("/api/account/launch-defaults", "PUT", {
+        ...saved,
+        model: defaultModel,
+      });
+      await refresh();
+      notify("Default model saved.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not save default model.",
       );
     }
   };
@@ -769,6 +802,33 @@ export function WorkspaceDialog({
               operator for a higher allowance.
             </p>
             <Button type="submit">Save limits</Button>
+          </form>
+        ) : null}
+        {state.hosted ? (
+          <form
+            className="workspace-model-form"
+            onSubmit={(event) => void saveDefaultModel(event)}
+          >
+            <h3>Default model</h3>
+            <p>
+              New agents use this model unless you choose another one. Existing
+              agents keep their model. Save a key for the provider before you
+              start a run.
+            </p>
+            <div className="field-row">
+              <Select
+                label="Default model"
+                value={defaultModel}
+                onValueChange={(value) => setDefaultModel(value as ModelId)}
+                items={Object.fromEntries(
+                  MODEL_IDS.map((id) => [
+                    id,
+                    `${MODELS[id].name} (${PROVIDERS[modelProvider(id)]})`,
+                  ]),
+                )}
+              />
+            </div>
+            <Button type="submit">Save default model</Button>
           </form>
         ) : null}
         {state.hosted ? (
