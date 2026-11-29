@@ -1,3 +1,4 @@
+import { RateLimitError } from "./request-rates.ts";
 import {
   providerIdSchema,
   providerKeyStatus,
@@ -253,7 +254,8 @@ export function failure(error: unknown) {
   return Response.json(
     {
       ...(cause instanceof OpenAIKeyError ||
-      cause instanceof DatabaseMigrationError
+      cause instanceof DatabaseMigrationError ||
+      cause instanceof RateLimitError
         ? { code: cause.code }
         : {}),
       error: serverFailure
@@ -262,7 +264,15 @@ export function failure(error: unknown) {
           ? validationError(cause)
           : redact((cause as Error).message),
     },
-    { status, headers: { "Cache-Control": "no-store" } },
+    {
+      status,
+      headers: {
+        "Cache-Control": "no-store",
+        ...(cause instanceof RateLimitError
+          ? { "Retry-After": String(cause.retryAfter) }
+          : {}),
+      },
+    },
   );
 }
 export async function hostedAPI(
