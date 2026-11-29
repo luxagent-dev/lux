@@ -45,6 +45,32 @@ export function Repairs({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [costDollars, setCostDollars] = useState<string>();
+  const [repositories, setRepositories] = useState<string[]>([]);
+  const installationId =
+    settings?.installationId || installations[0]?.installation_id;
+  useEffect(() => {
+    let current = true;
+    setRepositories([]);
+    if (!installationId) return;
+    void request<{ repositories: { full_name: string }[] }>(
+      "/api/reviews/repositories",
+      "POST",
+      { installationId, page: 1 },
+    )
+      .then((value) => {
+        if (current)
+          setRepositories(value.repositories.map((r) => r.full_name));
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [installationId, request]);
+  const list = (value: string) =>
+    value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
   const load = async () => {
     const value = await request<Status>(`/api/projects/${projectId}/repairs`);
     setStatus(value);
@@ -158,9 +184,8 @@ export function Repairs({
                   request(`/api/projects/${projectId}/repairs`, "PUT", {
                     ...settings,
                     maxCostCents: Math.round(Number(costDollars) * 100),
-                    installationId:
-                      settings.installationId ||
-                      installations[0]?.installation_id,
+                    installationId,
+                    buildScript: settings.buildScript || undefined,
                   }),
                 );
               }}
@@ -200,6 +225,86 @@ export function Repairs({
                   </select>
                 </label>
               ) : null}
+              <label className="repair-account">
+                Repository
+                <select
+                  value={settings.repository || ""}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      repository: event.target.value || undefined,
+                    })
+                  }
+                >
+                  <option value="">Choose a repository</option>
+                  {[
+                    ...new Set([
+                      ...(settings.repository ? [settings.repository] : []),
+                      ...repositories,
+                    ]),
+                  ].map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                <span className="hint">
+                  Public repositories only. Fixes run in a hosted sandbox
+                  without saved credentials. Up to 3 per day.
+                </span>
+              </label>
+              <Collapsible.Root>
+                <Collapsible.DefaultTrigger>
+                  Build and checks
+                </Collapsible.DefaultTrigger>
+                <Collapsible.DefaultPanel>
+                  <div className="repair-limits">
+                    <Input
+                      label="Start script"
+                      description="Serves the app on the PORT environment variable."
+                      value={settings.startScript}
+                      onChange={(event) =>
+                        setSettings({
+                          ...settings,
+                          startScript: event.target.value,
+                        })
+                      }
+                    />
+                    <Input
+                      label="Build script (optional)"
+                      value={settings.buildScript || ""}
+                      onChange={(event) =>
+                        setSettings({
+                          ...settings,
+                          buildScript: event.target.value,
+                        })
+                      }
+                    />
+                    <Input
+                      label="Check scripts"
+                      description="Comma-separated. Each must pass after the fix."
+                      value={settings.checkScripts.join(", ")}
+                      onChange={(event) =>
+                        setSettings({
+                          ...settings,
+                          checkScripts: list(event.target.value),
+                        })
+                      }
+                    />
+                    <Input
+                      label="Source folders"
+                      description="Comma-separated folders the fix may change."
+                      value={settings.sourcePaths.join(", ")}
+                      onChange={(event) =>
+                        setSettings({
+                          ...settings,
+                          sourcePaths: list(event.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                </Collapsible.DefaultPanel>
+              </Collapsible.Root>
               <div className="repair-limits">
                 <Input
                   label="Minutes per fix"
@@ -225,9 +330,6 @@ export function Repairs({
                   onChange={(event) => setCostDollars(event.target.value)}
                 />
               </div>
-              <p className="hint">
-                gholtzap/hexmix · Up to 3 automatic fixes per day.
-              </p>
               <div className="actions">
                 <Button type="submit" variant="secondary" disabled={busy}>
                   Save fix settings
