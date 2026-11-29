@@ -28,6 +28,23 @@ export type BugFeedResult = {
   pageSize: number;
   projects?: { id: string; name: string; origin: string }[];
 };
+type FeedState =
+  | { state: "loading"; key: string; projects?: BugFeedResult["projects"] }
+  | { state: "ready" | "refreshing"; key: string; feed: BugFeedResult }
+  | {
+      state: "error";
+      key: string;
+      message: string;
+      projects?: BugFeedResult["projects"];
+    };
+function feedProjects(value: FeedState) {
+  return "feed" in value ? value.feed.projects : value.projects;
+}
+function beginFeedRequest(value: FeedState, key: string): FeedState {
+  return value.key === key && "feed" in value
+    ? { state: "refreshing", key, feed: value.feed }
+    : { state: "loading", key, projects: feedProjects(value) };
+}
 export function BugFeed({
   request,
   view,
@@ -44,17 +61,23 @@ export function BugFeed({
   initialFeed?: BugFeedResult;
 }) {
   const { query, site, page, status, showSearch } = view;
-  const [feed, setFeed] = useState<BugFeedResult | undefined>(() =>
-    !query && !site && page === 1 && status === "needs_review"
-      ? initialFeed
-      : undefined,
+  const key = JSON.stringify([query, site, page, status]);
+  const [response, setResponse] = useState<FeedState>(() =>
+    initialFeed && !query && !site && page === 1 && status === "needs_review"
+      ? { state: "ready", key, feed: initialFeed }
+      : { state: "loading", key },
   );
+  const feed =
+    response.key === key && "feed" in response ? response.feed : undefined;
+  const error =
+    response.key === key && response.state === "error" ? response.message : "";
+  const projects = feedProjects(response);
   const [retry, setRetry] = useState(0);
-  const [error, setError] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const searchVisible = showSearch || query !== "";
   useEffect(() => {
     let current = true;
+    setResponse((value) => beginFeedRequest(value, key));
     const timer = window.setTimeout(() => {
       void request<BugFeedResult>("/api/findings/search", "POST", {
         actionableOnly: true,
@@ -65,23 +88,26 @@ export function BugFeed({
         pageSize: 20,
       })
         .then((value) => {
-          if (current) {
-            setFeed(value);
-            setError("");
-          }
+          if (current) setResponse({ state: "ready", key, feed: value });
         })
         .catch((cause) => {
           if (current)
-            setError(
-              cause instanceof Error ? cause.message : "Could not load fixes.",
-            );
+            setResponse((value) => ({
+              state: "error",
+              key,
+              projects: feedProjects(value),
+              message:
+                cause instanceof Error
+                  ? cause.message
+                  : "Could not load fixes.",
+            }));
         });
     }, 200);
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [request, query, site, status, revision, page, retry]);
+  }, [request, query, site, status, revision, page, retry, key]);
   function filter(change: Partial<FixFeedView>) {
     setView((current) => ({ ...current, ...change, page: 1 }));
   }
@@ -118,7 +144,7 @@ export function BugFeed({
             items={{
               "": "All sites",
               ...Object.fromEntries(
-                (feed?.projects || []).map((p) => [
+                (projects || []).map((p) => [
                   p.id,
                   failureSurface(p.origin).label.replace(/\/$/, ""),
                 ]),

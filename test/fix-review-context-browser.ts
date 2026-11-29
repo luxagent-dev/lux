@@ -9,7 +9,7 @@ import { seedRunState } from "./run-fixture.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { repairSettingsSchema } from "../src/repair-plan.ts";
 import { checkPage } from "./ui-audit.ts";
-import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import { reviewBoxlessControlContrast } from "./ui-contrast.ts";
 
 // Failure cases: lost search/site/status/page, the wrong return destination,
 // restoration before results exist, collapsed date groups, lost keyboard focus,
@@ -110,53 +110,9 @@ try {
       const audit = async (state: string) => {
         await page.mouse.move(0, 0);
         const report = await checkPage(page, policy);
-        const contrastProof = [];
-        const top = await page.evaluate(() => window.scrollY);
-        for (const finding of report.findings) {
-          if (
-            finding.rule !== "text-contrast" ||
-            finding.status !== "unresolved"
-          )
-            continue;
-          const label = page.locator(finding.selector);
-          const inherited = await label.evaluate((el) => {
-            const style = getComputedStyle(el);
-            return (
-              el.parentElement?.tagName === "BUTTON" &&
-              style.display === "contents" &&
-              style.color === getComputedStyle(el.parentElement).color &&
-              style.opacity === "1" &&
-              style.filter === "none" &&
-              style.mixBlendMode === "normal" &&
-              style.textShadow === "none" &&
-              style.backgroundImage === "none"
-            );
-          });
-          if (!inherited) continue;
-          // Kumo's boxless label can be partly under mobile navigation while
-          // scrolling. Bring its real button into view and measure that same
-          // inherited text color with the existing opaque/unobstructed proof.
-          const parent = finding.selector.slice(
-            0,
-            finding.selector.lastIndexOf(" > "),
-          );
-          await label
-            .locator("..")
-            .evaluate((button) =>
-              button.scrollIntoView({ block: "center", behavior: "instant" }),
-            );
-          const measured = await reviewUnmeasuredContrast(page, [
-            { ...finding, selector: parent },
-          ]);
-          contrastProof.push({
-            selector: finding.selector,
-            button: parent,
-            measured,
-          });
-        }
-        await page.evaluate(
-          (top) => window.scrollTo({ top, behavior: "instant" }),
-          top,
+        const contrastProof = await reviewBoxlessControlContrast(
+          page,
+          report.findings,
         );
         receipts.push({ width, colorScheme, state, ...report, contrastProof });
         await writeFile(`${output}/ui.json`, JSON.stringify(receipts, null, 2));
