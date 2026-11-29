@@ -10,6 +10,10 @@ import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
 import { FundedAPI } from "./funded-provider.ts";
 import { seal, unseal } from "./secrets.ts";
+import {
+  isAccountDeleted,
+  requireAccountNotDeleted,
+} from "./account-status.ts";
 import { MODEL, UserError, ensure } from "./domain.ts";
 import type { Run, PaymentMethod } from "./domain.ts";
 import { runBillingMode, selectedPaymentMethod } from "./prepaid.ts";
@@ -290,16 +294,7 @@ export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
       422,
     );
   return store.transaction(async () => {
-    ensure(
-      !(
-        await store.query(
-          "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-          [store.owner],
-        )
-      ).rowCount,
-      "Account is deleted.",
-      403,
-    );
+    await requireAccountNotDeleted(store);
     await requireIdle(store);
     try {
       await new AgentsAPI(apiKey, 10000).client.models.retrieve(MODEL);
@@ -325,11 +320,7 @@ export async function deleteOpenAIKey(store: PostgresStore) {
 }
 export async function eraseDeletedAccountKey(store: PostgresStore) {
   return store.transaction(async () => {
-    const deleted = await store.query(
-      "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-      [store.owner],
-    );
-    if (!deleted.rowCount) return;
+    if (!(await isAccountDeleted(store))) return;
     // Record retry progress even while a remote cleanup remains uncertain.
     await store.query(
       "UPDATE lux_openai_keys SET updated_at=now() WHERE owner=$1",

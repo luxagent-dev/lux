@@ -1,3 +1,4 @@
+import { isAccountDeleted } from "./account-status.ts";
 import { cliInstructions } from "./cli-runtime.ts";
 import { UnsupportedExecutionPolicy } from "./native-execution.ts";
 import { resolveInputFiles } from "./project-files.ts";
@@ -184,11 +185,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   const claimed = await store.transaction(async () => {
     const current = await store.get("run", run.id);
     if (current.state !== "queued" || current.sessionCreating) return;
-    const deleted = await store.query(
-      "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-      [store.owner],
-    );
-    if (deleted.rowCount) {
+    if (await isAccountDeleted(store)) {
       await store.update("run", run.id, {
         state: "stopping",
         stopReason: "Account deleted",

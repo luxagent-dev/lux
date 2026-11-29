@@ -2,6 +2,7 @@ import { z } from "zod";
 import { GoogleAgentsAPI, memoryGoogleJournal } from "./google-provider.ts";
 import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
 import { PROVIDERS, type ProviderId } from "./models.ts";
+import { requireAccountNotDeleted } from "./account-status.ts";
 import { ensure, UserError } from "./domain.ts";
 import { seal, unseal } from "./secrets.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -73,16 +74,7 @@ export async function changeProviderKey(
 ) {
   const key = remove ? null : providerKeySchema.parse(input).apiKey;
   return store.transaction(async () => {
-    ensure(
-      !(
-        await store.query(
-          "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-          [store.owner],
-        )
-      ).rowCount,
-      "Account is deleted.",
-      403,
-    );
+    await requireAccountNotDeleted(store);
     ensure(
       !(await store.active()).length &&
         !(
