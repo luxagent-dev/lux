@@ -221,16 +221,10 @@ if (process.argv[2] === "cleanup") {
           maxFindings: 1,
           intervalMinutes: 0,
           stopOnFinding: false,
-          requireCleanup: true,
+          // The hosted sandbox follows the read-only task; strict method rules
+          // and enforced resource cleanup are local-worker capabilities.
+          requireCleanup: false,
           notificationEvents: [],
-          rules: [
-            {
-              path: "/",
-              methods: ["GET", "HEAD"],
-              effect: "resource",
-              purpose: "test",
-            },
-          ],
         },
         "agent",
       );
@@ -242,6 +236,8 @@ if (process.argv[2] === "cleanup") {
         { paymentMethod },
         "preflight",
       );
+      receipt.preflight = preflight;
+      await save();
       assert.equal(
         preflight.ready,
         true,

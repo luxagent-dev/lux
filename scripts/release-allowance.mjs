@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { preAcceptanceCheckpoint } from "./queue-reconcile.mjs";
+import {
+  preAcceptanceCheckpoint,
+  rejectedAcceptancePreflight,
+} from "./queue-reconcile.mjs";
 export const acceptanceRunLimitCents = 25;
 export const acceptanceRunLimitMicros = acceptanceRunLimitCents * 10000;
 const legacyAcceptanceRunLimitMicros = 100000;
@@ -89,8 +92,33 @@ export function batchAcceptanceUsedMicros(state) {
           setup.failedStep.number > 0 &&
           typeof setup.failedStep.name === "string" &&
           setup.failedStep.name.length > 0));
+    const outcome = release.outcome;
+    const receipt = release.receipt;
+    const rejectedPreflight =
+      release.phase === "failed" &&
+      release.passed === false &&
+      release.cleanupComplete === true &&
+      paid?.cleanupComplete === true &&
+      paid.recordsRemoved === true &&
+      rejectedAcceptancePreflight(paid, release.sha) &&
+      ["sha", "mainSha", "tree"].every(
+        (key) =>
+          typeof release[key] === "string" &&
+          /^[a-f0-9]{40}$/.test(release[key]) &&
+          outcome?.[key] === release[key] &&
+          receipt?.[key] === release[key],
+      ) &&
+      outcome?.owner === release.owner &&
+      outcome.attempt === 1 &&
+      outcome.phase === "accepting" &&
+      receipt?.queueOwner === release.owner &&
+      receipt.canonicalVerified === true &&
+      receipt.promoted === true &&
+      Number.isSafeInteger(release.integrationRunId) &&
+      release.integrationRunId > 0 &&
+      receipt.checkRunId === release.integrationRunId;
     const used =
-      deferred || unstarted
+      deferred || unstarted || rejectedPreflight
         ? 0
         : settled
           ? cost
@@ -98,7 +126,7 @@ export function batchAcceptanceUsedMicros(state) {
     // Copies of one owner can occur on several PRs and on the active/deployed
     // records. Only confirmed final evidence can reduce its reservation.
     const previous = owners.get(release.owner);
-    const final = settled || deferred || unstarted;
+    const final = settled || deferred || unstarted || rejectedPreflight;
     if (previous === undefined || (final && !previous.final))
       owners.set(release.owner, { used, final });
     else if (final === previous.final)
