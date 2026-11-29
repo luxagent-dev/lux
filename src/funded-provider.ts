@@ -387,7 +387,7 @@ export class FundedAPI extends AgentsAPI {
           total_tokens: 0,
         },
         metadata: { lux_run: runId, lux_attempt: attempt },
-      // SAFETY: locally-constructed session satisfies AgentSession at runtime; SDK type has nominal extras
+        // SAFETY: locally-constructed session satisfies AgentSession at runtime; SDK type has nominal extras
       } as unknown as AgentSession,
       turn: null,
     };
