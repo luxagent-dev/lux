@@ -292,6 +292,9 @@ export class AgentsAPI {
     });
     return { data: page.data, has_more: page.has_more };
   }
+  async withTraceSnapshot<T>(_sessionId: string, capture: () => Promise<T>) {
+    return capture();
+  }
   async listItems(
     id: string,
     params: { limit: number; order: "asc" | "desc"; after?: string },
