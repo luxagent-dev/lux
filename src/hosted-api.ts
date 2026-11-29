@@ -36,7 +36,11 @@ import {
 import { withLogContext } from "./operational-logs.ts";
 import { log } from "./operational-logs.ts";
 import { agentPatchSchema, agentCopySchema } from "./domain.ts";
-import { launchDefaults, launchDefaultsSchema } from "./launch-defaults.ts";
+import {
+  launchDefaults,
+  launchDefaultsSchema,
+  withDefaultModel,
+} from "./launch-defaults.ts";
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
@@ -1197,6 +1201,7 @@ async function handleHostedAPI(
       activePage,
       usage,
       openaiKey,
+      launch,
     ] = await Promise.all([
       workspaceHistory(store, { kind: "project", pageSize: 100 }),
       workspaceHistory(store, { kind: "agent", pageSize: 100 }),
@@ -1205,6 +1210,7 @@ async function handleHostedAPI(
       workspaceHistory(store, { kind: "run", pageSize: 20, activeOnly: true }),
       usageLedger(store),
       openaiKeyStatus(store, selectedPaymentMethod()),
+      launchDefaults(store),
     ]);
     const projects = projectPage.items.map(
         ({ credentialNames: _credentialNames, ...project }) => project,
@@ -1229,6 +1235,7 @@ async function handleHostedAPI(
       revision,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
+      defaultModel: launch.model || MODEL,
       prepaid: false,
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
@@ -1296,7 +1303,10 @@ async function handleHostedAPI(
             ...(raw as { agent?: object }).agent,
           },
         })
-      : validated;
+      : {
+          ...validated,
+          agent: await withDefaultModel(store, validated.agent),
+        };
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1409,7 +1419,10 @@ async function handleHostedAPI(
             await store.list("project"),
           ),
         ));
-      const agentInput = { ...input.agent, projectId: project.id };
+      const agentInput = await withDefaultModel(store, {
+        ...input.agent,
+        projectId: project.id,
+      });
       validateAgentProject(agentInput, project);
       await validateTestAgent(store, agentInput);
       const agent =
@@ -1593,7 +1606,8 @@ async function handleHostedAPI(
       (!id && method === "POST") ||
       (id && !agentMatch[2] && method === "PUT")
     ) {
-      const input = agentSchema.parse(await jsonBody(request));
+      const body = agentSchema.parse(await jsonBody(request));
+      const input = id ? body : await withDefaultModel(store, body);
       validateSchedule(input);
       ensure(
         !scheduleEnabled(input) || initialScheduleTime(input),

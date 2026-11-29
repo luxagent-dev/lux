@@ -1469,6 +1469,7 @@ pre {
   display: grid;
   gap: 16px;
 }
+.workspace-model-form,
 .workspace-retention-form {
   display: grid;
   gap: 15px;

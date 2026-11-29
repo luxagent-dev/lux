@@ -21,3 +21,12 @@ export async function launchDefaults(store: PostgresStore) {
     ).rows[0]?.settings || {},
   );
 }
+// New agents that omit a model use the account default model.
+export async function withDefaultModel<T extends { model?: unknown }>(
+  store: PostgresStore,
+  agent: T,
+): Promise<T> {
+  if (agent.model !== undefined) return agent;
+  const { model } = await launchDefaults(store);
+  return model ? { ...agent, model } : agent;
+}

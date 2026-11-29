@@ -679,6 +679,62 @@ async function verify() {
     ).rows[0].monthly_minutes,
     2900,
   );
+  // New agents follow the account default model. Other launch defaults stay.
+  await pool.query(
+    "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2)",
+    [owner, JSON.stringify({ maxMinutes: 5 })],
+  );
+  const defaultModel = page.getByLabel("Default model", { exact: true });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#workspace-dialog")
+      ?.textContent?.includes("GPT-6.2 Sol (OpenAI)"),
+  );
+  await choose(defaultModel, "Claude Sonnet 5.5 (Anthropic)");
+  const modelSaved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/account/launch-defaults") &&
+      r.request().method() === "PUT",
+  );
+  await page
+    .getByRole("button", { name: "Save default model", exact: true })
+    .click();
+  assert.equal((await modelSaved).status(), 200);
+  assert.deepEqual(
+    (
+      await pool.query(
+        "SELECT settings FROM lux_launch_defaults WHERE owner=$1",
+        [owner],
+      )
+    ).rows[0].settings,
+    { maxMinutes: 5, model: "claude-sonnet-5-5" },
+  );
+  await page.getByText("Default model saved.", { exact: true }).waitFor();
+  assert.equal(
+    (
+      await page.evaluate(async () => (await fetch("/api/state")).json())
+    ).defaultModel,
+    "claude-sonnet-5-5",
+  );
+  await choose(defaultModel, "GPT-6.2 Sol (OpenAI)");
+  const openaiSaved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/account/launch-defaults") &&
+      r.request().method() === "PUT",
+  );
+  await page
+    .getByRole("button", { name: "Save default model", exact: true })
+    .click();
+  assert.equal((await openaiSaved).status(), 200);
+  assert.deepEqual(
+    (
+      await pool.query(
+        "SELECT settings FROM lux_launch_defaults WHERE owner=$1",
+        [owner],
+      )
+    ).rows[0].settings,
+    { maxMinutes: 5, model: "gpt-6.2-sol" },
+  );
   await mkdir("test-results", { recursive: true });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -992,10 +1048,14 @@ async function verify() {
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30) ON CONFLICT(owner) DO UPDATE SET monthly_minutes=30",
     [owner],
   );
+  const editorSaved = page.waitForRequest(
+    (r) => r.url().endsWith("/api/agents") && r.method() === "POST",
+  );
   await page.locator("#save-editor").click();
   await page
     .getByRole("button", { name: "Schedule agent", exact: true })
     .click();
+  const editorRequest = (await editorSaved).postDataJSON();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
     .getByText(
@@ -1006,6 +1066,17 @@ async function verify() {
   await page
     .getByRole("button", { name: "Close Connections", exact: true })
     .click();
+  // The editor omits the model, so the server applies the saved default.
+  assert.equal(editorRequest.model, undefined);
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT data->>'model' AS model FROM lux_records WHERE owner=$1 AND kind='agent' AND id=$2",
+        [owner, new URL(page.url()).hash.slice("#agent/".length)],
+      )
+    ).rows[0]?.model,
+    "gpt-6.2-sol",
+  );
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page
     .getByRole("heading", { name: "Provider keys", exact: true })
