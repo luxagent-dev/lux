@@ -840,7 +840,7 @@ export function Dashboard({
                 ) : null}
               </section>
             )}
-            {route.name === "agents" && !state.agents.length ? (
+            {route.name === "agents" ? (
               <QuickStart
                 request={request}
                 refresh={refresh}
