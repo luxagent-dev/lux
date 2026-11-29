@@ -222,6 +222,13 @@ try {
           { model },
         );
         await audit(`${width}-${theme}-${model}-selected`);
+        if (MODELS[model].pricingNote) {
+          await page.getByText("Model rates", { exact: true }).click();
+          await page
+            .getByText(MODELS[model].pricingNote + ".", { exact: true })
+            .waitFor();
+          await audit(`${width}-${theme}-${model}-rates`);
+        }
         assert.equal(app.store.get("agent", agent.id).model, model);
         await page.reload();
         await page
