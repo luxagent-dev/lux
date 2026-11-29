@@ -25,21 +25,33 @@ Provider differences to know:
 
 ## Run locally
 
-Use Node.js 24 or later.
+Local Lux runs the production Next.js app, PostgreSQL, encrypted S3-compatible storage, and the production worker in Podman.
 
-```sh
-npm ci
-npx playwright install chromium
-npm run start:local
-```
+1. Install Node.js 24 or later, Bun, and Podman. On macOS, start your Podman machine. On Linux, also install `passt`.
+2. Create `.env.local` with Clerk **development** keys. Production keys are rejected. The file is ignored by Git.
 
-Open **http://127.0.0.1:3100**. Put `OPENAI_API_KEY` in `.env`. That file is ignored by Git. The key needs Agents API read/write and Responses write permissions.
+   ```sh
+   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+   CLERK_SECRET_KEY=sk_test_...
+   CLERK_WEBHOOK_SIGNING_SECRET=whsec_...
+   ```
 
-Local mode is a single-operator application. It binds only to loopback and checks Host, Origin, and a per-process request token. Keep this process running for local background and scheduled work. Closing the dashboard does not stop a run.
+3. Install and start:
+
+   ```sh
+   bun install
+   bun run start:local
+   ```
+
+4. Open **http://localhost:3100** and sign in. Save your own OpenAI, Anthropic, or Google key in account settings. Real agent runs incur model costs.
+
+Run `bun run local:help` for the Clerk webhook relay, Podman connection, and other settings. The control server binds only to loopback. For a target on this computer, use its normal localhost URL and allow local network access in its project.
+
+Keep `start:local` running for background and scheduled work. Closing the dashboard does not stop a run. Ctrl-C stops the app and its containers; `bun run local:stop` also stops containers after an interrupted session. Records and keys stay in `.lux-local/config.json` and the named Podman volumes, so back up all three together. Older SQLite data files are left untouched and are not imported.
 
 ## Hosted deployment
 
-The default `npm run build` and `npm start` commands build and serve Next.js. Hosted mode uses GitHub login, account-scoped Neon PostgreSQL records, a durable run queue, isolated Fly Machines, and private S3 evidence. It does not use the local SQLite file.
+The default `bun run build` and `bun run start` commands build and serve Next.js. Hosted mode uses Clerk sign-in, account-scoped Neon PostgreSQL records, a durable run queue, isolated Fly Machines, and private S3 evidence.
 
 Follow [DEPLOYMENT.md](DEPLOYMENT.md) for service setup, credentials, limits, recovery, and live acceptance checks. Installation and build commands do not create cloud resources.
 
@@ -71,7 +83,7 @@ Agents with overlapping test paths or MCP tools and the same role cannot run tog
 
 ## Evidence and confirmation
 
-Tools store redacted requests, observations, timestamps, and identity-context IDs in SQLite. A candidate must quote an expectation from the assignment or project notes and provide an assertion that fails on observed evidence. The separate verifier must produce a matching failure in a different context. HTTP and browser network evidence can corroborate each other.
+Tools store redacted requests, observations, timestamps, and identity-context IDs in PostgreSQL, with evidence bodies in S3 storage. A candidate must quote an expectation from the assignment or project notes and provide an assertion that fails on observed evidence. The separate verifier must produce a matching failure in a different context. HTTP and browser network evidence can corroborate each other.
 
 The model still judges whether the expectation and procedure are appropriate. A confirmed label means the configured evidence gate passed, not a mathematical guarantee. Undefined expectations and unsafe reproductions remain unresolved. The current gate supports status, visible body, and URL assertions. It does not certify every possible usability or security defect.
 
@@ -115,27 +127,28 @@ Then scope an agent to `observability/search_logs`. The permitted tool list come
 - A worker restart pauses active runs. Browser and HTTP identities reset. Inspect state before resuming. A database lease prevents two workers from executing the same run.
 - Session creation uses a recorded attempt ID. If its response is lost, Stop searches the provider for that attempt before cancellation.
 
-The worker polls saved API state; it does not require a public webhook endpoint. SQLite stores assignments, immutable run snapshots, coverage, evidence, findings, cleanup, and call results under `data/`. This directory is private and ignored by Git. Evidence exports contain product data; handle them accordingly.
+The worker polls saved API state; it does not require a public webhook endpoint. PostgreSQL stores assignments, immutable run snapshots, coverage, findings, cleanup, and call results; evidence bodies are stored in S3. Evidence exports contain product data; handle them accordingly.
 
 ## Check the implementation
 
 ```sh
-npm run check
-npm test
-npm run build
-npm run build:local
-npm run test:browser
-npm run test:live
+bun run check
+bun run test
+bun run build
+bun run build:local
+bun run test:browser
+bun run test:local
+bun run test:live
 ```
 
-The live check uses the `.env` key and incurs OpenAI API usage. It tests only an isolated local fixture: one known login defect and one correct rejection. It saves redacted results under `test-results/` and removes its OpenAI sessions. Other tests require no API key.
+`test:local` runs the offline local infrastructure checks and needs no Clerk or model keys. `test:live` runs two bounded, paid model checks through the local API while `start:local` is running. Set `LUX_LOCAL_API_TOKEN` in `.env.local` first, with read, write, run, and cleanup scopes. It tests only an isolated local fixture: one known login defect and one correct rejection. It runs and verifies cleanup when it finishes. Other tests require no API key. Hosted test suites also need `LUX_TEST_DATABASE_URL`; see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 Paid Anthropic and Google acceptance checks are separate and never run by default. `node test/live-managed-provider.ts anthropic` (or `google`) needs `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`, a disposable `LUX_TEST_DATABASE_URL`, a temporary HTTPS tunnel in `LUX_TEST_PUBLIC_ORIGIN`, and an explicit spending cap of at most $1 in `LUX_LIVE_ALLOWANCE_CENTS`.
 
-For manual evaluation, run `npm run demo` and add `http://127.0.0.1:3200` as a local project. Its login endpoint deliberately returns the wrong HTTP status for invalid credentials.
+For manual evaluation, run `bun run demo` and add `http://127.0.0.1:3200` as a local project. Its login endpoint deliberately returns the wrong HTTP status for invalid credentials.
 
 ## Implementation
 
-Strict TypeScript on Node.js, the official OpenAI, Anthropic, and MCP SDKs, a Google Managed Agents client, Vercel Sandbox for hosted Google browsers, and Playwright. Next.js reuses the native HTML dashboard and existing test engine. PostgreSQL owns hosted run state and admission; each Fly worker has only run-scoped access. S3 stores evidence bodies. Local mode retains its separate SQLite store and loopback server. The SQLite recovery descriptions above refer to local mode; see the deployment guide for hosted limits and recovery.
+Strict TypeScript on Node.js, the official OpenAI, Anthropic, and MCP SDKs, a Google Managed Agents client, Vercel Sandbox for hosted Google browsers, and Playwright. Next.js reuses the native HTML dashboard and existing test engine. PostgreSQL owns hosted run state and admission; each Fly worker has only run-scoped access. S3 stores evidence bodies. Local mode runs the same app, database, storage, and worker in Podman on a loopback address. See the deployment guide for hosted limits and recovery.
 
 Official API references: OpenAI [sessions](https://developers.openai.com/api/docs/guides/agents-api/sessions) and [function tools](https://developers.openai.com/api/docs/guides/agents-api/tools/functions); pricing for [OpenAI models](https://developers.openai.com/api/docs/models/gpt-6.2-sol), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), and [Google](https://aistudio.google.com/docs/pricing).
