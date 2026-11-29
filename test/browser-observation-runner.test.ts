@@ -91,6 +91,16 @@ test("worker delivery preserves errors, complete reads and repeated tool results
     assert(inspect.data.observation.controls);
     assert.match(inspect.data.observation.body, /Unexpected error/);
     assert.equal(inspect.data.observation.unchanged, undefined);
+    Object.assign(
+      run,
+      store.update("run", run.id, {
+        sessionId: "replacement-session",
+        explorerSessionId: "replacement-session",
+      }),
+    );
+    const replacement = await invoke({ action: "press", key: "End" });
+    assert.match(replacement.data.observation.body, /Unexpected error/);
+    assert(replacement.data.observation.controls);
     await mkdir("test-results", { recursive: true });
     await writeFile(
       "test-results/browser-observation-worker.json",

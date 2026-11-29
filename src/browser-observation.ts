@@ -63,7 +63,12 @@ export class BrowserObservationPresenter {
     const view = compactBrowserEvidence(evidence);
     const observation = evidence.observation;
     const action = String(evidence.action.action);
-    const key = JSON.stringify([evidence.runId, evidence.contextId]);
+    const key = JSON.stringify([
+      evidence.runId,
+      evidence.phase,
+      evidence.trace?.sessionId,
+      evidence.contextId,
+    ]);
     const scoped =
       ["inspect", "accessibility"].includes(action) &&
       (evidence.action.selector || evidence.action.controlOffset);
