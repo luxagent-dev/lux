@@ -416,6 +416,9 @@ pre {
   height: 18px;
   stroke-width: 1px;
 }
+.mobile-menu-row[aria-current="page"] {
+  background: var(--color-kumo-fill);
+}
 .mobile-menu-row:hover,
 .mobile-menu-bar button:hover {
   background: var(--color-kumo-fill-hover);
@@ -3142,6 +3145,7 @@ textarea,
 }
 .mobile-menu-shell[data-view="main"] .mobile-menu-row {
   flex-shrink: 0;
+  margin-top: 0;
 }
 .review-summary {
   background: var(--color-kumo-elevated);
