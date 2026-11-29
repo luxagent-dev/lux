@@ -1621,6 +1621,43 @@ try {
   await page.waitForFunction(
     () => document.activeElement?.getAttribute("aria-label") === "Search",
   );
+  // With agents, the header button is the one way to create an agent.
+  assert.equal(
+    await page
+      .getByRole("region", { name: "Start a test from context" })
+      .count(),
+    0,
+  );
+  const [headerBottom, toolbarTop] = await Promise.all([
+    page.locator(".page-top").evaluate((e) => e.getBoundingClientRect().bottom),
+    page.locator(".toolbar").evaluate((e) => e.getBoundingClientRect().top),
+  ]);
+  assert(toolbarTop - headerBottom <= 32, "The list starts under the header.");
+  assert.equal(await page.getByText("Controls", { exact: true }).count(), 0);
+  await page.getByRole("columnheader", { name: "Actions" }).first().waitFor();
+  const rowControlStyle = await page
+    .locator("tbody tr")
+    .first()
+    .locator("td:last-child button")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const style = getComputedStyle(button);
+        return `${style.borderTopWidth} ${style.borderTopColor} ${style.backgroundColor} ${button.getBoundingClientRect().width}`;
+      }),
+    );
+  assert.equal(rowControlStyle.length, 2);
+  assert.equal(rowControlStyle[0], rowControlStyle[1]);
+  const createStyle = () =>
+    page.locator("#new-agent").evaluate((button) => {
+      const style = getComputedStyle(button);
+      return `${style.backgroundColor} ${style.color} ${style.boxShadow} ${style.borderTopWidth} ${button.getBoundingClientRect().height}`;
+    });
+  const agentsCreateStyle = await createStyle();
+  await page.goto(app.origin + "/#feed");
+  await page.locator("#new-agent").waitFor();
+  assert.equal(await createStyle(), agentsCreateStyle);
+  await page.goto(app.origin + "/#agents");
+  await page.getByLabel("Search", { exact: true }).waitFor();
   await page.locator("#new-agent").click();
   await page.getByRole("button", { name: "More options", exact: true }).click();
   assert.equal(await page.getByLabel("Agent name").inputValue(), "");

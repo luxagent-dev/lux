@@ -818,18 +818,15 @@ export function Dashboard({
                 ) : null}
               </section>
             )}
-            {route.name === "agents" ? (
+            {route.name === "agents" && !state.agents.length ? (
               <QuickStart
                 request={request}
                 refresh={refresh}
                 start={start}
-                manual={
-                  state.agents.length
-                    ? undefined
-                    : () =>
-                        openEditor({
-                          type: state.projects.length ? "agent" : "setup",
-                        })
+                manual={() =>
+                  openEditor({
+                    type: state.projects.length ? "agent" : "setup",
+                  })
                 }
               />
             ) : null}
@@ -1647,7 +1644,9 @@ function AgentsView({
                 <Table.Row>
                   <Table.Head>Agent</Table.Head>
                   <Table.Head>Latest result</Table.Head>
-                  <Table.Head>Controls</Table.Head>
+                  <Table.Head>
+                    <span className="sr-only">Actions</span>
+                  </Table.Head>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
@@ -1691,7 +1690,9 @@ function AgentsView({
           <Table.Row>
             <Table.Head>Agent</Table.Head>
             <Table.Head>Latest result</Table.Head>
-            <Table.Head>Controls</Table.Head>
+            <Table.Head>
+              <span className="sr-only">Actions</span>
+            </Table.Head>
           </Table.Row>
         </Table.Header>
         <Table.Body>
@@ -1803,7 +1804,7 @@ function AgentRow({
           )}
           <ControlTooltip label={`Edit ${agent.name}`}>
             <Button
-              variant="ghost"
+              variant="secondary"
               shape="square"
               icon={<EditIcon />}
               title={`Edit ${agent.name}`}

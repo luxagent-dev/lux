@@ -43,8 +43,8 @@ export function QuickStart({
   request: RequestFn;
   refresh: () => Promise<void>;
   start: (agentId: string) => void;
-  // Opens the full agent form. Offered while the workspace has no agents,
-  // when this card is the only way to start.
+  // Opens the full agent form. The card shows only while the workspace has
+  // no agents, so it is the only way to start.
   manual?: () => void;
 }) {
   const [prompt, setPrompt] = useState("");
