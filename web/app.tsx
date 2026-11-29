@@ -20,7 +20,12 @@ import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
-import { BugFeed, type BugFeedResult } from "./bug-feed.tsx";
+import {
+  BugFeed,
+  initialFixFeedView,
+  type BugFeedResult,
+  type FixFeedView,
+} from "./bug-feed.tsx";
 import {
   Fragment,
   lazy,
@@ -32,6 +37,8 @@ import {
   type FormEvent,
   type ReactNode,
   type ReactElement,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -244,19 +251,25 @@ export function Dashboard({
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
-  const { rememberRoute, returnFindingId, returnDisclosures } =
-    useWorkspaceNavigation(
-      route,
-      Boolean(
-        state &&
-        (route.name === "run"
-          ? detail?.run.id === route.id
-          : route.name === "finding"
-            ? queueFinding?.finding.id === route.id
-            : true),
-      ),
-      runTab,
-    );
+  const [feedView, setFeedView] = useState(initialFixFeedView);
+  const {
+    rememberRoute,
+    initialRender,
+    origin,
+    returnFindingId,
+    returnDisclosures,
+  } = useWorkspaceNavigation(
+    route,
+    Boolean(
+      state &&
+      (route.name === "run"
+        ? detail?.run.id === route.id
+        : route.name === "finding"
+          ? queueFinding?.finding.id === route.id
+          : true),
+    ),
+    runTab,
+  );
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [dialog, setDialog] = useState<DialogName>();
@@ -782,13 +795,9 @@ export function Dashboard({
               {route.name === "run" ? (
                 <BackLink href="#runs">All runs</BackLink>
               ) : route.name === "finding" ? (
-                queueFinding ? (
-                  <BackLink href={`#run/${queueFinding.finding.runId}`}>
-                    Back to run
-                  </BackLink>
-                ) : (
-                  <BackLink href="#feed">All fixes</BackLink>
-                )
+                <BackLink href={findingReturn(origin).href}>
+                  {findingReturn(origin).label}
+                </BackLink>
               ) : route.name === "agent" ? (
                 <BackLink href="#agents">All agents</BackLink>
               ) : null}
@@ -904,10 +913,13 @@ export function Dashboard({
                 ) : (
                   <WorkspaceView
                     route={route}
+                    feedView={feedView}
+                    setFeedView={setFeedView}
                     returnFindingId={returnFindingId}
                     returnDisclosures={returnDisclosures}
                     state={state}
                     initialFeed={
+                      initialRender &&
                       !search &&
                       !projectFilter &&
                       state.revision === initialState?.revision
@@ -1524,6 +1536,8 @@ function WorkspaceView(props: {
   returnFindingId?: string;
   returnDisclosures?: Record<string, boolean>;
   state: State;
+  feedView: FixFeedView;
+  setFeedView: Dispatch<SetStateAction<FixFeedView>>;
   initialFeed?: BugFeedResult;
   detail?: Detail;
   queueFinding?: FindingQueueDetail;
@@ -1557,12 +1571,10 @@ function WorkspaceView(props: {
   if (props.route.name === "feed")
     return (
       <BugFeed
-        key={`${props.search}:${props.projectFilter}`}
         request={props.request}
-        search={props.search}
-        projectId={props.projectFilter}
+        view={props.feedView}
+        setView={props.setFeedView}
         revision={props.state.revision}
-        runs={props.state.runs}
         initialFeed={props.initialFeed}
         empty={<BugFeedEmpty {...props} />}
       />
@@ -4736,6 +4748,18 @@ function Facts({ items }: { items: [string, string][] }) {
       ))}
     </dl>
   );
+}
+
+function findingReturn(origin?: Route) {
+  if (origin?.name === "run")
+    return { href: `#run/${origin.id}`, label: "Back to run" };
+  if (origin?.name === "agent")
+    return { href: `#agent/${origin.id}`, label: "Back to agent" };
+  if (origin?.name === "findings")
+    return { href: "#findings", label: "Back to findings" };
+  if (origin?.name === "runs") return { href: "#runs", label: "All runs" };
+  if (origin?.name === "feed") return { href: "#feed", label: "Back to fixes" };
+  return { href: "#feed", label: "All fixes" };
 }
 
 function BackLink({ href, children }: { href: string; children: ReactNode }) {

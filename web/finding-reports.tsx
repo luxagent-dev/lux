@@ -182,6 +182,7 @@ export function FindingReports({
       {[...groups].map(([key, group]) => (
         <details
           className="bug-feed-day"
+          data-feed-day={key}
           key={key}
           open={expanded || key === groups.keys().next().value}
         >
