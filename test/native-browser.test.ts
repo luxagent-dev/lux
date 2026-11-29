@@ -259,6 +259,40 @@ test(
       };
       const navigate = await call({ action: "navigate", url: origin });
       assert.match(JSON.stringify(navigate), /Browser fixture/);
+      const original = (await store.forRun("evidence", run.id)).find(
+        (item) => item.kind === "browser",
+      )!;
+      const actionsBeforeRead = (await store.get("run", run.id)).actions;
+      const full = await client.callTool({
+        name: "read_evidence",
+        arguments: { evidenceId: original.id },
+      });
+      assert(!full.isError, JSON.stringify(full));
+      const fullText = (full.content as { type: string; text?: string }[]).find(
+        (part) => part.type === "text",
+      )!.text!;
+      assert.deepEqual(
+        JSON.parse(fullText).observation.controls,
+        original.observation.controls,
+      );
+      assert.equal((await store.get("run", run.id)).actions, actionsBeforeRead);
+      const foreignRun = await store.insert("run", {
+        ...run,
+        state: "completed",
+      });
+      const foreignEvidence = await store.insert("evidence", {
+        ...original,
+        runId: foreignRun.id,
+        trace: undefined,
+      });
+      assert(
+        (
+          await client.callTool({
+            name: "read_evidence",
+            arguments: { evidenceId: foreignEvidence.id },
+          })
+        ).isError,
+      );
       const ready = await store.get("run", run.id);
       assert(ready.nativeBrowserReadyAt);
       assert(
