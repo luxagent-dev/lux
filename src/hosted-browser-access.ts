@@ -1,7 +1,5 @@
-import type {
-  AgentSession,
-  AgentSessionInputParam,
-} from "openai/resources/beta/agents/agents";
+import type { ManagedSession } from "./managed-session.ts";
+import type { AgentSessionInputParam } from "openai/resources/beta/agents/agents";
 
 type BrowserResponse = Extract<
   AgentSessionInputParam,
@@ -11,7 +9,7 @@ type BrowserResponse = Extract<
 >;
 
 export function browserApprovalResponses(
-  session: AgentSession,
+  session: ManagedSession,
   origins: string[],
   login?: { username: string; password: string },
 ): BrowserResponse[] {

@@ -1,3 +1,6 @@
+import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
+import { modelProvider, PROVIDERS } from "./models.ts";
+import { providerKey, validateProviderKey } from "./account-provider-keys.ts";
 import { APIError } from "openai";
 import { NATIVE_RUN_SQL } from "./native-execution.ts";
 import { openAIKeySchema } from "./customer-inputs.ts";
@@ -28,12 +31,14 @@ export function providerError(
   modelLookup = false,
   model: string = MODEL,
 ) {
+  const provider = modelProvider(model);
+  const label = PROVIDERS[provider];
   if (error instanceof OpenAIKeyError) return error;
   if (error instanceof APIError) {
     if (error.status === 401)
       return new OpenAIKeyError(
-        "openai_key_invalid",
-        "Your OpenAI key was rejected. Check the key in account settings.",
+        `${provider}_key_invalid`,
+        `Your ${label} key was rejected. Check the key in account settings.`,
         422,
       );
     if (
@@ -42,26 +47,26 @@ export function providerError(
       (modelLookup && error.status === 404)
     )
       return new OpenAIKeyError(
-        "openai_model_unavailable",
-        `OpenAI access is unavailable for ${model}.`,
+        `${provider}_model_unavailable`,
+        `${label} access is unavailable for ${model}.`,
         422,
       );
     if (error.code === "insufficient_quota")
       return new OpenAIKeyError(
-        "openai_quota_reached",
-        "Your OpenAI account has no available quota. Check its billing limits.",
+        `${provider}_quota_reached`,
+        `Your ${label} account has no available quota. Check its billing limits.`,
         429,
       );
     if (error.status === 429)
       return new OpenAIKeyError(
-        "openai_rate_limited",
-        "Your OpenAI request limit was reached. Try again later.",
+        `${provider}_rate_limited`,
+        `Your ${label} request limit was reached. Try again later.`,
         429,
       );
   }
   return new OpenAIKeyError(
-    "openai_provider_unavailable",
-    "OpenAI could not complete the request. Try again later.",
+    `${provider}_provider_unavailable`,
+    `${label} could not complete the request. Try again later.`,
     502,
   );
 }
@@ -126,11 +131,7 @@ export async function accountProvider(
               owned.phase || run.phase,
             );
           }
-          const secrets = await modelTraceSecrets(
-            store,
-            run,
-            api.client.apiKey,
-          );
+          const secrets = await modelTraceSecrets(store, run, api.apiKey);
           const complete = await captureSessionTrace(
             store,
             { ...run, phase: owned.phase || run.phase },
@@ -167,6 +168,40 @@ export async function accountProvider(
         }
       };
     return api;
+  }
+  const provider = modelProvider(run?.model);
+  if (provider !== "openai") {
+    const api = new AnthropicAgentsAPI(
+      await providerKey(store, provider, cleanup),
+      cleanup ? 10000 : 30000,
+    );
+    if (run?.sessionAttempt)
+      api.resources = {
+        remember: async (kind, id) => {
+          await store.query(
+            "INSERT INTO lux_provider_resources(owner,run_id,attempt_id,kind,resource_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+            [store.owner, run.id, run.sessionAttempt, kind, id],
+          );
+        },
+        pending: async () =>
+          (
+            await store.query(
+              "SELECT kind,resource_id AS id FROM lux_provider_resources WHERE owner=$1 AND run_id=$2 AND attempt_id=$3 AND NOT closed",
+              [store.owner, run.id, run.sessionAttempt],
+            )
+          ).rows,
+        closed: async (id) => {
+          await store.query(
+            "UPDATE lux_provider_resources SET closed=true WHERE owner=$1 AND run_id=$2 AND resource_id=$3",
+            [store.owner, run.id, id],
+          );
+        },
+      };
+    api.budgetCents =
+      run?.continuation?.maxCostCents ||
+      run?.snapshot.agent.maxCostCents ||
+      100;
+    return traced(api);
   }
   if (
     run
@@ -208,6 +243,13 @@ export async function checkModelAccess(
   model: string,
   paymentMethod?: PaymentMethod,
 ) {
+  const provider = modelProvider(model);
+  if (provider !== "openai")
+    return validateProviderKey(
+      provider,
+      await providerKey(store, provider),
+      model,
+    );
   const api = await accountProvider(store, false, undefined, paymentMethod);
   try {
     await api.client.models.retrieve(model);
@@ -288,6 +330,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
     const pending = await store.query(
       `SELECT 1 WHERE
       EXISTS(SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired')
+      OR EXISTS(SELECT 1 FROM lux_provider_resources WHERE owner=$1 AND NOT closed)
       OR EXISTS(SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed)
       OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND data->'apiVault' IS NOT NULL AND data#>>'{apiVault,state}'<>'deleted')
       OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'state' IS DISTINCT FROM 'complete')
@@ -309,6 +352,8 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       "lux_files",
       "lux_github_installations",
       "lux_trace_secrets",
+      "lux_provider_keys",
+      "lux_provider_resources",
       "lux_webhooks",
       "lux_linear_connections",
     ])

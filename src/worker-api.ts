@@ -1,3 +1,4 @@
+import { modelProvider } from "./models.ts";
 import { toolCallPhase } from "./tools.ts";
 import { runFinished } from "./run-transitions.ts";
 import { nativeExecution } from "./native-execution.ts";
@@ -1259,6 +1260,11 @@ async function handleWorkerOperation(
                   await store.query(
                     "UPDATE lux_openai_keys SET validated=false WHERE owner=$1",
                     [store.owner],
+                  );
+                if (safe.code === "anthropic_key_invalid")
+                  await store.query(
+                    "UPDATE lux_provider_keys SET validated=false WHERE owner=$1 AND provider=$2",
+                    [store.owner, modelProvider(run.model)],
                   );
                 throw safe;
               }

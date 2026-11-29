@@ -9,7 +9,7 @@ import { runBillingMode, runMarkupPercent } from "./prepaid.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { WORKER_GUEST } from "./worker-size.ts";
 
-import { modelPrice } from "./models.ts";
+import { modelProvider, modelPrice } from "./models.ts";
 export const MODEL_PRICE = modelPrice();
 
 export function modelEstimate(
@@ -30,11 +30,33 @@ export function modelEstimate(
     "Provider usage is invalid.",
     502,
   );
+  const native = usage as TokenUsage & {
+    cache_write_5m_tokens?: number;
+    cache_write_1h_tokens?: number;
+    runtime_micros?: number;
+    provider_tool_micros?: number;
+  };
+  const cachePremium =
+    (native.cache_write_5m_tokens || 0) * price.inputMicrosPerMillion * 0.25 +
+    (native.cache_write_1h_tokens || 0) * price.inputMicrosPerMillion;
+  ensure(
+    [
+      native.cache_write_5m_tokens || 0,
+      native.cache_write_1h_tokens || 0,
+      native.runtime_micros || 0,
+      native.provider_tool_micros || 0,
+    ].every((v) => Number.isSafeInteger(v) && v >= 0),
+    "Provider usage is invalid.",
+    502,
+  );
   const micros = Math.ceil(
     ((input - cached) * price.inputMicrosPerMillion +
       cached * price.cachedInputMicrosPerMillion +
-      output * price.outputMicrosPerMillion) /
-      1000000,
+      output * price.outputMicrosPerMillion +
+      cachePremium) /
+      1000000 +
+      (native.runtime_micros || 0) +
+      (native.provider_tool_micros || 0),
   );
   ensure(Number.isSafeInteger(micros), "Provider usage is too large.", 502);
   return { input, cached, output, reasoning, micros };
@@ -326,22 +348,24 @@ async function calculateRunCost(store: PostgresStore, run: Run) {
     (row) => row.worker_region === "openai" && row.machine_started_at,
   );
   const sandboxMicros =
-    run.execution === "openai_hosted"
-      ? nativeAllocations.reduce(
-          (total, row) =>
-            total +
-            Math.max(
-              1,
-              Math.ceil(
-                (new Date(row.machine_stopped_at || Date.now()).getTime() -
-                  new Date(row.machine_started_at).getTime()) /
-                  1200000,
-              ),
-            ) *
-              30000,
-          0,
-        )
-      : legacySandboxMicros;
+    run.execution === "openai_hosted" && modelProvider(run.model) !== "openai"
+      ? 0
+      : run.execution === "openai_hosted"
+        ? nativeAllocations.reduce(
+            (total, row) =>
+              total +
+              Math.max(
+                1,
+                Math.ceil(
+                  (new Date(row.machine_stopped_at || Date.now()).getTime() -
+                    new Date(row.machine_started_at).getTime()) /
+                    1200000,
+                ),
+              ) *
+                30000,
+            0,
+          )
+        : legacySandboxMicros;
   const active = !["completed", "stopped", "failed"].includes(run.state);
   const budgetCents = runCostLimit(run);
   let prepaid;
@@ -583,6 +607,7 @@ export async function runSourceCosts(store: PostgresStore) {
     const run = byRun.get(row.run_id);
     if (
       !run ||
+      modelProvider(run.model) !== "openai" ||
       run.snapshot.agent.mode !== "vanilla" ||
       run.fixCheck ||
       !row.count

@@ -1,5 +1,6 @@
 export const MODEL_IDS = [
   "gpt-6.2-sol",
+  "claude-sonnet-5-5",
   "gpt-6-luna",
   "gpt-6.1-sol",
   "gpt-6.1-terra",
@@ -9,6 +10,12 @@ export const DEFAULT_MODEL: ModelId = "gpt-6.2-sol";
 
 // Standard rates per million tokens. Each run saves its own price snapshot.
 export const MODELS = {
+  "claude-sonnet-5-5": {
+    name: "Claude Sonnet 5.5",
+    input: 2000000,
+    cached: 100000,
+    output: 10000000,
+  },
   "gpt-6.2-sol": {
     name: "GPT-6.2 Sol",
     input: 2000000,
@@ -41,11 +48,20 @@ export const MODELS = {
 export function modelPrice(model: ModelId = DEFAULT_MODEL) {
   const price = MODELS[model];
   return {
-    version: `${model}-standard-${model === "gpt-6.2-sol" ? "2026-11-18" : "2026-10-27"}`,
-    source: `https://developers.openai.com/api/docs/models/${model}`,
+    version: `${model}-standard-${modelProvider(model) === "anthropic" ? "2026-11-28" : model === "gpt-6.2-sol" ? "2026-11-18" : "2026-10-27"}`,
+    source:
+      modelProvider(model) === "anthropic"
+        ? "https://platform.claude.com/docs/en/about-claude/pricing"
+        : `https://developers.openai.com/api/docs/models/${model}`,
     model,
     inputMicrosPerMillion: price.input,
     cachedInputMicrosPerMillion: price.cached,
     outputMicrosPerMillion: price.output,
   };
+}
+
+export const PROVIDERS = { openai: "OpenAI", anthropic: "Anthropic" } as const;
+export type ProviderId = keyof typeof PROVIDERS;
+export function modelProvider(model: string = DEFAULT_MODEL): ProviderId {
+  return model.startsWith("claude-") ? "anthropic" : "openai";
 }

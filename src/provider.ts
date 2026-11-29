@@ -1,3 +1,4 @@
+import type { ManagedSession } from "./managed-session.ts";
 import { cliRuntime } from "./cli-runtime.ts";
 import type { CliId } from "./cli-catalog.ts";
 import {
@@ -24,10 +25,13 @@ import type { Project } from "./domain.ts";
 import { MODEL, redact, ensure } from "./domain.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 
-export function providerTurnError(error?: SessionTurnError | null) {
+export function providerTurnError(
+  error?: SessionTurnError | null,
+  provider = "OpenAI",
+) {
   return error
-    ? redact(`OpenAI ${error.code}: ${error.message}`)
-    : "OpenAI agent session failed.";
+    ? redact(`${provider} ${error.code}: ${error.message}`)
+    : `${provider} agent session failed.`;
 }
 
 export type PendingAction =
@@ -41,8 +45,17 @@ export type ToolResult =
   | { success: false; error: string };
 export class AgentsAPI {
   client: OpenAI;
+  resources?: {
+    remember: (kind: string, id: string) => Promise<void>;
+    pending: () => Promise<{ kind: string; id: string }[]>;
+    closed: (id: string) => Promise<void>;
+  };
+  async cleanupAttempt() {}
+  get providerName() {
+    return "OpenAI";
+  }
   readImage?: (evidenceId: string) => Promise<unknown>;
-  observe?: (session: AgentSession, final: boolean) => Promise<void>;
+  observe?: (session: ManagedSession, final: boolean) => Promise<void>;
   constructor(key?: string, timeout = 30000) {
     this.client = new OpenAI({
       apiKey: key || "missing",
@@ -107,7 +120,7 @@ export class AgentsAPI {
     runId: string,
     attempt?: string,
     model: string = MODEL,
-  ) {
+  ): Promise<ManagedSession> {
     return this.client.beta.agents.sessions.create({
       agent: {
         model,
@@ -122,6 +135,13 @@ export class AgentsAPI {
     });
   }
   async createVanilla(
+    ...args: Parameters<AgentsAPI["vanillaRequest"]>
+  ): Promise<ManagedSession> {
+    return this.client.beta.agents.sessions.create(
+      this.vanillaRequest(...args),
+    );
+  }
+  vanillaRequest(
     task: string,
     runId: string,
     attempt: string,
@@ -153,7 +173,7 @@ export class AgentsAPI {
         label = "lux_browser_" + index;
       browser.tool.server_label = label;
     }
-    return this.client.beta.agents.sessions.create({
+    return {
       agent: {
         model,
         instructions: `${testingInstructions(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Put access and setup failures in blockers, not findings. Use an empty findings array when no bug meets the standard.`,
@@ -229,7 +249,80 @@ export class AgentsAPI {
       ...(access.vaultIds?.length ? { vault_ids: access.vaultIds } : {}),
       input: task,
       metadata: { lux_run: runId, lux_attempt: attempt },
+    } satisfies Parameters<OpenAI["beta"]["agents"]["sessions"]["create"]>[0];
+  }
+  async vaultCreate(input: {
+    name: string;
+    metadata: Record<string, string>;
+  }): Promise<{ id: string; metadata: Record<string, string> }> {
+    return this.client.beta.agents.vaults.create(input);
+  }
+  async vaultCredential(
+    id: string,
+    input: {
+      name: string;
+      auth: {
+        type: "environment_variable";
+        secret_name: string;
+        secret_value: string;
+        networking: { type: "limited"; allowed_hosts: string[] };
+      };
+    },
+  ): Promise<void> {
+    await this.client.beta.agents.vaults.credentials.create(id, input);
+  }
+  async vaultList(input: {
+    metadata: Record<string, string>;
+    limit: number;
+  }): Promise<{
+    data: { id: string; metadata: Record<string, string> }[];
+    hasNextPage: () => boolean;
+  }> {
+    return this.client.beta.agents.vaults.list(input);
+  }
+  async vaultDelete(id: string): Promise<{ deleted: boolean }> {
+    return this.client.beta.agents.vaults.delete(id);
+  }
+  async listArtifacts(id: string) {
+    const page = await this.client.beta.agents.sessions.artifacts.list(id, {
+      limit: 100,
     });
+    return { data: page.data, has_more: page.has_more };
+  }
+  async listItems(
+    id: string,
+    params: { limit: number; order: "asc" | "desc"; after?: string },
+    options: { timeout: number },
+  ) {
+    const page = await this.client.beta.agents.sessions.items.list(
+      id,
+      params,
+      options,
+    );
+    return { data: page.data, has_more: page.has_more };
+  }
+  async listTurns(
+    id: string,
+    params: { limit: number; order: "asc" | "desc"; after?: string },
+    options: { timeout: number },
+  ) {
+    const page = await this.client.beta.agents.sessions.turns.list(
+      id,
+      params,
+      options,
+    );
+    return { data: page.data, has_more: page.has_more };
+  }
+  async listDiagnostics(id: string) {
+    const page = await this.client.beta.agents.sessions.traces.list(
+      id,
+      { limit: 20, order: "desc" },
+      { timeout: 8000, maxRetries: 0 },
+    );
+    return { data: page.data as unknown[], has_more: page.has_more };
+  }
+  get apiKey() {
+    return this.client.apiKey;
   }
   async artifactFile(
     sessionId: string,
@@ -279,7 +372,7 @@ export class AgentsAPI {
     return Buffer.concat(chunks);
   }
   async browserAccess(
-    session: AgentSession,
+    session: ManagedSession,
     origins: string[],
     login?: { username: string; password: string },
   ) {
@@ -312,7 +405,7 @@ export class AgentsAPI {
       )
       .join("\n");
   }
-  async retrieve(id: string, observe = true) {
+  async retrieve(id: string, observe = true): Promise<ManagedSession> {
     const session = await this.read((options) =>
       this.client.beta.agents.sessions.retrieve(id, options),
     );
@@ -454,7 +547,10 @@ export class AgentsAPI {
     }
     throw new Error(`Session ${id} has not stopped; deletion is pending.`);
   }
-  async findAttempt(attempt: string, since: number) {
+  async findAttempt(
+    attempt: string,
+    since: number,
+  ): Promise<ManagedSession | undefined> {
     const deadline = Date.now() + 10000;
     for await (const session of this.client.beta.agents.sessions.list({
       limit: 100,
