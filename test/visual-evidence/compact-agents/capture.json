@@ -1,0 +1,15 @@
+{
+  "baseCommit": "e08d65bb5f4bf5e33f134a36d956c6c26450492f",
+  "fixture": "Four synthetic agents in two projects: completed, failed, blocked, paused; names and assignments in test/compact-agents-browser.ts",
+  "command": "node --import ./test/offline-openai.ts test/compact-agents-browser.ts",
+  "before": "Run the same fixture with --capture-before on the base commit",
+  "viewports": [
+    [1440, 900],
+    [390, 844]
+  ],
+  "deviceScaleFactor": 2,
+  "themes": ["light", "dark"],
+  "actualTheme": "The product uses dark in both system schemes",
+  "portraitReason": "Phone layout shows all four agents above navigation, with wrapped names and status",
+  "limits": "SQLite browser fixture, not a deployed service. Plan and approval responses intercepted; workers disabled; offline providers. Raw Lintapple findings retained with measured contrast proofs in receipt.json. The actual PostgreSQL history query also verified project origin and owner isolation. The broader hosted-browser suite stopped because its local S3 evidence service was not configured."
+}

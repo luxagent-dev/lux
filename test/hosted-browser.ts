@@ -1,3 +1,4 @@
+import { openManualAgentEditor } from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyModelCommands } from "./model-command-journey.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -992,7 +993,7 @@ async function verify() {
     }),
   );
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
-  await page.locator("#new-agent").click();
+  await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Agent name").fill("Alert setup");
   await page
@@ -1016,7 +1017,7 @@ async function verify() {
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await page.locator("#new-agent").waitFor();
   assert.equal(await page.locator("#usage-ledger").count(), 0);
-  await page.locator("#new-agent").click();
+  await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Agent name").fill("Hosted login");
   await page
