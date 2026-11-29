@@ -536,6 +536,14 @@ async function verify() {
   // Its default hash is an observable readiness boundary for this interaction.
   await page.waitForURL(`${origin}/#feed`, { waitUntil: "domcontentloaded" });
   await page.locator("#agents-nav").click();
+  await page
+    .getByRole("region", { name: "Start a test from context" })
+    .getByRole("button", { name: "Set up manually", exact: true })
+    .waitFor();
+  assert.equal(
+    await page.getByRole("heading", { name: "No matching agents" }).count(),
+    0,
+  );
   await page.route("**/api/quickstart/plan", (route) =>
     route.fulfill({
       status: 200,
