@@ -220,3 +220,109 @@ test("only confirmed first-attempt preparation failures release unused acceptanc
   ])
     assert.equal(used({ ...base, receipt: { setupFailure: proof } }), 100000);
 });
+
+// A rejected preflight cannot issue the paid run request. Unknown admission,
+// foreign checkpoints, positive costs and incomplete cleanup retain the reserve.
+test("source-bound preflight rejection releases only a never-requested run reservation", () => {
+  const base: any = {
+    ...selected("preflight-rejected"),
+    sha: "a".repeat(40),
+    mainSha: "b".repeat(40),
+    tree: "c".repeat(40),
+    phase: "failed",
+    passed: false,
+    cleanupComplete: true,
+    integrationRunId: 7,
+    acceptance: {
+      sha: "a".repeat(40),
+      passed: false,
+      testId: "test",
+      projectId: "project",
+      agentId: "agent",
+      error: "Production acceptance preflight failed.\n\nfalse !== true\n",
+      cleanupComplete: true,
+      recordsRemoved: true,
+    },
+  };
+  base.outcome = {
+    owner: base.owner,
+    sha: base.sha,
+    mainSha: base.mainSha,
+    tree: base.tree,
+    attempt: 1,
+    phase: "accepting",
+  };
+  base.receipt = {
+    sha: base.sha,
+    mainSha: base.mainSha,
+    tree: base.tree,
+    queueOwner: base.owner,
+    checkRunId: 7,
+    promoted: true,
+    canonicalVerified: true,
+  };
+  const used = (release: any) =>
+    batchAcceptanceUsedMicros({
+      entries: [{ release: selected(base.owner) }, { release }, { release }],
+      release: selected(base.owner),
+    });
+  assert.equal(used(base), 0);
+  const modern = {
+    ...base.acceptance,
+    error: "Rejected by hosted policy",
+    preflight: { ready: false, checks: [] },
+  };
+  assert.equal(used({ ...base, acceptance: modern }), 0);
+  for (const override of [
+    { phase: "selected" },
+    { passed: true },
+    { cleanupComplete: false },
+    { sha: "foreign" },
+    { outcome: { ...base.outcome, owner: "foreign" } },
+    { outcome: { ...base.outcome, sha: "foreign" } },
+    { outcome: { ...base.outcome, mainSha: "foreign" } },
+    { outcome: { ...base.outcome, tree: "foreign" } },
+    { outcome: { ...base.outcome, attempt: 2 } },
+    { outcome: { ...base.outcome, phase: "promoting" } },
+    { receipt: { ...base.receipt, sha: "foreign" } },
+    { receipt: { ...base.receipt, mainSha: "foreign" } },
+    { receipt: { ...base.receipt, tree: "foreign" } },
+    { receipt: { ...base.receipt, queueOwner: "foreign" } },
+    { receipt: { ...base.receipt, checkRunId: 8 } },
+    { receipt: { ...base.receipt, canonicalVerified: false } },
+    { receipt: { ...base.receipt, promoted: false } },
+    { integrationRunId: 0 },
+  ])
+    assert.equal(used({ ...base, ...override }), 100000);
+  for (const change of [
+    { sha: "foreign" },
+    { passed: true },
+    { runId: "run" },
+    { runId: null },
+    { runRequested: true },
+    { runRequested: "unknown" },
+    { cleanupComplete: false },
+    { recordsRemoved: false },
+    { chargeStable: false },
+    { chargedMicros: 1 },
+    { estimatedMicros: 1 },
+    { estimatedMicros: -1 },
+    { error: "Acceptance POST /agents/agent/runs failed (502)." },
+    { preflight: { ready: true } },
+    { testId: undefined },
+  ])
+    assert.equal(
+      used({ ...base, acceptance: { ...base.acceptance, ...change } }),
+      100000,
+    );
+  assert.equal(
+    used({ ...base, acceptance: { ...modern, runRequested: true } }),
+    100000,
+  );
+  assert.equal(
+    batchAcceptanceUsedMicros({
+      entries: [{ release: finished(base.owner, 500) }, { release: base }],
+    }),
+    500,
+  );
+});
