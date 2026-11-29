@@ -38,10 +38,14 @@ export function QuickStart({
   request,
   refresh,
   start,
+  manual,
 }: {
   request: RequestFn;
   refresh: () => Promise<void>;
   start: (agentId: string) => void;
+  // Opens the full agent form. Offered while the workspace has no agents,
+  // when this card is the only way to start.
+  manual?: () => void;
 }) {
   const [prompt, setPrompt] = useState("");
   const [proposal, setProposal] = useState<Proposal>();
@@ -120,9 +124,21 @@ export function QuickStart({
             maxLength={11_500}
             placeholder="https://example.com"
           />
-          <Button type="submit" className="primary-action" disabled={working}>
-            {working ? "Preparing test…" : "Prepare test"}
-          </Button>
+          <div className="quickstart-actions">
+            <Button type="submit" className="primary-action" disabled={working}>
+              {working ? "Preparing test…" : "Prepare test"}
+            </Button>
+            {manual ? (
+              <Button
+                id="new-agent"
+                variant="ghost"
+                onClick={manual}
+                disabled={working}
+              >
+                Set up manually
+              </Button>
+            ) : null}
+          </div>
         </form>
         {error && !proposal ? (
           <p className="form-error" role="alert">
