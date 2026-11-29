@@ -1622,6 +1622,18 @@ try {
   await page.waitForFunction(
     () => document.activeElement?.getAttribute("aria-label") === "Search",
   );
+  // The header's Create agent button looks the same on every page.
+  const createStyle = () =>
+    page.locator("#new-agent").evaluate((button) => {
+      const style = getComputedStyle(button);
+      return `${style.backgroundColor} ${style.color} ${style.boxShadow} ${style.borderTopWidth} ${button.getBoundingClientRect().height}`;
+    });
+  const agentsCreateStyle = await createStyle();
+  await page.goto(app.origin + "/#feed");
+  await page.locator("#new-agent").waitFor();
+  assert.equal(await createStyle(), agentsCreateStyle);
+  await page.goto(app.origin + "/#agents");
+  await page.getByLabel("Search", { exact: true }).waitFor();
   await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
   assert.equal(await page.getByLabel("Agent name").inputValue(), "");

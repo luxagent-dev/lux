@@ -4418,12 +4418,6 @@ details.command-result:not([open]) > pre {
     max-height: 40dvh;
   }
 }
-.fix-feed-page .page-top .primary-action {
-  background: transparent;
-  color: var(--color-strong);
-  --text-color-kumo-default: var(--color-strong);
-  box-shadow: none;
-}
 body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"] {
   background: transparent;
   border-radius: 0;
