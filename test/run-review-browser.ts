@@ -499,9 +499,13 @@ try {
         .getByRole("button", { name: "Stop and clean up", exact: true })
         .isVisible(),
     );
-    await recovery
-      .getByRole("button", { name: "Review activity", exact: true })
-      .click();
+    assert.equal(
+      await recovery
+        .getByRole("button", { name: "Review activity", exact: true })
+        .count(),
+      0,
+    );
+    await recovery.getByRole("tab", { name: "Activity", exact: true }).click();
     await recovery
       .getByRole("tab", { name: "Timeline", exact: true })
       .waitFor();
@@ -522,6 +526,72 @@ try {
     await recovery.close();
   }
   app.store.remove("resource", resource.id);
+  await seedRunState(app.store, run.id, "completed");
+  const failedAgent = app.store.insert(
+    "agent",
+    agentSchema.parse({
+      name: "Account settings",
+      mode: "first",
+      projectId: project.id,
+    }),
+  );
+  const failedRun = await app.runner.startRun(failedAgent.id);
+  await seedRunState(app.store, failedRun.id, "failed");
+  app.store.update("run", failedRun.id, {
+    error: "The target site returned HTTP 503 for 4 minutes.",
+  });
+  for (const width of [390, 1440]) {
+    const failed = await newPage({ viewport: { width, height: 960 } });
+    await failed.goto(`${app.origin}/#run/${failedRun.id}`);
+    await failed
+      .getByRole("heading", { name: "Testing failed", exact: true })
+      .waitFor();
+    const runAgain = failed.getByRole("button", {
+      name: "Run again",
+      exact: true,
+    });
+    assert(await runAgain.isVisible());
+    assert(await runAgain.isEnabled());
+    assert.equal(
+      await failed
+        .getByRole("button", { name: "Review activity", exact: true })
+        .count(),
+      0,
+    );
+    assert(
+      await failed
+        .getByRole("button", { name: "Review agent settings", exact: true })
+        .isVisible(),
+    );
+    assert(
+      await failed
+        .getByText(
+          "No findings. This run failed before it reported anything.",
+          {
+            exact: true,
+          },
+        )
+        .isVisible(),
+    );
+    await failed
+      .locator(".detail-head")
+      .getByRole("button", { name: "More", exact: true })
+      .click();
+    await failed
+      .getByRole("menuitem", { name: "Edit and rerun", exact: true })
+      .waitFor();
+    await failed.keyboard.press("Escape");
+    await failed.screenshot({
+      path: `${output}/failed-${width}.png`,
+      fullPage: true,
+    });
+    reports.push({
+      width,
+      state: "failed",
+      ...(await checkPage(failed, policy)),
+    });
+    await failed.close();
+  }
   await seedRunState(app.store, run.id, "completed");
   app.store.update("run", run.id, { error: undefined });
   await app.store.remove("finding", finding.id);

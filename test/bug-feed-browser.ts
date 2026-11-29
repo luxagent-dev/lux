@@ -8,6 +8,28 @@ import { join } from "node:path";
 import { chromium, webkit } from "playwright";
 import type { RequestListener } from "node:http";
 import { createLux } from "./local-server.ts";
+import type { Locator, Page } from "playwright";
+// A tooltip must sit beside the control it names, not beside a wrapper.
+async function tooltipBeside(page: Page, control: Locator, label: string) {
+  const tip = page.locator("[role=tooltip]").filter({ hasText: label });
+  await tip.waitFor({ state: "visible" });
+  // Wait past open and collapse animations, then measure the settled layout.
+  await page.waitForTimeout(700);
+  const [a, b] = await Promise.all([control.boundingBox(), tip.boundingBox()]);
+  assert(a && b, `${label} control and tooltip must be visible.`);
+  const gapX = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), 0);
+  const gapY = Math.max(b.y - (a.y + a.height), a.y - (b.y + b.height), 0);
+  const overlaps =
+    b.x < a.x + a.width &&
+    a.x < b.x + b.width &&
+    b.y < a.y + a.height &&
+    a.y < b.y + b.height;
+  assert(!overlaps, `${label} tooltip must not cover its control.`);
+  assert(
+    Math.max(gapX, gapY) <= 12,
+    `${label} tooltip must sit beside its control; gap ${gapX}x${gapY}.`,
+  );
+}
 import { agentSchema, projectSchema } from "../src/domain.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-feed-"));
 const engine =
@@ -126,6 +148,26 @@ try {
       await page.goto(app.origin);
       await page.getByRole("heading", { name: finding.title }).waitFor();
       assert.equal(await page.locator(".bug-feed-item").count(), 2);
+      if (width > 768) {
+        const collapse = page.getByRole("button", {
+          name: "Collapse sidebar",
+          exact: true,
+        });
+        await collapse.hover();
+        await tooltipBeside(page, collapse, "Collapse sidebar");
+        await collapse.click();
+        const expand = page.getByRole("button", {
+          name: "Expand sidebar",
+          exact: true,
+        });
+        await expand.hover();
+        await tooltipBeside(page, expand, "Expand sidebar");
+        await expand.click();
+        await page.mouse.move(width - 1, 1);
+        await page
+          .getByRole("button", { name: "Collapse sidebar", exact: true })
+          .waitFor();
+      }
       const currentCard = page.locator(`[data-finding-id="${finding.id}"]`);
       await page.screenshot({
         path: `${output}/${width}-${colorScheme}-verification.png`,
@@ -247,6 +289,29 @@ try {
       await dialog
         .getByText("Recording temporarily unavailable.", { exact: true })
         .waitFor();
+      await page.waitForTimeout(700);
+      assert.equal(
+        await page
+          .locator("[role=tooltip]")
+          .filter({ hasText: /^Close$/ })
+          .isVisible(),
+        false,
+        "Opening a dialog must not show its close tooltip.",
+      );
+      assert.equal(
+        await dialog
+          .getByRole("button", { name: "Close", exact: true })
+          .count(),
+        0,
+        "The reproduction dialog closes from its heading button only.",
+      );
+      const closeControl = dialog.getByRole("button", {
+        name: "Close Reproduction",
+        exact: true,
+      });
+      await closeControl.hover();
+      await tooltipBeside(page, closeControl, "Close");
+      await page.mouse.move(1, 1);
       assert.equal(
         await page.locator(".bug-feed-item").first().getAttribute("data-read"),
         "false",
@@ -306,7 +371,17 @@ try {
         ...reproductionReport,
         contrastProof,
       });
-      await page.getByRole("button", { name: "Close", exact: true }).click();
+      const reviewFix = page
+        .getByRole("dialog")
+        .getByRole("link", { name: /^Review (fix|report)$/ });
+      assert.equal(
+        await reviewFix.evaluate((e) => getComputedStyle(e).backgroundColor),
+        "rgb(237, 237, 238)",
+        "The review link is the dialog's primary button.",
+      );
+      await page
+        .getByRole("button", { name: "Close Reproduction", exact: true })
+        .click();
       await page.waitForFunction(
         () =>
           document.activeElement?.textContent?.trim() === "Watch reproduction",
@@ -332,6 +407,103 @@ try {
       assert.deepEqual(errors, []);
       await page.close();
     }
+  // The finding page returns to the list the reader came from and leads with the fix.
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 520 },
+      colorScheme: "dark",
+    });
+    const back = (name: string) =>
+      page.locator(".app-header").getByRole("link", { name, exact: true });
+    const fixFirst = async () => {
+      await page.getByRole("heading", { name: finding.title }).waitFor();
+      const top = async (name: string) =>
+        (await page
+          .getByRole("heading", { name, exact: true })
+          .first()
+          .boundingBox())!.y;
+      await page.getByRole("heading", { name: "Fix", exact: true }).waitFor();
+      const suggested = await top("Suggested fix");
+      const fix = await top("Fix");
+      const expected = await top("Expected behavior");
+      const steps = await top("Steps to reproduce");
+      assert(suggested < fix, "The suggested fix leads the fix panel.");
+      assert(fix < expected && fix < steps, "The fix comes before evidence.");
+      assert(
+        suggested <
+          (await page.getByText("Saved evidence").first().boundingBox())!.y,
+      );
+    };
+    await page.goto(app.origin + "/#feed");
+    const review = page
+      .locator(".bug-feed-item")
+      .filter({ hasText: finding.title })
+      .getByRole("link", { name: /^Review (fix|report)$/ });
+    await review.scrollIntoViewIfNeeded();
+    const feedTop = await page.evaluate(() => window.scrollY);
+    await review.click();
+    await fixFirst();
+    assert.equal(await back("Back to fixes").getAttribute("href"), "#feed");
+    assert.equal(await back("Back to run").count(), 0);
+    reports.push({
+      width,
+      colorScheme: "dark",
+      state: "finding from feed",
+      ...(await checkPage(page, policy)),
+    });
+    await page.screenshot({
+      path: `${output}/${width}-finding-from-feed.png`,
+      fullPage: true,
+    });
+    await back("Back to fixes").click();
+    await review.waitFor();
+    await page.waitForFunction(
+      (expected) => Math.abs(window.scrollY - expected) <= 3,
+      feedTop,
+    );
+    await page.goto(app.origin + "/#findings");
+    await page
+      .locator("article, section, li")
+      .filter({ hasText: finding.title })
+      .getByRole("link", { name: /Review report/ })
+      .first()
+      .click();
+    await page.getByRole("heading", { name: finding.title }).waitFor();
+    assert.equal(
+      await back("Back to findings").getAttribute("href"),
+      "#findings",
+    );
+    await page.goto(app.origin + `/#run/${run.id}`);
+    await page
+      .getByRole("button", { name: /awaiting verification/ })
+      .first()
+      .click();
+    await page
+      .locator(".finding-summary")
+      .filter({ hasText: finding.title })
+      .getByRole("link", { name: /Review/ })
+      .click();
+    await page.getByRole("heading", { name: finding.title }).waitFor();
+    assert.equal(
+      await back("Back to run").getAttribute("href"),
+      `#run/${run.id}`,
+    );
+    await page.close();
+    const fresh = await browser.newPage({
+      viewport: { width, height: 900 },
+      colorScheme: "dark",
+    });
+    await fresh.goto(app.origin + `/#finding/${finding.id}`);
+    await fresh.getByRole("heading", { name: finding.title }).waitFor();
+    assert.equal(
+      await fresh
+        .locator(".app-header")
+        .getByRole("link", { name: "All fixes", exact: true })
+        .getAttribute("href"),
+      "#feed",
+    );
+    await fresh.close();
+  }
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
   assert(
     reports.every((report) =>
