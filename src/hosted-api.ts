@@ -1084,7 +1084,10 @@ async function handleHostedAPI(
     const project = await store.get("project", repairProject);
     const settings = repairSettingsSchema.parse(await jsonBody(request));
     if (settings.enabled)
-      await validateRepairRepository(await repairGithub(store, settings));
+      await validateRepairRepository(
+        await repairGithub(store, settings),
+        settings.repository,
+      );
     await store.update("project", project.id, {
       repairSettings: settings,
       repairEnabledAt: settings.enabled

@@ -155,21 +155,28 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     // Keep checking until the provider confirms whether one exists.
     return;
   }
-  const login = await readLogin(store, run.snapshot.project.id);
+  // A fix run executes repository code in the sandbox; it receives no secrets.
+  const login = run.repair
+    ? undefined
+    : await readLogin(store, run.snapshot.project.id);
   const credentials: Record<string, string> = {};
-  const allowed = [
-    run.snapshot.project.credentialEnv,
-    ...(run.snapshot.agent.software?.credentials.map((c) =>
-      softwareSecretName(c.variable),
-    ) || []),
-    ...run.snapshot.project.mcps
-      .filter((connection) =>
-        connection.tools.some((tool) =>
-          run.snapshot.agent.mcpTools.includes(`${connection.name}/${tool}`),
-        ),
-      )
-      .map((connection) => connection.credentialEnv),
-  ];
+  const allowed = run.repair
+    ? []
+    : [
+        run.snapshot.project.credentialEnv,
+        ...(run.snapshot.agent.software?.credentials.map((c) =>
+          softwareSecretName(c.variable),
+        ) || []),
+        ...run.snapshot.project.mcps
+          .filter((connection) =>
+            connection.tools.some((tool) =>
+              run.snapshot.agent.mcpTools.includes(
+                `${connection.name}/${tool}`,
+              ),
+            ),
+          )
+          .map((connection) => connection.credentialEnv),
+      ];
   for (const row of (
     await store.query(
       "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
@@ -637,7 +644,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         run.snapshot.project.origin,
         ...(run.snapshot.agent.additionalOrigins ?? []),
       ],
-      await readLogin(store, run.snapshot.project.id),
+      run.repair ? undefined : await readLogin(store, run.snapshot.project.id),
     );
     return;
   }

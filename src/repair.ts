@@ -5,7 +5,7 @@ import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
 import type { RepairGithub } from "./repair-github.ts";
-import { repairSettingsSchema } from "./repair-plan.ts";
+import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
 export type RepairRequest = RepairRequestInput & { findingId: string };
@@ -37,8 +37,10 @@ export async function prepareRepair(
     409,
   );
   const project = await store.get("project", finding.projectId);
-  const settings = repairSettingsSchema.parse(project.repairSettings);
-  ensure(settings.enabled, "Enable Hexmix fixes for this project first.", 409);
+  const settings = repairSettingsSchema.parse(
+    project.repairSettings || { enabled: false },
+  );
+  ensure(settings.enabled, "Enable draft fixes for this project first.", 409);
   const previous = (await store.list("run"))
     .filter((r) => r.repair?.findingId === finding.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
@@ -78,31 +80,44 @@ export async function prepareRepair(
   }
   const api =
     injected || (await repairGithub(store as PostgresStore, settings));
-  await validateRepairRepository(api);
-  const base = await api("/repos/gholtzap/hexmix/git/ref/heads/main");
+  // A new version of an open fix keeps the repository and base branch of its PR.
+  const repository = previous?.repairResult
+    ? previous.repair!.repository
+    : settings.repository!;
+  const repo = await validateRepairRepository(api, repository);
+  const baseBranch =
+    (previous?.repairResult && previous.repair!.baseBranch) ||
+    repo.default_branch;
+  const base = await api(`/repos/${repository}/git/ref/heads/${baseBranch}`);
   if (previous?.repairResult)
     ensure(
       previous.repair!.baseSha === base.object.sha,
-      "Main changed. Review the current base before another fix version.",
+      `${baseBranch} changed. Review the current base before another fix version.`,
       409,
     );
   if (previous?.repairResult) {
     const pr = await api(
-      `/repos/gholtzap/hexmix/pulls/${previous.repairResult.number}`,
+      `/repos/${repository}/pulls/${previous.repairResult.number}`,
     );
     ensure(
       pr.state === "open" &&
         pr.head.sha === previous.repairResult.commit &&
         pr.head.ref === previous.repair!.branch &&
-        pr.base.ref === "main",
+        pr.base.ref === baseBranch,
       "The reviewed PR changed. Reload it before another attempt.",
       409,
     );
   }
+  // Fix runs execute the repository's own install, build and test scripts.
+  // They run only in a provider-hosted sandbox and carry no saved secrets:
+  // no project or MCP credentials, API tokens, input files or test logins.
   const snapshot: Snapshot = {
-    project,
+    project: { ...project, credentialEnv: "", mcps: [] },
     agent: {
       ...source.snapshot.agent,
+      execution: "openai_hosted",
+      apiCredentials: undefined,
+      inputFiles: undefined,
       mode: "first",
       intervalMinutes: 0,
       cronExpression: undefined,
@@ -119,7 +134,9 @@ export async function prepareRepair(
     snapshot,
     repair: {
       findingId: finding.id,
-      repository: settings.repository,
+      repository,
+      baseBranch,
+      workspace: repairWorkspaceConfig(settings),
       baseSha: base.object.sha,
       startSha: previous?.repairResult?.commit || base.object.sha,
       branch: previous?.repair?.branch || `lux/fix-${finding.id}`,
@@ -139,8 +156,9 @@ export async function repairStatus(store: Storage, projectId: string) {
     (r) => r.repair && r.snapshot.project.id === projectId,
   );
   return {
-    settings:
-      project.repairSettings || repairSettingsSchema.parse({ enabled: false }),
+    settings: repairSettingsSchema.parse(
+      project.repairSettings || { enabled: false },
+    ),
     attempts: runs.map((r) => ({
       id: r.id,
       state: r.state,
