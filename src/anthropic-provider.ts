@@ -306,12 +306,12 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     };
   }
   override async latestTurn(id: string) {
-    return (
-      this.turnsFrom(
-        await this.retrieve(id, false),
-        await this.timeline(id),
-      ).at(-1) || null
+    const page = await this.listTurns(
+      id,
+      { limit: 1, order: "desc" },
+      { timeout: this.anthropic.timeout },
     );
+    return page.data[0] || null;
   }
   override async finalAnswer(id: string, turnId: string) {
     let current = "";
