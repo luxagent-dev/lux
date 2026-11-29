@@ -25,6 +25,7 @@ Object.assign(process.env, {
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
 });
+let delayedFirstSignature = false;
 function token(sub: string) {
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(
@@ -45,7 +46,14 @@ function token(sub: string) {
     }),
   ).toString("base64url");
   const data = `${header}.${payload}`;
-  return `${data}.${sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")}`;
+  const signed = `${data}.${sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")}`;
+  if (!delayedFirstSignature) {
+    delayedFirstSignature = true;
+    // Force the signing call across a clock second. Its cookie must still
+    // authenticate so the deleted-account check, not Clerk, rejects access.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+  }
+  return signed;
 }
 const server = spawn(
   process.execPath,
