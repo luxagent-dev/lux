@@ -262,6 +262,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
         command: event.type,
         output: JSON.stringify(event),
         created_at: seconds(event.processed_at || new Date().toISOString()),
+      // SAFETY: Anthropic event mapped to OpenAI item shape; extra fields don't align structurally
       } as unknown as AgentSessionItem;
     });
     if (params.order === "desc") data.reverse();

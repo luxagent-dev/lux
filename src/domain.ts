@@ -313,6 +313,7 @@ const patchFields = Object.fromEntries(
       : field
     ).optional(),
   ]),
+// SAFETY: Zod shape rebuilt via Object.entries loses key-level types; mapped type restores them
 ) as unknown as { [Key in keyof AgentFields]: z.ZodOptional<AgentFields[Key]> };
 export const agentPatchSchema = z.object(patchFields).strict();
 export const agentCopySchema = agentPatchSchema.extend({
