@@ -1,3 +1,7 @@
+import {
+  artifactInventory,
+  withArtifactInventory,
+} from "./artifact-inventory.ts";
 import { retainGeneratedFiles } from "./generated-files.ts";
 import { MAX_RECORDING_BYTES } from "./finding-reproduction.ts";
 import { repairPayloadSchema } from "./repair-plan.ts";
@@ -18,8 +22,20 @@ export async function retainNativeArtifacts(
   publish = true,
 ) {
   if (run.nativeArtifactsSaved === turnId) return;
-  const page = await api.listArtifacts(run.sessionId!);
-  ensure(Array.isArray(page.data), "Artifact inventory is unavailable.", 502);
+  await withArtifactInventory(api, run.sessionId!, turnId, () =>
+    retainArtifactPass(store, run, api, turnId, secrets, publish),
+  );
+}
+
+async function retainArtifactPass(
+  store: PostgresStore,
+  run: Run,
+  api: AgentsAPI,
+  turnId: string,
+  secrets: string[],
+  publish: boolean,
+) {
+  const page = await artifactInventory(api, run.sessionId!, turnId);
   const artifacts = page.data.filter(
     (a) =>
       a.session_id === run.sessionId &&
