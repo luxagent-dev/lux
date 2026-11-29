@@ -55,22 +55,8 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - uses: ./.github/actions/dependencies
-      - name: Restore the Next.js compiler cache
-        id: next-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .next/cache
-          key: ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-${{ github.sha }}-${{ inputs.candidate }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-node24-next-${{ hashFiles('bun.lock') }}-
       - name: Build the exact production application before test fanout
         run: node scripts/ci-production-build.mjs create
-      - name: Save the Next.js compiler cache
-        if: always() && steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .next/cache
-          key: ${{ steps.next-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: queue-app-${{ inputs.candidate }}
@@ -78,28 +64,22 @@ jobs:
             next-build.tgz
             next-build.json
           retention-days: 1
-  test:
-    needs: prepare
+  unit:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - suite: runtime
-            shard: 0
           - suite: unit
             shard: 0
-          - suite: browser
-            shard: 1
-          - suite: browser
-            shard: 2
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
-    env:
+    env: &validation-env
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
       LUX_BROWSER_SHARD: ${{ matrix.shard }}
       LUX_BROWSER_SHARDS: 2
-    steps:
+      LUX_CI_TRACE_LANE: unit
+    steps: &validation-steps
       - name: Validate the candidate identity
         env:
           CANDIDATE: ${{ inputs.candidate }}
@@ -138,11 +118,9 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-app-${{ inputs.candidate }}"
           node scripts/ci-production-build.mjs restore
-      - name: Use two isolated unit test files
-        if: matrix.suite == 'unit'
-        run: echo 'LUX_TEST_CONCURRENCY=2' >> "$GITHUB_ENV"
       - run: node scripts/local.ts test-${{ matrix.suite }}
         env:
+          LUX_CI_WORKER_EXPORT: ${{ matrix.suite == 'runtime' && 'true' || '' }}
           LUX_CI_PRODUCTION_BUILD: ${{ matrix.suite == 'runtime' && 'true' || '' }}
       - name: Require payment and cleanup receipts
         if: matrix.suite == 'unit'
@@ -151,6 +129,8 @@ jobs:
           import assert from 'node:assert/strict';
           import {readFile} from 'node:fs/promises';
           const read = async name => JSON.parse(await readFile(`test-results/${name}/receipt.json`, 'utf8'));
+          const trace=await read('agent-traces');
+          assert(trace.runId && trace.checks.includes('No browser errors'));
           assert.equal((await read('managed-payments')).passed, true);
           const admission = await read('payment-choice');
           assert.equal(admission.prepaidStartsBlocked, true);
@@ -172,7 +152,8 @@ jobs:
           import {createReadStream} from 'node:fs';
           const checked=JSON.parse(await readFile('test-results/checked-worker.json','utf8'));
           assert.equal(checked.sha,process.env.CANDIDATE);
-          execFileSync('podman',['save','--format','oci-archive','-o','worker.oci',checked.image]);
+          const prepared=JSON.parse(await readFile('test-results/prepared-worker.json','utf8'));
+          assert.deepEqual(prepared,checked,'The exported image must be the exact image that passed validation');
           const hash=createHash('sha256');for await(const part of createReadStream('worker.oci'))hash.update(part);
           const receipt={queueAttempt:Number(process.env.QUEUE_ATTEMPT),sha:checked.sha,tree:execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim(),workerId:checked.image,archiveSha256:hash.digest('hex'),runId:Number(process.env.GITHUB_RUN_ID),runAttempt:Number(process.env.GITHUB_RUN_ATTEMPT)};
           await writeFile('receipt.json',JSON.stringify(receipt,null,2)+'\n');
@@ -227,3 +208,19 @@ jobs:
             test-results/provider-billing/
             test-results/queue/
           retention-days: 14
+  test:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: runtime
+            shard: 0
+          - suite: browser
+            shard: 1
+          - suite: browser
+            shard: 2
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    env: *validation-env
+    steps: *validation-steps

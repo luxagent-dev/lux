@@ -11,7 +11,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 
-async function verify(mode: string, suite = "all", localWorker = false) {
+async function verify(
+  mode: string,
+  suite = "all",
+  localWorker = false,
+  environment: Record<string, string> = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "lux-verify-lanes-"));
   await mkdir(join(root, "bin"));
   const stub = `#!${process.execPath}
@@ -31,12 +36,14 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    if(mode==='native-browser-contention'&&exists('hosted-active'))process.exit(23);
    touch('native-started');mark('native-started');
    if(mode==='native-fails')process.exit(11);
+   if(mode.startsWith('archive-'))await wait('archive-finished');
    await new Promise(r=>setTimeout(r,40));touch('native-finished');mark('native-finished');
   }
   return;
  }
  if(role==='podman'){
   if(args[0]==='image'){console.log('fixture-image');return;}
+  if(args[0]==='save'){await wait('native-started');mark('archive-started');if(mode==='archive-fails')process.exit(12);fs.writeFileSync('worker.oci','fixture');touch('archive-finished');mark('archive-finished');return;}
   mark('worker-started');touch('worker-started');await wait('checks-started');
   if(mode==='worker-fails')process.exit(9);
   if(mode==='checks-fail'){
@@ -82,6 +89,9 @@ if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-sta
           GITHUB_SHA: "",
           GITHUB_ACTIONS: "",
           LUX_CONTAINER_ENGINE: "podman",
+          LUX_CI_WORKER_EXPORT: "",
+          LUX_CI_TRACE_LANE: "",
+          ...environment,
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -316,7 +326,14 @@ test("production integration requires both runtime and unit validation jobs", as
     (entry: { suite: string }) => entry.suite,
   );
   assert(suites.includes("runtime"));
-  assert(suites.includes("unit"));
+  assert(!suites.includes("unit"));
+  assert.equal(workflow.jobs.test.needs, "prepare");
+  assert.equal(workflow.jobs.unit.needs, undefined);
+  assert.deepEqual(workflow.jobs.unit.strategy.matrix.include, [
+    { suite: "unit", shard: 0 },
+  ]);
+  assert.deepEqual(workflow.jobs.unit.steps, workflow.jobs.test.steps);
+  assert.equal(workflow.jobs.unit.env.LUX_CI_TRACE_LANE, "unit");
   assert(suites.includes("browser"));
   const receipts = workflow.jobs.test.steps.find(
     (step: { name?: string }) =>
@@ -363,4 +380,46 @@ test("manual main validation cannot check another branch or bypass queued candid
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// A successful export must overlap native validation, while an export failure
+// must cancel native work and retain its original exit code.
+test("worker archive overlaps native checks and export failure blocks the gate", async () => {
+  const environment = { LUX_CI_WORKER_EXPORT: "true" };
+  const result = await verify("archive-pass", "runtime", true, environment);
+  assert.equal(result.status, 0, result.stderr);
+  assert(
+    result.events.indexOf("native-started") <
+      result.events.indexOf("archive-finished"),
+  );
+  assert(
+    result.events.indexOf("archive-finished") <
+      result.events.indexOf("native-finished"),
+  );
+  assert(
+    result.receipt.stages.some(
+      (stage: any) => stage.args[0] === "save" && stage.exitCode === 0,
+    ),
+  );
+  const failed = await verify("archive-fails", "runtime", true, environment);
+  assert.equal(failed.status, 12, failed.stderr);
+  assert(!failed.events.includes("native-finished"));
+});
+
+test("the independent unit lane owns one complete trace browser check", async () => {
+  const environment = { LUX_CI_TRACE_LANE: "unit" };
+  const unit = await verify("pass", "unit", false, environment);
+  const browser = await verify("pass", "browser", false, environment);
+  assert.equal(unit.status, 0, unit.stderr);
+  assert.equal(browser.status, 0, browser.stderr);
+  const traces = (result: typeof unit) =>
+    result.receipt.stages.filter((stage: any) =>
+      stage.args.includes("test/traces-browser.ts"),
+    );
+  assert.equal(traces(unit).length, 1);
+  assert.equal(traces(browser).length, 0);
+  assert(
+    unit.events.indexOf("check run test") <
+      unit.events.indexOf("test/traces-browser.ts"),
+  );
 });
