@@ -397,7 +397,6 @@ export function validationError(error: z.ZodError): string {
 }
 export type ProjectInput = z.infer<typeof projectSchema>;
 export type AgentInput = z.infer<typeof agentSchema>;
-export type AgentDraft = z.infer<typeof agentDraftSchema>;
 export interface RecordBase {
   id: string;
   createdAt: string;
