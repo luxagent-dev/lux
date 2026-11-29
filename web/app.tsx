@@ -1172,7 +1172,7 @@ function WorkspaceSidebar({
   section: string;
   children: ReactNode;
 }) {
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile, open } = useSidebar();
   const go = (path: string) => {
     navigate(path);
     if (isMobile) setOpenMobile(false);
@@ -1214,7 +1214,10 @@ function WorkspaceSidebar({
             <div className="workspace-actions">{children}</div>
           </Sidebar.MenuItem>
         </Sidebar.Menu>
-        <ControlTooltip label="Toggle sidebar" portal>
+        <ControlTooltip
+          label={open ? "Collapse sidebar" : "Expand sidebar"}
+          portal
+        >
           <Sidebar.Trigger />
         </ControlTooltip>
       </Sidebar.Footer>

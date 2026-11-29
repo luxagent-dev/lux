@@ -316,7 +316,7 @@ try {
     await audit("Reproduction");
     await page
       .getByRole("dialog")
-      .getByRole("button", { name: "Close", exact: true })
+      .getByRole("button", { name: "Close Reproduction", exact: true })
       .click();
     await first
       .getByRole("button", { name: "Watch reproduction", exact: true })
@@ -372,7 +372,7 @@ try {
     );
     await page
       .getByRole("dialog")
-      .getByRole("button", { name: "Close", exact: true })
+      .getByRole("button", { name: "Close Reproduction", exact: true })
       .click();
     await page.waitForFunction(
       () =>

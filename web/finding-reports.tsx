@@ -307,19 +307,13 @@ export function FindingReports({
             wide
             onClose={closeViewer}
             footer={
-              <>
-                <Button variant="secondary" onClick={closeViewer}>
-                  Close
-                </Button>
-                <a
-                  className="fix-review-link"
-                  href={`#finding/${viewer.id}`}
-                  onClick={() => setViewer(null)}
-                >
-                  Review fix
-                  <Right />
-                </a>
-              </>
+              <a
+                className="fix-review-link"
+                href={`#finding/${viewer.id}`}
+                onClick={() => setViewer(null)}
+              >
+                Review fix
+              </a>
             }
           >
             {viewer.state === "loading" ? (
