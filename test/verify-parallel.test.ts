@@ -92,6 +92,7 @@ if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-sta
           LUX_CONTAINER_ENGINE: "podman",
           LUX_CI_WORKER_EXPORT: "",
           LUX_CI_TRACE_LANE: "",
+          LUX_CI_REVIEW_CLI_LANE: "",
           ...environment,
         },
         stdio: ["ignore", "pipe", "pipe"],
