@@ -2,6 +2,7 @@
 // publication boundaries. OpenAI/GitHub transports are synthetic: no paid calls,
 // external branches or PRs. An encoded credential must never be published.
 import test from "node:test";
+import { repairSettingsSchema } from "../src/repair-plan.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -76,7 +77,7 @@ test(
             u.pathname.endsWith("/pulls")
               ? {
                   number: 123,
-                  html_url: "https://github.com/gholtzap/hexmix/pull/123",
+                  html_url: "https://github.com/acme/shop/pull/123",
                   draft: true,
                   head: { sha: commit },
                 }
@@ -96,14 +97,14 @@ test(
         ],
       );
       const project = await store.insert("project", {
-        ...projectSchema.parse({ origin: "https://hexmix.app" }),
-        repairSettings: {
+        ...projectSchema.parse({ origin: "https://shop.example" }),
+        repairSettings: repairSettingsSchema.parse({
           enabled: true,
-          repository: "gholtzap/hexmix" as const,
+          repository: "acme/shop",
           installationId: 42,
           maxMinutes: 10,
           maxCostCents: 100,
-        },
+        }),
       });
       const agent = await store.insert(
         "agent",
@@ -116,7 +117,7 @@ test(
         sessionId: "native-session",
         repair: {
           findingId: randomUUID(),
-          repository: "gholtzap/hexmix",
+          repository: "acme/shop",
           baseSha: base,
           startSha: base,
           branch: `lux/fix-${randomUUID()}`,

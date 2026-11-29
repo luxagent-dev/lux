@@ -478,7 +478,7 @@ test(
       await store.update("run", blockedRepair.id, {
         repair: {
           findingId: partialFinding.id,
-          repository: "gholtzap/hexmix",
+          repository: "acme/shop",
           baseSha: "a".repeat(40),
           startSha: "a".repeat(40),
           branch: "lux/blocked-test",
