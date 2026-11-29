@@ -15,6 +15,7 @@ import type { ManagedSession, ManagedUsage } from "./managed-session.ts";
 import { ensure, UserError, redact } from "./domain.ts";
 import { digest } from "./secrets.ts";
 import { executionSignal } from "./execution-scope.ts";
+import { modelPrice, type ModelId } from "./models.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
@@ -57,6 +58,7 @@ type SessionRecord = GoogleRecord & {
   queued: string[];
   results: Record<string, unknown>;
   budgetCents: number;
+  price?: ReturnType<typeof modelPrice>;
   cancelRequested?: boolean;
   browser?: BrowserAllocation;
 };
@@ -280,14 +282,19 @@ export class GoogleAgentsAPI extends AgentsAPI {
     );
     ensure(r.turns.length < 100, "Google session turn limit reached.", 409);
     const spent = this.usage(r);
-    // Cached tokens do not count toward Google's cap. Use the highest model
-    // rate for the remaining allowance, reserve 5 cents for a final model step.
+    // Bind the allowance to this session's selected model and saved rates.
+    const price = r.price || modelPrice(r.model as ModelId);
+    const maxRate = Math.max(
+      price.inputMicrosPerMillion,
+      price.outputMicrosPerMillion,
+    );
     const micros = spent
       ? Math.ceil(
           ((spent.input_tokens - spent.input_tokens_details.cached_tokens) *
-            1500000 +
-            spent.input_tokens_details.cached_tokens * 75000 +
-            spent.output_tokens * 7500000) /
+            price.inputMicrosPerMillion +
+            spent.input_tokens_details.cached_tokens *
+              price.cachedInputMicrosPerMillion +
+            spent.output_tokens * price.outputMicrosPerMillion) /
             1000000,
         )
       : 0;
@@ -304,7 +311,9 @@ export class GoogleAgentsAPI extends AgentsAPI {
           agent_config: {
             type: "antigravity",
             model: r.model,
-            max_total_tokens: String(Math.max(1, Math.floor(remaining / 7.5))),
+            max_total_tokens: String(
+              Math.max(1, Math.floor((remaining * 1000000) / maxRate)),
+            ),
           },
           environment: r.environment,
           background: true,
@@ -382,6 +391,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
       queued: [],
       results: {},
       budgetCents: this.budgetCents,
+      price: modelPrice(model as ModelId),
     };
     await this.journal.save(r);
     let environment;

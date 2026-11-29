@@ -1,7 +1,13 @@
 import { CLI_IDS, cliLabel } from "./cli-catalog.ts";
 import type { FileMetadata } from "./project-files.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
-import { DEFAULT_MODEL, MODEL_IDS, MODELS } from "./models.ts";
+import {
+  DEFAULT_MODEL,
+  MODEL_IDS,
+  MODELS,
+  PROVIDERS,
+  modelProvider,
+} from "./models.ts";
 import { EXECUTION_IDS, EXECUTIONS } from "./execution.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
@@ -150,11 +156,20 @@ export function agentForm(
       );
   } else if (section === "model") {
     modal.setTitle("Model and execution").addLabelComponents(
-      select(
-        "model",
-        "Model for new runs",
-        MODEL_IDS.map((id) => [id, MODELS[id].name] as const),
-        [agent.model || DEFAULT_MODEL],
+      ...Object.entries(PROVIDERS).map(([provider, name]) =>
+        select(
+          `model_${provider}`,
+          `${name} model`,
+          [
+            ["unchanged", "Keep current model"],
+            ...MODEL_IDS.filter((id) => modelProvider(id) === provider).map(
+              (id) => [id, MODELS[id].name] as const,
+            ),
+          ],
+          ["unchanged"],
+          false,
+          `Current: ${MODELS[agent.model || DEFAULT_MODEL].name}. Choose a model in one provider only.`,
+        ),
       ),
       select(
         "execution",
@@ -511,6 +526,16 @@ export function agentFormCommand(
   z.string()
     .regex(/^[a-f0-9]{12}$/)
     .parse(version);
+  const selectedModels =
+    section === "model"
+      ? [
+          "model",
+          ...Object.keys(PROVIDERS).map((provider) => `model_${provider}`),
+        ]
+          .flatMap((id) => selections(id))
+          .filter((value) => value !== "unchanged")
+      : [];
+  ensure(selectedModels.length <= 1, "Choose a model in one provider only.");
   const index = z.coerce.number().int().min(0).max(99).parse(rawIndex);
   const number = (id: string, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(get(id));
@@ -625,7 +650,9 @@ export function agentFormCommand(
                         }
                       : section === "model"
                         ? {
-                            model: one("model"),
+                            ...(selectedModels.length
+                              ? { model: selectedModels[0] }
+                              : {}),
                             ...(selections("execution").length
                               ? { execution: one("execution") }
                               : {}),

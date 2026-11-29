@@ -190,8 +190,8 @@ const findingSummary = `jsonb_strip_nulls(jsonb_build_object(
   'resolution',h.data->'resolution','fixRunId',h.data->'fixRunId','fixedAt',h.data->'fixedAt'))`;
 const decorateRun = (data: Record<string, unknown>) =>
   data.regression
-    // SAFETY: data is a Postgres JSON row with Run-shaped fields; cast for regressionOutcome
-    ? { ...data, regressionResult: regressionOutcome(data as unknown as Run) }
+    ? // SAFETY: data is a Postgres JSON row with Run-shaped fields; cast for regressionOutcome
+      { ...data, regressionResult: regressionOutcome(data as unknown as Run) }
     : data;
 
 // Each traversal has an insertion watermark. Pages have bounded rows and bytes;

@@ -6,6 +6,7 @@ import {
   DEFAULT_MODEL,
   MODEL_IDS,
   MODELS,
+  modelRates,
   type ModelId,
 } from "../src/models.ts";
 import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
@@ -153,9 +154,12 @@ export function AgentSettingsDialog({
           <details className="agent-model-rates">
             <summary>Model rates</summary>
             <p className="hint">
-              ${MODELS[model].input / 1000000} input and $
-              {MODELS[model].output / 1000000} output per million tokens.
+              ${modelRates(model).input / 1000000} input and $
+              {modelRates(model).output / 1000000} output per million tokens.
             </p>
+            {MODELS[model].pricingNote ? (
+              <p className="hint">{MODELS[model].pricingNote}.</p>
+            ) : null}
           </details>
           {state.phase === "editing" && state.error ? (
             <div role="alert" className="error-text">
