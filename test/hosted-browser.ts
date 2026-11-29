@@ -711,9 +711,8 @@ async function verify() {
   );
   await page.getByText("Default model saved.", { exact: true }).waitFor();
   assert.equal(
-    (
-      await page.evaluate(async () => (await fetch("/api/state")).json())
-    ).defaultModel,
+    (await page.evaluate(async () => (await fetch("/api/state")).json()))
+      .defaultModel,
     "claude-sonnet-5-5",
   );
   await choose(defaultModel, "GPT-6.2 Sol (OpenAI)");

@@ -709,7 +709,9 @@ export function WorkspaceDialog({
       notify("Default model saved.");
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Could not save default model.",
+        cause instanceof Error
+          ? cause.message
+          : "Could not save default model.",
       );
     }
   };
