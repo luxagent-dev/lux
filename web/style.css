@@ -3851,6 +3851,10 @@ textarea,
   margin: 8px 0;
   overflow-wrap: anywhere;
 }
+.advanced-command input::placeholder {
+  color: var(--color-default);
+  opacity: 1;
+}
 .advanced-command summary {
   cursor: pointer;
 }
@@ -3861,7 +3865,7 @@ textarea,
   grid-column: 1 / -1;
 }
 .command-help:not([open]) > div,
-.command-result:not([open]) > pre {
+details.command-result:not([open]) > pre {
   display: none;
 }
 .command-help > div {

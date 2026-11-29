@@ -4,12 +4,13 @@ import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { resolveAdvancedCommand } from "../src/advanced-command.ts";
+import { modelCommandResult } from "../src/model-command.ts";
 import type { RequestFn } from "./model.ts";
 
 type Result =
   | { state: "idle" }
   | { state: "pending" }
-  | { state: "success"; data: unknown }
+  | { state: "success"; data: unknown; summary?: string; modelList?: boolean }
   | { state: "error"; message: string };
 export function AdvancedCommand({
   request,
@@ -62,7 +63,7 @@ export function AdvancedCommand({
       );
       if (!command)
         throw Error(
-          "Use launch <URL> [JSON], run <agent name or ID>, or api METHOD /path [JSON].",
+          'Use models, model "agent name" [model], default-model [model or reset], launch <URL> [--model model], run <agent name or ID>, or api METHOD /path [JSON].',
         );
       const data = await request<unknown>(
         `/api${command.path === "/" ? "" : command.path}`,
@@ -86,7 +87,16 @@ export function AdvancedCommand({
       attempt.current = null;
       sessionStorage.removeItem("lux-command-attempt");
       await refresh();
-      setResult({ state: "success", data });
+      setResult({
+        state: "success",
+        data,
+        modelList: command.path === "/models",
+        summary: /^(?:models|model|default-model|config)(?:\s|$)/i.test(
+          text.trim(),
+        )
+          ? modelCommandResult(command.path, data)
+          : undefined,
+      });
     } catch (error) {
       setResult({
         state: "error",
@@ -123,11 +133,16 @@ export function AdvancedCommand({
           <summary>Syntax</summary>
           <div>
             <p>
-              <code>
-                {
-                  'launch https://example.com {"model":"gpt-6-luna","maxCostCents":25}'
-                }
-              </code>
+              <code>launch &lt;URL&gt; --model &lt;model&gt;</code>
+            </p>
+            <p>
+              <code>models</code>
+            </p>
+            <p>
+              <code>{'model "agent name or ID" [model]'}</code>
+            </p>
+            <p>
+              <code>default-model [model or reset]</code>
             </p>
             <p>
               <code>run &lt;agent name or ID&gt;</code>
@@ -147,12 +162,22 @@ export function AdvancedCommand({
         </div>
       ) : null}
       {result.state === "success" ? (
-        <details className="command-result" open>
-          <summary>
-            <span role="status">Command completed</span>
-          </summary>
-          <pre>{JSON.stringify(result.data, null, 2)}</pre>
-        </details>
+        result.summary ? (
+          <div className="command-result" role="status">
+            {result.modelList ? (
+              <pre>{result.summary}</pre>
+            ) : (
+              <p>{result.summary}</p>
+            )}
+          </div>
+        ) : (
+          <details className="command-result" open>
+            <summary>
+              <span role="status">Command completed</span>
+            </summary>
+            <pre>{JSON.stringify(result.data, null, 2)}</pre>
+          </details>
+        )
       ) : null}
     </section>
   );

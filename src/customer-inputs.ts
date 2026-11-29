@@ -7,7 +7,10 @@ import {
 } from "./api-credentials.ts";
 import { historyQuerySchema } from "./workspace-history.ts";
 import { logSearchSchema } from "./operational-log-inputs.ts";
-import { launchDefaultsSchema } from "./launch-defaults.ts";
+import {
+  launchDefaultsSchema,
+  launchDefaultsPatchSchema,
+} from "./launch-defaults.ts";
 import {
   reviewDecisionSchema,
   reviewSearchSchema,
@@ -93,6 +96,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PATCH /agents/{id}": agentPatchSchema,
   "POST /agents/{id}/copy": agentCopySchema,
   "PUT /account/launch-defaults": launchDefaultsSchema,
+  "PATCH /account/launch-defaults": launchDefaultsPatchSchema,
   "PUT /projects/{id}/api-tokens": apiCredentialSchema,
   "DELETE /projects/{id}/api-tokens": apiCredentialDeleteSchema,
   "PUT /projects/{id}/credentials": credentialSchema,
