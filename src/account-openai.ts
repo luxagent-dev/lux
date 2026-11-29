@@ -1,3 +1,4 @@
+import { requireProviderKeyFree } from "./provider-key-changes.ts";
 import { GoogleAgentsAPI } from "./google-provider.ts";
 import { postgresGoogleJournal } from "./google-journal.ts";
 import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
@@ -270,19 +271,17 @@ export async function checkModelAccess(
   }
 }
 
-async function requireIdle(store: PostgresStore) {
-  const jobs = await store.query(
-    "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired' LIMIT 1",
-    [store.owner],
-  );
-  const sessions = await store.query(
-    "SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed LIMIT 1",
-    [store.owner],
-  );
-  ensure(
-    !jobs.rowCount && !sessions.rowCount && !(await store.active()).length,
-    "Stop all runs and wait for worker cleanup before changing your OpenAI key.",
-    409,
+async function requireOpenAIKeyFree(store: PostgresStore, next: string | null) {
+  const current = (
+    await store.query("SELECT value FROM lux_openai_keys WHERE owner=$1", [
+      store.owner,
+    ])
+  ).rows[0]?.value;
+  await requireProviderKeyFree(
+    store,
+    "openai",
+    current ? unseal(current, `${store.owner}:openai`) : null,
+    next,
   );
 }
 export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
@@ -295,9 +294,9 @@ export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
     );
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
-    await requireIdle(store);
+    await requireOpenAIKeyFree(store, apiKey);
     try {
-      await new AgentsAPI(apiKey, 10000).client.models.retrieve(MODEL);
+      await new AgentsAPI(apiKey, 10000).client.models.list();
     } catch (error) {
       throw providerError(error, true);
     }
@@ -310,7 +309,8 @@ export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
 }
 export async function deleteOpenAIKey(store: PostgresStore) {
   return store.transaction(async () => {
-    await requireIdle(store);
+    await requireAccountNotDeleted(store);
+    await requireOpenAIKeyFree(store, null);
     await store.query(
       "UPDATE lux_openai_keys SET value=NULL,validated=false,updated_at=now() WHERE owner=$1",
       [store.owner],

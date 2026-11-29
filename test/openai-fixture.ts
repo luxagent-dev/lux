@@ -78,7 +78,8 @@ globalThis.fetch = async (input, init) => {
 
     if (
       request.method !== "GET" ||
-      !request.url.endsWith("/models/gpt-6.2-sol")
+      (!request.url.endsWith("/models/gpt-6.2-sol") &&
+        !request.url.endsWith("/models"))
     )
       throw new Error("Unexpected OpenAI call in browser test.");
     const key = request.headers.get("authorization");

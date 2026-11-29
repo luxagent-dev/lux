@@ -1648,6 +1648,9 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   color: var(--color-kumo-subtle);
   font-size: 12px;
 }
+:root[data-mode="light"] #openai-editor .form-error {
+  color: var(--color-red-700, #b91c1c);
+}
 .form-error {
   margin: 0;
   color: var(--color-kumo-danger);

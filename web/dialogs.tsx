@@ -282,7 +282,6 @@ export function PreflightDialog({
 }
 
 export function OpenAISettingsDialog({
-  model,
   initialProvider,
   request,
   close,
@@ -294,11 +293,16 @@ export function OpenAISettingsDialog({
   close: () => void;
   refresh: () => Promise<void>;
 }) {
-  const [status, setStatus] = useState<{
+  type KeyStatus = {
     configured: boolean;
     validated: boolean;
     updatedAt: string | null;
-  }>();
+  };
+  const [status, setStatus] = useState<
+    | { state: "loading" }
+    | { state: "ready"; value: KeyStatus }
+    | { state: "error"; message: string }
+  >({ state: "loading" });
   const [provider, setProvider] = useState<ProviderId>(
     initialProvider || "openai",
   );
@@ -308,58 +312,63 @@ export function OpenAISettingsDialog({
       : `/api/account/provider-keys/${provider}`;
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [mutation, setMutation] = useState<"idle" | "saving" | "removing">(
+    "idle",
+  );
+  const [retry, setRetry] = useState(0);
+  const saving = mutation !== "idle";
   useEffect(() => {
     let current = true;
-    request<{
-      configured: boolean;
-      validated: boolean;
-      updatedAt: string | null;
-    }>(endpoint)
+    setStatus({ state: "loading" });
+    request<KeyStatus>(endpoint)
       .then((value) => {
-        if (current) setStatus(value);
+        if (current) setStatus({ state: "ready", value });
       })
-      .catch(
-        (cause) =>
-          current &&
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not load key settings.",
-          ),
-      );
+      .catch((cause) => {
+        if (current)
+          setStatus({
+            state: "error",
+            message:
+              cause instanceof Error
+                ? cause.message
+                : "Could not load key settings.",
+          });
+      });
     return () => {
       current = false;
     };
-  }, [request, endpoint]);
+  }, [request, endpoint, retry]);
   const change = async (remove: boolean) => {
-    setSaving(true);
+    if (saving) return;
+    setMutation(remove ? "removing" : "saving");
     setError("");
     try {
       await request(
         endpoint,
         remove ? "DELETE" : "PUT",
-        remove ? undefined : { apiKey: key },
+        remove ? undefined : { apiKey: key.trim() },
       );
       setKey("");
       close();
       await refresh();
     } catch (cause) {
-      setKey("");
       setError(
         cause instanceof Error ? cause.message : "Could not save key settings.",
       );
     } finally {
-      setSaving(false);
+      setMutation("idle");
     }
   };
-  const description = !status
-    ? "Loading key status…"
-    : status.configured && !status.validated
-      ? `${PROVIDERS[provider]} rejected the saved key or model access. Stop runs and complete cleanup before saving a valid key.`
-      : status.configured
-        ? `Key configured. Last validated: ${status.updatedAt ? date(status.updatedAt) : "Unknown"}.`
-        : `No ${PROVIDERS[provider]} key saved.`;
+  const description =
+    status.state === "loading"
+      ? "Loading key status…"
+      : status.state === "error"
+        ? status.message
+        : status.value.configured && !status.value.validated
+          ? "Your saved key needs validation."
+          : status.value.configured
+            ? `Key configured. Last validated: ${status.value.updatedAt ? date(status.value.updatedAt) : "Unknown"}.`
+            : `No ${PROVIDERS[provider]} key saved.`;
   return (
     <Dialog.Root
       open
@@ -375,21 +384,23 @@ export function OpenAISettingsDialog({
         onClose={close}
         footer={
           <>
-            <Button
-              id="remove-openai"
-              variant="secondary-destructive"
-              disabled={!status?.configured || saving}
-              onClick={() => void change(true)}
-            >
-              Remove key
-            </Button>
+            {status.state === "ready" && status.value.configured ? (
+              <Button
+                id="remove-openai"
+                variant="secondary-destructive"
+                disabled={saving}
+                onClick={() => void change(true)}
+              >
+                {mutation === "removing" ? "Removing…" : "Remove key"}
+              </Button>
+            ) : null}
             <Button
               id="save-openai"
               form="openai-form"
               type="submit"
-              disabled={saving}
+              disabled={saving || !key.trim()}
             >
-              Validate and save
+              {mutation === "saving" ? "Validating…" : "Validate and save"}
             </Button>
           </>
         }
@@ -408,9 +419,11 @@ export function OpenAISettingsDialog({
               value={provider}
               disabled={saving}
               onChange={(event) => {
-                setProvider(event.target.value as ProviderId);
+                const next = event.target.value as ProviderId;
+                if (next === provider) return;
+                setProvider(next);
                 setKey("");
-                setStatus(undefined);
+                setStatus({ state: "loading" });
                 setError("");
               }}
             >
@@ -421,10 +434,21 @@ export function OpenAISettingsDialog({
               ))}
             </select>
           </label>
+          {status.state === "error" ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setRetry((value) => value + 1)}
+              disabled={saving}
+            >
+              Retry loading key status
+            </Button>
+          ) : null}
           <Input
             id="openai-key"
             label={`${PROVIDERS[provider]} API key`}
             type="password"
+            disabled={saving}
             required
             autoComplete="off"
             spellCheck={false}
@@ -433,16 +457,7 @@ export function OpenAISettingsDialog({
             onValueChange={setKey}
           />
           <p className="hint">
-            Model usage is billed to your {PROVIDERS[provider]} account.{" "}
-            {provider === "google" ? "Lux hosts the isolated browser. " : ""}
-            Validation checks access to{" "}
-            {provider === "openai"
-              ? model
-              : provider === "anthropic"
-                ? "Claude Managed Agents"
-                : "Gemini Managed Agents"}
-            . It does not confirm available quota. Stop all runs and wait for
-            cleanup before replacing or removing the key.
+            Usage is billed to your {PROVIDERS[provider]} account.
           </p>
           {error ? (
             <p id="openai-error" className="form-error" role="alert">

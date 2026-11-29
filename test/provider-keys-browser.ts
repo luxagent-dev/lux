@@ -15,7 +15,7 @@ const output = "test-results/provider-keys";
 await mkdir(output, { recursive: true });
 const reports: unknown[] = [];
 try {
-  for (const provider of ["anthropic", "google"])
+  for (const provider of ["openai", "anthropic", "google"])
     for (const width of [390, 1440])
       for (const colorScheme of ["light", "dark"] as const) {
         const page = await browser.newPage({
@@ -42,6 +42,12 @@ try {
             },
           });
         });
+        let failSave = true;
+        let failStatus = true;
+        let releaseSave!: () => void;
+        const heldSave = new Promise<void>((resolve) => {
+          releaseSave = resolve;
+        });
         await page.route(
           /\/api\/account\/(?:openai-key|provider-keys\/(?:anthropic|google))$/,
           async (route) => {
@@ -49,11 +55,31 @@ try {
               route.request().url().split("/").at(-1) === "openai-key"
                 ? "openai"
                 : route.request().url().split("/").at(-1)!;
+            if (route.request().method() === "GET" && failStatus) {
+              failStatus = false;
+              await route.fulfill({
+                status: 503,
+                json: { error: "Key status is temporarily unavailable." },
+              });
+              return;
+            }
             if (route.request().method() === "PUT") {
               assert.equal(
                 route.request().postDataJSON().apiKey,
                 "synthetic-provider-key",
               );
+              if (failSave) {
+                failSave = false;
+                await heldSave;
+                await route.fulfill({
+                  status: 409,
+                  json: {
+                    error:
+                      "Stop this provider's runs and finish cleanup before replacing the key.",
+                  },
+                });
+                return;
+              }
               configured[provider] = true;
             }
             if (route.request().method() === "DELETE")
@@ -68,6 +94,9 @@ try {
           },
         );
         await page.goto(app.origin);
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.mode = theme;
+        }, colorScheme);
         const open = async () => {
           if (width === 390)
             await page
@@ -88,11 +117,27 @@ try {
         };
         await open();
         await page
+          .getByRole("button", { name: "Retry loading key status" })
+          .click();
+        await page.getByText("No OpenAI key saved.", { exact: true }).waitFor();
+        await page
           .getByLabel("Provider", { exact: true })
           .selectOption(provider);
         const field = page.getByLabel(
-          `${provider === "google" ? "Google" : "Anthropic"} API key`,
+          `${provider === "google" ? "Google" : provider === "openai" ? "OpenAI" : "Anthropic"} API key`,
           { exact: true },
+        );
+        assert.equal(
+          await page
+            .getByRole("button", { name: "Remove key", exact: true })
+            .count(),
+          0,
+        );
+        assert.equal(
+          await page
+            .getByRole("button", { name: "Validate and save", exact: true })
+            .isDisabled(),
+          true,
         );
         await field.fill("synthetic-provider-key");
         assert.equal(await field.getAttribute("type"), "password");
@@ -114,6 +159,39 @@ try {
         await page
           .getByRole("button", { name: "Validate and save", exact: true })
           .click();
+        await page
+          .getByRole("button", { name: "Validating…", exact: true })
+          .waitFor();
+        assert.equal(await field.isDisabled(), true);
+        assert.equal(
+          await page.getByLabel("Provider", { exact: true }).isDisabled(),
+          true,
+        );
+        releaseSave();
+        await page
+          .getByRole("alert")
+          .filter({ hasText: "Stop this provider" })
+          .waitFor();
+        assert.equal(
+          await field.inputValue(),
+          "synthetic-provider-key",
+          "Failed saves preserve the pasted key for retry",
+        );
+        const errorReport = await checkPage(page, policy);
+        assert.deepEqual(errorReport.findings, []);
+        reports.push({
+          width,
+          colorScheme,
+          state: `${provider}-error`,
+          ...errorReport,
+        });
+        await page.screenshot({
+          path: `${output}/${provider}-${width}-${colorScheme}-error.png`,
+          fullPage: true,
+        });
+        await page
+          .getByRole("button", { name: "Validate and save", exact: true })
+          .click();
         await page.getByRole("dialog").waitFor({ state: "hidden" });
         assert(configured[provider]);
         await open();
@@ -123,7 +201,7 @@ try {
         assert.equal(
           await page
             .getByLabel(
-              `${provider === "google" ? "Google" : "Anthropic"} API key`,
+              `${provider === "google" ? "Google" : provider === "openai" ? "OpenAI" : "Anthropic"} API key`,
               { exact: true },
             )
             .inputValue(),

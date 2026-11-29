@@ -1106,7 +1106,7 @@ async function verify() {
     .waitFor();
   assert.equal(
     await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
-    "",
+    "sk-test-invalid-openai",
   );
   await page
     .getByLabel("OpenAI API key", { exact: true })
@@ -1280,7 +1280,7 @@ async function verify() {
   await page.getByRole("button", { name: "Remove key", exact: true }).click();
   await page
     .locator("#openai-error")
-    .filter({ hasText: "Stop all runs" })
+    .filter({ hasText: "Stop OpenAI runs" })
     .waitFor();
   await page
     .getByRole("button", { name: "Close Provider keys", exact: true })
