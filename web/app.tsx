@@ -801,7 +801,8 @@ export function Dashboard({
                 <div>
                   <h1>{page.title}</h1>
                 </div>
-                {canCreate ? (
+                {canCreate &&
+                !(route.name === "agents" && !state.agents.length) ? (
                   <Button
                     id="new-agent"
                     className="primary-action"
@@ -818,7 +819,19 @@ export function Dashboard({
               </section>
             )}
             {route.name === "agents" ? (
-              <QuickStart request={request} refresh={refresh} start={start} />
+              <QuickStart
+                request={request}
+                refresh={refresh}
+                start={start}
+                manual={
+                  state.agents.length
+                    ? undefined
+                    : () =>
+                        openEditor({
+                          type: state.projects.length ? "agent" : "setup",
+                        })
+                }
+              />
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
             (route.name === "runs" && state.runs.length > 0) ? (
@@ -1583,7 +1596,9 @@ function SkeletonView() {
 function AgentsView({
   state,
   search,
+  setSearch,
   projectFilter,
+  setProjectFilter,
   runPage,
   setRunPage,
   openEditor,
@@ -1591,6 +1606,31 @@ function AgentsView({
   startProgress,
   request,
 }: Parameters<typeof WorkspaceView>[0]) {
+  // The test box above is the empty state; bounded state holds the first page.
+  if (!state.agents.length) return null;
+  const noMatches = (
+    <EmptyState
+      title="No matching agents"
+      action={
+        <Button
+          onClick={() => {
+            setSearch("");
+            setProjectFilter("");
+            setRunPage(1);
+            requestAnimationFrame(() =>
+              document
+                .querySelector<HTMLInputElement>(
+                  '.toolbar input[type="search"]',
+                )
+                ?.focus(),
+            );
+          }}
+        >
+          Clear search
+        </Button>
+      }
+    />
+  );
   if (state.bounded)
     return (
       <PagedHistory<Agent & { latestRun?: RunSummary; projectName?: string }>
@@ -1598,7 +1638,7 @@ function AgentsView({
         revision={state.revision}
         request={request}
         query={{ search, projectId: projectFilter || undefined }}
-        empty={<EmptyState title="No matching agents" />}
+        empty={noMatches}
       >
         {(items) => (
           <LayerCard className="table-card">
@@ -1638,21 +1678,7 @@ function AgentsView({
   );
   const pages = Math.max(1, Math.ceil(agents.length / 50));
   const current = Math.min(runPage, pages);
-  if (!agents.length)
-    return (
-      <EmptyState
-        title={state.agents.length ? "No matching agents" : "No agents"}
-        action={
-          <Button
-            onClick={() =>
-              openEditor({ type: state.projects.length ? "agent" : "setup" })
-            }
-          >
-            Create agent
-          </Button>
-        }
-      ></EmptyState>
-    );
+  if (!agents.length) return noMatches;
   return (
     <LayerCard className="table-card">
       <div className="list-heading">

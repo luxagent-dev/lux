@@ -453,8 +453,10 @@ pre {
   display: grid;
   gap: 16px;
 }
-.quickstart-card form > button {
-  justify-self: start;
+.quickstart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .quickstart-plan p,
 .quickstart-plan ul {

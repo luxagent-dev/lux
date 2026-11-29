@@ -48,7 +48,21 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(app.origin + "/#agents");
   assert.equal(await page.locator("html").getAttribute("data-mode"), "dark");
-  await page.getByRole("heading", { name: "No agents" }).waitFor();
+  // An empty workspace has one place to start: the test box and its manual setup.
+  await page
+    .getByRole("region", { name: "Start a test from context" })
+    .getByRole("button", { name: "Set up manually", exact: true })
+    .waitFor();
+  assert.equal(
+    await page.getByRole("heading", { name: "No agents" }).count(),
+    0,
+  );
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Create agent", exact: true })
+      .count(),
+    0,
+  );
   const brand = page.getByRole("button", { name: "Lux home", exact: true });
   await brand.waitFor();
   await brand
@@ -1598,9 +1612,15 @@ try {
   assert.equal(await page.locator("tbody tr").count(), 1);
   await choose(page.getByLabel("Filter by project"), destination.name);
   await page.getByRole("heading", { name: "No matching agents" }).waitFor();
-  await choose(page.getByLabel("Filter by project"), "All projects");
-  await page.getByText("Inventory agent 54", { exact: true }).waitFor();
-  await page.getByLabel("Search", { exact: true }).fill("");
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await page
+    .getByText(`${app.store.list("agent").length} agents`, { exact: true })
+    .waitFor();
+  const search = page.getByLabel("Search", { exact: true });
+  assert.equal(await search.inputValue(), "");
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute("aria-label") === "Search",
+  );
   await page.locator("#new-agent").click();
   await page.getByRole("button", { name: "More options", exact: true }).click();
   assert.equal(await page.getByLabel("Agent name").inputValue(), "");
