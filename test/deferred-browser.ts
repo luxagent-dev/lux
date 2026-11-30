@@ -175,6 +175,11 @@ try {
                     name: "Download report",
                     exact: true,
                   });
+            // Finding report actions live in the collapsed Actions menu.
+            if (view !== "agent")
+              await page
+                .getByRole("button", { name: "Actions", exact: true })
+                .click();
             await control.waitFor();
             await page.locator("#content [role=status]").first().waitFor();
             await audit("pending");

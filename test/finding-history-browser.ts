@@ -207,9 +207,7 @@ try {
     await route.fulfill({ json: {} });
   });
   const chooseState = async (name: string) => {
-    await page
-      .getByRole("combobox", { name: "Finding state", exact: true })
-      .click();
+    await page.getByRole("combobox", { name: "State", exact: true }).click();
     await page.getByRole("option", { name, exact: true }).click();
   };
   await chooseState("Invalid");
@@ -269,7 +267,7 @@ try {
   await page
     .getByRole("button", { name: "Bug history and grouping", exact: true })
     .click();
-  const history = page.locator(".run-disclosure").filter({
+  const history = page.locator(".finding-history").filter({
     has: page.getByRole("button", {
       name: "Bug history and grouping",
       exact: true,

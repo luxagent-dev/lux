@@ -42,7 +42,7 @@ import {
   type SetStateAction,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
@@ -2380,6 +2380,19 @@ function BugFeedEmpty({
   );
 }
 
+// Site and path only: the query string can be long and can carry tokens.
+function findingLocation(finding: { projectName?: string; surface: string }) {
+  let place = finding.surface;
+  try {
+    const url = new URL(finding.surface);
+    place = `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
+    if (finding.projectName === url.host) return place;
+  } catch {
+    place = finding.surface.split(/[?#]/)[0] || finding.surface;
+  }
+  return finding.projectName ? `${finding.projectName} · ${place}` : place;
+}
+
 function FindingView({
   id,
   queueFinding,
@@ -2492,9 +2505,7 @@ function FindingView({
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
           <div>
-            <p className="sub">
-              {finding.projectName} · {finding.surface}
-            </p>
+            <p className="sub">{findingLocation(finding)}</p>
           </div>
           <Collapsible.Root
             className="finding-action-menu"
@@ -2519,7 +2530,6 @@ function FindingView({
             >
               <Button
                 variant="ghost"
-                icon={<ClipboardTextIcon />}
                 onClick={() => {
                   closeActions();
                   void copyFindingReport(finding, notify);
@@ -2527,12 +2537,13 @@ function FindingView({
               >
                 Copy bug report
               </Button>
-              <Link
+              <LinkButton
+                variant="ghost"
                 href={`/api/findings/${finding.id}/report`}
                 onClick={closeActions}
               >
                 Download report
-              </Link>
+              </LinkButton>
               {finding.status === "confirmed" ? (
                 <Button
                   variant="ghost"
@@ -2639,7 +2650,7 @@ function FindingView({
           <Collapsible.DefaultPanel className="options-panel" keepMounted>
             <div className="queue-controls">
               <Select
-                aria-label="Finding priority"
+                label="Priority"
                 value={finding.priority || "normal"}
                 items={{
                   urgent: "Urgent",
@@ -2652,7 +2663,7 @@ function FindingView({
                 }
               />
               <Select
-                aria-label="Finding state"
+                label="State"
                 value={finding.queueState || "triage"}
                 items={Object.fromEntries(
                   workflow.map((item) => [item.key, item.name]),
@@ -2678,7 +2689,7 @@ function FindingView({
                 }}
               />
               <Select
-                aria-label="Finding assignee"
+                label="Assignee"
                 value={finding.assigneeId || ""}
                 items={{ "": "Unassigned", ...memberItems }}
                 onValueChange={(value) =>
@@ -2838,7 +2849,7 @@ function FindingHistoryPanel({
   );
   if (!["confirmed", "duplicate"].includes(finding.status)) return null;
   return (
-    <Collapsible.Root className="run-disclosure">
+    <Collapsible.Root className="finding-history">
       <Collapsible.DefaultTrigger>
         Bug history and grouping
       </Collapsible.DefaultTrigger>
@@ -2990,7 +3001,6 @@ function FindingResolution({
     <>
       <Button
         variant="ghost"
-        icon={<WrenchIcon />}
         disabled={Boolean(active)}
         onClick={() => {
           closeActions();
@@ -3007,9 +3017,13 @@ function FindingResolution({
         Verify fix
       </Button>
       {regression ? (
-        <Link href={`#agent/${regression.id}`} onClick={closeActions}>
+        <LinkButton
+          variant="ghost"
+          href={`#agent/${regression.id}`}
+          onClick={closeActions}
+        >
           Open regression test
-        </Link>
+        </LinkButton>
       ) : (
         <Button
           variant="ghost"
@@ -3030,9 +3044,13 @@ function FindingResolution({
         </Button>
       )}
       {finding.fixRunId ? (
-        <Link href={`#run/${finding.fixRunId}`} onClick={closeActions}>
+        <LinkButton
+          variant="ghost"
+          href={`#run/${finding.fixRunId}`}
+          onClick={closeActions}
+        >
           Latest fix check
-        </Link>
+        </LinkButton>
       ) : null}
     </>
   );
