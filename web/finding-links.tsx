@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { IconFiles2Outline18 as CopyIcon } from "nucleo-ui-essential-outline-18";
 import { ControlTooltip } from "./ui.tsx";
+import { reproductionSteps } from "../src/finding-steps.ts";
 
 // Only web addresses become links; other schemes stay plain text.
 export function webUrl(value: string, origin?: string) {
@@ -100,5 +101,25 @@ export function CopyLinkButton({
         }
       />
     </ControlTooltip>
+  );
+}
+
+// Numbered list when the agent wrote separate steps; otherwise the text as is.
+export function ReproductionSteps({ text }: { text?: string }) {
+  const steps = text ? reproductionSteps(text) : undefined;
+  if (!steps)
+    return (
+      <p className="reproduction-steps">
+        <FindingText text={text || "Not recorded."} />
+      </p>
+    );
+  return (
+    <ol className="reproduction-steps">
+      {steps.map((step, index) => (
+        <li key={index}>
+          <FindingText text={step} />
+        </li>
+      ))}
+    </ol>
   );
 }
