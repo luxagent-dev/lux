@@ -71,7 +71,12 @@ export function nativeBrowserRuntime(access: NativeBrowserAccess) {
     type: "mcp",
     server_label: "lux_browser",
     required: true,
-    allowed_tools: ["browser", "register_cleanup", "verify_cleanup"],
+    allowed_tools: [
+      "browser",
+      "read_evidence",
+      "register_cleanup",
+      "verify_cleanup",
+    ],
     transport: {
       type: "stdio",
       command: "/bin/sh",

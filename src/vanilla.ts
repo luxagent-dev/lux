@@ -1,3 +1,4 @@
+import { isAccountDeleted } from "./account-status.ts";
 import { cliInstructions } from "./cli-runtime.ts";
 import { UnsupportedExecutionPolicy } from "./native-execution.ts";
 import { resolveInputFiles } from "./project-files.ts";
@@ -154,21 +155,28 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     // Keep checking until the provider confirms whether one exists.
     return;
   }
-  const login = await readLogin(store, run.snapshot.project.id);
+  // A fix run executes repository code in the sandbox; it receives no secrets.
+  const login = run.repair
+    ? undefined
+    : await readLogin(store, run.snapshot.project.id);
   const credentials: Record<string, string> = {};
-  const allowed = [
-    run.snapshot.project.credentialEnv,
-    ...(run.snapshot.agent.software?.credentials.map((c) =>
-      softwareSecretName(c.variable),
-    ) || []),
-    ...run.snapshot.project.mcps
-      .filter((connection) =>
-        connection.tools.some((tool) =>
-          run.snapshot.agent.mcpTools.includes(`${connection.name}/${tool}`),
-        ),
-      )
-      .map((connection) => connection.credentialEnv),
-  ];
+  const allowed = run.repair
+    ? []
+    : [
+        run.snapshot.project.credentialEnv,
+        ...(run.snapshot.agent.software?.credentials.map((c) =>
+          softwareSecretName(c.variable),
+        ) || []),
+        ...run.snapshot.project.mcps
+          .filter((connection) =>
+            connection.tools.some((tool) =>
+              run.snapshot.agent.mcpTools.includes(
+                `${connection.name}/${tool}`,
+              ),
+            ),
+          )
+          .map((connection) => connection.credentialEnv),
+      ];
   for (const row of (
     await store.query(
       "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
@@ -184,11 +192,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   const claimed = await store.transaction(async () => {
     const current = await store.get("run", run.id);
     if (current.state !== "queued" || current.sessionCreating) return;
-    const deleted = await store.query(
-      "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-      [store.owner],
-    );
-    if (deleted.rowCount) {
+    if (await isAccountDeleted(store)) {
       await store.update("run", run.id, {
         state: "stopping",
         stopReason: "Account deleted",
@@ -640,7 +644,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         run.snapshot.project.origin,
         ...(run.snapshot.agent.additionalOrigins ?? []),
       ],
-      await readLogin(store, run.snapshot.project.id),
+      run.repair ? undefined : await readLogin(store, run.snapshot.project.id),
     );
     return;
   }
@@ -659,6 +663,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         [store.owner, pending.rows.map((row) => row.id)],
       );
     } catch {
+      // Best-effort cancellation; session may already be finished.
       await api.cancel(run.sessionId).catch(() => {});
       await store.query(
         "UPDATE lux_commands SET state='uncertain' WHERE owner=$1 AND id=ANY($2::uuid[])",

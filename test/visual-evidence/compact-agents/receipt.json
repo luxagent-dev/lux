@@ -1,0 +1,1693 @@
+{
+  "before": false,
+  "source": "Synthetic SQLite agents and runs; offline providers; planning responses intercepted; no paid runs",
+  "command": "node --import ./test/offline-openai.ts test/compact-agents-browser.ts",
+  "errors": [],
+  "reports": [
+    {
+      "prefix": "bounded-390-light",
+      "state": "list",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 107,
+      "controls": 11,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-light",
+      "listHeight": 318
+    },
+    {
+      "prefix": "bounded-390-light",
+      "state": "actions",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 7,
+      "controls": 0,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-light",
+      "state": "create",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 25,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-light",
+      "state": "plan error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 26,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-light",
+      "state": "review",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 33,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-light",
+      "state": "zoom",
+      "findings": [
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element has no value; test color contrast with a value entered.",
+          "actual": "contrast could not be measured: Element has no value; test color contrast with a value entered",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        },
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: placeholder background needs review.",
+          "actual": "contrast could not be measured: placeholder background needs review",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        }
+      ],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 107,
+      "controls": 11,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": [
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(21, 21, 24)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 14.756725411270036
+        },
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(21, 21, 24)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 14.756725411270036
+        }
+      ]
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "state": "list",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 107,
+      "controls": 11,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "listHeight": 318
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "state": "actions",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 7,
+      "controls": 0,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "state": "create",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 25,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "state": "plan error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 26,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "state": "review",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 33,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "state": "checking",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 109,
+      "controls": 11,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "state": "save error",
+      "findings": [
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(7)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+          "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        }
+      ],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 34,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": [
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(7)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(27, 27, 31)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 13.902327261181092
+        }
+      ]
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "guardedStarts": true,
+      "savedPlanHandoff": true,
+      "draftClearedAfterSave": true
+    },
+    {
+      "prefix": "bounded-390-dark",
+      "state": "zoom",
+      "findings": [
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element has no value; test color contrast with a value entered.",
+          "actual": "contrast could not be measured: Element has no value; test color contrast with a value entered",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        },
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: placeholder background needs review.",
+          "actual": "contrast could not be measured: placeholder background needs review",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        }
+      ],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 107,
+      "controls": 11,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": [
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(21, 21, 24)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 14.756725411270036
+        },
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(21, 21, 24)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 14.756725411270036
+        }
+      ]
+    },
+    {
+      "prefix": "bounded-1440-light",
+      "state": "list",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 135,
+      "controls": 13,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-light",
+      "listHeight": 279
+    },
+    {
+      "prefix": "bounded-1440-light",
+      "state": "actions",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 7,
+      "controls": 0,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-light",
+      "state": "create",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 25,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-light",
+      "state": "plan error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 26,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-light",
+      "state": "review",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 33,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-light",
+      "state": "zoom",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 135,
+      "controls": 13,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "state": "list",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 135,
+      "controls": 13,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "listHeight": 279
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "state": "actions",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 7,
+      "controls": 0,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "state": "create",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 25,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "state": "plan error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 26,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "state": "review",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 33,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "state": "checking",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 137,
+      "controls": 13,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "state": "save error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 34,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "guardedStarts": true,
+      "savedPlanHandoff": true,
+      "draftClearedAfterSave": true
+    },
+    {
+      "prefix": "bounded-1440-dark",
+      "state": "zoom",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 135,
+      "controls": 13,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-light",
+      "state": "list",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 103,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-light",
+      "listHeight": 318
+    },
+    {
+      "prefix": "local-390-light",
+      "state": "actions",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 7,
+      "controls": 0,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-light",
+      "state": "create",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 25,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-light",
+      "state": "plan error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 26,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-light",
+      "state": "review",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 33,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-light",
+      "state": "zoom",
+      "findings": [
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element has no value; test color contrast with a value entered.",
+          "actual": "contrast could not be measured: Element has no value; test color contrast with a value entered",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        },
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: placeholder background needs review.",
+          "actual": "contrast could not be measured: placeholder background needs review",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        }
+      ],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 103,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": [
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(21, 21, 24)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 14.756725411270036
+        },
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(21, 21, 24)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 14.756725411270036
+        }
+      ]
+    },
+    {
+      "prefix": "local-390-dark",
+      "state": "list",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 103,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-dark",
+      "listHeight": 318
+    },
+    {
+      "prefix": "local-390-dark",
+      "state": "actions",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 7,
+      "controls": 0,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-dark",
+      "state": "create",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 25,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-dark",
+      "state": "plan error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 26,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-dark",
+      "state": "review",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 33,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-390-dark",
+      "state": "zoom",
+      "findings": [
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element has no value; test color contrast with a value entered.",
+          "actual": "contrast could not be measured: Element has no value; test color contrast with a value entered",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        },
+        {
+          "rule": "text-contrast",
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: placeholder background needs review.",
+          "actual": "contrast could not be measured: placeholder background needs review",
+          "expected": "text contrast of at least 4.5:1",
+          "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+          "status": "unresolved",
+          "requiredContrastRatio": 4.5
+        }
+      ],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 103,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": [
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(21, 21, 24)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 14.756725411270036
+        },
+        {
+          "selector": "html > body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > input:nth-of-type(1)",
+          "foreground": "rgb(231, 231, 233)",
+          "background": "rgb(21, 21, 24)",
+          "opaque": true,
+          "normal": true,
+          "unobstructed": true,
+          "ratio": 14.756725411270036
+        }
+      ]
+    },
+    {
+      "prefix": "local-1440-light",
+      "state": "list",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 131,
+      "controls": 12,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-light",
+      "listHeight": 279
+    },
+    {
+      "prefix": "local-1440-light",
+      "state": "actions",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 7,
+      "controls": 0,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-light",
+      "state": "create",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 25,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-light",
+      "state": "plan error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 26,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-light",
+      "state": "review",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 33,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-light",
+      "state": "zoom",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 131,
+      "controls": 12,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-dark",
+      "state": "list",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 131,
+      "controls": 12,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-dark",
+      "listHeight": 279
+    },
+    {
+      "prefix": "local-1440-dark",
+      "state": "actions",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 7,
+      "controls": 0,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-dark",
+      "state": "create",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 25,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-dark",
+      "state": "plan error",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 26,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-dark",
+      "state": "review",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 33,
+      "controls": 3,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "prefix": "local-1440-dark",
+      "state": "zoom",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 131,
+      "controls": 12,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0,
+      "boxless": [],
+      "proof": []
+    },
+    {
+      "state": "empty workspace",
+      "inlinePromptAndManualEditor": true
+    }
+  ]
+}

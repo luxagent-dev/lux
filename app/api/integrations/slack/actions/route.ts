@@ -50,7 +50,10 @@ export async function POST(request: Request) {
             action.input.revision,
           );
           result = {
-            text: `${run.replayed ? "Run already started" : "Run queued"}. <${run.link}|View progress>`,
+            text:
+              "waiting" in run
+                ? `${run.waiting} <${run.link}|View agent>`
+                : `${run.replayed ? "Run already started" : "Run queued"}. <${run.link}|View progress>`,
             replace_original: true,
           };
         }

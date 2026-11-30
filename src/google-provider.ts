@@ -1,3 +1,4 @@
+import { artifactInventory } from "./artifact-inventory.ts";
 import {
   createManagedBrowser,
   activateManagedBrowser,
@@ -15,6 +16,7 @@ import type { ManagedSession, ManagedUsage } from "./managed-session.ts";
 import { ensure, UserError, redact } from "./domain.ts";
 import { digest } from "./secrets.ts";
 import { executionSignal } from "./execution-scope.ts";
+import { modelPrice, type ModelId } from "./models.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
@@ -57,6 +59,7 @@ type SessionRecord = GoogleRecord & {
   queued: string[];
   results: Record<string, unknown>;
   budgetCents: number;
+  price?: ReturnType<typeof modelPrice>;
   cancelRequested?: boolean;
   browser?: BrowserAllocation;
 };
@@ -280,14 +283,19 @@ export class GoogleAgentsAPI extends AgentsAPI {
     );
     ensure(r.turns.length < 100, "Google session turn limit reached.", 409);
     const spent = this.usage(r);
-    // Cached tokens do not count toward Google's cap. Use the highest model
-    // rate for the remaining allowance, reserve 5 cents for a final model step.
+    // Bind the allowance to this session's selected model and saved rates.
+    const price = r.price || modelPrice(r.model as ModelId);
+    const maxRate = Math.max(
+      price.inputMicrosPerMillion,
+      price.outputMicrosPerMillion,
+    );
     const micros = spent
       ? Math.ceil(
           ((spent.input_tokens - spent.input_tokens_details.cached_tokens) *
-            1500000 +
-            spent.input_tokens_details.cached_tokens * 75000 +
-            spent.output_tokens * 7500000) /
+            price.inputMicrosPerMillion +
+            spent.input_tokens_details.cached_tokens *
+              price.cachedInputMicrosPerMillion +
+            spent.output_tokens * price.outputMicrosPerMillion) /
             1000000,
         )
       : 0;
@@ -304,7 +312,9 @@ export class GoogleAgentsAPI extends AgentsAPI {
           agent_config: {
             type: "antigravity",
             model: r.model,
-            max_total_tokens: String(Math.max(1, Math.floor(remaining / 7.5))),
+            max_total_tokens: String(
+              Math.max(1, Math.floor((remaining * 1000000) / maxRate)),
+            ),
           },
           environment: r.environment,
           background: true,
@@ -349,6 +359,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
         error.status !== 408
           ? "rejected"
           : "uncertain";
+      // Journal write is advisory; a save failure must not block the provider response.
       await this.journal.save(r).catch(() => {});
       throw error;
     }
@@ -381,6 +392,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
       queued: [],
       results: {},
       budgetCents: this.budgetCents,
+      price: modelPrice(model as ModelId),
     };
     await this.journal.save(r);
     let environment;
@@ -841,7 +853,12 @@ export class GoogleAgentsAPI extends AgentsAPI {
         allowed_tools: [
           {
             mode: "auto",
-            tools: ["browser", "register_cleanup", "verify_cleanup"],
+            tools: [
+              "browser",
+              "read_evidence",
+              "register_cleanup",
+              "verify_cleanup",
+            ],
           },
         ],
       });
@@ -943,9 +960,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
       "Invalid artifact path.",
     );
     const r = await this.session(id);
-    const artifact = (await this.listArtifacts(id)).data.find(
-      (f: { path: string; turn_id: string }) =>
-        f.path === path && f.turn_id === turnId,
+    const artifact = (await artifactInventory(this, id, turnId)).data.find(
+      (f) => f.session_id === id && f.path === path && f.turn_id === turnId,
     );
     ensure(
       artifact && artifact.size_bytes <= maxBytes,

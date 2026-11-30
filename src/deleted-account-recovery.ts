@@ -2,6 +2,7 @@ import { cleanupAcknowledgementSchema } from "./deleted-account-recovery-inputs.
 import { requireCleanupAcknowledgementAccess } from "./deleted-account-recovery-access.ts";
 import { eraseDeletedAccountKey } from "./account-openai.ts";
 import {
+  isAccountDeleted,
   requireAccountNotDeleted,
   withInternalCleanup,
 } from "./account-status.ts";
@@ -31,12 +32,8 @@ export async function acknowledgeDeletedAccountCleanup(
     // only inside this narrowly scoped service boundary.
     return withInternalCleanup(() =>
       store.transaction(async () => {
-        const deleted = await store.query(
-          "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-          [store.owner],
-        );
         ensure(
-          deleted.rowCount === 1,
+          await isAccountDeleted(store),
           "Account must be deleted before recovery.",
           409,
         );
@@ -108,7 +105,9 @@ export async function acknowledgeDeletedAccountCleanup(
       EXISTS(SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND value IS NOT NULL)
       OR EXISTS(SELECT 1 FROM lux_secrets WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_github_installations WHERE owner=$1)
-      OR EXISTS(SELECT 1 FROM lux_trace_secrets WHERE owner=$1)`,
+      OR EXISTS(SELECT 1 FROM lux_trace_secrets WHERE owner=$1)
+      OR EXISTS(SELECT 1 FROM lux_saved_provider_keys WHERE owner=$1)
+      OR EXISTS(SELECT 1 FROM lux_provider_keys WHERE owner=$1)`,
           [store.owner],
         );
         return {

@@ -3,10 +3,12 @@
   display: flex;
   flex-direction: column;
   padding: 32px;
-  color: #292129;
-  color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background: linear-gradient(135deg, #fff4ee, #f2e8f3);
+  color: #f7f8fb;
+  color-scheme: dark;
+  font-family:
+    "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  background: #101a2c;
 }
 .logo {
   display: inline-flex;
@@ -18,16 +20,18 @@
   font-weight: 500;
   text-decoration: none;
 }
+/* The workspace stylesheet styles every input; keep Clerk's fields on its palette. */
 .page input:not([type="checkbox"]) {
-  background: #ffffff;
-  color: #292129;
-  border-radius: 10px;
+  background: #16223a;
+  color: #f7f8fb;
+  border-radius: 9px;
 }
 .logo img {
   object-fit: contain;
+  filter: brightness(0) invert(1);
 }
 .logo:focus-visible {
-  outline: 2px solid #292129;
+  outline: 2px solid #f7f8fb;
   outline-offset: 6px;
   border-radius: 4px;
 }

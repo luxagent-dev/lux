@@ -387,6 +387,7 @@ export class FundedAPI extends AgentsAPI {
           total_tokens: 0,
         },
         metadata: { lux_run: runId, lux_attempt: attempt },
+        // SAFETY: locally-constructed session satisfies AgentSession at runtime; SDK type has nominal extras
       } as unknown as AgentSession,
       turn: null,
     };
@@ -430,6 +431,7 @@ export class FundedAPI extends AgentsAPI {
     );
     saved.input.push({ role: "user", content: message });
     await this.generate(id, saved, true);
+    // SAFETY: funded provider handles events locally; returns empty list matching SDK shape
     return { object: "list", data: [] } as unknown as Awaited<
       ReturnType<AgentsAPI["message"]>
     >;
@@ -478,6 +480,7 @@ export class FundedAPI extends AgentsAPI {
     );
     if (saved.session.required_actions.length) await this.save(id, saved);
     else await this.generate(id, saved);
+    // SAFETY: funded provider handles events locally; returns empty list matching SDK shape
     return { object: "list", data: [] } as unknown as Awaited<
       ReturnType<AgentsAPI["result"]>
     >;
@@ -509,6 +512,7 @@ export class FundedAPI extends AgentsAPI {
     saved.session.status = "idle";
     saved.session.required_actions = [];
     await this.save(id, saved);
+    // SAFETY: funded provider handles events locally; returns empty list matching SDK shape
     return { object: "list", data: [] } as unknown as Awaited<
       ReturnType<AgentsAPI["cancel"]>
     >;

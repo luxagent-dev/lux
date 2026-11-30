@@ -1,3 +1,4 @@
+import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import type { NativeCheck } from "./native-execution.ts";
 import type {
   RepairPlan,
@@ -27,6 +28,19 @@ export class UserError extends Error {
   constructor(message: string, status = 400) {
     super(message);
     this.status = status;
+  }
+}
+// Another agent's unfinished run overlaps this scope. Manual starts wait for it.
+export class ScopeConflictError extends UserError {
+  readonly runId: string;
+  readonly agentName: string;
+  constructor(runId: string, agentName: string) {
+    super(
+      `This scope overlaps with ${agentName}. Stop run ${runId} or narrow the assignment.`,
+      409,
+    );
+    this.runId = runId;
+    this.agentName = agentName;
   }
 }
 export function ensure(
@@ -163,10 +177,31 @@ export type ContractExpectation = z.infer<typeof contractExpectationSchema>;
 export const paymentMethodSchema = z.enum(["prepaid", "customer_key"]);
 export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
 export const runStartSchema = z
-  .object({ paymentMethod: paymentMethodSchema.optional() })
-  .strict();
+  .object({
+    paymentMethod: paymentMethodSchema.optional(),
+    providerKeyId: providerKeyIdSchema.optional(),
+    providerKeyRevision: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "Expected billing key revision from preflight. A changed key rejects admission.",
+      ),
+  })
+  .strict()
+  .refine(
+    (v) => v.providerKeyRevision === undefined || !!v.providerKeyId,
+    "A key revision requires its key alias.",
+  );
 
 const agentFields = {
+  providerKeyId: providerKeyIdSchema
+    .nullable()
+    .optional()
+    .describe(
+      "Saved billing key alias for this model provider. Omit or use null to follow the provider default.",
+    ),
   inputFiles: z
     .array(z.string().uuid())
     .max(4)
@@ -190,7 +225,7 @@ const agentFields = {
     .enum(MODEL_IDS)
     .optional()
     .describe(
-      "Model for new runs. Defaults to gpt-6.2-sol. Existing runs keep their saved model and prices.",
+      "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
     ),
   name: short.default("Find any bug"),
   task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),
@@ -313,6 +348,7 @@ const patchFields = Object.fromEntries(
       : field
     ).optional(),
   ]),
+  // SAFETY: Zod shape rebuilt via Object.entries loses key-level types; mapped type restores them
 ) as unknown as { [Key in keyof AgentFields]: z.ZodOptional<AgentFields[Key]> };
 export const agentPatchSchema = z.object(patchFields).strict();
 export const agentCopySchema = agentPatchSchema.extend({
@@ -397,7 +433,6 @@ export function validationError(error: z.ZodError): string {
 }
 export type ProjectInput = z.infer<typeof projectSchema>;
 export type AgentInput = z.infer<typeof agentSchema>;
-export type AgentDraft = z.infer<typeof agentDraftSchema>;
 export interface RecordBase {
   id: string;
   createdAt: string;
@@ -423,7 +458,19 @@ export type Agent = AgentInput &
     scheduledCostCapacityCents?: number;
     skippedScheduledRuns?: number;
     lastScheduleSkipReason?: string;
+    queuedStart?: QueuedStart;
+    queuedStartError?: string;
   };
+// A manual start saved while another agent's run overlaps this scope.
+export interface QueuedStart {
+  requestedAt: string;
+  source?: "web" | "api" | "slack" | "discord" | "deployment";
+  paymentMethod?: PaymentMethod;
+  providerKeyId?: string;
+  providerKeyRevision?: number;
+  waitingForRunId: string;
+  waitingForAgentName: string;
+}
 export interface UsageLedger {
   month: string;
   reservedMinutes: number;
@@ -460,6 +507,9 @@ export const ACTIVE: RunState[] = [
   "blocked",
 ];
 export interface Run extends RecordBase {
+  providerKeyId?: string;
+  providerKeyRevision?: number;
+  providerKeyName?: string;
   execution?: "openai_hosted" | "local_worker";
   nativeCheck?: NativeCheck;
   nativeArtifactsSaved?: string;
@@ -944,7 +994,11 @@ export function overlap(a: AgentInput, b: AgentInput): boolean {
           (y) =>
             x.purpose === "test" &&
             y.purpose === "test" &&
-            x.methods.some((m) => y.methods.includes(m)) &&
+            x.methods.some(
+              (m) =>
+                !["GET", "HEAD", "OPTIONS"].includes(m) &&
+                y.methods.includes(m),
+            ) &&
             (matches(x.path.replace(/\*$/, ""), y.path) ||
               matches(y.path.replace(/\*$/, ""), x.path)),
         ),

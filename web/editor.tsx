@@ -1,8 +1,9 @@
+import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { CliSelection } from "./cli-selection.tsx";
 import { ProjectFiles } from "./project-files.tsx";
 import { HistorySelect } from "./history.tsx";
 import { ApiTokenSelection, SavedApiTokens } from "./api-credentials.tsx";
-import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
+import { COST_LIMIT_OVERAGE, COST_LIMIT_STOP } from "../src/run-cost-copy.ts";
 import {
   useEffect,
   useMemo,
@@ -40,9 +41,15 @@ import {
   type State,
   type WebhookStatus,
 } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, Disclosure } from "./ui.tsx";
 import { previewSchedule } from "../src/schedule.ts";
-import { DEFAULT_MODEL, type ModelId } from "../src/models.ts";
+import {
+  DEFAULT_MODEL,
+  MODEL_IDS,
+  MODELS,
+  modelProvider,
+  type ModelId,
+} from "../src/models.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -62,7 +69,8 @@ type ScopeRow = {
 };
 
 type Draft = {
-  model: ModelId;
+  model?: ModelId;
+  providerKeyId?: string | null;
   projectId: string;
   projectOrigin: string;
   projectName: string;
@@ -149,7 +157,9 @@ function draftFor(editor: EditorState, state: State): Draft {
     })),
   );
   return {
-    model: source?.model || DEFAULT_MODEL,
+    // A new agent omits its model so the account default applies.
+    model: source?.model,
+    providerKeyId: source?.providerKeyId,
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
     projectOrigin: "",
@@ -551,6 +561,7 @@ export function EditorDialog({
         software: draft.software,
         mode: maxFindings === 1 ? "first" : "coverage",
         model: draft.model,
+        providerKeyId: draft.providerKeyId,
         maxFindings,
         maxMinutes,
         maxActions,
@@ -869,8 +880,7 @@ export function EditorDialog({
                   onValueChange={(value) => update("task", value)}
                   placeholder="Check that a user cannot sign in with the wrong password."
                 />
-                <details>
-                  <summary>Additional instructions</summary>
+                <Disclosure label="Additional instructions">
                   <InputArea
                     id="f-systemPrompt"
                     label="Instructions"
@@ -879,8 +889,44 @@ export function EditorDialog({
                     value={draft.systemPrompt}
                     onValueChange={(value) => update("systemPrompt", value)}
                   />
-                </details>
+                </Disclosure>
               </section>
+              {state.hosted ? (
+                <>
+                  <label className="model-choice">
+                    Model
+                    <select
+                      aria-label="Model"
+                      value={draft.model || state.defaultModel || DEFAULT_MODEL}
+                      disabled={saving}
+                      onChange={(event) => {
+                        const next = event.target.value as ModelId;
+                        if (
+                          modelProvider(next) !==
+                          modelProvider(
+                            draft.model || (state.defaultModel as ModelId),
+                          )
+                        )
+                          update("providerKeyId", null);
+                        update("model", next);
+                      }}
+                    >
+                      {MODEL_IDS.map((id) => (
+                        <option key={id} value={id}>
+                          {MODELS[id].name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <ProviderKeySelect
+                    model={draft.model || (state.defaultModel as ModelId)}
+                    value={draft.providerKeyId}
+                    change={(value) => update("providerKeyId", value)}
+                    request={request}
+                    disabled={saving}
+                  />
+                </>
+              ) : null}
               <Input
                 id="f-maxCostDollars"
                 label={marker("Projected cost limit (USD)", true)}
@@ -892,8 +938,12 @@ export function EditorDialog({
                 onValueChange={(value) => update("maxCostDollars", value)}
                 description={
                   <>
+                    {/* One sentence per line keeps each line's contrast measurable. */}
                     <span className="budget-consequence">
-                      {COST_LIMIT_NOTICE}
+                      {COST_LIMIT_STOP}
+                    </span>
+                    <span className="budget-consequence">
+                      {COST_LIMIT_OVERAGE}
                     </span>
                   </>
                 }
@@ -1855,8 +1905,7 @@ function ScheduleSettings({
             Manual runs do not use scheduled limits.
           </p>
           {frequency !== "cron" ? (
-            <details>
-              <summary>Choose days and times</summary>
+            <Disclosure label="Choose days and times">
               <Checkbox.Group
                 className="schedule-days"
                 legend="Schedule days (UTC)"
@@ -1888,7 +1937,7 @@ function ScheduleSettings({
               <p className="hint">
                 An end time of 00:00 means the end of the day.
               </p>
-            </details>
+            </Disclosure>
           ) : null}
         </fieldset>
       ) : null}

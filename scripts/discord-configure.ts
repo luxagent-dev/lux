@@ -1,3 +1,4 @@
+import { providerKeyCatalog } from "../src/provider-key-storage.ts";
 import { readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { z } from "zod";
 import { createToken } from "../src/customer-access.ts";
@@ -12,14 +13,12 @@ z.string()
   .parse(owner);
 const store = new PostgresStore(owner!);
 try {
-  const existing = await store.query(
-    "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND value IS NOT NULL AND validated AND deleted_at IS NULL",
-    [owner],
-  );
-  if (!existing.rowCount)
-    throw new Error(
-      "The selected Lux account needs its own validated OpenAI key.",
-    );
+  if (
+    !(await providerKeyCatalog(store)).keys.some(
+      (key) => key.configured && key.validated,
+    )
+  )
+    throw new Error("The selected Lux account needs a validated provider key.");
   const token = await createToken(store, {
     name: "Discord bot",
     scopes: ["read", "write", "run", "cleanup"],

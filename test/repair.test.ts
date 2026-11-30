@@ -14,15 +14,26 @@ import {
 } from "../src/repair-plan.ts";
 import { RepairWorkspace } from "../src/repair-workspace.ts";
 
-test("repair settings require explicit Hexmix opt-in and bounded budgets", () => {
+test("repair settings need a chosen repository, valid scripts, and bounded budgets", () => {
+  const defaults = repairSettingsSchema.parse({ enabled: false });
+  assert.equal(defaults.repository, undefined);
+  assert.equal(defaults.startScript, "dev");
+  assert.deepEqual(defaults.checkScripts, ["test"]);
+  assert.deepEqual(defaults.sourcePaths, ["src"]);
   assert.equal(
-    repairSettingsSchema.parse({ enabled: false }).repository,
-    "gholtzap/hexmix",
+    repairSettingsSchema.parse({ enabled: true, repository: "someone/other" })
+      .repository,
+    "someone/other",
   );
   for (const value of [
-    { enabled: true, repository: "someone/other" },
-    { enabled: true, maxMinutes: 500 },
-    { enabled: true, maxCostCents: 100000 },
+    { enabled: true },
+    { enabled: true, repository: "not a repo" },
+    { enabled: true, repository: "acme/shop", maxMinutes: 500 },
+    { enabled: true, repository: "acme/shop", maxCostCents: 100000 },
+    { enabled: true, repository: "acme/shop", startScript: "dev; rm -rf /" },
+    { enabled: true, repository: "acme/shop", sourcePaths: ["../outside"] },
+    { enabled: true, repository: "acme/shop", sourcePaths: [".github"] },
+    { enabled: true, repository: "acme/shop", sourcePaths: [] },
   ])
     assert.equal(repairSettingsSchema.safeParse(value).success, false);
   for (const path of [
@@ -36,16 +47,22 @@ test("repair settings require explicit Hexmix opt-in and bounded budgets", () =>
     "scripts/other.mts",
   ]) {
     if (path === "src/link/secret") continue;
-    assert.throws(() => repairFilePath(path));
+    assert.throws(() => repairFilePath(path, ["src"]));
   }
   assert.equal(
-    repairFilePath("src/components/Studio.tsx"),
+    repairFilePath("src/components/Studio.tsx", ["src"]),
     "src/components/Studio.tsx",
   );
   assert.equal(
-    repairFilePath("scripts/lux-regression.mts"),
+    repairFilePath("scripts/lux-regression.mts", ["src"]),
     "scripts/lux-regression.mts",
   );
+  assert.equal(
+    repairFilePath("packages/web/app/page.tsx", ["packages/web"]),
+    "packages/web/app/page.tsx",
+  );
+  assert.throws(() => repairFilePath("src/app.ts", ["packages/web"]));
+  assert.throws(() => repairFilePath("srcx/app.ts", ["src"]));
 });
 
 test("isolated repair preserves a failing check, runs checks, and binds files and media to the result", async () => {
@@ -62,11 +79,10 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
         version: "1.0.0",
         type: "module",
         scripts: {
-          "build:browser": 'node -e ""',
-          test: 'node -e ""',
-          typecheck: 'node -e ""',
-          "lint:ui": 'node -e ""',
-          dev: "node server.mjs",
+          compile: 'node -e ""',
+          unit: 'node -e ""',
+          types: 'node -e ""',
+          serve: "node server.mjs",
         },
       }),
     );
@@ -107,9 +123,15 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
     const workspace = new RepairWorkspace(
       {
         id: "fixture",
-        repository: "gholtzap/hexmix",
+        repository: "acme/shop",
         baseSha: base,
         startSha: base,
+        workspace: {
+          buildScript: "compile",
+          startScript: "serve",
+          checkScripts: ["unit", "types"],
+          sourcePaths: ["src"],
+        },
       },
       root,
     );
@@ -140,7 +162,12 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
       /unchanged|frozen/i,
     );
     await workspace.write("src/value.txt", "fixed");
-    assert.equal((await workspace.check("after")).passed, true);
+    const after = await workspace.check("after");
+    assert.equal(after.passed, true);
+    assert.deepEqual(
+      after.checks?.map((check) => check.name),
+      ["before", "after", "unit", "types"],
+    );
     const input = repairSubmissionSchema.parse({
       summary: "Keep the expected value",
       description: "Before: the page says broken. After: it says fixed.",
@@ -186,7 +213,7 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
   try {
     const project = store.insert(
       "project",
-      projectSchema.parse({ origin: "https://hexmix.app" }),
+      projectSchema.parse({ origin: "https://shop.example" }),
     );
     const agent = store.insert(
       "agent",
@@ -194,7 +221,13 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     );
     const plan = {
       findingId: project.id,
-      repository: "gholtzap/hexmix" as const,
+      repository: "acme/shop",
+      baseBranch: "trunk",
+      workspace: {
+        startScript: "dev",
+        checkScripts: ["unit"],
+        sourcePaths: ["src"],
+      },
       baseSha: "a".repeat(40),
       startSha: "a".repeat(40),
       branch: "lux/fix-" + project.id,
@@ -228,12 +261,12 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
         return { sha: "d".repeat(40) };
       if (path.includes("/git/commits"))
         return { tree: { sha: "e".repeat(40) } };
-      if (path.includes("/git/ref/heads/main"))
+      if (path.includes("/git/ref/heads/trunk"))
         return { object: { sha: plan.baseSha } };
       if (path.endsWith("/pulls"))
         return {
           number: 123,
-          html_url: "https://github.com/gholtzap/hexmix/pull/123",
+          html_url: "https://github.com/acme/shop/pull/123",
           head: { sha: "d".repeat(40) },
           draft: true,
         };
@@ -282,13 +315,11 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
           mode: "100644" as const,
         },
       },
-      checks: ["before", "after", "test", "typecheck", "lint:ui"].map(
-        (name) => ({
-          name,
-          code: name === "before" ? 1 : 0,
-          output: name === "before" ? "AssertionError" : "passed",
-        }),
-      ),
+      checks: ["before", "after", "unit"].map((name) => ({
+        name,
+        code: name === "before" ? 1 : 0,
+        output: name === "before" ? "AssertionError" : "passed",
+      })),
     };
     const result = await publishRepair(store, run, payload, github);
     assert.equal(result.state, "draft");
@@ -298,6 +329,7 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     );
     const pr = calls.find((c) => c.path.endsWith("/pulls"))!.body;
     assert.equal(pr.draft, true);
+    assert.equal(pr.base, "trunk");
     assert(pr.body.includes('"commit": "' + "d".repeat(40) + '"'));
     assert.match(pr.body, /green stays selected/i);
     assert(!calls.some((c) => c.path.includes("/merge")));

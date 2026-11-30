@@ -1,3 +1,4 @@
+import { invalidateProviderKey } from "./provider-key-storage.ts";
 import { modelProvider } from "./models.ts";
 import { toolCallPhase } from "./tools.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -245,7 +246,8 @@ async function storeOperation(
     return store.insert(
       kind,
       (kind === "evidence"
-        ? redactEvidence(data as unknown as Records["evidence"], secrets)
+        ? // SAFETY: kind is "evidence" here; narrows generic record data to the evidence shape
+          redactEvidence(data as unknown as Records["evidence"], secrets)
         : redactRecord(data, secrets)) as Omit<
         Records[typeof kind],
         keyof RecordBase
@@ -285,6 +287,9 @@ async function storeOperation(
         "repairPublishing",
         "prompts",
         "model",
+        "providerKeyId",
+        "providerKeyRevision",
+        "providerKeyName",
         "agentId",
         "actions",
         "continuation",
@@ -1256,15 +1261,18 @@ async function handleWorkerOperation(
                   run.id,
                   `Provider ${input.method} failed: ${cause}.`,
                 );
-                if (safe.code === "openai_key_invalid")
-                  await store.query(
-                    "UPDATE lux_openai_keys SET validated=false WHERE owner=$1",
-                    [store.owner],
-                  );
-                if (safe.code === "anthropic_key_invalid")
-                  await store.query(
-                    "UPDATE lux_provider_keys SET validated=false WHERE owner=$1 AND provider=$2",
-                    [store.owner, modelProvider(run.model)],
+                if (
+                  [
+                    "openai_key_invalid",
+                    "anthropic_key_invalid",
+                    "google_key_invalid",
+                  ].includes(safe.code)
+                )
+                  await invalidateProviderKey(
+                    store,
+                    modelProvider(run.model),
+                    run.providerKeyId || "default",
+                    run.providerKeyRevision || 1,
                   );
                 throw safe;
               }

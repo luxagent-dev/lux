@@ -17,3 +17,15 @@ export function discordRunOutcome(run: Run, findings?: Finding[]) {
     return run.actions ? "Testing couldn’t finish" : "Couldn’t test";
   return run.state.charAt(0).toUpperCase() + run.state.slice(1);
 }
+
+// Keep the provider's raw reason in the run report; translate only this known
+// stop at the presentation boundary without guessing which budget was reached.
+export function discordRunFailure(run: Pick<Run, "error" | "stopReason">) {
+  const reason =
+    run.error || run.stopReason || "The run ended before it could finish.";
+  return reason ===
+    "Anthropic server_error: Anthropic stopped: budget_reached" ||
+    reason === "Anthropic stopped: budget_reached"
+    ? "Anthropic stopped at its budget limit."
+    : reason;
+}

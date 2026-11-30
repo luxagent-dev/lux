@@ -88,7 +88,7 @@ test("Full cron settings review the actual schedule before explicit enable", asy
     "15 min",
     "0.25",
     "Enable schedule",
-    "Final cost may exceed",
+    "Lux stops the run at this cost",
   ])
     assert(json.includes(content), content);
   const customIds: string[] = [];

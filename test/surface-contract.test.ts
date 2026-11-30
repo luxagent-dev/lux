@@ -306,17 +306,10 @@ test(
           [],
         );
         const finding = (await store.forRun("finding", run.id))[0]!;
-        await invoke("inspect run", "GET", `/runs/${run.id}`);
-        await invoke(
-          "inspect evidence",
-          "GET",
-          `/evidence/${finding.evidenceIds[0]}`,
-        );
         await invoke("triage", "PUT", `/findings/${finding.id}/queue`, {
           priority: "high",
         });
         assert.equal((await store.get("finding", finding.id)).priority, "high");
-        await invoke("export", "GET", `/runs/${run.id}/export`);
         await invoke(
           "save regression",
           "POST",

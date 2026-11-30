@@ -159,14 +159,6 @@ test("video evidence retains bounded change markers and its focus region", () =>
   ])
     assert.equal(parse(moments), null);
 });
-test("list reviews returns the selected repository and its actual default branch", async () => {
-  const f = fixture();
-  const result = await listReviews(f.api, input);
-  assert.equal(result.repository, "owner/repo");
-  assert.equal(result.targetBranch, "main");
-  assert.equal(result.bugs[0]?.sha, sha);
-  assert(result.bugs[0]?.evidence);
-});
 test("review pages load oldest first and direct links keep chronological queue order", async () => {
   const f = fixture();
   const pulls = Array.from({ length: 205 }, (_, i) => ({

@@ -2,6 +2,12 @@
   "name": "lux",
   "version": "0.1.0",
   "private": true,
+  "description": "Scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs.",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gholtzap/lux.git"
+  },
   "bin": {
     "lux": "./scripts/lux.ts"
   },
@@ -19,17 +25,16 @@
     "worker": "node src/worker.ts",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
     "deploy:build": "node scripts/vercel-build.ts",
-    "check": "bun check --no-script",
+    "check": "node scripts/check.mjs",
     "build": "node scripts/build-native-browser.mjs && next build",
     "build:local": "node scripts/build-native-browser.mjs && node scripts/build-web.mjs",
     "format:check": "bun fmt --no-script --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "node scripts/build-native-browser.mjs && node scripts/test-suite.mjs unit test/*.test.ts",
-    "test:browser": "node scripts/test-suite.mjs browser test/provider-keys-browser.ts test/activity-browser.ts test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/bug-feed-browser.ts test/bug-feed-hydration-browser.ts test/agent-instructions-browser.ts test/agent-details-browser.ts test/start-craft-browser.ts test/run-review-browser.ts test/run-cost-browser.ts test/advanced-command-browser.ts test/diagnostics-browser.ts test/operator-logs-browser.ts test/api-credentials-browser.ts test/history-browser.ts test/project-files-browser.ts",
+    "test:browser": "node scripts/test-suite.mjs browser test/compact-agents-browser.ts test/provider-keys-browser.ts test/activity-browser.ts test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/bug-feed-browser.ts test/bug-feed-filter-browser.ts test/fix-review-context-browser.ts test/bug-feed-hydration-browser.ts test/agent-instructions-browser.ts test/agent-details-browser.ts test/start-craft-browser.ts test/run-review-browser.ts test/run-cost-browser.ts test/advanced-command-browser.ts test/diagnostics-browser.ts test/operator-logs-browser.ts test/api-credentials-browser.ts test/history-browser.ts test/project-files-browser.ts test/workspace-navigation-browser.ts test/disclosure-browser.ts",
     "test:hosted-browser": "node scripts/build-web.mjs && node test/hosted-browser.ts && node test/run-link-browser.ts && node test/fix-feed-api.ts && node test/deletion-webhook-http.ts && node test/operational-health-http.ts && node test/deleted-account-recovery-http.ts && node test/finding-inbox-browser.ts",
     "test:performance": "node test/performance-browser.ts",
     "test:performance-recovery": "node test/performance-recovery.ts && node test/deferred-browser.ts && node test/performance-render.ts && node test/performance-hydration.ts",
     "test:performance-ui": "node test/performance-ui.mjs && node test/deferred-browser.ts --ui",
-    "test:live": "node --env-file-if-exists=.env.local test/live-check.ts",
     "demo": "node test/target.ts",
     "doctor": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/doctor.ts",
     "verify": "node scripts/verify.mjs",
@@ -52,7 +57,7 @@
     "check:push": "node scripts/pre-push.mjs",
     "release:now": "node scripts/queue.mjs release-now",
     "release:status": "node scripts/queue.mjs release-status",
-    "test:observability": "node --test test/observability.test.ts test/monitoring.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts && node test/diagnostics-browser.ts && node test/operator-logs-browser.ts",
+    "test:observability": "node --test test/observability.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts && node test/diagnostics-browser.ts && node test/operator-logs-browser.ts",
     "lux": "node scripts/lux.ts"
   },
   "dependencies": {
@@ -96,6 +101,7 @@
     "typescript": "^5.9.3"
   },
   "engines": {
+    "bun": ">=1.4.5",
     "node": ">=24.0.0"
   },
   "packageManager": "bun@1.4.5"
