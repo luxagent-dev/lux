@@ -11,25 +11,22 @@ import { customerRequest } from "./customer-requests.ts";
 import { hostedAPI } from "./hosted-api.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure } from "./domain.ts";
+import { discordSuggestions } from "./discord-suggestions.ts";
+import type { SuggestionRequest } from "./discord-suggestions.ts";
 
 // Connected chat surfaces call the same scoped API as external clients. Never
 // create a second implementation of admission, run controls or finding policy.
-export async function executeChatCommand(input: ChatRunInput) {
+// The scoped API of the Lux account linked to this chat user and channel.
+async function chatAPI(input: ChatRunInput) {
   const { owner, connectionId } = await chatAccount(input);
-  ensure(
-    !secretInput(input.text || ""),
-    "Keep credentials out of shared chat. Use Lux settings or the authenticated CLI.",
-  );
   const access = {
     id: `chat:${input.kind}:${connectionId}`,
     owner,
     scopes: ["read", "write", "run", "cleanup"],
   };
-  const id = createHash("sha256")
-    .update(JSON.stringify([input.kind, connectionId, input.messageId]))
-    .digest("hex");
-  return executeDiscordCommand(
-    {
+  return {
+    connectionId,
+    api: {
       origin: appOrigin(),
       async request<T>(
         path: string,
@@ -65,7 +62,26 @@ export async function executeChatCommand(input: ChatRunInput) {
         return data as T;
       },
     },
-    parseDiscordCommand(input.text || ""),
-    id,
+  };
+}
+
+export async function executeChatCommand(input: ChatRunInput) {
+  ensure(
+    !secretInput(input.text || ""),
+    "Keep credentials out of shared chat. Use Lux settings or the authenticated CLI.",
   );
+  const { connectionId, api } = await chatAPI(input);
+  const id = createHash("sha256")
+    .update(JSON.stringify([input.kind, connectionId, input.messageId]))
+    .digest("hex");
+  return executeDiscordCommand(api, parseDiscordCommand(input.text || ""), id);
+}
+
+// Slash command suggestions for a connected user read only their linked account.
+export async function chatSuggestions(
+  input: ChatRunInput,
+  suggestion: SuggestionRequest,
+) {
+  const { api } = await chatAPI(input);
+  return discordSuggestions(api, suggestion);
 }
