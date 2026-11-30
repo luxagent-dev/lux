@@ -1,6 +1,6 @@
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
-import type { Finding } from "./domain.ts";
+import type { Activity, Finding } from "./domain.ts";
 import { createHash } from "node:crypto";
 import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
@@ -199,6 +199,7 @@ async function sendNativeOnce(
 async function threadReport(
   store: PostgresStore,
   run: Run,
+  events: Activity[],
 ): Promise<RunReport> {
   const [findings, coverage, resources, worker] = await Promise.all([
     store.forRun("finding", run.id),
@@ -209,7 +210,14 @@ async function threadReport(
       run.id,
     ]),
   ]);
-  return { run, findings, coverage, resources, worker: worker.rows[0] || null };
+  return {
+    run,
+    events,
+    findings,
+    coverage,
+    resources,
+    worker: worker.rows[0] || null,
+  };
 }
 
 // Compare presentation fields only: Discord assigns component IDs on delivery.
@@ -248,12 +256,30 @@ async function updateActivity(
       !!item.components?.some(olderPage)
     );
   };
-  if (previous?.components?.some(olderPage)) return;
   const [events, evidence] = await Promise.all([
     store.forRun("event", run.id),
     store.forRun("evidence", run.id),
   ]);
   const activity = recordedRunActivity(displayActivity(events, evidence));
+  // Empty -> recorded: create history; recorded -> recorded: update unless the
+  // reader paged back. Empty history from an older release is removed; a retry
+  // after a lost DELETE response discovers its absence before sending again.
+  if (!activity.length) {
+    if (previous) {
+      try {
+        await request(
+          `/channels/${thread}/messages/${previous.id}`,
+          "DELETE",
+          undefined,
+          send,
+        );
+      } catch (error) {
+        if (!(error instanceof UserError && error.status === 404)) throw error;
+      }
+    }
+    return activity;
+  }
+  if (previous?.components?.some(olderPage)) return activity;
   const payload = renderDiscord(
     {
       text: "",
@@ -273,7 +299,7 @@ async function updateActivity(
     JSON.stringify(presentation(previous.components)) ===
       JSON.stringify(presentation(payload.components))
   )
-    return;
+    return activity;
   await request(
     `/channels/${thread}/messages${previous ? `/${previous.id}` : ""}`,
     previous ? "PATCH" : "POST",
@@ -285,6 +311,7 @@ async function updateActivity(
     },
     send,
   );
+  return activity;
 }
 
 async function processThread(
@@ -394,7 +421,14 @@ async function processThread(
       [run.id, thread],
     );
   }
-  await updateActivity(store, run, thread, row.created_at, origin, send);
+  const activity = await updateActivity(
+    store,
+    run,
+    thread,
+    row.created_at,
+    origin,
+    send,
+  );
   if (
     !row.running_sent &&
     [
@@ -433,7 +467,7 @@ async function processThread(
       send,
     );
     const mention = hook.mention_id || undefined;
-    const report = await threadReport(store, run);
+    const report = await threadReport(store, run, activity);
     await sendNativeOnce(
       thread,
       run,
@@ -460,7 +494,7 @@ async function processThread(
       run.state === "failed" || findings.length
         ? hook.mention_id || undefined
         : undefined;
-    const report = await threadReport(store, run);
+    const report = await threadReport(store, run, activity);
     await request(
       `/channels/${channel}/messages/${root}`,
       "PATCH",

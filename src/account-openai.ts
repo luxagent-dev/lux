@@ -1,3 +1,9 @@
+import {
+  storedProviderKey,
+  selectedProviderKey,
+  writeProviderKey,
+} from "./provider-key-storage.ts";
+import { requireProviderKeyFree } from "./provider-key-changes.ts";
 import { GoogleAgentsAPI } from "./google-provider.ts";
 import { postgresGoogleJournal } from "./google-journal.ts";
 import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
@@ -9,7 +15,11 @@ import { openAIKeySchema } from "./customer-inputs.ts";
 import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
 import { FundedAPI } from "./funded-provider.ts";
-import { seal, unseal } from "./secrets.ts";
+import { unseal } from "./secrets.ts";
+import {
+  isAccountDeleted,
+  requireAccountNotDeleted,
+} from "./account-status.ts";
 import { MODEL, UserError, ensure } from "./domain.ts";
 import type { Run, PaymentMethod } from "./domain.ts";
 import { runBillingMode, selectedPaymentMethod } from "./prepaid.ts";
@@ -83,16 +93,11 @@ export async function openaiKeyStatus(
       updatedAt: null,
       model: MODEL,
     };
-  const row = (
-    await store.query(
-      "SELECT value IS NOT NULL AS configured,validated,updated_at,deleted_at FROM lux_openai_keys WHERE owner=$1",
-      [store.owner],
-    )
-  ).rows[0];
+  const key = await storedProviderKey(store, "openai");
   return {
-    configured: !!row?.configured && !row?.deleted_at,
-    validated: !!row?.validated && !row?.deleted_at,
-    updatedAt: row?.updated_at || null,
+    configured: key.configured,
+    validated: key.validated,
+    updatedAt: key.updatedAt,
     model: MODEL,
   };
 }
@@ -101,6 +106,8 @@ export async function accountProvider(
   cleanup = false,
   run?: Run,
   paymentMethod?: PaymentMethod,
+  providerKeyId?: string,
+  providerKeyRevision?: number,
 ) {
   function traced(api: AgentsAPI) {
     if (run)
@@ -161,6 +168,7 @@ export async function accountProvider(
           // Cancel paid model work even when trace storage or reads fail. Keep
           // the session open so cleanup can retry capture without data loss.
           if (!["idle", "failed"].includes(session.status))
+            // Best-effort cancellation; session may already be finished.
             await api.cancel(session.id).catch(() => {});
           const message =
             "Trace capture needs another attempt. Model cancellation was requested; session cleanup is pending.";
@@ -173,7 +181,13 @@ export async function accountProvider(
   }
   const provider = modelProvider(run?.model);
   if (provider !== "openai") {
-    const key = await providerKey(store, provider, cleanup);
+    const key = await providerKey(
+      store,
+      provider,
+      cleanup,
+      run ? run.providerKeyId || "default" : providerKeyId,
+      run ? run.providerKeyRevision || 1 : providerKeyRevision,
+    );
     const api =
       provider === "google"
         ? new GoogleAgentsAPI(
@@ -226,38 +240,37 @@ export async function accountProvider(
       new AgentsAPI(process.env.OPENAI_API_KEY, cleanup ? 10000 : 30000),
     );
   }
-  const row = (
-    await store.query(
-      "SELECT value,validated,deleted_at FROM lux_openai_keys WHERE owner=$1",
-      [store.owner],
-    )
-  ).rows[0];
-  if (!row?.value || (!cleanup && (!row.validated || row.deleted_at)))
-    throw new OpenAIKeyError(
-      "openai_key_required",
-      "Save your own OpenAI key in account settings before starting a run.",
-      409,
-    );
-  return traced(
-    new AgentsAPI(
-      unseal(row.value, `${store.owner}:openai`),
-      cleanup ? 10000 : 30000,
-    ),
+  const key = await selectedProviderKey(
+    store,
+    "openai",
+    run ? run.providerKeyId || "default" : providerKeyId,
+    cleanup,
+    run ? run.providerKeyRevision || 1 : providerKeyRevision,
   );
+  return traced(new AgentsAPI(key.apiKey, cleanup ? 10000 : 30000));
 }
 export async function checkModelAccess(
   store: PostgresStore,
   model: string,
   paymentMethod?: PaymentMethod,
+  providerKeyId?: string,
+  revision?: number,
 ) {
   const provider = modelProvider(model);
   if (provider !== "openai")
     return validateProviderKey(
       provider,
-      await providerKey(store, provider),
+      await providerKey(store, provider, false, providerKeyId, revision),
       model,
     );
-  const api = await accountProvider(store, false, undefined, paymentMethod);
+  const api = await accountProvider(
+    store,
+    false,
+    undefined,
+    paymentMethod,
+    providerKeyId,
+    revision,
+  );
   try {
     await api.client.models.retrieve(model);
   } catch (error) {
@@ -265,20 +278,16 @@ export async function checkModelAccess(
   }
 }
 
-async function requireIdle(store: PostgresStore) {
-  const jobs = await store.query(
-    "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired' LIMIT 1",
-    [store.owner],
+async function requireOpenAIKeyFree(store: PostgresStore, next: string | null) {
+  const current = await storedProviderKey(store, "openai");
+  await requireProviderKeyFree(
+    store,
+    "openai",
+    current.value ? unseal(current.value, `${store.owner}:openai`) : null,
+    next,
+    current.id,
   );
-  const sessions = await store.query(
-    "SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed LIMIT 1",
-    [store.owner],
-  );
-  ensure(
-    !jobs.rowCount && !sessions.rowCount && !(await store.active()).length,
-    "Stop all runs and wait for worker cleanup before changing your OpenAI key.",
-    409,
-  );
+  return current;
 }
 export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
   const { apiKey } = openAIKeySchema.parse(input);
@@ -289,46 +298,28 @@ export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
       422,
     );
   return store.transaction(async () => {
-    ensure(
-      !(
-        await store.query(
-          "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-          [store.owner],
-        )
-      ).rowCount,
-      "Account is deleted.",
-      403,
-    );
-    await requireIdle(store);
+    await requireAccountNotDeleted(store);
+    const current = await requireOpenAIKeyFree(store, apiKey);
     try {
-      await new AgentsAPI(apiKey, 10000).client.models.retrieve(MODEL);
+      await new AgentsAPI(apiKey, 10000).client.models.list();
     } catch (error) {
       throw providerError(error, true);
     }
-    await store.query(
-      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true) ON CONFLICT(owner) DO UPDATE SET value=EXCLUDED.value,validated=true,updated_at=now()",
-      [store.owner, seal(apiKey, `${store.owner}:openai`)],
-    );
+    await writeProviderKey(store, "openai", current.id, apiKey, current.name);
     return openaiKeyStatus(store);
   });
 }
 export async function deleteOpenAIKey(store: PostgresStore) {
   return store.transaction(async () => {
-    await requireIdle(store);
-    await store.query(
-      "UPDATE lux_openai_keys SET value=NULL,validated=false,updated_at=now() WHERE owner=$1",
-      [store.owner],
-    );
+    await requireAccountNotDeleted(store);
+    const current = await requireOpenAIKeyFree(store, null);
+    await writeProviderKey(store, "openai", current.id, null, current.name);
     return openaiKeyStatus(store);
   });
 }
 export async function eraseDeletedAccountKey(store: PostgresStore) {
   return store.transaction(async () => {
-    const deleted = await store.query(
-      "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-      [store.owner],
-    );
-    if (!deleted.rowCount) return;
+    if (!(await isAccountDeleted(store))) return;
     // Record retry progress even while a remote cleanup remains uncertain.
     await store.query(
       "UPDATE lux_openai_keys SET updated_at=now() WHERE owner=$1",
@@ -360,6 +351,8 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       "lux_github_installations",
       "lux_trace_secrets",
       "lux_provider_keys",
+      "lux_saved_provider_keys",
+      "lux_provider_key_defaults",
       "lux_google_journal",
       "lux_provider_resources",
       "lux_webhooks",

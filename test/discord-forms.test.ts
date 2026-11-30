@@ -6,7 +6,6 @@ import type { Agent, Snapshot } from "../src/domain.ts";
 import {
   agentForm,
   agentFormCommand,
-  createAgentModal,
   formSections,
   formVersion,
   selectedSettingsSection,
@@ -114,14 +113,8 @@ test("Simple creation saves manual agents and advanced settings reuse every deta
     "Check expired sign-in links | and logout.",
   ]) {
     const s = setup();
-    const modal = createAgentModal().toJSON();
-    assert.equal(modal.custom_id, "lux:form-create-v3");
-    assert.equal(modal.components.length, 2);
-    const ids = modal.components.map((label) => {
-      assert(label.type === 18 && label.component.type === 4);
-      return label.component.custom_id;
-    });
-    assert.deepEqual(ids, ["url", "instructions"]);
+    // A form opened before the create-and-run form still saves without starting.
+    const modal = { custom_id: "lux:form-create-v3" };
     const command = agentFormCommand(
       modal.custom_id,
       (id) => {
@@ -306,7 +299,8 @@ test("Every editable agent field has a native form and preserves other fields", 
   await s.execute(
     `configure ${agentId} ${JSON.stringify({ expectations: imported })}`,
   );
-  await s.save("model", {}, { model: ["gpt-6.1-terra"] });
+  await s.save("model", { billing_key: "acme" }, { model: ["gpt-6.1-terra"] });
+  assert.equal(s.agent.providerKeyId, "acme");
   assert.equal(s.agent.model, "gpt-6.1-terra");
   await assert.rejects(s.save("model", {}, { model: ["unknown-model"] }));
   await s.save("basics", {
@@ -488,6 +482,7 @@ test("Every editable agent field has a native form and preserves other fields", 
       "apiCredentials",
       "inputFiles",
       "model",
+      "providerKeyId",
       "execution",
       "mode",
       "maxFindings",

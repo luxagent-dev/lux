@@ -131,12 +131,12 @@ try {
             );
             await audit("reopened");
             const options = dialog.locator(".connection-controls").first();
-            await options.locator("summary").click();
+            await options.locator("[data-kumo-part=default-trigger]").click();
             await options
               .getByRole("combobox", { name: "Notification choice" })
               .waitFor();
             await audit("options-open");
-            await options.locator("summary").click();
+            await options.locator("[data-kumo-part=default-trigger]").click();
             let connectionUrl = "";
             await page.route(
               "**/api/integrations/notifications/slack/start*",

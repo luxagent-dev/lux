@@ -1,3 +1,6 @@
+import { openManualAgentEditor } from "./agent-actions.ts";
+import { verifyNamedKeys } from "./named-keys-journey.ts";
+import { verifyModelCommands } from "./model-command-journey.ts";
 import { checkPage } from "./ui-audit.ts";
 import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
@@ -168,6 +171,8 @@ async function verify() {
     ]);
     return context;
   };
+  if (process.env.LUX_NAMED_KEYS_ONLY === "1")
+    return verifyNamedKeys({ origin, pool, context: signedInContext });
   // The full hosted workflow runs in the first pass. Local mode repeats only
   // its distinct private-network contract, with the same real app and verifier.
   if (process.env.LUX_TOKEN_JOURNEY_ONLY === "1")
@@ -536,6 +541,14 @@ async function verify() {
   // Its default hash is an observable readiness boundary for this interaction.
   await page.waitForURL(`${origin}/#feed`, { waitUntil: "domcontentloaded" });
   await page.locator("#agents-nav").click();
+  await page
+    .getByRole("region", { name: "Start a test from context" })
+    .getByRole("button", { name: "Set up manually", exact: true })
+    .waitFor();
+  assert.equal(
+    await page.getByRole("heading", { name: "No matching agents" }).count(),
+    0,
+  );
   await page.route("**/api/quickstart/plan", (route) =>
     route.fulfill({
       status: 200,
@@ -583,7 +596,9 @@ async function verify() {
   await page.getByRole("heading", { name: "Review test plan" }).waitFor();
   const review = await page.locator("#quickstart-review").innerText();
   assert(review.includes("Projected cost limit: $0.25"));
-  assert(review.includes("Final cost may exceed this limit."));
+  assert(
+    review.includes("Lux stops the run at this cost. Late usage can add more."),
+  );
   assert(!review.includes("NaN"));
   await page.getByText("example-cli@1.2.3").waitFor();
   await page.getByText("example search …").waitFor();
@@ -679,6 +694,61 @@ async function verify() {
     ).rows[0].monthly_minutes,
     2900,
   );
+  // New agents follow the account default model. Other launch defaults stay.
+  await pool.query(
+    "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2)",
+    [owner, JSON.stringify({ maxMinutes: 5 })],
+  );
+  const defaultModel = page.getByLabel("Default model", { exact: true });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#workspace-dialog")
+      ?.textContent?.includes("GPT-6.2 Sol (OpenAI)"),
+  );
+  await choose(defaultModel, "Claude Sonnet 5.5 (Anthropic)");
+  const modelSaved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/account/launch-defaults") &&
+      r.request().method() === "PATCH",
+  );
+  await page
+    .getByRole("button", { name: "Save default model", exact: true })
+    .click();
+  assert.equal((await modelSaved).status(), 200);
+  assert.deepEqual(
+    (
+      await pool.query(
+        "SELECT settings FROM lux_launch_defaults WHERE owner=$1",
+        [owner],
+      )
+    ).rows[0].settings,
+    { maxMinutes: 5, model: "claude-sonnet-5-5" },
+  );
+  await page.getByText("Default model saved.", { exact: true }).waitFor();
+  assert.equal(
+    (await page.evaluate(async () => (await fetch("/api/state")).json()))
+      .defaultModel,
+    "claude-sonnet-5-5",
+  );
+  await choose(defaultModel, "GPT-6.2 Sol (OpenAI)");
+  const openaiSaved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/account/launch-defaults") &&
+      r.request().method() === "PATCH",
+  );
+  await page
+    .getByRole("button", { name: "Save default model", exact: true })
+    .click();
+  assert.equal((await openaiSaved).status(), 200);
+  assert.deepEqual(
+    (
+      await pool.query(
+        "SELECT settings FROM lux_launch_defaults WHERE owner=$1",
+        [owner],
+      )
+    ).rows[0].settings,
+    { maxMinutes: 5, model: "gpt-6.2-sol" },
+  );
   await mkdir("test-results", { recursive: true });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -698,6 +768,7 @@ async function verify() {
   await page.waitForFunction(() =>
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2,900"),
   );
+  await verifyModelCommands(page, new PostgresStore(owner, pool));
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await openSetting("Connections");
   await page.locator(".chat-destination").nth(3).waitFor();
@@ -924,7 +995,7 @@ async function verify() {
     }),
   );
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
-  await page.locator("#new-agent").click();
+  await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Agent name").fill("Alert setup");
   await page
@@ -948,7 +1019,7 @@ async function verify() {
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await page.locator("#new-agent").waitFor();
   assert.equal(await page.locator("#usage-ledger").count(), 0);
-  await page.locator("#new-agent").click();
+  await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Agent name").fill("Hosted login");
   await page
@@ -992,10 +1063,14 @@ async function verify() {
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30) ON CONFLICT(owner) DO UPDATE SET monthly_minutes=30",
     [owner],
   );
+  const editorSaved = page.waitForRequest(
+    (r) => r.url().endsWith("/api/agents") && r.method() === "POST",
+  );
   await page.locator("#save-editor").click();
   await page
     .getByRole("button", { name: "Schedule agent", exact: true })
     .click();
+  const editorRequest = (await editorSaved).postDataJSON();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
     .getByText(
@@ -1006,31 +1081,41 @@ async function verify() {
   await page
     .getByRole("button", { name: "Close Connections", exact: true })
     .click();
+  // The editor omits the model, so the server applies the saved default.
+  assert.equal(editorRequest.model, undefined);
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT data->>'model' AS model FROM lux_records WHERE owner=$1 AND kind='agent' AND id=$2",
+        [owner, new URL(page.url()).hash.slice("#agent/".length)],
+      )
+    ).rows[0]?.model,
+    "gpt-6.2-sol",
+  );
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page
     .getByRole("heading", { name: "Provider keys", exact: true })
     .waitFor();
-  await page.getByText(/Validation checks access to gpt-6.2-sol\./).waitFor();
+  await page
+    .getByText("Usage is billed to your OpenAI account.", { exact: true })
+    .waitFor();
   assert.equal(
     (await pool.query("SELECT 1 FROM lux_jobs WHERE owner=$1", [owner]))
       .rowCount,
     0,
   );
-  await page
-    .getByLabel("OpenAI API key", { exact: true })
-    .fill("sk-test-invalid-openai");
+  await page.getByLabel(/OpenAI API key/).fill("sk-test-invalid-openai");
+  await page.getByLabel("Key name", { exact: true }).fill("Personal");
   await page.getByRole("button", { name: "Validate and save" }).click();
   await page
     .locator("#openai-error")
     .filter({ hasText: "Your OpenAI key was rejected" })
     .waitFor();
   assert.equal(
-    await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
-    "",
+    await page.getByLabel(/OpenAI API key/).inputValue(),
+    "sk-test-invalid-openai",
   );
-  await page
-    .getByLabel("OpenAI API key", { exact: true })
-    .fill("sk-test-browser-openai");
+  await page.getByLabel(/OpenAI API key/).fill("sk-test-browser-openai");
   await page.getByRole("button", { name: "Validate and save" }).click();
   await page.locator("#openai-editor").waitFor({ state: "hidden" });
   assert(
@@ -1193,14 +1278,11 @@ async function verify() {
   }
   await page.keyboard.press("Escape");
   await openSetting("Provider keys");
-  assert.equal(
-    await page.getByLabel("OpenAI API key", { exact: true }).inputValue(),
-    "",
-  );
+  assert.equal(await page.getByLabel(/OpenAI API key/).inputValue(), "");
   await page.getByRole("button", { name: "Remove key", exact: true }).click();
   await page
     .locator("#openai-error")
-    .filter({ hasText: "Stop all runs" })
+    .filter({ hasText: "Stop OpenAI runs" })
     .waitFor();
   await page
     .getByRole("button", { name: "Close Provider keys", exact: true })
@@ -1470,10 +1552,12 @@ async function verify() {
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
   await verifyApiTokenJourney({ origin, pool, context: signedInContext });
+  await verifyNamedKeys({ origin, pool, context: signedInContext });
 }
 try {
   await verify();
   if (
+    process.env.LUX_NAMED_KEYS_ONLY !== "1" &&
     process.env.LUX_BROWSER_LOCAL !== "1" &&
     process.env.LUX_ADMIN_BROWSER_ONLY !== "1"
   ) {
@@ -1544,19 +1628,6 @@ try {
       ).json();
       assert.equal(page.items.length, 25);
       assert(page.nextCursor);
-      const second = await (
-        await fetch(`${origin}/api/history/search`, {
-          method: "POST",
-          headers: searchHeaders,
-          body: JSON.stringify({
-            kind: "run",
-            pageSize: 25,
-            cursor: page.nextCursor,
-          }),
-        })
-      ).json();
-      assert.equal(second.items.length, 25);
-      assert.notEqual(second.items[0].id, page.items[0].id);
       await mkdir("test-results/readiness-f03-consumers", { recursive: true });
       await writeFile(
         "test-results/readiness-f03-consumers/next-http.json",

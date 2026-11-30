@@ -82,7 +82,7 @@ try {
         json: {
           settings: {
             enabled: false,
-            repository: "gholtzap/hexmix",
+            repository: "acme/shop",
             maxMinutes: 5,
             maxCostCents: 100,
           },

@@ -12,7 +12,7 @@ import { database, PostgresStore } from "./postgres.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { AgentsAPI } from "./provider.ts";
-import { enqueueScheduled } from "./hosted-runs.ts";
+import { enqueueScheduled, startQueuedRun } from "./hosted-runs.ts";
 import { ensure, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
@@ -174,6 +174,19 @@ async function dispatchCurrent(
       await enqueueScheduled(store, row.id);
     } catch {
       // A database failure leaves this schedule due for the next dispatch.
+    }
+  }
+  const waiting = startWork
+    ? await pool.query(
+        "SELECT owner,id FROM lux_records WHERE kind='agent' AND data ? 'queuedStart' ORDER BY data#>>'{queuedStart,requestedAt}',sequence LIMIT 20",
+      )
+    : { rows: [] };
+  for (const row of waiting.rows) {
+    if (Date.now() - started > 10000) break;
+    try {
+      await startQueuedRun(new PostgresStore(row.owner), row.id);
+    } catch (error) {
+      log.error("A queued start needs another attempt.", error);
     }
   }
   if (startWork) {
@@ -581,7 +594,7 @@ async function dispatchCurrent(
       log.error("Evidence retention needs another attempt.", error);
     }
   const deleted = await pool.query(
-    "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND (value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner)) AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) ORDER BY updated_at,owner LIMIT 20",
+    "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND (value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner)) AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) ORDER BY updated_at,owner LIMIT 20",
   );
   for (const row of deleted.rows)
     await eraseDeletedAccountKey(new PostgresStore(row.owner));

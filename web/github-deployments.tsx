@@ -6,6 +6,7 @@ import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Agent, Project } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
+import { Disclosure } from "./ui.tsx";
 
 type Installation = { installation_id: number; account_login: string };
 type Rule = {
@@ -336,8 +337,10 @@ export function GitHubDeployments({
             </div>
           ))}
           {settings.installations.map((item) => (
-            <details key={item.installation_id}>
-              <summary>Manage {item.account_login} access</summary>
+            <Disclosure
+              key={item.installation_id}
+              label={`Manage ${item.account_login} access`}
+            >
               <p className="hint">
                 Disconnecting this account removes its deployment rules from
                 Lux. You can also remove the Lux app in GitHub.
@@ -356,7 +359,7 @@ export function GitHubDeployments({
               >
                 Disconnect {item.account_login}
               </Button>
-            </details>
+            </Disclosure>
           ))}
         </>
       ) : null}

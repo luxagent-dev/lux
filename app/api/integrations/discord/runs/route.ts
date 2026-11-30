@@ -1,4 +1,8 @@
-import { executeChatCommand } from "../../../../../src/chat-commands";
+import {
+  chatSuggestions,
+  executeChatCommand,
+} from "../../../../../src/chat-commands";
+import { suggestionRequestSchema } from "../../../../../src/discord-suggestions";
 import { z } from "zod";
 import { verifyDiscordRequest } from "../../../../../src/discord-action-request";
 import { prepareChatRun, startChatRun } from "../../../../../src/chat-run";
@@ -17,13 +21,14 @@ const input = z
     workspaceId: z.string().regex(/^\d{15,22}$/),
     channelId: z.string().regex(/^\d{15,22}$/),
     messageId: z.string().regex(/^\d{15,22}$/),
-    mode: z.enum(["preview", "start", "command"]),
+    mode: z.enum(["preview", "start", "command", "suggest"]),
     text: z.string().min(1).max(12000).optional(),
     agentId: z.uuid().optional(),
     revision: z
       .string()
       .regex(/^[a-f0-9]{12}$/)
       .optional(),
+    suggestion: suggestionRequestSchema.optional(),
   })
   .strict();
 
@@ -33,6 +38,12 @@ export async function POST(request: Request) {
     const access = request.headers.has("authorization")
       ? await authenticateCustomer(request)
       : undefined;
+    if (command.mode === "suggest") {
+      ensure(command.suggestion, "Choose an option to suggest.");
+      return Response.json({
+        choices: await chatSuggestions(command, command.suggestion),
+      });
+    }
     if (command.mode === "command") {
       ensure(command.text, "Enter a command.");
       return Response.json(await executeChatCommand(command));

@@ -1,9 +1,21 @@
+import { APIError } from "openai";
+import { AgentsAPI } from "./provider.ts";
+import {
+  storedProviderKey,
+  selectedProviderKey,
+  writeProviderKey,
+  providerKeyCatalog,
+  savedProviderKeySchema,
+  providerKeyChoiceSchema,
+} from "./provider-key-storage.ts";
+import { requireProviderKeyFree } from "./provider-key-changes.ts";
 import { z } from "zod";
 import { GoogleAgentsAPI, memoryGoogleJournal } from "./google-provider.ts";
 import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
 import { PROVIDERS, type ProviderId } from "./models.ts";
+import { requireAccountNotDeleted } from "./account-status.ts";
 import { ensure, UserError } from "./domain.ts";
-import { seal, unseal } from "./secrets.ts";
+import { unseal } from "./secrets.ts";
 import type { PostgresStore } from "./postgres.ts";
 export const providerKeySchema = z
   .object({ apiKey: z.string().trim().min(1).max(512) })
@@ -12,53 +24,66 @@ export const providerIdSchema = z.enum(["anthropic", "google"]);
 export async function providerKeyStatus(
   store: PostgresStore,
   provider: ProviderId,
+  id?: string,
 ) {
-  const row = (
-    await store.query(
-      "SELECT value IS NOT NULL AS configured,validated,updated_at FROM lux_provider_keys WHERE owner=$1 AND provider=$2",
-      [store.owner, provider],
-    )
-  ).rows[0];
+  const key = await storedProviderKey(store, provider, id);
   return {
-    configured: !!row?.configured,
-    validated: !!row?.validated,
-    updatedAt: row?.updated_at || null,
+    configured: key.configured,
+    validated: key.validated,
+    updatedAt: key.updatedAt,
   };
 }
 export async function providerKey(
   store: PostgresStore,
   provider: ProviderId,
   cleanup = false,
+  id?: string,
+  revision?: number,
 ) {
-  const row = (
-    await store.query(
-      "SELECT value,validated FROM lux_provider_keys WHERE owner=$1 AND provider=$2",
-      [store.owner, provider],
-    )
-  ).rows[0];
-  ensure(
-    row?.value && (cleanup || row.validated),
-    `Save your ${PROVIDERS[provider]} key in account settings before starting a run.`,
-    409,
-  );
-  return unseal(row.value, `${store.owner}:${provider}`);
+  return (await selectedProviderKey(store, provider, id, cleanup, revision))
+    .apiKey;
 }
 export async function validateProviderKey(
   provider: ProviderId,
   key: string,
-  model = provider === "google" ? "gemini-4-hydrogen" : "claude-sonnet-5-5",
+  model?: string,
 ) {
+  if (provider === "openai") {
+    ensure(
+      /^sk-(?!admin-)[A-Za-z0-9_-]{7,}$/.test(key),
+      "Use a valid OpenAI project key, not an administrator key.",
+      422,
+    );
+  }
   try {
+    if (provider === "openai") {
+      await new AgentsAPI(key, 10000).client.models.list();
+      return;
+    }
     if (provider === "google") {
       const api = new GoogleAgentsAPI(key, memoryGoogleJournal(), 10000);
-      await api.request("/models/" + encodeURIComponent(model));
+      await api.request(
+        model ? "/models/" + encodeURIComponent(model) : "/models?pageSize=1",
+      );
       await api.request("/environments?page_size=1");
       return;
     }
     const api = new AnthropicAgentsAPI(key, 10000);
-    await api.anthropic.models.retrieve(model);
+    if (model) await api.anthropic.models.retrieve(model);
+    else await api.anthropic.models.list({ limit: 1 });
     await api.anthropic.beta.sessions.list({ limit: 1 });
-  } catch {
+  } catch (error) {
+    if (provider === "openai") {
+      if (error instanceof APIError && [401, 403].includes(error.status || 0))
+        throw new UserError(
+          "Your OpenAI key was rejected. Check the key and account permissions.",
+          422,
+        );
+      throw new UserError(
+        "OpenAI could not validate this key. Try again later.",
+        502,
+      );
+    }
     throw new UserError(
       `${PROVIDERS[provider]} rejected the key or managed-agent access. Check the key and account permissions.`,
       422,
@@ -73,43 +98,99 @@ export async function changeProviderKey(
 ) {
   const key = remove ? null : providerKeySchema.parse(input).apiKey;
   return store.transaction(async () => {
-    ensure(
-      !(
-        await store.query(
-          "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-          [store.owner],
-        )
-      ).rowCount,
-      "Account is deleted.",
-      403,
-    );
-    ensure(
-      !(await store.active()).length &&
-        !(
-          await store.query(
-            "SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed LIMIT 1",
-            [store.owner],
-          )
-        ).rowCount &&
-        !(
-          await store.query(
-            "SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired' LIMIT 1",
-            [store.owner],
-          )
-        ).rowCount,
-      "Stop runs and wait for cleanup before changing provider keys.",
-      409,
+    await requireAccountNotDeleted(store);
+    const current = await storedProviderKey(store, provider);
+    await requireProviderKeyFree(
+      store,
+      provider,
+      current.value
+        ? unseal(current.value, `${store.owner}:${provider}`)
+        : null,
+      key,
+      current.id,
     );
     if (key) await validateProviderKey(provider, key);
-    await store.query(
-      "INSERT INTO lux_provider_keys(owner,provider,value,validated) VALUES($1,$2,$3,$4) ON CONFLICT(owner,provider) DO UPDATE SET value=EXCLUDED.value,validated=EXCLUDED.validated,updated_at=now()",
-      [
-        store.owner,
-        provider,
-        key ? seal(key, `${store.owner}:${provider}`) : null,
-        !!key,
-      ],
-    );
+    await writeProviderKey(store, provider, current.id, key, current.name);
     return providerKeyStatus(store, provider);
+  });
+}
+export async function changeSavedProviderKey(
+  store: PostgresStore,
+  input: unknown,
+  remove = false,
+) {
+  const data = remove ? undefined : savedProviderKeySchema.parse(input);
+  const body = data || providerKeyChoiceSchema.parse(input);
+  return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    const current = await storedProviderKey(store, body.provider, body.id);
+    if (data?.createOnly) {
+      ensure(
+        body.id !== "default" && !current.configured,
+        "This key alias already exists or is reserved. Choose another alias.",
+        409,
+      );
+      ensure(data.apiKey, "Provide an API key to create a billing key.");
+    }
+    if (!remove && !("apiKey" in body && body.apiKey)) {
+      ensure(
+        current.configured,
+        "This billing key is unavailable. Add a key before renaming it.",
+        409,
+      );
+      if (body.id === "default")
+        await store.query(
+          "INSERT INTO lux_provider_key_defaults(owner,provider,key_id,legacy_name) VALUES($1,$2,'default',$3) ON CONFLICT(owner,provider) DO UPDATE SET legacy_name=EXCLUDED.legacy_name",
+          [store.owner, body.provider, data!.name],
+        );
+      else
+        await store.query(
+          "UPDATE lux_saved_provider_keys SET name=$4,updated_at=now() WHERE owner=$1 AND provider=$2 AND id=$3",
+          [store.owner, body.provider, body.id, data!.name],
+        );
+    } else {
+      const key = remove ? null : data!.apiKey!;
+      await requireProviderKeyFree(
+        store,
+        body.provider,
+        current.value
+          ? unseal(current.value, `${store.owner}:${body.provider}`)
+          : null,
+        key,
+        body.id,
+      );
+      if (key) await validateProviderKey(body.provider, key);
+      const hadKeys = (await providerKeyCatalog(store)).keys.some(
+        (k) => k.provider === body.provider,
+      );
+      await writeProviderKey(
+        store,
+        body.provider,
+        body.id,
+        key,
+        "name" in body ? body.name : current.name,
+      );
+      if (key && !hadKeys)
+        await store.query(
+          "INSERT INTO lux_provider_key_defaults(owner,provider,key_id) VALUES($1,$2,$3) ON CONFLICT(owner,provider) DO UPDATE SET key_id=EXCLUDED.key_id",
+          [store.owner, body.provider, body.id],
+        );
+    }
+    return providerKeyCatalog(store);
+  });
+}
+export async function setDefaultProviderKey(
+  store: PostgresStore,
+  input: unknown,
+) {
+  const body = providerKeyChoiceSchema.parse(input);
+  return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    await selectedProviderKey(store, body.provider, body.id);
+    await store.query(
+      "INSERT INTO lux_provider_key_defaults(owner,provider,key_id) VALUES($1,$2,$3) ON CONFLICT(owner,provider) DO UPDATE SET key_id=EXCLUDED.key_id",
+      [store.owner, body.provider, body.id],
+    );
+    return providerKeyCatalog(store);
   });
 }

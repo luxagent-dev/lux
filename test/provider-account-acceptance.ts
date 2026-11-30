@@ -143,7 +143,7 @@ export async function providerAccountAcceptance(
     );
     await assert.rejects(
       api("DELETE", `/account/provider-keys/${provider}`),
-      /Stop runs/,
+      /Stop.*runs/,
     );
     await api("POST", `/runs/${run.id}/control`, { command: "stop" });
     await reconcileVanillaRun(store, run.id);

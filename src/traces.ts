@@ -152,6 +152,18 @@ export async function captureSessionTrace(
   session: Awaited<ReturnType<AgentsAPI["retrieve"]>>,
   secrets: string[] = [],
 ) {
+  return api.withTraceSnapshot(session.id, () =>
+    captureTracePages(store, run, api, session, secrets),
+  );
+}
+
+async function captureTracePages(
+  store: Storage,
+  run: Run,
+  api: AgentsAPI,
+  session: Awaited<ReturnType<AgentsAPI["retrieve"]>>,
+  secrets: string[],
+) {
   const cursor = await store.traceCursor(run.id, session.id);
   const sessionSource = `session:${session.id}`;
   const sessionSpan = spanId(sessionSource);
@@ -207,6 +219,7 @@ export async function captureSessionTrace(
     let blocked = false;
     for (const item of page.data) {
       if (Date.now() >= deadline) return false;
+      // SAFETY: SDK item type lacks a `status` field; widen to access the runtime property
       const object = item as unknown as Record<string, unknown>;
       if (
         object.status === "in_progress" ||

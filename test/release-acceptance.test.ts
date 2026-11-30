@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-test("production acceptance stops one bounded run, returns credits, and cleans up on failure", async () => {
+test("production acceptance stops one bounded customer-key run and cleans up on failure", async () => {
   // Failures: elapsed promotion time is ignored, old/invalid/future receipts bypass
   // the drain, shortening admission removes final billing stability, or a finished
   // blocked run is polled indefinitely or receives an invalid stop command.
@@ -75,14 +75,13 @@ import assert from 'node:assert/strict';import{createRequire,syncBuiltinESMExpor
 import {agentSchema} from ${JSON.stringify(fileURLToPath(new URL("../src/domain.ts", import.meta.url)))};
 import {nativePolicyError} from ${JSON.stringify(fileURLToPath(new URL("../src/native-execution.ts", import.meta.url)))};
 const require=createRequire(import.meta.url);require('node:timers/promises').setTimeout=async(ms)=>{if(!started)drainWaited+=ms;else if(cleaned)stableWaited+=ms;else if(${["finished-blocker", "finished-without-output"].includes(failure)})throw Error('Do not keep polling a finished run')};syncBuiltinESMExports();
-let started=false,stopped=false,cleaned=false,balanceReads=0,drainWaited=0,stableWaited=0,savedAgent;
+let started=false,stopped=false,cleaned=false,drainWaited=0,stableWaited=0,savedAgent;
 Date.now=()=>${now};
 globalThis.fetch=async(input,options={})=>{
  const url=new URL(input),path=url.pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
  const send=value=>Response.json(value);
  if(url.origin==='https://api.machines.dev')return send(${failure === "workers" ? "[{state:'stopped',config:{metadata:{lux_run:'legacy'}}}]" : "[]"});
  if(path==='/account/openai-key'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'customer_key');return send({configured:true,validated:true,managed:false});}
- if(path==='/account/billing'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'prepaid');return send({availableUsdMicros:balanceReads++?975000:1000000});}
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
  if(path==='/agents'&&options.method==='POST'){savedAgent=agentSchema.parse(body);assert.equal(nativePolicyError(savedAgent),undefined,'Acceptance must use the supported hosted policy');assert.equal(body.maxCostCents,25);assert.equal(body.maxMinutes,5);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
  if(path==='/agents/agent/preflight'){assert.equal(body.paymentMethod,process.env.LUX_RELEASE_PAYMENT_METHOD);return send({ready:true});}
@@ -92,7 +91,7 @@ globalThis.fetch=async(input,options={})=>{
  if(path==='/evidence/browser')return send({id:'browser',kind:'agent_artifact',action:{path:'/workspace/outputs/homepage.txt'},observation:{url:'https://lux-checked-gholtzaps-projects.vercel.app',body:${failure === "heading" ? "'https://luxagent.dev/ Access is blocked'" : "'https://luxagent.dev/ Find bugs in your web app.'"},controls:[]}});
  if(path==='/evidence/screenshot')return send({id:'screenshot',kind:'agent_artifact',action:{path:'/workspace/outputs/homepage.png'},observation:{screenshot:${failure === "screenshot" ? "null" : "{mediaType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1xkAAAAASUVORK5CYII='}"}}});
  if(path==='/tests/test/cleanup'){${["finished-blocker", "finished-without-output"].includes(failure) ? "" : "assert(stopped);"}cleaned=true;return send({cleanupComplete:true,runs:[{worker:null,sessions:[{closed:true}],resources:[]}]});}
- if(path==='/runs/run/cost'){assert(cleaned);if(stableWaited)assert.equal(stableWaited,70000);return send({totalEstimatedMicros:25000,prepaid:process.env.LUX_RELEASE_PAYMENT_METHOD==='prepaid'?{reservedMicros:100000,chargedMicros:25000,settledAt:'2026-10-26T00:00:00Z'}:undefined,meteringUnknown:false});}
+ if(path==='/runs/run/cost'){assert(cleaned);if(stableWaited)assert.equal(stableWaited,70000);return send({totalEstimatedMicros:25000,meteringUnknown:false});}
  if(path==='/agents'&&options.method==='GET')return send([]);
  if(options.method==='DELETE'){assert(cleaned);return send({deleted:true});}
  throw Error('Unexpected request '+path);
@@ -152,12 +151,8 @@ globalThis.fetch=async(input,options={})=>{
           );
         }
         if (!fail) {
-          if (payment === "prepaid")
-            assert.equal(receipt.returnedMicros, 75000);
-          else {
-            assert.equal(receipt.estimatedMicros, 25000);
-            assert.equal(receipt.chargedMicros, undefined);
-          }
+          assert.equal(receipt.estimatedMicros, 25000);
+          assert.equal(receipt.chargedMicros, undefined);
           assert.equal(receipt.paymentMethod, payment);
           assert.equal(receipt.chargeStable, true);
           assert.equal(receipt.execution, "openai_hosted");

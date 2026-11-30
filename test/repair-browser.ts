@@ -12,21 +12,20 @@ const directory = await mkdtemp(join(tmpdir(), "lux-repair-ui-"));
 const app = await createLux({ directory, port: 0, worker: false });
 const project = app.store.insert(
   "project",
-  projectSchema.parse({ name: "Hexmix", origin: "https://hexmix.app" }),
+  projectSchema.parse({ name: "Shop", origin: "https://shop.example" }),
 );
 const agent = app.store.insert(
   "agent",
   agentSchema.parse({
     mode: "first",
     projectId: project.id,
-    name: "Find Hexmix bugs",
+    name: "Find shop bugs",
   }),
 );
 const { repairSettingsSchema } = await import("../src/repair-plan.ts");
 let settings = repairSettingsSchema.parse({ enabled: false });
 let attempts: any[] = [];
 let fail = false;
-let created = 0;
 const source = await app.runner.startRun(agent.id);
 app.store.update("run", source.id, { state: "completed" });
 const finding = app.store.insert("finding", {
@@ -74,17 +73,14 @@ app.server.on("request", async (req, res) => {
     );
     return;
   }
-  if (req.url === `/api/findings/${finding.id}/repair`) {
-    created++;
-    attempts = [
-      {
-        id: source.id,
-        state: "queued",
-        repair: { findingId: finding.id, revision: 1 },
-      },
-    ];
-    res.writeHead(201, { "content-type": "application/json" });
-    res.end(JSON.stringify({ id: source.id }));
+  if (req.url === "/api/reviews/repositories") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        repositories: [{ id: 1, full_name: "acme/shop" }],
+        hasMore: false,
+      }),
+    );
     return;
   }
   if (req.url === "/api/deployments/github") {
@@ -144,6 +140,9 @@ try {
           name: "Create draft PRs for new confirmed bugs",
         })
         .check();
+      await page.getByLabel("Repository").selectOption("acme/shop");
+      await page.getByRole("button", { name: "Build and checks" }).click();
+      await page.getByLabel("Check scripts").fill("test, typecheck");
       await page.getByLabel("Minutes per fix").fill("5");
       await page.getByLabel("Projected cost limit per fix (USD)").fill("0.50");
       const savedSettings = page.waitForResponse(
@@ -157,7 +156,12 @@ try {
       await page
         .locator('.repair-settings button[type="submit"]:enabled')
         .waitFor();
+      await page
+        .locator(".repair-settings")
+        .evaluate((form) => form.scrollIntoView({ block: "start" }));
       assert.equal(settings.enabled, true);
+      assert.equal(settings.repository, "acme/shop");
+      assert.deepEqual(settings.checkScripts, ["test", "typecheck"]);
       assert.equal(settings.maxMinutes, 5);
       assert.equal(settings.maxCostCents, 50);
       await audit("enabled");
@@ -177,10 +181,10 @@ try {
         {
           id: agent.id,
           state: "completed",
-          repair: { findingId: project.id, repository: "gholtzap/hexmix" },
+          repair: { findingId: project.id, repository: "acme/shop" },
           result: {
             number: 123,
-            url: "https://github.com/gholtzap/hexmix/pull/123",
+            url: "https://github.com/acme/shop/pull/123",
             state: "draft",
             commit: "a".repeat(40),
           },
@@ -192,7 +196,7 @@ try {
         await page
           .getByRole("link", { name: "Review fix" })
           .getAttribute("href"),
-        "/reviews/gholtzap/hexmix/pull/123",
+        "/reviews/acme/shop/pull/123",
       );
       await audit("draft");
       attempts = [];
@@ -227,12 +231,6 @@ try {
       await page
         .getByRole("button", { name: "Fix settings", exact: true })
         .click();
-      await page
-        .getByRole("button", { name: "Create draft fix", exact: true })
-        .click();
-      await page.getByText("Queued", { exact: true }).waitFor();
-      assert(created > 0);
-      await audit("finding-queued");
       attempts = [
         {
           id: source.id,
@@ -246,10 +244,6 @@ try {
         .getByRole("button", { name: "Retry fix", exact: true })
         .waitFor();
       await audit("finding-failed");
-      await page
-        .getByRole("button", { name: "Retry fix", exact: true })
-        .click();
-      await page.getByText("Queued", { exact: true }).waitFor();
       settings = repairSettingsSchema.parse({ enabled: false });
       attempts = [];
       await context.close();
@@ -282,4 +276,4 @@ try {
   await app.close();
   await rm(directory, { recursive: true, force: true });
 }
-console.log(`Passed ${reports.length} repair UI states.`);
+console.log(`Passed ${reports.length} repair settings and attempt states.`);

@@ -37,7 +37,7 @@ function controls(value: unknown): Record<string, unknown>[] {
   const item = value as Record<string, unknown>;
   return [item, ...controls(item.components)];
 }
-test("every run card exposes an enabled read-only Refresh control", () => {
+test("active and non-failure run cards expose an enabled read-only Refresh control", () => {
   for (const state of [
     "queued",
     "running",
@@ -58,6 +58,10 @@ test("every run card exposes an enabled read-only Refresh control", () => {
     const refresh = controls(JSON.parse(JSON.stringify(payload))).filter(
       (item) => item.label === "Refresh",
     );
+    if (state === "failed") {
+      assert.equal(refresh.length, 0, state);
+      continue;
+    }
     assert.equal(refresh.length, 1, state);
     assert.equal(refresh[0]!.disabled, false, state);
     assert.equal(

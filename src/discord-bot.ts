@@ -18,6 +18,8 @@ import { createHash } from "node:crypto";
 import {
   agentForm,
   agentFormCommand,
+  createAgentModal,
+  createAgentModalOptions,
   formSections,
   selectedSettingsSection,
 } from "./discord-forms.ts";
@@ -33,6 +35,7 @@ import {
   modalCommand,
   secretInput,
 } from "./discord-components.ts";
+import type { AccountLimits } from "./discord-components.ts";
 import { pathToFileURL } from "node:url";
 import type { Watch } from "./discord-store.ts";
 import { DiscordStore } from "./discord-store.ts";
@@ -50,7 +53,16 @@ import { signDiscordAction } from "./discord-action-request.ts";
 import {
   discordSlashCommand,
   discordSlashDefinition,
+  discordModelChoices,
 } from "./discord-slash.ts";
+import {
+  autocompleteChoices,
+  discordSuggestions,
+  suggestionChoicesSchema,
+  suggestionKind,
+  suggestionRequestSchema,
+} from "./discord-suggestions.ts";
+import type { SuggestionRequest } from "./discord-suggestions.ts";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
 export const discordConfigSchema = z.object({
@@ -91,6 +103,28 @@ export function allowedMessage(
     message.author.id === config.userId &&
     !message.author.bot
   );
+}
+// The owner token answers only the configured owner in the configured channel.
+// Everyone else in a server is answered from the Lux account linked to them.
+export function autocompleteSource(
+  config: { guildId: string; channelId: string; userId: string },
+  interaction: {
+    guildId: string | null;
+    channelId: string | null;
+    parentId?: string | null;
+    user: { id: string; bot: boolean };
+  },
+) {
+  if (!interaction.guildId || !interaction.channelId || interaction.user.bot)
+    return null;
+  return allowedMessage(config, {
+    guildId: interaction.guildId,
+    channelId: interaction.channelId,
+    parentId: interaction.parentId,
+    author: interaction.user,
+  })
+    ? "owner"
+    : "connected";
 }
 export function connectedMention(
   config: {
@@ -261,6 +295,15 @@ export async function immediateDiscordResponse(
   };
 }
 
+// Home and account controls answer inside the interaction, so their pickers stay
+// visible only to the person using them. Each still calls the same Lux endpoint
+// as its text command.
+export function directDiscordCommand(command: string) {
+  return ["home", "default-model", "keys", "default-key", "limits"].includes(
+    parseDiscordCommand(command).name,
+  );
+}
+
 type ChannelMessage = {
   id: string;
   content: string;
@@ -350,6 +393,44 @@ export async function runDiscordBot() {
   function wake() {
     wakeRequested = true;
     runTick();
+  }
+  // Suggestions for a connected user come from their linked account only.
+  async function chatSuggestions(
+    suggestion: SuggestionRequest,
+    messageId: string,
+    identity: { userId: string; workspaceId: string; channelId: string },
+  ) {
+    const body = JSON.stringify({
+      kind: "discord",
+      ...identity,
+      messageId,
+      mode: "suggest",
+      suggestion,
+    });
+    const timestamp = String(Date.now());
+    const response = await fetch(
+      `${config.origin}/api/integrations/discord/runs`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-lux-timestamp": timestamp,
+          "x-lux-signature": signDiscordAction(body, timestamp, config.token),
+        },
+        body,
+        redirect: "error",
+        signal: AbortSignal.timeout(2500),
+      },
+    );
+    const data = await response.json();
+    if (!response.ok)
+      throw new LuxRequestError(
+        response.status,
+        typeof data.error === "string"
+          ? safeText(data.error)
+          : "Lux could not load suggestions.",
+      );
+    return suggestionChoicesSchema.parse(data.choices);
   }
   async function chatAction(
     action: {
@@ -444,13 +525,22 @@ export async function runDiscordBot() {
           };
     }
     const run = z
-      .object({
-        runId: z.uuid(),
-        link: z.url(),
-        connected: z.boolean(),
-        replayed: z.boolean().optional(),
-      })
+      .union([
+        z.object({
+          runId: z.uuid(),
+          link: z.url(),
+          connected: z.boolean(),
+          replayed: z.boolean().optional(),
+        }),
+        z.object({
+          waiting: z.string(),
+          link: z.url(),
+          connected: z.boolean(),
+          replayed: z.boolean().optional(),
+        }),
+      ])
       .parse(data);
+    if ("waiting" in run) return { text: `${run.waiting}\n${run.link}` };
     return {
       text: `${run.replayed ? "Run already started" : "Run queued"}.\n${run.link}`,
       ...(run.connected ? {} : { runId: run.runId }),
@@ -603,6 +693,65 @@ export async function runDiscordBot() {
     }
   });
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.isAutocomplete() && interaction.commandName === "lux") {
+      try {
+        const focused = interaction.options.getFocused(true);
+        const subcommand = interaction.options.getSubcommand();
+        if (focused.name === "model") {
+          await interaction.respond(
+            discordModelChoices(
+              String(focused.value),
+              subcommand === "default-model",
+            ),
+          );
+          return;
+        }
+        const source = autocompleteSource(config, {
+          guildId: interaction.guildId,
+          channelId: interaction.channelId,
+          parentId: interaction.channel?.isThread()
+            ? interaction.channel.parentId
+            : undefined,
+          user: interaction.user,
+        });
+        const provider = interaction.options.getString("provider");
+        const request = suggestionKind(subcommand, focused.name)
+          ? suggestionRequestSchema.safeParse({
+              subcommand,
+              option: focused.name,
+              query: String(focused.value).slice(0, 200),
+              ...(subcommand === "default-key"
+                ? {
+                    provider: ["openai", "anthropic", "google"].includes(
+                      provider || "",
+                    )
+                      ? provider
+                      : null,
+                  }
+                : {}),
+            })
+          : undefined;
+        await interaction.respond(
+          source && request?.success
+            ? await autocompleteChoices(
+                () =>
+                  source === "owner"
+                    ? discordSuggestions(api, request.data)
+                    : chatSuggestions(request.data, interaction.id, {
+                        userId: interaction.user.id,
+                        workspaceId: interaction.guildId!,
+                        channelId: interaction.channelId,
+                      }),
+                (error) => log.error("Discord suggestions failed", error),
+              )
+            : [],
+        );
+      } catch (error) {
+        log.error("Discord autocomplete failed", error);
+        await interaction.respond([]).catch(() => undefined);
+      }
+      return;
+    }
     if (
       (interaction.isButton() || interaction.isStringSelectMenu()) &&
       interaction.customId.startsWith("lux:chat-")
@@ -854,7 +1003,37 @@ export async function runDiscordBot() {
         interaction.isChatInputCommand() &&
         interaction.options.getSubcommand(false) === "create"
       ) {
-        await interaction.showModal(discordModal("create"));
+        await interaction.showModal(
+          createAgentModal(await createAgentModalOptions(api)),
+        );
+        return;
+      }
+      if (
+        interaction.isButton() &&
+        interaction.customId === "lux:account-limits"
+      ) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const account = await Promise.race([
+            api.request<AccountLimits>("/account"),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      "Your limits could not load in time. Press Limits again.",
+                    ),
+                  ),
+                1800,
+              );
+            }),
+          ]);
+          await interaction.showModal(
+            discordModal("limits", undefined, undefined, account),
+          );
+        } finally {
+          clearTimeout(timer);
+        }
         return;
       }
       if (interaction.isButton() || interaction.isStringSelectMenu()) {
@@ -922,10 +1101,12 @@ export async function runDiscordBot() {
             await interaction.showModal(
               section && loaded
                 ? agentForm(section, loaded.agent, index, loaded.files)
-                : discordModal(
-                    action as "create" | "message" | "find-runs",
-                    target,
-                  ),
+                : action === "create"
+                  ? createAgentModal(await createAgentModalOptions(api))
+                  : discordModal(
+                      action as "create" | "message" | "find-runs",
+                      target,
+                    ),
             );
           } finally {
             clearTimeout(timer);
@@ -936,9 +1117,11 @@ export async function runDiscordBot() {
       const command = interaction.isChatInputCommand()
         ? discordSlashCommand(interaction.options)
         : interaction.isModalSubmit()
-          ? ["lux:form-create-v2", "lux:form-create-v3"].includes(
-              interaction.customId,
-            ) ||
+          ? [
+              "lux:form-create-v2",
+              "lux:form-create-v3",
+              "lux:form-create-v4",
+            ].includes(interaction.customId) ||
             interaction.customId.startsWith("lux:form-budget-dollars:") ||
             formSections.some((s) =>
               interaction.customId.startsWith(`lux:form-${s}:`),
@@ -963,6 +1146,37 @@ export async function runDiscordBot() {
       );
       if (immediate) {
         await interaction.reply(immediate);
+        return;
+      }
+      if (directDiscordCommand(command)) {
+        ensure(!secretInput(command), "Keep credentials in Lux settings.");
+        const inPlace =
+          interaction.isStringSelectMenu() ||
+          (interaction.isButton() && command === "default-model reset");
+        if (inPlace) await interaction.deferUpdate();
+        else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+          const result = await executeDiscordCommand(
+            api,
+            parseDiscordCommand(command),
+            interaction.id,
+          );
+          await interaction.editReply({
+            ...renderDiscord(result, config.origin, `direct-${interaction.id}`),
+            flags: MessageFlags.IsComponentsV2,
+          });
+        } catch (error) {
+          await interaction.followUp({
+            content: safeText(
+              error instanceof z.ZodError
+                ? error.issues.map((i) => i.message).join("; ")
+                : error instanceof Error
+                  ? error.message
+                  : "Lux could not complete this action.",
+            ).slice(0, 1800),
+            flags: MessageFlags.Ephemeral,
+          });
+        }
         return;
       }
       const source = discordCommandSource(
@@ -1097,7 +1311,7 @@ export async function runDiscordBot() {
             store.begin(row.id);
             const command = parseDiscordCommand(row.content);
             const result =
-              command.name === "config"
+              command.name === "config" && !command.argument
                 ? {
                     text: `Lux account connected.\nServer: ${config.guildId}\nChannel: ${config.channelId}\nAllowed user: ${config.userId}\nAPI: ${config.origin}\nHistory recovery: ${historyReady ? "ready" : "permission required"}\nUse limits to inspect your account allowance. API credentials expire; replace DISCORD_LUX_API_TOKEN before expiry. Keep secrets in Lux settings.`,
                   }
@@ -1136,7 +1350,7 @@ export async function runDiscordBot() {
           else
             store.finish(
               row.id,
-              `Command failed: ${error instanceof z.ZodError ? error.issues.map((i) => i.message).join("; ") : safeText(error instanceof Error ? error.message : "Unknown failure")}. No automatic new run was requested. Use status or agents to check saved state.`,
+              `Command failed: ${error instanceof z.ZodError ? error.issues.map((i) => i.message).join("; ") : safeText(error instanceof Error ? error.message : "Unknown failure")}`,
             );
         }
       }

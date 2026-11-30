@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { date } from "./model.ts";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
@@ -109,9 +110,21 @@ export function ControlTooltip({
       const element = tooltip.current;
       if (!element) return;
       if (portal && anchor.current) {
-        const rect = anchor.current.getBoundingClientRect();
-        element.style.left = `${Math.max(8, Math.min(rect.right + 8, innerWidth - element.offsetWidth - 8))}px`;
-        element.style.top = `${Math.max(8, Math.min(rect.top + (rect.height - element.offsetHeight) / 2, innerHeight - element.offsetHeight - 8))}px`;
+        // Measure the control itself: the wrapper can be wider than its control.
+        const control =
+          anchor.current.querySelector(
+            `[data-ui-tooltip="${CSS.escape(id)}"]`,
+          ) || anchor.current;
+        const rect = control.getBoundingClientRect();
+        const width = element.offsetWidth;
+        const height = element.offsetHeight;
+        const fitsRight = rect.right + 8 + width <= innerWidth - 8;
+        const left = fitsRight ? rect.right + 8 : rect.right - width;
+        const top = fitsRight
+          ? rect.top + (rect.height - height) / 2
+          : rect.bottom + 8;
+        element.style.left = `${Math.max(8, Math.min(left, innerWidth - width - 8))}px`;
+        element.style.top = `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`;
         return;
       }
       Object.assign(element.style, {
@@ -142,15 +155,27 @@ export function ControlTooltip({
       if (event.key === "Escape") setDismissed(true);
     };
     position();
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
     document.addEventListener("keydown", dismiss);
+    if (!portal) {
+      window.addEventListener("resize", position);
+      window.addEventListener("scroll", position, true);
+      return () => {
+        window.removeEventListener("resize", position);
+        window.removeEventListener("scroll", position, true);
+        document.removeEventListener("keydown", dismiss);
+      };
+    }
+    // A fixed tooltip must follow its control through dialog and sidebar
+    // animations, scrolling, and resizing. It only runs while visible.
+    let frame = requestAnimationFrame(function follow() {
+      position();
+      frame = requestAnimationFrame(follow);
+    });
     return () => {
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
+      cancelAnimationFrame(frame);
       document.removeEventListener("keydown", dismiss);
     };
-  }, [visible, label, portal, mounted]);
+  }, [visible, label, portal, mounted, id]);
   const content = (
     <span
       ref={tooltip}
@@ -172,8 +197,9 @@ export function ControlTooltip({
         setDismissed(false);
       }}
       onMouseLeave={() => setHovered(false)}
-      onFocus={() => {
-        setFocused(true);
+      onFocus={(event) => {
+        // Dialogs focus their first control on open; only keyboard focus shows help.
+        setFocused(event.target.matches(":focus-visible"));
         setDismissed(false);
       }}
       onBlur={() => setFocused(false)}
@@ -432,5 +458,32 @@ export function RunButton({
     >
       <span aria-live="polite">{label}</span>
     </Button>
+  );
+}
+
+// The one disclosure row for the workspace: the label on the left and the
+// chevron on the right, the same as "More options" in the agent form. Content
+// stays mounted so closed form fields keep their values.
+export function Disclosure({
+  label,
+  className,
+  defaultOpen = false,
+  children,
+}: {
+  label: ReactNode;
+  className?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Collapsible.Root
+      className={className ? `disclosure ${className}` : "disclosure"}
+      defaultOpen={defaultOpen}
+    >
+      <Collapsible.DefaultTrigger>{label}</Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel keepMounted>
+        {children}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }

@@ -1,0 +1,57 @@
+{
+  "scope": "Fixes client request lifecycle",
+  "existing": "Result and error are independent of selected filters; failed requests can retain mismatched records.",
+  "proposed": [
+    {
+      "current": "any",
+      "event": "filters change",
+      "condition": "result key differs from selected query/site/status/page",
+      "next": "loading",
+      "effect": "Hide mismatched results immediately; preserve site choices."
+    },
+    {
+      "current": "ready or refreshing",
+      "event": "same-filter refresh starts",
+      "condition": "matching key",
+      "next": "refreshing",
+      "effect": "Retain matching results while refreshing."
+    },
+    {
+      "current": "loading, refreshing, or error",
+      "event": "current request succeeds",
+      "condition": "effect attempt still current",
+      "next": "ready",
+      "effect": "Publish result with its filter key."
+    },
+    {
+      "current": "loading or refreshing",
+      "event": "current request fails",
+      "condition": "effect attempt still current",
+      "next": "error",
+      "effect": "Hide results; preserve site choices and Retry."
+    },
+    {
+      "current": "error",
+      "event": "Retry",
+      "condition": "same selected filters; new attempt",
+      "next": "loading",
+      "effect": "Clear old error while loading; issue one request."
+    },
+    {
+      "current": "any",
+      "event": "late success/failure",
+      "condition": "attempt cleaned up after filter/retry/revision or unmount",
+      "next": "unchanged",
+      "effect": "Ignore stale response."
+    }
+  ],
+  "failureCases": [
+    "wrong-site or wrong-page cards after failure",
+    "lost site label/options while retrying",
+    "late response replacing newer filter",
+    "stale status tab results",
+    "initial server snapshot lost during hydration",
+    "focus/scroll restoration before fresh results exist"
+  ],
+  "network": "No automatic retry. Existing 200ms debounce retained. Cleanup invalidates prior attempt; bounded by user requests/revision updates."
+}

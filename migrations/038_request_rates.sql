@@ -7,5 +7,5 @@ CREATE TABLE IF NOT EXISTS lux_request_rates (
   PRIMARY KEY (owner,bucket,window_start)
 );
 CREATE INDEX IF NOT EXISTS lux_request_rates_window ON lux_request_rates(window_start);
-INSERT INTO lux_migrations(version) VALUES(36) ON CONFLICT DO NOTHING;
+INSERT INTO lux_migrations(version) VALUES(38) ON CONFLICT DO NOTHING;
 COMMIT;
