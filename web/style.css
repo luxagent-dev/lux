@@ -731,10 +731,23 @@ pre {
 .queue-detail-heading > div {
   min-width: 0;
 }
-.queue-detail-heading .sub {
+.finding-location {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.finding-location .sub {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.finding-location .sub a,
+.finding-content a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .error-text {
   margin: 0;

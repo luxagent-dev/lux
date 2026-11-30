@@ -134,6 +134,19 @@ try {
     await page.getByText(suspected.expected, { exact: true }).waitFor();
     await page.getByText(suspected.actual, { exact: true }).waitFor();
     await page.getByText(suspected.steps, { exact: true }).waitFor();
+    // The affected page opens in a new tab and its full URL can be copied.
+    const affected = page.getByRole("link", {
+      name: "docs.example.test/editor/one",
+      exact: true,
+    });
+    assert.equal(
+      await affected.getAttribute("href"),
+      "https://docs.example.test/editor/one",
+    );
+    assert.equal(await affected.getAttribute("target"), "_blank");
+    await page
+      .getByRole("button", { name: "Copy link", exact: true })
+      .waitFor();
     await page.waitForFunction(() =>
       document
         .getAnimations()

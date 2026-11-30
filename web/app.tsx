@@ -19,6 +19,12 @@ import {
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
+import {
+  CopyLinkButton,
+  ExternalLink,
+  urlLabel,
+  webUrl,
+} from "./finding-links.tsx";
 import { findingReviewLabel } from "../src/finding-reading.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import {
@@ -2380,17 +2386,33 @@ function BugFeedEmpty({
   );
 }
 
-// Site and path only: the query string can be long and can carry tokens.
-function findingLocation(finding: { projectName?: string; surface: string }) {
-  let place = finding.surface;
-  try {
-    const url = new URL(finding.surface);
-    place = `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
-    if (finding.projectName === url.host) return place;
-  } catch {
-    place = finding.surface.split(/[?#]/)[0] || finding.surface;
-  }
-  return finding.projectName ? `${finding.projectName} · ${place}` : place;
+// The affected page: project, then a link to the exact URL and a copy control.
+function FindingLocation({
+  finding,
+  origin,
+  notify,
+}: {
+  finding: { projectName?: string; surface: string };
+  origin?: string;
+  notify: (message: string) => void;
+}) {
+  const url = webUrl(finding.surface, origin);
+  const label = url
+    ? urlLabel(url)
+    : finding.surface.split(/[?#]/)[0] || finding.surface;
+  const prefix =
+    finding.projectName && finding.projectName !== url?.host
+      ? `${finding.projectName} · `
+      : "";
+  return (
+    <div className="finding-location">
+      <p className="sub">
+        {prefix}
+        {url ? <ExternalLink href={url.href}>{label}</ExternalLink> : label}
+      </p>
+      {url ? <CopyLinkButton url={url.href} notify={notify} /> : null}
+    </div>
+  );
 }
 
 function FindingView({
@@ -2505,7 +2527,15 @@ function FindingView({
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
           <div>
-            <p className="sub">{findingLocation(finding)}</p>
+            <FindingLocation
+              finding={finding}
+              origin={
+                state.projects.find(
+                  (project) => project.id === finding.projectId,
+                )?.origin
+              }
+              notify={notify}
+            />
           </div>
           <Collapsible.Root
             className="finding-action-menu"

@@ -3,15 +3,7 @@ import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { StatusBadge } from "./ui.tsx";
-
-// Agents quote code with backticks; show those spans as code, not raw marks.
-function FindingText({ text }: { text: string }) {
-  return text
-    .split(/(`[^`\n]+`)/)
-    .map((part, index) =>
-      index % 2 ? <code key={index}>{part.slice(1, -1)}</code> : part,
-    );
-}
+import { FindingText } from "./finding-links.tsx";
 
 export function FindingContent({
   finding,
