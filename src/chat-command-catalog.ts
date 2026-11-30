@@ -54,12 +54,14 @@ export const discordSlashCommands: readonly Command[] = [
         description: "Saved agent name or ID",
         kind: "string",
         maxLength: 200,
+        autocomplete: true,
       },
       {
         name: "key",
         description: "Billing key alias for this run",
         kind: "string",
         maxLength: 40,
+        autocomplete: true,
       },
     ],
   },
@@ -69,7 +71,7 @@ export const discordSlashCommands: readonly Command[] = [
     fields: [page],
     hidden: true,
   },
-  { name: "create", description: "Open the agent creation form" },
+  { name: "create", description: "Create an agent with a form" },
   { name: "runs", description: "List runs", fields: [page] },
   {
     name: "agents",
@@ -88,6 +90,7 @@ export const discordSlashCommands: readonly Command[] = [
         kind: "string",
         required: true,
         maxLength: 200,
+        autocomplete: true,
       },
       {
         name: "key",
@@ -95,6 +98,7 @@ export const discordSlashCommands: readonly Command[] = [
         kind: "string",
         required: true,
         maxLength: 40,
+        autocomplete: true,
       },
     ],
     hidden: true,
@@ -116,6 +120,7 @@ export const discordSlashCommands: readonly Command[] = [
         kind: "string",
         required: true,
         maxLength: 40,
+        autocomplete: true,
       },
     ],
     hidden: true,
@@ -131,6 +136,7 @@ export const discordSlashCommands: readonly Command[] = [
         kind: "string",
         required: true,
         maxLength: 200,
+        autocomplete: true,
       },
       {
         name: "model",
@@ -179,6 +185,7 @@ export const discordSlashCommands: readonly Command[] = [
         description: "Billing key alias for this agent",
         kind: "string",
         maxLength: 40,
+        autocomplete: true,
       },
       {
         name: "settings",
