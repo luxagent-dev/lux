@@ -132,29 +132,23 @@ try {
   });
   await mobile.goto(app.origin + "/#feed");
   const nav = mobile.getByRole("navigation", { name: "Mobile navigation" });
-  const more = nav.getByRole("button", { name: "More", exact: true });
-  await more.click();
-  const panel = nav.locator(".mobile-menu-panel");
-  for (const name of ["Fixes", "Agents", "Runs", "All findings", "Settings"])
-    await panel.getByRole("button", { name, exact: true }).waitFor();
-  await mobile.waitForFunction(() =>
-    document
-      .querySelector(".mobile-menu-shell")!
-      .getAnimations({ subtree: true })
-      .every((animation) => animation.playState === "finished"),
+  assert.equal(
+    await nav.getByRole("button", { name: "More", exact: true }).count(),
+    0,
   );
-  assert(
-    await panel.evaluate(
-      (element) => element.scrollHeight <= element.clientHeight + 1,
-    ),
-    "Every destination fits in the mobile menu without scrolling.",
-  );
-  await audit(mobile, "mobile-menu", 390);
-  await panel.getByRole("button", { name: "Runs", exact: true }).click();
+  for (const name of ["Fixes", "Agents", "Runs", "Command", "Settings"])
+    await nav.getByRole("button", { name, exact: true }).waitFor();
+  await audit(mobile, "mobile-navigation", 390);
+  await mobile.getByRole("link", { name: "All findings", exact: true }).click();
+  await mobile
+    .getByRole("heading", { name: "All findings", exact: true })
+    .waitFor();
+  await nav.getByRole("button", { name: "Runs", exact: true }).click();
   await mobile.getByRole("heading", { name: "Runs", exact: true }).waitFor();
-  await more.click();
-  await panel.getByRole("button", { name: "Settings", exact: true }).click();
+  await nav.getByRole("button", { name: "Settings", exact: true }).click();
+  const panel = nav.locator(".mobile-menu-panel");
   await panel.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  await audit(mobile, "mobile-settings", 390);
   for (const name of ["Run history", "All findings"])
     assert.equal(
       await panel.getByRole("button", { name, exact: true }).count(),
@@ -166,7 +160,7 @@ try {
       {
         command: "node test/workspace-navigation-browser.ts",
         expected:
-          "Runs and All findings are in the main navigation and mobile menu, not in Settings.",
+          "Runs and All findings are in the main navigation and mobile tabs, not in Settings.",
         receipts,
         passed: true,
       },
