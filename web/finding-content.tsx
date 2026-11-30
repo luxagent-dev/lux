@@ -4,6 +4,15 @@ import type { Evidence, Finding } from "../src/domain.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { StatusBadge } from "./ui.tsx";
 
+// Agents quote code with backticks; show those spans as code, not raw marks.
+function FindingText({ text }: { text: string }) {
+  return text
+    .split(/(`[^`\n]+`)/)
+    .map((part, index) =>
+      index % 2 ? <code key={index}>{part.slice(1, -1)}</code> : part,
+    );
+}
+
 export function FindingContent({
   finding,
   evidence,
@@ -22,13 +31,17 @@ export function FindingContent({
   const suggested = finding.suggestedFix ? (
     <section>
       <h3>Suggested fix</h3>
-      <p>{finding.suggestedFix}</p>
+      <p>
+        <FindingText text={finding.suggestedFix} />
+      </p>
     </section>
   ) : null;
   return (
     <div className="finding-content">
       {finding.impact ? (
-        <p className="finding-impact">{finding.impact}</p>
+        <p className="finding-impact">
+          <FindingText text={finding.impact} />
+        </p>
       ) : null}
       <div className="queue-facts">
         <StatusBadge value={finding.status} />
@@ -55,22 +68,30 @@ export function FindingContent({
       <div className="finding-comparison">
         <section>
           <h3>Expected behavior</h3>
-          <p>{finding.expected || "Not recorded."}</p>
+          <p>
+            <FindingText text={finding.expected || "Not recorded."} />
+          </p>
         </section>
         <section>
           <h3>Observed behavior</h3>
-          <p>{finding.actual || "Not recorded."}</p>
+          <p>
+            <FindingText text={finding.actual || "Not recorded."} />
+          </p>
         </section>
       </div>
       <section>
         <h3>Steps to reproduce</h3>
-        <p className="reproduction-steps">{finding.steps || "Not recorded."}</p>
+        <p className="reproduction-steps">
+          <FindingText text={finding.steps || "Not recorded."} />
+        </p>
       </section>
       {fixFirst ? null : suggested}
       {finding.verification ? (
         <section>
           <h3>Verification</h3>
-          <p>{finding.verification}</p>
+          <p>
+            <FindingText text={finding.verification} />
+          </p>
         </section>
       ) : null}
       {finding.basis ? (
@@ -79,7 +100,9 @@ export function FindingContent({
             Supporting rationale
           </Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel>
-            <p>{finding.basis}</p>
+            <p>
+              <FindingText text={finding.basis} />
+            </p>
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : null}
