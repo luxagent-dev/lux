@@ -3,7 +3,7 @@ import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { StatusBadge } from "./ui.tsx";
-import { FindingText } from "./finding-links.tsx";
+import { FindingText, ReproductionSteps } from "./finding-links.tsx";
 
 export function FindingContent({
   finding,
@@ -73,9 +73,7 @@ export function FindingContent({
       </div>
       <section>
         <h3>Steps to reproduce</h3>
-        <p className="reproduction-steps">
-          <FindingText text={finding.steps || "Not recorded."} />
-        </p>
+        <ReproductionSteps text={finding.steps} />
       </section>
       {fixFirst ? null : suggested}
       {finding.verification ? (

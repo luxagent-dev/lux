@@ -17,6 +17,7 @@ import { failureSurface, findingReviewLabel } from "../src/finding-reading.ts";
 import type { RequestFn } from "./model.ts";
 import { DialogFrame, StatusBadge } from "./ui.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
+import { ReproductionSteps } from "./finding-links.tsx";
 export type BugFeedItem = Pick<
   Finding,
   | "id"
@@ -390,9 +391,7 @@ export function FindingReports({
                   </div>
                   <div className="fix-reproduction-steps">
                     <h3>Steps to reproduce</h3>
-                    <p className="reproduction-steps">
-                      {viewer.detail.finding.steps}
-                    </p>
+                    <ReproductionSteps text={viewer.detail.finding.steps} />
                     <h3>What happened</h3>
                     <p>{viewer.detail.finding.actual}</p>
                   </div>
