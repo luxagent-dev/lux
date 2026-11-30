@@ -27,6 +27,7 @@ import {
   recentTestEvidence,
   ensure,
   scopeOverlap,
+  ScopeConflictError,
   sameEndpoint,
   inScope,
   fingerprint,
@@ -173,11 +174,8 @@ export class Runner {
       const conflict = active.find((r) =>
         scopeOverlap({ agent, project }, r.snapshot),
       );
-      ensure(
-        !conflict,
-        `This scope overlaps with ${conflict?.snapshot.agent.name}. Stop run ${conflict?.id} or narrow the assignment.`,
-        409,
-      );
+      if (conflict)
+        throw new ScopeConflictError(conflict.id, conflict.snapshot.agent.name);
       const repair = fix && "repair" in fix ? fix.repair : undefined;
       const replay = fix && "check" in fix ? fix : undefined;
       const prepaid = selectedPaymentMethod(paymentMethod) === "prepaid";

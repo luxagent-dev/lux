@@ -30,6 +30,19 @@ export class UserError extends Error {
     this.status = status;
   }
 }
+// Another agent's unfinished run overlaps this scope. Manual starts wait for it.
+export class ScopeConflictError extends UserError {
+  readonly runId: string;
+  readonly agentName: string;
+  constructor(runId: string, agentName: string) {
+    super(
+      `This scope overlaps with ${agentName}. Stop run ${runId} or narrow the assignment.`,
+      409,
+    );
+    this.runId = runId;
+    this.agentName = agentName;
+  }
+}
 export function ensure(
   condition: unknown,
   message: string,
@@ -445,7 +458,19 @@ export type Agent = AgentInput &
     scheduledCostCapacityCents?: number;
     skippedScheduledRuns?: number;
     lastScheduleSkipReason?: string;
+    queuedStart?: QueuedStart;
+    queuedStartError?: string;
   };
+// A manual start saved while another agent's run overlaps this scope.
+export interface QueuedStart {
+  requestedAt: string;
+  source?: "web" | "api" | "slack" | "discord" | "deployment";
+  paymentMethod?: PaymentMethod;
+  providerKeyId?: string;
+  providerKeyRevision?: number;
+  waitingForRunId: string;
+  waitingForAgentName: string;
+}
 export interface UsageLedger {
   month: string;
   reservedMinutes: number;

@@ -77,7 +77,8 @@ export function AdvancedCommand({
         command.path === "/setup" ||
         /^\/agents\/[^/]+\/copy$/.test(command.path)
           ? (data as { run?: { id: string } }).run
-          : /^\/agents\/[^/]+\/runs$/.test(command.path)
+          : /^\/agents\/[^/]+\/runs$/.test(command.path) &&
+              !(data as { queued?: boolean }).queued
             ? (data as { id: string })
             : undefined;
       if (run) {

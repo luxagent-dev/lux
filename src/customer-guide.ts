@@ -481,7 +481,18 @@ export const customerGuide = {
       "cleanup",
       "Delete after resource cleanup; keep run records and apply account evidence retention",
     ],
-    ["POST", "/agents/{id}/runs", "run", "Start one run; body may be empty"],
+    [
+      "POST",
+      "/agents/{id}/runs",
+      "run",
+      "Start one run; body may be empty. 201 returns the run. 202 means another agent's unfinished run overlaps this scope: the start waits as agent.queuedStart and begins automatically after that run ends",
+    ],
+    [
+      "DELETE",
+      "/agents/{id}/queued-start",
+      "run",
+      "Cancel a start that is waiting for an overlapping run",
+    ],
     [
       "POST",
       "/agents/{id}/preflight",

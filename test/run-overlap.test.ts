@@ -65,7 +65,8 @@ test("HTTP run admission permits shared reads and preserves conflict guards", as
         ).status;
       };
       assert.equal(await conflictStatus(first.id), "fail");
-      assert.equal(await conflictStatus(second.id), safe ? "pass" : "fail");
+      // Hosted starts wait behind another agent's overlapping run.
+      assert.equal(await conflictStatus(second.id), safe ? "pass" : "warning");
       const before = lux.store.list("run").length;
       const response = await start(second.id);
       const result = await response.json();

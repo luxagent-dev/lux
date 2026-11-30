@@ -132,6 +132,9 @@ import {
 import { digest, seal } from "./secrets.ts";
 import {
   enqueue,
+  startManualRun,
+  cancelQueuedStart,
+  queuedStartView,
   continueRun,
   command,
   missingServices,
@@ -1417,10 +1420,20 @@ async function handleHostedAPI(
         ...agentInput,
         nextRunAt: initialScheduleTime(agentInput),
       });
-      const run = input.start
-        ? await enqueue(store, agent.id, false, undefined, runSource)
+      const started = input.start
+        ? await startManualRun(store, agent.id, runSource)
         : undefined;
-      return send({ project, agent, ...(run ? { run } : {}) }, 201);
+      return send(
+        {
+          project,
+          agent,
+          ...(started?.kind === "started" ? { run: started.run } : {}),
+          ...(started?.kind === "queued"
+            ? { queuedStart: queuedStartView(agent.id, started.queuedStart) }
+            : {}),
+        },
+        201,
+      );
     });
   }
   if (path === "/api/quickstart/plan" && method === "POST") {
@@ -1638,9 +1651,24 @@ async function handleHostedAPI(
       );
       if (!copying || !start) return response;
       const agent = await response.json();
-      const run = await enqueue(store, agent.id, false, undefined, runSource);
-      return send({ agent, run }, 201);
+      const started = await startManualRun(store, agent.id, runSource);
+      return send(
+        started.kind === "started"
+          ? { agent, run: started.run }
+          : {
+              agent,
+              queuedStart: queuedStartView(agent.id, started.queuedStart),
+            },
+        201,
+      );
     });
+  }
+  const queuedStartMatch = path.match(
+    /^\/api\/agents\/([a-f0-9-]+)\/queued-start$/,
+  )?.[1];
+  if (queuedStartMatch && method === "DELETE") {
+    const agent = await cancelQueuedStart(store, queuedStartMatch);
+    return send({ agentId: agent.id, queued: false });
   }
   const agentMatch = path.match(/^\/api\/agents(?:\/([a-f0-9-]+)(\/runs)?)?$/);
   if (agentMatch) {
@@ -1649,20 +1677,16 @@ async function handleHostedAPI(
       const input = runStartSchema.parse(
         request.body ? await jsonBody(request, 256) : {},
       );
-      return send(
-        await enqueue(
-          store,
-          id,
-          false,
-          undefined,
-          runSource,
-          input.paymentMethod,
-          undefined,
-          undefined,
-          { id: input.providerKeyId, revision: input.providerKeyRevision },
-        ),
-        201,
+      const started = await startManualRun(
+        store,
+        id,
+        runSource,
+        input.paymentMethod,
+        { id: input.providerKeyId, revision: input.providerKeyRevision },
       );
+      return started.kind === "started"
+        ? send(started.run, 201)
+        : send(queuedStartView(id, started.queuedStart), 202);
     }
     if (
       (!id && method === "POST") ||
