@@ -20,6 +20,7 @@ import {
   discordSlashDefinition,
 } from "../src/discord-slash.ts";
 import { autocompleteSource } from "../src/discord-bot.ts";
+import { discordSlashCommands } from "../src/chat-command-catalog.ts";
 
 const uuid = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -65,9 +66,20 @@ test("every agent and billing key option asks Discord for suggestions", () => {
     ["default-key", "key"],
     ["launch", "key"],
   ] as const) {
-    const field = autocomplete(command, option);
-    assert.equal(field?.type, ApplicationCommandOptionType.String);
-    assert.equal(field?.autocomplete, true, `${command} ${option}`);
+    // Registered commands carry the flag to Discord. Hidden ones keep it in the
+    // catalog, so the suggestions return if the command is shown again.
+    const entry = discordSlashCommands.find((item) => item.name === command)!;
+    if (entry.hidden)
+      assert.equal(
+        entry.fields?.find((item) => item.name === option)?.autocomplete,
+        true,
+        `${command} ${option}`,
+      );
+    else {
+      const field = autocomplete(command, option);
+      assert.equal(field?.type, ApplicationCommandOptionType.String);
+      assert.equal(field?.autocomplete, true, `${command} ${option}`);
+    }
     assert.ok(suggestionKind(command, option), `${command} ${option}`);
   }
   assert.equal(suggestionKind("launch", "target"), null);
