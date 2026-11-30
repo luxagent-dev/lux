@@ -75,6 +75,11 @@
       "selector": ".review-heading .truncated-text-full",
       "rules": ["text-contrast"],
       "reason": "The requested full-text overlay has the same text color and solid background as the checked heading. Browser tests assert these color contracts. Its intentional overlap prevents automatic contrast measurement."
+    },
+    {
+      "selector": ".repair-settings .repair-account, .repair-settings .repair-account .hint",
+      "rules": ["text-contrast"],
+      "reason": "The fix settings form sits in a modal sheet over the agent page. The contrast checker counts page controls under the opaque sheet as overlapping elements, so it cannot measure these labels. They use the standard text tokens on the sheet background, which the other form labels in this sheet pass with."
     }
   ]
 }

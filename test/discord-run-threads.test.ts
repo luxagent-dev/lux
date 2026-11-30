@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { Pool } from "pg";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { database, PostgresStore } from "../src/postgres.ts";
 import {
   saveConnectedWebhook,
@@ -12,6 +12,8 @@ import {
   deliverDiscordRunThreads,
   discordRunThreadUrl,
 } from "../src/discord-run-threads.ts";
+import { renderDiscord } from "../src/discord-components.ts";
+import { discordNonce } from "../src/discord-messages.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { safeRequest } from "../src/network.ts";
 
@@ -112,6 +114,7 @@ test(
       let lostRoot = true;
       let lostFinal = true;
       let counter = 1n;
+      let lostDelete = true;
       const response = (status: number, value: unknown = {}) => ({
         status,
         headers: {},
@@ -138,6 +141,18 @@ test(
         assert(messageMatch, target);
         const key = messageMatch[1]!;
         const rows = messages.get(key) || [];
+        if (options.method === "DELETE") {
+          const index = rows.findIndex((item) => item.id === messageMatch[2]);
+          if (index < 0) return response(404);
+          rows.splice(index, 1);
+          if (lostDelete) {
+            lostDelete = false;
+            throw Error(
+              "Response lost after Discord deleted the empty activity.",
+            );
+          }
+          return response(204);
+        }
         if (options.method === "PATCH") {
           const row = rows.find((item) => item.id === messageMatch[2]);
           assert(row);
@@ -211,12 +226,7 @@ test(
         messages.get(channel)![0]!.content,
         `[Running: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
       );
-      const activityMessage = messages.get(messages.get(channel)![0]!.id)![0]!;
-      const historyId = activityMessage.id;
-      assert.match(
-        JSON.stringify(activityMessage.components),
-        /No recorded activity yet/,
-      );
+      assert.equal(messages.get(messages.get(channel)![0]!.id)?.length || 0, 0);
       await store.insert("event", {
         runId: run.id,
         message: "Opened sign-in",
@@ -240,7 +250,7 @@ test(
           ).rows,
         ),
       );
-      assert.equal(activityMessage.id, historyId);
+      const activityMessage = messages.get(messages.get(channel)![0]!.id)![0]!;
       assert.match(
         JSON.stringify(activityMessage.components),
         /Opened sign-in/,
@@ -383,12 +393,71 @@ test(
         /Provider billing limit reached/,
       );
       assert(!blockedThread[0]!.content.includes("about $0.00"));
+      // Simulate an empty activity message delivered by the previous release.
+      const legacy = renderDiscord(
+        {
+          text: "",
+          card: {
+            kind: "activity",
+            run: blocked,
+            events: [],
+            total: 0,
+            page: 0,
+          },
+        },
+        "https://luxagent.dev",
+        discordNonce(blocked.id, "activity"),
+      );
+      blockedThread.push({
+        id: String((BigInt(Date.now() - 1420070400000) << 22n) + counter++),
+        content: "",
+        components: legacy.components,
+        author: { id: process.env.DISCORD_APPLICATION_ID! },
+      });
       await store.update("run", blocked.id, {
         state: "failed",
-        error: "Worker could not recover.",
+        error: "Anthropic server_error: Anthropic stopped: budget_reached",
       });
+      assert.equal(await deliverDiscordRunThreads(1, send), 0);
+      await pool.query(
+        "UPDATE lux_discord_run_threads SET next_attempt_at=now() WHERE run_id=$1",
+        [blocked.id],
+      );
       assert.equal(await deliverDiscordRunThreads(1, send), 1);
-      assert.equal(blockedThread.length, 3);
+      assert.equal(blockedThread.length, 2);
+      const failure = JSON.stringify(blockedThread[0]!.components);
+      assert.match(failure, /Anthropic stopped at its budget limit/);
+      assert.match(failure, /No activity was recorded/);
+      assert.match(failure, /No findings were saved/);
+      assert(!failure.includes("Refresh"));
+      assert(!failure.includes("budget_reached"));
+      assert.equal((failure.match(/View report/g) || []).length, 1);
+      assert(
+        !blockedThread.some((item) =>
+          JSON.stringify(item.components).includes("No recorded activity yet"),
+        ),
+      );
+      await store.update("run", blocked.id, { state: "failed" });
+      assert.equal(await deliverDiscordRunThreads(1, send), 0);
+      assert.equal(blockedThread.length, 2);
+      if (process.env.LUX_DISCORD_FAILURE_EVIDENCE)
+        await writeFile(
+          process.env.LUX_DISCORD_FAILURE_EVIDENCE,
+          JSON.stringify(
+            {
+              scenario:
+                "A failed run reaches Anthropic's budget with no recorded activity or saved findings; a legacy empty activity card is removed despite a lost DELETE response.",
+              transport:
+                "Intercepted Discord HTTP responses; no live messages or paid runs.",
+              result: blockedThread[0],
+              remainingMessages: blockedThread.length,
+              recoveredLostDelete: !lostDelete,
+              repeatedDeliveryCount: 0,
+            },
+            null,
+            2,
+          ) + "\n",
+        );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
         /Couldn’t test/,

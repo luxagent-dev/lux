@@ -62,6 +62,19 @@ globalThis.fetch = async (input, init) => {
       ],
     });
   }
+  if (
+    ["api.anthropic.com", "generativelanguage.googleapis.com"].includes(
+      url.hostname,
+    )
+  ) {
+    if (request.method !== "GET")
+      throw Error("Unexpected paid provider call in browser test.");
+    return Response.json(
+      url.pathname.includes("/models/")
+        ? { id: "fixture" }
+        : { data: [], models: [], next_page: null },
+    );
+  }
   if (request.url.startsWith("https://api.openai.com/")) {
     if (
       process.env.LUX_TEST_PROVIDER_ORIGIN &&
@@ -78,11 +91,13 @@ globalThis.fetch = async (input, init) => {
 
     if (
       request.method !== "GET" ||
-      !request.url.endsWith("/models/gpt-6.2-sol")
+      (!/\/models\/[a-z0-9.-]+$/.test(request.url) &&
+        !request.url.endsWith("/models"))
     )
       throw new Error("Unexpected OpenAI call in browser test.");
     const key = request.headers.get("authorization");
-    return key === "Bearer sk-test-browser-openai"
+    return key === "Bearer sk-test-browser-openai" ||
+      /^Bearer sk-test-named-[a-z-]+$/.test(key || "")
       ? Response.json({
           id: "gpt-6.2-sol",
           object: "model",

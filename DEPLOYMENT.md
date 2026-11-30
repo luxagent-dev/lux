@@ -1,12 +1,12 @@
 # Hosted deployment
 
-Lux uses Next.js on Vercel, PostgreSQL on Neon, one Fly Machine per run, and private S3 evidence. Local SQLite mode remains separate.
+Lux uses Next.js on Vercel, Clerk sign-in, PostgreSQL on Neon, and private S3 evidence. Runs default to provider-hosted sandboxes (`openai_hosted`). The Fly worker settings below apply only to the legacy worker path. `.env.example` lists every setting with setup notes.
 
 ## Service setup
 
-1. Import the repository root into Vercel as a Next.js project. Use Node.js 24 and `npm run build`. Set `APP_ORIGIN` to the stable production HTTPS origin, without a trailing slash. Use separate databases and credentials for previews.
-2. Create a GitHub OAuth app with callback `https://YOUR_DOMAIN/api/auth/callback/github`. Set `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, and a random `AUTH_SECRET` in Vercel. Workspace ownership uses GitHub's stable account ID, not its name or email.
-3. Create a Neon database near the worker region. Set its TLS-enabled pooled URL as `DATABASE_URL`. Use a dedicated role with no access to other applications. With that URL in your local `.env`, run `npm run migrate`. Migration is explicit; builds and requests do not change schemas. Back up existing data before later migrations. Local SQLite data is not imported automatically.
+1. Import the repository root into Vercel as a Next.js project. Use Node.js 24, Bun 1.4.5 for installation, and `bun run build`. Set `APP_ORIGIN` to the stable production HTTPS origin, without a trailing slash. Use separate databases and credentials for previews.
+2. Create a Clerk production instance for your domain and enable email sign-in. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` before the build, and set `CLERK_SECRET_KEY` server-side. Send Clerk `user.deleted` events to `/api/clerk-webhook` and set `CLERK_WEBHOOK_SIGNING_SECRET`. Set a separate random `LUX_CSRF_SECRET`. Account ownership uses the stable Clerk user ID.
+3. Create a Neon database near the worker region. Set its TLS-enabled pooled URL as `DATABASE_URL`. Use a dedicated role with no access to other applications. With that URL in your local `.env`, run `bun run migrate`. Migration is explicit; builds and requests do not change schemas. Back up existing data before later migrations.
 4. Review and deploy `infra/s3.yaml`. It creates a private encrypted bucket, rejects non-TLS access, expires evidence after 30 days, and retains the bucket on stack deletion. Replace the bucket placeholder in `infra/s3-access-policy.json` and grant that policy to Vercel's AWS identity. Set `AWS_REGION`, `S3_BUCKET`, and the identity's credentials in Vercel. The AWS SDK also supports its standard temporary credential chain.
 5. Create a dedicated Fly worker app. Put no unrelated services or app secrets in it. Use a separate organization or private network from unrelated services. Authenticate Docker to Fly, then build and push:
 
@@ -18,7 +18,7 @@ Resolve the pushed digest. Set `FLY_APP`, `FLY_REGION` (default `iad`), an app-s
 
 ## Keys and limits
 
-Set `OPENAI_API_KEY` only in Vercel. The model is fixed to `gpt-5.6-luna`. Set `LUX_ENCRYPTION_KEY` to 32 random bytes encoded as base64. Keep a secure backup: losing it makes saved target credentials unreadable. Do not replace it without a data re-encryption plan.
+Users save their own OpenAI, Anthropic, or Google keys in account settings, and runs bill those accounts. Set `OPENAI_API_KEY` on the control server only for the legacy prepaid mode. Set `LUX_ENCRYPTION_KEY` to 32 random bytes encoded as base64. Keep a secure backup: losing it makes saved target credentials unreadable. Do not replace it without a data re-encryption plan.
 
 Set a separate random `CRON_SECRET`. Vercel calls `/api/cron` once per minute to process schedules, start work, and reconcile ended or expired Machines. Monitor cron failures. A worker has a hard exit timer, but cron must still remove stopped Machines and confirm remote cancellation.
 
@@ -47,16 +47,16 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 ## Repository checks
 
 ```sh
-npm run check
-LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted npm test
-npm run build
-npm run build:local
-npm run test:browser
-LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted npm run test:hosted-browser
-docker build -f Dockerfile.worker -t lux-worker:test .
+bun run check
+LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted bun run test
+bun run build
+bun run build:local
+bun run test:browser
+LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted bun run test:hosted-browser
+podman build -f Dockerfile.worker -t lux-worker:test .
 ```
 
-Use a disposable database whose name starts with `lux_test_`. Hosted tests use real PostgreSQL and the real S3 SDK against a local S3-compatible server. Fly and OpenAI responses are simulated. Browser checks use the production build and test-signed Auth.js sessions; they do not prove external GitHub OAuth. CI includes database, browser, and worker-image checks.
+Use a disposable database whose name starts with `lux_test_`. Hosted tests use real PostgreSQL and the real S3 SDK against a local S3-compatible server. Fly and OpenAI responses are simulated. Browser checks use the production build and test-signed sessions; they do not prove external Clerk sign-in. CI includes database, browser, and worker-image checks.
 
 ## Live acceptance after resource approval
 

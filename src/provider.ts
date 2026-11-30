@@ -1,3 +1,4 @@
+import { artifactInventory } from "./artifact-inventory.ts";
 import type { ManagedSession } from "./managed-session.ts";
 import { cliRuntime } from "./cli-runtime.ts";
 import type { CliId } from "./cli-catalog.ts";
@@ -291,6 +292,9 @@ export class AgentsAPI {
     });
     return { data: page.data, has_more: page.has_more };
   }
+  async withTraceSnapshot<T>(_sessionId: string, capture: () => Promise<T>) {
+    return capture();
+  }
   async listItems(
     id: string,
     params: { limit: number; order: "asc" | "desc"; after?: string },
@@ -336,10 +340,7 @@ export class AgentsAPI {
       path.startsWith("/workspace/outputs/") && !path.split("/").includes(".."),
       "Invalid artifact path.",
     );
-    const page = await this.client.beta.agents.sessions.artifacts.list(
-      sessionId,
-      { limit: 100 },
-    );
+    const page = await artifactInventory(this, sessionId, turnId);
     const artifact = page.data.find(
       (item) =>
         item.session_id === sessionId &&

@@ -43,7 +43,9 @@ export function PagedHistory<T>({
   children,
   empty,
   revision,
+  compactControls = false,
 }: {
+  compactControls?: boolean;
   revision?: string;
   kind: "agent" | "run" | "project" | "finding";
   request: RequestFn;
@@ -137,30 +139,40 @@ export function PagedHistory<T>({
       )}
       {result ? (
         <div
-          className="actions history-controls"
+          className={`actions history-controls${compactControls ? " compact-history-controls" : ""}`}
           role="group"
           aria-label={`${kind} history`}
           aria-busy={pending}
         >
-          <Button
-            variant="secondary"
-            disabled={pending || !result.previousCursor}
-            aria-label={`Previous ${kind}s`}
-            onClick={() =>
-              void load(Math.max(1, saved!.number - 1), result.previousCursor!)
-            }
-          >
-            Previous
-          </Button>
-          <span>Page {saved!.number}</span>
-          <Button
-            variant="secondary"
-            disabled={pending || !result.nextCursor}
-            aria-label={`Next ${kind}s`}
-            onClick={() => void load(saved!.number + 1, result.nextCursor!)}
-          >
-            Next
-          </Button>
+          {!compactControls ||
+          saved!.number > 1 ||
+          result.previousCursor ||
+          result.nextCursor ? (
+            <>
+              <Button
+                variant="secondary"
+                disabled={pending || !result.previousCursor}
+                aria-label={`Previous ${kind}s`}
+                onClick={() =>
+                  void load(
+                    Math.max(1, saved!.number - 1),
+                    result.previousCursor!,
+                  )
+                }
+              >
+                Previous
+              </Button>
+              <span>Page {saved!.number}</span>
+              <Button
+                variant="secondary"
+                disabled={pending || !result.nextCursor}
+                aria-label={`Next ${kind}s`}
+                onClick={() => void load(saved!.number + 1, result.nextCursor!)}
+              >
+                Next
+              </Button>
+            </>
+          ) : null}
           <Button
             variant="secondary"
             disabled={pending}

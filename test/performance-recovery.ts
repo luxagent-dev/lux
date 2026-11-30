@@ -57,7 +57,7 @@ try {
         .getByRole("button", { name: "Try again", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "No agents", exact: true })
+        .getByRole("button", { name: "Set up manually", exact: true })
         .waitFor();
       let release!: () => void;
       const pending = new Promise<void>((resolve) => {
@@ -77,7 +77,7 @@ try {
         .click();
       assert(
         await page
-          .getByRole("heading", { name: "No agents", exact: true })
+          .getByRole("button", { name: "Set up manually", exact: true })
           .isVisible(),
       );
       await page.locator("#new-agent").click();
@@ -95,7 +95,7 @@ try {
       await page.unroute("**/chunks/editor-*.js");
       await page.getByRole("button", { name: "Reload", exact: true }).click();
       await page
-        .getByRole("heading", { name: "No agents", exact: true })
+        .getByRole("button", { name: "Set up manually", exact: true })
         .waitFor();
       await page.locator("#new-agent").click();
       await page.getByLabel("Application URL").fill("https://example.test");

@@ -83,6 +83,7 @@ export async function findDiscordMessage(
       "GET",
       undefined,
       send,
+      // SAFETY: discordRequest returns generic Record; Discord messages endpoint returns an array
     )) as unknown as DiscordMessage[];
     const match = messages.find(
       (m) =>

@@ -12,7 +12,7 @@
 
 ## Language
 
-- Use the `$clean-copy` skill whenever you write any copy.
+- Write user-facing copy in plain, direct language. Prefer short sentences and concrete verbs.
 
 ## Software Primitives
 
@@ -48,7 +48,7 @@ Do not refactor for its own sake. Refactor only when it supports the current tas
 
 ## Frontend
 
-- Use the `gmh-ui` skill whenever you are doing any UI / frontend work.
+- Reuse existing components and styles in `web/`. Check layouts at phone and desktop widths in light and dark color schemes.
 
 ## Task isolation
 

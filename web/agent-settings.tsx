@@ -1,3 +1,4 @@
+import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -6,22 +7,26 @@ import {
   DEFAULT_MODEL,
   MODEL_IDS,
   MODELS,
+  modelRates,
+  modelProvider,
   type ModelId,
 } from "../src/models.ts";
 import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
 import type { Agent } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, Disclosure } from "./ui.tsx";
 
 type SaveState = { phase: "editing"; error?: string } | { phase: "saving" };
 export function AgentSettingsDialog({
   agent,
+  hosted = true,
   disabled,
   request,
   saved,
   close,
 }: {
   agent: Agent;
+  hosted?: boolean;
   disabled: boolean;
   request: RequestFn;
   saved: () => Promise<void>;
@@ -29,6 +34,9 @@ export function AgentSettingsDialog({
 }) {
   const [original] = useState(agent);
   const [model, setModel] = useState<ModelId>(agent.model || DEFAULT_MODEL);
+  const [providerKeyId, setProviderKeyId] = useState<string | null>(
+    agent.providerKeyId || null,
+  );
   const [execution, setExecution] = useState<Execution>(
     agent.execution || "openai_hosted",
   );
@@ -78,6 +86,7 @@ export function AgentSettingsDialog({
               const current = await request<Agent>(`/api/agents/${agent.id}`);
               await request(`/api/agents/${agent.id}`, "PUT", {
                 ...current,
+                providerKeyId,
                 ...(model !== original.model ? { model } : {}),
                 ...(execution !== original.execution ? { execution } : {}),
                 ...(Math.round(Number(budget) * 100) !== original.maxCostCents
@@ -103,7 +112,12 @@ export function AgentSettingsDialog({
               aria-label="Model"
               value={model}
               disabled={blocked}
-              onChange={(event) => setModel(event.target.value as ModelId)}
+              onChange={(event) => {
+                const next = event.target.value as ModelId;
+                if (modelProvider(next) !== modelProvider(model))
+                  setProviderKeyId(null);
+                setModel(next);
+              }}
             >
               {MODEL_IDS.map((id) => (
                 <option key={id} value={id}>
@@ -112,6 +126,15 @@ export function AgentSettingsDialog({
               ))}
             </select>
           </label>
+          {hosted ? (
+            <ProviderKeySelect
+              model={model}
+              value={providerKeyId}
+              change={setProviderKeyId}
+              request={request}
+              disabled={blocked}
+            />
+          ) : null}
           <label className="model-choice">
             Execution
             <select
@@ -150,13 +173,15 @@ export function AgentSettingsDialog({
               ? "Requires a local Lux instance with Podman. Model usage is billed to your provider account."
               : "Your provider bills model and sandbox usage to your key."}
           </p>
-          <details className="agent-model-rates">
-            <summary>Model rates</summary>
+          <Disclosure className="agent-model-rates" label="Model rates">
             <p className="hint">
-              ${MODELS[model].input / 1000000} input and $
-              {MODELS[model].output / 1000000} output per million tokens.
+              ${modelRates(model).input / 1000000} input and $
+              {modelRates(model).output / 1000000} output per million tokens.
             </p>
-          </details>
+            {MODELS[model].pricingNote ? (
+              <p className="hint">{MODELS[model].pricingNote}.</p>
+            ) : null}
+          </Disclosure>
           {state.phase === "editing" && state.error ? (
             <div role="alert" className="error-text">
               <p>{state.error}</p>

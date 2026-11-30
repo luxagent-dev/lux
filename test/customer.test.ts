@@ -650,6 +650,40 @@ test(
         !(await store.list("project")).some((p) => p.origin === rejectedOrigin),
       );
       assert.equal((await store.list("agent")).length, beforeLaunch + 1);
+      // The saved default model applies to every new agent that omits a model.
+      const defaultAgent = async (body: Record<string, unknown> = {}) =>
+        (
+          await (
+            await api("/agents", "POST", {
+              projectId: launched.project.id,
+              name: "Default model",
+              ...body,
+            })
+          ).json()
+        ).model;
+      assert.equal(await defaultAgent(), "gpt-6-luna");
+      assert.equal(
+        await defaultAgent({ model: "gpt-6.1-terra" }),
+        "gpt-6.1-terra",
+      );
+      assert.equal(
+        (
+          await (
+            await api("/setup", "POST", {
+              project: { origin: "https://launch.example.test" },
+              agent: { name: "Saved only" },
+              reuseProject: true,
+            })
+          ).json()
+        ).agent.model,
+        "gpt-6-luna",
+      );
+      await api("/account/launch-defaults", "PUT", {
+        model: "claude-sonnet-5-5",
+      });
+      assert.equal(await defaultAgent(), "claude-sonnet-5-5");
+      await api("/account/launch-defaults", "PUT", {});
+      assert.equal(await defaultAgent(), undefined);
       await session(`/tokens/${created.id}`, "DELETE");
       await assert.rejects(
         authenticateCustomer(

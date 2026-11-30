@@ -119,6 +119,7 @@ export class Store {
     data: Omit<Records[K], keyof RecordBase>,
   ): Records[K] {
     if (kind === "evidence" && "trace" in data && data.trace) {
+      // SAFETY: generic K is "evidence" here; narrows untyped insert data to its concrete shape
       const evidence = data as unknown as Omit<
         Records["evidence"],
         keyof RecordBase

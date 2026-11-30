@@ -1,4 +1,10 @@
+import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
+import { modelCommandResult } from "./model-command.ts";
+import { DEFAULT_MODEL } from "./models.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
+import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
+import type { ProviderId } from "./models.ts";
+import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
 import {
   scheduleReviewZone,
@@ -54,9 +60,42 @@ ${discordSlashCommands
   .map(({ name, description }) => `/lux ${name} — ${description}`)
   .join("\n")}
 
-One step: /lux command text:launch https://example.com {"model":"gpt-6-luna","maxCostCents":25}
-Other actions: api METHOD /path JSON. Start a saved agent: run <name or ID>.
-Use @Lux feed to read suggested fixes. Keep keys and passwords in Lux settings.`;
+Or mention @Lux with a text command:
+@Lux launch <URL> [--model <model>] [--key <key alias>]
+@Lux run <agent name or ID>
+@Lux agents · @Lux feed · @Lux keys · @Lux models
+@Lux model "agent" [model] · @Lux default-model [model or reset]
+@Lux key "agent" <key alias or reset> · @Lux default-key <provider> <key alias>
+@Lux limits [<concurrent runs> <monthly minutes>]
+@Lux api METHOD /path JSON
+Keep keys and passwords in Lux settings.`;
+
+// Agent and suggested-fix counts for /lux home. Either count is left out when
+// it cannot load, so the panel still opens.
+async function homeStatus(api: Pick<LuxDiscordAPI, "request">) {
+  const [state, feed] = await Promise.allSettled([
+    api.request<{ bounded?: boolean; agents: unknown[] }>("/state"),
+    api.request<{ total: number }>("/findings/search", "POST", {
+      actionableOnly: true,
+      page: 1,
+      pageSize: 1,
+    }),
+  ]);
+  const parts: string[] = [];
+  if (state.status === "fulfilled" && !state.value.bounded) {
+    const count = state.value.agents.length;
+    parts.push(`${count} ${count === 1 ? "agent" : "agents"}`);
+  }
+  if (feed.status === "fulfilled") {
+    const count = feed.value.total;
+    parts.push(
+      count
+        ? `${count} ${count === 1 ? "fix" : "fixes"} to review`
+        : "No fixes to review",
+    );
+  }
+  return parts.join(" · ");
+}
 
 const uuid = z.uuid();
 export type DiscordCommand = { name: string; argument: string };
@@ -81,6 +120,31 @@ export function mentionCommand(content: string, applicationId: string) {
     new RegExp(`^\\s*<@!?${applicationId}>\\s*([\\s\\S]*)$`),
   );
   return match ? match[1]!.trim() : null;
+}
+// A start request returns a run, or a start waiting for an overlapping run.
+export function startResult(
+  path: string,
+  result: unknown,
+): { run: Run } | { waiting: string; agentId: string } | undefined {
+  const body = result as {
+    run?: Run;
+    queuedStart?: { message: string; agentId: string };
+    queued?: boolean;
+    message?: string;
+    agentId?: string;
+  };
+  if (path === "/setup" || /^\/agents\/[^/]+\/copy$/.test(path)) {
+    if (body.queuedStart)
+      return {
+        waiting: body.queuedStart.message,
+        agentId: body.queuedStart.agentId,
+      };
+    return body.run ? { run: body.run } : undefined;
+  }
+  if (!/^\/agents\/[^/]+\/runs$/.test(path)) return undefined;
+  if (body.queued && body.message && body.agentId)
+    return { waiting: body.message, agentId: body.agentId };
+  return { run: result as Run };
 }
 export function createInput(argument: string) {
   const parts = argument.split("|");
@@ -241,6 +305,12 @@ export class LuxRequestError extends Error {
     this.status = status;
   }
 }
+export type BillingKey = {
+  provider: string;
+  id: string;
+  name: string;
+  isDefault: boolean;
+};
 export type CommandResult = {
   channelId?: string;
   text: string;
@@ -280,19 +350,50 @@ export async function executeDiscordCommand(
       advanced.body,
       key("advanced"),
     );
-    const run =
-      advanced.path === "/setup" ||
-      /^\/agents\/[^/]+\/copy$/.test(advanced.path)
-        ? (result as { run?: Run }).run
-        : /^\/agents\/[^/]+\/runs$/.test(advanced.path)
-          ? (result as Run)
-          : undefined;
+    const started = startResult(advanced.path, result);
+    if (started && "waiting" in started)
+      return {
+        text: `${started.waiting}\n${api.origin}/#agent/${started.agentId}`,
+      };
+    const run = started?.run;
     if (run)
       return {
         text: `Run queued.\n${api.origin}/#run/${run.id}`,
         runId: run.id,
         card: { kind: "run", run },
       };
+    if (name === "keys" || name === "default-key") {
+      const keys = (result as { keys: BillingKey[] }).keys;
+      return {
+        text: keys.length
+          ? keys
+              .map(
+                (k) =>
+                  `${k.provider}: ${safeText(k.name)} (${k.id})${k.isDefault ? " · default" : ""}`,
+              )
+              .join("\n")
+          : "No billing keys saved. Add one in Lux settings.",
+        card: { kind: "keys", keys },
+      };
+    }
+    if (name === "key") {
+      const agent = result as Agent;
+      return {
+        text: `${safeText(agent.name)} uses ${agent.providerKeyId ? `billing key ${agent.providerKeyId}` : "the provider default"} for future runs.`,
+      };
+    }
+    if (["models", "model", "default-model", "config"].includes(name)) {
+      const text = modelCommandResult(advanced.path, result);
+      if (text && name === "default-model")
+        return {
+          text: safeText(text),
+          card: {
+            kind: "default-model",
+            model: (result as { model?: string }).model || DEFAULT_MODEL,
+          },
+        };
+      if (text) return { text: safeText(text) };
+    }
     const json = JSON.stringify(result, null, 2);
     return {
       text: `Command completed.\n${safeText(json).slice(0, 2800)}${json.length > 2800 ? "\nUse the API or CLI for the full response." : ""}`,
@@ -321,6 +422,14 @@ export async function executeDiscordCommand(
             .join("\n\n") +
           (feed.total > (page + 1) * 2 ? `\n\nMore: @Lux feed ${page + 1}` : "")
         : "No suggested fixes yet.",
+    };
+  }
+  if (name === "home") {
+    noArgument();
+    const status = await homeStatus(api);
+    return {
+      text: status || "Choose an action.",
+      card: { kind: "home", ...(status ? { status } : {}) },
     };
   }
   if (name === "help" || name === "commands") {
@@ -465,6 +574,69 @@ export async function executeDiscordCommand(
       },
     };
   }
+  if (name === "create-form" && /"start"\s*:\s*true/.test(argument)) {
+    // The create form's "Create and run": the same create-and-start request as
+    // /lux launch, with the person's model and billing key choices.
+    const form = z
+      .object({
+        url: z.string(),
+        instructions: z.string().max(4000).default(""),
+        model: z.union([z.literal("default"), z.enum(MODEL_IDS)]),
+        key: z.union([
+          z.literal("default"),
+          z
+            .string()
+            .regex(/^(openai|anthropic|google):/)
+            .transform((value) => {
+              const [provider, ...alias] = value.split(":");
+              return {
+                provider: provider as ProviderId,
+                id: providerKeyIdSchema.parse(alias.join(":")),
+              };
+            }),
+        ]),
+        start: z.literal(true),
+      })
+      .strict()
+      .parse(JSON.parse(argument));
+    const { origin, agent } = createAgentInput(
+      form.url,
+      undefined,
+      form.instructions.trim() || undefined,
+    );
+    if (form.key !== "default" && form.model !== "default")
+      ensure(
+        modelProvider(form.model) === form.key.provider,
+        `Choose a billing key for ${PROVIDERS[modelProvider(form.model)]}, or use your default key.`,
+      );
+    const path = "/setup";
+    const result = await api.request<unknown>(
+      path,
+      "POST",
+      {
+        project: { origin },
+        agent: {
+          ...agent,
+          ...(form.model === "default" ? {} : { model: form.model }),
+          ...(form.key === "default" ? {} : { providerKeyId: form.key.id }),
+        },
+        start: true,
+        reuseProject: true,
+      },
+      key("create-start"),
+    );
+    const started = startResult(path, result);
+    if (started && "waiting" in started)
+      return {
+        text: `${started.waiting}\n${api.origin}/#agent/${started.agentId}`,
+      };
+    ensure(started?.run, "Lux created the agent but did not start a run.");
+    return {
+      text: `Run queued.\n${api.origin}/#run/${started.run.id}`,
+      runId: started.run.id,
+      card: { kind: "run", run: started.run },
+    };
+  }
   if (name === "create" || name === "create-form") {
     const form =
       name === "create-form"
@@ -591,6 +763,7 @@ export async function executeDiscordCommand(
     ensure(
       cleared.every((key) =>
         [
+          "providerKeyId",
           "cronExpression",
           "scheduleStartAt",
           "scheduleEndAt",
@@ -658,7 +831,7 @@ export async function executeDiscordCommand(
       ensure(nextRuns.length, "This schedule has no future run.");
       const confirmation = `apply-schedule ${current.id} ${JSON.stringify({ form: JSON.parse(formText), base, revision })}`;
       return {
-        text: `${scheduleFrequency(candidate)} · ${scheduleReviewZone(candidate)}\nTarget: ${safeText(project.origin)}\nPer run: ${candidate.maxMinutes} min; projected cost limit $${((candidate.maxCostCents || 0) / 100).toFixed(2)}. Final cost may exceed this limit.\nTo ${scheduleEnabled(current) ? "save" : "enable"}, send: ${confirmation}`,
+        text: `${scheduleFrequency(candidate)} · ${scheduleReviewZone(candidate)}\nTarget: ${safeText(project.origin)}\nPer run: ${candidate.maxMinutes} min; projected cost limit $${((candidate.maxCostCents || 0) / 100).toFixed(2)}. ${COST_LIMIT_NOTICE}\nTo ${scheduleEnabled(current) ? "save" : "enable"}, send: ${confirmation}`,
         card: {
           kind: "schedule-review",
           review: {
@@ -737,12 +910,18 @@ export async function executeDiscordCommand(
   }
   if (name === "start") {
     const target = uuid.parse(argument);
-    const run = await api.request<Run>(
+    const started = startResult(
       `/agents/${target}/runs`,
-      "POST",
-      {},
-      key("run"),
-    );
+      await api.request<unknown>(
+        `/agents/${target}/runs`,
+        "POST",
+        {},
+        key("run"),
+      ),
+    )!;
+    if ("waiting" in started)
+      return { text: `${started.waiting}\n${api.origin}/#agent/${target}` };
+    const run = started.run;
     return {
       text: `Run accepted: ${run.id}\nState: ${run.state}. I will post the final results here.\n${api.origin}/#run/${run.id}`,
       runId: run.id,

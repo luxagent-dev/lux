@@ -690,6 +690,7 @@ export class Executor {
           );
           identity.blocked.push(message);
           await this.store.event(run.id, `Browser request blocked: ${message}`);
+          // Route may already be handled; abort failure is harmless.
           await route.abort().catch(() => {});
         }
       };
@@ -756,10 +757,12 @@ export class Executor {
       height?: number;
       state?: "visible" | "hidden" | "attached" | "detached";
       timeoutMs?: number;
+      controlOffset?: number;
     },
   ): Promise<Evidence> {
     const signal = executionSignal();
     const abort = () => {
+      // Best-effort cleanup; browser may already be closed.
       void this.browser?.close().catch(() => {});
     };
     signal?.throwIfAborted();
@@ -769,6 +772,7 @@ export class Executor {
     } finally {
       signal?.removeEventListener("abort", abort);
       if (signal?.aborted) {
+        // Best-effort cleanup; browser may already be closed.
         await this.browser?.close().catch(() => {});
         // Route handlers journal uncertain writes after their fetch is aborted.
         // They must settle before registered resource cleanup can begin.
@@ -784,6 +788,10 @@ export class Executor {
     run: Run,
     args: Parameters<Executor["browserAction"]>[1],
   ): Promise<Evidence> {
+    ensure(
+      args.controlOffset === undefined || args.action === "inspect",
+      "controlOffset applies to inspect.",
+    );
     let { page, identity } = await this.page(run, args.identity);
     identity.blocked = [];
     ensure(
@@ -1031,17 +1039,17 @@ export class Executor {
           })
         : undefined;
     // Accessible structure includes input labels but never input values.
-    const controls = await page
+    const controlPage = await page
       .locator(
         args.action === "inspect" && args.selector
           ? `${args.selector} :is(input,button,a,select,textarea,[role=button],[role=tab])`
           : "input,button,a,select,textarea,[role=button],[role=tab]",
       )
-      .evaluateAll((elements) =>
-        elements
-          .filter((el) => el.getClientRects().length > 0)
-          .slice(0, 100)
-          .map((el) => ({
+      .evaluateAll((elements, offset) => {
+        const visible = elements.filter((el) => el.getClientRects().length > 0);
+        return {
+          total: visible.length,
+          controls: visible.slice(offset, offset + 100).map((el) => ({
             selector:
               el.id &&
               document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
@@ -1072,7 +1080,8 @@ export class Executor {
                   ""
                 : (el.textContent || "").trim().slice(0, 100),
           })),
-      );
+        };
+      }, args.controlOffset || 0);
     const section = page.locator(
       ["inspect", "accessibility"].includes(args.action) && args.selector
         ? args.selector
@@ -1091,7 +1100,17 @@ export class Executor {
         ...(targetLabel ? { targetLabel } : {}),
         body: body.slice(0, 20000),
         bodyTruncated: body.length > 20000,
-        controls,
+        controls: controlPage.controls,
+        controlRange: {
+          offset: args.controlOffset || 0,
+          returned: controlPage.controls.length,
+          total: controlPage.total,
+          nextOffset:
+            (args.controlOffset || 0) + controlPage.controls.length <
+            controlPage.total
+              ? (args.controlOffset || 0) + controlPage.controls.length
+              : null,
+        },
         viewport: page.viewportSize(),
         tabs: identity.context!.pages().map((tab, index) => ({
           index,
@@ -1239,6 +1258,7 @@ export class Executor {
         identity,
       );
     } finally {
+      // Best-effort cleanup; MCP client may already be disconnected.
       await client.close().catch(() => {});
     }
   }

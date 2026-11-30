@@ -76,7 +76,7 @@ export function requiredScope(
   if (path.endsWith("/account/evidence-retention") && method === "PUT")
     return "cleanup";
   if (
-    /\/account\/(?:openai-key|provider-keys\/(?:anthropic|google)|webhook(?:\/(?:test|mention))?)$/.test(
+    /\/account\/(?:openai-key|provider-keys(?:\/(?:anthropic|google))?|webhook(?:\/(?:test|mention))?)$/.test(
       path,
     )
   )
@@ -84,6 +84,7 @@ export function requiredScope(
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
   if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))
     return "credentials";
+  if (path.endsWith("/queued-start")) return "run";
   if (method === "DELETE" || path.endsWith("/cleanup")) return "cleanup";
   if (
     /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$/.test(

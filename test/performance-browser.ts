@@ -1,3 +1,4 @@
+import { openManualAgentEditor } from "./agent-actions.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -186,8 +187,7 @@ try {
                 "The first view must use server state without another client read.",
               );
             await page.goto(`${production.origin}/#agents`);
-            if (width < 760) await page.locator("#new-agent").tap();
-            else await page.locator("#new-agent").click();
+            await openManualAgentEditor(page, width < 760);
             if (!agents)
               await page
                 .getByLabel("Application URL")

@@ -145,7 +145,9 @@ export async function createManagedBrowser(
       expires: created + timeout / 1000,
     };
   } catch (error) {
+    // Best-effort teardown; sandbox may already be stopped.
     await sandbox.stop().catch(() => {});
+    // Best-effort teardown; sandbox may already be deleted.
     await sandbox.delete({ deleteOrphanSnapshots: true }).catch(() => {});
     throw error;
   }

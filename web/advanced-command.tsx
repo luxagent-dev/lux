@@ -1,15 +1,16 @@
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, Disclosure } from "./ui.tsx";
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { resolveAdvancedCommand } from "../src/advanced-command.ts";
+import { modelCommandResult } from "../src/model-command.ts";
 import type { RequestFn } from "./model.ts";
 
 type Result =
   | { state: "idle" }
   | { state: "pending" }
-  | { state: "success"; data: unknown }
+  | { state: "success"; data: unknown; summary?: string; modelList?: boolean }
   | { state: "error"; message: string };
 export function AdvancedCommand({
   request,
@@ -62,7 +63,7 @@ export function AdvancedCommand({
       );
       if (!command)
         throw Error(
-          "Use launch <URL> [JSON], run <agent name or ID>, or api METHOD /path [JSON].",
+          'Use models, model "agent name" [model], default-model [model or reset], launch <URL> [--model model], run <agent name or ID>, or api METHOD /path [JSON].',
         );
       const data = await request<unknown>(
         `/api${command.path === "/" ? "" : command.path}`,
@@ -76,7 +77,8 @@ export function AdvancedCommand({
         command.path === "/setup" ||
         /^\/agents\/[^/]+\/copy$/.test(command.path)
           ? (data as { run?: { id: string } }).run
-          : /^\/agents\/[^/]+\/runs$/.test(command.path)
+          : /^\/agents\/[^/]+\/runs$/.test(command.path) &&
+              !(data as { queued?: boolean }).queued
             ? (data as { id: string })
             : undefined;
       if (run) {
@@ -86,7 +88,16 @@ export function AdvancedCommand({
       attempt.current = null;
       sessionStorage.removeItem("lux-command-attempt");
       await refresh();
-      setResult({ state: "success", data });
+      setResult({
+        state: "success",
+        data,
+        modelList: command.path === "/models",
+        summary: /^(?:models|model|default-model|config)(?:\s|$)/i.test(
+          text.trim(),
+        )
+          ? modelCommandResult(command.path, data)
+          : undefined,
+      });
     } catch (error) {
       setResult({
         state: "error",
@@ -119,27 +130,29 @@ export function AdvancedCommand({
         >
           {result.state === "pending" ? "Running…" : "Execute"}
         </Button>
-        <details className="command-help">
-          <summary>Syntax</summary>
-          <div>
-            <p>
-              <code>
-                {
-                  'launch https://example.com {"model":"gpt-6-luna","maxCostCents":25}'
-                }
-              </code>
-            </p>
-            <p>
-              <code>run &lt;agent name or ID&gt;</code>
-            </p>
-            <p>
-              <code>api METHOD /path [JSON]</code>
-            </p>
-            <a href="/api" target="_blank" rel="noreferrer">
-              API operations
-            </a>
-          </div>
-        </details>
+        <Disclosure label="Syntax" className="command-help">
+          <p>
+            <code>launch &lt;URL&gt; --model &lt;model&gt;</code>
+          </p>
+          <p>
+            <code>models</code>
+          </p>
+          <p>
+            <code>{'model "agent name or ID" [model]'}</code>
+          </p>
+          <p>
+            <code>default-model [model or reset]</code>
+          </p>
+          <p>
+            <code>run &lt;agent name or ID&gt;</code>
+          </p>
+          <p>
+            <code>api METHOD /path [JSON]</code>
+          </p>
+          <a href="/api" target="_blank" rel="noreferrer">
+            API operations
+          </a>
+        </Disclosure>
       </form>
       {result.state === "error" ? (
         <div role="alert" className="command-error">
@@ -147,12 +160,23 @@ export function AdvancedCommand({
         </div>
       ) : null}
       {result.state === "success" ? (
-        <details className="command-result" open>
-          <summary>
-            <span role="status">Command completed</span>
-          </summary>
-          <pre>{JSON.stringify(result.data, null, 2)}</pre>
-        </details>
+        result.summary ? (
+          <div className="command-result" role="status">
+            {result.modelList ? (
+              <pre>{result.summary}</pre>
+            ) : (
+              <p>{result.summary}</p>
+            )}
+          </div>
+        ) : (
+          <Disclosure
+            className="command-result"
+            defaultOpen
+            label={<span role="status">Command completed</span>}
+          >
+            <pre>{JSON.stringify(result.data, null, 2)}</pre>
+          </Disclosure>
+        )
       ) : null}
     </section>
   );

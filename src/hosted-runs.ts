@@ -1,3 +1,5 @@
+import { selectedProviderKey } from "./provider-key-storage.ts";
+import { modelProvider } from "./models.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -22,6 +24,7 @@ import {
   settleReservation,
 } from "./account-allowances.ts";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { PostgresStore } from "./postgres.ts";
 import { Runner } from "./runner.ts";
 import { digest } from "./secrets.ts";
@@ -33,8 +36,16 @@ import {
   continuationSchema,
   scopeOverlap,
   agentSchema,
+  ScopeConflictError,
 } from "./domain.ts";
-import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
+import type {
+  AgentInput,
+  UsageLedger,
+  PaymentMethod,
+  QueuedStart,
+  Run,
+} from "./domain.ts";
+import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import { accountProvider, checkModelAccess } from "./account-openai.ts";
 import {
   requirePrepaidRunAvailability,
@@ -333,6 +344,7 @@ export async function enqueue(
   paymentMethod?: PaymentMethod,
   repairRequest?: RepairRequest,
   expectedFixReview?: string,
+  billingKey?: { id?: string; revision?: number },
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -409,7 +421,22 @@ export async function enqueue(
         409,
       );
     }
-    await checkModelAccess(store, agent.model || MODEL, method);
+    const selectedKey =
+      method === "prepaid"
+        ? undefined
+        : await selectedProviderKey(
+            store,
+            modelProvider(agent.model),
+            billingKey?.id ?? agent.providerKeyId,
+            false,
+            billingKey?.revision,
+          );
+    await checkModelAccess(
+      store,
+      agent.model || MODEL,
+      method,
+      selectedKey?.id,
+    );
     const reservedMinutes =
       (method === "prepaid"
         ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
@@ -427,6 +454,12 @@ export async function enqueue(
       source,
       method,
     );
+    if (selectedKey)
+      run = await store.update("run", run.id, {
+        providerKeyId: selectedKey.id,
+        providerKeyRevision: selectedKey.revision,
+        providerKeyName: selectedKey.name,
+      });
     const attemptId = randomUUID();
     if (local) {
       run = await store.update("run", run.id, { execution: "local_worker" });
@@ -469,6 +502,142 @@ export async function enqueue(
           "The remaining allowance cannot cover another run. Edit the assignment to enable its schedule again.",
       });
     return run;
+  });
+}
+// Queued start lifecycle, stored as agent.queuedStart:
+// none    --start, no conflict-------------> none (run created)
+// none    --start, other agent overlaps----> waiting
+// waiting --start or sweep, still overlaps-> waiting (blocking run refreshed)
+// waiting --start or sweep, free-----------> none (run created)
+// waiting --sweep, capacity full (429)-----> waiting
+// waiting --sweep, admission fails---------> none (queuedStartError saved)
+// waiting --sweep, waited too long---------> none (queuedStartError saved)
+// waiting --cancel-------------------------> none
+// The same agent's unfinished run is never queued behind; it stays a 409.
+export type ManualStart =
+  | { kind: "started"; run: Run }
+  | { kind: "queued"; queuedStart: QueuedStart };
+const QUEUED_START_LIMIT_MS = (MAX_RUN_MINUTES + 60) * 60_000;
+export function queuedStartView(agentId: string, queuedStart: QueuedStart) {
+  return {
+    queued: true as const,
+    agentId,
+    ...queuedStart,
+    message: `Waiting for ${queuedStart.waitingForAgentName} to finish. This run starts automatically after that.`,
+  };
+}
+async function admitOrQueue(
+  store: PostgresStore,
+  agentId: string,
+  request: Omit<QueuedStart, "waitingForRunId" | "waitingForAgentName">,
+): Promise<ManualStart> {
+  await store.query("SAVEPOINT manual_admission");
+  try {
+    const run = await enqueue(
+      store,
+      agentId,
+      false,
+      undefined,
+      request.source,
+      request.paymentMethod,
+      undefined,
+      undefined,
+      request.providerKeyId === undefined &&
+        request.providerKeyRevision === undefined
+        ? undefined
+        : { id: request.providerKeyId, revision: request.providerKeyRevision },
+    );
+    await store.query("RELEASE SAVEPOINT manual_admission");
+    const agent = await store.get("agent", agentId);
+    if (agent.queuedStart || agent.queuedStartError)
+      await store.update("agent", agentId, {
+        queuedStart: undefined,
+        queuedStartError: undefined,
+      });
+    return { kind: "started", run };
+  } catch (error) {
+    await store.query("ROLLBACK TO SAVEPOINT manual_admission");
+    if (!(error instanceof ScopeConflictError)) throw error;
+    const queuedStart: QueuedStart = {
+      ...request,
+      waitingForRunId: error.runId,
+      waitingForAgentName: error.agentName,
+    };
+    const agent = await store.get("agent", agentId);
+    // Avoid a write per dispatch tick; it would refresh every open workspace.
+    if (
+      !isDeepStrictEqual(agent.queuedStart, queuedStart) ||
+      agent.queuedStartError
+    )
+      await store.update("agent", agentId, {
+        queuedStart,
+        queuedStartError: undefined,
+      });
+    return { kind: "queued", queuedStart };
+  }
+}
+// Start now, or wait for another agent's overlapping run to finish.
+export async function startManualRun(
+  store: PostgresStore,
+  agentId: string,
+  source?: QueuedStart["source"],
+  paymentMethod?: PaymentMethod,
+  billingKey?: { id?: string; revision?: number },
+): Promise<ManualStart> {
+  return store.transaction(async () => {
+    const current = (await store.get("agent", agentId)).queuedStart;
+    return admitOrQueue(store, agentId, {
+      requestedAt: current?.requestedAt ?? new Date().toISOString(),
+      ...(source ? { source } : {}),
+      ...(paymentMethod ? { paymentMethod } : {}),
+      ...(billingKey?.id ? { providerKeyId: billingKey.id } : {}),
+      ...(billingKey?.revision !== undefined
+        ? { providerKeyRevision: billingKey.revision }
+        : {}),
+    });
+  });
+}
+export async function cancelQueuedStart(store: PostgresStore, agentId: string) {
+  return store.transaction(async () => {
+    const agent = await store.get("agent", agentId);
+    if (!agent.queuedStart) return agent;
+    return store.update("agent", agentId, { queuedStart: undefined });
+  });
+}
+// Called by dispatch. Starts a waiting run once nothing overlaps it.
+export async function startQueuedRun(store: PostgresStore, agentId: string) {
+  return store.transaction(async () => {
+    const agent = await store.get("agent", agentId);
+    const queued = agent.queuedStart;
+    if (!queued) return;
+    const end = (queuedStartError: string) =>
+      store.update("agent", agentId, {
+        queuedStart: undefined,
+        queuedStartError,
+      });
+    if (Date.now() - Date.parse(queued.requestedAt) > QUEUED_START_LIMIT_MS) {
+      await end(
+        `${queued.waitingForAgentName} did not finish in time, so this run did not start.`,
+      );
+      return;
+    }
+    const {
+      waitingForRunId: _run,
+      waitingForAgentName: _name,
+      ...request
+    } = queued;
+    try {
+      return await admitOrQueue(store, agentId, request);
+    } catch (error) {
+      if (error instanceof UserError && error.status === 429) return;
+      await end(
+        `This run did not start: ${
+          error instanceof UserError ? error.message : "Lux could not admit it."
+        }`,
+      );
+      if (!(error instanceof UserError))
+        log.error("A queued start could not be admitted.", error);
+    }
   });
 }
 export async function command(
@@ -790,7 +959,13 @@ export async function continueRun(
       429,
     );
     const reservedMinutes = data.additionalMinutes + 10;
-    await checkModelAccess(store, run.model || MODEL, runBillingMode(run));
+    await checkModelAccess(
+      store,
+      run.model || MODEL,
+      runBillingMode(run),
+      run.providerKeyId || "default",
+      run.providerKeyRevision || 1,
+    );
     await reserveAllowance(store, reservedMinutes, false, runBillingMode(run));
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)

@@ -95,20 +95,48 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
-      .getByRole("heading", { name: "2 confirmed bugs", exact: true })
+      .getByRole("heading", {
+        name: "2 confirmed bugs, 1 suspected",
+        exact: true,
+      })
       .waitFor();
-    assert.equal(
-      await page
-        .getByRole("heading", { name: "Coupon may be ignored" })
-        .count(),
-      0,
-    );
-    await page
-      .getByRole("button", { name: "1 observation awaiting verification" })
-      .click();
+    // Suspected bugs are listed open, under a plain heading, without a click.
+    const suspectedToggle = page.getByRole("button", {
+      name: "Suspected bugs",
+      exact: true,
+    });
+    assert.equal(await suspectedToggle.getAttribute("aria-expanded"), "true");
     await page
       .getByRole("heading", { name: "Coupon may be ignored" })
       .waitFor();
+    const coupon = page
+      .locator(".finding-summary")
+      .filter({ hasText: "Coupon may be ignored" });
+    // Suspected bugs are not verified, so they open to the report, as in the feed.
+    assert.equal(
+      await coupon
+        .getByRole("link", { name: "Review report", exact: true })
+        .count(),
+      1,
+    );
+    assert.equal(await page.getByText("Awaiting verification").count(), 0);
+    assert.equal(await page.getByText("Review finding").count(), 0);
+    // Severity and status sit together at the right edge of the row.
+    const badges = await coupon.evaluate((card) => {
+      const heading = card.querySelector(".finding-summary-heading")!;
+      const group = heading.querySelector(".finding-summary-badges")!;
+      const labels = [...group.querySelectorAll(".badge")].map(
+        (badge) => badge.textContent,
+      );
+      return {
+        labels,
+        gap:
+          heading.getBoundingClientRect().right -
+          group.getBoundingClientRect().right,
+      };
+    });
+    assert.deepEqual(badges.labels, ["High", "Suspected"]);
+    assert(Math.abs(badges.gap) <= 1, `Badges end ${badges.gap}px early`);
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth,
@@ -135,7 +163,7 @@ try {
     assert.equal(
       await summary
         .getByRole("link", {
-          name: width >= 1100 ? "Open full report" : "Review finding",
+          name: width >= 1100 ? "Open full report" : "Review fix",
           exact: true,
         })
         .getAttribute("href"),
@@ -216,7 +244,7 @@ try {
       const review = page
         .locator(".finding-summary")
         .filter({ hasText: "Cart total does not update" })
-        .getByRole("link", { name: "Review finding", exact: true });
+        .getByRole("link", { name: "Review fix", exact: true });
       await review.scrollIntoViewIfNeeded();
       const top = await page.evaluate(() => window.scrollY);
       assert(top > 0);
@@ -231,7 +259,10 @@ try {
         .getByRole("link", { name: "Back to run", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "2 confirmed bugs", exact: true })
+        .getByRole("heading", {
+          name: "2 confirmed bugs, 1 suspected",
+          exact: true,
+        })
         .waitFor();
       await page.waitForFunction(
         (expected) => Math.abs(window.scrollY - expected) <= 3,
@@ -469,9 +500,13 @@ try {
         .getByRole("button", { name: "Stop and clean up", exact: true })
         .isVisible(),
     );
-    await recovery
-      .getByRole("button", { name: "Review activity", exact: true })
-      .click();
+    assert.equal(
+      await recovery
+        .getByRole("button", { name: "Review activity", exact: true })
+        .count(),
+      0,
+    );
+    await recovery.getByRole("tab", { name: "Activity", exact: true }).click();
     await recovery
       .getByRole("tab", { name: "Timeline", exact: true })
       .waitFor();
@@ -493,11 +528,111 @@ try {
   }
   app.store.remove("resource", resource.id);
   await seedRunState(app.store, run.id, "completed");
+  const failedAgent = app.store.insert(
+    "agent",
+    agentSchema.parse({
+      name: "Account settings",
+      mode: "first",
+      projectId: project.id,
+    }),
+  );
+  const failedRun = await app.runner.startRun(failedAgent.id);
+  await seedRunState(app.store, failedRun.id, "failed");
+  app.store.update("run", failedRun.id, {
+    error: "The target site returned HTTP 503 for 4 minutes.",
+  });
+  for (const width of [390, 1440]) {
+    const failed = await newPage({ viewport: { width, height: 960 } });
+    await failed.goto(`${app.origin}/#run/${failedRun.id}`);
+    await failed
+      .getByRole("heading", { name: "Testing failed", exact: true })
+      .waitFor();
+    const runAgain = failed.getByRole("button", {
+      name: "Run again",
+      exact: true,
+    });
+    assert(await runAgain.isVisible());
+    assert(await runAgain.isEnabled());
+    assert.equal(
+      await failed
+        .getByRole("button", { name: "Review activity", exact: true })
+        .count(),
+      0,
+    );
+    assert(
+      await failed
+        .getByRole("button", { name: "Review agent settings", exact: true })
+        .isVisible(),
+    );
+    assert(
+      await failed
+        .getByText(
+          "No findings. This run failed before it reported anything.",
+          {
+            exact: true,
+          },
+        )
+        .isVisible(),
+    );
+    await failed
+      .locator(".detail-head")
+      .getByRole("button", { name: "More", exact: true })
+      .click();
+    await failed
+      .getByRole("menuitem", { name: "Edit and rerun", exact: true })
+      .waitFor();
+    await failed.keyboard.press("Escape");
+    await failed.screenshot({
+      path: `${output}/failed-${width}.png`,
+      fullPage: true,
+    });
+    reports.push({
+      width,
+      state: "failed",
+      ...(await checkPage(failed, policy)),
+    });
+    await failed.close();
+  }
+  await seedRunState(app.store, run.id, "completed");
   app.store.update("run", run.id, { error: undefined });
   await app.store.remove("finding", finding.id);
   for (const item of app.store.list("finding"))
     await app.store.remove("finding", item.id);
+  const unconfirmed = app.store.insert("finding", {
+    projectId: project.id,
+    runId: run.id,
+    title: "Saved card may be charged twice",
+    impact: "A customer could pay twice for one order.",
+    severity: "medium",
+    surface: "https://example.com/checkout",
+    expected: "One charge.",
+    actual: "Two pending charges appear.",
+    steps: "Pay with a saved card and refresh.",
+    basis: "Observed once.",
+    evidenceIds: [],
+    status: "suspected",
+    fingerprint: "double-charge",
+  });
   const page = await newPage();
+  await page.goto(`${app.origin}/#run/${run.id}`);
+  // A completed run with only suspected bugs must not claim it found nothing.
+  await page
+    .getByRole("heading", { name: "1 suspected bug to review", exact: true })
+    .waitFor();
+  assert.equal(
+    await page
+      .getByRole("heading", { name: "No confirmed bugs found" })
+      .count(),
+    0,
+  );
+  // Without a suggested fix the link names the report, not a fix.
+  await page
+    .locator(".finding-summary")
+    .filter({ hasText: unconfirmed.title })
+    .getByRole("link", { name: "Review report", exact: true })
+    .waitFor();
+  await app.store.remove("finding", unconfirmed.id);
+  await page.goto("about:blank");
   await page.goto(`${app.origin}/#run/${run.id}`);
   await page
     .getByRole("heading", { name: "No confirmed bugs found", exact: true })

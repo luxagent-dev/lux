@@ -1,5 +1,6 @@
 // Keep one standard Lux browser MCP process for the sandbox's lifetime. Hosted
 // harnesses without stdio MCP support call it through a loopback-only shell CLI.
+import { shellToolText } from "./browser-observation.ts";
 import { browserMcpHTTP } from "./browser-mcp-http.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -36,7 +37,8 @@ async function main() {
         result.content[index] = { type: "text", text: `Screenshot: ${path}` };
       }
     }
-    console.log(JSON.stringify(result));
+    console.log(shellToolText(result));
+    if (result.isError) process.exitCode = 1;
     return;
   }
   const client = new Client({ name: "lux-sandbox-browser", version: "1.0.0" });
