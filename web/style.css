@@ -825,7 +825,6 @@ pre {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-bottom: 18px;
   color: var(--color-kumo-subtle);
   font-size: 12px;
   text-decoration: none;
