@@ -1,8 +1,8 @@
-import type { ReactElement } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { IconFiles2Outline18 as CopyIcon } from "nucleo-ui-essential-outline-18";
 import { ControlTooltip } from "./ui.tsx";
 import { reproductionSteps } from "../src/finding-steps.ts";
+import { findingTextParts } from "../src/finding-text.ts";
 
 // Only web addresses become links; other schemes stay plain text.
 export function webUrl(value: string, origin?: string) {
@@ -42,41 +42,20 @@ export function ExternalLink({
   );
 }
 
-const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g;
-// Sentence punctuation after a URL belongs to the sentence, not the address.
-const TRAILING = /[.,;:!?)\]}]+$/;
-
-function linkUrls(text: string, keyPrefix: string) {
-  const parts: (string | ReactElement)[] = [];
-  let last = 0;
-  for (const match of text.matchAll(URL_PATTERN)) {
-    const raw = match[0];
-    const address = raw.replace(TRAILING, "");
-    const start = match.index;
-    if (!webUrl(address)) continue;
-    parts.push(text.slice(last, start));
-    parts.push(
-      <ExternalLink key={`${keyPrefix}-${start}`} href={address}>
-        {address}
-      </ExternalLink>,
-    );
-    last = start + address.length;
-  }
-  parts.push(text.slice(last));
-  return parts;
-}
-
-// Agents quote code with backticks and paste URLs into findings.
+// Agents quote code with backticks, name fields like automatic_tax, and
+// paste URLs into findings.
 export function FindingText({ text }: { text: string }) {
-  return text
-    .split(/(`[^`\n]+`)/)
-    .flatMap((part, index) =>
-      index % 2 ? (
-        <code key={index}>{part.slice(1, -1)}</code>
-      ) : (
-        linkUrls(part, String(index))
-      ),
-    );
+  return findingTextParts(text).map((part, index) =>
+    part.kind === "code" ? (
+      <code key={index}>{part.value}</code>
+    ) : part.kind === "link" && webUrl(part.value) ? (
+      <ExternalLink key={index} href={part.value}>
+        {part.value}
+      </ExternalLink>
+    ) : (
+      part.value
+    ),
+  );
 }
 
 export function CopyLinkButton({
