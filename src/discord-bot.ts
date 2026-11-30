@@ -18,6 +18,8 @@ import { createHash } from "node:crypto";
 import {
   agentForm,
   agentFormCommand,
+  createAgentModal,
+  createAgentModalOptions,
   formSections,
   selectedSettingsSection,
 } from "./discord-forms.ts";
@@ -991,7 +993,9 @@ export async function runDiscordBot() {
         interaction.isChatInputCommand() &&
         interaction.options.getSubcommand(false) === "create"
       ) {
-        await interaction.showModal(discordModal("create"));
+        await interaction.showModal(
+          createAgentModal(await createAgentModalOptions(api)),
+        );
         return;
       }
       if (interaction.isButton() || interaction.isStringSelectMenu()) {
@@ -1059,10 +1063,12 @@ export async function runDiscordBot() {
             await interaction.showModal(
               section && loaded
                 ? agentForm(section, loaded.agent, index, loaded.files)
-                : discordModal(
-                    action as "create" | "message" | "find-runs",
-                    target,
-                  ),
+                : action === "create"
+                  ? createAgentModal(await createAgentModalOptions(api))
+                  : discordModal(
+                      action as "create" | "message" | "find-runs",
+                      target,
+                    ),
             );
           } finally {
             clearTimeout(timer);
@@ -1073,9 +1079,11 @@ export async function runDiscordBot() {
       const command = interaction.isChatInputCommand()
         ? discordSlashCommand(interaction.options)
         : interaction.isModalSubmit()
-          ? ["lux:form-create-v2", "lux:form-create-v3"].includes(
-              interaction.customId,
-            ) ||
+          ? [
+              "lux:form-create-v2",
+              "lux:form-create-v3",
+              "lux:form-create-v4",
+            ].includes(interaction.customId) ||
             interaction.customId.startsWith("lux:form-budget-dollars:") ||
             formSections.some((s) =>
               interaction.customId.startsWith(`lux:form-${s}:`),
