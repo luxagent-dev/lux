@@ -1,0 +1,50 @@
+{
+  "static": "bun run --parallel lint format:check check",
+  "productionBuild": "bun run build",
+  "browser": [
+    "compact-agents-browser.ts",
+    "browser-check.ts",
+    "history-browser.ts",
+    "agent-instructions-browser.ts",
+    "start-craft-browser.ts",
+    "product-contract-browser.ts",
+    "api-credentials-browser.ts",
+    "project-files-browser.ts"
+  ],
+  "browserPreload": "--import ./test/offline-openai.ts",
+  "uiMatrix": {
+    "viewports": [
+      [390, 844],
+      [1440, 900]
+    ],
+    "systemSchemes": ["light", "dark"],
+    "historyModes": ["bounded", "unbounded"],
+    "states": [
+      "list",
+      "actions",
+      "create",
+      "plan error",
+      "review",
+      "zoom",
+      "checking",
+      "save error"
+    ],
+    "rawContrastFindings": 9,
+    "independentlyMeasuredProofs": 9
+  },
+  "postgresHistory": {
+    "passed": true,
+    "source": "Actual workspaceHistory query on disposable PostgreSQL database",
+    "projectOrigin": "https://old.example.test",
+    "ownerIsolation": true
+  },
+  "hostedSuite": {
+    "result": "setup blocked",
+    "cause": "S3_BUCKET is required by the parent runner. Disposable database and Next server were cleaned up."
+  },
+  "ci": {
+    "result": "not passed",
+    "authorization": "User explicitly authorized bypassing CI and billing blockers",
+    "cause": "GitHub annotation confirms account payment failure or spending limit prevents job start"
+  }
+}

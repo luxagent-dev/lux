@@ -10,7 +10,7 @@ import type { RequestFn, WebhookStatus } from "./model.ts";
 import { LinearConnection } from "./linear.tsx";
 import { GitHubDeployments } from "./github-deployments.tsx";
 import type { Agent, Project } from "../src/domain.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, Disclosure } from "./ui.tsx";
 
 type Kind = NonNullable<WebhookStatus["kind"]>;
 type ChatKind = "slack" | "discord";
@@ -99,8 +99,10 @@ function ChatDestination({
         ) : null}
       </div>
       {status?.configured ? (
-        <details className="connection-controls">
-          <summary>Manage {name} alerts</summary>
+        <Disclosure
+          className="connection-controls"
+          label={`Manage ${name} alerts`}
+        >
           <Select
             label="Notification choice"
             value={choice}
@@ -202,19 +204,21 @@ function ChatDestination({
               . Stopping Lux alerts does not remove the webhook from Slack.
             </p>
           ) : null}
-        </details>
+        </Disclosure>
       ) : (
         <>
           {loaded ? (
-            <details className="connection-controls">
-              <summary>Notification options</summary>
+            <Disclosure
+              className="connection-controls"
+              label="Notification options"
+            >
               <Select
                 label="Notification choice"
                 value={choice}
                 onValueChange={(value) => setChoice(value as Choice)}
                 items={{ channel: "Post in channel", me: "Mention me" }}
               />
-            </details>
+            </Disclosure>
           ) : null}
           <Button disabled={busy || !loaded} onClick={connect}>
             Connect {name}
@@ -339,11 +343,10 @@ export function ConnectionsDialog({
             />
           ) : null}
         </div>
-        <details className="chat-advanced">
-          <summary>
-            Other destinations
-            {otherStatuses.length ? ` · ${otherStatuses.length} connected` : ""}
-          </summary>
+        <Disclosure
+          className="chat-advanced"
+          label={`Other destinations${otherStatuses.length ? ` · ${otherStatuses.length} connected` : ""}`}
+        >
           {otherStatuses.map((status) => (
             <p className="hint" key={status.kind}>
               {status.kind === "github" ? "GitHub Actions" : "User automation"}:
@@ -446,7 +449,7 @@ export function ConnectionsDialog({
               ) : null}
             </div>
           </form>
-        </details>
+        </Disclosure>
         {error ? (
           <p className="form-error" role="alert">
             {error}

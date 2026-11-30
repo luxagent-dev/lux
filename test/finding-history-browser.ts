@@ -118,11 +118,8 @@ try {
     await page.setViewportSize({ width, height: 960 });
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
-      .getByRole("button", {
-        name: "1 observation awaiting verification",
-        exact: true,
-      })
-      .click();
+      .getByRole("button", { name: "Suspected bugs", exact: true })
+      .waitFor();
     await page
       .getByRole("link", { name: suspected.title, exact: true })
       .waitFor();
@@ -268,26 +265,6 @@ try {
     closeReason: undefined,
   });
   await page.unroute(`**/api/findings/${original.id}/queue`);
-  await writeFile(
-    `${output}/receipt.json`,
-    JSON.stringify(
-      {
-        passed: true,
-        command: "node test/finding-history-browser.ts",
-        syntheticQueueWrites: writes,
-        verified: [
-          "evidence before administration",
-          "cancel without a write",
-          "retain reason after failed save",
-          "retry",
-          "reopen reason dialog",
-        ],
-        reports: reports.length,
-      },
-      null,
-      2,
-    ),
-  );
 
   await page
     .getByRole("button", { name: "Bug history and grouping", exact: true })

@@ -26,20 +26,20 @@ export const customerGuide = {
   executionSelection:
     'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
   cliSelection: `For hosted runs, set software.clis to selected entries from ${JSON.stringify(CLI_IDS)} and apiCredentials to the saved token names. Example: api PATCH /agents/{id} {"software":{"clis":["${CLI_IDS[0]}"]},"apiCredentials":["GitHub test repo"]}. Lux installs verified binaries under /workspace/lux-cli/bin. gh uses a token placeholder in GH_TOKEN. Stripe supports API request commands through --request-header with a dummy local validation key; login and listen are unsupported. Catalog selection installs tools; it does not restrict the sandbox shell. Custom packages, setup and command restrictions require workspace approval and local execution.`,
-  modelSelection:
-    "Set model on an agent to gpt-6.2-sol, gpt-6-luna, gpt-6.1-sol, gpt-6.1-terra, claude-sonnet-5-5, or gemini-4-hydrogen. Omit it for GPT-6.2 Sol. New runs save the model and price snapshot. Preflight checks access before a run starts.",
   advancedCommands:
-    "Web: Command in navigation or Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux launch or /lux command text:<command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: launch <URL> [agent settings as JSON]; run <agent name or ID>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
+    "Web: Command in navigation or Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux launch or /lux command text:<command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID> [--key alias]; keys; key <agent name or ID> <alias or reset>; default-key <provider> <alias>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
   defaults: { ...DEFAULT_TEST, intervalMinutes: 0 },
+  namedProviderKeys:
+    'Save named keys with PUT /account/provider-keys and {provider,id,name,apiKey}. The alias id is immutable, lowercase, and scoped to its provider. Omit apiKey to rename. GET lists safe metadata only. PUT /account/provider-key-default with {provider,id} sets that provider’s default. Existing keys use alias default. Agents can set providerKeyId or use null to follow their provider default. POST /agents/{id}/runs and /preflight accept providerKeyId for a one-run override. Resolution is run override, agent setting, then provider default. Admission pins the key ID, name and secret revision; retries, cleanup and continuation cannot switch credentials. Replacement/removal requires that key’s work to finish. A replaced key requires a new run. Defaults never silently substitute a missing key. Commands: keys; key "Checkout tests" acme; default-key anthropic acme; run "Checkout tests" --key acme. Keep secret values out of chat.',
   providerKeys:
     "Choose Gemini 4 Hydrogen to use Google Managed Agents. Save a Google key with PUT /account/provider-keys/google and {apiKey}. Active-run messages are queued until the current interaction stops. Google token limits are checked between model steps and can overshoot by one step. All run controls and evidence endpoints are shared. Google sandbox compute is unbilled during preview. Lux hosts the isolated browser in a temporary Vercel Sandbox, includes its estimated compute in run costs, and deletes it after cleanup.",
   anthropicKeys:
-    "Choose Claude Sonnet 5.5 to use Claude Managed Agents. Save a dedicated Anthropic key with PUT /account/provider-keys/anthropic and {apiKey}; GET returns status only. Model, sandbox, and selected tool usage are billed to that provider account. Keys remain encrypted and cannot change until runs and cleanup finish. All run controls and evidence endpoints are shared across providers.",
+    "Choose Claude Sonnet 5.5 to use Claude Managed Agents. Save a dedicated Anthropic key with PUT /account/provider-keys/anthropic and {apiKey}; GET returns status only. Model, sandbox, and selected tool usage are billed to that provider account. Keys remain encrypted. Adding the first key and revalidating the same key are allowed during runs. Replacing or removing a key requires only that provider’s runs and cleanup to finish. All run controls and evidence endpoints are shared across providers.",
   openaiKey:
-    "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Stop runs and wait for session cleanup before replacing or deleting the key. Model usage and OpenAI-hosted sandboxes are billed to this key. Local workers use Podman without a hosted sandbox charge. Prepaid runs and new credit purchases have been removed. Historical balances and receipts remain readable.",
+    "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Only OpenAI runs using this customer key and their cleanup block replacement or deletion. First saves, same-key validation, and runs using other providers do not block it. Model usage and OpenAI-hosted sandboxes are billed to this key. Local workers use Podman without a hosted sandbox charge. Prepaid runs and new credit purchases have been removed. Historical balances and receipts remain readable.",
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:
@@ -52,12 +52,26 @@ export const customerGuide = {
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-1440, maxCostCents?:1-100000}. maxCostCents is the approved total projected cost limit, including recorded spending, not an additional budget. Omit it to keep the current limit. It cannot decrease and must exceed recorded cost. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped or blocked runs with known cost, confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Fixed prepaid budgets cannot continue. Scope, assignment, counters, findings, evidence and recorded spending stay unchanged. The response contains continuation.maxCostCents; GET /runs/{id}/cost returns the effective budgetMicros and budgetKind=projected. Browser identities and target sign-in are fresh. A new request must use the current continuation number. No schedule is enabled.",
   cost: "GET /runs/{id}/cost reports model tokens, sandbox estimates, missing data and maxCostCents. The limit is a projected stop threshold, not a guaranteed spending cap. OpenAI bills model and sandbox usage to your key. Lux reconciles usage and requests cancellation when the threshold or time limit is reached. Delayed usage can exceed the threshold. Provider account/project spending controls remain important. Historical worker and prepaid charges keep their saved terms.",
   repairs:
-    "Enable Hexmix draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
+    "Enable draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
   reviewQueue:
-    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} returns open PRs and exact-commit visual evidence. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub. Automatic fixes remain the Hexmix pilot.",
+    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} returns open PRs and exact-commit visual evidence. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub.",
   launchDefaults:
-    'PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. Send {} to reset. These apply only to new agents created with POST /setup start:true; explicit agent fields win. Existing agents and guided creation keep their saved settings. Example command: api PUT /account/launch-defaults {"model":"gpt-6-luna","maxCostCents":25}.',
+    "PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. PATCH changes only supplied fields; model:null clears only the model. Send {} with PUT to reset all fields. The model is your account default model: every new agent that omits model uses it, from the API, MCP, web, Slack or Discord. Without one, new agents use gpt-6.2-sol. execution, maxMinutes and maxCostCents apply only to new agents created with POST /setup start:true. Explicit agent fields win. Existing agents keep their saved settings. Save a key for the model provider before a run starts. Example command: default-model claude-sonnet-5-5.",
+  modelSelection:
+    'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Existing agents and active runs retain their saved models.',
   operations: [
+    [
+      "GET",
+      "/models",
+      "read",
+      "List accepted model IDs, providers and estimated rates",
+    ],
+    [
+      "PATCH",
+      "/account/launch-defaults",
+      "write",
+      "Update only supplied launch defaults; model:null clears the default model without changing other preferences",
+    ],
     [
       "GET",
       "/runs/{id}/files",
@@ -176,13 +190,13 @@ export const customerGuide = {
       "GET",
       "/projects/{id}/repairs",
       "read",
-      "Read Hexmix fix settings, attempts, exact PR commits, and review links.",
+      "Read draft fix settings, attempts, exact PR commits, and review links.",
     ],
     [
       "PUT",
       "/projects/{id}/repairs",
       "credentials",
-      "Enable or disable Hexmix draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). At most three automatic attempts per project per day. Repository is gholtzap/hexmix.",
+      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). At most three automatic attempts per project per day. Required when enabled: repository (owner/name from the connected GitHub app). Optional: startScript (default dev), buildScript, checkScripts (default [test]), sourcePaths (default [src]).",
     ],
     [
       "POST",
@@ -323,6 +337,30 @@ export const customerGuide = {
       "/account/provider-keys/google",
       "credentials",
       "Remove the Google key after runs and cleanup finish",
+    ],
+    [
+      "GET",
+      "/account/provider-keys",
+      "read",
+      "List named billing keys and provider defaults; never returns secrets",
+    ],
+    [
+      "PUT",
+      "/account/provider-keys",
+      "credentials",
+      "Save or rename a billing key with {provider,id,name,apiKey?}. Omit apiKey to rename.",
+    ],
+    [
+      "DELETE",
+      "/account/provider-keys",
+      "credentials",
+      "Remove {provider,id} when its runs and cleanup have finished",
+    ],
+    [
+      "PUT",
+      "/account/provider-key-default",
+      "write",
+      "Set the default billing key with {provider,id}; existing runs retain their selected key",
     ],
     ["PUT", "/account/openai-key", "credentials", "Validate and save {apiKey}"],
     [

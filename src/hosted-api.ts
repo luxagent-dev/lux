@@ -1,4 +1,14 @@
 import {
+  ProviderKeyRequiredError,
+  providerKeyCatalog,
+  selectedProviderKey,
+  storedProviderKey,
+} from "./provider-key-storage.ts";
+import {
+  changeSavedProviderKey,
+  setDefaultProviderKey,
+} from "./account-provider-keys.ts";
+import {
   providerIdSchema,
   providerKeyStatus,
   changeProviderKey,
@@ -36,14 +46,20 @@ import {
 import { withLogContext } from "./operational-logs.ts";
 import { log } from "./operational-logs.ts";
 import { agentPatchSchema, agentCopySchema } from "./domain.ts";
-import { launchDefaults, launchDefaultsSchema } from "./launch-defaults.ts";
+import {
+  launchDefaults,
+  launchDefaultsSchema,
+  launchDefaultsPatchSchema,
+  patchLaunchDefaults,
+  withDefaultModel,
+} from "./launch-defaults.ts";
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { observe } from "./observability.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
-import { MODELS } from "./models.ts";
+import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
 import {
   reviewGithub,
   listReviews,
@@ -253,6 +269,7 @@ export function failure(error: unknown) {
   return Response.json(
     {
       ...(cause instanceof OpenAIKeyError ||
+      cause instanceof ProviderKeyRequiredError ||
       cause instanceof DatabaseMigrationError
         ? { code: cause.code }
         : {}),
@@ -520,6 +537,21 @@ async function handleHostedAPI(
     ensure(result.rowCount, "API token not found.", 404);
     return send({ revoked: true });
   }
+  if (path === "/api/account/provider-keys") {
+    if (method === "GET") return send(await providerKeyCatalog(store));
+    if (method === "PUT" || method === "DELETE")
+      return send(
+        await changeSavedProviderKey(
+          store,
+          await jsonBody(request, 2048),
+          method === "DELETE",
+        ),
+      );
+  }
+  if (path === "/api/account/provider-key-default" && method === "PUT")
+    return send(
+      await setDefaultProviderKey(store, await jsonBody(request, 256)),
+    );
   const providerKeyRoute = path.match(
     /^\/api\/account\/provider-keys\/(anthropic|google)$/,
   );
@@ -1080,7 +1112,10 @@ async function handleHostedAPI(
     const project = await store.get("project", repairProject);
     const settings = repairSettingsSchema.parse(await jsonBody(request));
     if (settings.enabled)
-      await validateRepairRepository(await repairGithub(store, settings));
+      await validateRepairRepository(
+        await repairGithub(store, settings),
+        settings.repository,
+      );
     await store.update("project", project.id, {
       repairSettings: settings,
       repairEnabledAt: settings.enabled
@@ -1197,6 +1232,7 @@ async function handleHostedAPI(
       activePage,
       usage,
       openaiKey,
+      launch,
     ] = await Promise.all([
       workspaceHistory(store, { kind: "project", pageSize: 100 }),
       workspaceHistory(store, { kind: "agent", pageSize: 100 }),
@@ -1205,13 +1241,18 @@ async function handleHostedAPI(
       workspaceHistory(store, { kind: "run", pageSize: 20, activeOnly: true }),
       usageLedger(store),
       openaiKeyStatus(store, selectedPaymentMethod()),
+      launchDefaults(store),
     ]);
     const projects = projectPage.items.map(
         ({ credentialNames: _credentialNames, ...project }) => project,
       ),
       agents = agentPage.items.map(
-        ({ latestRun: _latestRun, projectName: _projectName, ...agent }) =>
-          agent,
+        ({
+          latestRun: _latestRun,
+          projectName: _projectName,
+          projectOrigin: _projectOrigin,
+          ...agent
+        }) => agent,
       );
     const runs = [
       ...new Map(
@@ -1229,9 +1270,11 @@ async function handleHostedAPI(
       revision,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
+      defaultModel: launch.model || MODEL,
       prepaid: false,
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
+      billingKeys: (await providerKeyCatalog(store)).keys,
       providerKeys: {
         openai: openaiKey,
         anthropic: await providerKeyStatus(store, "anthropic"),
@@ -1274,7 +1317,24 @@ async function handleHostedAPI(
       ),
     );
   }
+  if (path === "/api/models" && method === "GET")
+    return send({
+      defaultModel: DEFAULT_MODEL,
+      models: MODEL_IDS.map((id) => ({
+        id,
+        name: MODELS[id].name,
+        provider: modelProvider(id),
+        rates: modelPrice(id),
+      })),
+    });
   if (path === "/api/account/launch-defaults") {
+    if (method === "PATCH") {
+      const patch = launchDefaultsPatchSchema.parse(await jsonBody(request));
+      return store.transaction(async () => {
+        await requireAccountNotDeleted(store);
+        return send(await patchLaunchDefaults(store, patch));
+      });
+    }
     if (method === "GET") return send(await launchDefaults(store));
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
@@ -1296,7 +1356,10 @@ async function handleHostedAPI(
             ...(raw as { agent?: object }).agent,
           },
         })
-      : validated;
+      : {
+          ...validated,
+          agent: await withDefaultModel(store, validated.agent),
+        };
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1322,6 +1385,12 @@ async function handleHostedAPI(
     );
     return store.transaction(async () => {
       guardLuxTestSchedule(await store.active(), input.agent);
+      if (input.agent.providerKeyId)
+        await selectedProviderKey(
+          store,
+          modelProvider(input.agent.model),
+          input.agent.providerKeyId,
+        );
       const projects = await store.list("project");
       const existing = input.reuseProject
         ? projects.find((project) => project.origin === input.project.origin)
@@ -1409,7 +1478,10 @@ async function handleHostedAPI(
             await store.list("project"),
           ),
         ));
-      const agentInput = { ...input.agent, projectId: project.id };
+      const agentInput = await withDefaultModel(store, {
+        ...input.agent,
+        projectId: project.id,
+      });
       validateAgentProject(agentInput, project);
       await validateTestAgent(store, agentInput);
       const agent =
@@ -1585,6 +1657,9 @@ async function handleHostedAPI(
           undefined,
           runSource,
           input.paymentMethod,
+          undefined,
+          undefined,
+          { id: input.providerKeyId, revision: input.providerKeyRevision },
         ),
         201,
       );
@@ -1593,7 +1668,8 @@ async function handleHostedAPI(
       (!id && method === "POST") ||
       (id && !agentMatch[2] && method === "PUT")
     ) {
-      const input = agentSchema.parse(await jsonBody(request));
+      const body = agentSchema.parse(await jsonBody(request));
+      const input = id ? body : await withDefaultModel(store, body);
       validateSchedule(input);
       ensure(
         !scheduleEnabled(input) || initialScheduleTime(input),
@@ -1615,6 +1691,12 @@ async function handleHostedAPI(
         const project = await store.get("project", input.projectId);
         await validateTestAgent(store, input);
         validateAgentProject(input, project);
+        if (input.providerKeyId)
+          await selectedProviderKey(
+            store,
+            modelProvider(input.model),
+            input.providerKeyId,
+          );
         if (id) {
           const current = await store.get("agent", id);
           const expected = request.headers.get("if-match");
@@ -1699,10 +1781,16 @@ async function handleHostedAPI(
       });
     }
     const selectedProvider = modelProvider(result.agent.model);
+    const keyChoice = input.providerKeyId ?? result.agent.providerKeyId;
     const openaiKey =
-      selectedProvider === "openai"
-        ? await openaiKeyStatus(store, paymentMethod)
-        : await providerKeyStatus(store, selectedProvider);
+      paymentMethod === "prepaid" && selectedProvider === "openai"
+        ? {
+            ...(await openaiKeyStatus(store, paymentMethod)),
+            id: "default",
+            name: "Lux",
+            revision: undefined,
+          }
+        : await storedProviderKey(store, selectedProvider, keyChoice);
     let modelError = "";
     if (openaiKey.configured && openaiKey.validated) {
       try {
@@ -1710,6 +1798,8 @@ async function handleHostedAPI(
           store,
           result.agent.model || MODEL,
           paymentMethod,
+          openaiKey.id,
+          openaiKey.revision,
         );
       } catch (error) {
         modelError =
@@ -1730,7 +1820,7 @@ async function handleHostedAPI(
           ? `${MODELS[result.agent.model || MODEL].name} is ready.`
           : paymentMethod === "prepaid"
             ? "Lux OpenAI access is unavailable."
-            : `Add and validate the account ${PROVIDERS[selectedProvider]} key before this run.`),
+            : `${PROVIDERS[selectedProvider]} billing key "${openaiKey.id}" is unavailable. Choose a saved, validated key in account settings.`),
     });
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
@@ -1778,6 +1868,15 @@ async function handleHostedAPI(
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
       model: result.agent.model || MODEL,
+      billingAccount: {
+        id: openaiKey.id,
+        revision: openaiKey.revision,
+        name: openaiKey.name,
+        provider: selectedProvider,
+        keys: (await providerKeyCatalog(store)).keys.filter(
+          (k) => k.provider === selectedProvider,
+        ),
+      },
       checks: result.checks,
       reservation: {
         minutes: reservation,

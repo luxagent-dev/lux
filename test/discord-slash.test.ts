@@ -5,6 +5,7 @@ import {
   discordSlashCommand,
   discordSlashCommands,
   discordSlashDefinition,
+  discordModelChoices,
 } from "../src/discord-slash.ts";
 import { immediateDiscordResponse } from "../src/discord-bot.ts";
 
@@ -23,9 +24,23 @@ test("typing /lux lists the main tasks and retains old command handling", () => 
   assert.equal(definition.name, "lux");
   assert.deepEqual(
     definition.options?.map((option) => option.name),
-    ["help", "run", "agents", "runs", "create", "launch", "command"],
+    [
+      "help",
+      "run",
+      "agents",
+      "runs",
+      "create",
+      "keys",
+      "key",
+      "default-key",
+      "models",
+      "model",
+      "default-model",
+      "launch",
+      "command",
+    ],
   );
-  assert.equal(discordSlashCommands.length, 27);
+  assert.equal(discordSlashCommands.length, 33);
   assert(
     definition.options?.every(
       (option) => option.type === ApplicationCommandOptionType.Subcommand,
@@ -75,4 +90,39 @@ test("native slash arguments use the existing command validation path", async ()
   assert.match(JSON.stringify(help.components), /Run an agent/);
   assert.match(JSON.stringify(help.components), /\/lux run/);
   assert.doesNotMatch(JSON.stringify(help.components), /\/lux configure/);
+});
+
+test("model autocomplete covers the catalog within Discord limits", () => {
+  assert.equal(discordModelChoices("").length, 25);
+  assert(
+    discordModelChoices("gemini-2.5-flash-lite").some(
+      (item) => item.value === "gemini-2.5-flash-lite",
+    ),
+  );
+  assert(
+    discordModelChoices("Claude Sonnet").some(
+      (item) => item.value === "claude-sonnet-5-5",
+    ),
+  );
+  assert.equal(discordModelChoices("not-a-model").length, 0);
+  assert.deepEqual(discordModelChoices("reset", true), [
+    { name: "Use Lux default", value: "reset" },
+  ]);
+  assert.equal(
+    discordSlashCommand(
+      options("launch", { target: "https://example.com", model: "gpt-6-luna" }),
+    ),
+    'launch https://example.com {"model":"gpt-6-luna"}',
+  );
+  assert.throws(
+    () =>
+      discordSlashCommand(
+        options("launch", {
+          target: "https://example.com",
+          model: "gpt-6-luna",
+          settings: '{"model":"gpt-6.2-sol"}',
+        }),
+      ),
+    /model/,
+  );
 });

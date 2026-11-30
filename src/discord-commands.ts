@@ -1,3 +1,5 @@
+import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
+import { modelCommandResult } from "./model-command.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
 import {
@@ -54,8 +56,9 @@ ${discordSlashCommands
   .map(({ name, description }) => `/lux ${name} — ${description}`)
   .join("\n")}
 
-One step: /lux command text:launch https://example.com {"model":"gpt-6-luna","maxCostCents":25}
+One step: /lux launch target:https://example.com model:gpt-6-luna
 Other actions: api METHOD /path JSON. Start a saved agent: run <name or ID>.
+Billing accounts: /lux keys, /lux key agent:<name> key:<alias>, /lux default-key provider:<provider> key:<alias>. Launch or run with key:<alias>.
 Use @Lux feed to read suggested fixes. Keep keys and passwords in Lux settings.`;
 
 const uuid = z.uuid();
@@ -293,6 +296,38 @@ export async function executeDiscordCommand(
         runId: run.id,
         card: { kind: "run", run },
       };
+    if (name === "keys" || name === "default-key") {
+      const keys = (
+        result as {
+          keys: {
+            provider: string;
+            id: string;
+            name: string;
+            isDefault: boolean;
+          }[];
+        }
+      ).keys;
+      return {
+        text: keys.length
+          ? keys
+              .map(
+                (k) =>
+                  `${k.provider}: ${safeText(k.name)} (${k.id})${k.isDefault ? " · default" : ""}`,
+              )
+              .join("\n")
+          : "No billing keys saved. Add one in Lux settings.",
+      };
+    }
+    if (name === "key") {
+      const agent = result as Agent;
+      return {
+        text: `${safeText(agent.name)} uses ${agent.providerKeyId ? `billing key ${agent.providerKeyId}` : "the provider default"} for future runs.`,
+      };
+    }
+    if (["models", "model", "default-model", "config"].includes(name)) {
+      const text = modelCommandResult(advanced.path, result);
+      if (text) return { text: safeText(text) };
+    }
     const json = JSON.stringify(result, null, 2);
     return {
       text: `Command completed.\n${safeText(json).slice(0, 2800)}${json.length > 2800 ? "\nUse the API or CLI for the full response." : ""}`,
@@ -591,6 +626,7 @@ export async function executeDiscordCommand(
     ensure(
       cleared.every((key) =>
         [
+          "providerKeyId",
           "cronExpression",
           "scheduleStartAt",
           "scheduleEndAt",
@@ -658,7 +694,7 @@ export async function executeDiscordCommand(
       ensure(nextRuns.length, "This schedule has no future run.");
       const confirmation = `apply-schedule ${current.id} ${JSON.stringify({ form: JSON.parse(formText), base, revision })}`;
       return {
-        text: `${scheduleFrequency(candidate)} · ${scheduleReviewZone(candidate)}\nTarget: ${safeText(project.origin)}\nPer run: ${candidate.maxMinutes} min; projected cost limit $${((candidate.maxCostCents || 0) / 100).toFixed(2)}. Final cost may exceed this limit.\nTo ${scheduleEnabled(current) ? "save" : "enable"}, send: ${confirmation}`,
+        text: `${scheduleFrequency(candidate)} · ${scheduleReviewZone(candidate)}\nTarget: ${safeText(project.origin)}\nPer run: ${candidate.maxMinutes} min; projected cost limit $${((candidate.maxCostCents || 0) / 100).toFixed(2)}. ${COST_LIMIT_NOTICE}\nTo ${scheduleEnabled(current) ? "save" : "enable"}, send: ${confirmation}`,
         card: {
           kind: "schedule-review",
           review: {

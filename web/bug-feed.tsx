@@ -1,11 +1,25 @@
 import { FindingReports, type BugFeedItem } from "./finding-reports.tsx";
 import { failureSurface } from "../src/finding-reading.ts";
-import type { ReactNode } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
-import type { RequestFn, RunSummary } from "./model.ts";
+import { IconMagnifierOutline18 as MagnifyingGlassIcon } from "nucleo-ui-essential-outline-18";
+import type { RequestFn } from "./model.ts";
+
+export type FixFeedView = {
+  query: string;
+  site: string;
+  page: number;
+  status: "needs_review" | "reviewed";
+};
+export const initialFixFeedView: FixFeedView = {
+  query: "",
+  site: "",
+  page: 1,
+  status: "needs_review",
+};
 
 export type BugFeedResult = {
   items: BugFeedItem[];
@@ -13,34 +27,54 @@ export type BugFeedResult = {
   pageSize: number;
   projects?: { id: string; name: string; origin: string }[];
 };
+type FeedState =
+  | { state: "loading"; key: string; projects?: BugFeedResult["projects"] }
+  | { state: "ready" | "refreshing"; key: string; feed: BugFeedResult }
+  | {
+      state: "error";
+      key: string;
+      message: string;
+      projects?: BugFeedResult["projects"];
+    };
+function feedProjects(value: FeedState) {
+  return "feed" in value ? value.feed.projects : value.projects;
+}
+function beginFeedRequest(value: FeedState, key: string): FeedState {
+  return value.key === key && "feed" in value
+    ? { state: "refreshing", key, feed: value.feed }
+    : { state: "loading", key, projects: feedProjects(value) };
+}
 export function BugFeed({
   request,
-  search,
-  projectId,
+  view,
+  setView,
   revision,
   empty,
   initialFeed,
 }: {
   request: RequestFn;
-  search: string;
-  projectId: string;
+  view: FixFeedView;
+  setView: Dispatch<SetStateAction<FixFeedView>>;
   revision?: string;
-  runs: RunSummary[];
   empty?: ReactNode;
   initialFeed?: BugFeedResult;
 }) {
-  const [feed, setFeed] = useState<BugFeedResult | undefined>(initialFeed);
-  const [page, setPage] = useState(1);
-  const [retry, setRetry] = useState(0);
-  const [error, setError] = useState("");
-  const [query, setQuery] = useState(search);
-  const [site, setSite] = useState(projectId);
-  const [showSearch, setShowSearch] = useState(false);
-  const [status, setStatus] = useState<"needs_review" | "reviewed">(
-    "needs_review",
+  const { query, site, page, status } = view;
+  const key = JSON.stringify([query, site, page, status]);
+  const [response, setResponse] = useState<FeedState>(() =>
+    initialFeed && !query && !site && page === 1 && status === "needs_review"
+      ? { state: "ready", key, feed: initialFeed }
+      : { state: "loading", key },
   );
+  const feed =
+    response.key === key && "feed" in response ? response.feed : undefined;
+  const error =
+    response.key === key && response.state === "error" ? response.message : "";
+  const projects = feedProjects(response);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let current = true;
+    setResponse((value) => beginFeedRequest(value, key));
     const timer = window.setTimeout(() => {
       void request<BugFeedResult>("/api/findings/search", "POST", {
         actionableOnly: true,
@@ -51,26 +85,28 @@ export function BugFeed({
         pageSize: 20,
       })
         .then((value) => {
-          if (current) {
-            setFeed(value);
-            setError("");
-          }
+          if (current) setResponse({ state: "ready", key, feed: value });
         })
         .catch((cause) => {
           if (current)
-            setError(
-              cause instanceof Error ? cause.message : "Could not load fixes.",
-            );
+            setResponse((value) => ({
+              state: "error",
+              key,
+              projects: feedProjects(value),
+              message:
+                cause instanceof Error
+                  ? cause.message
+                  : "Could not load fixes.",
+            }));
         });
     }, 200);
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [request, query, site, status, revision, page, retry]);
-  function filter(change: () => void) {
-    setPage(1);
-    change();
+  }, [request, query, site, status, revision, page, retry, key]);
+  function filter(change: Partial<FixFeedView>) {
+    setView((current) => ({ ...current, ...change, page: 1 }));
   }
   return (
     <section
@@ -90,7 +126,7 @@ export function BugFeed({
               type="button"
               key={key}
               aria-pressed={status === key}
-              onClick={() => filter(() => setStatus(key))}
+              onClick={() => filter({ status: key })}
             >
               {label}
             </button>
@@ -100,39 +136,30 @@ export function BugFeed({
           <Select
             aria-label="Filter by site"
             value={site || null}
-            onValueChange={(value) =>
-              filter(() => setSite(String(value || "")))
-            }
+            onValueChange={(value) => filter({ site: String(value || "") })}
             placeholder="All sites"
             items={{
               "": "All sites",
               ...Object.fromEntries(
-                (feed?.projects || []).map((p) => [
+                (projects || []).map((p) => [
                   p.id,
                   failureSurface(p.origin).label.replace(/\/$/, ""),
                 ]),
               ),
             }}
           />
-          <Button
-            variant="ghost"
-            onClick={() => setShowSearch((value) => !value)}
-            aria-expanded={showSearch}
-          >
-            Search
-          </Button>
+          <div className="search-field">
+            <MagnifyingGlassIcon />
+            <Input
+              type="search"
+              aria-label="Search fixes"
+              placeholder="Search fixes or URLs"
+              value={query}
+              onValueChange={(value) => filter({ query: value })}
+            />
+          </div>
         </div>
       </div>
-      {showSearch ? (
-        <Input
-          type="search"
-          autoFocus
-          aria-label="Search fixes"
-          placeholder="Search fixes or URLs"
-          value={query}
-          onValueChange={(value) => filter(() => setQuery(value))}
-        />
-      ) : null}
       {error ? (
         <div role="alert">
           <p>{error}</p>
@@ -160,7 +187,9 @@ export function BugFeed({
           <Button
             variant="secondary"
             disabled={page === 1}
-            onClick={() => setPage((value) => value - 1)}
+            onClick={() =>
+              setView((current) => ({ ...current, page: current.page - 1 }))
+            }
           >
             Previous
           </Button>
@@ -170,7 +199,9 @@ export function BugFeed({
           <Button
             variant="secondary"
             disabled={page * feed.pageSize >= feed.total}
-            onClick={() => setPage((value) => value + 1)}
+            onClick={() =>
+              setView((current) => ({ ...current, page: current.page + 1 }))
+            }
           >
             Next
           </Button>

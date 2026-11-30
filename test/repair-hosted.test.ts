@@ -76,9 +76,9 @@ test(
               },
             ],
           };
-        else if (path === "/repos/gholtzap/hexmix")
+        else if (path === "/repos/acme/shop")
           data = {
-            full_name: "gholtzap/hexmix",
+            full_name: "acme/shop",
             private: false,
             default_branch: "main",
             permissions: { push: true },
@@ -110,13 +110,27 @@ test(
       );
       const project = await store.insert(
         "project",
-        projectSchema.parse({ origin: "https://hexmix.app" }),
+        projectSchema.parse({
+          origin: "https://shop.example",
+          credentialEnv: "LUX_TARGET_SHOP_TOKEN",
+          mcps: [
+            {
+              name: "inbox",
+              url: "https://mcp.example/mcp",
+              credentialEnv: "LUX_TARGET_INBOX_TOKEN",
+              tools: ["read"],
+            },
+          ],
+        }),
       );
       const agent = await store.insert(
         "agent",
         agentSchema.parse({
           mode: "first",
           projectId: project.id,
+          execution: "local_worker",
+          apiCredentials: ["Shop admin"],
+          inputFiles: [randomUUID()],
           maxMinutes: 5,
           maxActions: 40,
         }),
@@ -165,6 +179,7 @@ test(
             "PUT",
             {
               enabled: true,
+              repository: "acme/shop",
               installationId: 42,
               maxMinutes: 5,
               maxCostCents: 50,
@@ -178,6 +193,7 @@ test(
         (
           await request(`/projects/${project.id}/repairs`, "PUT", {
             enabled: true,
+            repository: "acme/shop",
             installationId: 42,
             maxMinutes: 5,
             maxCostCents: 50,
@@ -193,6 +209,7 @@ test(
         (
           await request(`/projects/${project.id}/repairs`, "PUT", {
             enabled: true,
+            repository: "acme/shop",
             installationId: 42,
             maxMinutes: 6,
             maxCostCents: 50,
@@ -250,6 +267,13 @@ test(
       assert.equal(repair.snapshot.agent.maxMinutes, 6);
       assert.equal(repair.snapshot.agent.maxCostCents, 50);
       assert.equal(repair.repair!.baseSha, base);
+      // Fix runs execute repository code, so they get the hosted sandbox and no secrets.
+      assert.equal(repair.execution, "openai_hosted");
+      assert.equal(repair.snapshot.agent.execution, "openai_hosted");
+      assert.equal(repair.snapshot.agent.apiCredentials, undefined);
+      assert.equal(repair.snapshot.agent.inputFiles, undefined);
+      assert.equal(repair.snapshot.project.credentialEnv, "");
+      assert.deepEqual(repair.snapshot.project.mcps, []);
       assert.equal(repair.model, "gpt-6.2-sol");
       assert(repair.prompts!.explore.includes("fix one confirmed bug"));
       assert.equal(
@@ -329,7 +353,7 @@ test(
         state: "completed",
         repairResult: {
           number: 123,
-          url: "https://github.com/gholtzap/hexmix/pull/123",
+          url: "https://github.com/acme/shop/pull/123",
           commit,
           state: "draft",
         },

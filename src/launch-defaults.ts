@@ -11,6 +11,19 @@ export const launchDefaultsSchema = z
     maxCostCents: z.number().int().min(1).max(100000).optional(),
   })
   .strict();
+export const launchDefaultsPatchSchema = launchDefaultsSchema.extend({
+  model: z.enum(MODEL_IDS).nullable().optional(),
+});
+export async function patchLaunchDefaults(
+  store: PostgresStore,
+  input: z.infer<typeof launchDefaultsPatchSchema>,
+) {
+  const result = await store.query(
+    "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,jsonb_strip_nulls($2::jsonb)) ON CONFLICT(owner) DO UPDATE SET settings=jsonb_strip_nulls(lux_launch_defaults.settings || $2::jsonb) RETURNING settings",
+    [store.owner, JSON.stringify(input)],
+  );
+  return launchDefaultsSchema.parse(result.rows[0].settings);
+}
 export async function launchDefaults(store: PostgresStore) {
   return launchDefaultsSchema.parse(
     (
@@ -20,4 +33,13 @@ export async function launchDefaults(store: PostgresStore) {
       )
     ).rows[0]?.settings || {},
   );
+}
+// New agents that omit a model use the account default model.
+export async function withDefaultModel<T extends { model?: unknown }>(
+  store: PostgresStore,
+  agent: T,
+): Promise<T> {
+  if (agent.model !== undefined) return agent;
+  const { model } = await launchDefaults(store);
+  return model ? { ...agent, model } : agent;
 }

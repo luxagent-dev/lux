@@ -105,12 +105,7 @@ export function Reviews({
       .then((value) => {
         if (current) {
           setRepositories(value.repositories);
-          setRepository(
-            value.repositories.find((r) => r.full_name === "gholtzap/hexmix")
-              ?.full_name ||
-              value.repositories[0]?.full_name ||
-              "",
-          );
+          setRepository(value.repositories[0]?.full_name || "");
           setMore(value.hasMore);
         }
       })

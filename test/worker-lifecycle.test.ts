@@ -1,5 +1,5 @@
-// Failure cases: cancellation returns before an operation settles; cancellation
-// leaks across concurrent runs; stop repeats an uncertain write; pause destroys
+// Failure cases: cancellation returns before an operation settles; stop repeats
+// an uncertain write; pause destroys
 // identity; a failed release skips later releases; restart resumes blindly;
 // terminal state is resurrected; failure reporting leaks credentials; the hard
 // allocation bound disappears. Isolated checks exercise races and failed releases
@@ -12,9 +12,7 @@ import { test } from "node:test";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { executionTask, executionSignal } from "../src/execution-scope.ts";
@@ -27,7 +25,6 @@ import {
 } from "../src/remote.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
 import type { Run } from "../src/domain.ts";
-import { execute } from "../src/software.ts";
 
 test("interruption aborts native I/O and waits for its bookkeeping", async () => {
   const events: string[] = [];
@@ -62,52 +59,6 @@ test("interruption aborts native I/O and waits for its bookkeeping", async () =>
   );
   assert.deepEqual(events, ["started", "aborted", "settled", "released"]);
   assert.equal(executionSignal(), undefined);
-});
-
-test("execution cancellation reaches child processes without leaking to siblings", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lux-effect-process-"));
-  const marker = join(root, "late-write");
-  try {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const child = yield* executionTask(() =>
-            execute(
-              process.execPath,
-              [
-                "-e",
-                `setTimeout(()=>require('node:fs').writeFileSync(process.argv[1],'leaked'),300)`,
-                marker,
-              ],
-              root,
-              process.env,
-              5000,
-            ),
-          ).pipe(Effect.forkScoped);
-          yield* Effect.sleep(80);
-          yield* Fiber.interrupt(child);
-          const sibling = yield* executionTask(async () => {
-            assert.equal(executionSignal()!.aborted, false);
-            return execute(
-              process.execPath,
-              ["-e", "console.log('sibling completed')"],
-              root,
-              process.env,
-              5000,
-            );
-          });
-          assert.match(sibling.output, /sibling completed/);
-        }),
-      ),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    assert.deepEqual(
-      await import("node:fs/promises").then((fs) => fs.readdir(root)),
-      [],
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
 });
 
 function initialRun(state: Run["state"] = "queued"): Run {

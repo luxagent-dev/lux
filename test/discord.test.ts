@@ -29,6 +29,34 @@ const agentId = "11111111-1111-4111-8111-111111111111",
   projectId = "22222222-2222-4222-8222-222222222222",
   runId = "33333333-3333-4333-8333-333333333333";
 
+// A newly accepted run has no report yet. It must not claim work has started.
+test("queued Discord run cards describe waiting and retain the Stop action", () => {
+  const agent = {
+    ...createInput("https://target.test | Docs | Check the docs").agent,
+    mode: "vanilla" as const,
+    id: agentId,
+    projectId,
+    createdAt: new Date().toISOString(),
+  };
+  const run = {
+    id: runId,
+    agentId,
+    state: "queued",
+    snapshot: { agent, project: { origin: "https://target.test" } },
+    createdAt: new Date().toISOString(),
+  } as RunReport["run"];
+  const output = JSON.stringify(
+    discordMessageResponse(
+      { text: "", card: { kind: "run", run } },
+      "https://lux.test",
+      "queued-ack",
+    ),
+  );
+  assert.match(output, /Waiting to start/);
+  assert(!output.includes("working on the assignment"));
+  assert.match(output, new RegExp(`lux:stop:${runId}`));
+});
+
 // Protocol failures: a long result exceeds Discord's plain-message limit,
 // components lack their required flag, or replies can ping other users.
 test("connected command replies carry long results in native components", () => {
@@ -844,7 +872,10 @@ test("Compact agent reviews show limits and keep settings as a receipt-bearing c
   assert(!json.includes("### Start"));
   assert.match(json, /15 minutes/);
   assert.match(json, /0.25/);
-  assert.match(json, /Final cost may exceed this limit/);
+  assert.match(
+    json,
+    /Lux stops the run at this cost[.] Late usage can add more[.]/,
+  );
   assert.match(json, /Start run/);
   assert.match(json, /Advanced settings/);
   assert(!json.includes('"label":"Cancel"'));

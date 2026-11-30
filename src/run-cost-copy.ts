@@ -1,5 +1,7 @@
 export const COST_LIMIT_LABEL = "Projected cost limit";
-export const COST_LIMIT_NOTICE = "Final cost may exceed this limit.";
+export const COST_LIMIT_STOP = "Lux stops the run at this cost.";
+export const COST_LIMIT_OVERAGE = "Late usage can add more.";
+export const COST_LIMIT_NOTICE = `${COST_LIMIT_STOP} ${COST_LIMIT_OVERAGE}`;
 
 export function runDuration(minutes: number) {
   const hours = Math.floor(minutes / 60);

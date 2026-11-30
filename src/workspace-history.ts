@@ -190,7 +190,8 @@ const findingSummary = `jsonb_strip_nulls(jsonb_build_object(
   'resolution',h.data->'resolution','fixRunId',h.data->'fixRunId','fixedAt',h.data->'fixedAt'))`;
 const decorateRun = (data: Record<string, unknown>) =>
   data.regression
-    ? { ...data, regressionResult: regressionOutcome(data as unknown as Run) }
+    ? // SAFETY: data is a Postgres JSON row with Run-shaped fields; cast for regressionOutcome
+      { ...data, regressionResult: regressionOutcome(data as unknown as Run) }
     : data;
 
 // Each traversal has an insertion watermark. Pages have bounded rows and bytes;
@@ -253,15 +254,19 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
       latest.map((row) => [row.summary.agentId, decorateRun(row.summary)]),
     );
     const projects = await store.query(
-      "SELECT id::text,data->>'name' name FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
+      "SELECT id::text,data->>'name' name,data->>'origin' origin FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
       [store.owner, [...new Set(rows.map((row) => row.data.projectId))]],
     );
     const names = new Map(
       projects.rows.map((project) => [project.id, project.name]),
     );
+    const origins = new Map(
+      projects.rows.map((project) => [project.id, project.origin]),
+    );
     for (const row of rows)
       row.data = {
         ...row.data,
+        projectOrigin: origins.get(row.data.projectId),
         projectName: names.get(row.data.projectId),
         ...(byAgent.has(row.data.id)
           ? { latestRun: byAgent.get(row.data.id) }

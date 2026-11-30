@@ -70,7 +70,7 @@ export async function enqueueRepairFeedback(store: PostgresStore) {
     const project = await store.get("project", run.snapshot.project.id);
     if (!project.repairSettings?.enabled) continue;
     const api = await repairGithub(store, project.repairSettings);
-    const prefix = "/repos/gholtzap/hexmix";
+    const prefix = `/repos/${run.repair.repository}`;
     const pr = await api(prefix + `/pulls/${run.repairResult.number}`);
     if (pr.state !== "open" || pr.head.sha !== run.repairResult.commit)
       continue;

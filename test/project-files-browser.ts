@@ -1,3 +1,4 @@
+import { openManualAgentEditor } from "./agent-actions.ts";
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
@@ -96,7 +97,7 @@ try {
         }),
       );
       await page.goto(app.origin + "/#agents");
-      await page.locator("#new-agent").click();
+      await openManualAgentEditor(page);
       const task = page.locator("#editor").getByLabel("What should Lux test?");
       await task.fill("Import both customers and export their rows.");
       await page
