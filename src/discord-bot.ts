@@ -54,6 +54,14 @@ import {
   discordSlashDefinition,
   discordModelChoices,
 } from "./discord-slash.ts";
+import {
+  autocompleteChoices,
+  discordSuggestions,
+  suggestionChoicesSchema,
+  suggestionKind,
+  suggestionRequestSchema,
+} from "./discord-suggestions.ts";
+import type { SuggestionRequest } from "./discord-suggestions.ts";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
 export const discordConfigSchema = z.object({
@@ -94,6 +102,28 @@ export function allowedMessage(
     message.author.id === config.userId &&
     !message.author.bot
   );
+}
+// The owner token answers only the configured owner in the configured channel.
+// Everyone else in a server is answered from the Lux account linked to them.
+export function autocompleteSource(
+  config: { guildId: string; channelId: string; userId: string },
+  interaction: {
+    guildId: string | null;
+    channelId: string | null;
+    parentId?: string | null;
+    user: { id: string; bot: boolean };
+  },
+) {
+  if (!interaction.guildId || !interaction.channelId || interaction.user.bot)
+    return null;
+  return allowedMessage(config, {
+    guildId: interaction.guildId,
+    channelId: interaction.channelId,
+    parentId: interaction.parentId,
+    author: interaction.user,
+  })
+    ? "owner"
+    : "connected";
 }
 export function connectedMention(
   config: {
@@ -353,6 +383,44 @@ export async function runDiscordBot() {
   function wake() {
     wakeRequested = true;
     runTick();
+  }
+  // Suggestions for a connected user come from their linked account only.
+  async function chatSuggestions(
+    suggestion: SuggestionRequest,
+    messageId: string,
+    identity: { userId: string; workspaceId: string; channelId: string },
+  ) {
+    const body = JSON.stringify({
+      kind: "discord",
+      ...identity,
+      messageId,
+      mode: "suggest",
+      suggestion,
+    });
+    const timestamp = String(Date.now());
+    const response = await fetch(
+      `${config.origin}/api/integrations/discord/runs`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-lux-timestamp": timestamp,
+          "x-lux-signature": signDiscordAction(body, timestamp, config.token),
+        },
+        body,
+        redirect: "error",
+        signal: AbortSignal.timeout(2500),
+      },
+    );
+    const data = await response.json();
+    if (!response.ok)
+      throw new LuxRequestError(
+        response.status,
+        typeof data.error === "string"
+          ? safeText(data.error)
+          : "Lux could not load suggestions.",
+      );
+    return suggestionChoicesSchema.parse(data.choices);
   }
   async function chatAction(
     action: {
@@ -618,16 +686,59 @@ export async function runDiscordBot() {
     if (interaction.isAutocomplete() && interaction.commandName === "lux") {
       try {
         const focused = interaction.options.getFocused(true);
+        const subcommand = interaction.options.getSubcommand();
+        if (focused.name === "model") {
+          await interaction.respond(
+            discordModelChoices(
+              String(focused.value),
+              subcommand === "default-model",
+            ),
+          );
+          return;
+        }
+        const source = autocompleteSource(config, {
+          guildId: interaction.guildId,
+          channelId: interaction.channelId,
+          parentId: interaction.channel?.isThread()
+            ? interaction.channel.parentId
+            : undefined,
+          user: interaction.user,
+        });
+        const provider = interaction.options.getString("provider");
+        const request = suggestionKind(subcommand, focused.name)
+          ? suggestionRequestSchema.safeParse({
+              subcommand,
+              option: focused.name,
+              query: String(focused.value).slice(0, 200),
+              ...(subcommand === "default-key"
+                ? {
+                    provider: ["openai", "anthropic", "google"].includes(
+                      provider || "",
+                    )
+                      ? provider
+                      : null,
+                  }
+                : {}),
+            })
+          : undefined;
         await interaction.respond(
-          focused.name === "model"
-            ? discordModelChoices(
-                String(focused.value),
-                interaction.options.getSubcommand() === "default-model",
+          source && request?.success
+            ? await autocompleteChoices(
+                () =>
+                  source === "owner"
+                    ? discordSuggestions(api, request.data)
+                    : chatSuggestions(request.data, interaction.id, {
+                        userId: interaction.user.id,
+                        workspaceId: interaction.guildId!,
+                        channelId: interaction.channelId,
+                      }),
+                (error) => log.error("Discord suggestions failed", error),
               )
             : [],
         );
       } catch (error) {
-        log.error("Discord model autocomplete failed", error);
+        log.error("Discord autocomplete failed", error);
+        await interaction.respond([]).catch(() => undefined);
       }
       return;
     }
