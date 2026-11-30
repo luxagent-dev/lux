@@ -1,6 +1,6 @@
 import { discordReceiptId } from "./discord-receipts.ts";
 import { discordFindingCopy } from "./discord-finding-presentation.ts";
-import { discordRunOutcome } from "./discord-run-outcome.ts";
+import { discordRunOutcome, discordRunFailure } from "./discord-run-outcome.ts";
 import { runFinished } from "./run-transitions.ts";
 import {
   scheduleFrequency,
@@ -632,7 +632,9 @@ export function renderDiscord(
                   `${Number.isFinite(Date.parse(event.createdAt)) ? `<t:${Math.floor(Date.parse(event.createdAt) / 1000)}:t>` : "Time unavailable"} · ${clean(event.message, 240)}`,
               )
               .join("\n")
-          : "No recorded activity yet.",
+          : finishedRun(view.run)
+            ? "No activity was recorded."
+            : "No recorded activity yet.",
       ),
     );
     if (view.total > 8)
@@ -716,11 +718,7 @@ export function renderDiscord(
         ),
       );
     } else if (failure) {
-      card.addTextDisplayComponents(
-        text(
-          `**${clean(run.error || run.stopReason || "The run ended before it could finish.", 700)}**`,
-        ),
-      );
+      card.addTextDisplayComponents(text(clean(discordRunFailure(run), 700)));
       const saved = report?.findings.length;
       const outstanding = report?.resources.filter(
         (r) => r.state !== "complete",
@@ -728,13 +726,22 @@ export function renderDiscord(
       if (saved !== undefined)
         card.addTextDisplayComponents(
           text(
-            `${saved} saved ${saved === 1 ? "finding" : "findings"}.${outstanding ? `\n${outstanding} resources outstanding.` : ""}`,
+            [
+              ...(report?.events && !recordedRunActivity(report.events).length
+                ? ["No activity was recorded."]
+                : []),
+              saved
+                ? `${saved} saved ${saved === 1 ? "finding" : "findings"}.`
+                : "No findings were saved.",
+              ...(outstanding ? [`${outstanding} resources outstanding.`] : []),
+            ].join("\n"),
           ),
         );
       card.addActionRowComponents(
         row(
           button("Review retry", `agent:${run.agentId}`, ButtonStyle.Primary),
           ...(saved ? [button("Open findings", `findings:${run.id}:0`)] : []),
+          link("View report", `${origin}/#run/${run.id}`),
         ),
       );
     } else if (run.state === "blocked") {
@@ -913,7 +920,7 @@ export function renderDiscord(
       actions.push(
         button("Run again", `start:${run.agentId}`, ButtonStyle.Primary),
       );
-    card.addActionRowComponents(row(...actions));
+    if (!failure || verification) card.addActionRowComponents(row(...actions));
     for (const f of (ended && !compactComplete && !failure && !verification
       ? bugs
       : []
