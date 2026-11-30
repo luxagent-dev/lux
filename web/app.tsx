@@ -1161,6 +1161,7 @@ export function Dashboard({
                 setPreflightAgent("");
                 setNotice("");
               }}
+              queued={() => void refresh()}
             />
           </DeferredContent>
         ) : null}
@@ -1777,7 +1778,9 @@ function AgentRow({
         </Link>
         <div className="agent-list-meta">
           <span>{site}</span>
-          {run ? (
+          {agent.queuedStart ? (
+            <span>Waiting for {agent.queuedStart.waitingForAgentName}</span>
+          ) : run ? (
             <StatusBadge value={run.regressionResult || run.state} />
           ) : (
             <span>Not started</span>
@@ -1916,8 +1919,35 @@ function AgentView({
           />
         </div>
       </div>
+      {agent.queuedStart ? (
+        <Banner
+          id="queued-start"
+          className="agent-detail-banner"
+          title={`Waiting for ${agent.queuedStart.waitingForAgentName} to finish`}
+          description="This run starts automatically after that."
+          action={
+            <Button
+              variant="secondary"
+              onClick={() =>
+                void act(() =>
+                  request(`/api/agents/${id}/queued-start`, "DELETE"),
+                )
+              }
+            >
+              Cancel
+            </Button>
+          }
+        />
+      ) : agent.queuedStartError ? (
+        <Banner
+          className="agent-detail-banner"
+          variant="alert"
+          title={agent.queuedStartError}
+        />
+      ) : null}
       {agent.scheduleDisabledReason ? (
         <Banner
+          className="agent-detail-banner"
           variant="alert"
           title={`Schedule disabled: ${agent.scheduleDisabledReason}`}
         />

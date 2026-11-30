@@ -8,6 +8,11 @@ import { hostedAPI } from "./hosted-api.ts";
 import { database, PostgresStore } from "./postgres.ts";
 
 const uuid = z.uuid();
+const queuedResponse = z.object({
+  queued: z.literal(true),
+  agentId: uuid,
+  message: z.string(),
+});
 export type ChatRunInput = {
   kind: "slack" | "discord";
   userId: string;
@@ -187,6 +192,20 @@ export async function startChatRun(
       [owner, key],
     );
     if (prior.rowCount) {
+      const waiting = queuedResponse.safeParse(prior.rows[0]!.response);
+      if (waiting.success) {
+        ensure(
+          waiting.data.agentId === agentId,
+          "This request already started another agent. Ask Lux again.",
+          409,
+        );
+        return {
+          waiting: waiting.data.message,
+          link: `${appOrigin()}/#agent/${agentId}`,
+          replayed: true,
+          connected,
+        };
+      }
       const run = z.object({ id: uuid }).parse(prior.rows[0]!.response);
       const existing = await store.get("run", run.id);
       ensure(
@@ -245,6 +264,15 @@ export async function startChatRun(
       store,
     );
     ensure(response.ok, "Lux could not start this run.", response.status);
+    if (response.status === 202) {
+      const waiting = queuedResponse.parse(await response.json());
+      return {
+        waiting: waiting.message,
+        link: `${appOrigin()}/#agent/${agentId}`,
+        replayed: response.headers.has("Idempotency-Replayed"),
+        connected,
+      };
+    }
     const run = z.object({ id: uuid }).parse(await response.json());
     return {
       runId: run.id,

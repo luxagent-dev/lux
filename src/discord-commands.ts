@@ -85,6 +85,31 @@ export function mentionCommand(content: string, applicationId: string) {
   );
   return match ? match[1]!.trim() : null;
 }
+// A start request returns a run, or a start waiting for an overlapping run.
+export function startResult(
+  path: string,
+  result: unknown,
+): { run: Run } | { waiting: string; agentId: string } | undefined {
+  const body = result as {
+    run?: Run;
+    queuedStart?: { message: string; agentId: string };
+    queued?: boolean;
+    message?: string;
+    agentId?: string;
+  };
+  if (path === "/setup" || /^\/agents\/[^/]+\/copy$/.test(path)) {
+    if (body.queuedStart)
+      return {
+        waiting: body.queuedStart.message,
+        agentId: body.queuedStart.agentId,
+      };
+    return body.run ? { run: body.run } : undefined;
+  }
+  if (!/^\/agents\/[^/]+\/runs$/.test(path)) return undefined;
+  if (body.queued && body.message && body.agentId)
+    return { waiting: body.message, agentId: body.agentId };
+  return { run: result as Run };
+}
 export function createInput(argument: string) {
   const parts = argument.split("|");
   ensure(parts.length >= 3, "Use create <URL> | <agent name> | <task>.");
@@ -283,13 +308,12 @@ export async function executeDiscordCommand(
       advanced.body,
       key("advanced"),
     );
-    const run =
-      advanced.path === "/setup" ||
-      /^\/agents\/[^/]+\/copy$/.test(advanced.path)
-        ? (result as { run?: Run }).run
-        : /^\/agents\/[^/]+\/runs$/.test(advanced.path)
-          ? (result as Run)
-          : undefined;
+    const started = startResult(advanced.path, result);
+    if (started && "waiting" in started)
+      return {
+        text: `${started.waiting}\n${api.origin}/#agent/${started.agentId}`,
+      };
+    const run = started?.run;
     if (run)
       return {
         text: `Run queued.\n${api.origin}/#run/${run.id}`,
@@ -773,12 +797,18 @@ export async function executeDiscordCommand(
   }
   if (name === "start") {
     const target = uuid.parse(argument);
-    const run = await api.request<Run>(
+    const started = startResult(
       `/agents/${target}/runs`,
-      "POST",
-      {},
-      key("run"),
-    );
+      await api.request<unknown>(
+        `/agents/${target}/runs`,
+        "POST",
+        {},
+        key("run"),
+      ),
+    )!;
+    if ("waiting" in started)
+      return { text: `${started.waiting}\n${api.origin}/#agent/${target}` };
+    const run = started.run;
     return {
       text: `Run accepted: ${run.id}\nState: ${run.state}. I will post the final results here.\n${api.origin}/#run/${run.id}`,
       runId: run.id,

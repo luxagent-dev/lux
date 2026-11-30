@@ -12,7 +12,7 @@ import { database, PostgresStore } from "./postgres.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { AgentsAPI } from "./provider.ts";
-import { enqueueScheduled } from "./hosted-runs.ts";
+import { enqueueScheduled, startQueuedRun } from "./hosted-runs.ts";
 import { ensure, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
@@ -174,6 +174,19 @@ async function dispatchCurrent(
       await enqueueScheduled(store, row.id);
     } catch {
       // A database failure leaves this schedule due for the next dispatch.
+    }
+  }
+  const waiting = startWork
+    ? await pool.query(
+        "SELECT owner,id FROM lux_records WHERE kind='agent' AND data ? 'queuedStart' ORDER BY data#>>'{queuedStart,requestedAt}',sequence LIMIT 20",
+      )
+    : { rows: [] };
+  for (const row of waiting.rows) {
+    if (Date.now() - started > 10000) break;
+    try {
+      await startQueuedRun(new PostgresStore(row.owner), row.id);
+    } catch (error) {
+      log.error("A queued start needs another attempt.", error);
     }
   }
   if (startWork) {

@@ -84,6 +84,7 @@ export function requiredScope(
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
   if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))
     return "credentials";
+  if (path.endsWith("/queued-start")) return "run";
   if (method === "DELETE" || path.endsWith("/cleanup")) return "cleanup";
   if (
     /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$/.test(

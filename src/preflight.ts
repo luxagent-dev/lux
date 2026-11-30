@@ -31,9 +31,9 @@ export async function preflight(
   const project = await store.get("project", agent.projectId);
   const active = await store.active();
   const selfTestActive = activeLuxTest(active);
-  const conflict = active.find(
-    (run) =>
-      run.agentId === agentId || scopeOverlap({ agent, project }, run.snapshot),
+  const ownRun = active.find((run) => run.agentId === agentId);
+  const overlapping = active.find((run) =>
+    scopeOverlap({ agent, project }, run.snapshot),
   );
   const credentialNames = [
     ...(agent.apiCredentials || []).map((name) => `api:${name}`),
@@ -132,12 +132,15 @@ export async function preflight(
     },
     {
       label: "Run conflict",
-      status: selfTestActive || conflict ? "fail" : "pass",
+      status:
+        selfTestActive || ownRun ? "fail" : overlapping ? "warning" : "pass",
       detail: selfTestActive
         ? "A Lux test run is active. Wait for it to end before starting another run."
-        : conflict
-          ? `${conflict.snapshot.agent.name} has unfinished run ${conflict.id}. Stop that run or narrow the assignment.`
-          : "No overlapping active run was found.",
+        : ownRun
+          ? `This agent has unfinished run ${ownRun.id}. Stop that run or wait for it to end.`
+          : overlapping
+            ? `${overlapping.snapshot.agent.name} has unfinished run ${overlapping.id} with an overlapping scope. This run will wait and start after it ends.`
+            : "No overlapping active run was found.",
     },
     {
       label: "Credentials",

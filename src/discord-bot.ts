@@ -445,13 +445,22 @@ export async function runDiscordBot() {
           };
     }
     const run = z
-      .object({
-        runId: z.uuid(),
-        link: z.url(),
-        connected: z.boolean(),
-        replayed: z.boolean().optional(),
-      })
+      .union([
+        z.object({
+          runId: z.uuid(),
+          link: z.url(),
+          connected: z.boolean(),
+          replayed: z.boolean().optional(),
+        }),
+        z.object({
+          waiting: z.string(),
+          link: z.url(),
+          connected: z.boolean(),
+          replayed: z.boolean().optional(),
+        }),
+      ])
       .parse(data);
+    if ("waiting" in run) return { text: `${run.waiting}\n${run.link}` };
     return {
       text: `${run.replayed ? "Run already started" : "Run queued"}.\n${run.link}`,
       ...(run.connected ? {} : { runId: run.runId }),

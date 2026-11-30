@@ -4831,6 +4831,9 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-detail-view {
   container-type: inline-size;
 }
+.agent-detail-banner {
+  margin-bottom: 16px;
+}
 .agent-detail-top {
   display: flex;
   justify-content: space-between;

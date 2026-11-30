@@ -34,6 +34,7 @@ import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Run, PaymentMethod } from "../src/domain.ts";
+type StartResponse = Run | { queued: true; agentId: string };
 import type {
   Account,
   CostReport,
@@ -111,6 +112,7 @@ export function PreflightDialog({
   onProgress,
   request,
   close,
+  queued,
 }: {
   agentId: string;
   review?: boolean;
@@ -118,7 +120,15 @@ export function PreflightDialog({
   onProgress: (phase: RunStartPhase) => void;
   request: RequestFn;
   close: () => void;
+  queued: () => void;
 }) {
+  const finish = (started: StartResponse) => {
+    close();
+    if ("queued" in started) {
+      queued();
+      navigate(`agent/${agentId}`);
+    } else navigate(`run/${started.id}`);
+  };
   const paymentMethod: PaymentMethod = prepaid ? "prepaid" : "customer_key";
   const [result, setResult] = useState<Preflight>();
   const [providerKeyId, setProviderKeyId] = useState<string>();
@@ -144,7 +154,7 @@ export function PreflightDialog({
         if (!prepaid && !review && !needsReview.current && value.ready) {
           setStarting(true);
           onProgress("starting");
-          const run = await request<Run>(
+          const started = await request<StartResponse>(
             `/api/agents/${agentId}/runs`,
             "POST",
             value.billingAccount
@@ -155,8 +165,7 @@ export function PreflightDialog({
               : {},
           );
           if (!active) return;
-          close();
-          navigate(`run/${run.id}`);
+          finish(started);
           return;
         }
         needsReview.current = true;
@@ -192,17 +201,20 @@ export function PreflightDialog({
     onProgress("starting");
     setError("");
     try {
-      const run = await request<Run>(`/api/agents/${agentId}/runs`, "POST", {
-        ...(prepaid ? { paymentMethod } : {}),
-        ...(result?.billingAccount
-          ? {
-              providerKeyId: result.billingAccount.id,
-              providerKeyRevision: result.billingAccount.revision,
-            }
-          : {}),
-      });
-      close();
-      navigate(`run/${run.id}`);
+      const started = await request<StartResponse>(
+        `/api/agents/${agentId}/runs`,
+        "POST",
+        {
+          ...(prepaid ? { paymentMethod } : {}),
+          ...(result?.billingAccount
+            ? {
+                providerKeyId: result.billingAccount.id,
+                providerKeyRevision: result.billingAccount.revision,
+              }
+            : {}),
+        },
+      );
+      finish(started);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "The agent could not start.",
