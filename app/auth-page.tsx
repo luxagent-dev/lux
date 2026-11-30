@@ -4,27 +4,35 @@ import PublicLinks from "./public-links";
 import styles from "./auth-page.module.css";
 import AuthProvider from "./auth-provider";
 
+// Matches the homepage palette in homepage.module.css.
 export const authAppearance = {
   variables: {
-    colorPrimary: "#211b21",
-    colorPrimaryForeground: "#ffffff",
-    colorForeground: "#292129",
-    colorMutedForeground: "#625862",
-    colorBackground: "#fff4ee",
-    colorInput: "#ffffff",
-    colorInputForeground: "#292129",
-    colorNeutral: "#292129",
-    colorBorder: "#d8cccf",
-    colorRing: "#292129",
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    colorPrimary: "#f7f8fb",
+    colorPrimaryForeground: "#101a2c",
+    colorForeground: "#f7f8fb",
+    colorMutedForeground: "#cbd4e3",
+    colorBackground: "#101a2c",
+    colorInput: "#16223a",
+    colorInputForeground: "#f7f8fb",
+    colorNeutral: "#f7f8fb",
+    colorBorder: "#ffffff30",
+    colorRing: "#f7f8fb",
+    colorDanger: "#f2a7a7",
+    fontFamily:
+      '"SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
     fontSize: "13px",
     fontWeight: { normal: 400, medium: 500, semibold: 500, bold: 500 },
-    borderRadius: "10px",
+    borderRadius: "9px",
   },
   elements: {
     rootBox: { width: "100%" },
-    cardBox: { width: "100%", boxShadow: "none", border: "1px solid #d8cccf" },
-    headerTitle: { fontSize: "24px", fontWeight: 500 },
+    cardBox: {
+      width: "100%",
+      border: "1px solid #ffffff30",
+      borderRadius: "18px",
+      boxShadow: "0 12px 32px #00000026",
+    },
+    headerTitle: { fontSize: "24px", fontWeight: 400 },
   },
 } satisfies ComponentProps<typeof SignIn>["appearance"];
 
