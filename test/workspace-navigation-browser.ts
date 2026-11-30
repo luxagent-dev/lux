@@ -84,7 +84,7 @@ try {
   await items.first().waitFor();
   assert.deepEqual(
     (await items.allInnerTexts()).map((text) => text.trim()),
-    ["Fixes", "Agents", "Runs", "All findings"],
+    ["Fixes", "Agents", "Review queue", "Runs", "All findings"],
   );
   const active = async () =>
     (
@@ -115,7 +115,7 @@ try {
   await menu
     .getByRole("menuitem", { name: "Usage and billing", exact: true })
     .waitFor();
-  for (const name of ["Run history", "All findings", "Runs"])
+  for (const name of ["Run history", "All findings", "Runs", "Pull requests"])
     assert.equal(
       await menu.getByRole("menuitem", { name, exact: true }).count(),
       0,
@@ -136,14 +136,15 @@ try {
     await nav.getByRole("button", { name: "More", exact: true }).count(),
     0,
   );
-  for (const name of ["Fixes", "Agents", "Runs", "Command", "Settings"])
+  for (const name of ["Fixes", "Agents", "Reviews", "Command", "Settings"])
     await nav.getByRole("button", { name, exact: true }).waitFor();
   await audit(mobile, "mobile-navigation", 390);
   await mobile.getByRole("link", { name: "All findings", exact: true }).click();
   await mobile
     .getByRole("heading", { name: "All findings", exact: true })
     .waitFor();
-  await nav.getByRole("button", { name: "Runs", exact: true }).click();
+  await nav.getByRole("button", { name: "Agents", exact: true }).click();
+  await mobile.getByRole("link", { name: "Runs", exact: true }).click();
   await mobile.getByRole("heading", { name: "Runs", exact: true }).waitFor();
   await nav.getByRole("button", { name: "Settings", exact: true }).click();
   const panel = nav.locator(".mobile-menu-panel");

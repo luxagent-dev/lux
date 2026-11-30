@@ -216,10 +216,11 @@ const LinearFindingDialog = lazy(() =>
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: RobotIcon },
+  { path: "reviews", label: "Review queue", icon: ClipboardTextIcon },
   { path: "runs", label: "Runs", icon: ListChecksIcon },
   { path: "findings", label: "All findings", icon: InboxIcon },
 ] as const;
-// The mobile bar holds three destinations beside Command and Settings. All
+// The mobile bar holds the working destinations beside Command and Settings. All
 // findings is linked from the Fixes page on phones.
 const mobileBarItems = navigationItems.slice(0, 3);
 
@@ -830,13 +831,13 @@ export function Dashboard({
                 <div>
                   <h1>{page.title}</h1>
                 </div>
-                {route.name === "feed" ? (
+                {route.name === "feed" || route.name === "agents" ? (
                   <LinkButton
                     variant="secondary"
-                    className="mobile-findings-link"
-                    href="#findings"
+                    className="mobile-page-link"
+                    href={route.name === "feed" ? "#findings" : "#runs"}
                   >
-                    All findings
+                    {route.name === "feed" ? "All findings" : "Runs"}
                   </LinkButton>
                 ) : null}
                 {canCreate &&
@@ -1312,11 +1313,6 @@ function workspaceSettingsActions(
         ]
       : []),
     {
-      label: "Pull requests",
-      icon: <ClipboardTextIcon />,
-      select: () => navigate("reviews"),
-    },
-    {
       label: "Usage and billing",
       icon: <UsageIcon />,
       select: () => navigate("usage"),
@@ -1450,7 +1446,7 @@ function MobileNavigation({
               onClick={() => go(item.path)}
             >
               <item.icon />
-              <span>{item.label}</span>
+              <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
             </button>
           ))}
           <button
