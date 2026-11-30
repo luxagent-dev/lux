@@ -1,6 +1,9 @@
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { modelCommandResult } from "./model-command.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
+import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
+import type { ProviderId } from "./models.ts";
+import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
 import {
   scheduleReviewZone,
@@ -522,6 +525,69 @@ export async function executeDiscordCommand(
         messageId: id,
         editable: true,
       },
+    };
+  }
+  if (name === "create-form" && /"start"\s*:\s*true/.test(argument)) {
+    // The create form's "Create and run": the same create-and-start request as
+    // /lux launch, with the person's model and billing key choices.
+    const form = z
+      .object({
+        url: z.string(),
+        instructions: z.string().max(4000).default(""),
+        model: z.union([z.literal("default"), z.enum(MODEL_IDS)]),
+        key: z.union([
+          z.literal("default"),
+          z
+            .string()
+            .regex(/^(openai|anthropic|google):/)
+            .transform((value) => {
+              const [provider, ...alias] = value.split(":");
+              return {
+                provider: provider as ProviderId,
+                id: providerKeyIdSchema.parse(alias.join(":")),
+              };
+            }),
+        ]),
+        start: z.literal(true),
+      })
+      .strict()
+      .parse(JSON.parse(argument));
+    const { origin, agent } = createAgentInput(
+      form.url,
+      undefined,
+      form.instructions.trim() || undefined,
+    );
+    if (form.key !== "default" && form.model !== "default")
+      ensure(
+        modelProvider(form.model) === form.key.provider,
+        `Choose a billing key for ${PROVIDERS[modelProvider(form.model)]}, or use your default key.`,
+      );
+    const path = "/setup";
+    const result = await api.request<unknown>(
+      path,
+      "POST",
+      {
+        project: { origin },
+        agent: {
+          ...agent,
+          ...(form.model === "default" ? {} : { model: form.model }),
+          ...(form.key === "default" ? {} : { providerKeyId: form.key.id }),
+        },
+        start: true,
+        reuseProject: true,
+      },
+      key("create-start"),
+    );
+    const started = startResult(path, result);
+    if (started && "waiting" in started)
+      return {
+        text: `${started.waiting}\n${api.origin}/#agent/${started.agentId}`,
+      };
+    ensure(started?.run, "Lux created the agent but did not start a run.");
+    return {
+      text: `Run queued.\n${api.origin}/#run/${started.run.id}`,
+      runId: started.run.id,
+      card: { kind: "run", run: started.run },
     };
   }
   if (name === "create" || name === "create-form") {

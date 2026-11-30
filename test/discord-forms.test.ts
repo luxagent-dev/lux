@@ -6,7 +6,6 @@ import type { Agent, Snapshot } from "../src/domain.ts";
 import {
   agentForm,
   agentFormCommand,
-  createAgentModal,
   formSections,
   formVersion,
   selectedSettingsSection,
@@ -114,14 +113,8 @@ test("Simple creation saves manual agents and advanced settings reuse every deta
     "Check expired sign-in links | and logout.",
   ]) {
     const s = setup();
-    const modal = createAgentModal().toJSON();
-    assert.equal(modal.custom_id, "lux:form-create-v3");
-    assert.equal(modal.components.length, 2);
-    const ids = modal.components.map((label) => {
-      assert(label.type === 18 && label.component.type === 4);
-      return label.component.custom_id;
-    });
-    assert.deepEqual(ids, ["url", "instructions"]);
+    // A form opened before the create-and-run form still saves without starting.
+    const modal = { custom_id: "lux:form-create-v3" };
     const command = agentFormCommand(
       modal.custom_id,
       (id) => {

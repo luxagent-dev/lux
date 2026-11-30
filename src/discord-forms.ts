@@ -8,6 +8,7 @@ import {
   PROVIDERS,
   modelProvider,
 } from "./models.ts";
+import type { ModelId, ProviderId } from "./models.ts";
 import { EXECUTION_IDS, EXECUTIONS } from "./execution.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
@@ -105,13 +106,102 @@ const methods = (selected: readonly string[]) =>
     true,
     "GET/HEAD read data. Other methods can change data. Cleanup registration is optional unless enabled.",
   );
-export function createAgentModal() {
+// What the create form can preselect. Without it (a failed or slow lookup) the
+// form still opens and both choices follow the account defaults.
+export type CreateAgentOptions = {
+  defaultModel?: ModelId;
+  keys: { provider: string; id: string; name: string; isDefault: boolean }[];
+};
+const createOptionsSchema = z.object({
+  model: z.enum(MODEL_IDS).optional(),
+  keys: z
+    .array(
+      z.object({
+        provider: z.enum(
+          Object.keys(PROVIDERS) as [ProviderId, ...ProviderId[]],
+        ),
+        id: z.string().min(1).max(40),
+        name: z.string().min(1).max(200),
+        isDefault: z.boolean(),
+      }),
+    )
+    .default([]),
+});
+export async function createAgentModalOptions(
+  api: { request<T>(path: string): Promise<T> },
+  timeoutMs = 1500,
+): Promise<CreateAgentOptions | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const [defaults, saved] = await Promise.race([
+      Promise.all([
+        api.request<{ model?: string }>("/account/launch-defaults"),
+        api.request<{ keys?: unknown }>("/account/provider-keys"),
+      ]),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+      }),
+    ]);
+    const parsed = createOptionsSchema.parse({
+      model: defaults.model,
+      keys: saved.keys,
+    });
+    return { defaultModel: parsed.model || DEFAULT_MODEL, keys: parsed.keys };
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+// Discord shows at most 25 options. The default comes first; the rest take the
+// newest models from each provider in turn. Older models stay available
+// through /lux model and the web app.
+function createModelChoices(defaultModel?: ModelId) {
+  const first: [string, string] = defaultModel
+    ? [defaultModel, `${MODELS[defaultModel].name} (your default)`]
+    : ["default", "Your default model"];
+  const queues = Object.keys(PROVIDERS).map((provider) =>
+    MODEL_IDS.filter(
+      (id) => modelProvider(id) === provider && id !== defaultModel,
+    ),
+  );
+  const rest: [string, string][] = [];
+  while (rest.length < 24 && queues.some((queue) => queue.length))
+    for (const queue of queues) {
+      const id = queue.shift();
+      if (id && rest.length < 24) rest.push([id, MODELS[id].name]);
+    }
+  return { choices: [first, ...rest], selected: first[0] };
+}
+export function createAgentModal(options?: CreateAgentOptions) {
+  const models = createModelChoices(options?.defaultModel);
+  const keys: [string, string][] = [
+    ["default", "Your default key"],
+    ...(options?.keys || [])
+      .slice(0, 24)
+      .map(
+        (key) =>
+          [
+            `${key.provider}:${key.id}`,
+            `${key.name.slice(0, 80)} (${PROVIDERS[key.provider as ProviderId]})`,
+          ] as [string, string],
+      ),
+  ];
   return new ModalBuilder()
-    .setCustomId("lux:form-create-v3")
+    .setCustomId("lux:form-create-v4")
     .setTitle("Create agent")
     .addLabelComponents(
       discordField("url", "Target URL", "", 500),
-      discordField("instructions", "Instructions (optional)", "", 4000, false),
+      discordField(
+        "instructions",
+        "What should Lux test?",
+        "",
+        4000,
+        false,
+        "Optional. Leave blank to look for any bug.",
+      ),
+      select("model", "Model", models.choices, [models.selected]),
+      select("key", "Billing key", keys, ["default"]),
     );
 }
 export function agentForm(
@@ -515,6 +605,11 @@ export function agentFormCommand(
   get: (id: string) => string,
   selections: (id: string) => readonly string[],
 ) {
+  if (customId === "lux:form-create-v4") {
+    const one = (id: string) =>
+      z.array(z.string()).length(1).parse(selections(id))[0]!;
+    return `create-form ${JSON.stringify({ url: get("url"), instructions: get("instructions"), model: one("model"), key: one("key"), start: true })}`;
+  }
   if (customId === "lux:form-create-v3")
     return `create-form ${JSON.stringify({ url: get("url"), instructions: get("instructions") })}`;
   if (customId === "lux:form-create-v2")
