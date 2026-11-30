@@ -92,15 +92,8 @@ try {
       await page.screenshot({
         path: `${output}/selection-${width}-${colorScheme}.png`,
       });
-      if (width === 390) {
-        await page.getByRole("button", { name: "More", exact: true }).click();
-        await page
-          .getByRole("button", { name: "Settings", exact: true })
-          .click();
-      } else
-        await page
-          .getByRole("button", { name: "Settings", exact: true })
-          .click();
+      // Phones use the Settings tab; desktop uses the sidebar Settings menu.
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page.getByText("Credentials", { exact: true }).click();
       await page.getByLabel("Credential type", { exact: true }).click();
       await page

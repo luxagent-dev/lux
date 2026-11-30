@@ -106,10 +106,6 @@ try {
               .getByRole("button", { name: "Close Loading", exact: true })
               .click();
             release();
-            if (width < 760)
-              await page
-                .getByRole("button", { name: "More", exact: true })
-                .click();
             await page
               .getByRole("button", { name: "Settings", exact: true })
               .click();
