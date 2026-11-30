@@ -9,8 +9,8 @@ concurrency:
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 45
     environment: Production
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +20,7 @@ jobs:
       - name: Verify Discord controls
         run: node --test test/chat-run.test.ts test/discord.test.ts test/discord-slash.test.ts test/discord-forms.test.ts
       - name: Install the container build tool
-        run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y podman
+        run: command -v podman || sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y podman
       - name: Update and verify the existing Discord service
         run: node scripts/discord-release.mjs
         env:
