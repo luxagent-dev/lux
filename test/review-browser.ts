@@ -1,4 +1,5 @@
 import { checkPage, expectUI, profileUi } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -189,7 +190,12 @@ app.server.on("request", async (req, res) => {
         result = {
           configured: true,
           installations: connected
-            ? [{ installation_id: 42, account_login: "gholtzap" }]
+            ? [
+                {
+                  installation_id: 42,
+                  account_login: headingRepository.split("/")[0],
+                },
+              ]
             : [],
         };
       else if (url.pathname.endsWith("/repositories"))
@@ -291,7 +297,35 @@ try {
             .every((a) => a.playState === "finished");
         });
         const report = await measure("audit", () => checkPage(page, policy));
-        reports.push({ width, theme, state, ...report });
+        // The fallback fullscreen layer overlaps the ordinary page. Retain the
+        // checker's finding and prove the title's opaque, unobstructed colors.
+        const titleFindings = state.startsWith("fullscreen-fallback")
+          ? await page.evaluate(
+              (findings) =>
+                findings.filter(
+                  (finding: {
+                    rule: string;
+                    status?: string;
+                    selector: string;
+                  }) =>
+                    finding.rule === "text-contrast" &&
+                    finding.status === "unresolved" &&
+                    document
+                      .querySelector(finding.selector)
+                      ?.closest(".review-title"),
+                ),
+              report.findings,
+            )
+          : [];
+        const contrastProof = await reviewUnmeasuredContrast(
+          page,
+          titleFindings,
+        );
+        const reviewed = new Set(contrastProof.map((item) => item.selector));
+        const remaining = report.findings.filter(
+          (finding) => !reviewed.has(finding.selector),
+        );
+        reports.push({ width, theme, state, ...report, contrastProof });
         await writeFile(
           `${output}/${width}-${theme}-${state}.json`,
           JSON.stringify(report, null, 2),
@@ -304,9 +338,9 @@ try {
         );
         if (!headingOnly && !tooltipsOnly && !recordFindings)
           assert.deepEqual(
-            report.findings,
+            remaining,
             [],
-            `${width} ${state}: ${JSON.stringify(report.findings)}`,
+            `${width} ${state}: ${JSON.stringify(remaining)}`,
           );
       };
       if (!headingOnly && !tooltipsOnly) {
@@ -547,10 +581,9 @@ try {
       await page
         .getByRole("heading", { name: "Agents", exact: true })
         .waitFor();
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page
-        .getByRole(width === 390 ? "button" : "menuitem", {
-          name: "Pull requests",
+        .getByRole("button", {
+          name: width === 390 ? "Reviews" : "Review queue",
           exact: true,
         })
         .click();
@@ -872,6 +905,20 @@ try {
         const titleBox = await title.boundingBox();
         const referenceBox = await reference.boundingBox();
         assert(titleBox && referenceBox);
+        if (width < 800) {
+          for (const item of [title, reference])
+            assert(
+              await item
+                .locator(".truncated-text-label")
+                .evaluate(
+                  (element) => element.scrollWidth <= element.clientWidth + 1,
+                ),
+            );
+          assert(referenceBox.y >= titleBox.y + titleBox.height);
+          await audit("heading-wrapped");
+          await context.close();
+          continue;
+        }
         assert(
           Math.abs(
             titleBox.y +
