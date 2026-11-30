@@ -1,5 +1,6 @@
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { modelCommandResult } from "./model-command.ts";
+import { DEFAULT_MODEL } from "./models.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
 import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
 import type { ProviderId } from "./models.ts";
@@ -59,10 +60,42 @@ ${discordSlashCommands
   .map(({ name, description }) => `/lux ${name} — ${description}`)
   .join("\n")}
 
-One step: /lux launch target:https://example.com model:gpt-6-luna
-Other actions: api METHOD /path JSON. Start a saved agent: run <name or ID>.
-Billing accounts: /lux keys, /lux key agent:<name> key:<alias>, /lux default-key provider:<provider> key:<alias>. Launch or run with key:<alias>.
-Use @Lux feed to read suggested fixes. Keep keys and passwords in Lux settings.`;
+Or mention @Lux with a text command:
+@Lux launch <URL> [--model <model>] [--key <key alias>]
+@Lux run <agent name or ID>
+@Lux agents · @Lux feed · @Lux keys · @Lux models
+@Lux model "agent" [model] · @Lux default-model [model or reset]
+@Lux key "agent" <key alias or reset> · @Lux default-key <provider> <key alias>
+@Lux limits [<concurrent runs> <monthly minutes>]
+@Lux api METHOD /path JSON
+Keep keys and passwords in Lux settings.`;
+
+// Agent and suggested-fix counts for /lux home. Either count is left out when
+// it cannot load, so the panel still opens.
+async function homeStatus(api: Pick<LuxDiscordAPI, "request">) {
+  const [state, feed] = await Promise.allSettled([
+    api.request<{ bounded?: boolean; agents: unknown[] }>("/state"),
+    api.request<{ total: number }>("/findings/search", "POST", {
+      actionableOnly: true,
+      page: 1,
+      pageSize: 1,
+    }),
+  ]);
+  const parts: string[] = [];
+  if (state.status === "fulfilled" && !state.value.bounded) {
+    const count = state.value.agents.length;
+    parts.push(`${count} ${count === 1 ? "agent" : "agents"}`);
+  }
+  if (feed.status === "fulfilled") {
+    const count = feed.value.total;
+    parts.push(
+      count
+        ? `${count} ${count === 1 ? "fix" : "fixes"} to review`
+        : "No fixes to review",
+    );
+  }
+  return parts.join(" · ");
+}
 
 const uuid = z.uuid();
 export type DiscordCommand = { name: string; argument: string };
@@ -272,6 +305,12 @@ export class LuxRequestError extends Error {
     this.status = status;
   }
 }
+export type BillingKey = {
+  provider: string;
+  id: string;
+  name: string;
+  isDefault: boolean;
+};
 export type CommandResult = {
   channelId?: string;
   text: string;
@@ -324,16 +363,7 @@ export async function executeDiscordCommand(
         card: { kind: "run", run },
       };
     if (name === "keys" || name === "default-key") {
-      const keys = (
-        result as {
-          keys: {
-            provider: string;
-            id: string;
-            name: string;
-            isDefault: boolean;
-          }[];
-        }
-      ).keys;
+      const keys = (result as { keys: BillingKey[] }).keys;
       return {
         text: keys.length
           ? keys
@@ -343,6 +373,7 @@ export async function executeDiscordCommand(
               )
               .join("\n")
           : "No billing keys saved. Add one in Lux settings.",
+        card: { kind: "keys", keys },
       };
     }
     if (name === "key") {
@@ -353,6 +384,14 @@ export async function executeDiscordCommand(
     }
     if (["models", "model", "default-model", "config"].includes(name)) {
       const text = modelCommandResult(advanced.path, result);
+      if (text && name === "default-model")
+        return {
+          text: safeText(text),
+          card: {
+            kind: "default-model",
+            model: (result as { model?: string }).model || DEFAULT_MODEL,
+          },
+        };
       if (text) return { text: safeText(text) };
     }
     const json = JSON.stringify(result, null, 2);
@@ -383,6 +422,14 @@ export async function executeDiscordCommand(
             .join("\n\n") +
           (feed.total > (page + 1) * 2 ? `\n\nMore: @Lux feed ${page + 1}` : "")
         : "No suggested fixes yet.",
+    };
+  }
+  if (name === "home") {
+    noArgument();
+    const status = await homeStatus(api);
+    return {
+      text: status || "Choose an action.",
+      card: { kind: "home", ...(status ? { status } : {}) },
     };
   }
   if (name === "help" || name === "commands") {

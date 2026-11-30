@@ -192,10 +192,18 @@ test("CLI and connected chat select models without configuration JSON", async ()
   }
 });
 
-test("native Discord commands expose models and defaults", () => {
+test("native Discord commands expose models and defaults", async () => {
+  // Model choices moved from the /lux list to the home panel's Default model
+  // button; the text commands keep working for @Lux mentions.
   const definition: any = discordSlashDefinition().toJSON();
   for (const name of ["models", "model", "default-model"])
-    assert(definition.options.some((o: any) => o.name === name));
+    assert(!definition.options.some((o: any) => o.name === name));
+  const { componentCommand } = await import("../src/discord-components.ts");
+  assert.equal(componentCommand("lux:account-model"), "default-model");
+  assert.equal(
+    componentCommand("lux:default-model:anthropic", ["claude-sonnet-5-5"]),
+    "default-model claude-sonnet-5-5",
+  );
   const text = discordSlashCommand({
     getSubcommand: () => "model",
     getString: (key: string) =>

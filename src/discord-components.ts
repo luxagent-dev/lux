@@ -50,7 +50,13 @@ import {
 import { ensure } from "./domain.ts";
 import type { Agent, Project, Run, Activity, Finding } from "./domain.ts";
 import { safeText } from "./discord-text.ts";
-import type { CommandResult, RunReport } from "./discord-commands.ts";
+import type {
+  BillingKey,
+  CommandResult,
+  RunReport,
+} from "./discord-commands.ts";
+import { MODEL_IDS, MODELS, PROVIDERS, modelProvider } from "./models.ts";
+import type { ModelId, ProviderId } from "./models.ts";
 import type { ChatAgent } from "./chat-run.ts";
 import { chatAgentHasLimits, executionSummary } from "./chat-preview.ts";
 
@@ -79,6 +85,9 @@ export type DiscordCard =
   | { kind: "fix-review"; review: FixReview }
   | { kind: "notice" }
   | { kind: "help" }
+  | { kind: "home"; status?: string }
+  | { kind: "default-model"; model: string }
+  | { kind: "keys"; keys: BillingKey[] }
   | {
       kind: "settings";
       agent: Agent;
@@ -122,6 +131,44 @@ const link = (label: string, url: string) =>
   new ButtonBuilder().setLabel(label).setStyle(ButtonStyle.Link).setURL(url);
 const row = (...buttons: ButtonBuilder[]) =>
   new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
+const providerIds = Object.keys(PROVIDERS) as ProviderId[];
+const keyAlias = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
+const menu = (
+  id: string,
+  placeholder: string,
+  options: {
+    label: string;
+    value: string;
+    description?: string;
+    default?: boolean;
+  }[],
+) =>
+  new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(`lux:${id}`)
+      .setPlaceholder(placeholder)
+      .addOptions(options.slice(0, 25)),
+  );
+// The main tasks, then account settings. Shared by /lux home and help.
+function homeControls(card: ContainerBuilder, origin: string) {
+  card.addActionRowComponents(
+    row(
+      button("Run an agent", "agents-latest", ButtonStyle.Primary),
+      button("Create agent", "create", ButtonStyle.Primary),
+      button("Review fixes", "feed"),
+      button("Runs", "runs:0"),
+    ),
+  );
+  card.addTextDisplayComponents(text("**Account**"));
+  card.addActionRowComponents(
+    row(
+      button("Default model", "account-model"),
+      button("Billing keys", "account-keys"),
+      button("Limits", "account-limits"),
+      link("Lux settings", origin),
+    ),
+  );
+}
 const clean = (value: string, limit = 300) =>
   safeText(value)
     .replace(/([\\*_~|[\]#])/g, "\\$1")
@@ -303,13 +350,62 @@ export function renderDiscord(
     card.addTextDisplayComponents(
       text(`### Lux\n${safeText(result.text || "Choose an action.")}`),
     );
-    card.addActionRowComponents(
-      row(
-        button("Run an agent", "agents-latest", ButtonStyle.Primary),
-        button("Create agent", "create", ButtonStyle.Primary),
-        button("Runs", "runs:0"),
+    homeControls(card, origin);
+  } else if (view.kind === "home") {
+    card.addTextDisplayComponents(
+      text(`### Lux${view.status ? `\n${safeText(view.status)}` : ""}`),
+    );
+    homeControls(card, origin);
+  } else if (view.kind === "default-model") {
+    const current = MODEL_IDS.includes(view.model as ModelId)
+      ? (view.model as ModelId)
+      : undefined;
+    card.addTextDisplayComponents(
+      text(
+        `### Default model\nNew agents use **${clean(current ? MODELS[current].name : view.model, 100)}** unless you pick another model.`,
       ),
     );
+    for (const provider of providerIds)
+      card.addActionRowComponents(
+        menu(
+          `default-model:${provider}`,
+          `${PROVIDERS[provider]} models`,
+          MODEL_IDS.filter((id) => modelProvider(id) === provider).map(
+            (id) => ({
+              label: MODELS[id].name,
+              value: id,
+              ...(id === current ? { default: true } : {}),
+            }),
+          ),
+        ),
+      );
+    card.addActionRowComponents(
+      row(button("Use Lux default", "default-model-reset")),
+    );
+  } else if (view.kind === "keys") {
+    card.addTextDisplayComponents(
+      text(
+        view.keys.length
+          ? "### Billing keys\nRuns use each provider's default key unless an agent picks another one."
+          : "### Billing keys\nNo billing keys saved. Add one in Lux settings.",
+      ),
+    );
+    for (const provider of providerIds) {
+      const keys = view.keys.filter((key) => key.provider === provider);
+      if (keys.length)
+        card.addActionRowComponents(
+          menu(
+            `default-key:${provider}`,
+            `${PROVIDERS[provider]} default key`,
+            keys.map((key) => ({
+              label: safeText(key.name).slice(0, 100) || key.id,
+              value: key.id,
+              description: key.id,
+              ...(key.isDefault ? { default: true } : {}),
+            })),
+          ),
+        );
+    }
     card.addActionRowComponents(row(link("Lux settings", origin)));
   } else if (view.kind === "settings") {
     const { agent: a, project, section, page } = view;
@@ -951,7 +1047,11 @@ export function renderDiscord(
       );
   }
   // Native component IDs preserve result receipts without an extra Help button.
-  if (["run", "findings"].includes(view?.kind || ""))
+  if (
+    ["run", "findings", "home", "default-model", "keys"].includes(
+      view?.kind || "",
+    )
+  )
     card.setId(discordReceiptId(receipt));
   else if (view?.kind !== "chat-preview")
     card.addActionRowComponents(
@@ -1050,7 +1150,31 @@ export function componentCommand(
     z.string().min(1).max(40).parse(rest[0]);
     return `settings ${z.uuid().parse(target)}`;
   }
+  if (prefix === "lux" && action === "default-model") {
+    ensure(!rest.length && values.length === 1, "Choose one model.");
+    const provider = z.enum(providerIds).parse(target);
+    const model = z.enum(MODEL_IDS).parse(values[0]);
+    ensure(
+      modelProvider(model) === provider,
+      "Choose a model from this provider's list.",
+    );
+    return `default-model ${model}`;
+  }
+  if (prefix === "lux" && action === "default-key") {
+    ensure(!rest.length && values.length === 1, "Choose one billing key.");
+    return `default-key ${z.enum(providerIds).parse(target)} ${keyAlias.parse(values[0])}`;
+  }
   ensure(prefix === "lux" && !rest.length, "Invalid Lux control.");
+  const accountActions: Record<string, string> = {
+    feed: "feed",
+    "account-model": "default-model",
+    "account-keys": "keys",
+    "default-model-reset": "default-model reset",
+  };
+  if (action && Object.hasOwn(accountActions, action)) {
+    ensure(!target, "Invalid control.");
+    return accountActions[action]!;
+  }
   if (action === "agents-latest") {
     ensure(!target, "Invalid control.");
     return "agents";
@@ -1098,12 +1222,41 @@ export function componentCommand(
   );
   return `${action} ${z.uuid().parse(target)}`;
 }
+export type AccountLimits = {
+  limits: { concurrent_runs: number; monthly_minutes: number };
+  allowance: { concurrent_runs: number; monthly_minutes: number };
+};
 export function discordModal(
-  action: "create" | "edit" | "message" | "find-runs",
+  action: "create" | "edit" | "message" | "find-runs" | "limits",
   target?: string,
   agent?: Agent,
+  account?: AccountLimits,
 ) {
   if (action === "create") return createAgentModal();
+  if (action === "limits") {
+    ensure(account, "Account limits are unavailable.");
+    return new ModalBuilder()
+      .setCustomId("lux:form-limits")
+      .setTitle("Limits")
+      .addLabelComponents(
+        discordField(
+          "concurrent",
+          "Maximum concurrent runs",
+          String(account.limits.concurrent_runs),
+          6,
+          true,
+          `Up to ${account.allowance.concurrent_runs} on your account.`,
+        ),
+        discordField(
+          "minutes",
+          "Maximum minutes per month",
+          String(account.limits.monthly_minutes),
+          9,
+          true,
+          `Up to ${account.allowance.monthly_minutes} on your account.`,
+        ),
+      );
+  }
   if (action === "find-runs")
     return new ModalBuilder()
       .setCustomId("lux:form-find-runs")
@@ -1143,6 +1296,16 @@ export function modalCommand(customId: string, get: (id: string) => string) {
   if (action === "form-find-runs") {
     ensure(!target, "Invalid search form.");
     return `runs-search ${JSON.stringify(runSearchSchema.parse({ query: get("query"), date: get("date"), timeZone: get("timeZone") }))}`;
+  }
+  if (action === "form-limits") {
+    ensure(!target, "Invalid limits form.");
+    const whole = (id: string, label: string) =>
+      z
+        .string()
+        .trim()
+        .regex(/^\d{1,9}$/, `Enter ${label} as a whole number.`)
+        .parse(get(id));
+    return `limits ${whole("concurrent", "concurrent runs")} ${whole("minutes", "monthly minutes")}`;
   }
   if (action === "form-create") {
     ensure(
