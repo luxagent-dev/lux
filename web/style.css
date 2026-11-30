@@ -4395,7 +4395,6 @@ textarea,
     height: 100dvh;
     max-height: 100dvh;
     border-radius: 0;
-    transform: none;
     translate: none;
   }
   #reproduction-viewer {

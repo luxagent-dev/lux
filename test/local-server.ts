@@ -24,6 +24,8 @@ import {
   saveAttachments,
   evidenceScreenshot,
 } from "../src/finding-report.ts";
+import { createRequire } from "node:module";
+import { transform as transformCss } from "lightningcss";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -60,6 +62,25 @@ import {
 } from "../src/schedule.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// Production serves web/style.css through Next's CSS minifier, which can
+// rewrite declarations (it once dropped `translate: none`). Browser checks
+// must see the same CSS users get, so apply the same minifier and targets.
+const nextTargets: string[] = createRequire(import.meta.url)(
+  "next/dist/shared/lib/modern-browserslist-target.js",
+);
+function productionCss(source: Buffer) {
+  const targets: Record<string, number> = {};
+  for (const entry of nextTargets) {
+    const [browser, version] = entry.split(" ") as [string, string];
+    const [major = 0, minor = 0] = version.split(".").map(Number);
+    targets[browser] = (major << 16) | (minor << 8);
+  }
+  return Buffer.from(
+    transformCss({ filename: "style.css", code: source, minify: true, targets })
+      .code,
+  );
+}
+
 export async function createLux(
   options: {
     directory?: string;
@@ -805,7 +826,8 @@ export async function createLux(
         ? ([`dist/web${path}`, "text/javascript"] as [string, string])
         : files[reviewLocation(path) ? "/" : path];
       ensure(file, "Not found.", 404);
-      const contents = await readFile(resolve(root, file[0]));
+      const source = await readFile(resolve(root, file[0]));
+      const contents = path === "/style.css" ? productionCss(source) : source;
       response.writeHead(200, {
         "Content-Type": file[1],
         "Cache-Control": "no-cache",
