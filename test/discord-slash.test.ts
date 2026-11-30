@@ -8,6 +8,7 @@ import {
   discordModelChoices,
 } from "../src/discord-slash.ts";
 import { immediateDiscordResponse } from "../src/discord-bot.ts";
+import { discordHelp, parseDiscordCommand } from "../src/discord-commands.ts";
 
 function options(name: string, values: Record<string, string | number> = {}) {
   return {
@@ -24,30 +25,35 @@ test("typing /lux lists the main tasks and retains old command handling", () => 
   assert.equal(definition.name, "lux");
   assert.deepEqual(
     definition.options?.map((option) => option.name),
-    [
-      "help",
-      "run",
-      "agents",
-      "runs",
-      "create",
-      "keys",
-      "key",
-      "default-key",
-      "models",
-      "model",
-      "default-model",
-      "launch",
-      "command",
-    ],
+    ["home", "run", "create", "runs"],
   );
-  assert.equal(discordSlashCommands.length, 33);
+  assert.equal(
+    definition.options?.[0]?.description,
+    "Open Lux: run, create, results and account settings",
+  );
+  assert.equal(discordSlashCommands.length, 34);
   assert(
     definition.options?.every(
       (option) => option.type === ApplicationCommandOptionType.Subcommand,
     ),
   );
+  assert.equal(discordSlashCommand(options("home")), "home");
   assert.equal(discordSlashCommand(options("help")), "help");
   assert.equal(discordSlashCommand(options("run")), "agents");
+  // Commands removed from the slash list still work as @Lux text commands.
+  for (const text of [
+    "keys",
+    "default-key openai work",
+    "default-model reset",
+    "launch https://example.com",
+    "limits 1 30",
+  ])
+    assert.equal(parseDiscordCommand(text).name, text.split(" ")[0]);
+  assert.match(discordHelp, /\/lux home/);
+  for (const hidden of ["launch", "keys", "default-key", "model", "command"])
+    assert.doesNotMatch(discordHelp, new RegExp(`/lux ${hidden}\\b`));
+  assert.match(discordHelp, /@Lux launch/);
+  assert(discordHelp.length < 1900);
 });
 
 test("native slash arguments use the existing command validation path", async () => {
@@ -88,6 +94,7 @@ test("native slash arguments use the existing command validation path", async ()
   );
   assert(help);
   assert.match(JSON.stringify(help.components), /Run an agent/);
+  assert.match(JSON.stringify(help.components), /lux:account-model/);
   assert.match(JSON.stringify(help.components), /\/lux run/);
   assert.doesNotMatch(JSON.stringify(help.components), /\/lux configure/);
 });

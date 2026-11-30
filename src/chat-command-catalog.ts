@@ -37,8 +37,14 @@ const page: Field = {
   max: 100000,
 };
 
+// Only the main tasks appear in Discord's /lux list. Hidden commands keep their
+// text form (@Lux keys, @Lux launch …) and are reachable from /lux home buttons.
 export const discordSlashCommands: readonly Command[] = [
-  { name: "help", description: "Show what Lux can do" },
+  {
+    name: "home",
+    description: "Open Lux: run, create, results and account settings",
+  },
+  { name: "help", description: "Show what Lux can do", hidden: true },
   {
     name: "run",
     description: "Start an agent or choose one",
@@ -63,10 +69,15 @@ export const discordSlashCommands: readonly Command[] = [
     fields: [page],
     hidden: true,
   },
-  { name: "agents", description: "Choose a saved agent", fields: [page] },
-  { name: "runs", description: "List runs", fields: [page] },
   { name: "create", description: "Open the agent creation form" },
-  { name: "keys", description: "List saved billing keys" },
+  { name: "runs", description: "List runs", fields: [page] },
+  {
+    name: "agents",
+    description: "Choose a saved agent",
+    fields: [page],
+    hidden: true,
+  },
+  { name: "keys", description: "List saved billing keys", hidden: true },
   {
     name: "key",
     description: "Choose an agent billing key",
@@ -86,6 +97,7 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 40,
       },
     ],
+    hidden: true,
   },
   {
     name: "default-key",
@@ -106,8 +118,9 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 40,
       },
     ],
+    hidden: true,
   },
-  { name: "models", description: "List accepted models" },
+  { name: "models", description: "List accepted models", hidden: true },
   {
     name: "model",
     description: "Show or change an agent model",
@@ -127,6 +140,7 @@ export const discordSlashCommands: readonly Command[] = [
         autocomplete: true,
       },
     ],
+    hidden: true,
   },
   {
     name: "default-model",
@@ -140,6 +154,7 @@ export const discordSlashCommands: readonly Command[] = [
         autocomplete: true,
       },
     ],
+    hidden: true,
   },
   {
     name: "launch",
@@ -173,6 +188,7 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 4000,
       },
     ],
+    hidden: true,
   },
   {
     name: "configure",
@@ -329,5 +345,6 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 6000,
       },
     ],
+    hidden: true,
   },
 ];

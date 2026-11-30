@@ -33,6 +33,7 @@ import {
   modalCommand,
   secretInput,
 } from "./discord-components.ts";
+import type { AccountLimits } from "./discord-components.ts";
 import { pathToFileURL } from "node:url";
 import type { Watch } from "./discord-store.ts";
 import { DiscordStore } from "./discord-store.ts";
@@ -260,6 +261,15 @@ export async function immediateDiscordResponse(
     flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [] as never[] },
   };
+}
+
+// Home and account controls answer inside the interaction, so their pickers stay
+// visible only to the person using them. Each still calls the same Lux endpoint
+// as its text command.
+export function directDiscordCommand(command: string) {
+  return ["home", "default-model", "keys", "default-key", "limits"].includes(
+    parseDiscordCommand(command).name,
+  );
 }
 
 type ChannelMessage = {
@@ -883,6 +893,34 @@ export async function runDiscordBot() {
         await interaction.showModal(discordModal("create"));
         return;
       }
+      if (
+        interaction.isButton() &&
+        interaction.customId === "lux:account-limits"
+      ) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const account = await Promise.race([
+            api.request<AccountLimits>("/account"),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      "Your limits could not load in time. Press Limits again.",
+                    ),
+                  ),
+                1800,
+              );
+            }),
+          ]);
+          await interaction.showModal(
+            discordModal("limits", undefined, undefined, account),
+          );
+        } finally {
+          clearTimeout(timer);
+        }
+        return;
+      }
       if (interaction.isButton() || interaction.isStringSelectMenu()) {
         const [prefix, action, target, rawIndex, ...extra] =
           interaction.customId.split(":");
@@ -989,6 +1027,37 @@ export async function runDiscordBot() {
       );
       if (immediate) {
         await interaction.reply(immediate);
+        return;
+      }
+      if (directDiscordCommand(command)) {
+        ensure(!secretInput(command), "Keep credentials in Lux settings.");
+        const inPlace =
+          interaction.isStringSelectMenu() ||
+          (interaction.isButton() && command === "default-model reset");
+        if (inPlace) await interaction.deferUpdate();
+        else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+          const result = await executeDiscordCommand(
+            api,
+            parseDiscordCommand(command),
+            interaction.id,
+          );
+          await interaction.editReply({
+            ...renderDiscord(result, config.origin, `direct-${interaction.id}`),
+            flags: MessageFlags.IsComponentsV2,
+          });
+        } catch (error) {
+          await interaction.followUp({
+            content: safeText(
+              error instanceof z.ZodError
+                ? error.issues.map((i) => i.message).join("; ")
+                : error instanceof Error
+                  ? error.message
+                  : "Lux could not complete this action.",
+            ).slice(0, 1800),
+            flags: MessageFlags.Ephemeral,
+          });
+        }
         return;
       }
       const source = discordCommandSource(
