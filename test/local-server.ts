@@ -1,3 +1,5 @@
+import { organizeAgent } from "../src/agent-organization.ts";
+import { sortAgents } from "../src/agent-order.ts";
 import {
   historySelection,
   historyPage,
@@ -109,14 +111,37 @@ export async function createLux(
             .get(input.kind) as { value: number }
         ).value,
       );
-    const records = store.db
+    let records = store.db
       .prepare(
-        `SELECT rowid AS position,data FROM records WHERE kind=? AND rowid<=? ${position ? `AND rowid${position.direction === "newer" ? ">" : "<"}?` : ""} ORDER BY rowid ${position?.direction === "newer" ? "ASC" : "DESC"}`,
+        `SELECT rowid AS position,data FROM records WHERE kind=? AND rowid<=? ${position && !(input.kind === "agent" && input.agentSort) ? `AND rowid${position.direction === "newer" ? ">" : "<"}?` : ""} ORDER BY rowid ${position?.direction === "newer" ? "ASC" : "DESC"}`,
       )
-      .all(input.kind, ceiling, ...(position ? [position.before] : [])) as {
+      .all(
+        input.kind,
+        ceiling,
+        ...(position && !(input.kind === "agent" && input.agentSort)
+          ? [position.before]
+          : []),
+      ) as {
       position: number;
       data: string;
     }[];
+    if (input.kind === "agent" && input.agentSort) {
+      const ordered = sortAgents(
+        records.map((row) => JSON.parse(row.data)),
+        input.agentSort,
+      );
+      records = ordered.map((agent, index) => ({
+        position: ordered.length - index,
+        data: JSON.stringify(agent),
+      }));
+      if (position)
+        records = records.filter((row) =>
+          position.direction === "newer"
+            ? row.position > Number(position.before)
+            : row.position < Number(position.before),
+        );
+      if (position?.direction === "newer") records.reverse();
+    }
     const rows: HistoryRow[] = records
       .map((row) => {
         const data = JSON.parse(row.data);
@@ -127,6 +152,9 @@ export async function createLux(
       })
       .filter(
         ({ data }) =>
+          (!input.agentStatus ||
+            input.agentStatus === "all" ||
+            Boolean(data.archivedAt) === (input.agentStatus === "archived")) &&
           (!input.projectId ||
             (input.kind === "project" ? data.id : data.projectId) ===
               input.projectId) &&
@@ -578,6 +606,19 @@ export async function createLux(
             }),
           );
         }
+        const organizationMatch = path.match(
+          /^\/api\/agents\/([a-f0-9-]+)\/organization$/,
+        );
+        if (organizationMatch && request.method === "POST")
+          return send(
+            response,
+            200,
+            await organizeAgent(
+              store,
+              organizationMatch[1]!,
+              await body(request),
+            ),
+          );
         const agentMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)(\/runs)?$/);
         if (agentMatch) {
           const id = agentMatch[1]!;

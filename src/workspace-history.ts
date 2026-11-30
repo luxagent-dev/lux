@@ -1,3 +1,4 @@
+import { agentSortSchema, agentStatusSchema } from "./agent-order.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ACTIVE, ensure } from "./domain.ts";
@@ -13,6 +14,8 @@ export const historyQuerySchema = z
     cursor: z.string().max(1000).optional(),
     projectId: z.string().uuid().optional(),
     agentId: z.string().uuid().optional(),
+    agentSort: agentSortSchema.optional(),
+    agentStatus: agentStatusSchema.optional(),
     search: z.string().trim().max(200).default(""),
     name: z.string().trim().min(1).max(200).optional(),
     rootId: z.string().uuid().optional(),
@@ -68,6 +71,10 @@ export function historySelection(owner: string, raw: unknown) {
     !input.name || ["agent", "project"].includes(input.kind),
     "Name filtering applies to projects and agents.",
   );
+  ensure(
+    !(input.agentSort || input.agentStatus) || input.kind === "agent",
+    "Agent organization filters apply to agents.",
+  );
   const parts: unknown[] = [owner, input.kind, input.projectId, input.agentId];
   // Preserve cursors issued before optional search filters were introduced.
   if (
@@ -86,6 +93,8 @@ export function historySelection(owner: string, raw: unknown) {
       input.status,
       input.activeOnly,
     );
+  if (input.agentSort || input.agentStatus)
+    parts.push({ agentSort: input.agentSort, agentStatus: input.agentStatus });
   const query = createHash("sha256")
     .update(JSON.stringify(parts))
     .digest("hex");
@@ -207,10 +216,22 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
         [store.owner, input.kind],
       )
     ).rows[0].value;
+  const agentOrders = {
+    custom:
+      "COALESCE((h.data->>'listOrder')::numeric,0) DESC,h.data->>'createdAt' ASC,h.id ASC",
+    newest: "h.data->>'createdAt' ASC,h.id ASC",
+    oldest: "h.data->>'createdAt' DESC,h.id DESC",
+    name: "lower(h.data->>'name') COLLATE \"C\" DESC,h.data->>'createdAt' ASC,h.id ASC",
+  };
+  const sorted = input.kind === "agent" && input.agentSort;
+  const source = sorted ? "ordered_agents" : "lux_records";
+  const prefix = sorted
+    ? `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data,row_number() OVER (ORDER BY ${agentOrders[sorted]}) AS sequence FROM lux_records h WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=$3::bigint) `
+    : "";
   const rows = (
     await store.query(
-      `SELECT h.sequence::text AS position,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
-    FROM lux_records h WHERE h.owner=$1 AND h.kind=$2 AND h.sequence<=$3::bigint
+      `${prefix}SELECT h.sequence::text AS position,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
+    FROM ${source} h WHERE h.owner=$1 AND h.kind=$2 AND h.sequence<=$3::bigint
     AND ($4::bigint IS NULL OR CASE WHEN $15::boolean THEN h.sequence>$4::bigint ELSE h.sequence<$4::bigint END)
     AND ($5::text IS NULL OR CASE WHEN h.kind='run' THEN h.data#>>'{snapshot,project,id}' WHEN h.kind='project' THEN h.id::text ELSE h.data->>'projectId' END=$5)
     AND ($6::text IS NULL OR h.data->>'agentId'=$6)
@@ -220,6 +241,7 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
     AND ($11::text IS NULL OR h.data->>'status'=$11)
     AND (NOT $12::boolean OR (h.data->>'state'=ANY($13::text[]) AND NOT(h.data->>'state'='blocked' AND h.data->>'completedAt' IS NOT NULL)))
     AND ($14::text IS NULL OR lower(h.data->>'name')=lower($14))
+    AND ($16::text IS NULL OR $16='all' OR (h.data->>'archivedAt' IS NOT NULL)=($16='archived'))
     ORDER BY h.sequence ${position?.direction === "newer" ? "ASC" : "DESC"} LIMIT $7`,
       [
         store.owner,
@@ -237,6 +259,7 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
         ACTIVE,
         input.name || null,
         position?.direction === "newer",
+        input.agentStatus || null,
       ],
     )
   ).rows as HistoryRow[];

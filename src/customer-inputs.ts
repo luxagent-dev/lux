@@ -1,3 +1,4 @@
+import { agentOrganizationSchema } from "./agent-organization.ts";
 import {
   savedProviderKeySchema,
   providerKeyChoiceSchema,
@@ -101,6 +102,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /projects": projectSchema,
   "POST /setup": setupSchema,
   "PATCH /agents/{id}": agentPatchSchema,
+  "POST /agents/{id}/organization": agentOrganizationSchema,
   "POST /agents/{id}/copy": agentCopySchema,
   "PUT /account/launch-defaults": launchDefaultsSchema,
   "PATCH /account/launch-defaults": launchDefaultsPatchSchema,

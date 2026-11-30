@@ -726,6 +726,7 @@ pre {
 }
 .queue-detail-heading > div {
   min-width: 0;
+  max-width: 100%;
 }
 .finding-location {
   display: flex;
@@ -733,11 +734,12 @@ pre {
   gap: 4px;
   min-width: 0;
 }
+.finding-location > .control-tooltip {
+  flex-shrink: 0;
+}
 .finding-location .sub {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .finding-location .sub a,
 .finding-content a {
@@ -5225,5 +5227,79 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
   .agent-list-row {
     padding: 12px 4px;
+  }
+}
+
+.agent-organization-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.agent-organization-controls > * {
+  min-width: 128px;
+}
+.agent-organization-controls [data-kumo-component="Select"] {
+  width: 100%;
+}
+@media (max-width: 900px) {
+  .agent-organization-controls button {
+    min-height: 44px;
+  }
+}
+
+.lux-workspace {
+  container-type: inline-size;
+}
+@container (max-width: 300px) {
+  .toolbar.agent-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mobile-menu-shell {
+    height: 124px;
+  }
+  .mobile-menu-bar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mobile-menu-panel {
+    bottom: 128px;
+  }
+  .mobile-menu-shell[data-view="settings"] {
+    height: min(
+      calc(172px + var(--settings-count) * 52px),
+      calc(100dvh - 32px)
+    );
+  }
+  .page-shell,
+  .review-page .page-shell {
+    padding-bottom: 156px;
+  }
+}
+@container (max-width: 180px) {
+  .mobile-menu-shell {
+    height: 186px;
+  }
+  .mobile-menu-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mobile-menu-panel {
+    bottom: 190px;
+  }
+  .mobile-menu-shell[data-view="settings"] {
+    height: min(
+      calc(234px + var(--settings-count) * 52px),
+      calc(100dvh - 32px)
+    );
+  }
+  .page-shell,
+  .review-page .page-shell {
+    padding-bottom: 218px;
+  }
+}
+
+@media (max-width: 900px) {
+  .repair-panel button,
+  .repair-panel [data-kumo-part="default-trigger"] {
+    min-height: 44px;
   }
 }
