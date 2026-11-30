@@ -84,8 +84,6 @@ export async function verifyApiTokenJourney({
       await page.getByRole("option", { name, exact: true }).click();
     };
     const settings = async (name: string) => {
-      if (width === 390)
-        await page.getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page.getByText(name, { exact: true }).click();
     };

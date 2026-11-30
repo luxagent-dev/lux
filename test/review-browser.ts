@@ -547,10 +547,6 @@ try {
       await page
         .getByRole("heading", { name: "Agents", exact: true })
         .waitFor();
-      if (width === 390) {
-        await page.getByRole("button", { name: "More", exact: true }).click();
-        await audit("mobile-navigation");
-      }
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page
         .getByRole(width === 390 ? "button" : "menuitem", {
