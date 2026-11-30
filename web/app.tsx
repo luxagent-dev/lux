@@ -1,4 +1,10 @@
 "use client";
+import { scheduleEnabled } from "../src/schedule.ts";
+import {
+  sortAgents,
+  type AgentSort,
+  type AgentStatus,
+} from "../src/agent-order.ts";
 
 import { GeneratedFiles } from "./generated-files.tsx";
 import { AgentLatestResult } from "./agent-results.tsx";
@@ -780,6 +786,7 @@ export function Dashboard({
   return (
     <HistoryProvider scope={state?.csrf || "loading"}>
       <Sidebar.Provider
+        className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
         style={{ "--sidebar-width": "204px" } as React.CSSProperties}
@@ -1614,6 +1621,12 @@ function SkeletonView() {
   );
 }
 
+type AgentOrganizationAction = "archive" | "restore" | "up" | "down" | "delete";
+type AgentListItem = Agent & {
+  latestRun?: RunSummary;
+  projectName?: string;
+  projectOrigin?: string;
+};
 function AgentsView({
   state,
   search,
@@ -1626,68 +1639,84 @@ function AgentsView({
   start,
   startProgress,
   request,
+  act,
+  confirmChoice,
 }: Parameters<typeof WorkspaceView>[0]) {
-  // The test box above is the empty state; bounded state holds the first page.
+  const [agentView, setAgentView] = useState<AgentStatus>("active");
+  const [agentSort, setAgentSort] = useState<AgentSort>("custom");
+  const [organizing, setOrganizing] = useState(false);
   if (!state.agents.length) return null;
+  const organize = async (agent: Agent, action: AgentOrganizationAction) => {
+    if (organizing) return;
+    if (
+      action === "delete" &&
+      !(await confirmChoice(
+        "Delete agent?",
+        `Delete ${agent.name}? Run history stays saved. Evidence follows your retention setting.`,
+        "Delete agent",
+        true,
+      ))
+    )
+      return;
+    setOrganizing(true);
+    try {
+      await act(async () => {
+        if (action === "delete")
+          await request(`/api/agents/${agent.id}`, "DELETE");
+        else
+          await request(
+            `/api/agents/${agent.id}/organization`,
+            "POST",
+            action === "up" || action === "down"
+              ? { action: "move", direction: action }
+              : { action },
+          );
+      });
+    } finally {
+      setOrganizing(false);
+    }
+  };
+  const row = (agent: AgentListItem) => (
+    <AgentRow
+      key={agent.id}
+      agent={agent}
+      state={state}
+      openEditor={openEditor}
+      start={start}
+      startProgress={startProgress}
+      latestRun={agent.latestRun}
+      projectName={agent.projectName}
+      projectOrigin={agent.projectOrigin}
+      organize={(action) => void organize(agent, action)}
+      organizationBusy={organizing}
+      reorder={agentSort === "custom" && agentView === "active"}
+    />
+  );
   const noMatches = (
     <EmptyState
-      title="No matching agents"
+      title={
+        search || projectFilter
+          ? "No matching agents"
+          : agentView === "archived"
+            ? "No archived agents"
+            : "No active agents"
+      }
       action={
-        <Button
-          onClick={() => {
-            setSearch("");
-            setProjectFilter("");
-            setRunPage(1);
-            requestAnimationFrame(() =>
-              document
-                .querySelector<HTMLInputElement>(
-                  '.toolbar input[type="search"]',
-                )
-                ?.focus(),
-            );
-          }}
-        >
-          Clear search
-        </Button>
+        search || projectFilter ? (
+          <Button
+            onClick={() => {
+              setSearch("");
+              setProjectFilter("");
+              setRunPage(1);
+            }}
+          >
+            Clear search
+          </Button>
+        ) : undefined
       }
     />
   );
-  if (state.bounded)
-    return (
-      <PagedHistory<
-        Agent & {
-          latestRun?: RunSummary;
-          projectName?: string;
-          projectOrigin?: string;
-        }
-      >
-        kind="agent"
-        compactControls
-        revision={state.revision}
-        request={request}
-        query={{ search, projectId: projectFilter || undefined }}
-        empty={noMatches}
-      >
-        {(items) => (
-          <ul className="agent-list" aria-label="Agents">
-            {items.map((agent) => (
-              <AgentRow
-                key={agent.id}
-                agent={agent}
-                state={state}
-                openEditor={openEditor}
-                start={start}
-                startProgress={startProgress}
-                latestRun={agent.latestRun}
-                projectName={agent.projectName}
-                projectOrigin={agent.projectOrigin}
-              />
-            ))}
-          </ul>
-        )}
-      </PagedHistory>
-    );
-  const agents = state.agents.filter(
+  const agents = sortAgents(state.agents, agentSort, agentView).filter(
     (agent) =>
       (!projectFilter || agent.projectId === projectFilter) &&
       `${agent.name} ${agent.task}`
@@ -1696,30 +1725,72 @@ function AgentsView({
   );
   const pages = Math.max(1, Math.ceil(agents.length / 50));
   const current = Math.min(runPage, pages);
-  if (!agents.length) return noMatches;
   return (
     <>
-      <ul className="agent-list" aria-label="Agents">
-        {agents.slice((current - 1) * 50, current * 50).map((agent) => (
-          <AgentRow
-            key={agent.id}
-            agent={agent}
-            state={state}
-            openEditor={openEditor}
-            start={start}
-            startProgress={startProgress}
-          />
-        ))}
-      </ul>
-      {pages > 1 ? (
-        <Pagination
-          page={current}
-          perPage={50}
-          totalCount={agents.length}
-          setPage={setRunPage}
-          controls="simple"
+      <div className="agent-organization-controls">
+        <Select
+          aria-label="Agent view"
+          items={{ active: "Active", archived: "Archived", all: "All agents" }}
+          value={agentView}
+          onValueChange={(value) => {
+            setAgentView((value || "active") as AgentStatus);
+            setRunPage(1);
+          }}
         />
-      ) : null}
+        <Select
+          aria-label="Sort agents"
+          items={{
+            custom: "Custom order",
+            newest: "Newest first",
+            oldest: "Oldest first",
+            name: "Name",
+          }}
+          value={agentSort}
+          onValueChange={(value) => {
+            setAgentSort((value || "custom") as AgentSort);
+            setRunPage(1);
+          }}
+        />
+      </div>
+      {state.bounded ? (
+        <PagedHistory<AgentListItem>
+          kind="agent"
+          compactControls
+          resetOnRevision
+          revision={state.revision}
+          request={request}
+          query={{
+            search,
+            projectId: projectFilter || undefined,
+            agentStatus: agentView,
+            agentSort,
+          }}
+          empty={noMatches}
+        >
+          {(items) => (
+            <ul className="agent-list" aria-label="Agents">
+              {items.map(row)}
+            </ul>
+          )}
+        </PagedHistory>
+      ) : agents.length ? (
+        <>
+          <ul className="agent-list" aria-label="Agents">
+            {agents.slice((current - 1) * 50, current * 50).map(row)}
+          </ul>
+          {pages > 1 ? (
+            <Pagination
+              page={current}
+              perPage={50}
+              totalCount={agents.length}
+              setPage={setRunPage}
+              controls="simple"
+            />
+          ) : null}
+        </>
+      ) : (
+        noMatches
+      )}
     </>
   );
 }
@@ -1733,7 +1804,13 @@ function AgentRow({
   openEditor,
   start,
   startProgress,
+  organize,
+  organizationBusy,
+  reorder,
 }: {
+  organize: (action: AgentOrganizationAction) => void;
+  organizationBusy: boolean;
+  reorder: boolean;
   projectName?: string;
   projectOrigin?: string;
   latestRun?: RunSummary;
@@ -1760,7 +1837,9 @@ function AgentRow({
         </Link>
         <div className="agent-list-meta">
           <span>{site}</span>
-          {agent.queuedStart ? (
+          {agent.archivedAt ? (
+            <span>Archived</span>
+          ) : agent.queuedStart ? (
             <span>Waiting for {agent.queuedStart.waitingForAgentName}</span>
           ) : run ? (
             <StatusBadge value={run.regressionResult || run.state} />
@@ -1792,6 +1871,7 @@ function AgentRow({
                 ref={trigger}
                 variant="secondary"
                 aria-label={`Actions for ${agent.name}`}
+                disabled={organizationBusy}
               >
                 Actions
               </Button>
@@ -1799,7 +1879,7 @@ function AgentRow({
           />
           <DropdownMenu.Content align="end" className="agent-actions-menu">
             <DropdownMenu.Group ref={setMenu}>
-              {active ? (
+              {agent.archivedAt ? null : active ? (
                 <DropdownMenu.Item onClick={() => navigate(`run/${run.id}`)}>
                   Open run
                 </DropdownMenu.Item>
@@ -1815,6 +1895,35 @@ function AgentRow({
                 onClick={() => openEditor({ type: "agent", id: agent.id })}
               >
                 Edit
+              </DropdownMenu.Item>
+              {reorder && !agent.archivedAt ? (
+                <>
+                  <DropdownMenu.Item onClick={() => organize("up")}>
+                    Move up
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item onClick={() => organize("down")}>
+                    Move down
+                  </DropdownMenu.Item>
+                </>
+              ) : null}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                disabled={Boolean(active)}
+                onClick={() =>
+                  organize(agent.archivedAt ? "restore" : "archive")
+                }
+              >
+                {agent.archivedAt
+                  ? scheduleEnabled({ ...agent, archivedAt: undefined })
+                    ? "Restore and resume schedule"
+                    : "Restore"
+                  : "Archive"}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                disabled={Boolean(active)}
+                onClick={() => organize("delete")}
+              >
+                Delete
               </DropdownMenu.Item>
             </DropdownMenu.Group>
           </DropdownMenu.Content>
@@ -1887,7 +1996,9 @@ function AgentView({
           ).length || 0) > 1 ? (
             <Button
               variant="secondary"
-              disabled={settingsOpen || settingsDisabled}
+              disabled={
+                settingsOpen || settingsDisabled || Boolean(agent.archivedAt)
+              }
               onClick={() => start(id, true)}
             >
               Run with another key
@@ -1895,12 +2006,34 @@ function AgentView({
           ) : null}
           <RunButton
             agentId={id}
-            disabled={settingsOpen}
+            disabled={settingsOpen || Boolean(agent.archivedAt)}
             progress={startProgress}
             onClick={() => start(id)}
           />
         </div>
       </div>
+      {agent.archivedAt ? (
+        <Banner
+          className="agent-detail-banner"
+          title="This agent is archived"
+          action={
+            <Button
+              variant="secondary"
+              onClick={() =>
+                void act(() =>
+                  request(`/api/agents/${id}/organization`, "POST", {
+                    action: "restore",
+                  }),
+                )
+              }
+            >
+              {scheduleEnabled({ ...agent, archivedAt: undefined })
+                ? "Restore and resume schedule"
+                : "Restore"}
+            </Button>
+          }
+        />
+      ) : null}
       {agent.queuedStart ? (
         <Banner
           id="queued-start"

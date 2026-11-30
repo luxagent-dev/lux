@@ -59,7 +59,7 @@ export async function checkPage(
       .every((animation) => animation.playState === "finished");
   });
   const clipped = await page
-    .locator('[role="dialog"], [role="menu"]')
+    .locator('[role="dialog"], [role="alertdialog"], [role="menu"]')
     .evaluateAll((elements) =>
       elements.flatMap((element) => {
         const box = element.getBoundingClientRect();

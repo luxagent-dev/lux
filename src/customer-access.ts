@@ -13,7 +13,11 @@ export { scopes } from "./customer-permissions.ts";
 export type CustomerAccess = { id: string; owner: string; scopes: string[] };
 export function requireSchedulePermission(
   access: CustomerAccess | undefined,
-  agent: { intervalMinutes: number; cronExpression?: string },
+  agent: {
+    intervalMinutes: number;
+    cronExpression?: string;
+    archivedAt?: string;
+  },
 ) {
   ensure(
     !access || !scheduleEnabled(agent) || access.scopes.includes("run"),

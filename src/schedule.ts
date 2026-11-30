@@ -29,9 +29,14 @@ type Schedule = Pick<
 > & { mode?: AgentInput["mode"] };
 
 export function scheduleEnabled(
-  agent: Pick<Schedule, "intervalMinutes" | "cronExpression">,
+  agent: Pick<Schedule, "intervalMinutes" | "cronExpression"> & {
+    archivedAt?: string;
+  },
 ) {
-  return agent.intervalMinutes > 0 || Boolean(agent.cronExpression);
+  return (
+    !agent.archivedAt &&
+    (agent.intervalMinutes > 0 || Boolean(agent.cronExpression))
+  );
 }
 
 export function validateSchedule(agent: Schedule) {

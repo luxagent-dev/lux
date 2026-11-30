@@ -1,3 +1,7 @@
+import {
+  organizeAgent,
+  agentOrganizationSchema,
+} from "./agent-organization.ts";
 import { RateLimitError } from "./request-rates.ts";
 import {
   ProviderKeyRequiredError,
@@ -1609,6 +1613,18 @@ async function handleHostedAPI(
       ],
     );
     return send({ saved: true });
+  }
+  const organizationMatch = path.match(
+    /^\/api\/agents\/([a-f0-9-]+)\/organization$/,
+  );
+  if (organizationMatch && method === "POST") {
+    const input = agentOrganizationSchema.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const agent = await store.get("agent", organizationMatch[1]!);
+      if (input.action === "restore" && agent.archivedAt)
+        requireSchedulePermission(access, { ...agent, archivedAt: undefined });
+      return send(await organizeAgent(store, agent.id, input));
+    });
   }
   const copyMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)\/copy$/);
   const patchMatch = path.match(/^\/api\/agents\/([a-f0-9-]+)$/);

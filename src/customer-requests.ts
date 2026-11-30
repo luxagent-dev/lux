@@ -58,7 +58,7 @@ export async function customerRequest(
     (request.method !== "POST" && !replayAgentEdit) ||
     (!replayControl &&
       !replayAgentEdit &&
-      !/^\/api\/v1\/(operator\/cleanup\/acknowledge|projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/(?:runs|copy)|findings\/[a-f0-9-]{36}\/(?:verify-fix|regression|repair))$/.test(
+      !/^\/api\/v1\/(operator\/cleanup\/acknowledge|projects|agents|setup|tests|agents\/[a-f0-9-]{36}\/(?:runs|copy|organization)|findings\/[a-f0-9-]{36}\/(?:verify-fix|regression|repair))$/.test(
         path,
       ))
   )

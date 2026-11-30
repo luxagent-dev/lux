@@ -372,6 +372,7 @@ export async function enqueue(
     }
 
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
     const local = agent.execution === "local_worker";
     const readiness = executionCheck(agent.execution);
     ensure(readiness.status === "pass", readiness.detail, 503);
@@ -585,7 +586,9 @@ export async function startManualRun(
   billingKey?: { id?: string; revision?: number },
 ): Promise<ManualStart> {
   return store.transaction(async () => {
-    const current = (await store.get("agent", agentId)).queuedStart;
+    const agent = await store.get("agent", agentId);
+    ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
+    const current = agent.queuedStart;
     return admitOrQueue(store, agentId, {
       requestedAt: current?.requestedAt ?? new Date().toISOString(),
       ...(source ? { source } : {}),

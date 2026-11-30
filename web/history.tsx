@@ -44,8 +44,10 @@ export function PagedHistory<T>({
   empty,
   revision,
   compactControls = false,
+  resetOnRevision = false,
 }: {
   compactControls?: boolean;
+  resetOnRevision?: boolean;
   revision?: string;
   kind: "agent" | "run" | "project" | "finding";
   request: RequestFn;
@@ -96,7 +98,10 @@ export function PagedHistory<T>({
     setError("");
     if (!existing) void load(1);
     else if (existing.revision !== revision)
-      void load(existing.number, existing.cursor);
+      void load(
+        resetOnRevision ? 1 : existing.number,
+        resetOnRevision ? undefined : existing.cursor,
+      );
     return () => {
       sequence.current++;
     };
@@ -107,7 +112,11 @@ export function PagedHistory<T>({
   useEffect(() => {
     if (lastRevision.current === revision) return;
     lastRevision.current = revision;
-    if (saved && !pending) void load(saved.number, saved.cursor);
+    if (saved && !pending)
+      void load(
+        resetOnRevision ? 1 : saved.number,
+        resetOnRevision ? undefined : saved.cursor,
+      );
     // Refresh the visible traversal after a committed workspace change.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [revision]);
