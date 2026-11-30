@@ -19,21 +19,22 @@ const pages: Record<string, PublicPage> = {
     intro: "",
     sections: [
       [
-        "Use your OpenAI key",
-        "Save an OpenAI API key to run tests. OpenAI bills your account directly for model use and hosted sandbox time.",
+        "Use your own model key",
+        "Save an OpenAI, Anthropic, or Google API key for the model you choose. That provider bills your account directly for model use and its hosted sandbox time.",
       ],
       [
-        "OpenAI usage",
+        "Provider usage",
         [
           "Model usage depends on the model and tokens used.",
-          "OpenAI bills hosted sandbox time separately.",
+          "OpenAI and Anthropic bill hosted sandbox time separately.",
+          "Gemini runs use a browser that Lux hosts. Lux does not charge for it during the beta, and it counts toward your monthly run minutes.",
           "Stopping a run does not cancel charges for work already done.",
         ],
       ],
       [
         "Set a projected limit",
         "Choose a time limit and projected cost limit. Lux requests a stop when those limits are reached. Cost estimates are not a hard billing cap.",
-        "OpenAI determines the final charges.",
+        "Your model provider determines the final charges.",
       ],
     ],
   },
@@ -45,7 +46,7 @@ const pages: Record<string, PublicPage> = {
         "Account and payment data",
         [
           "Clerk handles account sign-in.",
-          "OpenAI bills new runs to your account.",
+          "Your selected model provider bills new runs to your account.",
           "Lux stores account identifiers, run usage, and past credit purchase records.",
           "Stripe and Metronome retain records for past Lux credit purchases.",
         ],
@@ -57,7 +58,8 @@ const pages: Record<string, PublicPage> = {
       [
         "Service providers",
         [
-          "OpenAI hosts the agents and sandboxes that process test tasks, selected access credentials, and target data.",
+          "The provider of the model you choose hosts the agents that process test tasks, selected access credentials, and target data: OpenAI for GPT models, Anthropic for Claude models, and Google for Gemini models.",
+          "OpenAI and Anthropic also host the sandboxes for their runs. For Gemini runs, Vercel hosts the isolated browser, which receives the target data and selected access credentials.",
           "Fly.io hosts the Discord gateway and supports cleanup of historical workers.",
           "Vercel serves the app.",
           "AWS S3 stores evidence.",
@@ -66,7 +68,7 @@ const pages: Record<string, PublicPage> = {
       ],
       [
         "Credentials and access",
-        "Saved target credentials are encrypted. Agents hosted by OpenAI receive the selected credentials for their assigned project. Use test accounts with only the access the test needs.",
+        "Saved target credentials are encrypted. Agents and browsers for a run receive the selected credentials for their assigned project. Use test accounts with only the access the test needs.",
       ],
       [
         "Retention and requests",
@@ -83,6 +85,10 @@ const pages: Record<string, PublicPage> = {
     title: "Beta terms",
     intro: "",
     sections: [
+      [
+        "Authorized targets only",
+        "Test only apps you own or have written permission to test. Lux agents create accounts, submit forms, and change data on the target. Testing a target without permission is prohibited, and Lux suspends accounts that do it.",
+      ],
       [
         "Your test scope",
         "You are responsible for the targets, credentials, tasks, and actions you permit. Tests can change target data. Review your scope and cleanup steps before you start.",
@@ -101,7 +107,7 @@ const pages: Record<string, PublicPage> = {
       ],
       [
         "Account use",
-        "Do not expose another person's data or disrupt a service. Lux can restrict access when use puts other users or systems at risk.",
+        "Do not expose another person's data or disrupt a service. Lux limits request rates and can restrict access when use puts other users or systems at risk.",
       ],
     ],
   },
@@ -111,7 +117,7 @@ const pages: Record<string, PublicPage> = {
     sections: [
       [
         "Prepare a first run",
-        "Choose a public HTTP(S) app you own or are allowed to test. Add its URL, save your OpenAI key, and add a test login if required. Instructions are optional.",
+        "Choose a public HTTP(S) app you own or are allowed to test. Add its URL, save a key for the model provider you choose, and add a test login if required. Instructions are optional.",
         "Run preflight, start one test, then inspect its report, evidence, and cleanup status.",
       ],
       [
@@ -120,7 +126,7 @@ const pages: Record<string, PublicPage> = {
       ],
       [
         "Costs and limits",
-        "OpenAI bills your account for model use and hosted sandbox time. Cost limits are projected stop thresholds, not hard billing caps. Preflight checks key access, target access, and available account and platform capacity.",
+        "Your model provider bills your account for model use and hosted sandbox time. Cost limits are projected stop thresholds, not hard billing caps. Preflight checks key access, target access, and available account and platform capacity.",
       ],
       [
         "Review a result",

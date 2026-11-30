@@ -3,7 +3,8 @@ import {
   requireAccountNotDeleted,
   withCustomerOperation,
 } from "./account-status.ts";
-import { PostgresStore } from "./postgres.ts";
+import { PostgresStore, database } from "./postgres.ts";
+import { enforceRequestRate } from "./request-rates.ts";
 import { digest } from "./secrets.ts";
 import {
   ensure,
@@ -34,6 +35,11 @@ export async function customerRequest(
 ) {
   const path = new URL(request.url).pathname;
   const owner = access.owner;
+  await enforceRequestRate(
+    sharedStore?.pool || database,
+    owner,
+    request.method,
+  );
   ensure(
     access.scopes.includes(requiredScope(request.method, path)),
     "API token does not permit this operation.",
@@ -161,8 +167,10 @@ export async function sessionRequest(
   owner: string,
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
 ) {
-  if (request.method === "GET" || !request.headers.has("idempotency-key"))
+  if (request.method === "GET" || !request.headers.has("idempotency-key")) {
+    await enforceRequestRate(database, owner, request.method);
     return executeCustomerRequest(request, execute);
+  }
   ensure(
     process.env.APP_ORIGIN &&
       request.headers.get("origin") === process.env.APP_ORIGIN,
