@@ -37,6 +37,22 @@ import {
   IconGear2Outline18 as Gear,
 } from "nucleo-ui-essential-outline-18";
 
+function QueuePreview({ kind, src }: { kind: "image" | "video"; src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return kind === "image" ? (
+    <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} />
+  ) : (
+    <video
+      src={`${src}#t=0.1`}
+      muted
+      playsInline
+      preload="metadata"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 type Connection = {
   configured: boolean;
   installations: { installation_id: number; account_login: string }[];
@@ -751,15 +767,8 @@ function ReviewSession({
             >
               <span className="queue-number">{i + 1} </span>
               <span className="queue-thumbnail" aria-hidden="true">
-                {preview?.kind === "image" ? (
-                  <img src={preview.src} alt="" loading="lazy" />
-                ) : preview ? (
-                  <video
-                    src={`${preview.src}#t=0.1`}
-                    muted
-                    playsInline
-                    preload="metadata"
-                  />
+                {preview ? (
+                  <QueuePreview key={preview.src} {...preview} />
                 ) : null}
               </span>
               <span className="queue-copy">
