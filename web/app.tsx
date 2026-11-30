@@ -213,8 +213,9 @@ const navigationItems = [
   { path: "runs", label: "Runs", icon: ListChecksIcon },
   { path: "findings", label: "All findings", icon: InboxIcon },
 ] as const;
-// The mobile bar has room for two destinations beside Command and More.
-const mobileBarItems = navigationItems.slice(0, 2);
+// The mobile bar holds three destinations beside Command and Settings. All
+// findings is linked from the Fixes page on phones.
+const mobileBarItems = navigationItems.slice(0, 3);
 
 type DialogName =
   | "command"
@@ -823,6 +824,15 @@ export function Dashboard({
                 <div>
                   <h1>{page.title}</h1>
                 </div>
+                {route.name === "feed" ? (
+                  <LinkButton
+                    variant="secondary"
+                    className="mobile-findings-link"
+                    href="#findings"
+                  >
+                    All findings
+                  </LinkButton>
+                ) : null}
                 {canCreate &&
                 !(route.name === "agents" && !state.agents.length) ? (
                   <Button
@@ -1359,7 +1369,7 @@ function MobileNavigation({
   actions: SettingsAction[];
   accountAction?: ReactElement;
 }) {
-  const [view, setView] = useState<"closed" | "main" | "settings">("closed");
+  const [view, setView] = useState<"closed" | "settings">("closed");
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     if (view === "closed") return;
@@ -1393,7 +1403,6 @@ function MobileNavigation({
         style={
           {
             "--settings-count": actions.length + Number(Boolean(accountAction)),
-            "--navigation-count": navigationItems.length + 1,
           } as React.CSSProperties
         }
       >
@@ -1405,13 +1414,6 @@ function MobileNavigation({
         >
           {view === "settings" ? (
             <>
-              <button
-                className="mobile-menu-row"
-                type="button"
-                onClick={() => setView("main")}
-              >
-                <CaretLeftIcon /> Back
-              </button>
               <h2>Settings</h2>
               {actions.map((action) => (
                 <button
@@ -1431,29 +1433,7 @@ function MobileNavigation({
                 <div className="mobile-menu-account">{accountAction}</div>
               ) : null}
             </>
-          ) : (
-            <>
-              {navigationItems.map((item) => (
-                <button
-                  className="mobile-menu-row"
-                  key={item.path}
-                  type="button"
-                  aria-current={section === item.path ? "page" : undefined}
-                  onClick={() => go(item.path)}
-                >
-                  <item.icon />
-                  {item.label}
-                </button>
-              ))}
-              <button
-                className="mobile-menu-row"
-                type="button"
-                onClick={() => setView("settings")}
-              >
-                <GearIcon /> Settings
-              </button>
-            </>
-          )}
+          ) : null}
         </div>
         <div className="mobile-menu-bar">
           {mobileBarItems.map((item) => (
@@ -1481,10 +1461,10 @@ function MobileNavigation({
             type="button"
             aria-expanded={view !== "closed"}
             aria-controls="mobile-menu-panel"
-            onClick={() => setView(view === "closed" ? "main" : "closed")}
+            onClick={() => setView(view === "closed" ? "settings" : "closed")}
           >
             <GearIcon />
-            <span>More</span>
+            <span>Settings</span>
           </button>
         </div>
       </div>
