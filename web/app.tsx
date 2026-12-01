@@ -1,4 +1,6 @@
 "use client";
+
+import { authUrl } from "../app/auth-redirect";
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
   sortAgents,
@@ -333,6 +335,7 @@ export function Dashboard({
   const csrf = useRef<string | undefined>(initialState?.csrf);
   const stateRevision = useRef<string | undefined>(initialState?.revision);
   const initialRead = useRef(Boolean(initialState || initialError));
+  const signInPending = useRef(false);
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
   );
@@ -356,6 +359,11 @@ export function Dashboard({
         },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
+      if (response.status === 401 && !signInPending.current) {
+        signInPending.current = true;
+        const { pathname, search, hash } = window.location;
+        window.location.replace(authUrl("/sign-in", pathname + search + hash));
+      }
       const result = (await response.json()) as T & { error?: string };
       if (!response.ok) throw new Error(result.error || "Request failed.");
       return result;
