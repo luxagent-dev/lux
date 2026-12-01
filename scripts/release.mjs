@@ -5,6 +5,11 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { GithubQueue } from "./queue-github.mjs";
 import { queuedReleaseGate } from "./release-guard.mjs";
+import {
+  restoreDeployableBuild,
+  verifyDeployableOutput,
+  verifyProductionEnvironment,
+} from "./ci-vercel-build.mjs";
 
 const mode = process.argv[2];
 assert(["prepare", "promote"].includes(mode), "Choose prepare or promote.");
@@ -47,8 +52,27 @@ const saveReceipt = () =>
 let receipt;
 if (mode === "prepare") {
   await current();
+  const buildArtifact = await restoreDeployableBuild({
+    sha,
+    tree: selection.tree,
+    runId: String(checkRunId),
+    nodeMajor: Number(process.versions.node.split(".")[0]),
+    projectId: process.env.VERCEL_PROJECT_ID,
+    orgId: process.env.VERCEL_ORG_ID,
+  });
+  run("vercel", ["pull", "--yes", "--environment=production"]);
+  await verifyProductionEnvironment(buildArtifact);
+  run(process.execPath, [
+    "--env-file=.vercel/.env.production.local",
+    "scripts/migrate.ts",
+  ]);
+  await verifyDeployableOutput(buildArtifact);
+  await current();
+  const publishStartedAt = Date.now();
   const output = run("vercel", [
     "deploy",
+    "--prebuilt",
+    "--archive=tgz",
     "--prod",
     "--skip-domain",
     "--yes",
@@ -60,6 +84,8 @@ if (mode === "prepare") {
     `luxMainSha=${mainSha}`,
     "--meta",
     "luxExecution=openai_hosted",
+    "--meta",
+    `luxOutputSha=${buildArtifact.outputSha256}`,
   ]);
   const url = output
     .split(/\s+/)
@@ -75,6 +101,8 @@ if (mode === "prepare") {
     mainSha,
     queueOwner: process.env.GITHUB_RUN_ID,
     tree: selection.tree,
+    buildArtifact,
+    publishSeconds: (Date.now() - publishStartedAt) / 1000,
   };
 } else {
   receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
@@ -83,6 +111,10 @@ if (mode === "prepare") {
   assert.equal(receipt.mainSha, mainSha);
   assert.equal(receipt.queueOwner, process.env.GITHUB_RUN_ID);
   assert.equal(receipt.execution, "openai_hosted");
+  assert(
+    receipt.buildArtifact?.outputSha256,
+    "The deployable build receipt is required.",
+  );
 }
 const { url } = receipt;
 await saveReceipt();
@@ -106,6 +138,7 @@ assert.equal(detail.projectId, process.env.VERCEL_PROJECT_ID);
 assert.equal(detail.meta.luxSourceSha, sha);
 assert.equal(detail.meta.luxExecution, "openai_hosted");
 assert.equal(detail.meta.luxMainSha, mainSha);
+assert.equal(detail.meta.luxOutputSha, receipt.buildArtifact.outputSha256);
 Object.assign(receipt, { deploymentId: detail.id });
 await saveReceipt();
 if (mode === "prepare") {
