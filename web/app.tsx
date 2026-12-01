@@ -1,4 +1,6 @@
 "use client";
+
+import { authUrl } from "../app/auth-redirect";
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
   sortAgents,
@@ -269,6 +271,7 @@ export function Dashboard({
   const notify = (message: string) =>
     setNoticeState({ message, variant: "default" });
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
@@ -333,6 +336,7 @@ export function Dashboard({
   const csrf = useRef<string | undefined>(initialState?.csrf);
   const stateRevision = useRef<string | undefined>(initialState?.revision);
   const initialRead = useRef(Boolean(initialState || initialError));
+  const signInPending = useRef(false);
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
   );
@@ -356,6 +360,11 @@ export function Dashboard({
         },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
+      if (response.status === 401 && !signInPending.current) {
+        signInPending.current = true;
+        const { pathname, search, hash } = window.location;
+        window.location.replace(authUrl("/sign-in", pathname + search + hash));
+      }
       const result = (await response.json()) as T & { error?: string };
       if (!response.ok) throw new Error(result.error || "Request failed.");
       return result;
@@ -904,6 +913,7 @@ export function Dashboard({
                 <div className="search-field">
                   <MagnifyingGlassIcon />
                   <Input
+                    ref={searchInput}
                     aria-label="Search"
                     type="search"
                     value={search}
@@ -980,6 +990,12 @@ export function Dashboard({
                     queueFinding={queueFinding}
                     search={search}
                     setSearch={setSearch}
+                    clearSearch={() => {
+                      setSearch("");
+                      setProjectFilter("");
+                      setRunPage(1);
+                      searchInput.current?.focus();
+                    }}
                     projectFilter={projectFilter}
                     setProjectFilter={setProjectFilter}
                     runPage={runPage}
@@ -1551,6 +1567,7 @@ function WorkspaceView(props: {
   queueFinding?: FindingQueueDetail;
   search: string;
   setSearch: (value: string) => void;
+  clearSearch: () => void;
   projectFilter: string;
   setProjectFilter: (value: string) => void;
   runPage: number;
@@ -1629,9 +1646,8 @@ type AgentListItem = Agent & {
 function AgentsView({
   state,
   search,
-  setSearch,
+  clearSearch,
   projectFilter,
-  setProjectFilter,
   runPage,
   setRunPage,
   openEditor,
@@ -1702,15 +1718,7 @@ function AgentsView({
       }
       action={
         search || projectFilter ? (
-          <Button
-            onClick={() => {
-              setSearch("");
-              setProjectFilter("");
-              setRunPage(1);
-            }}
-          >
-            Clear search
-          </Button>
+          <Button onClick={clearSearch}>Clear search</Button>
         ) : undefined
       }
     />

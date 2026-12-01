@@ -36,14 +36,20 @@ function findingFixPhase(
   latest: Status["attempts"][number] | undefined,
 ) {
   if (!status) return "loading";
-  if (latest?.result) return "draft";
-  if (latest?.publicationPending) return "publishing";
-  if (latest)
-    return ["completed", "stopped", "failed", "blocked", "paused"].includes(
-      latest.state,
-    )
-      ? "ended"
-      : "active";
+  if (latest) {
+    const ended = [
+      "completed",
+      "stopped",
+      "failed",
+      "blocked",
+      "paused",
+    ].includes(latest.state);
+    if (ended && latest.error) return "ended";
+    if (latest.publicationPending) return "publishing";
+    if (latest.result && ["completed", "stopped"].includes(latest.state))
+      return "draft";
+    return ended ? "ended" : "active";
+  }
   return status.settings.enabled ? "ready" : "setup";
 }
 export function Repairs({
@@ -154,22 +160,25 @@ export function Repairs({
     };
   }, [projectId, request, load]);
   const act = async (fn: () => Promise<unknown>) => {
+    let reading = false;
     const scope = generation.current;
     mutating.current = true;
     loadVersion.current++;
     setBusy(true);
     setError("");
-    setPollError("");
     try {
       await fn();
       if (scope !== generation.current) return;
+      reading = true;
       await load();
       if (scope === generation.current) onChange?.();
     } catch (cause) {
-      if (scope === generation.current)
-        setError(
+      if (scope === generation.current) {
+        const showError = reading ? setPollError : setError;
+        showError(
           cause instanceof Error ? cause.message : "Could not update fixes.",
         );
+      }
     } finally {
       if (scope === generation.current) {
         mutating.current = false;

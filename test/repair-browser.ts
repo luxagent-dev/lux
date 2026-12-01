@@ -317,6 +317,21 @@ try {
       const failedReads = statusReads;
       await page.clock.runFor(11000);
       assert.equal(statusReads, failedReads);
+      const retryResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" &&
+          new URL(response.url()).pathname ===
+            `/api/projects/${project.id}/repairs`,
+      );
+      await panel
+        .getByRole("button", { name: "Retry status", exact: true })
+        .click();
+      assert.equal((await retryResponse).status(), 503);
+      await panel.locator(".fix-status-error button:enabled").waitFor();
+      assert.equal(await panel.locator(".fix-live-indicator").count(), 0);
+      const retriedReads = statusReads;
+      await page.clock.runFor(11000);
+      assert.equal(statusReads, retriedReads);
       failStatus = false;
       await panel
         .getByRole("button", { name: "Retry status", exact: true })
@@ -328,6 +343,7 @@ try {
       await panel
         .getByRole("heading", { name: "Publishing draft fix", exact: true })
         .waitFor();
+      attempts[0].state = "cleaning";
       attempts[0].result = {
         number: 123,
         url: "https://github.com/acme/shop/pull/123",
@@ -335,6 +351,18 @@ try {
         commit: "a".repeat(40),
       };
       attempts[0].publicationPending = false;
+      await advancePoll();
+      await panel
+        .getByRole("heading", { name: "Fix in progress", exact: true })
+        .waitFor();
+      await panel.locator(".fix-live-indicator").waitFor();
+      assert.equal(
+        await panel
+          .getByRole("link", { name: "Open pull request", exact: true })
+          .count(),
+        0,
+      );
+      attempts[0].state = "completed";
       await advancePoll();
       const pr = panel.getByRole("link", {
         name: "Open pull request",
@@ -352,6 +380,46 @@ try {
       assert.equal(statusReads, completedReads);
       await page.clock.resume();
       await audit("finding-draft");
+      attempts[0].state = "failed";
+      attempts[0].error = "Could not finish sandbox cleanup.";
+      await page.goto("about:blank");
+      await page.goto(app.origin + `/#finding/${finding.id}`);
+      await panel
+        .getByRole("heading", { name: "Fix needs attention", exact: true })
+        .waitFor();
+      await panel
+        .getByRole("alert")
+        .filter({ hasText: "Could not finish sandbox cleanup." })
+        .waitFor();
+      assert.equal(
+        await panel
+          .getByRole("link", { name: "View fix run", exact: true })
+          .count(),
+        1,
+      );
+      attempts[0].state = "blocked";
+      attempts[0].error = "Publication needs review.";
+      attempts[0].result = undefined;
+      attempts[0].publicationPending = true;
+      await page.goto("about:blank");
+      await page.goto(app.origin + `/#finding/${finding.id}`);
+      await panel
+        .getByRole("heading", { name: "Fix needs attention", exact: true })
+        .waitFor();
+      await panel
+        .getByRole("alert")
+        .filter({ hasText: "Publication needs review." })
+        .waitFor();
+      assert.equal(await panel.locator(".fix-live-indicator").count(), 0);
+      assert.equal(
+        await panel
+          .getByRole("button", { name: "Retry fix", exact: true })
+          .count(),
+        0,
+      );
+      const blockedReads = statusReads;
+      await page.clock.runFor(11000);
+      assert.equal(statusReads, blockedReads);
       attempts = [
         {
           id: source.id,
@@ -390,7 +458,11 @@ try {
               "active polling",
               "hidden-page pause",
               "status failure and recovery",
+              "failed manual status retry remains stopped",
               "publication pending",
+              "published PR keeps polling through cleanup",
+              "published PR retains cleanup errors",
+              "blocked publication stops polling without enabling duplicate retry",
               "draft stops polling",
               "minimal PR action",
               "terminal and unmount stop polling",

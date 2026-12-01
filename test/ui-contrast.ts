@@ -18,19 +18,23 @@ export async function reviewUnmeasuredContrast(
         rect.left + Math.min(40, rect.width / 2),
         rect.top + Math.min(10, rect.height / 2),
       );
-      let background = style.backgroundColor;
+      const backgrounds = [];
       for (let node: Element | null = el; node; node = node.parentElement) {
         const color = getComputedStyle(node).backgroundColor;
-        if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent") {
-          background = color;
-          break;
-        }
+        if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent")
+          backgrounds.push(color);
       }
       // Let the browser convert CSS colors (including lab/oklch) to sRGB.
       // Parsing every computed color as rgb gives a false ratio for Kumo colors.
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 1;
       const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      for (const color of backgrounds.reverse()) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      }
+      const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+      const background = `rgba(${red}, ${green}, ${blue}, ${alpha! / 255})`;
       const colors = [style.color, background].map((color) => {
         context.clearRect(0, 0, 1, 1);
         context.fillStyle = color;
