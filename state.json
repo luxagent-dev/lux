@@ -7057,7 +7057,7 @@
       "number": 590,
       "head": "e14fd567f13e908d4d4d88c66f8c8b159750aca8",
       "devSha": "e14fd567f13e908d4d4d88c66f8c8b159750aca8",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-01T02:01:57.445Z",
       "requestedAt": "2026-12-01T02:01:35.000Z",
       "separateRelease": true,
@@ -7069,7 +7069,8 @@
         "base": "ac0c322bc8dd6f9758177a849d36fdc0d40e0e2b",
         "head": "e14fd567f13e908d4d4d88c66f8c8b159750aca8",
         "branch": "lux-queue/candidate/590-e14fd567f13e-ac0c322bc8dd"
-      }
+      },
+      "error": "The integration base changed. Submit this head again after review."
     }
   ],
   "release": null,
