@@ -1599,6 +1599,7 @@ pre {
 .chat-destination {
   display: grid;
   gap: 12px;
+  padding: 16px;
 }
 .chat-destination h3 {
   margin: 0 0 4px;
@@ -1610,7 +1611,25 @@ pre {
 }
 .deployment-form {
   display: grid;
-  gap: 12px;
+  gap: 16px;
+}
+.deployment-form [role="combobox"] [data-placeholder] {
+  color: var(--color-kumo-subtle);
+}
+.deployment-settings {
+  gap: 16px;
+  padding: 0;
+}
+.deployment-heading {
+  display: grid;
+  gap: 4px;
+}
+.deployment-access {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 24px;
+  border-top: 1px solid var(--color-kumo-line);
 }
 .deployment-rule {
   display: flex;
