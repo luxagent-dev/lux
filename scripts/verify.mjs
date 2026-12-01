@@ -199,6 +199,17 @@ async function workerLane(prerequisite) {
       : worker,
     "test-results/worker-build.log",
   );
+  if (cached) {
+    const result = JSON.parse(
+      await readFile("test-results/ci-worker-cache.json", "utf8"),
+    );
+    if (result.sourceSha !== sourceSha)
+      throw new Error("The worker cache source changed.");
+    if (result.state === "miss" && result.reason === "incomplete-import")
+      await run(worker);
+    else if (result.state !== "loaded")
+      throw new Error("The worker cache did not complete loading.");
+  }
   if (failureCode || !localWorker) return;
   // Combined local gates retain their memory ordering. The dedicated runtime
   // job has no unit tests and its native fixture owns an isolated schema.

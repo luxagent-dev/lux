@@ -10,6 +10,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 
 async function verify(
   mode: string,
@@ -29,6 +30,7 @@ const touch=x=>fs.writeFileSync(path.join(root,x),'yes');
 const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
 (async()=>{
  if(role==='node'){
+  if(args[0]==='scripts/ci-worker-cache.mjs'){mark('cache-miss');fs.writeFileSync('test-results/ci-worker-cache.json',JSON.stringify({state:'miss',reason:'incomplete-import',sourceSha:null}));return;}
   mark(args.join(' '));if(mode==='runtime-delegated-overlap'&&args.includes('browser-unit')){await wait('hosted-active');await wait('native-started');touch('delegated-started');}if(mode==='unit-browser-overlap'&&args.includes('browser-unit')){await wait('unit-active');touch('browser-overlap');}if(mode==='preflight-fails')process.exit(6);
   if(mode==='review-cli-fails'&&args.includes('--cli-only'))process.exit(13);
   if(args[0]==='test/local-infrastructure.ts'){
@@ -48,7 +50,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   if(args[0]==='image'){console.log('fixture-image');return;}
   if(args[0]==='save'){await wait('native-started');mark('archive-started');if(mode==='archive-fails')process.exit(12);fs.writeFileSync('worker.oci','fixture');touch('archive-finished');mark('archive-finished');return;}
   mark('worker-started');touch('worker-started');await wait('checks-started');
-  if(mode==='worker-fails')process.exit(9);
+  if(mode==='worker-fails'||mode==='cache-miss-build-fails')process.exit(9);
   if(mode==='checks-fail'){
    require('node:child_process').spawn(process.execPath,['-e',"setTimeout(()=>require('node:fs').writeFileSync(process.env.VERIFY_ROOT+'/escaped','yes'),1800)"],{stdio:'ignore'});
    touch('grandchild-started');process.on('SIGTERM',()=>{});setInterval(()=>{},100);return;
@@ -76,6 +78,45 @@ if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-sta
 `;
   for (const name of ["node", "bun", "podman"])
     await writeFile(join(root, "bin", name), stub, { mode: 0o755 });
+  if (mode.startsWith("cache-miss")) {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    git("init", "--quiet");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=CI",
+      "-c",
+      "user.email=ci@example.test",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "commit",
+      "--quiet",
+      "-m",
+      "Fixture",
+    );
+    await mkdir(join(root, ".next"));
+    await mkdir(join(root, "test-results"));
+    await writeFile(join(root, ".next/BUILD_ID"), "fixture");
+    await writeFile(join(root, "next-build.tgz"), "fixture");
+    await writeFile(
+      join(root, "next-build.json"),
+      JSON.stringify({
+        sha: git("rev-parse", "HEAD"),
+        tree: git("rev-parse", "HEAD^{tree}"),
+        runId: process.env.GITHUB_RUN_ID || "local",
+        runAttempt: process.env.GITHUB_RUN_ATTEMPT || "1",
+        nodeMajor: Number(process.versions.node.split(".")[0]),
+        passed: true,
+        buildId: "fixture",
+        archiveSha256: createHash("sha256").update("fixture").digest("hex"),
+      }),
+    );
+    await writeFile(
+      join(root, "test-results/ci-worker-cache.json"),
+      JSON.stringify({ state: "validated" }),
+    );
+  }
   const started = performance.now();
   try {
     const child = spawn(
@@ -170,6 +211,27 @@ test("failed preflight starts no expensive work", async () => {
         event.startsWith("worker") || event.startsWith("check "),
     ),
   );
+});
+
+test("an incomplete cache import requires a complete source build before native checks", async () => {
+  for (const mode of ["cache-miss", "cache-miss-build-fails"]) {
+    const result = await verify(mode, "runtime", true, {
+      LUX_CI_PRODUCTION_BUILD: "true",
+    });
+    assert.equal(result.status, mode === "cache-miss" ? 0 : 9, result.stderr);
+    assert(result.events.includes("cache-miss"));
+    assert(
+      result.receipt.stages.some(
+        (stage: any) => stage.command === "podman" && stage.args[0] === "build",
+      ),
+    );
+    if (mode === "cache-miss")
+      assert(
+        result.events.indexOf("native-started") >
+          result.events.indexOf("worker-finished"),
+      );
+    else assert(!result.events.includes("native-started"));
+  }
 });
 
 // The union must retain every full-gate command, with no duplicate expensive work.

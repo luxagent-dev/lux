@@ -298,14 +298,14 @@ if(a[0]==='build'){const recipe=a[a.indexOf('-f')+1];if(recipe==='-')throw Error
 const child=createRequire(import.meta.url)('node:child_process'),execute=child.execFileSync;
 child.execFileSync=(command,args,options)=>{
  if(command==='podman'&&args[0]==='load')throw Object.assign(new Error('Fixture import deadline'),{code:'ETIMEDOUT',status:process.env.INCOMPLETE_LOAD?'':0});
- if(command==='podman'&&args[0]==='image'&&process.env.MISSING_IMAGE)throw new Error('Exact image is unavailable');
+ if(command==='podman'&&args[0]==='image'&&process.env.MISSING_IMAGE)throw Object.assign(new Error('Exact image is unavailable'),{status:125,stderr:'Error: fixture: image not known'});
  return execute(command,args,options);
 };syncBuiltinESMExports();`,
     );
     for (const [scenario, extra, success] of [
       ["completed", {}, true],
       ["incomplete", { INCOMPLETE_LOAD: "1" }, false],
-      ["missing-image", { MISSING_IMAGE: "1" }, false],
+      ["missing-image", { MISSING_IMAGE: "1" }, true],
     ] as const) {
       await mkdir(join(root, "test-results/worker-cache"), { recursive: true });
       await writeFile(archive, "image");
@@ -340,10 +340,22 @@ child.execFileSync=(command,args,options)=>{
           () => true,
           () => false,
         ),
-        success,
+        scenario === "completed",
         scenario,
       );
-      if (!success) await writeFile(join(root, "built-recipe"), "reset");
+      if (scenario === "missing-image") {
+        const state = JSON.parse(
+          await readFile(
+            join(root, "test-results/ci-worker-cache.json"),
+            "utf8",
+          ),
+        );
+        assert.equal(state.state, "miss");
+        assert.equal(state.reason, "incomplete-import");
+        assert.equal(state.sourceSha, sha);
+      }
+      if (scenario !== "completed")
+        await writeFile(join(root, "built-recipe"), "reset");
     }
   } finally {
     await rm(root, { recursive: true, force: true });
