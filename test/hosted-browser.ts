@@ -315,9 +315,9 @@ async function verify() {
           "mailto:holtzapplegavin@gmail.com",
         );
       if (path === "/pricing") {
-        assert.equal(await anonymous.locator("main li").count(), 3);
+        assert.equal(await anonymous.locator("main li").count(), 4);
         const pricing = await anonymous.locator("main").innerText();
-        assert.match(pricing, /OpenAI bills your account directly/);
+        assert.match(pricing, /That provider bills your account directly/);
         assert.match(pricing, /not a hard billing cap/);
         assert.doesNotMatch(pricing, /30%|Buy credits/);
       }
