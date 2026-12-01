@@ -1,3 +1,4 @@
+import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { resolve } from "node:path";
@@ -8,6 +9,7 @@ export async function performanceNext(
   directory: string,
   serverTimeZone?: string,
 ) {
+  const clerk = clerkBuildFixture(directory);
   const port = await freePort();
   const origin = `http://localhost:${port}`;
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
@@ -29,7 +31,7 @@ export async function performanceNext(
       env: {
         ...process.env,
         TZ: serverTimeZone || process.env.TZ,
-        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishableKey,
         CLERK_SECRET_KEY: "sk_live_local_only",
         CLERK_JWT_KEY: publicKey
           .export({ type: "spki", format: "pem" })
@@ -63,7 +65,7 @@ export async function performanceNext(
         v: 2,
         sub: "user_performance",
         sid: "sess_performance",
-        iss: "https://clerk.lux.test",
+        iss: clerk.issuer,
         azp: origin,
         iat: now,
         nbf: now - 5,
@@ -75,6 +77,7 @@ export async function performanceNext(
     const data = `${header}.${payload}`;
     return {
       origin,
+      clerkIssuer: clerk.issuer,
       issuedAt: now,
       pool: database.pool,
       token: `${data}.${sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")}`,

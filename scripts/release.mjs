@@ -10,6 +10,7 @@ import {
   verifyDeployableOutput,
   verifyProductionEnvironment,
 } from "./ci-vercel-build.mjs";
+import { migrateStagedDeployment } from "./release-migrate.mjs";
 
 const mode = process.argv[2];
 assert(["prepare", "promote"].includes(mode), "Choose prepare or promote.");
@@ -62,10 +63,6 @@ if (mode === "prepare") {
   });
   run("vercel", ["pull", "--yes", "--environment=production"]);
   await verifyProductionEnvironment(buildArtifact);
-  run(process.execPath, [
-    "--env-file=.vercel/.env.production.local",
-    "scripts/migrate.ts",
-  ]);
   await verifyDeployableOutput(buildArtifact);
   await current();
   const publishStartedAt = Date.now();
@@ -159,6 +156,9 @@ assert.match(
   "The current production source is unavailable.",
 );
 await current(productionMainSha);
+receipt.migration = await migrateStagedDeployment(url, sha);
+await saveReceipt();
+await current(productionMainSha);
 await vercelRequest(
   `/v10/projects/${encodeURIComponent(process.env.VERCEL_PROJECT_ID)}/promote/${encodeURIComponent(detail.id)}`,
   "POST",
@@ -194,6 +194,7 @@ Object.assign(receipt, {
   canonicalProjectId: alias.projectId,
   canonicalDeploymentId: alias.deploymentId,
   canonicalVerified: true,
+  canonicalStatus: response.status,
 });
 await saveReceipt();
 console.log(

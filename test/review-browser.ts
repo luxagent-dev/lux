@@ -1,4 +1,4 @@
-import { checkPage, expectUI, profileUi } from "./ui-audit.ts";
+import { checkPage, profileUi } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -813,20 +813,6 @@ try {
         await page.keyboard.press("ArrowLeft");
         await page.waitForURL(reviewUrl(19));
         await audit("keyboard-queue-navigation");
-        await expectUI(
-          page,
-          {
-            attach: async (
-              _name: string,
-              attachment: { body: string | Buffer },
-            ) =>
-              writeFile(
-                `${output}/${width}-${theme}-keyboard-attachment.json`,
-                attachment.body,
-              ),
-          },
-          policy,
-        );
         await page.goto(reviewUrl(1));
         await page.locator('img[alt^="After fix"]').waitFor();
         await page

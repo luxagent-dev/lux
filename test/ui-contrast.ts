@@ -8,75 +8,96 @@ export async function reviewUnmeasuredContrast(
   findings: { rule: string; status?: string; selector: string }[],
 ) {
   const proof = [];
-  for (const finding of findings) {
-    if (finding.rule !== "text-contrast" || finding.status !== "unresolved")
-      continue;
-    const measured = await page.locator(finding.selector).evaluate((el) => {
-      const style = getComputedStyle(el),
-        rect = el.getBoundingClientRect();
-      const top = document.elementFromPoint(
-        rect.left + Math.min(40, rect.width / 2),
-        rect.top + Math.min(10, rect.height / 2),
+  const position = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+  try {
+    for (const finding of findings) {
+      if (finding.rule !== "text-contrast" || finding.status !== "unresolved")
+        continue;
+      // At larger zoom, fixed navigation can cover otherwise scrollable text.
+      // Measure it where a user can read it; persistent overlap still fails below.
+      await page.locator(finding.selector).evaluate((el) =>
+        el.scrollIntoView({
+          block: "center",
+          inline: "nearest",
+          behavior: "instant",
+        }),
       );
-      let background = style.backgroundColor;
-      for (let node: Element | null = el; node; node = node.parentElement) {
-        const color = getComputedStyle(node).backgroundColor;
-        if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent") {
-          background = color;
-          break;
+      const measured = await page.locator(finding.selector).evaluate((el) => {
+        const style = getComputedStyle(el),
+          rect = el.getBoundingClientRect();
+        const top = document.elementFromPoint(
+          rect.left + Math.min(40, rect.width / 2),
+          rect.top + Math.min(10, rect.height / 2),
+        );
+        const backgrounds = [];
+        for (let node: Element | null = el; node; node = node.parentElement) {
+          const color = getComputedStyle(node).backgroundColor;
+          if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent")
+            backgrounds.push(color);
         }
-      }
-      // Let the browser convert CSS colors (including lab/oklch) to sRGB.
-      // Parsing every computed color as rgb gives a false ratio for Kumo colors.
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 1;
-      const context = canvas.getContext("2d", { willReadFrequently: true })!;
-      const colors = [style.color, background].map((color) => {
-        context.clearRect(0, 0, 1, 1);
-        context.fillStyle = color;
-        context.fillRect(0, 0, 1, 1);
-        const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
-        return [r!, g!, b!, alpha! / 255];
+        // Let the browser convert CSS colors (including lab/oklch) to sRGB.
+        // Parsing every computed color as rgb gives a false ratio for Kumo colors.
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d", { willReadFrequently: true })!;
+        for (const color of backgrounds.reverse()) {
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+        }
+        const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+        const background = `rgba(${red}, ${green}, ${blue}, ${alpha! / 255})`;
+        const colors = [style.color, background].map((color) => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
+          return [r!, g!, b!, alpha! / 255];
+        });
+        const opaque = colors.every((c) => c.length === 3 || c[3] === 1);
+        const luminance = (c: number[]) =>
+          c
+            .slice(0, 3)
+            .map((v) => {
+              v /= 255;
+              return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+            })
+            .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+        const [a, b] = colors.map(luminance);
+        let normal = true;
+        for (let node: Element | null = el; node; node = node.parentElement) {
+          const x = getComputedStyle(node);
+          if (
+            x.opacity !== "1" ||
+            x.filter !== "none" ||
+            x.mixBlendMode !== "normal" ||
+            x.textShadow !== "none" ||
+            x.backgroundImage !== "none"
+          )
+            normal = false;
+        }
+        return {
+          foreground: style.color,
+          background,
+          opaque,
+          normal,
+          unobstructed: top === el || (!!top && el.contains(top)),
+          ratio: (Math.max(a!, b!) + 0.05) / (Math.min(a!, b!) + 0.05),
+        };
       });
-      const opaque = colors.every((c) => c.length === 3 || c[3] === 1);
-      const luminance = (c: number[]) =>
-        c
-          .slice(0, 3)
-          .map((v) => {
-            v /= 255;
-            return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-          })
-          .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i]!, 0);
-      const [a, b] = colors.map(luminance);
-      let normal = true;
-      for (let node: Element | null = el; node; node = node.parentElement) {
-        const x = getComputedStyle(node);
-        if (
-          x.opacity !== "1" ||
-          x.filter !== "none" ||
-          x.mixBlendMode !== "normal" ||
-          x.textShadow !== "none" ||
-          x.backgroundImage !== "none"
-        )
-          normal = false;
-      }
-      return {
-        foreground: style.color,
-        background,
-        opaque,
-        normal,
-        unobstructed: top === el || (!!top && el.contains(top)),
-        ratio: (Math.max(a!, b!) + 0.05) / (Math.min(a!, b!) + 0.05),
-      };
-    });
-    assert(
-      measured.opaque &&
-        measured.normal &&
-        measured.unobstructed &&
-        measured.ratio >= 4.5,
-      JSON.stringify({ selector: finding.selector, ...measured }),
+      assert(
+        measured.opaque &&
+          measured.normal &&
+          measured.unobstructed &&
+          measured.ratio >= 4.5,
+        JSON.stringify({ selector: finding.selector, ...measured }),
+      );
+      proof.push({ selector: finding.selector, ...measured });
+    }
+  } finally {
+    await page.evaluate(
+      ({ x, y }) => scrollTo({ left: x, top: y, behavior: "instant" }),
+      position,
     );
-    proof.push({ selector: finding.selector, ...measured });
   }
   return proof;
 }

@@ -91,6 +91,46 @@ function fixture() {
     counts: () => ({ saves, alerts }),
   };
 }
+// Deployment-only releases still require exact promotion and canonical HTTP
+// evidence. Missing mode means legacy paid acceptance; paid evidence cannot hide.
+test("deployment-only release finishes without a paid receipt, retaining exact deployment evidence", async () => {
+  const f = fixture();
+  Object.assign(f.release, { liveAcceptance: false });
+  Object.assign(f.receipt, {
+    canonicalURL: "https://luxagent.dev",
+    canonicalStatus: 200,
+    canonicalProjectId: "project",
+    canonicalDeploymentId: "deployment",
+    deploymentId: "deployment",
+  });
+  f.bundles.set("queue-production-123-1", { receipt: f.receipt });
+  assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "verified");
+  assert.equal(f.state.release, null);
+  assert.equal(f.state.deployed?.acceptance, undefined);
+  for (const changes of [
+    { canonicalStatus: 503 },
+    { promoted: false },
+    { canonicalDeploymentId: "other" },
+    { canonicalURL: "https://other.test" },
+  ])
+    assert.throws(() =>
+      validateReleaseReceipts(
+        f.release,
+        { ...f.receipt, ...changes },
+        undefined,
+      ),
+    );
+  assert.throws(() =>
+    validateReleaseReceipts(f.release, f.receipt, f.acceptance),
+  );
+  assert.throws(() =>
+    validateReleaseReceipts(
+      { ...f.release, liveAcceptance: undefined },
+      f.receipt,
+      undefined,
+    ),
+  );
+});
 test("completed release recovers an earlier success, persists evidence, and releases ownership once", async () => {
   const f = fixture();
   f.bundles.set("queue-production-123-1", {

@@ -34,7 +34,7 @@ try {
   const start = Date.now() - 3600000;
   for (const origin of [
     "https://northstar.example.test",
-    "https://partners.example.test",
+    "https://partners-enterprise-warehouse-operations.example.test",
   ]) {
     const project = app.store.insert(
       "project",
@@ -86,10 +86,10 @@ try {
       )
       .run(new Date(start + (i + 1) * 60000).toISOString(), finding.id);
   }
-  for (const width of [390, 1440])
+  for (const width of [320, 390, 1440])
     for (const colorScheme of ["dark", "light"] as const) {
       const page = await browser.newPage({
-        viewport: { width, height: width === 390 ? 844 : 900 },
+        viewport: { width, height: width <= 390 ? 844 : 900 },
         colorScheme,
         deviceScaleFactor: 2,
         reducedMotion: "reduce",
@@ -209,15 +209,49 @@ try {
           await page.getByText("Loading fixes…", { exact: true }).isVisible(),
         );
         await audit("pending-filter");
-        await select("partners.example.test");
+        await select("partners-enterprise-warehouse-operations.example.test");
         await count(2);
+        const site = page.getByRole("combobox", { name: "Filter by site" });
+        const siteBox = (await site.boundingBox())!;
+        const searchBox = (await page
+          .locator(".fix-feed-filters .search-field")
+          .boundingBox())!;
+        assert(siteBox.x + siteBox.width + 7 <= searchBox.x);
+        assert.equal(await search.inputValue(), "address");
+        assert.equal(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth > innerWidth,
+          ),
+          false,
+        );
+        assert.equal(
+          await site
+            .locator(":scope > span")
+            .first()
+            .evaluate((el) => getComputedStyle(el).textOverflow),
+          "ellipsis",
+        );
+        await site.click();
+        const fullSite = page.getByRole("option", {
+          name: "partners-enterprise-warehouse-operations.example.test",
+          exact: true,
+        });
+        assert.equal(
+          (await fullSite.innerText()).trim(),
+          "partners-enterprise-warehouse-operations.example.test",
+        );
+        await page.screenshot({
+          path: `${output}/${width}-${colorScheme}-long-site-menu.png`,
+        });
+        await page.keyboard.press("Escape");
+        assert.equal(await search.inputValue(), "address");
         held.release();
         await oldResponse;
         await page.waitForTimeout(300);
         assert.equal(await page.locator(".bug-feed-item").count(), 2);
         assert(
           (await page.locator(".fix-page-url").allTextContents()).every((url) =>
-            url.startsWith("partners."),
+            url.startsWith("partners-enterprise-warehouse-operations."),
           ),
         );
         await audit("late-response-ignored");
@@ -262,6 +296,7 @@ try {
             "retry",
             "pending-filter",
             "late-response",
+            "long-site-label-and-menu",
             "page-two-retry",
             "reviewed-retry",
             "empty-search",

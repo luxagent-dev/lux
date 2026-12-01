@@ -13,6 +13,8 @@ import {
 import { createPortal } from "react-dom";
 import { date } from "./model.ts";
 import { Badge } from "@cloudflare/kumo/components/badge";
+import { Banner } from "@cloudflare/kumo/components/banner";
+import { authUrl } from "../app/auth-redirect";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -28,12 +30,50 @@ const inertBackground = new WeakMap<
   { count: number; previous: boolean }
 >();
 
-const subscribeToDate = () => () => {};
-const clientDate = () => true;
-const serverDate = () => false;
+const subscribeToClient = () => () => {};
+const clientSnapshot = () => true;
+const serverSnapshot = () => false;
+
+export function useClientReady() {
+  return useSyncExternalStore(
+    subscribeToClient,
+    clientSnapshot,
+    serverSnapshot,
+  );
+}
+
+export function SessionNotice() {
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  const [href, setHref] = useState("/sign-in");
+  useInertBackground(frame);
+  useEffect(() => {
+    const { pathname, search, hash } = window.location;
+    setHref(authUrl("/sign-in", pathname + search + hash));
+    const focus = requestAnimationFrame(() => {
+      frame?.scrollIntoView({ block: "nearest" });
+      frame?.querySelector("a")?.focus();
+    });
+    return () => cancelAnimationFrame(focus);
+  }, [frame]);
+  return (
+    <Banner
+      ref={setFrame}
+      id="notice"
+      role="alert"
+      variant="error"
+      className="session-notice"
+      description={
+        <p className="session-notice-message">
+          <a href={href}>Sign in</a>
+          <span>to continue.</span>
+        </p>
+      }
+    />
+  );
+}
 
 export function LocalDate({ value }: { value: string }) {
-  const local = useSyncExternalStore(subscribeToDate, clientDate, serverDate);
+  const local = useClientReady();
   return (
     <time dateTime={value}>
       {local

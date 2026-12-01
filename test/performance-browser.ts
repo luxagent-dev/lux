@@ -90,7 +90,7 @@ try {
               url: production.origin,
             },
           ]);
-          await context.route("https://clerk.lux.test/**", (route) =>
+          await context.route(`${production.clerkIssuer}/**`, (route) =>
             route.abort(),
           );
         }

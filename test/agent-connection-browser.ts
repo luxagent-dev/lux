@@ -1,3 +1,4 @@
+import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -8,9 +9,10 @@ import {
   generateKeyPairSync,
   sign,
 } from "node:crypto";
-import { readFile, readdir, mkdir } from "node:fs/promises";
+import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium } from "playwright";
+import { checkPage } from "./ui-audit.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
@@ -22,6 +24,7 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 
+const clerkConfig = clerkBuildFixture();
 const url = process.env.LUX_TEST_DATABASE_URL!;
 assert(
   url && /^\/lux_test_[a-z0-9_]+$/.test(new URL(url).pathname),
@@ -54,7 +57,7 @@ function sessionToken(sub: string) {
       v: 2,
       sub,
       sid: `sess_${sub}`,
-      iss: "https://clerk.lux.test",
+      iss: clerkConfig.issuer,
       azp: origin,
       iat: now,
       nbf: now - 5,
@@ -130,7 +133,7 @@ const child = spawn(
       DATABASE_URL: isolated.toString(),
       LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerkConfig.publishableKey,
       CLERK_SECRET_KEY: "sk_live_local_only",
       CLERK_API_URL: `http://127.0.0.1:${clerkPort}`,
       CLERK_JWT_KEY: publicKey
@@ -151,7 +154,11 @@ let errors = "";
 child.stderr.on("data", (chunk) => {
   errors += chunk;
 });
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch(
+  process.platform === "darwin"
+    ? { channel: "chrome", headless: true }
+    : { headless: true },
+);
 let release!: () => void;
 const externalSDK = new Promise<void>((resolve) => {
   release = resolve;
@@ -221,7 +228,10 @@ try {
     codeVerifier: () => verifier,
   };
   assert.equal(
-    await oauth(provider, { serverUrl: new URL(`${origin}/mcp`) }),
+    await oauth(provider, {
+      serverUrl: new URL(`${origin}/mcp`),
+      scope: "lux:read lux:write lux:run lux:credentials lux:cleanup",
+    }),
     "REDIRECT",
   );
   const signedOut = await fetch(authorizationURL, { redirect: "manual" });
@@ -230,8 +240,8 @@ try {
     `Anonymous authorization: ${signedOut.status}`,
   );
   assert.match(signedOut.headers.get("location")!, /sign-in/);
-  const context = await browser.newContext();
-  await context.route("https://clerk.lux.test/**", async (route) => {
+  const context = await browser.newContext({ deviceScaleFactor: 2 });
+  await context.route(`${clerkConfig.issuer}/**`, async (route) => {
     await externalSDK;
     await route.abort();
   });
@@ -254,11 +264,34 @@ try {
   await page.goto(authorizationURL.toString(), {
     waitUntil: "domcontentloaded",
   });
-  await page.getByRole("heading", { name: "Connect your agent" }).waitFor();
-  assert(await page.getByText("My test agent", { exact: true }).isVisible());
+  await page
+    .getByRole("heading", { name: "Connect My test agent to Lux" })
+    .waitFor();
   assert(
     await page.getByText("Start and control runs", { exact: true }).isVisible(),
   );
+  const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+  await mkdir("test-results/agent-connection", { recursive: true });
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const report = await checkPage(page, policy);
+      await writeFile(
+        `test-results/agent-connection/consent-${width}-${colorScheme}.json`,
+        JSON.stringify(report, null, 2),
+      );
+      await page.screenshot({
+        path: `test-results/agent-connection/consent-${width}-${colorScheme}.png`,
+        fullPage: true,
+      });
+      assert.deepEqual(
+        report.findings,
+        [],
+        `Production consent ${width} ${colorScheme}`,
+      );
+    }
+  }
   const form = await page
     .locator('form[action="/oauth/consent"]')
     .evaluate((element) =>
@@ -381,7 +414,11 @@ try {
   });
   assert.equal(missingKey.isError, true);
   assert.equal(
-    (await testDB.query("SELECT count(*)::int AS n FROM lux_jobs")).rows[0].n,
+    (
+      await testDB.query(
+        "SELECT count(*)::int AS n FROM lux_records WHERE kind='run'",
+      )
+    ).rows[0].n,
     0,
   );
   const savedKey = await call("lux_put_account_openai_key", {
@@ -405,7 +442,11 @@ try {
     run.result.id,
   );
   assert.equal(
-    (await testDB.query("SELECT count(*)::int AS n FROM lux_jobs")).rows[0].n,
+    (
+      await testDB.query(
+        "SELECT count(*)::int AS n FROM lux_records WHERE kind='run'",
+      )
+    ).rows[0].n,
     1,
   );
   assert.equal(
