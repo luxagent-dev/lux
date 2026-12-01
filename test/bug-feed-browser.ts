@@ -433,9 +433,11 @@ try {
           .getByRole("heading", { name, exact: true })
           .first()
           .boundingBox())!.y;
-      await page.getByRole("heading", { name: "Fix", exact: true }).waitFor();
+      await page
+        .getByRole("heading", { name: "Fix this bug", exact: true })
+        .waitFor();
       const suggested = await top("Suggested fix");
-      const fix = await top("Fix");
+      const fix = await top("Fix this bug");
       const expected = await top("Expected behavior");
       const steps = await top("Steps to reproduce");
       assert(suggested < fix, "The suggested fix leads the fix panel.");
