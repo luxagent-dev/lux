@@ -258,8 +258,14 @@ async function loadWorkerCache(tag) {
   );
   assert.match(image.Id, /^(?:sha256:)?[a-f0-9]{64}$/);
   assert.equal(image.Config.WorkingDir, "/app");
+  const recipe = resolve(directory, "Dockerfile");
+  await writeFile(
+    recipe,
+    `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY src /app/src\nUSER node\n`,
+  );
   // Remove the complete old source tree, including deleted files, before copying
   // this candidate. Dependency layers and the production command remain inherited.
+  // Podman needs a real recipe file; stdin can resolve to an unavailable device.
   execute(
     engine,
     [
@@ -269,13 +275,10 @@ async function loadWorkerCache(tag) {
       "-t",
       tag,
       "-f",
-      "-",
+      recipe,
       ".",
     ],
-    {
-      input: `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY src /app/src\nUSER node\n`,
-      stdio: ["pipe", "inherit", "inherit"],
-    },
+    { stdio: "inherit" },
   );
   await rm(directory, { recursive: true, force: true });
   await writeFile(
