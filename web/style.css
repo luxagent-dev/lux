@@ -1609,6 +1609,9 @@ pre {
 #openai-form .hint {
   margin: 0;
 }
+#editor-form .model-choice {
+  margin: 0;
+}
 .workspace-model-form,
 .workspace-retention-form {
   display: grid;
@@ -5403,25 +5406,15 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-#agent-settings-form {
-  display: grid;
-  gap: 16px;
-}
-#agent-settings-form .model-choice {
-  margin: 0;
-}
-#agent-settings-form .hint {
-  margin: 0;
-}
-#agent-fix-settings .repair-panel {
+#project-fix-settings .repair-panel {
   border: 0;
   background: transparent;
   padding: 0;
 }
-#agent-fix-settings .repair-panel > h3 {
+#project-fix-settings .repair-panel > h3 {
   display: none;
 }
-#agent-fix-settings .repair-settings {
+#project-fix-settings .repair-settings {
   padding-left: 0;
   border-left: 0;
 }
@@ -5459,16 +5452,13 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
 }
 .agent-detail-view [data-kumo-component="Button"] > .contents,
-#agent-settings [data-kumo-component="Button"] > .contents,
-#agent-fix-settings [data-kumo-component="Button"] > .contents {
+#project-fix-settings [data-kumo-component="Button"] > .contents {
   display: inline-flex;
 }
-#agent-settings-form > .hint {
-  background: var(--color-kumo-base);
-}
-#agent-fix-settings [data-kumo-component="Button"] > .contents,
-#agent-fix-settings [data-kumo-component="LinkButton"] > .contents,
-#agent-fix-settings a > .contents {
+
+#project-fix-settings [data-kumo-component="Button"] > .contents,
+#project-fix-settings [data-kumo-component="LinkButton"] > .contents,
+#project-fix-settings a > .contents {
   display: inline-flex;
 }
 

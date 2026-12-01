@@ -99,7 +99,7 @@ try {
       assert.equal(saved.maxFindings, 1);
       assert.deepEqual(saved.additionalOrigins, ["https://login.example.com"]);
       await page.goto(`${app.origin}/#agent/${saved.id}`);
-      await page.getByRole("button", { name: "Edit assignment" }).click();
+      await page.getByRole("button", { name: "Edit agent settings" }).click();
       assert.equal(await page.locator("#f-task").inputValue(), expectedBrief);
       await page
         .locator("#editor")
@@ -118,7 +118,7 @@ try {
         }),
       );
       await page.goto(`${app.origin}/#agent/${legacy.id}`);
-      await page.getByRole("button", { name: "Edit assignment" }).click();
+      await page.getByRole("button", { name: "Edit agent settings" }).click();
       const merged = `${legacyTask}\n\n${legacyInstructions}`;
       assert.equal(await page.locator("#f-task").inputValue(), merged);
       assert.equal(
@@ -129,7 +129,7 @@ try {
       await page.locator("#editor").waitFor({ state: "hidden" });
       assert.equal(app.store.get("agent", legacy.id).task, merged);
       assert.equal(app.store.get("agent", legacy.id).systemPrompt || "", "");
-      await page.getByRole("button", { name: "Edit assignment" }).click();
+      await page.getByRole("button", { name: "Edit agent settings" }).click();
       assert.equal(await page.locator("#f-task").inputValue(), merged);
       await page
         .locator("#f-task")

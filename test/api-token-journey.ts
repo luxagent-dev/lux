@@ -503,7 +503,7 @@ export async function verifyApiTokenJourney({
         waitUntil: "domcontentloaded",
       });
       await page
-        .getByRole("button", { name: "Edit assignment", exact: true })
+        .getByRole("button", { name: "Edit agent settings", exact: true })
         .click();
       const ghChoice = page.getByRole("checkbox", {
         name: "gh 2.106.0",

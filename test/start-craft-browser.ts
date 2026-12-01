@@ -89,7 +89,7 @@ try {
       };
       await page.goto(`${app.origin}/#agent/${agent.id}`);
       await page
-        .getByRole("button", { name: "Edit assignment", exact: true })
+        .getByRole("button", { name: "Edit agent settings", exact: true })
         .click();
       await page.getByLabel("Projected cost limit (USD)").waitFor();
       assert(

@@ -90,7 +90,7 @@ paths:
   );
   await page.getByText("View response schema").first().click();
   await page.getByText('"required"', { exact: false }).first().waitFor();
-  await page.getByRole("button", { name: "Edit assignment" }).click();
+  await page.getByRole("button", { name: "Edit agent settings" }).click();
   await page.getByRole("button", { name: "Import product contract" }).click();
   await page.getByLabel("Workflow source name").fill("Sign-in guide");
   await page

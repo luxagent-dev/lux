@@ -164,7 +164,7 @@ try {
             const control =
               view === "agent"
                 ? page.getByRole("button", {
-                    name: "Edit assignment",
+                    name: "Edit agent settings",
                     exact: true,
                   })
                 : page.getByRole("link", {

@@ -1066,6 +1066,8 @@ async function verify() {
     .locator("#editor")
     .getByLabel("What should Lux test?")
     .fill("Check the home page.");
+  await page.locator("#save-editor").click();
+  await page.locator("#connections-dialog").waitFor();
   await page.getByRole("button", { name: "Connect Slack" }).click();
   await page.waitForURL((url) =>
     url.pathname.endsWith("/api/integrations/notifications/slack/start"),
@@ -1106,15 +1108,20 @@ async function verify() {
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
   await choose(page.getByLabel("Run frequency"), "Hourly");
-  await page.getByRole("button", { name: "Connect Slack" }).waitFor();
-  await page.getByRole("button", { name: "Connect Discord" }).waitFor();
+  assert.equal(
+    await page
+      .locator("#editor")
+      .getByRole("button", { name: "Connect Slack" })
+      .count(),
+    0,
+  );
   await page
-    .getByRole("heading", { name: "Bug alerts" })
+    .getByRole("group", { name: "Send notifications for" })
     .scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/agent-alert-setup-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page
-    .getByRole("button", { name: "Connect Slack" })
+    .getByRole("group", { name: "Send notifications for" })
     .scrollIntoViewIfNeeded();
   assert(
     await page

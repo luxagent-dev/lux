@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -242,6 +248,7 @@ export function ConnectionsDialog({
   close,
   notify,
   agentId,
+  deploymentAgentId,
   agents,
   projects,
   hosted,
@@ -250,10 +257,16 @@ export function ConnectionsDialog({
   close: () => void;
   notify: (message: string) => void;
   agentId?: string;
+  deploymentAgentId?: string;
   agents: Agent[];
   projects: Project[];
   hosted: boolean;
 }) {
+  const deployments = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (deploymentAgentId)
+      deployments.current?.scrollIntoView({ block: "start" });
+  }, [deploymentAgentId]);
   const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -338,12 +351,15 @@ export function ConnectionsDialog({
           ))}
           <LinearConnection request={request} />
           {hosted ? (
-            <GitHubDeployments
-              request={request}
-              agents={agents}
-              projects={projects}
-              notify={notify}
-            />
+            <div ref={deployments}>
+              <GitHubDeployments
+                agentId={deploymentAgentId}
+                request={request}
+                agents={agents}
+                projects={projects}
+                notify={notify}
+              />
+            </div>
           ) : null}
         </div>
         <Disclosure
@@ -458,41 +474,6 @@ export function ConnectionsDialog({
             {error}
           </p>
         ) : null}
-      </DialogFrame>
-    </Dialog.Root>
-  );
-}
-
-export function DeploymentDialog({
-  request,
-  close,
-  notify,
-  agentId,
-  agents,
-  projects,
-}: {
-  request: RequestFn;
-  close: () => void;
-  notify: (message: string) => void;
-  agentId: string;
-  agents: Agent[];
-  projects: Project[];
-}) {
-  return (
-    <Dialog.Root open onOpenChange={(open) => !open && close()}>
-      <DialogFrame
-        id="deployment-dialog"
-        title="GitHub deployment runs"
-        description={agents.find((agent) => agent.id === agentId)?.name}
-        onClose={close}
-      >
-        <GitHubDeployments
-          request={request}
-          agents={agents}
-          projects={projects}
-          notify={notify}
-          agentId={agentId}
-        />
       </DialogFrame>
     </Dialog.Root>
   );
