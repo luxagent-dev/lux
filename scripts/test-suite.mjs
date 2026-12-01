@@ -1,5 +1,6 @@
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
+import { unitBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -14,14 +15,15 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
 const sourceSha = checkedSourceSha();
 const kind = process.argv[2];
-assert(["unit", "browser", "hosted"].includes(kind));
+assert(["unit", "browser", "browser-unit", "hosted"].includes(kind));
 const arguments_ = process.argv.slice(3);
+const splitLanes = arguments_.includes("--split-lanes");
 const concurrencyOptions = arguments_.filter((value) =>
   value.startsWith("--concurrency="),
 );
 assert(concurrencyOptions.length <= 1, "Supply concurrency once.");
 const explicitFiles = arguments_.filter(
-  (value) => !value.startsWith("--concurrency="),
+  (value) => !value.startsWith("--concurrency=") && value !== "--split-lanes",
 );
 const inventory = explicitFiles.length
   ? explicitFiles
@@ -38,7 +40,13 @@ assert(
 const estimates = JSON.parse(
   readFileSync(new URL("ci-test-durations.json", import.meta.url), "utf8"),
 );
-let files = inventory;
+const delegated =
+  kind === "browser" &&
+  splitLanes &&
+  process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
+    ? unitBrowserFiles.filter((file) => inventory.includes(file))
+    : [];
+let files = inventory.filter((file) => !delegated.includes(file));
 let shard = null;
 if (kind === "browser" && process.env.LUX_BROWSER_SHARD) {
   const index = Number(process.env.LUX_BROWSER_SHARD);
@@ -48,7 +56,7 @@ if (kind === "browser" && process.env.LUX_BROWSER_SHARD) {
     "Invalid browser shard.",
   );
   const durations = estimates.browser;
-  files = balancedTestShards(inventory, durations, count)[index - 1];
+  files = balancedTestShards(files, durations, count)[index - 1];
   assert(files.length > 0, "An empty browser shard cannot validate a release.");
   shard = { index, count };
 }
@@ -73,7 +81,11 @@ for (let index = orderedFiles.length - 1; index > 0; index--) {
 // seeded shuffle cannot leave one expensive check after the other slots empty.
 // Test order inside each file remains seeded, and unit file order stays shuffled.
 if (kind !== "unit")
-  orderedFiles = balancedTestShards(orderedFiles, estimates[kind] || {}, 1)[0];
+  orderedFiles = balancedTestShards(
+    orderedFiles,
+    estimates[kind === "browser-unit" ? "browser" : kind] || {},
+    1,
+  )[0];
 const started = performance.now();
 const environment = { ...process.env };
 // A nested Node test context must never turn this real test command into a no-op.
@@ -93,7 +105,9 @@ assert(
 const concurrency =
   kind === "unit" && !environment.LUX_TEST_DATABASE_URL
     ? 1
-    : requestedConcurrency;
+    : delegated.length || kind === "browser-unit"
+      ? Math.min(2, requestedConcurrency)
+      : requestedConcurrency;
 const namespace = `lux_test_ci_${randomBytes(8).toString("hex")}_`;
 assert(
   kind !== "hosted" || environment.LUX_TEST_DATABASE_URL,
@@ -196,6 +210,7 @@ writeFileSync(
     {
       files,
       inventory,
+      delegated,
       shard,
       sourceSha,
       workflowSha: process.env.GITHUB_SHA || null,
