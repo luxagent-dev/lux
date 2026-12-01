@@ -61,6 +61,7 @@ import {
 } from "./launch-defaults.ts";
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
+import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { observe } from "./observability.ts";
@@ -1333,10 +1334,53 @@ async function handleHostedAPI(
     });
   if (path === "/api/account/launch-defaults") {
     if (method === "PATCH") {
-      const patch = launchDefaultsPatchSchema.parse(await jsonBody(request));
+      const { applyToExistingAgents, ...patch } =
+        launchDefaultsPatchSchema.parse(await jsonBody(request));
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
-        return send(await patchLaunchDefaults(store, patch));
+        const defaults = await patchLaunchDefaults(store, patch);
+        if (!applyToExistingAgents) return send(defaults);
+        const updated: { id: string; name: string }[] = [];
+        const skipped: { id: string; name: string; reason: "archived" }[] = [];
+        const rows = await store.query(
+          `SELECT a.data, (a.data->>'archivedAt' IS NOT NULL OR t.cleanup_requested_at IS NOT NULL OR t.expires_at<=now()) AS archived
+          FROM lux_records a LEFT JOIN lux_tests t ON t.owner=a.owner AND t.project_id::text=a.data->>'projectId'
+          WHERE a.owner=$1 AND a.kind='agent' ORDER BY a.sequence`,
+          [owner],
+        );
+        for (const { data: agent, archived } of rows.rows) {
+          const item = { id: agent.id, name: agent.name };
+          if (archived) {
+            skipped.push({ ...item, reason: "archived" });
+            continue;
+          }
+          const url = new URL(request.url);
+          url.pathname = `/api/agents/${agent.id}`;
+          // Use the same validation and model-save operation as single edits.
+          const response = await hostedAPI(
+            new Request(url, {
+              method: "PATCH",
+              headers: request.headers,
+              body: JSON.stringify({
+                model: patch.model,
+                ...(modelProvider(agent.model) !== modelProvider(patch.model!)
+                  ? { providerKeyId: null }
+                  : {}),
+              }),
+            }),
+            owner,
+            access,
+            store,
+            identity,
+          );
+          ensure(
+            response.ok,
+            "Could not update agent models.",
+            response.status,
+          );
+          updated.push(item);
+        }
+        return send({ ...defaults, agentModels: { updated, skipped } });
       });
     }
     if (method === "GET") return send(await launchDefaults(store));
@@ -1627,6 +1671,13 @@ async function handleHostedAPI(
         "Save another finding to create a regression check.",
       );
       const { start, ...patch } = input as z.infer<typeof agentCopySchema>;
+      if (
+        !copying &&
+        patch.model &&
+        patch.providerKeyId === undefined &&
+        modelProvider(patch.model) !== modelProvider(source.model)
+      )
+        patch.providerKeyId = null;
       ensure(
         !start || !access || access.scopes.includes("run"),
         "Copying and starting an agent requires run permission.",
@@ -1707,11 +1758,6 @@ async function handleHostedAPI(
     ) {
       const body = agentSchema.parse(await jsonBody(request));
       const input = id ? body : await withDefaultModel(store, body);
-      validateSchedule(input);
-      ensure(
-        !scheduleEnabled(input) || initialScheduleTime(input),
-        "This schedule has no future run.",
-      );
       if (access && input.software) {
         const existing = id ? await store.get("agent", id) : undefined;
         ensure(
@@ -1724,6 +1770,37 @@ async function handleHostedAPI(
       }
       requireSchedulePermission(access, input);
       return store.transaction(async () => {
+        if (id) {
+          const current = await store.get("agent", id);
+          const expected = request.headers.get("if-match");
+          ensure(
+            !expected ||
+              expected ===
+                `"${agentSettingsRevision(current, (await store.get("project", input.projectId)).origin)}"`,
+            "These settings changed. Review the target and limits again.",
+            412,
+          );
+          const future = futureModelSettings(current, input);
+          if (future) {
+            await validateTestAgent(store, input);
+            validateAgentProject(
+              input,
+              await store.get("project", input.projectId),
+            );
+            if (future.providerKeyId)
+              await selectedProviderKey(
+                store,
+                modelProvider(future.model),
+                future.providerKeyId,
+              );
+            return send(await store.update("agent", id, future));
+          }
+        }
+        validateSchedule(input);
+        ensure(
+          !scheduleEnabled(input) || initialScheduleTime(input),
+          "This schedule has no future run.",
+        );
         guardLuxTestSchedule(await store.active(), input);
         const project = await store.get("project", input.projectId);
         await validateTestAgent(store, input);

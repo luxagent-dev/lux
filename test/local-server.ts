@@ -1,4 +1,5 @@
 import { organizeAgent } from "../src/agent-organization.ts";
+import { futureModelSettings } from "../src/agent-model-settings.ts";
 import { sortAgents } from "../src/agent-order.ts";
 import {
   historySelection,
@@ -640,12 +641,19 @@ export async function createLux(
           if (request.method === "POST" && agentMatch[2])
             return send(response, 201, await runner.startRun(id));
           if (request.method === "PUT" && !agentMatch[2]) {
+            const input = agentSchema.parse(await body(request));
+            const future = futureModelSettings(store.get("agent", id), input);
+            if (future)
+              return send(
+                response,
+                200,
+                await store.update("agent", id, future),
+              );
             ensure(
               !(await store.active()).some((r) => r.agentId === id),
               "Stop the current run before changing its assignment.",
               409,
             );
-            const input = agentSchema.parse(await body(request));
             if (id) protectRegression(store.get("agent", id), input);
             validateSchedule(input);
             guardLuxTestSchedule(store.active(), input);

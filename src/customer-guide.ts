@@ -58,7 +58,7 @@ export const customerGuide = {
   launchDefaults:
     "PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. PATCH changes only supplied fields; model:null clears only the model. Send {} with PUT to reset all fields. The model is your account default model: every new agent that omits model uses it, from the API, MCP, web, Slack or Discord. Without one, new agents use gpt-6.2-sol. execution, maxMinutes and maxCostCents apply only to new agents created with POST /setup start:true. Explicit agent fields win. Existing agents keep their saved settings. Save a key for the model provider before a run starts. Example command: default-model claude-sonnet-5-5.",
   modelSelection:
-    'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Existing agents and active runs retain their saved models.',
+    'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.',
   operations: [
     [
       "GET",
@@ -70,7 +70,7 @@ export const customerGuide = {
       "PATCH",
       "/account/launch-defaults",
       "write",
-      "Update only supplied launch defaults; model:null clears the default model without changing other preferences",
+      "Update supplied launch defaults; model:null clears the default model. With a model, applyToExistingAgents:true also updates existing agents and returns agentModels.updated and agentModels.skipped; archived agents and closed or expired tests are skipped. Existing runs keep their configuration.",
     ],
     [
       "GET",
@@ -479,7 +479,7 @@ export const customerGuide = {
       "PUT",
       "/agents/{id}",
       "write",
-      "Replace configuration using agent schema; stop active runs first. Send the GET configuration ETag in If-Match to reject changed settings, and an optional Idempotency-Key to recover a lost save response.",
+      "Replace configuration using agent schema. Model and billing-key-only edits apply to future runs and are allowed during unfinished runs; stop active runs before changing other settings. Send the GET configuration ETag in If-Match to reject changed settings, and an optional Idempotency-Key to recover a lost save response.",
     ],
     [
       "DELETE",
