@@ -29,7 +29,7 @@ const touch=x=>fs.writeFileSync(path.join(root,x),'yes');
 const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
 (async()=>{
  if(role==='node'){
-  mark(args.join(' '));if(mode==='runtime-delegated-overlap'&&args.includes('browser-unit')){if(!exists('hosted-active')||!exists('native-started'))process.exit(26);touch('delegated-started');}if(mode==='unit-browser-overlap'&&args.includes('browser-unit')){if(!exists('unit-active'))process.exit(25);touch('browser-overlap');}if(mode==='preflight-fails')process.exit(6);
+  mark(args.join(' '));if(mode==='runtime-delegated-overlap'&&args.includes('browser-unit')){await wait('hosted-active');await wait('native-started');touch('delegated-started');}if(mode==='unit-browser-overlap'&&args.includes('browser-unit')){await wait('unit-active');touch('browser-overlap');}if(mode==='preflight-fails')process.exit(6);
   if(mode==='review-cli-fails'&&args.includes('--cli-only'))process.exit(13);
   if(args[0]==='test/local-infrastructure.ts'){
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
