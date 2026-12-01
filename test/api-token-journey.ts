@@ -187,7 +187,7 @@ export async function verifyApiTokenJourney({
       await page
         .getByRole("heading", { name: "Agents", exact: true })
         .waitFor();
-      await settings("Provider keys");
+      await settings("AI provider keys");
       await page.getByLabel("Key name", { exact: true }).fill("Personal");
       await page.getByLabel(/OpenAI API key/).fill("sk-test-browser-openai");
       await page

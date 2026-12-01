@@ -144,12 +144,17 @@ try {
         );
         await activate(
           page.getByRole(width === 390 ? "button" : "menuitem", {
-            name: "API tokens",
+            name: "Lux API tokens",
             exact: true,
           }),
         );
         await page
-          .getByRole("heading", { name: "API tokens", exact: true })
+          .getByRole("heading", { name: "Lux API tokens", exact: true })
+          .waitFor();
+        await page
+          .getByText("Let scripts and agents access Lux.", {
+            exact: true,
+          })
           .waitFor();
       };
       const inspect = async (state: string) => {
@@ -327,7 +332,7 @@ try {
       await page.getByText("No tokens.", { exact: true }).waitFor();
       await inspect("empty");
       await page
-        .getByRole("button", { name: "Close API tokens", exact: true })
+        .getByRole("button", { name: "Close Lux API tokens", exact: true })
         .click();
       tokens = Array.from({ length: 20 }, (_, index) => ({
         ...seed[1]!,
@@ -357,7 +362,7 @@ try {
         );
       }
       await page
-        .getByRole("button", { name: "Close API tokens", exact: true })
+        .getByRole("button", { name: "Close Lux API tokens", exact: true })
         .click();
       await page.setViewportSize({ width, height: width === 390 ? 672 : 900 });
       // Closing a pending create cannot leave an unseen active token behind.

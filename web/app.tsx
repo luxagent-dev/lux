@@ -1372,12 +1372,12 @@ function workspaceSettingsActions(
             select: () => setDialog("connections"),
           },
           {
-            label: "API tokens",
+            label: "Lux API tokens",
             icon: <ShieldCheckIcon />,
             select: () => setDialog("tokens"),
           },
           {
-            label: "Provider keys",
+            label: "AI provider keys",
             icon: <KeyIcon />,
             select: () => setDialog("openai"),
           },

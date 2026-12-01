@@ -106,7 +106,7 @@ try {
             .click();
           await page
             .getByRole(width === 390 ? "button" : "menuitem", {
-              name: /^Provider keys(?:\s|$)/,
+              name: /^AI provider keys(?:\s|$)/,
             })
             .click();
           await page
@@ -119,7 +119,7 @@ try {
           .click();
         await page
           .getByRole(width === 390 ? "button" : "menuitem", {
-            name: /^Provider keys(?:\s|$)/,
+            name: /^AI provider keys(?:\s|$)/,
           })
           .click();
         await page
@@ -217,7 +217,7 @@ try {
     ),
   );
   console.log(
-    "Provider keys: load recovery, save retry, busy controls, and removal passed for all providers, sizes and themes.",
+    "AI provider keys: load recovery, save retry, busy controls, and removal passed for all providers, sizes and themes.",
   );
 } finally {
   await browser.close();

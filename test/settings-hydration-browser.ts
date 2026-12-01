@@ -108,7 +108,7 @@ try {
         await settings.click();
         await page
           .getByRole(width === 390 ? "button" : "menuitem", {
-            name: /^Provider keys(?:\s|$)/,
+            name: /^AI provider keys(?:\s|$)/,
           })
           .click();
         await page.getByLabel("Provider", { exact: true }).waitFor();

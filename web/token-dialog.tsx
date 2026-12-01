@@ -219,7 +219,7 @@ export function TokenDialog({
   const creating = flow.step === "creating";
   const title =
     flow.step === "list"
-      ? "API tokens"
+      ? "Lux API tokens"
       : flow.step === "result"
         ? "Token created"
         : "Create token";
@@ -234,6 +234,11 @@ export function TokenDialog({
       <DialogFrame
         id="token-editor"
         title={title}
+        description={
+          flow.step === "result"
+            ? undefined
+            : "Let scripts and agents access Lux."
+        }
         onClose={close}
         showCloseLabel
         wide
