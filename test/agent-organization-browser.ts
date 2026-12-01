@@ -7,6 +7,7 @@ import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { scheduleDue } from "../src/schedule.ts";
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 const output = "test-results/agent-organization";
 await mkdir(output, { recursive: true });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
@@ -107,6 +108,39 @@ try {
             agents.map((agent) => agent.name),
           );
           await choose("Sort agents", "Custom order");
+          const boundary = async (
+            name: string,
+            direction: string,
+            disabled: boolean,
+          ) => {
+            await page
+              .getByRole("button", { name: `Actions for ${name}`, exact: true })
+              .click();
+            assert.equal(
+              await page
+                .getByRole("menuitem", {
+                  name: `Move ${direction}`,
+                  exact: true,
+                })
+                .getAttribute("aria-disabled"),
+              disabled ? "true" : null,
+            );
+            await page.keyboard.press("Escape");
+            await page.getByRole("menu").waitFor({ state: "hidden" });
+          };
+          await boundary("Zulu invoices", "up", true);
+          await boundary("Alpha checkout", "down", true);
+          await page
+            .getByRole("searchbox", { name: "Search", exact: true })
+            .fill("Beta account recovery");
+          await page
+            .getByRole("button", { name: "Actions for Zulu invoices" })
+            .waitFor({ state: "hidden" });
+          await boundary("Beta account recovery", "up", false);
+          await boundary("Beta account recovery", "down", false);
+          await page
+            .getByRole("searchbox", { name: "Search", exact: true })
+            .fill("");
           await action("Alpha checkout", "Move up");
           await page.waitForFunction(
             () =>
@@ -167,17 +201,33 @@ try {
             undefined,
           );
           assert(app.store.get("agent", agents[2]!.id).nextRunAt! > Date.now());
-          await choose("Agent view", "Active");
+          await choose("Agent view", "Not archived");
           await action("Beta account recovery", "Delete");
+          await page.getByRole("alertdialog").waitFor();
           const confirmationReport = await checkPage(page, policy);
+          const contrastProof = await reviewUnmeasuredContrast(
+            page,
+            confirmationReport.findings,
+          );
+          await page.screenshot({
+            path: `${output}/${boundedHistory ? "bounded" : "local"}-${width}-${colorScheme}-delete-confirmation.png`,
+            fullPage: true,
+          });
           reports.push({
             boundedHistory,
             width,
             colorScheme,
             state: "delete confirmation",
             ...confirmationReport,
+            contrastProof,
           });
-          assert.deepEqual(confirmationReport.findings, []);
+          const proved = new Set(contrastProof.map((proof) => proof.selector));
+          assert.deepEqual(
+            confirmationReport.findings.filter(
+              (finding) => !proved.has(finding.selector),
+            ),
+            [],
+          );
           await page
             .getByRole("alertdialog")
             .getByRole("button", { name: "Delete agent", exact: true })

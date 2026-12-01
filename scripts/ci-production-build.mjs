@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { restoreWorkerCache } from "./ci-worker-cache.mjs";
 
 async function hash(path) {
   const value = createHash("sha256");
@@ -97,6 +98,7 @@ async function main() {
     });
     execFileSync("tar", ["-xzf", "next-build.tgz"], { stdio: "inherit" });
     await reuseProductionBuild();
+    await restoreWorkerCache();
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
