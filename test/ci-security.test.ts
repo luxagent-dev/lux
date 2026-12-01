@@ -2,7 +2,29 @@
 // is accepted, or removing the required GitGuardian rule disables this gate.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reviewedSecurity } from "../scripts/ci-security.mjs";
+import {
+  reviewedSecurity,
+  mergedSecurityHead,
+} from "../scripts/ci-security.mjs";
+
+test("a dev merge uses only the approval on its own merged pull request head", () => {
+  const sha = "a".repeat(40),
+    head = "b".repeat(40);
+  const pull = {
+    merge_commit_sha: sha,
+    merged_at: "2026-12-01T00:00:00Z",
+    base: { ref: "dev", repo: { full_name: "gholtzap/lux" } },
+    head: { sha: head },
+  };
+  assert.equal(mergedSecurityHead([pull], sha), head);
+  for (const change of [
+    { merge_commit_sha: "c".repeat(40) },
+    { merged_at: null },
+    { base: { ref: "main", repo: { full_name: "gholtzap/lux" } } },
+  ])
+    assert.throws(() => mergedSecurityHead([{ ...pull, ...change }], sha));
+  assert.throws(() => mergedSecurityHead([pull, pull], sha));
+});
 
 test("release security is bound to the required scanner and pinned source", () => {
   const sha = "a".repeat(40);
