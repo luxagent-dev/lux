@@ -97,8 +97,8 @@ try {
       await openSettings();
       const tokens =
         width === 390
-          ? page.getByRole("button", { name: "API tokens", exact: true })
-          : page.getByRole("menuitem", { name: "API tokens", exact: true });
+          ? page.getByRole("button", { name: "Lux API tokens", exact: true })
+          : page.getByRole("menuitem", { name: "Lux API tokens", exact: true });
       await tokens.click();
       await page
         .getByRole("button", { name: "New token", exact: true })

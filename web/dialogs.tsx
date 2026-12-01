@@ -467,7 +467,7 @@ export function OpenAISettingsDialog({
     >
       <DialogFrame
         id="openai-editor"
-        title="Provider keys"
+        title="AI provider keys"
         description={
           catalog.state === "loading"
             ? "Loading key status…"
