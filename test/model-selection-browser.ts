@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import { MODEL_IDS, MODELS, modelRates } from "../src/models.ts";
+import { MODEL_IDS, MODELS } from "../src/models.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-model-ui-"));
 const app = await createLux({ directory, port: 0, worker: false });
 const browser = await chromium.launch(
@@ -140,8 +140,9 @@ try {
     for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme });
-      // Every alias is exercised over HTTP in model-catalog.test.ts. Render
-      // each provider, rate-note state, and the original model choices here.
+      // Save/reopen/preflight every original choice once. Other sizes/themes
+      // exercise the longest provider labels and both pricing-note variants;
+      // model-catalog.test.ts covers every alias and complete billing snapshot.
       for (const model of MODEL_IDS.filter((id) =>
         [
           "gpt-6.2-sol",
@@ -155,6 +156,16 @@ try {
           "gemini-4-carbon",
         ].includes(id),
       )) {
+        if (
+          !(width === 390 && theme === "light") &&
+          ![
+            "gpt-6.2-astra",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "gemini-4-hydrogen",
+          ].includes(model)
+        )
+          continue;
         await page.goto(`${app.origin}/#agent/${agent.id}`);
         await page
           .getByRole("button", { name: "Edit agent settings", exact: true })
@@ -225,13 +236,6 @@ try {
         await page
           .getByRole("button", { name: "Run now", exact: true })
           .waitFor();
-        const run = await app.runner.startRun(agent.id);
-        assert.equal(run.model, model);
-        assert.equal(
-          run.billing?.modelPrice.inputMicrosPerMillion,
-          modelRates(model).input,
-        );
-        app.store.update("run", run.id, { state: "completed" });
         const checked = page.waitForResponse(
           (response) =>
             response.url().endsWith(`/api/agents/${agent.id}/preflight`) &&
