@@ -10,13 +10,14 @@ fi
 
 missing=()
 tools=()
-if [[ "${1:-full}" != container ]]; then
+if [[ "${1:-full}" == full ]]; then
   tools+=(ffmpeg:ffmpeg)
 fi
 if [[ "${1:-full}" != browser ]]; then
   tools+=(podman:podman pasta:passt slirp4netns:slirp4netns)
 fi
-for tool in "${tools[@]}"; do
+for tool in "${tools[@]-}"; do
+  [[ -n "$tool" ]] || continue
   if ! command -v "${tool%%:*}" >/dev/null; then
     missing+=("${tool#*:}")
   fi

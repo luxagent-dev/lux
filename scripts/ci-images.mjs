@@ -1,3 +1,4 @@
+import { workerDependencyInputs } from "./ci-worker-cache.mjs";
 import { assertBuildRef } from "./ci-build-ref.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -28,6 +29,10 @@ export function validateImageReceipt(receipt, expected) {
 }
 export async function imageInputs(kind) {
   assert(["worker", "discord"].includes(kind));
+  if (kind === "worker") {
+    const inputs = workerDependencyInputs(productionBuildIdentity().sha);
+    if (inputs) return inputs;
+  }
   const hash = createHash("sha256");
   for (const file of [
     `Dockerfile.${kind}`,
@@ -102,7 +107,13 @@ async function retainWorkerImages(protectedDigests) {
     "private",
     "CI images must remain private.",
   );
-  assert.equal(metadata.repository?.full_name, "gholtzap/lux");
+  assert.equal(metadata.name, "lux-ci-worker");
+  assert.equal(metadata.owner.login, "gholtzap");
+  assert.equal(metadata.owner.id, 100532011);
+  // Scoped package responses may omit the linked private repository. Cleanup
+  // remains restricted to this exact owner's private CI package and managed tags.
+  if (metadata.repository)
+    assert.equal(metadata.repository.full_name, "gholtzap/lux");
   const versions = [];
   for (let page = 1; page <= 2; page++) {
     const next = api(`${base}/versions?per_page=100&page=${page}`);

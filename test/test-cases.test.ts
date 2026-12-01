@@ -53,18 +53,18 @@ test("case selection preserves local full coverage and rejects an empty case", (
   assert.throws(() => caseValues("width", [390, 1440], { width: 320 }));
 });
 
-test("hosted cases own core, token and all six named-key journeys", () => {
+test("hosted cases own admin, public, customer, history, token and all six named-key journeys", () => {
   const tasks = caseTasks("hosted", [
     "test/hosted-browser.ts",
     "test/run-link-browser.ts",
   ]);
-  assert.equal(tasks.length, 9);
+  assert.equal(tasks.length, 12);
   assert.equal(
     tasks.filter((task) => task.values.journey === "named").length,
     6,
   );
   assert.equal(
-    tasks.filter((task) => task.values.journey === "core").length,
+    tasks.filter((task) => task.values.journey === "customer").length,
     1,
   );
   assert.equal(

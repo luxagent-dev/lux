@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile, mkdir, readdir } from "node:fs/promises";
+import {
+  readFile,
+  writeFile,
+  mkdir,
+  readdir,
+  appendFile,
+} from "node:fs/promises";
 import { globSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
@@ -192,7 +198,20 @@ if (
       "test-results/ci-plan.json",
       JSON.stringify(inventory, null, 2) + "\n",
     );
-    console.log(JSON.stringify(partitionPlan(inventory)));
+    const plan = partitionPlan(inventory);
+    if (suite) {
+      const partition = plan.find(
+        (partition) =>
+          partition.suite === suite && partition.shard === Number(shard),
+      );
+      assert(partition, "Unknown setup partition.");
+      if (process.env.GITHUB_OUTPUT)
+        await appendFile(
+          process.env.GITHUB_OUTPUT,
+          `needs-ffmpeg=${partition.tasks.includes("test/repair.test.ts")}\n`,
+        );
+    }
+    console.log(JSON.stringify(plan));
   } else if (mode === "receipt") {
     await savePartition(
       suite,

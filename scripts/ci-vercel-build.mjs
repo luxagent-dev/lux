@@ -37,6 +37,14 @@ const digestFile = async (file) => {
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
 };
+export function productionBuildEnvironment(environment, configuration) {
+  const build = { ...environment };
+  for (const key of Object.keys(build))
+    if (key.startsWith("NEXT_PUBLIC_")) delete build[key];
+  for (const [key, value] of Object.entries(configuration))
+    if (key.startsWith("NEXT_PUBLIC_")) build[key] = value;
+  return build;
+}
 export function publicEnvironmentHash(environment) {
   const values = Object.keys(environment)
     .filter((key) => key.startsWith("NEXT_PUBLIC_"))
@@ -336,7 +344,10 @@ async function create() {
   run("vercel", ["build", "--prod"], {
     stdio: "inherit",
     env: {
-      ...process.env,
+      ...productionBuildEnvironment(
+        process.env,
+        parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
+      ),
       LUX_CI_PREBUILD: "true",
       LUX_BUILD_SOURCE_SHA: identity.sha,
       LUX_DEPLOYMENT_ID: identity.sha.slice(0, 32),

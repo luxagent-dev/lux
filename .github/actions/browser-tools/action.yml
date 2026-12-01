@@ -21,6 +21,7 @@ runs:
         key: apt-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-browser-tools.sh') }}-${{ steps.image.outputs.version }}
         restore-keys: |
           apt-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-browser-tools.sh') }}-
+          apt-v3-${{ runner.os }}-${{ runner.arch }}-
           apt-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('scripts/ci-browser-tools.sh') }}
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       id: browser

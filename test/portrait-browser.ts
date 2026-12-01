@@ -1,3 +1,4 @@
+import { copyMediaFixture } from "./media-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
 import { checkPage, profileUi } from "./ui-audit.ts";
 import assert from "node:assert/strict";
@@ -11,26 +12,13 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 import { portraitPreview } from "./portrait-fixture.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-portrait-"));
 const output = "artifacts/reviews/portrait";
 const measure = profileUi(output);
 await mkdir(output, { recursive: true });
-execFileSync("ffmpeg", [
-  "-hide_banner",
-  "-loglevel",
-  "error",
-  "-f",
-  "lavfi",
-  "-i",
-  "color=c=0x28485a:s=390x844:d=8",
-  "-pix_fmt",
-  "yuv420p",
-  "-y",
-  join(directory, "before.mp4"),
-]);
+await copyMediaFixture("portrait.mp4", join(directory, "before.mp4"));
 await copyFile(join(directory, "before.mp4"), join(directory, "after.mp4"));
 const app = await portraitPreview(directory, directory);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));

@@ -1,7 +1,7 @@
+import { copyMediaFixture } from "./media-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,19 +71,7 @@ try {
   );
   const run = await app.runner.startRun(agent.id);
   app.store.update("run", run.id, { state: "completed" });
-  execFileSync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "color=c=0x333333:s=480x320:d=2",
-    "-pix_fmt",
-    "yuv420p",
-    "-y",
-    join(directory, "reproduction.mp4"),
-  ]);
+  await copyMediaFixture("recording.mp4", join(directory, "reproduction.mp4"));
   const clip = await readFile(join(directory, "reproduction.mp4"));
   const recording = app.store.insert("evidence", {
     runId: run.id,

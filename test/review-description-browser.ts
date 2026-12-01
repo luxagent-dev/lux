@@ -1,3 +1,4 @@
+import { copyMediaFixture } from "./media-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
 import { checkPage, profileUi } from "./ui-audit.ts";
 import assert from "node:assert/strict";
@@ -11,7 +12,6 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 import type { Review } from "../src/reviews.ts";
 import { portraitPreview } from "./portrait-fixture.ts";
@@ -19,34 +19,9 @@ const directory = await mkdtemp(join(tmpdir(), "lux-description-"));
 const output = "artifacts/reviews/description";
 const measure = profileUi(output);
 await mkdir(output, { recursive: true });
-execFileSync("ffmpeg", [
-  "-hide_banner",
-  "-loglevel",
-  "error",
-  "-f",
-  "lavfi",
-  "-i",
-  "color=c=0x28485a:s=1100x620:d=3",
-  "-pix_fmt",
-  "yuv420p",
-  "-y",
-  join(directory, "before.mp4"),
-]);
+await copyMediaFixture("description.mp4", join(directory, "before.mp4"));
 await copyFile(join(directory, "before.mp4"), join(directory, "after.mp4"));
-execFileSync("ffmpeg", [
-  "-hide_banner",
-  "-loglevel",
-  "error",
-  "-f",
-  "lavfi",
-  "-i",
-  "color=c=0x28485a:s=300x180",
-  "-frames:v",
-  "1",
-  "-threads",
-  "1",
-  join(directory, "example.png"),
-]);
+await copyMediaFixture("description.png", join(directory, "example.png"));
 const reviews = [84, 85, 91].map((id) => ({
   id: String(id),
   title: `Review ${id}`,

@@ -1,3 +1,4 @@
+import { copyMediaFixture } from "./media-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
 import { checkPage, profileUi } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
@@ -5,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chromium, type Route } from "playwright";
 import { createLux } from "./local-server.ts";
@@ -81,32 +82,8 @@ const reset = () => {
   }));
 };
 reset();
-execFileSync("ffmpeg", [
-  "-hide_banner",
-  "-loglevel",
-  "error",
-  "-f",
-  "lavfi",
-  "-i",
-  "color=c=0x28485a:s=640x400:d=2",
-  "-pix_fmt",
-  "yuv420p",
-  "-y",
-  join(directory, "clip.mp4"),
-]);
-execFileSync("ffmpeg", [
-  "-hide_banner",
-  "-loglevel",
-  "error",
-  "-f",
-  "lavfi",
-  "-i",
-  "color=c=0x28485a:s=640x400",
-  "-frames:v",
-  "1",
-  "-y",
-  join(directory, "image.png"),
-]);
+await copyMediaFixture("review.mp4", join(directory, "clip.mp4"));
+await copyMediaFixture("review.png", join(directory, "image.png"));
 const api = async (path: string, method = "GET", body?: any): Promise<any> => {
   calls.push({ path, method, body });
   if (path === "/user") return { login: "human" };

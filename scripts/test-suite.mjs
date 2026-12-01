@@ -123,6 +123,21 @@ const started = performance.now();
 const environment = { ...process.env };
 // A nested Node test context must never turn this real test command into a no-op.
 delete environment.NODE_TEST_CONTEXT;
+// The scheduler owns these controls. Nested runner fixtures must not inherit
+// their parent's shard, case expansion, or worker-image preparation mode.
+for (const key of [
+  "LUX_TEST_SHARD",
+  "LUX_TEST_SHARDS",
+  "LUX_BROWSER_SHARD",
+  "LUX_BROWSER_SHARDS",
+  "LUX_CI_CASES",
+  "LUX_CI_IMAGE_REGISTRY",
+  "LUX_CI_COLD_CACHE",
+  "LUX_CI_DIAGNOSTIC",
+])
+  delete environment[key];
+if (kind === "unit") delete environment.LUX_CI_PRODUCTION_BUILD;
+
 // An explicit suite command takes precedence over environment defaults.
 const requestedConcurrency = Number(
   concurrencyOptions[0]?.slice("--concurrency=".length) ??

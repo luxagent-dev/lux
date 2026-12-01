@@ -37,7 +37,7 @@ test("a release requires the exact union of every suite and standalone gate", ()
   assert.equal(
     plan.filter((p: any) => p.suite === "hosted").flatMap((p: any) => p.tasks)
       .length,
-    8,
+    11,
   );
   for (const gate of [
     "prepare",

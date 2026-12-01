@@ -1,5 +1,5 @@
 name: Queue integration
-run-name: ${{ inputs.validate_main && format('Validate main {0}', inputs.candidate) || format('Integrate {0} attempt {1}', inputs.candidate, inputs.attempt) }}
+run-name: ${{ inputs.diagnostic && format('Diagnose release {0}', inputs.candidate) || inputs.validate_main && format('Validate main {0}', inputs.candidate) || format('Integrate {0} attempt {1}', inputs.candidate, inputs.attempt) }}
 on:
   workflow_dispatch:
     inputs:
@@ -27,6 +27,7 @@ concurrency:
 permissions:
   contents: read
   actions: read
+  checks: read
 jobs:
   prepare:
     environment: Production
@@ -79,7 +80,7 @@ jobs:
         with:
           ref: ${{ inputs.candidate }}
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2
           filter: blob:none
       - &a3
         uses: ./.github/actions/dependencies
@@ -179,10 +180,11 @@ jobs:
       - *a1
       - *a2
       - *a3
+      - run: node scripts/ci-partitions.mjs plan unit "${{ matrix.shard }}"
+        id: partition
       - uses: ./.github/actions/browser-tools
         with:
-          mode: full
-      - run: node scripts/ci-partitions.mjs plan
+          mode: ${{ steps.partition.outputs.needs-ffmpeg == 'true' && 'full' || 'services' }}
       - run: scripts/ci-clean-local.sh
       - run: node scripts/local.ts test-unit
       - run: bun run local:stop
@@ -305,7 +307,7 @@ jobs:
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
-          mode: full
+          mode: services
       - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: |-
@@ -445,7 +447,7 @@ jobs:
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
-          mode: full
+          mode: services
       - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-image-worker-${{ inputs.candidate }}"
@@ -493,7 +495,7 @@ jobs:
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
-          mode: full
+          mode: services
       - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: |-

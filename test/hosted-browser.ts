@@ -26,7 +26,16 @@ import { settleReservation } from "../src/account-allowances.ts";
 import { verifyAdmin } from "./admin-browser.ts";
 
 const clerk = clerkBuildFixture();
-const journey = caseValues("journey", ["all", "core", "token", "named"])[0];
+const journey = caseValues("journey", [
+  "all",
+  "core",
+  "token",
+  "named",
+  "admin",
+  "public",
+  "customer",
+  "history",
+])[0];
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
   url && /^\/lux_test_[a-z0-9_]+$/.test(new URL(url).pathname),
@@ -235,171 +244,182 @@ async function verify() {
     );
     return;
   }
-  const anonymous = await browser.newPage();
-  await verifyAdmin({
-    origin,
-    configured: process.env.LUX_ADMIN_BROWSER_NO_QUERY !== "1",
-    admin: () => signedInContext(adminId),
-    customer: () =>
-      signedInContext(userId, {
-        email: "gholtzap@gmail.com",
-        metadata: { role: "admin" },
-      }),
-    resetQuota: () =>
-      pool.query("DELETE FROM lux_operational_limits WHERE owner='search'"),
-  });
-  if (process.env.LUX_ADMIN_BROWSER_ONLY === "1") return;
-  await holdClerk(anonymous.context());
-  await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
-  await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
-  await anonymous.getByRole("link", { name: "Create an agent" }).waitFor();
-  for (const width of [1440, 390]) {
-    await anonymous.setViewportSize({ width, height: 900 });
-    await mkdir("test-results/browser-verification/public", {
-      recursive: true,
+  if (journey === "history") return;
+  if (["all", "core", "admin"].includes(journey))
+    await verifyAdmin({
+      origin,
+      configured: process.env.LUX_ADMIN_BROWSER_NO_QUERY !== "1",
+      admin: () => signedInContext(adminId),
+      customer: () =>
+        signedInContext(userId, {
+          email: "gholtzap@gmail.com",
+          metadata: { role: "admin" },
+        }),
+      resetQuota: () =>
+        pool.query("DELETE FROM lux_operational_limits WHERE owner='search'"),
     });
-    for (const [path, heading] of [
-      ["/", "Find bugs in your web app."],
-      ["/home", "Find bugs in your web app."],
-      ["/pricing", "Pricing"],
-      ["/privacy", "Privacy"],
-      ["/terms", "Beta terms"],
-      ["/support", "Support"],
-    ] as const) {
-      const response = await anonymous.goto(origin + path, {
-        waitUntil: "domcontentloaded",
+  if (process.env.LUX_ADMIN_BROWSER_ONLY === "1" || journey === "admin") return;
+  if (["all", "core", "public"].includes(journey)) {
+    const anonymous = await browser.newPage();
+    await holdClerk(anonymous.context());
+    await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
+    await anonymous
+      .getByRole("link", { name: "Sign in", exact: true })
+      .waitFor();
+    await anonymous.getByRole("link", { name: "Create an agent" }).waitFor();
+    for (const width of [1440, 390]) {
+      await anonymous.setViewportSize({ width, height: 900 });
+      await mkdir("test-results/browser-verification/public", {
+        recursive: true,
       });
-      assert.equal(response?.status(), 200);
-      await anonymous
-        .getByRole("heading", { name: heading, exact: true })
-        .waitFor();
-      const links = anonymous.getByRole("navigation", {
-        name: "Lux information",
-      });
-      for (const [name, href] of [
-        ["Pricing", "/pricing"],
-        ["Privacy", "/privacy"],
-        ["Terms", "/terms"],
-        ["Support", "/support"],
+      for (const [path, heading] of [
+        ["/", "Find bugs in your web app."],
+        ["/home", "Find bugs in your web app."],
+        ["/pricing", "Pricing"],
+        ["/privacy", "Privacy"],
+        ["/terms", "Beta terms"],
+        ["/support", "Support"],
       ] as const) {
-        assert.equal(
-          await links
-            .getByRole("link", { name, exact: true })
-            .getAttribute("href"),
-          href,
-        );
-      }
-      if (path === "/support") {
-        const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+        const response = await anonymous.goto(origin + path, {
+          waitUntil: "domcontentloaded",
+        });
+        assert.equal(response?.status(), 200);
         await anonymous
-          .getByRole("heading", { name: "Prepare a first run", exact: true })
+          .getByRole("heading", { name: heading, exact: true })
           .waitFor();
-        for (const systemColorScheme of ["light", "dark"] as const) {
-          await anonymous.emulateMedia({ colorScheme: systemColorScheme });
-          const audit = await checkPage(anonymous, policy);
-          assert.deepEqual(audit.findings, []);
-          await mkdir("test-results/readiness-f07-contract", {
-            recursive: true,
-          });
-          await anonymous.screenshot({
-            path: `test-results/readiness-f07-contract/${width}-${systemColorScheme}.png`,
-            fullPage: true,
-          });
-          await writeFile(
-            `test-results/readiness-f07-contract/${width}-${systemColorScheme}.json`,
-            JSON.stringify(audit, null, 2),
+        const links = anonymous.getByRole("navigation", {
+          name: "Lux information",
+        });
+        for (const [name, href] of [
+          ["Pricing", "/pricing"],
+          ["Privacy", "/privacy"],
+          ["Terms", "/terms"],
+          ["Support", "/support"],
+        ] as const) {
+          assert.equal(
+            await links
+              .getByRole("link", { name, exact: true })
+              .getAttribute("href"),
+            href,
           );
         }
-      }
-      if (path === "/support")
-        assert.equal(
+        if (path === "/support") {
+          const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
           await anonymous
-            .getByRole("link", { name: "holtzapplegavin@gmail.com" })
-            .getAttribute("href"),
-          "mailto:holtzapplegavin@gmail.com",
+            .getByRole("heading", { name: "Prepare a first run", exact: true })
+            .waitFor();
+          for (const systemColorScheme of ["light", "dark"] as const) {
+            await anonymous.emulateMedia({ colorScheme: systemColorScheme });
+            const audit = await checkPage(anonymous, policy);
+            assert.deepEqual(audit.findings, []);
+            await mkdir("test-results/readiness-f07-contract", {
+              recursive: true,
+            });
+            await anonymous.screenshot({
+              path: `test-results/readiness-f07-contract/${width}-${systemColorScheme}.png`,
+              fullPage: true,
+            });
+            await writeFile(
+              `test-results/readiness-f07-contract/${width}-${systemColorScheme}.json`,
+              JSON.stringify(audit, null, 2),
+            );
+          }
+        }
+        if (path === "/support")
+          assert.equal(
+            await anonymous
+              .getByRole("link", { name: "holtzapplegavin@gmail.com" })
+              .getAttribute("href"),
+            "mailto:holtzapplegavin@gmail.com",
+          );
+        if (path === "/pricing") {
+          assert.equal(await anonymous.locator("main li").count(), 4);
+          const pricing = await anonymous.locator("main").innerText();
+          assert.match(pricing, /That provider bills your account directly/);
+          assert.match(pricing, /not a hard billing cap/);
+          assert.doesNotMatch(pricing, /30%|Buy credits/);
+        }
+        if (path === "/privacy")
+          assert.equal(await anonymous.locator("main ul").count(), 3);
+        assert(
+          await anonymous.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
         );
-      if (path === "/pricing") {
-        assert.equal(await anonymous.locator("main li").count(), 4);
-        const pricing = await anonymous.locator("main").innerText();
-        assert.match(pricing, /That provider bills your account directly/);
-        assert.match(pricing, /not a hard billing cap/);
-        assert.doesNotMatch(pricing, /30%|Buy credits/);
-      }
-      if (path === "/privacy")
-        assert.equal(await anonymous.locator("main ul").count(), 3);
-      assert(
-        await anonymous.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-      );
-      await anonymous.screenshot({
-        path: `test-results/browser-verification/public/${path.slice(1) || "home"}-${width}.png`,
-        fullPage: true,
-      });
-      await links.getByRole("link", { name: "Support", exact: true }).click();
-      await anonymous
-        .getByRole("heading", { name: "Support", exact: true })
-        .waitFor();
-      if (path !== "/" && path !== "/home") {
-        await anonymous.goto(origin + path, {
-          waitUntil: "domcontentloaded",
+        await anonymous.screenshot({
+          path: `test-results/browser-verification/public/${path.slice(1) || "home"}-${width}.png`,
+          fullPage: true,
         });
+        await links.getByRole("link", { name: "Support", exact: true }).click();
         await anonymous
-          .getByRole("link", { name: "Lux home", exact: true })
-          .click();
-        await anonymous.waitForURL(`${origin}/home`, {
-          waitUntil: "domcontentloaded",
-        });
-        await anonymous
-          .getByRole("heading", {
-            name: "Find bugs in your web app.",
-            exact: true,
-          })
+          .getByRole("heading", { name: "Support", exact: true })
           .waitFor();
+        if (path !== "/" && path !== "/home") {
+          await anonymous.goto(origin + path, {
+            waitUntil: "domcontentloaded",
+          });
+          await anonymous
+            .getByRole("link", { name: "Lux home", exact: true })
+            .click();
+          await anonymous.waitForURL(`${origin}/home`, {
+            waitUntil: "domcontentloaded",
+          });
+          await anonymous
+            .getByRole("heading", {
+              name: "Find bugs in your web app.",
+              exact: true,
+            })
+            .waitFor();
+        }
       }
-    }
-    const unknown = await anonymous.goto(`${origin}/unknown-public-page`, {
-      waitUntil: "domcontentloaded",
-    });
-    assert.equal(unknown?.status(), 404);
-    const reviewPath = "/reviews/gholtzap/hexmix/pull/2";
-    await anonymous.goto(origin + reviewPath, {
-      waitUntil: "domcontentloaded",
-    });
-    assert.equal(new URL(anonymous.url()).pathname, "/sign-in");
-    assert.equal(
-      new URL(anonymous.url()).searchParams.get("redirect_url"),
-      reviewPath,
-    );
-    for (const path of ["/sign-in", "/sign-up", "/sign-in/factor-one"]) {
-      await anonymous.goto(`${origin}${path}`, {
+      const unknown = await anonymous.goto(`${origin}/unknown-public-page`, {
         waitUntil: "domcontentloaded",
       });
-      const logo = anonymous.getByRole("link", {
-        name: "Lux home",
-        exact: true,
+      assert.equal(unknown?.status(), 404);
+      const reviewPath = "/reviews/gholtzap/hexmix/pull/2";
+      await anonymous.goto(origin + reviewPath, {
+        waitUntil: "domcontentloaded",
       });
-      await logo.waitFor();
-      await anonymous
-        .getByRole("navigation", { name: "Lux information" })
-        .getByRole("link", { name: "Privacy", exact: true })
-        .waitFor();
-      assert.equal(await logo.getAttribute("href"), "/");
+      assert.equal(new URL(anonymous.url()).pathname, "/sign-in");
       assert.equal(
+        new URL(anonymous.url()).searchParams.get("redirect_url"),
+        reviewPath,
+      );
+      for (const path of ["/sign-in", "/sign-up", "/sign-in/factor-one"]) {
+        await anonymous.goto(`${origin}${path}`, {
+          waitUntil: "domcontentloaded",
+        });
+        const logo = anonymous.getByRole("link", {
+          name: "Lux home",
+          exact: true,
+        });
+        await logo.waitFor();
         await anonymous
-          .locator("main")
-          .evaluate((element) => getComputedStyle(element).backgroundColor),
-        "rgb(16, 26, 44)",
-      );
-      assert(
-        await anonymous.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-      );
+          .getByRole("navigation", { name: "Lux information" })
+          .getByRole("link", { name: "Privacy", exact: true })
+          .waitFor();
+        assert.equal(await logo.getAttribute("href"), "/");
+        assert.equal(
+          await anonymous
+            .locator("main")
+            .evaluate((element) => getComputedStyle(element).backgroundColor),
+          "rgb(16, 26, 44)",
+        );
+        assert(
+          await anonymous.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+      }
     }
+    await anonymous
+      .getByRole("link", { name: "Lux home", exact: true })
+      .click();
+    await anonymous
+      .getByRole("link", { name: "Sign in", exact: true })
+      .waitFor();
   }
-  await anonymous.getByRole("link", { name: "Lux home", exact: true }).click();
-  await anonymous.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+  if (journey === "public") return;
   assert.equal((await fetch(`${origin}/api`)).status, 401);
   assert.equal((await fetch(`${origin}/api/cron`)).status, 401);
   assert.equal(
@@ -1598,7 +1618,7 @@ async function verify() {
   // Each journey owns distinct accounts, contexts, provider fixtures and receipts.
   // Await both cleanup paths before the shared browser and database pool close.
   const journeys = await Promise.allSettled(
-    journey === "core"
+    journey !== "all"
       ? []
       : [
           verifyApiTokenJourney({ origin, pool, context: signedInContext }),
@@ -1613,7 +1633,7 @@ try {
   if (
     process.env.LUX_NAMED_KEYS_ONLY !== "1" &&
     process.env.LUX_TOKEN_JOURNEY_ONLY !== "1" &&
-    !["named", "token"].includes(journey) &&
+    ["all", "core", "history"].includes(journey) &&
     process.env.LUX_BROWSER_LOCAL !== "1" &&
     process.env.LUX_ADMIN_BROWSER_ONLY !== "1"
   ) {

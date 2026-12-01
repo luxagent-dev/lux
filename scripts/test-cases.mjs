@@ -37,7 +37,9 @@ export function caseTasks(kind, files) {
       );
     if (kind === "hosted" && file === "test/hosted-browser.ts")
       cases = [
-        { journey: "core" },
+        ...["admin", "public", "customer", "history"].map((journey) => ({
+          journey,
+        })),
         { journey: "token" },
         ...["openai", "anthropic", "google"].flatMap((provider) =>
           [390, 1440].map((width) => ({ journey: "named", provider, width })),

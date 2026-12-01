@@ -11,6 +11,7 @@ import {
   validateDeployableBuild,
   outputHash,
   publicEnvironmentHash,
+  productionBuildEnvironment,
   verifyDeployableOutput,
 } from "../scripts/ci-vercel-build.mjs";
 
@@ -112,4 +113,27 @@ test("a prebuilt function cannot silently target a different Node major", async 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// An inherited test key must never override the recorded production key.
+test("the real build receives exactly the pulled public production configuration", () => {
+  const env = productionBuildEnvironment(
+    {
+      PATH: "/bin",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "fixture",
+      NEXT_PUBLIC_DEV_ONLY: "true",
+    },
+    {
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "production",
+      DATABASE_URL: "private-production",
+    },
+  );
+  assert.deepEqual(env, {
+    PATH: "/bin",
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "production",
+  });
+  assert.equal(
+    publicEnvironmentHash(env),
+    publicEnvironmentHash({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "production" }),
+  );
 });
