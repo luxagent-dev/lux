@@ -5,7 +5,7 @@ import { ensure } from "./domain.ts";
 import {
   githubClient,
   userAccessToken,
-  installationRepositories,
+  installationRepositoryPage,
 } from "./github-deployments.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { GithubRequest } from "./github-deployments.ts";
@@ -93,10 +93,11 @@ export type ReviewFeed = {
 };
 export async function reviewGithub(store: PostgresStore, raw: unknown) {
   const input = reviewRepositorySchema.parse(raw);
+  const token = await userAccessToken(store, input.installationId);
   let permitted = false;
   for (let page = 1; page <= 100; page++) {
-    const result = await installationRepositories(
-      store,
+    const result = await installationRepositoryPage(
+      token,
       input.installationId,
       page,
     );
@@ -111,7 +112,6 @@ export async function reviewGithub(store: PostgresStore, raw: unknown) {
     if (!result.hasMore) break;
   }
   ensure(permitted, "Choose a repository from this GitHub installation.", 403);
-  const token = await userAccessToken(store, input.installationId);
   const api = githubClient(token);
   return { api, token };
 }

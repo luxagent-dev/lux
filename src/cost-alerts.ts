@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Pool } from "pg";
 import { database, PostgresStore } from "./postgres.ts";
 import { queueCostAlert } from "./outgoing-webhook.ts";
-import { accountModelEstimate, runSourceCosts } from "./costs.ts";
+import { runSourceCosts } from "./costs.ts";
 
 const thresholdSchema = z
   .object({ thresholdCents: z.number().int().min(1).max(100000000).nullable() })
@@ -39,7 +39,7 @@ export async function monthlyCost(
   const monthStart = new Date();
   monthStart.setUTCDate(1);
   monthStart.setUTCHours(0, 0, 0, 0);
-  const model = await accountModelEstimate(store, monthStart);
+  const sources = bySource || (await runSourceCosts(store));
   const workers = await store.query(
     `SELECT w.worker_estimated_usd_micros,w.machine_started_at,w.machine_stopped_at,
          w.worker_nanos_per_second
@@ -68,11 +68,15 @@ export async function monthlyCost(
   }
   return {
     month: monthStart.toISOString().slice(0, 7),
-    modelEstimatedMicros: Number(model.rows[0]!.micros),
+    modelEstimatedMicros: sources.sources.reduce(
+      (sum, item) => sum + item.modelEstimatedMicros,
+      0,
+    ),
     workerEstimatedMicros: workerMicros,
-    sandboxEstimatedMicros: (
-      bySource || (await runSourceCosts(store))
-    ).sources.reduce((sum, item) => sum + item.sandboxEstimatedMicros, 0),
+    sandboxEstimatedMicros: sources.sources.reduce(
+      (sum, item) => sum + item.sandboxEstimatedMicros,
+      0,
+    ),
   };
 }
 
@@ -84,6 +88,7 @@ export async function checkCostAlerts(
   const due = await pool.query(
     `SELECT owner FROM lux_cost_alerts
      WHERE threshold_cents IS NOT NULL
+       AND alerted_month IS DISTINCT FROM date_trunc('month',now() AT TIME ZONE 'UTC')::date
        AND (checked_at IS NULL OR checked_at<now()-interval '5 minutes')
      ORDER BY checked_at NULLS FIRST LIMIT $1`,
     [limit],
@@ -95,11 +100,18 @@ export async function checkCostAlerts(
       await store.transaction(async () => {
         const settings = (
           await store.query(
-            "SELECT threshold_cents,alerted_month::text AS alerted_month FROM lux_cost_alerts WHERE owner=$1 FOR UPDATE",
+            `SELECT threshold_cents,alerted_month::text AS alerted_month,
+              alerted_month=date_trunc('month',now() AT TIME ZONE 'UTC')::date AS already_alerted
+             FROM lux_cost_alerts WHERE owner=$1 FOR UPDATE`,
             [owner],
           )
         ).rows[0];
-        if (!settings || settings.threshold_cents === null) return;
+        if (
+          !settings ||
+          settings.threshold_cents === null ||
+          settings.already_alerted
+        )
+          return;
         const cost = await monthlyCost(store);
         const totalMicros =
           cost.modelEstimatedMicros +
