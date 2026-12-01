@@ -7621,6 +7621,15 @@
         "alertId": 143016533340,
         "abandonedAt": "2026-12-01T21:42:07.478Z"
       }
+    },
+    {
+      "number": 666,
+      "head": "f8c784efab77c1048de199beac1973cb94edb32a",
+      "devSha": "f8c784efab77c1048de199beac1973cb94edb32a",
+      "phase": "queued",
+      "queuedAt": "2026-12-01T21:48:59.213Z",
+      "requestedAt": "2026-12-01T21:48:34.000Z",
+      "separateRelease": false
     }
   ],
   "release": null,
