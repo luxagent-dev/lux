@@ -381,14 +381,11 @@ async function verify() {
         .getByRole("link", { name: "Privacy", exact: true })
         .waitFor();
       assert.equal(await logo.getAttribute("href"), "/");
-      assert(
+      assert.equal(
         await anonymous
           .locator("main")
-          .evaluate((element) =>
-            getComputedStyle(element).backgroundImage.includes(
-              "linear-gradient",
-            ),
-          ),
+          .evaluate((element) => getComputedStyle(element).backgroundColor),
+        "rgb(16, 26, 44)",
       );
       assert(
         await anonymous.evaluate(
