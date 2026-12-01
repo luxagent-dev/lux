@@ -36,14 +36,20 @@ function findingFixPhase(
   latest: Status["attempts"][number] | undefined,
 ) {
   if (!status) return "loading";
-  if (latest?.result) return "draft";
-  if (latest?.publicationPending) return "publishing";
-  if (latest)
-    return ["completed", "stopped", "failed", "blocked", "paused"].includes(
-      latest.state,
-    )
-      ? "ended"
-      : "active";
+  if (latest) {
+    const ended = [
+      "completed",
+      "stopped",
+      "failed",
+      "blocked",
+      "paused",
+    ].includes(latest.state);
+    if (ended && latest.error) return "ended";
+    if (latest.publicationPending) return "publishing";
+    if (latest.result && ["completed", "stopped"].includes(latest.state))
+      return "draft";
+    return ended ? "ended" : "active";
+  }
   return status.settings.enabled ? "ready" : "setup";
 }
 export function Repairs({
