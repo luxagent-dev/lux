@@ -76,6 +76,60 @@ export function dependencyCacheHit(result) {
   );
   return false;
 }
+export async function prefetchWorkerDependencies() {
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assertBuildRef();
+  assert.equal(process.platform, "linux");
+  const started = Date.now();
+  const identity = productionBuildIdentity();
+  assert.equal(identity.sha, process.env.CANDIDATE);
+  if (process.env.LUX_CI_COLD_CACHE === "true")
+    return { state: "cold", cacheOnly: true };
+  const inputs = workerDependencyInputs(identity.sha);
+  if (!inputs) return { state: "unsupported", cacheOnly: true };
+  assert(process.env.GH_TOKEN, "The worker registry credential is required.");
+  const directory = await mkdtemp(join(tmpdir(), "lux-ci-prefetch-"));
+  const authfile = join(directory, "auth.json");
+  try {
+    const login = spawnSync(
+      "podman",
+      [
+        "login",
+        "--authfile",
+        authfile,
+        "--username",
+        "gholtzap",
+        "--password-stdin",
+        "ghcr.io",
+      ],
+      { input: process.env.GH_TOKEN, encoding: "utf8", timeout: 15000 },
+    );
+    assert.equal(
+      login.status,
+      0,
+      "Worker prefetch registry authentication failed.",
+    );
+    const result = spawnSync(
+      "podman",
+      [
+        "pull",
+        "--authfile",
+        authfile,
+        `${imageRepository("worker")}:deps-${inputs}`,
+      ],
+      { encoding: "utf8", timeout: 60000, maxBuffer: 8 * 1024 * 1024 },
+    );
+    return {
+      state: dependencyCacheHit(result) ? "hit" : "miss",
+      cacheOnly: true,
+      inputs,
+      elapsedMs: Date.now() - started,
+    };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
 export function obsoleteWorkerImages(
   versions,
   protectedDigests,
@@ -341,6 +395,7 @@ export async function restoreDiscordImage(runId) {
   ).artifacts;
   const identity = productionBuildIdentity();
   const name = `queue-image-discord-${identity.sha}`;
+  await mkdir("test-results", { recursive: true });
   const directory = await mkdtemp("test-results/discord-image-");
   try {
     if (!artifacts.some((a) => a.name === name && !a.expired)) {
@@ -417,7 +472,9 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   if (process.argv[2] === "build") await buildImage(process.argv[3]);
+  else if (process.argv[2] === "prefetch-worker")
+    console.log(JSON.stringify(await prefetchWorkerDependencies()));
   else if (process.argv[2] === "load-worker")
     console.log(await loadWorkerImage());
-  else throw Error("Choose build or load-worker.");
+  else throw Error("Choose build, prefetch-worker, or load-worker.");
 }
