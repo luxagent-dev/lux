@@ -276,6 +276,7 @@ async function loadWorkerCache(tag) {
   await validateWorkerCache(state, state.expected, state.archive);
   const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
   assert.equal(engine, "podman");
+  let importDeadline = false;
   try {
     execute(engine, ["load", "--input", state.archive], { stdio: "inherit" });
   } catch (error) {
@@ -283,13 +284,38 @@ async function loadWorkerCache(tag) {
     // A zero exit alone is insufficient: the exact image must pass every
     // identity check below before it can be used or marked loaded.
     if (error.code !== "ETIMEDOUT" || error.status !== 0) throw error;
+    importDeadline = true;
     console.warn(
       "Podman load exited zero at its deadline; verifying the exact cached image.",
     );
   }
-  const [image] = JSON.parse(
-    execute(engine, ["image", "inspect", state.receipt.workerId]),
-  );
+  let image;
+  try {
+    [image] = JSON.parse(
+      execute(engine, ["image", "inspect", state.receipt.workerId]),
+    );
+  } catch (error) {
+    if (
+      !importDeadline ||
+      error.status !== 125 ||
+      !String(error.stderr).includes("image not known")
+    )
+      throw error;
+    await rm(directory, { recursive: true, force: true });
+    await writeFile(
+      statePath,
+      JSON.stringify({
+        state: "miss",
+        sourceSha: state.sourceSha,
+        inputs: state.inputs,
+        reason: "incomplete-import",
+      }) + "\n",
+    );
+    console.warn(
+      "Cached image import is incomplete; a full source build is required.",
+    );
+    return;
+  }
   assert.equal(
     image.Id.replace(/^sha256:/, ""),
     state.receipt.workerId.replace(/^sha256:/, ""),
