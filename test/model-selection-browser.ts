@@ -236,6 +236,10 @@ try {
         await page
           .getByRole("button", { name: "Run now", exact: true })
           .waitFor();
+        // Keep the completed-run fixture so preflight renders the same state.
+        // Catalog tests own the model and billing snapshot assertions.
+        const run = await app.runner.startRun(agent.id);
+        app.store.update("run", run.id, { state: "completed" });
         const checked = page.waitForResponse(
           (response) =>
             response.url().endsWith(`/api/agents/${agent.id}/preflight`) &&
