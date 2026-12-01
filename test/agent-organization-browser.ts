@@ -108,6 +108,39 @@ try {
             agents.map((agent) => agent.name),
           );
           await choose("Sort agents", "Custom order");
+          const boundary = async (
+            name: string,
+            direction: string,
+            disabled: boolean,
+          ) => {
+            await page
+              .getByRole("button", { name: `Actions for ${name}`, exact: true })
+              .click();
+            assert.equal(
+              await page
+                .getByRole("menuitem", {
+                  name: `Move ${direction}`,
+                  exact: true,
+                })
+                .getAttribute("aria-disabled"),
+              disabled ? "true" : null,
+            );
+            await page.keyboard.press("Escape");
+            await page.getByRole("menu").waitFor({ state: "hidden" });
+          };
+          await boundary("Zulu invoices", "up", true);
+          await boundary("Alpha checkout", "down", true);
+          await page
+            .getByRole("searchbox", { name: "Search", exact: true })
+            .fill("Beta account recovery");
+          await page
+            .getByRole("button", { name: "Actions for Zulu invoices" })
+            .waitFor({ state: "hidden" });
+          await boundary("Beta account recovery", "up", false);
+          await boundary("Beta account recovery", "down", false);
+          await page
+            .getByRole("searchbox", { name: "Search", exact: true })
+            .fill("");
           await action("Alpha checkout", "Move up");
           await page.waitForFunction(
             () =>
@@ -168,7 +201,7 @@ try {
             undefined,
           );
           assert(app.store.get("agent", agents[2]!.id).nextRunAt! > Date.now());
-          await choose("Agent view", "Active");
+          await choose("Agent view", "Not archived");
           await action("Beta account recovery", "Delete");
           await page.getByRole("alertdialog").waitFor();
           const confirmationReport = await checkPage(page, policy);
