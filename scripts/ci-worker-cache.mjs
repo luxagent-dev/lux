@@ -152,10 +152,24 @@ export async function restoreWorkerCache() {
         stdio: "ignore",
       });
     } catch {
-      console.log(
-        `Skipped cached worker ${run.id}: source history is unavailable.`,
-      );
-      continue;
+      try {
+        execute("git", [
+          "-c",
+          "credential.helper=",
+          "-c",
+          "credential.https://github.com.helper=!gh auth git-credential",
+          "fetch",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "origin",
+          receipt.sha,
+        ]);
+      } catch {
+        console.log(
+          `Skipped cached worker ${run.id}: source history is unavailable.`,
+        );
+        continue;
+      }
     }
     if (workerDependencyInputs(receipt.sha) !== inputs) continue;
     const acceptance = `queue-acceptance-runtime-0-${receipt.sha}`;
