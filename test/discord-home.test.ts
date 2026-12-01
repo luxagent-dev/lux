@@ -10,7 +10,12 @@ import {
   modalCommand,
   renderDiscord,
 } from "../src/discord-components.ts";
-import { MODEL_IDS, modelProvider } from "../src/models.ts";
+import {
+  DEFAULT_MODEL,
+  MODEL_IDS,
+  MODELS,
+  modelProvider,
+} from "../src/models.ts";
 
 type Call = { path: string; method?: string; body?: unknown };
 // A fake Lux API that records every request, so each control can be traced to
@@ -41,6 +46,7 @@ type Component = {
   url?: string;
   content?: string;
   style?: number;
+  disabled?: boolean;
   options?: { value: string; label: string; default?: boolean }[];
   components?: Component[];
 };
@@ -101,62 +107,162 @@ test("home still opens when its status cannot load", async () => {
   );
 });
 
-test("default model is chosen from provider menus and saved through launch defaults", async () => {
+// Risks: provider/model selections might save early, keep a model from another
+// provider, lose the selected model, allow Save with no model, or break reset and
+// old messages. Model choices must fit native Discord's 25-option menu limit.
+// Saved -> provider change -> needs-model -> model choice -> selected draft;
+// only Save or Reset writes launch defaults. Failed writes leave the draft intact.
+test("default model drafts provider and model choices and saves only on confirmation", async () => {
   const { api, calls } = luxAPI({
     "GET /account/launch-defaults": { model: "claude-sonnet-5-5" },
     "PATCH /account/launch-defaults": { model: "gpt-6-luna" },
   });
-  const parts = render(await run(api, "default-model"));
-  const menus = parts.filter((part) => part.type === 3);
+  const initial = render(await run(api, "default-model"));
+  const menus = initial.filter((part) => part.type === 3);
   assert.deepEqual(
-    menus.map((menu) => menu.custom_id),
-    [
-      "lux:default-model:openai",
-      "lux:default-model:anthropic",
-      "lux:default-model:google",
-    ],
-  );
-  assert(menus.every((menu) => menu.options!.length <= 25));
-  assert.equal(
-    menus.flatMap((menu) => menu.options!).length,
-    MODEL_IDS.length,
-    "Every accepted model can be chosen.",
+    menus.map((part) => part.custom_id),
+    ["lux:model-provider:claude-sonnet-5-5", "lux:model-choice:anthropic"],
   );
   assert.deepEqual(
-    menus
-      .flatMap((menu) => menu.options!)
-      .filter((option) => option.default)
-      .map((option) => option.value),
+    menus[0]!.options!.filter((o) => o.default).map((o) => o.label),
+    ["Anthropic"],
+  );
+  assert.deepEqual(
+    menus[1]!.options!.filter((o) => o.default).map((o) => o.value),
     ["claude-sonnet-5-5"],
   );
+  const text = initial.map((part) => part.content || "").join("\n");
+  assert.match(text, /For new agents\./);
+  assert.match(text, /Provider/);
+  assert.match(text, /Model/);
   assert(
-    parts.some(
+    initial.some(
       (part) =>
-        part.custom_id === "lux:default-model-reset" &&
-        part.label === "Use Lux default",
+        part.label === `Use ${MODELS[DEFAULT_MODEL].name} (Lux default)`,
     ),
   );
-  const chosen = componentCommand("lux:default-model:openai", ["gpt-6-luna"]);
-  assert.equal(chosen, "default-model gpt-6-luna");
+  const providerCommand = componentCommand(menus[0]!.custom_id!, ["openai"]);
+  const providerDraft = render(await run(api, providerCommand));
   assert.equal(
-    componentCommand("lux:default-model-reset"),
-    "default-model reset",
+    calls.length,
+    1,
+    "Draft choices must not contact the account API.",
   );
-  for (const [id, values] of [
-    ["lux:default-model:openai", ["claude-sonnet-5-5"]],
-    ["lux:default-model:openai", ["gpt-6-luna", "gpt-6-sol"]],
-    ["lux:default-model:mistral", ["gpt-6-luna"]],
-    ["lux:default-model:openai", ["not-a-model"]],
-  ] as const)
-    assert.throws(() => componentCommand(id, [...values]));
-  const saved = await run(api, chosen);
+  const providerMenus = providerDraft.filter((part) => part.type === 3);
+  assert.equal(providerMenus[0]!.custom_id, "lux:model-provider:none");
+  assert.equal(providerMenus[1]!.custom_id, "lux:model-choice:openai");
+  assert(providerMenus[1]!.options!.every((o) => !o.default));
+  assert(
+    providerDraft.some(
+      (part) => part.label === "Save changes" && part.disabled,
+    ),
+  );
+  assert.throws(() => componentCommand("lux:model-save:none"));
+  const selected = componentCommand(providerMenus[1]!.custom_id!, [
+    "gpt-6-luna",
+  ]);
+  const ready = render(await run(api, selected));
+  assert.equal(calls.length, 1);
+  const save = ready.find((part) => part.label === "Save changes")!;
+  assert.equal(save.disabled, false);
+  const sameProvider = componentCommand("lux:model-provider:gpt-6-luna", [
+    "openai",
+  ]);
+  assert.deepEqual(render(await run(api, sameProvider)), ready);
+  const saved = await run(api, componentCommand(save.custom_id!));
   assert.deepEqual(calls.at(-1), {
     path: "/account/launch-defaults",
     method: "PATCH",
     body: { model: "gpt-6-luna" },
   });
   assert.match(saved.text, /GPT-6 Luna/);
-  assert.equal(modelProvider("gpt-6-luna"), "openai");
+  assert.equal(calls.length, 2);
+  const failed = luxAPI({
+    "PATCH /account/launch-defaults": new Error("Save failed"),
+  });
+  await assert.rejects(
+    run(failed.api, componentCommand(save.custom_id!)),
+    /Save failed/,
+  );
+  assert.equal(componentCommand(save.custom_id!), "default-model gpt-6-luna");
+});
+
+test("every model is reachable through its provider and invalid drafts are rejected", async () => {
+  const { api, calls } = luxAPI({});
+  for (const provider of ["openai", "anthropic", "google"] as const) {
+    const parts = render(
+      await run(api, componentCommand("lux:model-provider:none", [provider])),
+    );
+    const menu = parts.find(
+      (part) => part.custom_id === `lux:model-choice:${provider}`,
+    )!;
+    assert(menu.options!.length <= 25);
+    assert.deepEqual(
+      menu.options!.map((o) => o.value),
+      MODEL_IDS.filter((id) => modelProvider(id) === provider),
+    );
+    for (const option of menu.options!) {
+      const choice = render(
+        await run(api, componentCommand(menu.custom_id!, [option.value])),
+      );
+      const save = choice.find((part) => part.label === "Save changes")!;
+      assert.equal(save.disabled, false);
+      assert.equal(
+        componentCommand(save.custom_id!),
+        `default-model ${option.value}`,
+      );
+      assert(
+        choice.some(
+          (part) => part.custom_id === `lux:model-provider:${option.value}`,
+        ),
+      );
+    }
+  }
+  assert.equal(calls.length, 0);
+  for (const [id, values] of [
+    ["lux:model-provider:none", ["mistral"]],
+    ["lux:model-provider:bad-model", ["openai"]],
+    ["lux:model-provider:none:extra", ["openai"]],
+    ["lux:model-choice:openai", ["claude-sonnet-5-5"]],
+    ["lux:model-choice:openai", ["gpt-6-luna", "gpt-6-sol"]],
+    ["lux:model-save:gpt-6-luna:extra", []],
+    ["lux:model-save:gpt-6-luna", ["gpt-6-sol"]],
+  ] as const)
+    assert.throws(() => componentCommand(id, [...values]));
+  for (const value of [
+    { state: "needs-model", provider: "mistral" },
+    { state: "selected", model: "not-a-model" },
+    { state: "selected", model: "gpt-6-luna", provider: "anthropic" },
+  ])
+    await assert.rejects(
+      run(api, `default-model-draft ${JSON.stringify(value)}`),
+    );
+  assert.equal(calls.length, 0);
+});
+
+test("default model reset and existing provider menus retain the public command contract", async () => {
+  assert.equal(
+    componentCommand("lux:default-model:openai", ["gpt-6-luna"]),
+    "default-model gpt-6-luna",
+  );
+  assert.throws(() =>
+    componentCommand("lux:default-model:openai", ["claude-sonnet-5-5"]),
+  );
+  const { api, calls } = luxAPI({ "PATCH /account/launch-defaults": {} });
+  const reset = await run(api, componentCommand("lux:default-model-reset"));
+  assert.deepEqual(calls, [
+    {
+      path: "/account/launch-defaults",
+      method: "PATCH",
+      body: { model: null },
+    },
+  ]);
+  const parts = render(reset);
+  assert(
+    parts.some(
+      (part) => part.custom_id === `lux:model-provider:${DEFAULT_MODEL}`,
+    ),
+  );
 });
 
 test("billing keys show each provider's default and save a new default", async () => {
@@ -253,6 +359,7 @@ test("home and account controls answer privately; other controls keep the queue"
     "home",
     "default-model",
     "default-model gpt-6-luna",
+    'default-model-draft {"state":"needs-model","provider":"google"}',
     "keys",
     "default-key openai work",
     "limits",

@@ -33,6 +33,7 @@ import {
   ButtonStyle,
   ContainerBuilder,
   SectionBuilder,
+  SeparatorBuilder,
   MessageFlags,
   ModalBuilder,
   StringSelectMenuBuilder,
@@ -55,8 +56,19 @@ import type {
   CommandResult,
   RunReport,
 } from "./discord-commands.ts";
-import { MODEL_IDS, MODELS, PROVIDERS, modelProvider } from "./models.ts";
-import type { ModelId, ProviderId } from "./models.ts";
+import {
+  DEFAULT_MODEL,
+  MODEL_IDS,
+  MODELS,
+  PROVIDERS,
+  modelProvider,
+} from "./models.ts";
+import type { ProviderId } from "./models.ts";
+import {
+  discordModelSelectionSchema,
+  selectModelProvider,
+} from "./discord-model-selection.ts";
+import type { DiscordModelSelection } from "./discord-model-selection.ts";
 import type { ChatAgent } from "./chat-run.ts";
 import { chatAgentHasLimits, executionSummary } from "./chat-preview.ts";
 
@@ -87,6 +99,7 @@ export type DiscordCard =
   | { kind: "help" }
   | { kind: "home"; status?: string }
   | { kind: "default-model"; model: string }
+  | { kind: "default-model-draft"; selection: DiscordModelSelection }
   | { kind: "keys"; keys: BillingKey[] }
   | {
       kind: "settings";
@@ -356,31 +369,68 @@ export function renderDiscord(
       text(`### Lux${view.status ? `\n${safeText(view.status)}` : ""}`),
     );
     homeControls(card, origin);
-  } else if (view.kind === "default-model") {
-    const current = MODEL_IDS.includes(view.model as ModelId)
-      ? (view.model as ModelId)
-      : undefined;
+  } else if (
+    view.kind === "default-model" ||
+    view.kind === "default-model-draft"
+  ) {
+    const selection =
+      view.kind === "default-model-draft"
+        ? view.selection
+        : discordModelSelectionSchema.parse({
+            state: "selected",
+            model: view.model,
+          });
+    const current =
+      selection.state === "selected" ? selection.model : undefined;
+    const provider =
+      selection.state === "needs-model"
+        ? selection.provider
+        : modelProvider(selection.model);
     card.addTextDisplayComponents(
-      text(
-        `### Default model\nNew agents use **${clean(current ? MODELS[current].name : view.model, 100)}** unless you pick another model.`,
+      text("### Default model\nFor new agents."),
+      text("**Provider**"),
+    );
+    card.addActionRowComponents(
+      menu(
+        `model-provider:${current || "none"}`,
+        "Choose a provider",
+        providerIds.map((id) => ({
+          label: PROVIDERS[id],
+          value: id,
+          default: id === provider,
+        })),
       ),
     );
-    for (const provider of providerIds)
-      card.addActionRowComponents(
-        menu(
-          `default-model:${provider}`,
-          `${PROVIDERS[provider]} models`,
-          MODEL_IDS.filter((id) => modelProvider(id) === provider).map(
-            (id) => ({
-              label: MODELS[id].name,
-              value: id,
-              ...(id === current ? { default: true } : {}),
-            }),
-          ),
-        ),
-      );
+    card.addTextDisplayComponents(text("**Model**"));
     card.addActionRowComponents(
-      row(button("Use Lux default", "default-model-reset")),
+      menu(
+        `model-choice:${provider}`,
+        "Choose a model",
+        MODEL_IDS.filter((id) => modelProvider(id) === provider).map((id) => ({
+          label: MODELS[id].name,
+          value: id,
+          default: id === current,
+        })),
+      ),
+    );
+    card.addActionRowComponents(
+      row(
+        button(
+          "Save changes",
+          `model-save:${current || "none"}`,
+          ButtonStyle.Primary,
+          !current,
+        ),
+      ),
+    );
+    card.addSeparatorComponents(new SeparatorBuilder());
+    card.addActionRowComponents(
+      row(
+        button(
+          `Use ${MODELS[DEFAULT_MODEL].name} (Lux default)`,
+          "default-model-reset",
+        ),
+      ),
     );
   } else if (view.kind === "keys") {
     card.addTextDisplayComponents(
@@ -1048,9 +1098,14 @@ export function renderDiscord(
   }
   // Native component IDs preserve result receipts without an extra Help button.
   if (
-    ["run", "findings", "home", "default-model", "keys"].includes(
-      view?.kind || "",
-    )
+    [
+      "run",
+      "findings",
+      "home",
+      "default-model",
+      "default-model-draft",
+      "keys",
+    ].includes(view?.kind || "")
   )
     card.setId(discordReceiptId(receipt));
   else if (view?.kind !== "chat-preview")
@@ -1150,7 +1205,22 @@ export function componentCommand(
     z.string().min(1).max(40).parse(rest[0]);
     return `settings ${z.uuid().parse(target)}`;
   }
-  if (prefix === "lux" && action === "default-model") {
+  if (prefix === "lux" && action === "model-provider") {
+    ensure(!rest.length && values.length === 1, "Choose one provider.");
+    const provider = z.enum(providerIds).parse(values[0]);
+    const selection =
+      target === "none"
+        ? ({ state: "needs-model", provider } as const)
+        : selectModelProvider(
+            { state: "selected", model: z.enum(MODEL_IDS).parse(target) },
+            provider,
+          );
+    return `default-model-draft ${JSON.stringify(selection)}`;
+  }
+  if (
+    prefix === "lux" &&
+    (action === "default-model" || action === "model-choice")
+  ) {
     ensure(!rest.length && values.length === 1, "Choose one model.");
     const provider = z.enum(providerIds).parse(target);
     const model = z.enum(MODEL_IDS).parse(values[0]);
@@ -1158,7 +1228,13 @@ export function componentCommand(
       modelProvider(model) === provider,
       "Choose a model from this provider's list.",
     );
-    return `default-model ${model}`;
+    return action === "default-model"
+      ? `default-model ${model}`
+      : `default-model-draft ${JSON.stringify({ state: "selected", model })}`;
+  }
+  if (prefix === "lux" && action === "model-save") {
+    ensure(!rest.length && !values.length, "Invalid model confirmation.");
+    return `default-model ${z.enum(MODEL_IDS).parse(target)}`;
   }
   if (prefix === "lux" && action === "default-key") {
     ensure(!rest.length && values.length === 1, "Choose one billing key.");
