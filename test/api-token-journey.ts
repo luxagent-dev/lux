@@ -177,6 +177,12 @@ export async function verifyApiTokenJourney({
         name: "Token journey",
         origin: "https://httpbingo.org",
       });
+      const csv = Buffer.from("name\nAlice\nBob\n");
+      const file = await json("PUT", `/projects/${project.id}/files`, {
+        fileId: randomUUID(),
+        name: "customers.csv",
+        contentBase64: csv.toString("base64"),
+      });
       await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
       await page
         .getByRole("heading", { name: "Agents", exact: true })
@@ -288,21 +294,20 @@ export async function verifyApiTokenJourney({
         await page.setViewportSize({ width, height: 960 });
       }
 
-      const csv = Buffer.from("name\nAlice\nBob\n");
-      await page.getByLabel("Upload file (1 MiB maximum)").setInputFiles({
-        name: "customers.csv",
-        mimeType: "text/csv",
-        buffer: csv,
-      });
+      assert.equal(await page.locator("#agent-file-upload").count(), 0);
       await page
         .getByRole("checkbox", { name: "customers.csv", exact: true })
-        .waitFor();
+        .check();
       assert(
         await page
           .getByRole("checkbox", { name: "customers.csv", exact: true })
           .isChecked(),
       );
-      const file = (await json("GET", `/projects/${project.id}/files`))[0];
+      assert(
+        (await json("GET", `/projects/${project.id}/files`)).some(
+          (item: { id: string }) => item.id === file.id,
+        ),
+      );
       assert.equal(
         (await call("GET", `/files/${file.id}`, undefined, otherToken.token))
           .status,
