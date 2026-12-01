@@ -7,6 +7,7 @@ import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { scheduleDue } from "../src/schedule.ts";
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 const output = "test-results/agent-organization";
 await mkdir(output, { recursive: true });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
@@ -170,14 +171,25 @@ try {
           await choose("Agent view", "Active");
           await action("Beta account recovery", "Delete");
           const confirmationReport = await checkPage(page, policy);
+          const contrastProof = await reviewUnmeasuredContrast(
+            page,
+            confirmationReport.findings,
+          );
           reports.push({
             boundedHistory,
             width,
             colorScheme,
             state: "delete confirmation",
             ...confirmationReport,
+            contrastProof,
           });
-          assert.deepEqual(confirmationReport.findings, []);
+          const reviewed = new Set(contrastProof.map((item) => item.selector));
+          assert.deepEqual(
+            confirmationReport.findings.filter(
+              (item) => !reviewed.has(item.selector),
+            ),
+            [],
+          );
           await page
             .getByRole("alertdialog")
             .getByRole("button", { name: "Delete agent", exact: true })
