@@ -2,7 +2,31 @@
 // accepted, or an artifact from another source/workflow attempt closes the gate.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { partitionPlan, verifyPartitions } from "../scripts/ci-partitions.mjs";
+import {
+  partitionPlan,
+  verifyPartitions,
+  configuredPartitionCounts,
+} from "../scripts/ci-partitions.mjs";
+
+test("the running workflow owns bounded partition counts across a pipeline upgrade", () => {
+  assert.deepEqual(configuredPartitionCounts(undefined), {
+    unit: 4,
+    browser: 8,
+    hosted: 3,
+  });
+  assert.deepEqual(
+    configuredPartitionCounts('{"unit":6,"browser":8,"hosted":3}'),
+    { unit: 6, browser: 8, hosted: 3 },
+  );
+  for (const value of [
+    "{}",
+    '{"unit":0,"browser":8,"hosted":3}',
+    '{"unit":100,"browser":8,"hosted":3}',
+    '{"unit":1.5,"browser":8,"hosted":3}',
+    '{"unit":6,"browser":8,"hosted":3,"other":1}',
+  ])
+    assert.throws(() => configuredPartitionCounts(value));
+});
 
 test("a release requires the exact union of every suite and standalone gate", () => {
   const inventory = {

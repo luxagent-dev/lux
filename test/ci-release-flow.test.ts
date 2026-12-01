@@ -4,6 +4,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
+import { configuredPartitionCounts } from "../scripts/ci-partitions.mjs";
+
+test("the workflow matrix and receipt contract require the same complete partition count", async () => {
+  const workflow = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const counts = configuredPartitionCounts(
+    workflow.env?.LUX_CI_PARTITION_COUNTS,
+  );
+  assert.equal(counts.unit, 6);
+  for (const name of ["unit", "browser", "hosted"]) {
+    assert.equal(
+      workflow.jobs[name].strategy.matrix.shard.length,
+      counts[name],
+    );
+    assert.equal(Number(workflow.jobs[name].env.LUX_TEST_SHARDS), counts[name]);
+  }
+});
 
 test("release selection proceeds immediately and completion wakes the controller", async () => {
   const policy = JSON.parse(await readFile("queue-policy.json", "utf8"));

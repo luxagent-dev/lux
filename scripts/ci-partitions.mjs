@@ -14,7 +14,28 @@ import { balancedTestShards } from "./test-shards.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 
 export const workerCases = ["pause", "continuation", "lifecycle", "report"];
-export const partitionCounts = { unit: 4, browser: 8, hosted: 3 };
+export function configuredPartitionCounts(value) {
+  // Keep the previous topology as the upgrade default. The trusted workflow
+  // supplies its own counts, so candidate edits cannot reinterpret its matrix.
+  if (value === undefined) return { unit: 4, browser: 8, hosted: 3 };
+  const counts = JSON.parse(value);
+  assert.deepEqual(Object.keys(counts).sort(), ["browser", "hosted", "unit"]);
+  for (const [suite, maximum] of Object.entries({
+    unit: 8,
+    browser: 12,
+    hosted: 6,
+  }))
+    assert(
+      Number.isInteger(counts[suite]) &&
+        counts[suite] >= 1 &&
+        counts[suite] <= maximum,
+      "Invalid CI partition count.",
+    );
+  return counts;
+}
+export const partitionCounts = configuredPartitionCounts(
+  process.env.LUX_CI_PARTITION_COUNTS,
+);
 const estimates = JSON.parse(
   await readFile(new URL("ci-test-durations.json", import.meta.url), "utf8"),
 );
