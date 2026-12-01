@@ -1,6 +1,7 @@
 // Failures: concurrent files share database locks, failure is swallowed, cleanup
 // drops the source database, finished files retain databases, or an interrupted
-// suite leaves temporary databases.
+// suite leaves temporary databases. Hosted files must also isolate their schema;
+// explicit concurrency must win over an environment default.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -18,41 +19,43 @@ import { setTimeout } from "node:timers/promises";
 import { spawn, execFileSync } from "node:child_process";
 import { Pool } from "pg";
 
-test(
-  "the real suite isolates database locks and removes databases after success and failure",
-  {
-    skip: !process.env.LUX_TEST_DATABASE_URL,
-  },
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), "lux-ci-isolation-"));
-    execFileSync("git", ["init", "--quiet"], { cwd: root });
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=CI",
-        "-c",
-        "user.email=ci@example.test",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "commit",
-        "--quiet",
-        "--allow-empty",
-        "-m",
-        "Fixture",
-      ],
-      { cwd: root },
-    );
-    await mkdir(join(root, "test"));
-    await symlink(resolve("node_modules"), join(root, "node_modules"));
-    await writeFile(join(root, "package.json"), '{"type":"module"}');
-    const source = process.env.LUX_TEST_DATABASE_URL!;
-    const admin = new Pool({ connectionString: source });
-    try {
-      for (const name of ["first", "second"])
-        await writeFile(
-          join(root, `test/${name}.test.ts`),
-          `
+for (const kind of ["unit", "hosted"])
+  test(
+    `the real ${kind} suite isolates database locks and removes databases after success and failure`,
+    {
+      skip: !process.env.LUX_TEST_DATABASE_URL,
+    },
+    async () => {
+      const extension = kind === "unit" ? ".test.ts" : ".ts";
+      const root = await mkdtemp(join(tmpdir(), "lux-ci-isolation-"));
+      execFileSync("git", ["init", "--quiet"], { cwd: root });
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=CI",
+          "-c",
+          "user.email=ci@example.test",
+          "-c",
+          "core.hooksPath=/dev/null",
+          "commit",
+          "--quiet",
+          "--allow-empty",
+          "-m",
+          "Fixture",
+        ],
+        { cwd: root },
+      );
+      await mkdir(join(root, "test"));
+      await symlink(resolve("node_modules"), join(root, "node_modules"));
+      await writeFile(join(root, "package.json"), '{"type":"module"}');
+      const source = process.env.LUX_TEST_DATABASE_URL!;
+      const admin = new Pool({ connectionString: source });
+      try {
+        for (const name of ["first", "second"])
+          await writeFile(
+            join(root, `test/${name}${extension}`),
+            `
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Pool} from 'pg';
@@ -76,10 +79,10 @@ test('${name}', async () => {
     assert(!process.env.DELIBERATE_CI_FAILURE || '${name}' !== 'second', 'Deliberate failure');
   } finally { await pool.end(); }
 });`,
-        );
-      await writeFile(
-        join(root, "test/checker.test.ts"),
-        `
+          );
+        await writeFile(
+          join(root, `test/checker${extension}`),
+          `
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Pool} from 'pg';
@@ -92,115 +95,120 @@ test('finished files release their databases before another file starts', async 
     assert(rows.length <= 2, 'Finished files retained their databases');
   } finally { await pool.end(); }
 });`,
-      );
-      for (const outcome of ["pass", "fail", "cancel"]) {
-        const failure = outcome === "fail";
-        for (const name of ["first", "second"])
-          await rm(join(root, `${name}.ready`), { force: true });
-        const env: NodeJS.ProcessEnv = {
-          ...process.env,
-          LUX_TEST_CONCURRENCY: "2",
-          LUX_TEST_SEED: "2",
-          DELIBERATE_CI_FAILURE: failure ? "1" : "",
-          DELIBERATE_CI_CANCEL: outcome === "cancel" ? "1" : "",
-        };
-        delete env.NODE_TEST_CONTEXT;
-        // Temporary test files have no checked release source.
-        delete env.GITHUB_SHA;
-        const child = spawn(
-          process.execPath,
-          [
-            resolve("scripts/test-suite.mjs"),
-            "unit",
-            "test/first.test.ts",
-            "test/second.test.ts",
-            "test/checker.test.ts",
-          ],
-          { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] },
         );
-        let output = "";
-        child.stdout.on("data", (chunk) => {
-          output += chunk;
-        });
-        child.stderr.on("data", (chunk) => {
-          output += chunk;
-        });
-        const exit = new Promise((resolve) => child.once("exit", resolve));
-        if (outcome === "cancel") {
-          const deadline = Date.now() + 10000;
-          while (
-            !(
-              await Promise.all(
-                ["first", "second"].map((name) =>
-                  access(join(root, `${name}.ready`)).then(
-                    () => true,
-                    () => false,
+        for (const outcome of ["pass", "fail", "cancel"]) {
+          const failure = outcome === "fail";
+          for (const name of ["first", "second"])
+            await rm(join(root, `${name}.ready`), { force: true });
+          const env: NodeJS.ProcessEnv = {
+            ...process.env,
+            LUX_TEST_CONCURRENCY: kind === "hosted" ? "1" : "2",
+            LUX_TEST_SEED: "2",
+            DELIBERATE_CI_FAILURE: failure ? "1" : "",
+            DELIBERATE_CI_CANCEL: outcome === "cancel" ? "1" : "",
+          };
+          delete env.NODE_TEST_CONTEXT;
+          // Temporary test files have no checked release source.
+          delete env.GITHUB_SHA;
+          const child = spawn(
+            process.execPath,
+            [
+              resolve("scripts/test-suite.mjs"),
+              kind,
+              ...(kind === "hosted" ? ["--concurrency=2"] : []),
+              `test/first${extension}`,
+              `test/second${extension}`,
+              `test/checker${extension}`,
+            ],
+            { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] },
+          );
+          let output = "";
+          child.stdout.on("data", (chunk) => {
+            output += chunk;
+          });
+          child.stderr.on("data", (chunk) => {
+            output += chunk;
+          });
+          const exit = new Promise((resolve) => child.once("exit", resolve));
+          if (outcome === "cancel") {
+            const deadline = Date.now() + 10000;
+            while (
+              !(
+                await Promise.all(
+                  ["first", "second"].map((name) =>
+                    access(join(root, `${name}.ready`)).then(
+                      () => true,
+                      () => false,
+                    ),
                   ),
-                ),
-              )
-            ).every(Boolean)
-          ) {
-            assert(
-              Date.now() < deadline,
-              "Both files must start before cancellation",
-            );
-            await setTimeout(10);
+                )
+              ).every(Boolean)
+            ) {
+              assert(
+                Date.now() < deadline,
+                "Both files must start before cancellation",
+              );
+              await setTimeout(10);
+            }
+            child.kill("SIGTERM");
           }
-          child.kill("SIGTERM");
-        }
-        const code = await exit;
-        assert.equal(
-          code,
-          outcome === "cancel" ? 130 : failure ? 1 : 0,
-          output,
-        );
-        const first = JSON.parse(
-          await readFile(
-            join(root, outcome === "cancel" ? "first.ready" : "first.json"),
-            "utf8",
-          ),
-        );
-        const second = JSON.parse(
-          await readFile(
-            join(root, outcome === "cancel" ? "second.ready" : "second.json"),
-            "utf8",
-          ),
-        );
-        assert.notEqual(first.name, second.name);
-        if (outcome !== "cancel") {
-          const live = JSON.parse(
-            await readFile(join(root, "checker.json"), "utf8"),
+          const code = await exit;
+          assert.equal(
+            code,
+            outcome === "cancel" ? 130 : failure ? 1 : 0,
+            output,
           );
-          assert(live.length <= 2, "Only active files may retain databases");
-        }
-        if (outcome !== "cancel")
-          assert(
-            Math.max(first.start, second.start) <
-              Math.min(first.end, second.end),
-            "Files must actually overlap",
+          const first = JSON.parse(
+            await readFile(
+              join(root, outcome === "cancel" ? "first.ready" : "first.json"),
+              "utf8",
+            ),
           );
-        const names = (
-          await admin.query(
-            "SELECT datname FROM pg_database WHERE datname=ANY($1::text[])",
-            [[first.name, second.name]],
-          )
-        ).rows;
-        assert.deepEqual(names, []);
-        const receipt = JSON.parse(
-          await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
-        );
-        assert.equal(receipt.passed, outcome === "pass");
-        assert.equal(receipt.sourceSha, null);
-        assert.equal(receipt.databasesRemoved, true);
-        assert.equal(receipt.concurrency, 2);
-        assert.equal(
-          (await admin.query("SELECT current_database() AS name")).rows[0].name,
-          new URL(source).pathname.slice(1),
-        );
+          const second = JSON.parse(
+            await readFile(
+              join(root, outcome === "cancel" ? "second.ready" : "second.json"),
+              "utf8",
+            ),
+          );
+          assert.notEqual(first.name, second.name);
+          if (outcome !== "cancel") {
+            const live = JSON.parse(
+              await readFile(join(root, "checker.json"), "utf8"),
+            );
+            assert(live.length <= 2, "Only active files may retain databases");
+          }
+          if (outcome !== "cancel")
+            assert(
+              Math.max(first.start, second.start) <
+                Math.min(first.end, second.end),
+              "Files must actually overlap",
+            );
+          const names = (
+            await admin.query(
+              "SELECT datname FROM pg_database WHERE datname=ANY($1::text[])",
+              [[first.name, second.name]],
+            )
+          ).rows;
+          assert.deepEqual(names, []);
+          const receipt = JSON.parse(
+            await readFile(
+              join(root, `test-results/suite-${kind}.json`),
+              "utf8",
+            ),
+          );
+          assert.equal(receipt.passed, outcome === "pass");
+          assert.equal(receipt.sourceSha, null);
+          assert.equal(receipt.databasesRemoved, true);
+          assert.equal(receipt.concurrency, 2);
+          assert.equal(
+            (await admin.query("SELECT current_database() AS name")).rows[0]
+              .name,
+            new URL(source).pathname.slice(1),
+          );
+        }
+      } finally {
+        await admin.end();
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await admin.end();
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
+    },
+  );
