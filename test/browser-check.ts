@@ -1698,7 +1698,7 @@ try {
   const menu = mobile.getByRole("navigation", { name: "Mobile navigation" });
   // The Settings tab opens the settings list directly; there is no More menu.
   assert.equal(await menu.getByRole("button", { name: "More" }).count(), 0);
-  for (const name of ["Fixes", "Agents", "Reviews", "Command", "Settings"]) {
+  for (const name of ["Fixes", "Agents", "Reviews", "Settings"]) {
     const tab = menu.getByRole("button", { name, exact: true });
     const box = (await tab.boundingBox())!;
     assert(

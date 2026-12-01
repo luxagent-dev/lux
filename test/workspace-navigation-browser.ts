@@ -136,8 +136,12 @@ try {
     await nav.getByRole("button", { name: "More", exact: true }).count(),
     0,
   );
-  for (const name of ["Fixes", "Agents", "Reviews", "Command", "Settings"])
+  for (const name of ["Fixes", "Agents", "Reviews", "Settings"])
     await nav.getByRole("button", { name, exact: true }).waitFor();
+  assert.equal(
+    await nav.getByRole("button", { name: "Command", exact: true }).count(),
+    0,
+  );
   await audit(mobile, "mobile-navigation", 390);
   await mobile.getByRole("link", { name: "All findings", exact: true }).click();
   await mobile

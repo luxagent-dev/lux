@@ -226,7 +226,7 @@ const navigationItems = [
   { path: "runs", label: "Runs", icon: ListChecksIcon },
   { path: "findings", label: "All findings", icon: InboxIcon },
 ] as const;
-// The mobile bar holds the working destinations beside Command and Settings. All
+// The mobile bar holds the working destinations beside Settings. All
 // findings is linked from the Fixes page on phones.
 const mobileBarItems = navigationItems.slice(0, 3);
 
@@ -792,19 +792,9 @@ export function Dashboard({
         style={{ "--sidebar-width": "204px" } as React.CSSProperties}
       >
         <WorkspaceSidebar section={section}>
-          <ControlTooltip label="Command" portal>
-            <Sidebar.MenuButton
-              icon={MagnifyingGlassIcon}
-              aria-label="Command"
-              onClick={() => setDialog("command")}
-            >
-              Command
-            </Sidebar.MenuButton>
-          </ControlTooltip>
           <WorkspaceSettings actions={settings} accountAction={accountAction} />
         </WorkspaceSidebar>
         <MobileNavigation
-          command={() => setDialog("command")}
           section={section}
           actions={settings}
           accountAction={accountAction}
@@ -1368,13 +1358,11 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
-  command,
   section,
   actions,
   accountAction,
 }: {
   section: string;
-  command: () => void;
   actions: SettingsAction[];
   accountAction?: ReactElement;
 }) {
@@ -1456,16 +1444,6 @@ function MobileNavigation({
               <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => {
-              setView("closed");
-              command();
-            }}
-          >
-            <MagnifyingGlassIcon />
-            <span>Command</span>
-          </button>
           <button
             type="button"
             aria-expanded={view !== "closed"}
