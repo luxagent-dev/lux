@@ -1141,7 +1141,6 @@ export function Dashboard({
           <DeferredContent close={() => setDialog(undefined)}>
             <AgentConnectionDialog
               request={request}
-              prepaid={!!state?.prepaid}
               close={() => setDialog(undefined)}
             />
           </DeferredContent>

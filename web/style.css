@@ -2158,10 +2158,130 @@ textarea,
 .connection-page ul {
   margin: 16px 0;
 }
-.connection-record {
-  border-top: 1px solid var(--color-border, #f2f2f2);
-  padding: 16px 0;
+#agent-connections .dialog-heading {
+  padding: 16px 20px;
+  align-items: center;
+}
+#agent-connections .dialog-heading button,
+#agent-connections .dialog-body button {
+  min-width: 44px;
+  min-height: 44px;
+}
+#agent-connections .dialog-body {
+  padding: 20px;
+}
+#agent-connections .dialog-body h2 {
+  margin: 0 0 8px;
+  line-height: 24px;
+}
+#agent-connections :where(.dialog-body) p {
+  margin: 0;
+}
+.connection-help {
+  color: var(--color-subtle);
+}
+.connection-address {
+  position: relative;
+  margin-top: 12px;
+}
+.connection-address label {
+  font-size: 12px;
+}
+.connection-address input {
+  min-height: 44px;
+  padding-right: 48px;
+}
+.connection-address[data-copied] input {
+  padding-right: 100px;
+}
+.connection-copy-control {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: 44px;
+  width: 44px;
+}
+.connection-copy-control .control-tooltip {
+  display: block;
+  width: 44px;
+  height: 44px;
+}
+.connection-copy-control button {
+  width: 44px;
+  height: 44px;
+}
+.connection-copy-control svg {
+  width: 18px;
+  height: 18px;
+}
+#agent-connections .connection-copy-control [role="tooltip"] {
+  left: auto !important;
+  right: 0 !important;
+  top: auto !important;
+  bottom: calc(100% + 8px) !important;
+}
+.connection-copy-status {
+  position: absolute;
+  right: 44px;
+  top: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  color: var(--color-subtle);
+  pointer-events: none;
+}
+.connection-applications {
+  margin-top: 24px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 20px;
+}
+.connection-record + .connection-record {
+  border-top: 1px solid var(--color-border);
+  margin-top: 20px;
+  padding-top: 20px;
+}
+.connection-record-heading {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.connection-identity {
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+.connection-identity h3 {
+  margin: 0;
+  line-height: 20px;
+}
+#agent-connections .connection-meta {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-subtle);
+  margin-top: 4px;
+}
+.connection-permissions {
+  padding-left: 16px;
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  list-style: disc;
+}
+.connection-permissions li {
+  padding-left: 1px;
+  margin: 2px 0;
+}
+#agent-connections .connection-consequence {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-subtle);
+  margin-top: 16px;
+}
+#agent-connections .form-error {
+  font-size: 12px;
+  line-height: 18px;
+  margin-top: 8px;
 }
 
 .settings-menu [role="menuitem"] {
