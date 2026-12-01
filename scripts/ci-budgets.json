@@ -1,16 +1,18 @@
 {
   "dev": {
     "targetSeconds": 60,
-    "maximumSeconds": 120,
-    "timingWarningUntil": "2026-12-01T17:00:00Z"
+    "maximumSeconds": 120
   },
   "integration": {
-    "targetSeconds": 300,
-    "maximumSeconds": 600,
-    "timingWarningUntil": "2026-12-01T17:00:00Z"
+    "targetSeconds": 180,
+    "maximumSeconds": 240,
+    "bootstrapTimingWarning": {
+      "workflowSha": "663d645b0e5dff958424227ef954f740a7b6fe02",
+      "until": "2026-12-02T00:00:00Z"
+    }
   },
   "production": {
-    "targetSeconds": 900,
-    "maximumSeconds": 1200
+    "targetSeconds": 120,
+    "maximumSeconds": 300
   }
 }

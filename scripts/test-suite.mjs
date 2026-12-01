@@ -1,5 +1,6 @@
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
+import { caseTasks, caseWrappers, caseDurations } from "./test-cases.mjs";
 import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
@@ -49,17 +50,40 @@ const delegated =
       )
     : [];
 let files = inventory.filter((file) => !delegated.includes(file));
+const casesEnabled = process.env.LUX_CI_CASES === "true";
+let tasks = casesEnabled
+  ? caseTasks(kind, files)
+  : files.map((file) => ({ id: file, file, values: {}, weight: 1 }));
+const taskInventory = tasks.map((task) => task.id);
+const taskDurations = caseDurations(
+  tasks,
+  estimates[kind === "browser-unit" ? "browser" : kind],
+);
 let shard = null;
-if (kind === "browser" && process.env.LUX_BROWSER_SHARD) {
-  const index = Number(process.env.LUX_BROWSER_SHARD);
-  const count = Number(process.env.LUX_BROWSER_SHARDS);
+if (
+  process.env.LUX_TEST_SHARD ||
+  (kind === "browser" && process.env.LUX_BROWSER_SHARD)
+) {
+  const index = Number(
+    process.env.LUX_TEST_SHARD || process.env.LUX_BROWSER_SHARD,
+  );
+  const count = Number(
+    process.env.LUX_TEST_SHARDS || process.env.LUX_BROWSER_SHARDS,
+  );
   assert(
     Number.isInteger(index) && index >= 1 && index <= count,
     "Invalid browser shard.",
   );
-  const durations = estimates.browser;
-  files = balancedTestShards(files, durations, count)[index - 1];
-  assert(files.length > 0, "An empty browser shard cannot validate a release.");
+  const selected = new Set(
+    balancedTestShards(
+      tasks.map((task) => task.id),
+      taskDurations,
+      count,
+    )[index - 1],
+  );
+  tasks = tasks.filter((task) => selected.has(task.id));
+  files = [...new Set(tasks.map((task) => task.file))];
+  assert(tasks.length > 0, "An empty shard cannot validate a release.");
   shard = { index, count };
 }
 mkdirSync("test-results", { recursive: true });
@@ -70,7 +94,11 @@ const seed = Number(
 // Node 24's native randomization serializes test files. Shuffle the inventory
 // ourselves so replayable file order and bounded process parallelism coexist.
 let randomState = seed;
-let orderedFiles = [...files];
+const executableFiles = await caseWrappers(tasks);
+const executionDurations = Object.fromEntries(
+  executableFiles.map((file, index) => [file, taskDurations[tasks[index].id]]),
+);
+let orderedFiles = [...executableFiles];
 for (let index = orderedFiles.length - 1; index > 0; index--) {
   randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
   const next = randomState % (index + 1);
@@ -83,15 +111,29 @@ for (let index = orderedFiles.length - 1; index > 0; index--) {
 // seeded shuffle cannot leave one expensive check after the other slots empty.
 // Test order inside each file remains seeded, and unit file order stays shuffled.
 if (kind !== "unit")
-  orderedFiles = balancedTestShards(
-    orderedFiles,
-    estimates[kind === "browser-unit" ? "browser" : kind] || {},
-    1,
-  )[0];
+  orderedFiles = balancedTestShards(orderedFiles, executionDurations, 1)[0];
 const started = performance.now();
 const environment = { ...process.env };
 // A nested Node test context must never turn this real test command into a no-op.
 delete environment.NODE_TEST_CONTEXT;
+// The scheduler owns these controls. Nested runner fixtures must not inherit
+// their parent's shard, case expansion, or worker-image preparation mode.
+for (const key of [
+  "LUX_TEST_SHARD",
+  "LUX_TEST_SHARDS",
+  "LUX_BROWSER_SHARD",
+  "LUX_BROWSER_SHARDS",
+  "LUX_CI_CASES",
+  "LUX_CI_PARTITION_COUNTS",
+  "LUX_CI_IMAGE_REGISTRY",
+  "LUX_CI_WAIT_FOR_BUILD",
+  "LUX_CI_WAIT_FOR_WORKER",
+  "LUX_CI_COLD_CACHE",
+  "LUX_CI_DIAGNOSTIC",
+])
+  delete environment[key];
+if (kind === "unit") delete environment.LUX_CI_PRODUCTION_BUILD;
+
 // An explicit suite command takes precedence over environment defaults.
 const requestedConcurrency = Number(
   concurrencyOptions[0]?.slice("--concurrency=".length) ??
@@ -125,7 +167,7 @@ if (isolated) {
   );
   environment.LUX_TEST_DATABASE_NAMESPACE = namespace;
   environment.LUX_TEST_DATABASE_FILES = JSON.stringify(
-    files.map((file) => resolve(file)),
+    executableFiles.map((file) => resolve(file)),
   );
 }
 const cancellation = new AbortController();
@@ -214,6 +256,8 @@ writeFileSync(
   JSON.stringify(
     {
       files,
+      tasks: tasks.map((task) => task.id),
+      taskInventory,
       inventory,
       delegated,
       shard,

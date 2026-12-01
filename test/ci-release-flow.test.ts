@@ -4,6 +4,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
+import { configuredPartitionCounts } from "../scripts/ci-partitions.mjs";
+
+test("the workflow matrix and receipt contract require the same complete partition count", async () => {
+  const workflow = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const counts = configuredPartitionCounts(
+    workflow.env?.LUX_CI_PARTITION_COUNTS,
+  );
+  assert.equal(counts.unit, 6);
+  for (const name of ["unit", "browser", "hosted"]) {
+    assert.equal(
+      workflow.jobs[name].strategy.matrix.shard.length,
+      counts[name],
+    );
+    assert.equal(Number(workflow.jobs[name].env.LUX_TEST_SHARDS), counts[name]);
+  }
+});
 
 test("release selection proceeds immediately and completion wakes the controller", async () => {
   const policy = JSON.parse(await readFile("queue-policy.json", "utf8"));
@@ -28,44 +46,49 @@ test("release selection proceeds immediately and completion wakes the controller
 // A dashboard check must start even while the production build is running or
 // fails. Runtime checks still require that exact build, and every suite keeps
 // the candidate guard, failure propagation, budget and evidence upload.
-test("only runtime validation waits for the production artifact", async () => {
+test("independent validation starts before production artifacts and cannot omit receipts", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  const suites = Object.entries(jobs).flatMap(([name, job]: [string, any]) =>
-    (job.strategy?.matrix.include || []).map((entry: any) => ({
-      ...entry,
-      name,
-      needs: job.needs,
-      steps: job.steps,
-    })),
-  );
-  assert.deepEqual(suites.map(({ suite }) => suite).sort(), [
-    "browser",
-    "runtime",
+  for (const name of ["unit", "browser", "contracts", "images", "security"])
+    assert.equal(jobs[name].needs, undefined);
+  assert.equal(jobs.hosted.needs, undefined);
+  assert.equal(jobs.hosted.env.LUX_CI_WAIT_FOR_BUILD, "true");
+  assert.equal(jobs.local.needs, undefined);
+  assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_BUILD, "true");
+  assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_WORKER, "true");
+  assert.equal(jobs.local.env.LUX_CI_PRODUCTION_BUILD, "true");
+  for (const name of [
     "unit",
-  ]);
-  for (const { suite, needs, steps } of suites) {
-    assert.equal(needs, suite === "runtime" ? "prepare" : undefined);
+    "browser",
+    "contracts",
+    "images",
+    "security",
+    "hosted",
+    "test",
+    "local",
+  ]) {
+    const steps = jobs[name].steps;
     assert.equal(steps[0].name, "Validate the candidate identity");
     assert(
       steps.some(
         (step: any) =>
-          step.run === "node scripts/local.ts test-${{ matrix.suite }}",
+          step.run?.includes("ci-partitions.mjs receipt") &&
+          step.if === "always()",
       ),
     );
     assert(
       steps.some(
         (step: any) =>
-          step.run === "node scripts/ci-budget.mjs" && step.if === "always()",
-      ),
-    );
-    assert(
-      steps.some(
-        (step: any) =>
-          step.with?.name?.startsWith("queue-acceptance-") &&
+          step.with?.name?.startsWith("queue-validation-") &&
           step.if === "always()",
       ),
     );
   }
+  assert(jobs.browser.steps.some((step: any) => step.with?.mode === "browser"));
+  assert(
+    !jobs.browser.steps.some((step: any) =>
+      step.run?.includes("scripts/local.ts"),
+    ),
+  );
 });

@@ -14,9 +14,10 @@ test("CI budgets measure waiting through completion and retain failed receipts",
   const root = await mkdtemp(join(tmpdir(), "lux-ci-budget-"));
   const hook = join(root, "provider.mjs");
   const now = Date.parse("2026-11-28T15:00:00Z");
+  const policy = JSON.parse(await readFile("scripts/ci-budgets.json", "utf8"));
   await writeFile(
     hook,
-    `import {createRequire,syncBuiltinESMExports} from 'node:module';const child=createRequire(import.meta.url)('node:child_process');Date.now=()=>${now};child.execFileSync=(cmd,args)=>JSON.stringify(args[1].includes('/rules/branches/') ? [{type:'required_status_checks',parameters:{required_status_checks:[{context:'test',integration_id:15368},{context:'security',integration_id:46505}]}}] : args[1].includes('/check-runs') ? {check_runs:[{name:'security',app:{id:46505},status:'completed',conclusion:'success'}]} : {id:123,head_sha:'a'.repeat(40),created_at:process.env.START});syncBuiltinESMExports();`,
+    `import {createRequire,syncBuiltinESMExports} from 'node:module';const child=createRequire(import.meta.url)('node:child_process');Date.now=()=>${now};child.execFileSync=(cmd,args)=>JSON.stringify(args[1].includes('/contents/scripts/ci-budgets.json?ref=') ? {encoding:'base64',content:Buffer.from(JSON.stringify(${JSON.stringify(policy)})).toString('base64')} : args[1].includes('/rules/branches/') ? [{type:'required_status_checks',parameters:{required_status_checks:[{context:'test',integration_id:15368},{context:'security',integration_id:46505}]}}] : args[1].includes('/check-runs') ? {check_runs:[{name:'security',app:{id:46505},status:'completed',conclusion:'success'}]} : {id:123,head_sha:'a'.repeat(40),created_at:process.env.START});syncBuiltinESMExports();`,
   );
   await mkdir(join(root, "test-results"));
   await writeFile(
@@ -26,8 +27,8 @@ test("CI budgets measure waiting through completion and retain failed receipts",
   try {
     for (const [mode, limit] of [
       ["dev", 120],
-      ["integration", 600],
-      ["production", 1200],
+      ["integration", 240],
+      ["production", 300],
     ] as const)
       for (const elapsed of [limit - 1, limit + 1]) {
         const start = new Date(now - elapsed * 1000).toISOString();
@@ -282,4 +283,67 @@ test("queue admission retains the first release request across repeated events",
   first.integrationRunId = 10;
   const release = await queue.selectRelease("123");
   assert.equal(release?.requestedAt, requestedAt);
+});
+
+// A changed topology is measured against the policy belonging to the workflow
+// that actually ran, rather than a future policy in its proposed source tree.
+test("the exact workflow revision owns its timing policy during an upgrade", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-workflow-budget-"));
+  try {
+    await mkdir(join(root, "test-results"));
+    await writeFile(
+      join(root, "test-results/verification.json"),
+      JSON.stringify({ sourceSha: "b".repeat(40) }),
+    );
+    const now = Date.parse("2026-12-01T21:00:00Z");
+    const hook = join(root, "provider.mjs");
+    await writeFile(
+      hook,
+      `import{createRequire,syncBuiltinESMExports}from'node:module';const c=createRequire(import.meta.url)('node:child_process');Date.now=()=>${now};c.execFileSync=(cmd,args)=>JSON.stringify(args[1].includes('/contents/')?{encoding:'base64',content:Buffer.from(JSON.stringify({integration:{targetSeconds:300,maximumSeconds:Number(process.env.WORKFLOW_LIMIT)}})).toString('base64')}:{id:123,head_sha:process.env.WORKFLOW_SHA||'a'.repeat(40),created_at:new Date(${now}-Number(process.env.ELAPSED||400)*1000).toISOString()});syncBuiltinESMExports();`,
+    );
+    const run = (limit: string, overrides: Partial<NodeJS.ProcessEnv> = {}) =>
+      promisify(execFile)(
+        process.execPath,
+        ["--import", hook, resolve("scripts/ci-budget.mjs"), "integration"],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_RUN_ID: "123",
+            CI_VALIDATION_RESULT: "success",
+            WORKFLOW_LIMIT: limit,
+            ...overrides,
+          },
+          timeout: 10000,
+        },
+      );
+    await run("600");
+    const receipt = JSON.parse(
+      await readFile(join(root, "test-results/ci-budget.json"), "utf8"),
+    );
+    assert.equal(receipt.budgetSeconds, 600);
+    assert.equal(receipt.budgetPolicySha, "a".repeat(40));
+    await assert.rejects(run("240"));
+    const legacy = {
+      WORKFLOW_SHA: "663d645b0e5dff958424227ef954f740a7b6fe02",
+      ELAPSED: "700",
+    };
+    await run("600", legacy);
+    const bootstrap = JSON.parse(
+      await readFile(join(root, "test-results/ci-budget.json"), "utf8"),
+    );
+    assert.equal(bootstrap.passed, false);
+    assert.equal(bootstrap.correctnessPassed, true);
+    assert.equal(bootstrap.timingEnforced, false);
+    assert.equal(bootstrap.bootstrapWorkflowSha, legacy.WORKFLOW_SHA);
+    await assert.rejects(
+      run("600", { ...legacy, CI_VALIDATION_RESULT: "failure" }),
+    );
+    await assert.rejects(
+      run("600", { ...legacy, WORKFLOW_SHA: "c".repeat(40) }),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

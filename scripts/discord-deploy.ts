@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { safeText } from "../src/discord-commands.ts";
 import { discordConfig } from "../src/discord-bot.ts";
 
-const config = discordConfig();
 const app = process.env.FLY_APP;
 if (!app || !process.env.FLY_API_TOKEN)
   throw new Error("Fly app and API token are required.");
@@ -93,23 +92,35 @@ if (preparing || prepared) {
   );
 }
 let image: string;
-if (prepared) {
+let checkedImage = false;
+if (preparing && process.env.QUEUE_INTEGRATION_RUN_ID) {
+  try {
+    checkedImage = Boolean(
+      JSON.parse(readFileSync("discord-image.json", "utf8")).inputs,
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+if (prepared || checkedImage) {
   const saved = JSON.parse(readFileSync("discord-image.json", "utf8"));
   assert.equal(
     saved.sha,
     checkedSourceSha(),
     "Prepared Discord source changed.",
   );
-  assert.equal(
-    saved.machineId,
-    existing[0]?.id,
-    "The Discord machine changed.",
-  );
-  assert.deepEqual(
-    saved.mounts,
-    existing[0]?.config.mounts,
-    "The Discord volume changed.",
-  );
+  if (prepared) {
+    assert.equal(
+      saved.machineId,
+      existing[0]?.id,
+      "The Discord machine changed.",
+    );
+    assert.deepEqual(
+      saved.mounts,
+      existing[0]?.config.mounts,
+      "The Discord volume changed.",
+    );
+  }
   assert.match(
     saved.image,
     /^registry\.fly\.io\/[a-z0-9-]+@sha256:[a-f0-9]{64}$/,
@@ -167,6 +178,7 @@ if (preparing) {
   );
   process.exit(0);
 }
+const config = discordConfig();
 const volume =
   volumes[0] ||
   (await fly<Volume>("/volumes", "POST", {

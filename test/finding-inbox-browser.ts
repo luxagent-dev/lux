@@ -1,10 +1,10 @@
+import { copyMediaFixture } from "./media-fixture.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // Real browser -> hosted handlers -> isolated PostgreSQL. Failures: stale searches,
 // leaked reader state, lost filter drafts, unsafe closure, partial bulk success,
 // duplicate writes on retry, and broken narrow layouts or dialog focus.
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -58,19 +58,7 @@ try {
   );
   const run = await app.runner.startRun(agent.id);
   await seedRunState(app.store, run.id, "completed");
-  execFileSync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "color=c=0x333333:s=480x320:d=2",
-    "-pix_fmt",
-    "yuv420p",
-    "-y",
-    join(directory, "clip.mp4"),
-  ]);
+  await copyMediaFixture("recording.mp4", join(directory, "clip.mp4"));
   const clip = await readFile(join(directory, "clip.mp4"));
   const evidence = app.store.insert("evidence", {
     runId: run.id,
