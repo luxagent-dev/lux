@@ -1548,8 +1548,14 @@ async function verify() {
   console.log(
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
-  await verifyApiTokenJourney({ origin, pool, context: signedInContext });
-  await verifyNamedKeys({ origin, pool, context: signedInContext });
+  // Each journey owns distinct accounts, contexts, provider fixtures and receipts.
+  // Await both cleanup paths before the shared browser and database pool close.
+  const journeys = await Promise.allSettled([
+    verifyApiTokenJourney({ origin, pool, context: signedInContext }),
+    verifyNamedKeys({ origin, pool, context: signedInContext }),
+  ]);
+  for (const journey of journeys)
+    if (journey.status === "rejected") throw journey.reason;
 }
 try {
   await verify();
