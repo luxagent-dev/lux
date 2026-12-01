@@ -11,7 +11,10 @@ import { database, PostgresStore } from "../src/postgres.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import { prepareRepair } from "../src/repair.ts";
 import { repairSettingsSchema } from "../src/repair-plan.ts";
-import { enqueueAutomaticRepairs } from "../src/repair-dispatch.ts";
+import {
+  enqueueAutomaticRepairs,
+  enqueueRepairFeedback,
+} from "../src/repair-dispatch.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import { readLogin } from "../src/login-credentials.ts";
 
@@ -74,6 +77,62 @@ test(
         list.mock.restore();
       }
     });
+
+    await t.test(
+      "repair dispatch selects relevant history and newest attempts",
+      async () => {
+        const finding = await store.insert("finding", {
+          runId: source.id,
+          projectId: project.id,
+          title: "Already attempted",
+          severity: "high",
+          surface: "/",
+          expected: "Loads",
+          actual: "Error",
+          steps: "Open",
+          basis: "Public page",
+          evidenceIds: [],
+          status: "confirmed",
+          fingerprint: randomUUID(),
+        });
+        const repair = { findingId: finding.id, revision: 1 };
+        for (const [state, result] of [
+          ["completed", { number: 123, commit: "a".repeat(40) }],
+          ["failed", undefined],
+        ] as const) {
+          const id = randomUUID();
+          await store.query(
+            "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+            [
+              store.owner,
+              id,
+              JSON.stringify({
+                ...source,
+                id,
+                state,
+                repair,
+                repairResult: result,
+              }),
+            ],
+          );
+        }
+        const list = t.mock.method(store, "list", () => {
+          throw new Error("Unbounded record list");
+        });
+        const network = t.mock.method(globalThis, "fetch", () => {
+          throw new Error("An older repair must not request GitHub feedback");
+        });
+        try {
+          assert.equal(await enqueueAutomaticRepairs(store), 0);
+          await enqueueRepairFeedback(store);
+          assert.equal(network.mock.callCount(), 0);
+          receipt.repairHistoryLists = 0;
+        } finally {
+          network.mock.restore();
+          list.mock.restore();
+        }
+      },
+    );
 
     await t.test(
       "repair preparation selects the latest matching attempt",

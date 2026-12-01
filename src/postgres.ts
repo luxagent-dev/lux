@@ -449,18 +449,20 @@ export class PostgresStore implements Storage {
     };
   }
   async rememberTraceSecrets(runId: string, secrets: string[]) {
-    for (const secret of new Set(secrets)) {
+    const rows = [...new Set(secrets)].map((secret) => {
       const hash = digest(secret);
-      await this.query(
-        "INSERT INTO lux_trace_secrets(owner,run_id,hash,value) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-        [
-          this.owner,
-          runId,
-          hash,
-          seal(secret, `${this.owner}:trace:${runId}:${hash}`),
-        ],
-      );
-    }
+      return {
+        hash,
+        value: seal(secret, `${this.owner}:trace:${runId}:${hash}`),
+      };
+    });
+    if (!rows.length) return;
+    await this.query(
+      `INSERT INTO lux_trace_secrets(owner,run_id,hash,value)
+       SELECT $1,$2,hash,value FROM jsonb_to_recordset($3::jsonb) AS secrets(hash text,value text)
+       ON CONFLICT DO NOTHING`,
+      [this.owner, runId, JSON.stringify(rows)],
+    );
   }
   async finishCall(
     runId: string,

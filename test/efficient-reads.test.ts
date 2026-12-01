@@ -148,6 +148,71 @@ test(
     const receipt: Record<string, unknown> = {};
 
     await t.test(
+      "reports without attachments skip evidence reads",
+      async () => {
+        const forRun = t.mock.method(PostgresStore.prototype, "forRun", () => {
+          throw new Error("Report read evidence without attachments");
+        });
+        try {
+          const response = await api(`/findings/${finding.id}/report`);
+          assert.equal(response.status, 200);
+          assert.deepEqual((await response.json()).attachments, []);
+          receipt.emptyReportEvidenceReads = 0;
+        } finally {
+          forRun.mock.restore();
+        }
+      },
+    );
+
+    // Batch failures: secrets cross runs/accounts, duplicates overwrite saved
+    // ciphertext, encryption context changes, or N inserts retain N round trips.
+    await t.test(
+      "trace secrets use one owned, replay-safe insert",
+      async () => {
+        const query = PostgresStore.prototype.query;
+        let inserts = 0;
+        const tracking = t.mock.method(
+          PostgresStore.prototype,
+          "query",
+          function (this: PostgresStore, sql: string, values: unknown[] = []) {
+            if (/INSERT INTO lux_trace_secrets/i.test(sql)) inserts++;
+            return query.call(this, sql, values);
+          },
+        );
+        try {
+          await store.rememberTraceSecrets(run.id, [
+            "first",
+            "second",
+            "first",
+          ]);
+          assert.equal(inserts, 1);
+          const original = await query.call(
+            store,
+            "SELECT hash,value FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2 ORDER BY hash",
+            [owner, run.id],
+          );
+          assert.equal(original.rows.length, 2);
+          await store.rememberTraceSecrets(run.id, ["second", "first"]);
+          assert.deepEqual(
+            (
+              await query.call(
+                store,
+                "SELECT hash,value FROM lux_trace_secrets WHERE owner=$1 AND run_id=$2 ORDER BY hash",
+                [owner, run.id],
+              )
+            ).rows,
+            original.rows,
+          );
+          await store.rememberTraceSecrets(run.id, []);
+          assert.equal(inserts, 2);
+          receipt.secretInsertQueriesPerBatch = 1;
+        } finally {
+          tracking.mock.restore();
+        }
+      },
+    );
+
+    await t.test(
       "recording ranges download only linked recording evidence",
       async () => {
         downloads.length = 0;
