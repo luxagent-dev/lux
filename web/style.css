@@ -5395,3 +5395,96 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     min-height: 44px;
   }
 }
+
+/* Bug-level fixes follow one attempt from creation to its draft pull request. */
+.finding-fix-panel {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+.finding-fix-panel > h3 {
+  margin: 0;
+}
+.fix-settings-disclosure {
+  display: grid;
+  gap: 16px;
+}
+.fix-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.fix-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.fix-settings-trigger {
+  min-height: 44px;
+  color: var(--color-kumo-subtle);
+}
+.fix-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.fix-facts dt {
+  color: var(--color-kumo-subtle);
+}
+.fix-facts dd {
+  color: var(--color-kumo-contrast);
+  text-align: right;
+  margin: 0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.finding-fix-panel .fix-primary {
+  background: #ededee;
+  color: #171719;
+  min-height: 44px;
+  height: auto;
+  gap: 8px;
+  justify-content: center;
+  --text-color-kumo-default: var(--text-color-kumo-inverse);
+}
+.finding-fix-panel .fix-primary > .contents {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.fix-live-indicator {
+  display: inline-flex;
+  flex-shrink: 0;
+  animation: fix-live-spin 1s linear infinite;
+}
+.fix-status-error {
+  display: grid;
+  gap: 8px;
+}
+.fix-status-error p {
+  margin: 0;
+}
+@keyframes fix-live-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fix-live-indicator {
+    animation: none;
+  }
+}
+@media (max-width: 600px) {
+  .finding-fix-panel .fix-primary {
+    width: 100%;
+  }
+}
