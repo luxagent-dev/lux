@@ -392,6 +392,7 @@ export function DialogFrame({
   onClose,
   wide = false,
   closeDisabled = false,
+  showCloseLabel = false,
   container,
 }: {
   id: string;
@@ -402,6 +403,7 @@ export function DialogFrame({
   onClose: () => void;
   wide?: boolean;
   closeDisabled?: boolean;
+  showCloseLabel?: boolean;
   container?: HTMLElement | null;
 }) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
@@ -425,17 +427,29 @@ export function DialogFrame({
               <Dialog.Description>{description}</Dialog.Description>
             ) : null}
           </div>
-          <ControlTooltip label="Close" portal>
+          {showCloseLabel ? (
             <Button
               type="button"
               variant="ghost"
-              shape="square"
-              icon={<XIcon />}
               aria-label={`Close ${title}`}
               disabled={closeDisabled}
               onClick={onClose}
-            />
-          </ControlTooltip>
+            >
+              Close
+            </Button>
+          ) : (
+            <ControlTooltip label="Close" portal>
+              <Button
+                type="button"
+                variant="ghost"
+                shape="square"
+                icon={<XIcon />}
+                aria-label={`Close ${title}`}
+                disabled={closeDisabled}
+                onClick={onClose}
+              />
+            </ControlTooltip>
+          )}
         </div>
         <div className="dialog-body">{children}</div>
         {footer ? <div className="dialog-footer">{footer}</div> : null}
