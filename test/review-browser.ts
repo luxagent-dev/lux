@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { chromium } from "playwright";
+import { chromium, type Route } from "playwright";
 import { createLux } from "./local-server.ts";
 import { listReviews, decideReview } from "../src/reviews.ts";
 const options = new Set([
@@ -17,6 +17,7 @@ const options = new Set([
   "--fullscreen-only",
   "--desktop",
   "--source-only",
+  "--connection-only",
 ]);
 for (const option of process.argv.slice(2))
   assert(options.has(option), `Unknown review browser option: ${option}`);
@@ -259,6 +260,7 @@ try {
       const context = await browser!.newContext({
         viewport: { width, height: 1000 },
         colorScheme: theme,
+        hasTouch: width === 390,
         permissions: ["clipboard-read", "clipboard-write"],
       });
       const page = await context.newPage();
@@ -346,6 +348,113 @@ try {
           );
       };
       if (!headingOnly && !tooltipsOnly) {
+        const waiters: ((route: Route) => void)[] = [];
+        let connectionCalls = 0;
+        let navigations = 0;
+        const countNavigation = (request: import("playwright").Request) => {
+          if (request.isNavigationRequest()) navigations++;
+        };
+        page.on("request", countNavigation);
+        const nextConnection = () =>
+          new Promise<Route>((resolve, reject) => {
+            const timeout = setTimeout(
+              () => reject(new Error("Expected a GitHub connection request")),
+              15000,
+            );
+            waiters.push((route) => {
+              clearTimeout(timeout);
+              resolve(route);
+            });
+          });
+        await page.route("**/api/reviews", (route) => {
+          connectionCalls++;
+          assert(
+            waiters.length,
+            "Connection reads must be explicitly requested",
+          );
+          waiters.shift()!(route);
+        });
+        const directUrl = `${app.origin}/reviews/${headingRepository}/pull/2`;
+        const initial = nextConnection();
+        await page.goto(directUrl);
+        let pending = await initial;
+        const loading = page.getByRole("status").filter({
+          hasText: "Loading GitHub connections…",
+        });
+        await loading.waitFor();
+        const titleBox = (await page
+          .locator(".review-source h1")
+          .boundingBox())!;
+        const loadingBox = (await loading.boundingBox())!;
+        assert.equal(loadingBox.x, titleBox.x);
+        assert.equal(loadingBox.y - titleBox.y - titleBox.height, 8);
+        await audit("connection-loading");
+        const navigationCount = navigations;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await pending.fulfill({
+            status: 503,
+            json: { error: "GitHub connection is unavailable." },
+          });
+          await page
+            .getByRole("alert")
+            .filter({
+              hasText: "GitHub connection is unavailable.",
+            })
+            .waitFor();
+          assert.equal(await loading.count(), 0);
+          await audit(`connection-error-${attempt}`);
+          const next = nextConnection();
+          const retry = page.getByRole("button", {
+            name: "Try again",
+            exact: true,
+          });
+          if (attempt === 1)
+            await retry.evaluate((element: HTMLButtonElement) => {
+              element.click();
+              element.click();
+            });
+          else if (width === 390) await retry.tap();
+          else {
+            await retry.focus();
+            await page.keyboard.press("Enter");
+          }
+          pending = await next;
+          await loading.waitFor();
+          assert.equal(await page.getByRole("alert").count(), 0);
+          assert.equal(await retry.count(), 0);
+          assert.equal(connectionCalls, attempt + 2);
+          assert.equal(navigations, navigationCount);
+          assert.equal(page.url(), directUrl);
+          await audit(`connection-retrying-${attempt}`);
+        }
+        await pending.fulfill({
+          json: {
+            configured: true,
+            installations: [
+              {
+                installation_id: 42,
+                account_login: headingRepository.split("/")[0],
+              },
+            ],
+          },
+        });
+        await page.locator('[data-recording-ready="true"]').waitFor();
+        assert.equal(page.url(), directUrl);
+        assert.equal(connectionCalls, 3);
+        assert.equal(navigations, navigationCount);
+        await audit("connection-recovered");
+        await page.unroute("**/api/reviews");
+        page.off("request", countNavigation);
+        if (process.argv.includes("--connection-only")) {
+          connected = false;
+          await page.reload();
+          await page
+            .getByRole("heading", { name: "Connect a repository" })
+            .waitFor();
+          await audit("connection-unconnected");
+          await context.close();
+          continue;
+        }
         const reviewUrl = (number: number) =>
           `${app.origin}/reviews/${headingRepository}/pull/${number}`;
         for (const fallback of [false, true]) {
