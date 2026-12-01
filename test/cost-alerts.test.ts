@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { Pool } from "pg";
 import { PostgresStore } from "../src/postgres.ts";
+import { runSourceCosts } from "../src/costs.ts";
 import {
   checkCostAlerts,
   costAlertSettings,
@@ -14,7 +15,7 @@ import {
 test(
   "monthly cost alerts are owned and sent once per month",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
-  async () => {
+  async (t) => {
     const url = process.env.LUX_TEST_DATABASE_URL!;
     assert.match(new URL(url).pathname, /^\/lux_test_/);
     const admin = new Pool({ connectionString: url });
@@ -81,6 +82,28 @@ test(
       );
       assert.equal((await monthlyCost(store)).modelEstimatedMicros, 8000);
       assert.equal((await monthlyCost(store)).workerEstimatedMicros, 3000);
+      // Reuse failures: totals lose markup or session/turn deduplication, an
+      // old run enters this month, or supplied source totals trigger another read.
+      const bySource = await runSourceCosts(store);
+      const query = PostgresStore.prototype.query;
+      let modelReads = 0;
+      const tracking = t.mock.method(
+        PostgresStore.prototype,
+        "query",
+        function (this: PostgresStore, sql: string, values: unknown[] = []) {
+          if (sql.includes("FROM lux_model_usage")) modelReads++;
+          return query.call(this, sql, values);
+        },
+      );
+      try {
+        assert.equal(
+          (await monthlyCost(store, bySource)).modelEstimatedMicros,
+          8000,
+        );
+        assert.equal(modelReads, 0);
+      } finally {
+        tracking.mock.restore();
+      }
       await store.query(
         "UPDATE lux_model_usage SET updated_at=now() WHERE owner=$1 AND run_id=$2",
         [store.owner, oldRun],
@@ -105,6 +128,32 @@ test(
         (await deliveries()).rows[0].event_payload.cost.estimatedMicros,
         11000,
       );
+      // An alerted account stays dormant until next month, even after its
+      // polling interval expires; changing settings cannot send a second alert.
+      await store.query(
+        "UPDATE lux_cost_alerts SET checked_at=now()-interval '1 hour' WHERE owner=$1",
+        [store.owner],
+      );
+      const repeated = t.mock.method(
+        PostgresStore.prototype,
+        "query",
+        function (this: PostgresStore, sql: string, values: unknown[] = []) {
+          if (sql.includes("FROM lux_model_usage"))
+            throw new Error("An already-alerted account recalculated usage");
+          return query.call(this, sql, values);
+        },
+      );
+      try {
+        await checkCostAlerts(10, pool);
+        assert.equal(
+          repeated.mock.calls.filter((call) =>
+            String(call.arguments[0]).includes("FROM lux_model_usage"),
+          ).length,
+          0,
+        );
+      } finally {
+        repeated.mock.restore();
+      }
       await setCostAlert(store, { thresholdCents: null });
       await setCostAlert(store, { thresholdCents: 1 });
       await checkCostAlerts(10, pool);
