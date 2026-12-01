@@ -152,17 +152,24 @@ export async function restoreWorkerCache() {
         stdio: "ignore",
       });
     } catch {
-      execute("git", [
-        "-c",
-        "credential.helper=",
-        "-c",
-        "credential.https://github.com.helper=!gh auth git-credential",
-        "fetch",
-        "--no-tags",
-        "--no-write-fetch-head",
-        "origin",
-        receipt.sha,
-      ]);
+      try {
+        execute("git", [
+          "-c",
+          "credential.helper=",
+          "-c",
+          "credential.https://github.com.helper=!gh auth git-credential",
+          "fetch",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "origin",
+          receipt.sha,
+        ]);
+      } catch {
+        console.log(
+          `Skipped cached worker ${run.id}: source history is unavailable.`,
+        );
+        continue;
+      }
     }
     if (workerDependencyInputs(receipt.sha) !== inputs) continue;
     const acceptance = `queue-acceptance-runtime-0-${receipt.sha}`;
@@ -177,6 +184,17 @@ export async function restoreWorkerCache() {
     const verification = await read(
       `${attempt}/acceptance/test-results/verification.json`,
     );
+    // Rebase only original builds, so repeated cache hits cannot accumulate
+    // source layers or eventually exceed the container image layer limit.
+    if (
+      !verification.stages.some(
+        (stage) =>
+          stage.command === "podman" &&
+          stage.args[0] === "build" &&
+          stage.args.includes("Dockerfile.worker"),
+      )
+    )
+      continue;
     const budget = await read(
       `${attempt}/acceptance/test-results/ci-budget.json`,
     );
