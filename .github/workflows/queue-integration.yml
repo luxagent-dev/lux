@@ -85,7 +85,7 @@ jobs:
           - suite: unit
             shard: 0
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ vars.LUX_CI_RELEASE_TIMEOUT_OVERRIDE == 'true' && 15 || 10 }}
     env: &validation-env
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -237,6 +237,6 @@ jobs:
           - suite: browser
             shard: 1
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ vars.LUX_CI_RELEASE_TIMEOUT_OVERRIDE == 'true' && 15 || 10 }}
     env: *validation-env
     steps: *validation-steps

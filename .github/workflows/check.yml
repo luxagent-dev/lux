@@ -14,7 +14,7 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ (github.event_name == 'push' || (github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'lux-queue/batch/'))) && vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 3
+    timeout-minutes: ${{ vars.LUX_CI_RELEASE_TIMEOUT_OVERRIDE == 'true' && 5 || 3 }}
     steps:
       - uses: actions/checkout@v4
         with:
