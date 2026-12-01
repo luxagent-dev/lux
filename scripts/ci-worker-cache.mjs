@@ -153,6 +153,10 @@ export async function restoreWorkerCache() {
       });
     } catch {
       execute("git", [
+        "-c",
+        "credential.helper=",
+        "-c",
+        "credential.https://github.com.helper=!gh auth git-credential",
         "fetch",
         "--no-tags",
         "--no-write-fetch-head",
