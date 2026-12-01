@@ -9,6 +9,12 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
 
+assert.notEqual(
+  process.env.LUX_RELEASE_LIVE_ACCEPTANCE,
+  "false",
+  "Live acceptance is disabled for this release.",
+);
+
 const release = JSON.parse(await readFile("release-receipt.json", "utf8"));
 assert.equal(release.sha, process.env.RELEASE_SHA);
 assert.equal(release.canonicalVerified, true);

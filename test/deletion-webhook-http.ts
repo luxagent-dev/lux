@@ -1,3 +1,4 @@
+import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -6,6 +7,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
 import { verifyDeletionWebhook } from "./deletion-webhook.ts";
 
+const clerk = clerkBuildFixture();
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
   url && /^\/lux_test_[a-z0-9_]+$/.test(new URL(url).pathname),
@@ -36,7 +38,7 @@ function token(sub: string) {
       v: 2,
       sub,
       sid: `sess_${sub}`,
-      iss: "https://clerk.lux.test",
+      iss: clerk.issuer,
       azp: origin,
       iat: now,
       nbf: now - 5,
@@ -78,7 +80,7 @@ const server = spawn(
       S3_BUCKET: "lux-test",
       AWS_REGION: "us-east-1",
       LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishableKey,
       CLERK_SECRET_KEY: "sk_live_local_only",
       CLERK_JWT_KEY: publicKey
         .export({ type: "spki", format: "pem" })

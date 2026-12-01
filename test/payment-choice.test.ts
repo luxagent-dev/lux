@@ -124,12 +124,12 @@ test(
       );
       await assert.rejects(
         () => api(runPath, { paymentMethod: "customer_key" }),
-        /OpenAI key/i,
+        { code: "openai_key_required", status: 409 },
       );
       card = true;
       await assert.rejects(
         () => api(runPath, { paymentMethod: "customer_key" }),
-        /OpenAI key/i,
+        { code: "openai_key_required", status: 409 },
       );
       await api(
         "/account/openai-key",

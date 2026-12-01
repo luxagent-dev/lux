@@ -61,7 +61,7 @@ try {
             javaScriptEnabled,
           });
           try {
-            await context.route("https://clerk.lux.test/**", (route) =>
+            await context.route(`${app.clerkIssuer}/**`, (route) =>
               route.abort(),
             );
             await context.addCookies([

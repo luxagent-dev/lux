@@ -19,3 +19,11 @@ test("measured test groups cover every current file exactly once", () => {
     assert.throws(() => balancedTestShards(files, {}, count));
   assert.throws(() => balancedTestShards(["same", "same"], {}, 2));
 });
+
+// Seeded input order must survive equal estimates so fixture order remains replayable.
+test("equal duration estimates preserve the seeded input order", () => {
+  assert.deepEqual(
+    balancedTestShards(["second", "first"], { second: 10, first: 10 }, 1),
+    [["second", "first"]],
+  );
+});

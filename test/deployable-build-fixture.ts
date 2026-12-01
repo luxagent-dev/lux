@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -22,6 +22,9 @@ export async function deployableBuildFixture(
   await mkdir(join(stash, ".vercel/output"), { recursive: true });
   await writeFile(join(stash, ".vercel/output/config.json"), '{"version":3}');
   await writeFile(join(stash, ".vercel/output/app.js"), "tested application");
+  // Provider output includes group-writable files. A release runner's umask
+  // must not change these checked permission bits during archive extraction.
+  await chmod(join(stash, ".vercel/output/app.js"), 0o664);
   await writeFile(
     join(stash, ".vercel/project.json"),
     JSON.stringify({ projectId: identity.projectId, orgId: identity.orgId }),

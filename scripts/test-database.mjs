@@ -6,7 +6,9 @@ import { Pool } from "pg";
 // database-wide advisory locks, including migrations, dispatch and admission.
 if (
   process.env.LUX_TEST_DATABASE_NAMESPACE &&
-  process.argv[1]?.endsWith(".test.ts")
+  JSON.parse(process.env.LUX_TEST_DATABASE_FILES || "[]").includes(
+    process.argv[1],
+  )
 ) {
   const namespace = process.env.LUX_TEST_DATABASE_NAMESPACE;
   assert.match(namespace, /^lux_test_ci_[a-f0-9]{16}_$/);

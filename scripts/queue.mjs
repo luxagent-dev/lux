@@ -211,6 +211,7 @@ const state = await cloud.load(),
     batchOnly: process.env.LUX_BATCH_RELEASE_ENABLED === "true",
     acceptanceAllowanceCents:
       process.env.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS || "",
+    liveAcceptance: process.env.QUEUE_LIVE_ACCEPTANCE_ENABLED !== "false",
   });
 const admission = queue.batchOnly
   ? batchReleaseAdmission(state)
@@ -320,7 +321,7 @@ if (["controller", "schedule"].includes(mode)) {
   if (process.env.GITHUB_OUTPUT)
     await appendFile(
       process.env.GITHUB_OUTPUT,
-      `selected=${!!selected}\nsha=${selected?.sha || ""}\nmainSha=${selected?.mainSha || ""}\nintegrationRunId=${selected?.integrationRunId || ""}\n`,
+      `selected=${!!selected}\nsha=${selected?.sha || ""}\nmainSha=${selected?.mainSha || ""}\nintegrationRunId=${selected?.integrationRunId || ""}\nliveAcceptance=${selected?.liveAcceptance !== false}\n`,
     );
 } else if (mode === "finish-release") {
   const result = await reconcileRelease(cloud, queue, state, {
