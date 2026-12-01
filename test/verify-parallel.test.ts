@@ -447,10 +447,8 @@ test("the independent unit lane owns one complete trace browser check", async ()
     );
   assert.equal(traces(unit).length, 1);
   assert.equal(traces(browser).length, 0);
-  assert(
-    unit.events.indexOf("check run build:local") <
-      unit.events.indexOf("test/traces-browser.ts"),
-  );
+  const build = unit.events.indexOf("check run build:local");
+  assert(build >= 0 && build < unit.events.indexOf("test/traces-browser.ts"));
 });
 
 // The full CLI audit follows its owned browser fixtures. Independent unit
@@ -468,13 +466,15 @@ test("unit validation runs the complete review CLI audit after its browser fixtu
       stage.args.includes("--cli-only"),
   );
   assert.equal(audits.length, 1);
+  const browserStage = result.receipt.stages.findIndex(
+    (stage: any) => stage.args[1] === "browser-unit",
+  );
   assert(
-    result.receipt.stages.findIndex(
-      (stage: any) => stage.args[1] === "browser-unit",
-    ) <
-      result.receipt.stages.findIndex((stage: any) =>
-        stage.args.includes("--cli-only"),
-      ),
+    browserStage >= 0 &&
+      browserStage <
+        result.receipt.stages.findIndex((stage: any) =>
+          stage.args.includes("--cli-only"),
+        ),
   );
   const failed = await verify("review-cli-fails", "unit", false, environment);
   assert.equal(failed.status, 13, failed.stderr);
