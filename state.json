@@ -6967,6 +6967,15 @@
       "separateRelease": true,
       "checkId": 141985341114,
       "error": "The submitted pull request head changed or closed. Submit its new head."
+    },
+    {
+      "number": 564,
+      "head": "f38f45c57a5f7a5d6089e914ab6ac59dee302c7a",
+      "devSha": "f38f45c57a5f7a5d6089e914ab6ac59dee302c7a",
+      "phase": "queued",
+      "queuedAt": "2026-12-01T00:20:12.786Z",
+      "requestedAt": "2026-12-01T00:19:18.000Z",
+      "separateRelease": false
     }
   ],
   "release": null,
