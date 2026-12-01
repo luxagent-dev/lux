@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { deployableBuildFixture } from "./deployable-build-fixture.ts";
 
 test("the production release command uses the selected artifact after main advances", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lux-pinned-release-"));
@@ -19,6 +20,13 @@ test("the production release command uses the selected artifact after main advan
     tree = "e".repeat(40),
     digest = "sha256:" + "f".repeat(64);
   const hook = join(dir, "transport.mjs");
+  const { stash, receipt: build } = await deployableBuildFixture(dir, {
+    sha,
+    tree,
+    runId: "10",
+    projectId: "project",
+    orgId: "team",
+  });
   await writeFile(join(dir, "event.json"), "{}");
   await mkdir(join(dir, "test-results"));
   await writeFile(
@@ -30,7 +38,19 @@ test("the production release command uses the selected artifact after main advan
     `
 import assert from 'node:assert/strict';import{createRequire,syncBuiltinESMExports}from'node:module';
 const require=createRequire(import.meta.url),fs=require('node:fs');let promoted=false;
-require('node:child_process').execFileSync=(cmd,args)=>{if(cmd==='git')return '${sha}';if(cmd==='podman'){if(args[0]==='image')return '1'.repeat(64);if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],'${digest}');return '';}assert.equal(cmd,'vercel');assert(!args.includes('--token'));return 'https://lux-pinned.vercel.app';};syncBuiltinESMExports();
+const realExec=require('node:child_process').execFileSync;
+require('node:child_process').execFileSync=(cmd,args)=>{
+if(cmd==='git')return '${sha}';
+if(cmd==='tar')return realExec(cmd,args);
+if(cmd==='gh'){
+ if(args[0]==='api')return JSON.stringify({run_attempt:1,conclusion:'success',event:'workflow_dispatch',head_branch:'main',path:'.github/workflows/queue-integration.yml'});
+ const dest=args[args.indexOf('--dir')+1];fs.mkdirSync(dest,{recursive:true});for(const name of ['vercel-build.json','vercel-build.tgz'])fs.copyFileSync(${JSON.stringify(stash)}+'/'+name,dest+'/'+name);return '';
+}
+if(cmd===process.execPath)return '';
+if(cmd==='podman'){if(args[0]==='image')return '1'.repeat(64);if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],'${digest}');return '';}
+assert.equal(cmd,'vercel');assert(!args.includes('--token'));
+if(args[0]==='pull'){fs.writeFileSync('.vercel/.env.production.local','NEXT_PUBLIC_TEST=production');return '';}
+return 'https://lux-pinned.vercel.app';};syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{const u=new URL(input),p=u.pathname;
 if(u.origin==='https://api.github.com'){
 assert.equal(options.headers.authorization,'Bearer read-only');
@@ -44,7 +64,7 @@ if(u.origin==='https://luxagent.dev'){assert(promoted);return new Response('ok')
 assert.equal(u.origin,'https://api.vercel.com');
 if(p==='/v4/aliases/luxagent.dev')return Response.json({alias:'luxagent.dev',projectId:'project',deploymentId:promoted?'selected':'old'});
 if(p==='/v13/deployments/old')return Response.json({meta:{luxMainSha:'${production}'}});
-if(p.startsWith('/v13/deployments/'))return Response.json({id:'selected',projectId:'project',readyState:'READY',meta:{luxSourceSha:'${sha}',luxMainSha:'${mainSha}',luxExecution:'openai_hosted'}});
+if(p.startsWith('/v13/deployments/'))return Response.json({id:'selected',projectId:'project',readyState:'READY',meta:{luxSourceSha:'${sha}',luxMainSha:'${mainSha}',luxExecution:'openai_hosted',luxOutputSha:'${build.outputSha256}'}});
 if(p==='/v10/projects/project/promote/selected'){promoted=true;fs.writeFileSync('promoted','yes');return new Response(null,{status:201});}
 throw Error(p);};`,
   );

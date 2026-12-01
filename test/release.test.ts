@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { deployableBuildFixture } from "./deployable-build-fixture.ts";
 
 // Failure cases: a legacy release bypasses queue ownership; a promotion rebuilds;
 // denied access, a changed worker/source, or another owner moves traffic.
@@ -16,6 +17,13 @@ test("release checks access, prepares the tested image, then promotes the saved 
   const digest = "sha256:" + "b".repeat(64);
   const event = join(directory, "event.json");
   const hook = join(directory, "transport.mjs");
+  const { stash, receipt: build } = await deployableBuildFixture(directory, {
+    sha,
+    tree: "tree",
+    runId: "123",
+    projectId: "prj_test",
+    orgId: "team_test",
+  });
   const env = {
     ...process.env,
     GITHUB_ACTIONS: "true",
@@ -47,9 +55,24 @@ test("release checks access, prepares the tested image, then promotes the saved 
 import assert from 'node:assert/strict';
 import {createRequire,syncBuiltinESMExports} from 'node:module';
 const require=createRequire(import.meta.url), child=require('node:child_process'), fs=require('node:fs');
+const realExec=child.execFileSync;
 let promoted=false;
 child.execFileSync=(command,args)=>{
-  if(command==='git'||command==='gh') return ${JSON.stringify(sha)};
+  if(command==='git') return ${JSON.stringify(sha)};
+  if(command==='tar') return realExec(command,args);
+  if(command==='gh') {
+    if(args[0]==='api') return JSON.stringify({id:123,run_attempt:1,conclusion:'success',event:'workflow_dispatch',head_branch:'main',path:'.github/workflows/queue-integration.yml'});
+    assert.deepEqual(args.slice(0,2),['run','download']);
+    const dest=args[args.indexOf('--dir')+1];fs.mkdirSync(dest,{recursive:true});
+    for(const name of ['vercel-build.json','vercel-build.tgz'])fs.copyFileSync(${JSON.stringify(stash)}+'/'+name,dest+'/'+name);
+    if(process.env.CORRUPT_ARCHIVE)fs.appendFileSync(dest+'/vercel-build.tgz','changed');
+    return '';
+  }
+  if(command===process.execPath) {
+    assert(args.some(a=>a.endsWith('scripts/migrate.ts')));
+    if(process.env.FAIL_MIGRATION)throw Error('Deliberate migration failure');
+    return '';
+  }
   if(command==='podman') {
     assert.notEqual(args[0],'build','Never rebuild the tested worker');
     if(args[0]==='image')return (process.env.IMAGE_PREFIX ?? 'sha256:')+ 'c'.repeat(64);
@@ -57,7 +80,12 @@ child.execFileSync=(command,args)=>{
     return '';
   }
   assert.notEqual(process.env.RELEASE_TEST_MODE,'promote','Promotion must not build or deploy');
-  assert.equal(command,'vercel');assert.equal(args[0],'deploy');assert(!args.includes('--scope'));
+  assert.equal(command,'vercel');
+  if(args[0]==='pull') {
+    fs.writeFileSync('.vercel/.env.production.local','NEXT_PUBLIC_TEST='+(process.env.CHANGED_PUBLIC_ENV?'different':'production'));
+    return '';
+  }
+  assert.equal(args[0],'deploy');assert(args.includes('--prebuilt'));assert(args.includes('--archive=tgz'));assert(!args.includes('--scope'));
   assert(!args.some(a=>a.startsWith('FLY_IMAGE=')));assert(args.includes('luxExecution=openai_hosted'));
    return 'https://lux-test.vercel.app';
 };syncBuiltinESMExports();
@@ -82,7 +110,7 @@ globalThis.fetch=async(input,options={})=>{
   assert.equal(url.origin,'https://api.vercel.com');assert.equal(url.searchParams.get('teamId'),'team_test');
   assert.equal(options.headers.authorization,'Bearer local-test');
   if(url.pathname==='/v9/projects/prj_test')return Response.json({id:'prj_test',accountId:'team_test'});
-  if(url.pathname.startsWith('/v13/deployments/'))return Response.json({id:'dpl_test',readyState:'READY',projectId:'prj_test',meta:{luxSourceSha:${JSON.stringify(sha)},luxMainSha:${JSON.stringify(sha)},luxExecution:"openai_hosted"}});
+  if(url.pathname.startsWith('/v13/deployments/'))return Response.json({id:'dpl_test',readyState:'READY',projectId:'prj_test',meta:{luxSourceSha:${JSON.stringify(sha)},luxMainSha:${JSON.stringify(sha)},luxExecution:"openai_hosted",luxOutputSha:${JSON.stringify(build.outputSha256)}}});
   if(url.pathname==='/v10/projects/prj_test/promote/dpl_test'){assert.equal(options.method,'POST');promoted=true;return new Response(null,{status:201});}
   assert.equal(url.pathname,'/v4/aliases/luxagent.dev');
   return Response.json({alias:'luxagent.dev',projectId:'prj_test',deploymentId:promoted?'dpl_test':'dpl_old'});
@@ -117,12 +145,22 @@ globalThis.fetch=async(input,options={})=>{
       run("release.mjs", "prepare", { QUEUE_RELEASE: "false" }),
       /Only queued production releases/,
     );
+    await assert.rejects(
+      run("release.mjs", "prepare", { CORRUPT_ARCHIVE: "1" }),
+    );
+    await assert.rejects(
+      run("release.mjs", "prepare", { CHANGED_PUBLIC_ENV: "1" }),
+    );
+    await assert.rejects(
+      run("release.mjs", "prepare", { FAIL_MIGRATION: "1" }),
+    );
     await run("release.mjs", "prepare");
     const prepared = JSON.parse(
       await readFile(join(directory, "release-receipt.json"), "utf8"),
     );
     assert.equal(prepared.promoted, false);
     assert.equal(prepared.execution, "openai_hosted");
+    assert.equal(prepared.buildArtifact.outputSha256, build.outputSha256);
     const promotionStartedAt = Date.now();
     await run("release.mjs", "promote");
     const receipt = JSON.parse(

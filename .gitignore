@@ -14,6 +14,10 @@ public/style.css
 next-env.d.ts
 *.tsbuildinfo
 .vercel/
+/next-build.tgz
+/next-build.json
+/vercel-build.tgz
+/vercel-build.json
 
 .lux-local/
 .lux-discord/

@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
   agentRules: false,
+  deploymentId: process.env.LUX_DEPLOYMENT_ID,
+  typescript: { tsconfigPath: "tsconfig.production.json" },
   outputFileTracingIncludes: { "/*": ["./dist/native-browser.cjs"] },
   // Missing keys must not provision an unclaimed Clerk application.
   env: { NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: "true" },
