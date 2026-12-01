@@ -67,7 +67,7 @@ export async function verifyNamedKeys({
         await page.goto(origin + "/#feed", { waitUntil: "domcontentloaded" });
         await page
           .getByRole("button", {
-            name: width === 390 ? "More" : "Settings",
+            name: "Settings",
             exact: true,
           })
           .waitFor();
@@ -75,11 +75,6 @@ export async function verifyNamedKeys({
           document.documentElement.dataset.mode = value;
         }, theme);
         const openKeys = async () => {
-          if (width === 390)
-            await page
-              .getByRole("navigation", { name: "Mobile navigation" })
-              .getByRole("button", { name: "More", exact: true })
-              .click();
           await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();

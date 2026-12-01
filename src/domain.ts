@@ -446,6 +446,8 @@ export type Project = ProjectInput &
   };
 export type Agent = AgentInput &
   RecordBase & {
+    archivedAt?: string;
+    listOrder?: number;
     nativeRegression?: NativeCheck & { origin: string };
     regression?: NonNullable<Run["fixCheck"]> & { origin: string };
     nextRunAt?: number;

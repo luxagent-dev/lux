@@ -468,6 +468,12 @@ export const customerGuide = {
       "write",
       "Copy an agent in one operation, with optional assignment overrides and start:true to also queue a run. Schedules are disabled by default. Starting requires run permission. Requires Idempotency-Key.",
     ],
+    [
+      "POST",
+      "/agents/{id}/organization",
+      "write",
+      "Archive or restore an agent with {action:'archive'|'restore'}, or move it in the saved order with {action:'move',direction:'up'|'down'}. Archive rejects unfinished runs and prevents scheduled or queued starts. Restoring a scheduled agent also requires run permission and computes a fresh future run time. Requires Idempotency-Key. POST /history/search with kind:'agent' accepts agentStatus:'active'|'archived'|'all' and agentSort:'custom'|'newest'|'oldest'|'name'.",
+    ],
     ["POST", "/agents", "write", "Create using agent schema"],
     [
       "PUT",

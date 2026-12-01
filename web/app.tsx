@@ -1,4 +1,10 @@
 "use client";
+import { scheduleEnabled } from "../src/schedule.ts";
+import {
+  sortAgents,
+  type AgentSort,
+  type AgentStatus,
+} from "../src/agent-order.ts";
 
 import { GeneratedFiles } from "./generated-files.tsx";
 import { AgentLatestResult } from "./agent-results.tsx";
@@ -19,6 +25,12 @@ import {
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
+import {
+  CopyLinkButton,
+  ExternalLink,
+  urlLabel,
+  webUrl,
+} from "./finding-links.tsx";
 import { findingReviewLabel } from "../src/finding-reading.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import {
@@ -42,7 +54,7 @@ import {
   type SetStateAction,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
@@ -210,11 +222,13 @@ const LinearFindingDialog = lazy(() =>
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: RobotIcon },
+  { path: "reviews", label: "Review queue", icon: ClipboardTextIcon },
   { path: "runs", label: "Runs", icon: ListChecksIcon },
   { path: "findings", label: "All findings", icon: InboxIcon },
 ] as const;
-// The mobile bar has room for two destinations beside Command and More.
-const mobileBarItems = navigationItems.slice(0, 2);
+// The mobile bar holds the working destinations beside Command and Settings. All
+// findings is linked from the Fixes page on phones.
+const mobileBarItems = navigationItems.slice(0, 3);
 
 type DialogName =
   | "command"
@@ -772,6 +786,7 @@ export function Dashboard({
   return (
     <HistoryProvider scope={state?.csrf || "loading"}>
       <Sidebar.Provider
+        className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
         style={{ "--sidebar-width": "204px" } as React.CSSProperties}
@@ -823,6 +838,15 @@ export function Dashboard({
                 <div>
                   <h1>{page.title}</h1>
                 </div>
+                {route.name === "feed" || route.name === "agents" ? (
+                  <LinkButton
+                    variant="secondary"
+                    className="mobile-page-link"
+                    href={route.name === "feed" ? "#findings" : "#runs"}
+                  >
+                    {route.name === "feed" ? "All findings" : "Runs"}
+                  </LinkButton>
+                ) : null}
                 {canCreate &&
                 !(route.name === "agents" && !state.agents.length) ? (
                   <Button
@@ -1296,11 +1320,6 @@ function workspaceSettingsActions(
         ]
       : []),
     {
-      label: "Pull requests",
-      icon: <ClipboardTextIcon />,
-      select: () => navigate("reviews"),
-    },
-    {
       label: "Usage and billing",
       icon: <UsageIcon />,
       select: () => navigate("usage"),
@@ -1359,7 +1378,7 @@ function MobileNavigation({
   actions: SettingsAction[];
   accountAction?: ReactElement;
 }) {
-  const [view, setView] = useState<"closed" | "main" | "settings">("closed");
+  const [view, setView] = useState<"closed" | "settings">("closed");
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     if (view === "closed") return;
@@ -1393,7 +1412,6 @@ function MobileNavigation({
         style={
           {
             "--settings-count": actions.length + Number(Boolean(accountAction)),
-            "--navigation-count": navigationItems.length + 1,
           } as React.CSSProperties
         }
       >
@@ -1405,13 +1423,6 @@ function MobileNavigation({
         >
           {view === "settings" ? (
             <>
-              <button
-                className="mobile-menu-row"
-                type="button"
-                onClick={() => setView("main")}
-              >
-                <CaretLeftIcon /> Back
-              </button>
               <h2>Settings</h2>
               {actions.map((action) => (
                 <button
@@ -1431,29 +1442,7 @@ function MobileNavigation({
                 <div className="mobile-menu-account">{accountAction}</div>
               ) : null}
             </>
-          ) : (
-            <>
-              {navigationItems.map((item) => (
-                <button
-                  className="mobile-menu-row"
-                  key={item.path}
-                  type="button"
-                  aria-current={section === item.path ? "page" : undefined}
-                  onClick={() => go(item.path)}
-                >
-                  <item.icon />
-                  {item.label}
-                </button>
-              ))}
-              <button
-                className="mobile-menu-row"
-                type="button"
-                onClick={() => setView("settings")}
-              >
-                <GearIcon /> Settings
-              </button>
-            </>
-          )}
+          ) : null}
         </div>
         <div className="mobile-menu-bar">
           {mobileBarItems.map((item) => (
@@ -1464,7 +1453,7 @@ function MobileNavigation({
               onClick={() => go(item.path)}
             >
               <item.icon />
-              <span>{item.label}</span>
+              <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
             </button>
           ))}
           <button
@@ -1481,10 +1470,10 @@ function MobileNavigation({
             type="button"
             aria-expanded={view !== "closed"}
             aria-controls="mobile-menu-panel"
-            onClick={() => setView(view === "closed" ? "main" : "closed")}
+            onClick={() => setView(view === "closed" ? "settings" : "closed")}
           >
             <GearIcon />
-            <span>More</span>
+            <span>Settings</span>
           </button>
         </div>
       </div>
@@ -1632,6 +1621,12 @@ function SkeletonView() {
   );
 }
 
+type AgentOrganizationAction = "archive" | "restore" | "up" | "down" | "delete";
+type AgentListItem = Agent & {
+  latestRun?: RunSummary;
+  projectName?: string;
+  projectOrigin?: string;
+};
 function AgentsView({
   state,
   search,
@@ -1644,68 +1639,84 @@ function AgentsView({
   start,
   startProgress,
   request,
+  act,
+  confirmChoice,
 }: Parameters<typeof WorkspaceView>[0]) {
-  // The test box above is the empty state; bounded state holds the first page.
+  const [agentView, setAgentView] = useState<AgentStatus>("active");
+  const [agentSort, setAgentSort] = useState<AgentSort>("custom");
+  const [organizing, setOrganizing] = useState(false);
   if (!state.agents.length) return null;
+  const organize = async (agent: Agent, action: AgentOrganizationAction) => {
+    if (organizing) return;
+    if (
+      action === "delete" &&
+      !(await confirmChoice(
+        "Delete agent?",
+        `Delete ${agent.name}? Run history stays saved. Evidence follows your retention setting.`,
+        "Delete agent",
+        true,
+      ))
+    )
+      return;
+    setOrganizing(true);
+    try {
+      await act(async () => {
+        if (action === "delete")
+          await request(`/api/agents/${agent.id}`, "DELETE");
+        else
+          await request(
+            `/api/agents/${agent.id}/organization`,
+            "POST",
+            action === "up" || action === "down"
+              ? { action: "move", direction: action }
+              : { action },
+          );
+      });
+    } finally {
+      setOrganizing(false);
+    }
+  };
+  const row = (agent: AgentListItem) => (
+    <AgentRow
+      key={agent.id}
+      agent={agent}
+      state={state}
+      openEditor={openEditor}
+      start={start}
+      startProgress={startProgress}
+      latestRun={agent.latestRun}
+      projectName={agent.projectName}
+      projectOrigin={agent.projectOrigin}
+      organize={(action) => void organize(agent, action)}
+      organizationBusy={organizing}
+      reorder={agentSort === "custom" && agentView === "active"}
+    />
+  );
   const noMatches = (
     <EmptyState
-      title="No matching agents"
+      title={
+        search || projectFilter
+          ? "No matching agents"
+          : agentView === "archived"
+            ? "No archived agents"
+            : "No active agents"
+      }
       action={
-        <Button
-          onClick={() => {
-            setSearch("");
-            setProjectFilter("");
-            setRunPage(1);
-            requestAnimationFrame(() =>
-              document
-                .querySelector<HTMLInputElement>(
-                  '.toolbar input[type="search"]',
-                )
-                ?.focus(),
-            );
-          }}
-        >
-          Clear search
-        </Button>
+        search || projectFilter ? (
+          <Button
+            onClick={() => {
+              setSearch("");
+              setProjectFilter("");
+              setRunPage(1);
+            }}
+          >
+            Clear search
+          </Button>
+        ) : undefined
       }
     />
   );
-  if (state.bounded)
-    return (
-      <PagedHistory<
-        Agent & {
-          latestRun?: RunSummary;
-          projectName?: string;
-          projectOrigin?: string;
-        }
-      >
-        kind="agent"
-        compactControls
-        revision={state.revision}
-        request={request}
-        query={{ search, projectId: projectFilter || undefined }}
-        empty={noMatches}
-      >
-        {(items) => (
-          <ul className="agent-list" aria-label="Agents">
-            {items.map((agent) => (
-              <AgentRow
-                key={agent.id}
-                agent={agent}
-                state={state}
-                openEditor={openEditor}
-                start={start}
-                startProgress={startProgress}
-                latestRun={agent.latestRun}
-                projectName={agent.projectName}
-                projectOrigin={agent.projectOrigin}
-              />
-            ))}
-          </ul>
-        )}
-      </PagedHistory>
-    );
-  const agents = state.agents.filter(
+  const agents = sortAgents(state.agents, agentSort, agentView).filter(
     (agent) =>
       (!projectFilter || agent.projectId === projectFilter) &&
       `${agent.name} ${agent.task}`
@@ -1714,30 +1725,72 @@ function AgentsView({
   );
   const pages = Math.max(1, Math.ceil(agents.length / 50));
   const current = Math.min(runPage, pages);
-  if (!agents.length) return noMatches;
   return (
     <>
-      <ul className="agent-list" aria-label="Agents">
-        {agents.slice((current - 1) * 50, current * 50).map((agent) => (
-          <AgentRow
-            key={agent.id}
-            agent={agent}
-            state={state}
-            openEditor={openEditor}
-            start={start}
-            startProgress={startProgress}
-          />
-        ))}
-      </ul>
-      {pages > 1 ? (
-        <Pagination
-          page={current}
-          perPage={50}
-          totalCount={agents.length}
-          setPage={setRunPage}
-          controls="simple"
+      <div className="agent-organization-controls">
+        <Select
+          aria-label="Agent view"
+          items={{ active: "Active", archived: "Archived", all: "All agents" }}
+          value={agentView}
+          onValueChange={(value) => {
+            setAgentView((value || "active") as AgentStatus);
+            setRunPage(1);
+          }}
         />
-      ) : null}
+        <Select
+          aria-label="Sort agents"
+          items={{
+            custom: "Custom order",
+            newest: "Newest first",
+            oldest: "Oldest first",
+            name: "Name",
+          }}
+          value={agentSort}
+          onValueChange={(value) => {
+            setAgentSort((value || "custom") as AgentSort);
+            setRunPage(1);
+          }}
+        />
+      </div>
+      {state.bounded ? (
+        <PagedHistory<AgentListItem>
+          kind="agent"
+          compactControls
+          resetOnRevision
+          revision={state.revision}
+          request={request}
+          query={{
+            search,
+            projectId: projectFilter || undefined,
+            agentStatus: agentView,
+            agentSort,
+          }}
+          empty={noMatches}
+        >
+          {(items) => (
+            <ul className="agent-list" aria-label="Agents">
+              {items.map(row)}
+            </ul>
+          )}
+        </PagedHistory>
+      ) : agents.length ? (
+        <>
+          <ul className="agent-list" aria-label="Agents">
+            {agents.slice((current - 1) * 50, current * 50).map(row)}
+          </ul>
+          {pages > 1 ? (
+            <Pagination
+              page={current}
+              perPage={50}
+              totalCount={agents.length}
+              setPage={setRunPage}
+              controls="simple"
+            />
+          ) : null}
+        </>
+      ) : (
+        noMatches
+      )}
     </>
   );
 }
@@ -1751,7 +1804,13 @@ function AgentRow({
   openEditor,
   start,
   startProgress,
+  organize,
+  organizationBusy,
+  reorder,
 }: {
+  organize: (action: AgentOrganizationAction) => void;
+  organizationBusy: boolean;
+  reorder: boolean;
   projectName?: string;
   projectOrigin?: string;
   latestRun?: RunSummary;
@@ -1778,7 +1837,9 @@ function AgentRow({
         </Link>
         <div className="agent-list-meta">
           <span>{site}</span>
-          {agent.queuedStart ? (
+          {agent.archivedAt ? (
+            <span>Archived</span>
+          ) : agent.queuedStart ? (
             <span>Waiting for {agent.queuedStart.waitingForAgentName}</span>
           ) : run ? (
             <StatusBadge value={run.regressionResult || run.state} />
@@ -1810,6 +1871,7 @@ function AgentRow({
                 ref={trigger}
                 variant="secondary"
                 aria-label={`Actions for ${agent.name}`}
+                disabled={organizationBusy}
               >
                 Actions
               </Button>
@@ -1817,7 +1879,7 @@ function AgentRow({
           />
           <DropdownMenu.Content align="end" className="agent-actions-menu">
             <DropdownMenu.Group ref={setMenu}>
-              {active ? (
+              {agent.archivedAt ? null : active ? (
                 <DropdownMenu.Item onClick={() => navigate(`run/${run.id}`)}>
                   Open run
                 </DropdownMenu.Item>
@@ -1833,6 +1895,35 @@ function AgentRow({
                 onClick={() => openEditor({ type: "agent", id: agent.id })}
               >
                 Edit
+              </DropdownMenu.Item>
+              {reorder && !agent.archivedAt ? (
+                <>
+                  <DropdownMenu.Item onClick={() => organize("up")}>
+                    Move up
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item onClick={() => organize("down")}>
+                    Move down
+                  </DropdownMenu.Item>
+                </>
+              ) : null}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                disabled={Boolean(active)}
+                onClick={() =>
+                  organize(agent.archivedAt ? "restore" : "archive")
+                }
+              >
+                {agent.archivedAt
+                  ? scheduleEnabled({ ...agent, archivedAt: undefined })
+                    ? "Restore and resume schedule"
+                    : "Restore"
+                  : "Archive"}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                disabled={Boolean(active)}
+                onClick={() => organize("delete")}
+              >
+                Delete
               </DropdownMenu.Item>
             </DropdownMenu.Group>
           </DropdownMenu.Content>
@@ -1905,7 +1996,9 @@ function AgentView({
           ).length || 0) > 1 ? (
             <Button
               variant="secondary"
-              disabled={settingsOpen || settingsDisabled}
+              disabled={
+                settingsOpen || settingsDisabled || Boolean(agent.archivedAt)
+              }
               onClick={() => start(id, true)}
             >
               Run with another key
@@ -1913,12 +2006,34 @@ function AgentView({
           ) : null}
           <RunButton
             agentId={id}
-            disabled={settingsOpen}
+            disabled={settingsOpen || Boolean(agent.archivedAt)}
             progress={startProgress}
             onClick={() => start(id)}
           />
         </div>
       </div>
+      {agent.archivedAt ? (
+        <Banner
+          className="agent-detail-banner"
+          title="This agent is archived"
+          action={
+            <Button
+              variant="secondary"
+              onClick={() =>
+                void act(() =>
+                  request(`/api/agents/${id}/organization`, "POST", {
+                    action: "restore",
+                  }),
+                )
+              }
+            >
+              {scheduleEnabled({ ...agent, archivedAt: undefined })
+                ? "Restore and resume schedule"
+                : "Restore"}
+            </Button>
+          }
+        />
+      ) : null}
       {agent.queuedStart ? (
         <Banner
           id="queued-start"
@@ -2380,6 +2495,35 @@ function BugFeedEmpty({
   );
 }
 
+// The affected page: project, then a link to the exact URL and a copy control.
+function FindingLocation({
+  finding,
+  origin,
+  notify,
+}: {
+  finding: { projectName?: string; surface: string };
+  origin?: string;
+  notify: (message: string) => void;
+}) {
+  const url = webUrl(finding.surface, origin);
+  const label = url
+    ? urlLabel(url)
+    : finding.surface.split(/[?#]/)[0] || finding.surface;
+  const prefix =
+    finding.projectName && finding.projectName !== url?.host
+      ? `${finding.projectName} · `
+      : "";
+  return (
+    <div className="finding-location">
+      <p className="sub">
+        {prefix}
+        {url ? <ExternalLink href={url.href}>{label}</ExternalLink> : label}
+      </p>
+      {url ? <CopyLinkButton url={url.href} notify={notify} /> : null}
+    </div>
+  );
+}
+
 function FindingView({
   id,
   queueFinding,
@@ -2492,9 +2636,15 @@ function FindingView({
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
           <div>
-            <p className="sub">
-              {finding.projectName} · {finding.surface}
-            </p>
+            <FindingLocation
+              finding={finding}
+              origin={
+                state.projects.find(
+                  (project) => project.id === finding.projectId,
+                )?.origin
+              }
+              notify={notify}
+            />
           </div>
           <Collapsible.Root
             className="finding-action-menu"
@@ -2519,7 +2669,6 @@ function FindingView({
             >
               <Button
                 variant="ghost"
-                icon={<ClipboardTextIcon />}
                 onClick={() => {
                   closeActions();
                   void copyFindingReport(finding, notify);
@@ -2527,12 +2676,13 @@ function FindingView({
               >
                 Copy bug report
               </Button>
-              <Link
+              <LinkButton
+                variant="ghost"
                 href={`/api/findings/${finding.id}/report`}
                 onClick={closeActions}
               >
                 Download report
-              </Link>
+              </LinkButton>
               {finding.status === "confirmed" ? (
                 <Button
                   variant="ghost"
@@ -2639,7 +2789,7 @@ function FindingView({
           <Collapsible.DefaultPanel className="options-panel" keepMounted>
             <div className="queue-controls">
               <Select
-                aria-label="Finding priority"
+                label="Priority"
                 value={finding.priority || "normal"}
                 items={{
                   urgent: "Urgent",
@@ -2652,7 +2802,7 @@ function FindingView({
                 }
               />
               <Select
-                aria-label="Finding state"
+                label="State"
                 value={finding.queueState || "triage"}
                 items={Object.fromEntries(
                   workflow.map((item) => [item.key, item.name]),
@@ -2678,7 +2828,7 @@ function FindingView({
                 }}
               />
               <Select
-                aria-label="Finding assignee"
+                label="Assignee"
                 value={finding.assigneeId || ""}
                 items={{ "": "Unassigned", ...memberItems }}
                 onValueChange={(value) =>
@@ -2838,7 +2988,7 @@ function FindingHistoryPanel({
   );
   if (!["confirmed", "duplicate"].includes(finding.status)) return null;
   return (
-    <Collapsible.Root className="run-disclosure">
+    <Collapsible.Root className="finding-history">
       <Collapsible.DefaultTrigger>
         Bug history and grouping
       </Collapsible.DefaultTrigger>
@@ -2990,7 +3140,6 @@ function FindingResolution({
     <>
       <Button
         variant="ghost"
-        icon={<WrenchIcon />}
         disabled={Boolean(active)}
         onClick={() => {
           closeActions();
@@ -3007,9 +3156,13 @@ function FindingResolution({
         Verify fix
       </Button>
       {regression ? (
-        <Link href={`#agent/${regression.id}`} onClick={closeActions}>
+        <LinkButton
+          variant="ghost"
+          href={`#agent/${regression.id}`}
+          onClick={closeActions}
+        >
           Open regression test
-        </Link>
+        </LinkButton>
       ) : (
         <Button
           variant="ghost"
@@ -3030,9 +3183,13 @@ function FindingResolution({
         </Button>
       )}
       {finding.fixRunId ? (
-        <Link href={`#run/${finding.fixRunId}`} onClick={closeActions}>
+        <LinkButton
+          variant="ghost"
+          href={`#run/${finding.fixRunId}`}
+          onClick={closeActions}
+        >
           Latest fix check
-        </Link>
+        </LinkButton>
       ) : null}
     </>
   );

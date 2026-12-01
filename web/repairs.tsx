@@ -169,7 +169,7 @@ export function Repairs({
         </Button>
       ) : null}
       {settings ? (
-        <Collapsible.Root defaultOpen={!findingId}>
+        <Collapsible.Root className="disclosure" defaultOpen={!findingId}>
           {findingId ? (
             <Collapsible.DefaultTrigger>
               Fix settings

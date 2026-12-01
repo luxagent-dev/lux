@@ -314,13 +314,9 @@ pre {
     height 240ms ease,
     border-radius 240ms ease;
 }
-.mobile-menu-shell[data-view="main"] {
-  height: min(calc(80px + var(--navigation-count) * 52px), calc(100dvh - 32px));
-  border-radius: 24px;
-}
 .mobile-menu-shell[data-view="settings"] {
   height: min(
-    calc(164px + var(--settings-count) * 52px),
+    calc(112px + var(--settings-count) * 52px),
     calc(100dvh - 32px - env(safe-area-inset-bottom))
   );
   border-radius: 24px;
@@ -388,7 +384,7 @@ pre {
   bottom: 4px;
   left: 4px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
 .mobile-menu-bar button {
@@ -720,8 +716,36 @@ pre {
 }
 .queue-detail-card {
   display: grid;
+  /* One column that can shrink: long URLs must wrap, not widen the card. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   padding: 24px;
+}
+.queue-detail-card :is(p, li) {
+  overflow-wrap: anywhere;
+}
+.queue-detail-heading > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.finding-location {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.finding-location > .control-tooltip {
+  flex-shrink: 0;
+}
+.finding-location .sub {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.finding-location .sub a,
+.finding-content a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .error-text {
   margin: 0;
@@ -812,7 +836,6 @@ pre {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-bottom: 18px;
   color: var(--color-kumo-subtle);
   font-size: 12px;
   text-decoration: none;
@@ -1707,7 +1730,13 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   }
 }
 
+.mobile-page-link {
+  display: none;
+}
 @media (max-width: 900px) {
+  .mobile-page-link {
+    display: inline-flex;
+  }
   .lux-sidebar:not([data-mobile="true"]) {
     display: none;
   }
@@ -2259,6 +2288,23 @@ textarea,
 
 .reproduction-steps {
   white-space: pre-line;
+}
+ol.reproduction-steps {
+  display: grid;
+  gap: 4px;
+  list-style: decimal;
+  margin: 0;
+  padding-left: 20px;
+  white-space: normal;
+}
+ol.reproduction-steps li {
+  padding-left: 4px;
+}
+.fix-reproduction-steps ol.reproduction-steps {
+  margin: 0 0 24px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 /* The review player keeps the existing video-first layout inside Lux. */
@@ -2992,15 +3038,37 @@ textarea,
   }
   .review-header {
     position: relative;
-    padding: 12px;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    align-items: start;
+    padding: 8px;
     gap: 8px;
   }
   .review-heading {
     position: static;
     min-width: 0;
-    flex-basis: calc(100% - 60px);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .review-heading .review-title,
+  .review-heading .review-reference {
+    flex: none;
+    width: 100%;
+    max-width: none;
+  }
+  .review-header .review-heading .truncated-text .truncated-text-label {
+    opacity: 1;
+    pointer-events: auto;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+  .review-header .review-heading .truncated-text .truncated-text-full {
+    display: none;
   }
   .review-header-controls {
+    grid-column: 1 / -1;
     width: 100%;
     justify-content: space-between;
   }
@@ -3032,13 +3100,21 @@ textarea,
     min-height: 360px;
   }
   .review-workspace .recordings {
+    grid-template-columns: minmax(0, 1fr);
     min-height: 260px;
+  }
+  .review-workspace .description-panel {
+    max-height: min(240px, 30dvh);
+    gap: 16px;
+  }
+  .review-workspace .primary-actions button {
+    min-height: 44px;
   }
   .review-workspace .recording-surface {
     min-height: 200px;
   }
   .review-workspace .image-surface {
-    height: 280px;
+    height: clamp(220px, 70vw, 360px);
   }
   .review-workspace .comparison-toolbar {
     flex-wrap: wrap;
@@ -3139,15 +3215,6 @@ textarea,
   z-index: 0;
 }
 
-.mobile-menu-shell[data-view="main"] .mobile-menu-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.mobile-menu-shell[data-view="main"] .mobile-menu-row {
-  flex-shrink: 0;
-  margin-top: 0;
-}
 .review-summary {
   background: var(--color-kumo-elevated);
   box-decoration-break: clone;
@@ -3653,6 +3720,10 @@ textarea,
 }
 .finding-comparison section {
   margin: 0;
+  align-content: start;
+}
+.finding-content code {
+  font-size: 12px;
 }
 .finding-impact {
   color: var(--color-kumo-default);
@@ -3834,6 +3905,9 @@ textarea,
   border: 1px solid var(--color-kumo-line);
   border-radius: 6px;
   background: var(--color-kumo-base);
+}
+.finding-action-list a {
+  color: var(--text-color-kumo-default);
 }
 .finding-action-list button,
 .finding-action-list a {
@@ -4422,7 +4496,6 @@ textarea,
     height: 100dvh;
     max-height: 100dvh;
     border-radius: 0;
-    transform: none;
     translate: none;
   }
   #reproduction-viewer {
@@ -5246,5 +5319,79 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
   .agent-list-row {
     padding: 12px 4px;
+  }
+}
+
+.agent-organization-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.agent-organization-controls > * {
+  min-width: 128px;
+}
+.agent-organization-controls [data-kumo-component="Select"] {
+  width: 100%;
+}
+@media (max-width: 900px) {
+  .agent-organization-controls button {
+    min-height: 44px;
+  }
+}
+
+.lux-workspace {
+  container-type: inline-size;
+}
+@container (max-width: 300px) {
+  .toolbar.agent-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mobile-menu-shell {
+    height: 124px;
+  }
+  .mobile-menu-bar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mobile-menu-panel {
+    bottom: 128px;
+  }
+  .mobile-menu-shell[data-view="settings"] {
+    height: min(
+      calc(172px + var(--settings-count) * 52px),
+      calc(100dvh - 32px)
+    );
+  }
+  .page-shell,
+  .review-page .page-shell {
+    padding-bottom: 156px;
+  }
+}
+@container (max-width: 180px) {
+  .mobile-menu-shell {
+    height: 186px;
+  }
+  .mobile-menu-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mobile-menu-panel {
+    bottom: 190px;
+  }
+  .mobile-menu-shell[data-view="settings"] {
+    height: min(
+      calc(234px + var(--settings-count) * 52px),
+      calc(100dvh - 32px)
+    );
+  }
+  .page-shell,
+  .review-page .page-shell {
+    padding-bottom: 218px;
+  }
+}
+
+@media (max-width: 900px) {
+  .repair-panel button,
+  .repair-panel [data-kumo-part="default-trigger"] {
+    min-height: 44px;
   }
 }
