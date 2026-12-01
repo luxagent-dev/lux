@@ -28,6 +28,8 @@ permissions:
   contents: read
   actions: read
   checks: read
+env:
+  LUX_CI_PARTITION_COUNTS: '{"unit":6,"browser":8,"hosted":3}'
 jobs:
   prepare:
     environment: Production
@@ -163,6 +165,8 @@ jobs:
           - 2
           - 3
           - 4
+          - 5
+          - 6
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     env:
@@ -177,7 +181,7 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "4"
+      LUX_TEST_SHARDS: "6"
       LUX_TEST_CONCURRENCY: "2"
     steps:
       - *a1
