@@ -5,6 +5,24 @@ import { pathToFileURL } from "node:url";
 import { externalCheckResults } from "./ci-required-checks.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 
+export function mergedSecurityHead(pulls, mergeSha) {
+  assert.match(mergeSha, /^[a-f0-9]{40}$/);
+  const merged = pulls.filter(
+    (pull) =>
+      pull.merge_commit_sha === mergeSha &&
+      pull.merged_at &&
+      pull.base.ref === "dev" &&
+      pull.base.repo.full_name === "gholtzap/lux",
+  );
+  assert.equal(
+    merged.length,
+    1,
+    "No unique merged dev security review exists.",
+  );
+  assert.match(merged[0].head.sha, /^[a-f0-9]{40}$/);
+  return merged[0].head.sha;
+}
+
 export function reviewedSecurity(rules, checks, sourceSha) {
   assert(
     rules.some(
@@ -55,15 +73,31 @@ if (
     entry || process.env.LUX_CI_DIAGNOSTIC === "true",
     "No admitted security source exists for this candidate.",
   );
-  const reviewedSha = entry ? entry.devSha || entry.head : identity.sha;
+  const pinnedSha = entry ? entry.devSha || entry.head : identity.sha;
+  let reviewedSha = pinnedSha;
   const source = api(`git/commits/${reviewedSha}`);
   assert.equal(
     source.tree.sha,
     identity.tree,
     "The checked integration differs from the security-reviewed source.",
   );
-  const checks = api(`commits/${reviewedSha}/check-runs?per_page=100`);
+  let checks = api(`commits/${reviewedSha}/check-runs?per_page=100`);
   assert(checks.total_count <= 100, "Source security results are truncated.");
+  if (
+    entry?.devSha &&
+    !checks.check_runs.some((check) => check.app?.id === 46505)
+  ) {
+    const pulls = api(`commits/${pinnedSha}/pulls?per_page=100`);
+    assert(pulls.length < 100, "Merged security reviews are truncated.");
+    reviewedSha = mergedSecurityHead(pulls, pinnedSha);
+    assert.equal(
+      api(`git/commits/${reviewedSha}`).tree.sha,
+      identity.tree,
+      "The merged security review differs from the candidate tree.",
+    );
+    checks = api(`commits/${reviewedSha}/check-runs?per_page=100`);
+    assert(checks.total_count <= 100, "Source security results are truncated.");
+  }
   const results = reviewedSecurity(
     api("rules/branches/dev"),
     checks.check_runs,
@@ -76,6 +110,7 @@ if (
       {
         sourceSha: identity.sha,
         tree: identity.tree,
+        pinnedSha,
         reviewedSha,
         checks: results,
         passed: true,
