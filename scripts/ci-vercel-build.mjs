@@ -64,6 +64,27 @@ export async function materializeDeployableOutput(
   const root = resolve(output, "../..");
   const configs = [];
   const copied = new Set();
+  const copyRuntime = async (source, destination, ancestors = []) => {
+    const original = await realpath(source);
+    assert(inside(root, original), "Runtime file escapes the build workspace.");
+    assert(
+      !ancestors.includes(original),
+      "Runtime directory contains a cycle.",
+    );
+    safeRuntimePath(relative(root, source));
+    if ((await stat(original)).isDirectory()) {
+      await mkdir(destination, { recursive: true });
+      for (const name of await readdir(original))
+        await copyRuntime(join(source, name), join(destination, name), [
+          ...ancestors,
+          original,
+        ]);
+    } else {
+      assert((await stat(original)).isFile(), "Unsupported runtime file.");
+      await mkdir(dirname(destination), { recursive: true });
+      await copyFile(original, destination);
+    }
+  };
   const collect = async (folder, ancestors = []) => {
     const actual = await realpath(folder);
     assert(
@@ -89,15 +110,10 @@ export async function materializeDeployableOutput(
         inside(root, original),
         "Runtime file escapes the build workspace.",
       );
-      assert(
-        (await stat(original)).isFile(),
-        "Runtime references must identify files.",
-      );
       if (inside(output, original)) continue;
       const destination = join(output, "runtime-files", source);
       if (!copied.has(source)) {
-        await mkdir(dirname(destination), { recursive: true });
-        await copyFile(original, destination);
+        await copyRuntime(resolve(root, source), destination);
         copied.add(source);
       }
       config.filePathMap[target] = relative(root, destination);

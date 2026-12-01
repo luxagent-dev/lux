@@ -17,6 +17,11 @@ test("a sparse provider build carries its exact runtime files into the archive",
   try {
     await mkdir(join(root, ".next/server"), { recursive: true });
     await mkdir(join(root, "migrations"));
+    await mkdir(join(root, ".next/node_modules/package"), { recursive: true });
+    await writeFile(
+      join(root, ".next/node_modules/package/index.js"),
+      "runtime package",
+    );
     await mkdir(join(output, "functions/app.func"), { recursive: true });
     await writeFile(join(root, ".next/server/app.js"), "compiled application");
     await writeFile(join(root, "migrations/001.sql"), "SELECT 1");
@@ -27,6 +32,7 @@ test("a sparse provider build carries its exact runtime files into the archive",
         filePathMap: {
           "app.js": ".next/server/app.js",
           "migrations/001.sql": "migrations/001.sql",
+          "node_modules/package": ".next/node_modules/package",
         },
       }),
     );
@@ -42,6 +48,13 @@ test("a sparse provider build carries its exact runtime files into the archive",
     assert.equal(
       await readFile(join(root, map["app.js"]), "utf8"),
       "compiled application",
+    );
+    assert.equal(
+      await readFile(
+        join(root, map["node_modules/package"], "index.js"),
+        "utf8",
+      ),
+      "runtime package",
     );
     await writeFile(join(root, map["app.js"]), "changed application");
     assert.notEqual(await outputHash(output), before);
