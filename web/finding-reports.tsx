@@ -14,7 +14,7 @@ import {
 } from "nucleo-ui-essential-outline-18";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { failureSurface, findingReviewLabel } from "../src/finding-reading.ts";
-import type { RequestFn } from "./model.ts";
+import type { FindingQueue, RequestFn } from "./model.ts";
 import { DialogFrame, StatusBadge } from "./ui.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { ReproductionSteps } from "./finding-links.tsx";
@@ -33,7 +33,30 @@ export type BugFeedItem = Pick<
   severity?: Finding["severity"];
   status?: Finding["status"];
   actual?: string;
+  queueState?: Finding["queueState"];
 };
+
+const severityLevels = {
+  low: { bars: 1, label: "Low severity" },
+  medium: { bars: 2, label: "Medium severity" },
+  high: { bars: 3, label: "High severity" },
+  critical: { bars: 4, label: "Critical severity" },
+} satisfies Record<Finding["severity"], { bars: number; label: string }>;
+
+function FindingSeverity({ severity }: { severity: Finding["severity"] }) {
+  const level = severityLevels[severity];
+  return (
+    <span className="finding-severity" data-severity={severity}>
+      <span className="finding-severity-meter" aria-hidden="true">
+        {[1, 2, 3, 4].map((bar) => (
+          <span key={bar} data-active={bar <= level.bars} />
+        ))}
+      </span>
+      {level.label}
+    </span>
+  );
+}
+
 type Reproduction = {
   finding: {
     id: string;
@@ -89,6 +112,7 @@ export function FindingReports({
   onRead,
   expanded = false,
   focusFallback,
+  workflow,
 }: {
   items: BugFeedItem[];
   request: RequestFn;
@@ -98,6 +122,7 @@ export function FindingReports({
   onRead?: (id: string, readAt: string) => void;
   expanded?: boolean;
   focusFallback?: () => void;
+  workflow?: FindingQueue["workflow"];
 }) {
   const timeZone = useSyncExternalStore(
     subscribeTimeZone,
@@ -203,6 +228,9 @@ export function FindingReports({
             {group.items.map((item) => {
               const target = failureSurface(item.surface),
                 read = !!(item.readAt || readTimes[item.id]);
+              const workflowState = workflow?.find(
+                (state) => state.key === (item.queueState || "triage"),
+              );
               return (
                 <article
                   className="bug-feed-item"
@@ -254,31 +282,18 @@ export function FindingReports({
                   <div className="finding-report-footer">
                     {variant === "inbox" || item.status === "suspected" ? (
                       <div className="finding-report-meta">
-                        {variant === "inbox" ? (
-                          <>
-                            <span
-                              className={`finding-severity ${item.severity || ""}`}
-                            >
-                              {item.severity
-                                ? item.severity[0]!.toUpperCase() +
-                                  item.severity.slice(1) +
-                                  " severity"
-                                : null}
-                            </span>
-                            <time dateTime={item.createdAt}>
-                              {new Date(item.createdAt).toLocaleTimeString(
-                                undefined,
-                                {
-                                  timeZone,
-                                  hour: "numeric",
-                                  minute: "2-digit",
-                                },
-                              )}
-                            </time>
-                          </>
-                        ) : null}
-                        {item.status === "suspected" ? (
-                          <span>Needs verification</span>
+                        <div className="finding-report-classification">
+                          {variant === "inbox" && item.severity ? (
+                            <FindingSeverity severity={item.severity} />
+                          ) : null}
+                          {item.status === "suspected" ? (
+                            <span>Needs verification</span>
+                          ) : null}
+                        </div>
+                        {variant === "inbox" && workflowState ? (
+                          <span className="finding-workflow-state">
+                            {workflowState.name}
+                          </span>
                         ) : null}
                       </div>
                     ) : null}

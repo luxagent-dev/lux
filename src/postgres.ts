@@ -449,18 +449,20 @@ export class PostgresStore implements Storage {
     };
   }
   async rememberTraceSecrets(runId: string, secrets: string[]) {
-    for (const secret of new Set(secrets)) {
+    const rows = [...new Set(secrets)].map((secret) => {
       const hash = digest(secret);
-      await this.query(
-        "INSERT INTO lux_trace_secrets(owner,run_id,hash,value) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-        [
-          this.owner,
-          runId,
-          hash,
-          seal(secret, `${this.owner}:trace:${runId}:${hash}`),
-        ],
-      );
-    }
+      return {
+        hash,
+        value: seal(secret, `${this.owner}:trace:${runId}:${hash}`),
+      };
+    });
+    if (!rows.length) return;
+    await this.query(
+      `INSERT INTO lux_trace_secrets(owner,run_id,hash,value)
+       SELECT $1,$2,hash,value FROM jsonb_to_recordset($3::jsonb) AS secrets(hash text,value text)
+       ON CONFLICT DO NOTHING`,
+      [this.owner, runId, JSON.stringify(rows)],
+    );
   }
   async finishCall(
     runId: string,
@@ -502,16 +504,26 @@ export class PostgresStore implements Storage {
       );
       if (evidence.trace?.parts) {
         let body = evidence.observation.body || "";
-        for (const id of evidence.trace.parts) {
-          const part = await this.get("evidence", id);
-          ensure(
-            part.runId === evidence.runId &&
-              part.trace?.fragmentOf === evidence.trace.spanId &&
-              !part.trace.parts,
-            "Invalid trace content reference.",
-            500,
+        for (
+          let offset = 0;
+          offset < evidence.trace.parts.length;
+          offset += 8
+        ) {
+          const parts = await Promise.all(
+            evidence.trace.parts
+              .slice(offset, offset + 8)
+              .map((id) => this.get("evidence", id)),
           );
-          body += part.observation.body || "";
+          for (const part of parts) {
+            ensure(
+              part.runId === evidence.runId &&
+                part.trace?.fragmentOf === evidence.trace.spanId &&
+                !part.trace.parts,
+              "Invalid trace content reference.",
+              500,
+            );
+            body += part.observation.body || "";
+          }
         }
         ensure(
           createHash("sha256").update(body).digest("hex") ===

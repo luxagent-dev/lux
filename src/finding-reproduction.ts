@@ -13,15 +13,32 @@ export const recordingSchema = z
       .regex(/^[A-Za-z0-9+/]*={0,2}$/),
   })
   .strict();
-export async function findingReproduction(store: Storage, id: string) {
+async function linkedFindingEvidence(store: Storage, id: string) {
   const finding = await store.get("finding", id);
   // Only explicitly linked evidence can represent this finding, even when a run
   // reports several different bugs. Retention is enforced by the storage owner.
   const available = (
     await store.forRun("evidence", finding.runId, false)
   ).filter((e) => finding.evidenceIds.includes(e.id));
+  return { finding, available: available.slice(0, 50) };
+}
+export async function findingRecording(store: Storage, id: string) {
+  const { finding, available } = await linkedFindingEvidence(store, id);
+  const summary = available.find(
+    (e) => e.observation.hasRecording || e.observation.recording,
+  );
+  const evidence = summary
+    ? await store.get("evidence", summary.id)
+    : undefined;
+  return {
+    recording: evidence?.observation.recording,
+    expired: !available.length && !!finding.evidenceIds.length,
+  };
+}
+export async function findingReproduction(store: Storage, id: string) {
+  const { finding, available } = await linkedFindingEvidence(store, id);
   const evidence: Evidence[] = [];
-  for (const item of available.slice(0, 50))
+  for (const item of available)
     evidence.push(await store.get("evidence", item.id));
   const recording = evidence.find((e) => e.observation.recording)?.observation
     .recording;

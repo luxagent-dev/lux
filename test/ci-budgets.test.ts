@@ -57,6 +57,7 @@ test("CI budgets measure waiting through completion and retain failed receipts",
                 GITHUB_REPOSITORY: "gholtzap/lux",
                 GITHUB_RUN_ID: "123",
                 CI_HEAD_SHA: "a".repeat(40),
+                LUX_CI_TIMING_WARNING_UNTIL: new Date(now - 1).toISOString(),
                 START: start,
               },
               timeout: 10000,
@@ -86,6 +87,80 @@ test("CI budgets measure waiting through completion and retain failed receipts",
         assert.equal(receipt.passed, passed);
         assert.equal(state.deployed.passed, true);
       }
+    for (const [mode, elapsed] of [
+      ["dev", 131],
+      ["integration", 604],
+    ] as const) {
+      for (const valid of [true, false]) {
+        let succeeded = true;
+        try {
+          await promisify(execFile)(
+            process.execPath,
+            ["--import", hook, resolve("scripts/ci-budget.mjs"), mode],
+            {
+              cwd: root,
+              env: {
+                ...process.env,
+                GITHUB_REPOSITORY: "gholtzap/lux",
+                GITHUB_RUN_ID: "123",
+                CI_HEAD_SHA: "a".repeat(40),
+                LUX_CI_TIMING_WARNING_UNTIL: new Date(
+                  now + 60000,
+                ).toISOString(),
+                CI_VALIDATION_RESULT: valid ? "success" : "failure",
+                START: new Date(now - elapsed * 1000).toISOString(),
+              },
+              timeout: 10000,
+            },
+          );
+        } catch {
+          succeeded = false;
+        }
+        assert.equal(
+          succeeded,
+          valid,
+          `${mode}: a timing warning cannot hide failed validation`,
+        );
+        const receipt = JSON.parse(
+          await readFile(join(root, "test-results/ci-budget.json"), "utf8"),
+        );
+        assert.equal(
+          receipt.passed,
+          false,
+          "The timing miss must remain recorded",
+        );
+        assert.equal(receipt.correctnessPassed, valid);
+        assert.equal(receipt.timingEnforced, false);
+      }
+    }
+    // A development exception cannot relax the production release deadline.
+    await assert.rejects(
+      promisify(execFile)(
+        process.execPath,
+        ["--import", hook, resolve("scripts/ci-budget.mjs"), "production"],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_RUN_ID: "123",
+            CI_HEAD_SHA: "a".repeat(40),
+            LUX_CI_TIMING_WARNING_UNTIL: new Date(now + 60000).toISOString(),
+            START: new Date(now - 1201000).toISOString(),
+          },
+          timeout: 10000,
+        },
+      ),
+    );
+    assert.equal(
+      JSON.parse(
+        await readFile(
+          join(root, "test-results/ci-budget-production.json"),
+          "utf8",
+        ),
+      ).timingEnforced,
+      true,
+    );
     for (const override of [
       { owner: "other" },
       { requestedAt: undefined },

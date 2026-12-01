@@ -50,8 +50,10 @@ if(cmd===process.execPath)return '';
 if(cmd==='podman'){if(args[0]==='image')return '1'.repeat(64);if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],'${digest}');return '';}
 assert.equal(cmd,'vercel');assert(!args.includes('--token'));
 if(args[0]==='pull'){fs.writeFileSync('.vercel/.env.production.local','NEXT_PUBLIC_TEST=production');return '';}
+if(args[0]==='curl')return JSON.stringify({passed:true,sha:'${sha}',schemaVersion:38,runId:'123',runAttempt:'1'});
 return 'https://lux-pinned.vercel.app';};syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{const u=new URL(input),p=u.pathname;
+if(u.origin==='https://token.actions.githubusercontent.com')return Response.json({value:'header.payload.signature'});
 if(u.origin==='https://api.github.com'){
 assert.equal(options.headers.authorization,'Bearer read-only');
 if(p.endsWith('/git/ref/heads/lux-queue-state'))return Response.json({object:{sha:'state'}});
@@ -97,6 +99,9 @@ throw Error(p);};`,
           VERCEL_TOKEN: "test",
           VERCEL_ORG_ID: "team",
           VERCEL_PROJECT_ID: "project",
+          ACTIONS_ID_TOKEN_REQUEST_URL:
+            "https://token.actions.githubusercontent.com/token",
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: "local-request-token",
           ...extra,
         },
         timeout: 15000,

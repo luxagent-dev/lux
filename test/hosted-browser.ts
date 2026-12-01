@@ -1,3 +1,4 @@
+import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyModelCommands } from "./model-command-journey.ts";
@@ -23,6 +24,7 @@ import { PostgresStore } from "../src/postgres.ts";
 import { settleReservation } from "../src/account-allowances.ts";
 import { verifyAdmin } from "./admin-browser.ts";
 
+const clerk = clerkBuildFixture();
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
   url && /^\/lux_test_[a-z0-9_]+$/.test(new URL(url).pathname),
@@ -49,7 +51,7 @@ function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
       v: 2,
       sub,
       sid: `sess_${sub}`,
-      iss: "https://clerk.lux.test",
+      iss: clerk.issuer,
       azp: origin,
       iat: now,
       nbf: now - 5,
@@ -87,7 +89,7 @@ const child = spawn(
       S3_BUCKET: process.env.S3_BUCKET || "lux-test",
       AWS_REGION: "us-east-1",
       LUX_CSRF_SECRET: secret,
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishableKey,
       CLERK_SECRET_KEY: "sk_live_local_only",
       CLERK_WEBHOOK_SIGNING_SECRET:
         "whsec_" + Buffer.alloc(32, 3).toString("base64"),
@@ -142,7 +144,7 @@ async function verify() {
   // Hold the external browser SDK: real Clerk sign-in, renewal and sign-out
   // require a configured Clerk instance and a separate live acceptance check.
   const holdClerk = async (context: import("playwright").BrowserContext) => {
-    await context.route("https://clerk.lux.test/**", async (route) => {
+    await context.route(`${clerk.issuer}/**`, async (route) => {
       await externalSDK;
       await route.abort();
     });
@@ -315,9 +317,9 @@ async function verify() {
           "mailto:holtzapplegavin@gmail.com",
         );
       if (path === "/pricing") {
-        assert.equal(await anonymous.locator("main li").count(), 3);
+        assert.equal(await anonymous.locator("main li").count(), 4);
         const pricing = await anonymous.locator("main").innerText();
-        assert.match(pricing, /OpenAI bills your account directly/);
+        assert.match(pricing, /That provider bills your account directly/);
         assert.match(pricing, /not a hard billing cap/);
         assert.doesNotMatch(pricing, /30%|Buy credits/);
       }
@@ -381,14 +383,11 @@ async function verify() {
         .getByRole("link", { name: "Privacy", exact: true })
         .waitFor();
       assert.equal(await logo.getAttribute("href"), "/");
-      assert(
+      assert.equal(
         await anonymous
           .locator("main")
-          .evaluate((element) =>
-            getComputedStyle(element).backgroundImage.includes(
-              "linear-gradient",
-            ),
-          ),
+          .evaluate((element) => getComputedStyle(element).backgroundColor),
+        "rgb(16, 26, 44)",
       );
       assert(
         await anonymous.evaluate(
@@ -674,10 +673,45 @@ async function verify() {
     const reloaded = page.waitForResponse(
       (r) => r.url().endsWith("/api/account") && r.request().method() === "GET",
     );
+    // Keep the post-save reload pending so a second edit cannot race the
+    // response that restores the saved limit. This failed on hosted CI.
+    let finishReload!: () => void;
+    const reloadGate = new Promise<void>((resolve) => {
+      finishReload = resolve;
+    });
+    let reloadHandled: Promise<void> | undefined;
+    const deferReload = (route: import("playwright").Route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      reloadHandled = (async () => {
+        const response = await route.fetch();
+        await reloadGate;
+        await route.fulfill({ response });
+      })();
+      return reloadHandled;
+    };
+    await page.route("**/api/account", deferReload);
     await page
       .getByRole("button", { name: "Save limits", exact: true })
       .click();
-    assert.equal((await saved).status(), 200);
+    try {
+      assert.equal((await saved).status(), 200);
+      assert.equal(
+        await page
+          .getByRole("spinbutton", { name: "Monthly minutes", exact: true })
+          .isDisabled(),
+        true,
+      );
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Save limits", exact: true })
+          .isDisabled(),
+        true,
+      );
+    } finally {
+      finishReload();
+      await reloadHandled;
+      await page.unroute("**/api/account", deferReload);
+    }
     assert.equal((await reloaded).status(), 200);
     await page.waitForFunction((expected) => {
       const input =
@@ -1551,8 +1585,14 @@ async function verify() {
   console.log(
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
-  await verifyApiTokenJourney({ origin, pool, context: signedInContext });
-  await verifyNamedKeys({ origin, pool, context: signedInContext });
+  // Each journey owns distinct accounts, contexts, provider fixtures and receipts.
+  // Await both cleanup paths before the shared browser and database pool close.
+  const journeys = await Promise.allSettled([
+    verifyApiTokenJourney({ origin, pool, context: signedInContext }),
+    verifyNamedKeys({ origin, pool, context: signedInContext }),
+  ]);
+  for (const journey of journeys)
+    if (journey.status === "rejected") throw journey.reason;
 }
 try {
   await verify();

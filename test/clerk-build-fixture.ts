@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+export function clerkBuildFixture(
+  directory = ".",
+  checkedBuild = process.env.LUX_CI_PRODUCTION_BUILD === "true",
+) {
+  const publishableKey: string = checkedBuild
+    ? JSON.parse(readFileSync(resolve(directory, "next-build.json"), "utf8"))
+        .publicConfiguration?.clerkPublishableKey
+    : "pk_live_Y2xlcmsubHV4LnRlc3Qk";
+  assert.equal(
+    typeof publishableKey,
+    "string",
+    "The checked build must record its public Clerk key.",
+  );
+  const encoded = /^pk_(?:live|test)_([A-Za-z0-9+/=_-]+)$/.exec(
+    publishableKey,
+  )?.[1];
+  assert(encoded, "Invalid public Clerk build configuration.");
+  const frontend = Buffer.from(encoded, "base64").toString("utf8");
+  assert(frontend.endsWith("$"));
+  const host = frontend.slice(0, -1);
+  assert.match(host, /^[a-z0-9.-]+$/i);
+  return { publishableKey, issuer: `https://${host}` };
+}

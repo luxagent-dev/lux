@@ -19,6 +19,7 @@ import {
 } from "../src/github-deployments.ts";
 import { seal } from "../src/secrets.ts";
 import { missingServices } from "../src/hosted-runs.ts";
+import { reviewGithub } from "../src/reviews.ts";
 
 const initialEnvironment = { ...process.env };
 const initialFetch = globalThis.fetch;
@@ -158,6 +159,7 @@ test(
     let repositoryAccessible = false;
     let activeToken = "user-token";
     let refreshCount = 0;
+    let reviewPages = false;
     globalThis.fetch = async (input, init) => {
       const target = String(input);
       if (target.startsWith("https://api.openai.com/"))
@@ -181,9 +183,17 @@ test(
       );
       if (target.includes("/user/installations/12/repositories?"))
         return Response.json({
-          total_count: repositoryAccessible ? 1 : 0,
+          total_count: reviewPages ? 101 : repositoryAccessible ? 1 : 0,
           repositories: repositoryAccessible
-            ? [{ id: 34, full_name: "example/site" }]
+            ? [
+                {
+                  id: 34,
+                  full_name:
+                    reviewPages && !target.endsWith("page=2")
+                      ? "example/other"
+                      : "example/site",
+                },
+              ]
             : [],
         });
       if (target.endsWith("/repos/example/site"))
@@ -235,6 +245,51 @@ test(
       );
       await installationRepositories(store, 12, 1);
       assert.equal(refreshCount, 1);
+      // Request-scoped reuse must retain repository membership, token refresh,
+      // owner isolation and deletion guards, including a match on a later page.
+      reviewPages = true;
+      const query = PostgresStore.prototype.query;
+      let tokenReads = 0;
+      const tracking = t.mock.method(
+        PostgresStore.prototype,
+        "query",
+        function (this: PostgresStore, sql: string, values: unknown[] = []) {
+          if (sql.includes("SELECT access_box,refresh_box,expires_at"))
+            tokenReads++;
+          return query.call(this, sql, values);
+        },
+      );
+      try {
+        assert.equal(
+          (
+            await reviewGithub(store, {
+              installationId: 12,
+              repository: "example/site",
+            })
+          ).token,
+          activeToken,
+        );
+        assert.equal(tokenReads, 1);
+        await assert.rejects(
+          () =>
+            reviewGithub(other, {
+              installationId: 12,
+              repository: "example/site",
+            }),
+          /Connect this GitHub installation/,
+        );
+        await assert.rejects(
+          () =>
+            reviewGithub(store, {
+              installationId: 12,
+              repository: "example/missing",
+            }),
+          /Choose a repository/,
+        );
+      } finally {
+        tracking.mock.restore();
+        reviewPages = false;
+      }
       await installationRepositories(store, 12, 1);
       assert.equal(refreshCount, 1);
       const rules = (await deploymentSettings(store)).rules;

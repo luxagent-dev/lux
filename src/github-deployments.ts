@@ -369,6 +369,15 @@ export async function installationRepositories(
   page: number,
 ) {
   const token = await userAccessToken(store, installationId);
+  return installationRepositoryPage(token, installationId, page);
+}
+
+// Reuse an already-authorized token only within the current operation.
+export async function installationRepositoryPage(
+  token: string,
+  installationId: number,
+  page: number,
+) {
   const result = await github<{
     total_count: number;
     repositories: { id: number; full_name: string }[];

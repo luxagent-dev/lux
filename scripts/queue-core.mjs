@@ -11,7 +11,7 @@ import {
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
 /** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,testNotCreated?:boolean,estimatedMicros?:number,error?:string}} Acceptance */
-/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,requestedAt?:string,requestTimeSource?:string,acceptanceReservedMicros?:number,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
+/** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,requestedAt?:string,requestTimeSource?:string,acceptanceReservedMicros?:number,liveAcceptance?:boolean,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
 /** @typedef {{number:number,head:string,phase:string,queuedAt:string,requestedAt?:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
@@ -25,10 +25,15 @@ export class Queue {
   constructor(
     cloud,
     state,
-    { batchOnly = false, acceptanceAllowanceCents = "" } = {},
+    {
+      batchOnly = false,
+      acceptanceAllowanceCents = "",
+      liveAcceptance = true,
+    } = {},
   ) {
     this.batchOnly = batchOnly;
     this.acceptanceAllowanceCents = acceptanceAllowanceCents;
+    this.liveAcceptance = liveAcceptance;
     this.cloud = cloud;
     this.state = state;
   }
@@ -209,6 +214,7 @@ export class Queue {
       this.batchOnly &&
       batchReleaseAdmission(this.state, {
         QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: this.acceptanceAllowanceCents,
+        QUEUE_LIVE_ACCEPTANCE_ENABLED: String(this.liveAcceptance),
       }).state === "held"
     )
       return null;
@@ -250,9 +256,14 @@ export class Queue {
       mainSha: last.mainSha,
       tree: last.candidate.tree,
       integrationRunId: last.integrationRunId,
+      liveAcceptance: this.liveAcceptance,
       ...(last.devSha ? { devSha: last.devSha } : {}),
       ...(this.batchOnly
-        ? { acceptanceReservedMicros: acceptanceRunLimitMicros }
+        ? {
+            acceptanceReservedMicros: this.liveAcceptance
+              ? acceptanceRunLimitMicros
+              : 0,
+          }
         : {}),
       prs: selected.map((e) => e.number),
       heads: selected.map((e) => e.head),
@@ -422,7 +433,9 @@ export class Queue {
         await this.notify(
           entry,
           "verified",
-          "Production deployment, billing, and cleanup passed.",
+          release.liveAcceptance === false
+            ? "Production deployment and canonical HTTP check passed. Paid live acceptance was not requested."
+            : "Production deployment, billing, and cleanup passed.",
         );
   }
 }

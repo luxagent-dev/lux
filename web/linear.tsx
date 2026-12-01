@@ -47,7 +47,7 @@ export function LinearConnection({ request }: { request: RequestFn }) {
         <h3>Linear</h3>
         <p>
           {status?.connected
-            ? `Connected to ${status.workspace}. Create or link issues from confirmed findings.`
+            ? `Connected to ${status.workspace}.`
             : status
               ? "Not connected. Create or link issues from confirmed findings."
               : error
@@ -75,10 +75,12 @@ export function LinearConnection({ request }: { request: RequestFn }) {
           </Button>
         )}
       </div>
-      <p className="hint">
-        Lux asks for read access and permission to create issues. It checks for
-        matches only when you open a finding.
-      </p>
+      {!status?.connected ? (
+        <p className="hint">
+          Lux asks for read access and permission to create issues. It checks
+          for matches only when you open a finding.
+        </p>
+      ) : null}
       {error ? (
         <p className="form-error" role="alert">
           {error}

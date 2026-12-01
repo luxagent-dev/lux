@@ -234,6 +234,15 @@ jobs:
         include:
           - suite: runtime
             shard: 0
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ vars.LUX_CI_RELEASE_TIMEOUT_OVERRIDE == 'true' && 15 || 10 }}
+    env: *validation-env
+    steps: *validation-steps
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - suite: browser
             shard: 1
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}

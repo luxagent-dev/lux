@@ -249,6 +249,11 @@ export async function listFindingQueue(
       )
     : { rows: [] };
   const recorded = new Set(recordingEvidence.rows.map((r) => r.id));
+  const observationCounts = new Map<string, number>();
+  for (const finding of relatedFindings) {
+    const root = finding.duplicateOf || finding.id;
+    observationCounts.set(root, (observationCounts.get(root) || 0) + 1);
+  }
   return {
     items: pageFindings.map((rawFinding) => {
       const finding = resolvedById.get(rawFinding.id) || rawFinding;
@@ -256,11 +261,8 @@ export async function listFindingQueue(
         ...presentFinding(finding, reader),
         hasRecording: finding.evidenceIds.some((id) => recorded.has(id)),
         projectName: projectNames.get(finding.projectId) || "Removed project",
-        observationCount: relatedFindings.filter(
-          (item) =>
-            (item.duplicateOf || item.id) ===
-            (finding.duplicateOf || finding.id),
-        ).length,
+        observationCount:
+          observationCounts.get(finding.duplicateOf || finding.id) || 0,
         priority: finding.priority || "normal",
         queueState: finding.queueState || "triage",
       };
@@ -283,8 +285,10 @@ export async function updateFindingQueue(
   return store.transaction(async () => {
     await lockWorkspace(store);
     const rawFinding = await store.get("finding", id);
-    const findings = await store.list("finding");
-    const runs = await store.list("run");
+    const { findings, runs } = await store.findingHistory(
+      rawFinding.projectId,
+      [rawFinding.duplicateOf || rawFinding.id],
+    );
     const finding =
       findingResolutions(findings, runs).find((item) => item.id === id) ||
       rawFinding;
@@ -417,7 +421,9 @@ export async function findingNotifications(
     `SELECT n.id,n.owner AS "workspaceOwner",n.finding_id AS "findingId",n.actor_user_id AS "actorUserId",n.kind,
        n.created_at AS "createdAt",n.read_at AS "readAt",f.data->>'title' AS title
      FROM lux_finding_notifications n JOIN lux_records f ON f.owner=n.owner AND f.kind='finding' AND f.id=n.finding_id
-     WHERE n.owner=$1 AND n.recipient_user_id=$2 ORDER BY n.created_at DESC LIMIT 100`,
+     WHERE n.recipient_user_id=$2 AND n.owner IN (
+       SELECT $1::text UNION SELECT owner FROM lux_finding_team_members WHERE user_id=$2
+     ) ORDER BY n.created_at DESC LIMIT 100`,
     [store.owner, userId],
   );
   return result.rows;

@@ -1,17 +1,29 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { checkPage } from "./ui-audit.ts";
 
-// Browser failures: initial or expired session stays on an API error; redirect
-// loses the review path, query or hash; non-JSON 401 misses recovery; permission
-// and service errors incorrectly redirect. The sign-in form is not exercised.
+// Failures: JSON/plain 401 has no recovery; path/query/hash is lost; a second
+// request escapes after expiry; a modal hides the link; 403/500 expires a valid
+// session; the compact link clips, loses focus or misses its touch target.
 const directory = await mkdtemp(join(tmpdir(), "lux-session-expiry-"));
 const app = await createLux({ directory, port: 0, worker: false });
-const output = "test-results/session-expiry";
+const project = app.store.insert(
+  "project",
+  projectSchema.parse({ origin: "https://shop.example.test" }),
+);
+app.store.insert(
+  "agent",
+  agentSchema.parse({ projectId: project.id, name: "Checkout recovery" }),
+);
+const output =
+  process.env.LUX_SESSION_ARTIFACTS || "test-results/session-expiry";
 await mkdir(output, { recursive: true });
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch();
 const results: unknown[] = [];
 try {
@@ -24,20 +36,78 @@ try {
         viewport,
         colorScheme,
         deviceScaleFactor: 2,
+        reducedMotion: "reduce",
       });
       const page = await context.newPage();
-      const destination = "/reviews/gholtzap/lux?tab=activity";
-      // Intercept only the destination document. This checks navigation, not
-      // Clerk's hosted form or authentication after the redirect.
+      page.setDefaultTimeout(10000);
+      await page.addInitScript(
+        (theme) =>
+          document.addEventListener("DOMContentLoaded", () => {
+            document.documentElement.dataset.mode = theme;
+            document.documentElement.style.colorScheme = theme;
+          }),
+        colorScheme,
+      );
       await page.route("**/sign-in?**", (route) =>
         route.fulfill({
-          status: 200,
           contentType: "text/html",
           body: "<title>Sign-in navigation fixture</title>",
         }),
       );
+      const verify = async (destination: string, name: string) => {
+        const banner = page.locator("#notice.session-notice");
+        const link = banner.getByRole("link", { name: "Sign in", exact: true });
+        await link.waitFor();
+        await page.waitForTimeout(1800);
+        assert.equal(
+          new URL(page.url()).pathname,
+          new URL(destination, app.origin).pathname,
+        );
+        const bounds = (await banner.boundingBox())!;
+        const text = (await banner
+          .locator(".session-notice-message")
+          .boundingBox())!;
+        assert.equal(bounds.height, 44);
+        assert(
+          Math.abs(bounds.x + bounds.width / 2 - text.x - text.width / 2) < 1,
+        );
+        assert(
+          Math.abs(bounds.y + bounds.height / 2 - text.y - text.height / 2) < 1,
+        );
+        assert.equal(
+          await link.evaluate(
+            (element) => getComputedStyle(element).textDecorationLine,
+          ),
+          "underline",
+        );
+        assert((await link.boundingBox())!.height >= 44);
+        assert.equal(
+          new URL(
+            (await link.getAttribute("href"))!,
+            app.origin,
+          ).searchParams.get("redirect_url"),
+          destination,
+        );
+        await link.focus();
+        assert(
+          await link.evaluate((element) => element === document.activeElement),
+        );
+        const report = await checkPage(page, policy);
+        assert.deepEqual(report.findings, []);
+        await page.screenshot({
+          path: `${output}/${viewport.width}-${colorScheme}-${name}.png`,
+        });
+        results.push({ viewport, colorScheme, name, bounds, text, report });
+        await link.click();
+        await page.waitForURL((url) => url.pathname === "/sign-in");
+        assert.equal(
+          new URL(page.url()).searchParams.get("redirect_url"),
+          destination,
+        );
+      };
+      const destination = "/reviews/gholtzap/lux?tab=activity";
       for (const json of [true, false]) {
-        await page.route("**/api/state", (route) =>
+        await page.route("**/api/state*", (route) =>
           route.fulfill({
             status: 401,
             contentType: json ? "application/json" : "text/plain",
@@ -47,89 +117,59 @@ try {
           }),
         );
         await page.goto(app.origin + destination);
-        await page.waitForURL((url) => url.pathname === "/sign-in", {
-          timeout: 5000,
-        });
-        assert.equal(
-          new URL(page.url()).searchParams.get("redirect_url"),
-          destination,
-        );
-        results.push({
-          viewport,
-          colorScheme,
-          input: json ? "JSON 401" : "plain 401",
-          destination: page.url(),
-        });
-        await page.unroute("**/api/state");
+        await verify(destination, json ? "initial-json" : "initial-plain");
+        await page.unroute("**/api/state*");
       }
-      const hashDestination =
-        "/?from=notification#run/33333333-3333-4333-8333-333333333333";
-      await page.route("**/api/state", (route) =>
-        route.fulfill({
-          status: 401,
-          contentType: "application/json",
-          body: JSON.stringify({ error: "Sign in to continue." }),
-        }),
-      );
-      await page.goto(app.origin + hashDestination);
-      await page.waitForURL((url) => url.pathname === "/sign-in", {
-        timeout: 5000,
-      });
-      assert.equal(
-        new URL(page.url()).searchParams.get("redirect_url"),
-        hashDestination,
-      );
-      results.push({
-        viewport,
-        colorScheme,
-        input: "hash route session expired",
-        destination: page.url(),
-      });
-      await page.unroute("**/api/state");
+      for (const modal of [false, true]) {
+        const target = "/?from=notification#agents";
+        await page.goto(app.origin + target);
+        await page
+          .getByRole("link", { name: "Checkout recovery", exact: true })
+          .waitFor();
+        if (modal) {
+          await page.locator("#new-agent").click();
+          await page.getByRole("dialog").waitFor();
+        }
+        let reads = 0;
+        await page.route("**/api/state*", (route) => {
+          reads++;
+          return route.fulfill({
+            status: 401,
+            json: { error: "Sign in to continue." },
+          });
+        });
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await page.locator("#notice.session-notice").waitFor();
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+        await page.waitForTimeout(1800);
+        assert(
+          await page
+            .locator("#new-agent")
+            .evaluate((element) => Boolean(element.closest("[inert]"))),
+        );
+        const previous = reads;
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await page.waitForTimeout(100);
+        assert.equal(reads, previous);
+        await verify(target, modal ? "expired-modal" : "expired");
+        await page.unroute("**/api/state*");
+      }
       for (const status of [403, 500]) {
         const message =
           status === 403 ? "You do not have access." : "Service unavailable.";
-        await page.route("**/api/state", (route) =>
-          route.fulfill({
-            status,
-            contentType: "application/json",
-            body: JSON.stringify({ error: message }),
-          }),
+        await page.route("**/api/state*", (route) =>
+          route.fulfill({ status, json: { error: message } }),
         );
         await page.goto(app.origin + destination);
         await page.getByText(message, { exact: true }).waitFor();
+        assert.equal(await page.locator(".session-notice").count(), 0);
         assert.equal(new URL(page.url()).pathname, "/reviews/gholtzap/lux");
-        results.push({
-          viewport,
-          colorScheme,
-          input: status,
-          remainedOnReviewPage: true,
-        });
-        await page.unroute("**/api/state");
+        await page.unroute("**/api/state*");
       }
-      // Start on the authenticated workspace, then let a later review request
-      // discover the expired session. No write or retry is needed to recover.
-      await page.route("**/api/reviews", (route) =>
-        route.fulfill({
-          status: 401,
-          contentType: "application/json",
-          body: JSON.stringify({ error: "Sign in to continue." }),
-        }),
-      );
-      await page.goto(app.origin + destination);
-      await page.waitForURL((url) => url.pathname === "/sign-in", {
-        timeout: 5000,
-      });
-      assert.equal(
-        new URL(page.url()).searchParams.get("redirect_url"),
-        destination,
-      );
-      results.push({
-        viewport,
-        colorScheme,
-        input: "review API session expired",
-        destination: page.url(),
-      });
       await context.close();
     }
   }
@@ -137,10 +177,11 @@ try {
     join(output, "receipt.json"),
     JSON.stringify(
       {
+        passed: true,
         scenario:
-          "Workspace API authentication failures navigate to sign-in and preserve the full destination.",
+          "Compact linked session recovery preserves the destination, blocks authenticated controls and requests, and handles initial or expired sessions.",
         fixtures:
-          "Synthetic API responses and an intercepted sign-in destination; no external auth, paid models or writes.",
+          "Synthetic API responses and intercepted sign-in document; no external auth or paid runs.",
         results,
       },
       null,
