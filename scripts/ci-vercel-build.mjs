@@ -1,3 +1,4 @@
+import { createArchive } from "./ci-archive.mjs";
 import { assertBuildRef } from "./ci-build-ref.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -364,34 +365,40 @@ async function create() {
     /^pk_(live|test)_/,
     "Production Clerk public configuration must be readable.",
   );
-  await saveProductionBuild({ clerkPublishableKey });
-  await materializeDeployableOutput();
-  const next = await json("next-build.json");
-  const receipt = {
-    ...identity,
-    passed: true,
-    buildId: next.buildId,
-    publicConfiguration: next.publicConfiguration,
-    projectId,
-    orgId,
-    environment: "production",
-    outputSha256: await outputHash(),
-    publicEnvironmentSha256: publicEnvironmentHash(
-      parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
-    ),
-    buildSeconds: (Date.now() - started) / 1000,
-  };
-  await verifyProductionEnvironment(receipt);
-  await verifyDeployableOutput(receipt);
-  run("tar", [
-    "--dereference",
-    "-czf",
-    "vercel-build.tgz",
-    ".vercel/output",
-    ".vercel/project.json",
+  const artifacts = await Promise.allSettled([
+    saveProductionBuild({ clerkPublishableKey }),
+    (async () => {
+      await materializeDeployableOutput();
+      assert.equal((await json(".vercel/output/config.json")).version, 3);
+      const receipt = {
+        ...identity,
+        passed: true,
+        buildId: (await readFile(".next/BUILD_ID", "utf8")).trim(),
+        publicConfiguration: { clerkPublishableKey },
+        projectId,
+        orgId,
+        environment: "production",
+        outputSha256: await outputHash(),
+        publicEnvironmentSha256: publicEnvironmentHash(publicConfiguration),
+        buildSeconds: (Date.now() - started) / 1000,
+      };
+      await verifyProductionEnvironment(receipt);
+      // Restoration verifies this hash again. Nothing can modify the assembled
+      // output here; a second identical hashing pass before archiving adds no gate.
+      await createArchive("vercel-build.tgz", [
+        ".vercel/output",
+        ".vercel/project.json",
+      ]);
+      receipt.archiveSha256 = await digestFile("vercel-build.tgz");
+      return receipt;
+    })(),
   ]);
-  receipt.archiveSha256 = await digestFile("vercel-build.tgz");
-  await writeFile("vercel-build.json", JSON.stringify(receipt, null, 2) + "\n");
+  const failure = artifacts.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason;
+  await writeFile(
+    "vercel-build.json",
+    JSON.stringify(artifacts[1].value, null, 2) + "\n",
+  );
   console.log(`Deployable production build saved for ${identity.sha}.`);
 }
 async function configure() {

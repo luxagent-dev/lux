@@ -9,7 +9,7 @@ import {
 import { globSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
-import { caseTasks } from "./test-cases.mjs";
+import { caseTasks, caseDurations } from "./test-cases.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 
@@ -39,12 +39,7 @@ export function partitionPlan(inventory, counts = partitionCounts) {
   for (const suite of ["unit", "browser", "hosted"]) {
     assert(inventory[suite]?.length, `Empty ${suite} inventory.`);
     const tasks = caseTasks(suite, inventory[suite]);
-    const duration = Object.fromEntries(
-      tasks.map((task) => [
-        task.id,
-        (estimates[suite]?.[task.file] || 1000) * task.weight,
-      ]),
-    );
+    const duration = caseDurations(tasks, estimates[suite]);
     const groups = balancedTestShards(
       tasks.map((task) => task.id),
       duration,

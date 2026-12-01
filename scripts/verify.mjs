@@ -186,30 +186,46 @@ async function sequence(list) {
     await run(command);
   }
 }
+async function checkedApplication() {
+  if (process.env.LUX_CI_WAIT_FOR_BUILD === "true")
+    await sequence([
+      ["node", ["scripts/ci-artifact.mjs", "app"]],
+      ["node", ["scripts/ci-production-build.mjs", "restore"]],
+    ]);
+  if (failureCode) throw Error("Checked application preparation failed.");
+  return reuseProductionBuild();
+}
 async function workerLane(prerequisite) {
   if (process.env.LUX_CI_IMAGE_REGISTRY === "true") {
-    await run(
-      ["node", ["scripts/ci-images.mjs", "load-worker"]],
-      "test-results/worker-build.log",
-    );
-    if (!failureCode && suite !== "services") {
-      const image = execFileSync(
-        engine,
-        [
-          "image",
-          "inspect",
-          "--format",
-          "{{.Id}}",
-          process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
-        ],
-        { encoding: "utf8" },
-      ).trim();
-      await run([
-        "node",
-        ["test/local-infrastructure.ts"],
-        { LUX_RUNTIME: "local", LUX_WORKER_IMAGE: image },
-      ]);
-    }
+    await Promise.all([
+      suite === "services" ? checkedApplication() : Promise.resolve(),
+      (async () => {
+        if (process.env.LUX_CI_WAIT_FOR_WORKER === "true")
+          await run(["node", ["scripts/ci-artifact.mjs", "worker"]]);
+        await run(
+          ["node", ["scripts/ci-images.mjs", "load-worker"]],
+          "test-results/worker-build.log",
+        );
+        if (!failureCode && suite !== "services") {
+          const image = execFileSync(
+            engine,
+            [
+              "image",
+              "inspect",
+              "--format",
+              "{{.Id}}",
+              process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
+            ],
+            { encoding: "utf8" },
+          ).trim();
+          await run([
+            "node",
+            ["test/local-infrastructure.ts"],
+            { LUX_RUNTIME: "local", LUX_WORKER_IMAGE: image },
+          ]);
+        }
+      })(),
+    ]);
     return;
   }
   let cached = false;
@@ -314,7 +330,7 @@ try {
     if (suite === "hosted") {
       const prepared =
         process.env.LUX_CI_PRODUCTION_BUILD === "true"
-          ? reuseProductionBuild()
+          ? checkedApplication()
           : run(hosted[0]);
       lanes.push(prepared.then(() => sequence(hosted.slice(1))));
     }
@@ -323,7 +339,7 @@ try {
     if (["all", "core", "runtime"].includes(suite)) {
       const productionBuild =
         process.env.LUX_CI_PRODUCTION_BUILD === "true"
-          ? reuseProductionBuild().then((receipt) => {
+          ? checkedApplication().then((receipt) => {
               stages.push({
                 command: "checked-production-build",
                 args: [],

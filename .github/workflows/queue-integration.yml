@@ -97,8 +97,8 @@ jobs:
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .next/cache
-          key: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
-          restore-keys: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-
+          key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
+          restore-keys: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-
         id: next-cache
         if: inputs.cold_cache != true
       - name: Build the exact production application before test fanout
@@ -112,8 +112,8 @@ jobs:
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .next/cache
-          key: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
-        if: github.ref == 'refs/heads/main' && steps.next-cache.outputs.cache-hit != 'true'
+          key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
+        if: (github.ref == 'refs/heads/main' || (inputs.diagnostic && startsWith(github.ref, 'refs/heads/ci/diagnostic/'))) && steps.next-cache.outputs.cache-hit != 'true'
       - run: node scripts/ci-release-contract.mjs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
@@ -122,6 +122,7 @@ jobs:
             next-build.tgz
             next-build.json
           retention-days: 1
+          compression-level: 0
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: queue-deployable-${{ inputs.candidate }}
@@ -129,6 +130,7 @@ jobs:
             vercel-build.tgz
             vercel-build.json
           retention-days: 3
+          compression-level: 0
       - run: node scripts/ci-partitions.mjs receipt prepare 1
         if: always()
         env:
@@ -150,6 +152,7 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   unit:
     strategy:
@@ -212,6 +215,7 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   browser:
     strategy:
@@ -274,9 +278,9 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   hosted:
-    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -301,6 +305,7 @@ jobs:
       LUX_TEST_SHARDS: "3"
       LUX_TEST_CONCURRENCY: "2"
       LUX_CI_PRODUCTION_BUILD: "true"
+      LUX_CI_WAIT_FOR_BUILD: "true"
     steps:
       - *a1
       - *a2
@@ -310,9 +315,6 @@ jobs:
           mode: services
       - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
-      - run: |-
-          gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-app-${{ inputs.candidate }}"
-          node scripts/ci-production-build.mjs restore
       - run: node scripts/local.ts test-hosted
       - run: bun run local:stop
         if: always()
@@ -339,6 +341,7 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   images:
     permissions:
@@ -399,9 +402,9 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   test:
-    needs: images
     permissions:
       contents: read
       actions: read
@@ -441,6 +444,7 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_CASE: ${{ matrix.case }}
+      LUX_CI_WAIT_FOR_WORKER: "true"
     steps:
       - *a1
       - *a2
@@ -450,7 +454,6 @@ jobs:
           mode: services
       - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
-      - run: gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-image-worker-${{ inputs.candidate }}"
       - run: node scripts/local.ts test-worker
       - run: bun run local:stop
         if: always()
@@ -477,18 +480,29 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   local:
-    needs:
-      - prepare
-      - images
     permissions:
       contents: read
       actions: read
       packages: read
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
-    env: *a4
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: ${{ inputs.cold_cache }}
+      LUX_CI_DIAGNOSTIC: ${{ inputs.diagnostic }}
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ inputs.candidate }}
+      VALIDATE_MAIN: ${{ inputs.validate_main }}
+      QUEUE_ATTEMPT: ${{ inputs.attempt }}
+      LUX_CI_PRODUCTION_BUILD: "true"
+      LUX_CI_WAIT_FOR_BUILD: "true"
+      LUX_CI_WAIT_FOR_WORKER: "true"
     steps:
       - *a1
       - *a2
@@ -498,10 +512,6 @@ jobs:
           mode: services
       - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
-      - run: |-
-          gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-app-${{ inputs.candidate }}"
-          gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-image-worker-${{ inputs.candidate }}"
-          node scripts/ci-production-build.mjs restore
       - run: node scripts/local.ts test-services
       - run: bun run local:stop
         if: always()
@@ -528,6 +538,7 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   contracts:
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
@@ -565,6 +576,7 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   security:
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
@@ -598,6 +610,7 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+          compression-level: 0
         if: always()
   gate:
     needs:

@@ -404,8 +404,10 @@ test("production integration requires every partition before issuing its source 
   );
   assert.equal(jobs.unit.needs, undefined);
   assert.equal(jobs.browser.needs, undefined);
-  assert.equal(jobs.hosted.needs, "prepare");
-  assert.equal(jobs.test.needs, "images");
+  assert.equal(jobs.hosted.needs, undefined);
+  assert.equal(jobs.hosted.env.LUX_CI_WAIT_FOR_BUILD, "true");
+  assert.equal(jobs.test.needs, undefined);
+  assert.equal(jobs.test.env.LUX_CI_WAIT_FOR_WORKER, "true");
   assert.deepEqual(jobs.unit.strategy.matrix.shard, [1, 2, 3, 4]);
   assert.deepEqual(
     jobs.browser.strategy.matrix.shard,

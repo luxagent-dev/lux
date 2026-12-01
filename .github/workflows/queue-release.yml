@@ -1,6 +1,6 @@
 name: Queued production release
 on:
-  workflow_dispatch:
+  workflow_dispatch: null
 concurrency:
   group: lux-production
   queue: max
@@ -107,8 +107,16 @@ jobs:
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
+      - name: Restore the checked Discord image
+        id: images
+        if: steps.recover.outputs.completed != 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
+        working-directory: source
+        run: node ../control/scripts/release-discord.mjs restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLY_APP: ${{ secrets.FLY_APP }}
       - name: Install the checked service dependencies
-        if: steps.recover.outputs.recovered != 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
+        if: steps.recover.outputs.completed != 'true' && (needs.select.outputs.liveAcceptance != 'false' || (vars.LUX_BATCH_RELEASE_ENABLED == 'true' && steps.images.outputs.checked-image != 'true'))
         working-directory: source
         run: bun install --frozen-lockfile --ignore-scripts
         env:
@@ -126,6 +134,7 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          LUX_RELEASE_CHECKED_IMAGES: ${{ steps.images.outputs.checked-image }}
       - name: Promote the selected production build
         if: steps.recover.outputs.completed != 'true'
         working-directory: source
@@ -182,7 +191,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
   finish:
-    needs: [select, deploy]
+    needs:
+      - select
+      - deploy
     if: always() && needs.select.outputs.selected == 'true'
     runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5

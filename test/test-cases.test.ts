@@ -72,3 +72,21 @@ test("hosted cases own admin, public, customer, history, token and all six named
     1,
   );
 });
+
+// A case's measured duration must replace its old fraction of the monolithic
+// file; both the workflow plan and executable runner use this same weighting.
+test("recorded case timings override file fractions and unknown cases stay balanced", async () => {
+  const { caseDurations } = await import("../scripts/test-cases.mjs");
+  const tasks = caseTasks("browser", [
+    "test/review-browser.ts",
+    "test/new-browser.ts",
+  ]);
+  const first = tasks[0]!;
+  const durations = caseDurations(tasks, {
+    "test/review-browser.ts": 4000,
+    [first.id]: 2000,
+  });
+  assert.equal(durations[first.id], 2000);
+  assert.equal(durations[tasks[1]!.id], 1000);
+  assert(durations["test/new-browser.ts"] >= 1000);
+});

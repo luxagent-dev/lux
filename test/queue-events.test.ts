@@ -49,5 +49,21 @@ test("only events that can advance an active release enter queue control", () =>
   );
   for (const name of ["Queue integration", "Queued production release"])
     assert(controlsQueue("workflow_run", { workflow_run: { name } }));
+  assert(
+    !controlsQueue("pull_request_target", {
+      action: "closed",
+      pull_request: { ...pull, state: "closed", merged: true },
+    }),
+  );
+  assert(
+    controlsQueue("workflow_run", {
+      workflow_run: {
+        name: "Check",
+        event: "push",
+        head_branch: "main",
+        pull_requests: [],
+      },
+    }),
+  );
   assert(controlsQueue("workflow_dispatch", {}));
 });

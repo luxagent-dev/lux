@@ -34,8 +34,12 @@ test("independent validation starts before production artifacts and cannot omit 
   );
   for (const name of ["unit", "browser", "contracts", "images", "security"])
     assert.equal(jobs[name].needs, undefined);
-  assert.equal(jobs.hosted.needs, "prepare");
-  assert.deepEqual(jobs.local.needs, ["prepare", "images"]);
+  assert.equal(jobs.hosted.needs, undefined);
+  assert.equal(jobs.hosted.env.LUX_CI_WAIT_FOR_BUILD, "true");
+  assert.equal(jobs.local.needs, undefined);
+  assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_BUILD, "true");
+  assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_WORKER, "true");
+  assert.equal(jobs.local.env.LUX_CI_PRODUCTION_BUILD, "true");
   for (const name of [
     "unit",
     "browser",

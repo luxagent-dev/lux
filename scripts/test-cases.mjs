@@ -60,6 +60,24 @@ export function caseTasks(kind, files) {
   });
 }
 
+export function caseDurations(tasks, measured = {}) {
+  const valid = (value) => Number.isFinite(value) && value > 0;
+  const known = Object.values(measured)
+    .filter(valid)
+    .sort((a, b) => a - b);
+  const fallback = known[Math.floor(known.length / 2)] || 1000;
+  return Object.fromEntries(
+    tasks.map((task) => [
+      task.id,
+      valid(measured[task.id])
+        ? measured[task.id]
+        : valid(measured[task.file])
+          ? measured[task.file] * task.weight
+          : fallback,
+    ]),
+  );
+}
+
 export function verifyCaseCoverage(expected, receipts, sourceSha) {
   const ids = expected.map((task) => task.id);
   assert.equal(new Set(ids).size, ids.length, "Duplicate expected case.");

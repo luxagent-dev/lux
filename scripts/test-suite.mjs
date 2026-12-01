@@ -1,6 +1,6 @@
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
-import { caseTasks, caseWrappers } from "./test-cases.mjs";
+import { caseTasks, caseWrappers, caseDurations } from "./test-cases.mjs";
 import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
@@ -55,6 +55,10 @@ let tasks = casesEnabled
   ? caseTasks(kind, files)
   : files.map((file) => ({ id: file, file, values: {}, weight: 1 }));
 const taskInventory = tasks.map((task) => task.id);
+const taskDurations = caseDurations(
+  tasks,
+  estimates[kind === "browser-unit" ? "browser" : kind],
+);
 let shard = null;
 if (
   process.env.LUX_TEST_SHARD ||
@@ -70,16 +74,10 @@ if (
     Number.isInteger(index) && index >= 1 && index <= count,
     "Invalid browser shard.",
   );
-  const durations = Object.fromEntries(
-    tasks.map((task) => [
-      task.id,
-      (estimates[kind]?.[task.file] || 1000) * task.weight,
-    ]),
-  );
   const selected = new Set(
     balancedTestShards(
       tasks.map((task) => task.id),
-      durations,
+      taskDurations,
       count,
     )[index - 1],
   );
@@ -98,12 +96,7 @@ const seed = Number(
 let randomState = seed;
 const executableFiles = await caseWrappers(tasks);
 const executionDurations = Object.fromEntries(
-  executableFiles.map((file, index) => [
-    file,
-    (estimates[kind === "browser-unit" ? "browser" : kind]?.[
-      tasks[index].file
-    ] || 1000) * tasks[index].weight,
-  ]),
+  executableFiles.map((file, index) => [file, taskDurations[tasks[index].id]]),
 );
 let orderedFiles = [...executableFiles];
 for (let index = orderedFiles.length - 1; index > 0; index--) {
@@ -132,6 +125,8 @@ for (const key of [
   "LUX_BROWSER_SHARDS",
   "LUX_CI_CASES",
   "LUX_CI_IMAGE_REGISTRY",
+  "LUX_CI_WAIT_FOR_BUILD",
+  "LUX_CI_WAIT_FOR_WORKER",
   "LUX_CI_COLD_CACHE",
   "LUX_CI_DIAGNOSTIC",
 ])
