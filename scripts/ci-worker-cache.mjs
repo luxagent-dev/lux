@@ -240,7 +240,17 @@ async function loadWorkerCache(tag) {
   await validateWorkerCache(state, state.expected, state.archive);
   const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
   assert.equal(engine, "podman");
-  execute(engine, ["load", "--input", state.archive], { stdio: "inherit" });
+  try {
+    execute(engine, ["load", "--input", state.archive], { stdio: "inherit" });
+  } catch (error) {
+    // Podman can finish successfully while Node's synchronous deadline fires.
+    // A zero exit alone is insufficient: the exact image must pass every
+    // identity check below before it can be used or marked loaded.
+    if (error.code !== "ETIMEDOUT" || error.status !== 0) throw error;
+    console.warn(
+      "Podman load exited zero at its deadline; verifying the exact cached image.",
+    );
+  }
   const [image] = JSON.parse(
     execute(engine, ["image", "inspect", state.receipt.workerId]),
   );

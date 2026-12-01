@@ -231,6 +231,69 @@ if(a[0]==='build'){const recipe=a[a.indexOf('-f')+1];if(recipe==='-')throw Error
       "loaded",
     );
     await assert.rejects(readFile(archive));
+
+    // Node can report ETIMEDOUT after Podman exits zero. Continue only when the
+    // exact image really exists and passes the unchanged identity checks.
+    const originalState = {
+      ...JSON.parse(
+        await readFile(join(root, "test-results/ci-worker-cache.json"), "utf8"),
+      ),
+      state: "validated",
+    };
+    const hook = join(root, "load-result.mjs");
+    await writeFile(
+      hook,
+      `import{createRequire,syncBuiltinESMExports}from'node:module';
+const child=createRequire(import.meta.url)('node:child_process'),execute=child.execFileSync;
+child.execFileSync=(command,args,options)=>{
+ if(command==='podman'&&args[0]==='load')throw Object.assign(new Error('Fixture import deadline'),{code:'ETIMEDOUT',status:process.env.INCOMPLETE_LOAD?'':0});
+ if(command==='podman'&&args[0]==='image'&&process.env.MISSING_IMAGE)throw new Error('Exact image is unavailable');
+ return execute(command,args,options);
+};syncBuiltinESMExports();`,
+    );
+    for (const [scenario, extra, success] of [
+      ["completed", {}, true],
+      ["incomplete", { INCOMPLETE_LOAD: "1" }, false],
+      ["missing-image", { MISSING_IMAGE: "1" }, false],
+    ] as const) {
+      await mkdir(join(root, "test-results/worker-cache"), { recursive: true });
+      await writeFile(archive, "image");
+      await writeFile(
+        join(root, "test-results/ci-worker-cache.json"),
+        JSON.stringify(originalState),
+      );
+      await rm(join(root, "built-recipe"));
+      const attempt = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          hook,
+          resolve("scripts/ci-worker-cache.mjs"),
+          "load",
+          "fixture-worker",
+        ],
+        {
+          cwd: root,
+          env: { ...environment, ...extra },
+          encoding: "utf8",
+          timeout: 15000,
+        },
+      );
+      assert.equal(
+        attempt.status === 0,
+        success,
+        scenario + attempt.stdout + attempt.stderr,
+      );
+      assert.equal(
+        await readFile(join(root, "built-recipe")).then(
+          () => true,
+          () => false,
+        ),
+        success,
+        scenario,
+      );
+      if (!success) await writeFile(join(root, "built-recipe"), "reset");
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
