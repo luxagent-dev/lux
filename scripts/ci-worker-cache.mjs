@@ -260,6 +260,11 @@ async function loadWorkerCache(tag) {
   assert.equal(image.Config.WorkingDir, "/app");
   // Remove the complete old source tree, including deleted files, before copying
   // this candidate. Dependency layers and the production command remain inherited.
+  const recipe = resolve(directory, "Containerfile");
+  await writeFile(
+    recipe,
+    `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY src /app/src\nUSER node\n`,
+  );
   execute(
     engine,
     [
@@ -269,13 +274,10 @@ async function loadWorkerCache(tag) {
       "-t",
       tag,
       "-f",
-      "-",
+      recipe,
       ".",
     ],
-    {
-      input: `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY src /app/src\nUSER node\n`,
-      stdio: ["pipe", "inherit", "inherit"],
-    },
+    { stdio: "inherit" },
   );
   await rm(directory, { recursive: true, force: true });
   await writeFile(
