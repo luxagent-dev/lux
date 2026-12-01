@@ -24,6 +24,7 @@ test("worker prefetch caches only dependency layers and preserves strict final-i
       `#!/usr/bin/env node
 import{appendFileSync,existsSync,writeFileSync}from'node:fs';
 const args=process.argv.slice(2);appendFileSync(process.env.PREFETCH_CALLS,JSON.stringify(args)+'\\n');
+if(args.some(arg=>arg.startsWith('--retry'))){console.error('unknown flag: --retry');process.exit(125);}
 if(args[0]==='pull'&&process.env.PREFETCH_ERROR){const once=process.env.PREFETCH_ONCE; if(!once||!existsSync(once)){if(once)writeFileSync(once,'seen');console.error(process.env.PREFETCH_ERROR);process.exit(125);}}
 `,
       { mode: 0o755 },

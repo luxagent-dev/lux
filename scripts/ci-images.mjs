@@ -68,7 +68,7 @@ async function pullImage(image, authfile) {
     assert(remaining > 0, "The registry read deadline expired.");
     const result = spawnSync(
       "podman",
-      ["pull", "--retry=0", "--authfile", authfile, image],
+      ["pull", "--authfile", authfile, image],
       {
         encoding: "utf8",
         timeout: remaining,
