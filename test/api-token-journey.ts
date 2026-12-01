@@ -240,14 +240,12 @@ export async function verifyApiTokenJourney({
           .inputValue(),
         "Read the test API using Echo test.",
       );
+      await page
+        .getByRole("button", { name: "More options", exact: true })
+        .evaluate((button) => button.scrollIntoView({ block: "start" }));
       const cliAudit = await checkPage(
         page,
         JSON.parse(await readFile("ui-policy.json", "utf8")),
-      );
-      assert.equal(
-        cliAudit.findings.length,
-        0,
-        JSON.stringify(cliAudit.findings),
       );
       await writeFile(
         `test-results/api-token-journey/cli-${width}.json`,
@@ -256,6 +254,11 @@ export async function verifyApiTokenJourney({
       await page.screenshot({
         path: `test-results/api-token-journey/cli-${width}.png`,
       });
+      assert.equal(
+        cliAudit.findings.length,
+        0,
+        JSON.stringify(cliAudit.findings),
+      );
       if (width === 1440) {
         const cdp = await context.newCDPSession(page);
         await cdp.send("Emulation.setDeviceMetricsOverride", {

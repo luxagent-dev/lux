@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import { MODEL_IDS, MODELS } from "../src/models.ts";
+import { MODEL_IDS, MODELS, modelRates } from "../src/models.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-model-ui-"));
 const app = await createLux({ directory, port: 0, worker: false });
 const browser = await chromium.launch(
@@ -238,7 +238,7 @@ try {
         assert.equal(run.model, model);
         assert.equal(
           run.billing?.modelPrice.inputMicrosPerMillion,
-          MODELS[model].input,
+          modelRates(model).input,
         );
         app.store.update("run", run.id, { state: "completed" });
         const checked = page.waitForResponse(

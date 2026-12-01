@@ -50,6 +50,13 @@ try {
         }),
       ),
     );
+  const createdAt = Date.now() - agents.length * 1000;
+  for (const [index, agent] of agents.entries())
+    app.store.db
+      .prepare(
+        "UPDATE records SET data=json_set(data,'$.createdAt',?) WHERE id=?",
+      )
+      .run(new Date(createdAt + index * 1000).toISOString(), agent.id);
   for (let index = 0; index < 150; index++)
     app.store.insert("run", {
       agentId: agents[40]!.id,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -12,18 +12,40 @@ import type {
 } from "../src/repair-plan.ts";
 import { StatusBadge } from "./ui.tsx";
 import { reviewPath } from "../src/review-route.ts";
+import {
+  IconSparkle3Outline18 as Sparkles,
+  IconLoaderOutline18 as LoadingCircle,
+} from "nucleo-ui-essential-outline-18";
 type Status = {
   settings: RepairSettings;
   reviewUrl: string | null;
   attempts: {
     id: string;
     state: string;
+    createdAt?: string;
+    maxMinutes?: number;
     error?: string;
     publicationPending?: boolean;
     repair: RepairPlan;
     result?: RepairResult;
   }[];
 };
+// Presentation follows server facts; connection health is independent of run state.
+function findingFixPhase(
+  status: Status | undefined,
+  latest: Status["attempts"][number] | undefined,
+) {
+  if (!status) return "loading";
+  if (latest?.result) return "draft";
+  if (latest?.publicationPending) return "publishing";
+  if (latest)
+    return ["completed", "stopped", "failed", "blocked", "paused"].includes(
+      latest.state,
+    )
+      ? "ended"
+      : "active";
+  return status.settings.enabled ? "ready" : "setup";
+}
 export function Repairs({
   projectId,
   findingId,
@@ -44,6 +66,13 @@ export function Repairs({
   >([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pollError, setPollError] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [observedAt, setObservedAt] = useState(Date.now);
+  const generation = useRef(0);
+  const loadVersion = useRef(0);
+  const loads = useRef(0);
+  const mutating = useRef(false);
   const [costDollars, setCostDollars] = useState<string>();
   const [repositories, setRepositories] = useState<string[]>([]);
   const installationId =
@@ -71,30 +100,47 @@ export function Repairs({
       .split(",")
       .map((item) => item.trim())
       .filter(Boolean);
-  const load = async () => {
-    const value = await request<Status>(`/api/projects/${projectId}/repairs`);
-    setStatus(value);
-    setSettings((current) => current || value.settings);
-    setCostDollars(
-      (current) => current ?? (value.settings.maxCostCents / 100).toFixed(2),
-    );
-  };
+  const load = useCallback(async () => {
+    const scope = generation.current;
+    const version = ++loadVersion.current;
+    loads.current++;
+    try {
+      const value = await request<Status>(`/api/projects/${projectId}/repairs`);
+      if (scope !== generation.current || version !== loadVersion.current)
+        return;
+      setStatus(value);
+      setObservedAt(Date.now());
+      setSettings((current) => current || value.settings);
+      setCostDollars(
+        (current) => current ?? (value.settings.maxCostCents / 100).toFixed(2),
+      );
+      setPollError("");
+    } catch (cause) {
+      if (scope === generation.current && version === loadVersion.current)
+        throw cause;
+    } finally {
+      loads.current--;
+    }
+  }, [projectId, request]);
   useEffect(() => {
     let current = true;
+    generation.current++;
     setStatus(undefined);
+    setBusy(false);
+    mutating.current = false;
     setSettings(undefined);
     setCostDollars(undefined);
-    void request<Status>(`/api/projects/${projectId}/repairs`)
-      .then((value) => {
-        if (current) {
-          setStatus(value);
-          setSettings(value.settings);
-          setCostDollars((value.settings.maxCostCents / 100).toFixed(2));
-        }
-      })
-      .catch((cause) => {
-        if (current) setError(cause.message);
-      });
+    setSettingsOpen(false);
+    setError("");
+    setPollError("");
+    void load().catch((cause) => {
+      if (current)
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load fix settings.",
+        );
+    });
     void request<{ installations: typeof installations }>(
       "/api/deployments/github",
     )
@@ -104,21 +150,31 @@ export function Repairs({
       .catch(() => {});
     return () => {
       current = false;
+      generation.current++;
     };
-  }, [projectId, request]);
+  }, [projectId, request, load]);
   const act = async (fn: () => Promise<unknown>) => {
+    const scope = generation.current;
+    mutating.current = true;
+    loadVersion.current++;
     setBusy(true);
     setError("");
+    setPollError("");
     try {
       await fn();
+      if (scope !== generation.current) return;
       await load();
-      onChange?.();
+      if (scope === generation.current) onChange?.();
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not update fixes.",
-      );
+      if (scope === generation.current)
+        setError(
+          cause instanceof Error ? cause.message : "Could not update fixes.",
+        );
     } finally {
-      setBusy(false);
+      if (scope === generation.current) {
+        mutating.current = false;
+        setBusy(false);
+      }
     }
   };
   const attempts =
@@ -134,6 +190,89 @@ export function Repairs({
     ["completed", "stopped", "failed", "blocked"].includes(latest.state) &&
     latest.repair.revision < 3,
   );
+  const phase = findingFixPhase(status, latest);
+  const active = Boolean(
+    findingId && (phase === "active" || phase === "publishing"),
+  );
+  const attemptId = latest?.id;
+  useEffect(() => {
+    if (!active || pollError) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const scope = generation.current;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void poll(), 5000);
+    };
+    const poll = async () => {
+      if (!current) return;
+      if (
+        document.visibilityState !== "visible" ||
+        mutating.current ||
+        loads.current
+      ) {
+        schedule();
+        return;
+      }
+      try {
+        await load();
+        if (current) schedule();
+      } catch (cause) {
+        if (current && scope === generation.current)
+          setPollError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not refresh fix status.",
+          );
+      }
+    };
+    const visible = () => {
+      if (document.visibilityState === "visible") {
+        clearTimeout(timer);
+        void poll();
+      }
+    };
+    schedule();
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [active, attemptId, load, pollError]);
+  const elapsed = latest?.createdAt
+    ? Math.max(
+        0,
+        Math.floor((observedAt - Date.parse(latest.createdAt)) / 60000),
+      )
+    : undefined;
+  const heading =
+    phase === "draft"
+      ? "Draft fix ready"
+      : pollError
+        ? "Status unavailable"
+        : phase === "publishing"
+          ? "Publishing draft fix"
+          : phase === "active"
+            ? "Fix in progress"
+            : phase === "ended"
+              ? "Fix needs attention"
+              : "Fix this bug";
+  if (findingId && phase === "draft" && latest?.result)
+    return (
+      <LayerCard className="panel repair-panel finding-fix-panel">
+        <h3>{heading}</h3>
+        <LinkButton
+          className="primary-action fix-primary"
+          variant="secondary"
+          href={latest.result.url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open pull request
+        </LinkButton>
+      </LayerCard>
+    );
   if (configure)
     return (
       <section className="agent-fix-summary">
@@ -157,9 +296,15 @@ export function Repairs({
       </section>
     );
   return (
-    <LayerCard className="panel repair-panel">
-      <h3>{findingId ? "Fix" : "Automatic fixes"}</h3>
-      {status ? (
+    <LayerCard
+      className={`panel repair-panel${findingId ? " finding-fix-panel" : ""}`}
+    >
+      {!findingId ? (
+        <h3>Automatic fixes</h3>
+      ) : !settings ? (
+        <h3>Fix this bug</h3>
+      ) : null}
+      {!findingId && status ? (
         <Button
           variant="secondary"
           disabled={busy}
@@ -169,11 +314,100 @@ export function Repairs({
         </Button>
       ) : null}
       {settings ? (
-        <Collapsible.Root className="disclosure" defaultOpen={!findingId}>
+        <Collapsible.Root
+          className="disclosure fix-settings-disclosure"
+          open={!findingId || settingsOpen}
+          onOpenChange={setSettingsOpen}
+        >
           {findingId ? (
-            <Collapsible.DefaultTrigger>
-              Fix settings
-            </Collapsible.DefaultTrigger>
+            <>
+              <div className="fix-heading">
+                <h3 aria-live="polite">
+                  {active && !pollError ? (
+                    <span className="fix-live-indicator">
+                      <LoadingCircle
+                        size={14}
+                        strokeWidth={1}
+                        aria-hidden="true"
+                      />
+                    </span>
+                  ) : null}
+                  {heading}
+                </h3>
+                {phase === "ready" || phase === "setup" || settingsOpen ? (
+                  <Collapsible.Trigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        className="fix-settings-trigger"
+                      />
+                    }
+                  >
+                    Project settings
+                  </Collapsible.Trigger>
+                ) : null}
+              </div>
+              {(phase === "ready" || active) && status ? (
+                <dl className="fix-facts">
+                  <dt>Repository</dt>
+                  <dd>
+                    {latest?.repair.repository || status.settings.repository}
+                  </dd>
+                  {active &&
+                  elapsed !== undefined &&
+                  Number.isFinite(elapsed) ? (
+                    <>
+                      <dt>Elapsed time</dt>
+                      <dd>
+                        {elapsed < 1 ? "Less than 1 min" : `${elapsed} min`}
+                      </dd>
+                    </>
+                  ) : null}
+                  <dt>Time limit</dt>
+                  <dd>
+                    {latest?.maxMinutes ?? status.settings.maxMinutes} min
+                  </dd>
+                  {phase === "ready" ? (
+                    <>
+                      <dt>Projected cost limit</dt>
+                      <dd>
+                        ${(status.settings.maxCostCents / 100).toFixed(2)}
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+              ) : null}
+              {phase === "setup" ? (
+                <p className="hint">
+                  Choose a repository and enable draft fixes in project
+                  settings.
+                </p>
+              ) : null}
+              {phase === "ready" ? (
+                <Button
+                  variant="secondary"
+                  className="primary-action fix-primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(() =>
+                      request(`/api/findings/${findingId}/repair`, "POST", {}),
+                    )
+                  }
+                >
+                  <Sparkles size={16} strokeWidth={1} aria-hidden="true" />
+                  Create draft fix
+                </Button>
+              ) : null}
+              {active && latest ? (
+                <LinkButton
+                  variant="secondary"
+                  className="primary-action fix-primary"
+                  href={`#run/${latest.id}`}
+                >
+                  View progress
+                </LinkButton>
+              ) : null}
+            </>
           ) : null}
           <Collapsible.DefaultPanel>
             <form
@@ -344,28 +578,15 @@ export function Repairs({
       ) : !error ? (
         <p>Loading fix settings…</p>
       ) : null}
-      {status &&
+      {!findingId &&
+      status &&
       ((!latest && findingId && status.settings.enabled) || canRetry) ? (
         <p className="hint">
           {status.settings.maxMinutes}-minute limit · $
           {(status.settings.maxCostCents / 100).toFixed(2)} projected cost limit
         </p>
       ) : null}
-      {findingId && status?.settings.enabled && !latest ? (
-        <div className="repair-create-action">
-          <Button
-            disabled={busy}
-            onClick={() =>
-              void act(() =>
-                request(`/api/findings/${findingId}/repair`, "POST", {}),
-              )
-            }
-          >
-            Create draft fix
-          </Button>
-        </div>
-      ) : null}
-      {latest ? (
+      {latest && (!findingId || phase === "ended") ? (
         <div className="repair-result">
           <StatusBadge value={latest.result?.state || latest.state} />
           <a href={`#run/${latest.id}`}>View fix run</a>
@@ -403,6 +624,29 @@ export function Repairs({
               {latest.error}
             </p>
           ) : null}
+        </div>
+      ) : null}
+      {findingId && !status && error ? (
+        <Button
+          variant="secondary"
+          disabled={busy}
+          onClick={() => void act(async () => {})}
+        >
+          Retry status
+        </Button>
+      ) : null}
+      {pollError ? (
+        <div className="fix-status-error">
+          <p className="form-error" role="alert">
+            {pollError}
+          </p>
+          <Button
+            variant="secondary"
+            onClick={() => void act(async () => {})}
+            disabled={busy}
+          >
+            Retry status
+          </Button>
         </div>
       ) : null}
       {error ? (

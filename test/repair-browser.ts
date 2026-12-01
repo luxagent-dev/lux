@@ -26,6 +26,9 @@ const { repairSettingsSchema } = await import("../src/repair-plan.ts");
 let settings = repairSettingsSchema.parse({ enabled: false });
 let attempts: any[] = [];
 let fail = false;
+let failStatus = false;
+let statusReads = 0;
+let createRequests = 0;
 const source = await app.runner.startRun(agent.id);
 app.store.update("run", source.id, { state: "completed" });
 const finding = app.store.insert("finding", {
@@ -46,7 +49,33 @@ const finding = app.store.insert("finding", {
 const original = app.server.listeners("request")[0] as any;
 app.server.removeAllListeners("request");
 app.server.on("request", async (req, res) => {
+  if (
+    req.url === `/api/findings/${finding.id}/repair` &&
+    req.method === "POST"
+  ) {
+    createRequests++;
+    attempts = [
+      {
+        id: source.id,
+        state: "running",
+        createdAt: new Date(Date.now() - 120000).toISOString(),
+        maxMinutes: settings.maxMinutes,
+        repair: { findingId: finding.id, repository: "acme/shop", revision: 1 },
+      },
+    ];
+    res.writeHead(201, { "content-type": "application/json" });
+    res.end(JSON.stringify({ id: source.id }));
+    return;
+  }
   if (req.url?.startsWith(`/api/projects/${project.id}/repairs`)) {
+    if (req.method === "GET") {
+      statusReads++;
+      if (failStatus) {
+        res.writeHead(503, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Could not refresh fix status." }));
+        return;
+      }
+    }
     if (req.method === "PUT") {
       const chunks = [];
       for await (const c of req) chunks.push(c);
@@ -201,53 +230,252 @@ try {
       await audit("draft");
       attempts = [];
       await page.goto(app.origin + `/#finding/${finding.id}`);
-      await page
-        .getByRole("button", { name: "Create draft fix", exact: true })
+      const panel = page.locator(".finding-fix-panel");
+      await panel
+        .getByRole("heading", { name: "Fix this bug", exact: true })
         .waitFor();
+      const create = panel.getByRole("button", {
+        name: "Create draft fix",
+        exact: true,
+      });
+      assert.equal(await create.locator('svg[aria-hidden="true"]').count(), 1);
       await audit("finding-ready");
-      await page
-        .getByRole("button", { name: "Fix settings", exact: true })
+      await panel
+        .getByRole("button", { name: "Project settings", exact: true })
         .click();
       await page.getByLabel("Projected cost limit per fix (USD)").fill("0.75");
-      await page
-        .getByRole("button", { name: "Refresh fixes", exact: true })
-        .click();
-      await page
-        .locator('.repair-settings button[type="submit"]:enabled')
+      await page.clock.install();
+      await create.click();
+      await panel
+        .getByRole("heading", { name: "Fix in progress", exact: true })
         .waitFor();
+      assert.equal(
+        createRequests,
+        reports.filter((r) => r.state === "finding-ready").length,
+      );
       assert.equal(
         await page
           .getByLabel("Projected cost limit per fix (USD)")
           .inputValue(),
         "0.75",
       );
-      assert(
-        await page
-          .getByText("5-minute limit · $0.50 projected cost limit", {
-            exact: true,
-          })
-          .isVisible(),
-      );
-      await page
-        .getByRole("button", { name: "Fix settings", exact: true })
+      await panel
+        .getByRole("button", { name: "Project settings", exact: true })
         .click();
+      await panel.locator(".fix-live-indicator").waitFor();
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      assert.equal(
+        await panel
+          .locator(".fix-live-indicator")
+          .evaluate((el) => getComputedStyle(el).animationName),
+        "none",
+      );
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await audit("finding-running");
+      const advancePoll = async () => {
+        const response = page.waitForResponse(
+          (r) =>
+            r.request().method() === "GET" &&
+            new URL(r.url()).pathname === `/api/projects/${project.id}/repairs`,
+        );
+        await page.clock.runFor(5100);
+        await response;
+      };
+      settings = { ...settings, maxMinutes: 7 };
+      await advancePoll();
+      assert.equal(await panel.locator("dd").last().innerText(), "5 min");
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: "hidden",
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      const hiddenReads = statusReads;
+      await page.clock.runFor(11000);
+      assert.equal(statusReads, hiddenReads);
+      const resume = page.waitForResponse(
+        (r) =>
+          r.request().method() === "GET" &&
+          new URL(r.url()).pathname === `/api/projects/${project.id}/repairs`,
+      );
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: "visible",
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await resume;
+      failStatus = true;
+      await advancePoll();
+      await panel
+        .getByRole("alert")
+        .filter({ hasText: "Could not refresh fix status." })
+        .waitFor();
+      assert.equal(await panel.locator(".fix-live-indicator").count(), 0);
+      const failedReads = statusReads;
+      await page.clock.runFor(11000);
+      assert.equal(statusReads, failedReads);
+      failStatus = false;
+      await panel
+        .getByRole("button", { name: "Retry status", exact: true })
+        .click();
+      await panel.locator(".fix-live-indicator").waitFor();
+      attempts[0].state = "completed";
+      attempts[0].publicationPending = true;
+      await advancePoll();
+      await panel
+        .getByRole("heading", { name: "Publishing draft fix", exact: true })
+        .waitFor();
+      attempts[0].result = {
+        number: 123,
+        url: "https://github.com/acme/shop/pull/123",
+        state: "draft",
+        commit: "a".repeat(40),
+      };
+      attempts[0].publicationPending = false;
+      await advancePoll();
+      const pr = panel.getByRole("link", {
+        name: "Open pull request",
+        exact: true,
+      });
+      await pr.waitFor();
+      assert.equal(
+        await pr.getAttribute("href"),
+        "https://github.com/acme/shop/pull/123",
+      );
+      assert.equal(await panel.locator("button,a").count(), 1);
+      assert.equal(await panel.locator("dl,.fix-live-indicator").count(), 0);
+      const completedReads = statusReads;
+      await page.clock.runFor(11000);
+      assert.equal(statusReads, completedReads);
+      await page.clock.resume();
+      await audit("finding-draft");
       attempts = [
         {
           id: source.id,
           state: "failed",
-          repair: { findingId: finding.id, revision: 1 },
+          createdAt: new Date().toISOString(),
+          repair: {
+            findingId: finding.id,
+            repository: "acme/shop",
+            revision: 1,
+          },
           error: "The regression still fails.",
         },
       ];
-      await page.getByRole("button", { name: "Refresh fixes" }).click();
-      await page
+      await page.goto("about:blank");
+      await page.goto(app.origin + `/#finding/${finding.id}`);
+      await panel
         .getByRole("button", { name: "Retry fix", exact: true })
         .waitFor();
       await audit("finding-failed");
+      const endedReads = statusReads;
+      await page.clock.runFor(11000);
+      assert.equal(statusReads, endedReads);
+      await page.goto("about:blank");
+      const unmountedReads = statusReads;
+      await page.clock.runFor(11000);
+      assert.equal(statusReads, unmountedReads);
+      await writeFile(
+        `${output}/${width}-${theme}-lifecycle.json`,
+        JSON.stringify(
+          {
+            synthetic: true,
+            command: "node test/repair-browser.ts",
+            checks: [
+              "create once with AI icon",
+              "unsaved settings preserved",
+              "active polling",
+              "hidden-page pause",
+              "status failure and recovery",
+              "publication pending",
+              "draft stops polling",
+              "minimal PR action",
+              "terminal and unmount stop polling",
+              "reduced motion",
+            ],
+            passed: true,
+          },
+          null,
+          2,
+        ),
+      );
       settings = repairSettingsSchema.parse({ enabled: false });
       attempts = [];
       await context.close();
     }
+  // A slow read must not overlap another poll or restart polling after navigation.
+  settings = repairSettingsSchema.parse({
+    enabled: true,
+    repository: "acme/shop",
+  });
+  attempts = [
+    {
+      id: source.id,
+      state: "running",
+      createdAt: new Date().toISOString(),
+      repair: { findingId: finding.id, repository: "acme/shop", revision: 1 },
+    },
+  ];
+  const slow = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await slow.clock.install();
+  let hold = false,
+    held = 0;
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await slow.route(`**/api/projects/${project.id}/repairs`, async (route) => {
+    if (!hold) return route.continue();
+    held++;
+    await blocked;
+    await route.fulfill({
+      json: { settings, attempts, reviewUrl: "#reviews" },
+    });
+  });
+  try {
+    await slow.goto(app.origin + `/#finding/${finding.id}`);
+    await slow.locator(".fix-live-indicator").waitFor();
+    hold = true;
+    await slow.clock.runFor(5100);
+    await slow.waitForFunction(() => true);
+    assert.equal(held, 1);
+    await slow.clock.runFor(16000);
+    assert.equal(held, 1);
+    hold = false;
+    await slow.evaluate((id) => {
+      location.hash = `#agent/${id}`;
+    }, agent.id);
+    await slow
+      .getByRole("button", { name: "Configure fixes", exact: true })
+      .waitFor();
+    release();
+    await slow.waitForLoadState("networkidle");
+    const stoppedReads = statusReads;
+    await slow.clock.runFor(16000);
+    assert.equal(statusReads, stoppedReads);
+    await writeFile(
+      `${output}/slow-poll.json`,
+      JSON.stringify(
+        {
+          command: "node test/repair-browser.ts",
+          synthetic: true,
+          overlappingPolls: false,
+          navigationStopsPolling: true,
+          passed: true,
+        },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    release();
+    await slow.close();
+  }
+  settings = repairSettingsSchema.parse({ enabled: false });
+  attempts = [];
   for (const [name, hash] of [
     ["agent", `#agent/${agent.id}`],
     ["finding", `#finding/${finding.id}`],

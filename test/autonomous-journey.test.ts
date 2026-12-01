@@ -52,6 +52,7 @@ test(
     let checking = false;
     let blocked = false;
     let partial = false;
+    let repair = false;
     const blocker =
       "The browser could not open https://example.com twice. No product behavior was verified.";
     let sessionId = "journey-session";
@@ -89,7 +90,7 @@ test(
           assert.equal(body.agent.model, MODEL);
           assert.equal(
             body.environment.env.LUX_TARGET_APP_API,
-            "private-target-value",
+            repair ? undefined : "private-target-value",
           );
           assert.equal(body.environment.env.LUX_TARGET_UNUSED_MCP, undefined);
           assert(!JSON.stringify(body).includes("private-unused-mcp"));
@@ -489,6 +490,7 @@ test(
           revision: 1,
         },
       });
+      repair = true;
       await dispatchVanilla(5, true);
       status = "idle";
       await dispatchVanilla(5, false);
