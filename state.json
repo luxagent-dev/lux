@@ -7071,6 +7071,15 @@
         "branch": "lux-queue/candidate/590-e14fd567f13e-ac0c322bc8dd"
       },
       "error": "The integration base changed. Submit this head again after review."
+    },
+    {
+      "number": 593,
+      "head": "0f9759c1ab614a20fd7f3cdded5ad8ec6e4dd076",
+      "devSha": "0f9759c1ab614a20fd7f3cdded5ad8ec6e4dd076",
+      "phase": "queued",
+      "queuedAt": "2026-12-01T02:06:14.193Z",
+      "requestedAt": "2026-12-01T02:05:47.000Z",
+      "separateRelease": true
     }
   ],
   "release": null,
