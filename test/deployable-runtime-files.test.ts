@@ -25,6 +25,7 @@ test("a sparse provider build carries its exact runtime files into the archive",
     await mkdir(join(output, "functions/app.func"), { recursive: true });
     await writeFile(join(root, ".next/server/app.js"), "compiled application");
     await writeFile(join(root, "migrations/001.sql"), "SELECT 1");
+    await writeFile(join(root, ".env.example"), "documentation-only template");
     await writeFile(
       config,
       JSON.stringify({
@@ -33,6 +34,7 @@ test("a sparse provider build carries its exact runtime files into the archive",
           "app.js": ".next/server/app.js",
           "migrations/001.sql": "migrations/001.sql",
           "node_modules/package": ".next/node_modules/package",
+          ".env.example": ".env.example",
         },
       }),
     );
@@ -45,6 +47,7 @@ test("a sparse provider build carries its exact runtime files into the archive",
     await materializeDeployableOutput(output);
     assert.equal(await outputHash(output), before);
     const map = JSON.parse(await readFile(config, "utf8")).filePathMap;
+    assert.equal(map[".env.example"], undefined);
     assert.equal(
       await readFile(join(root, map["app.js"]), "utf8"),
       "compiled application",
