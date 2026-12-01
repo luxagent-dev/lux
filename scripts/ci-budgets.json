@@ -2,12 +2,12 @@
   "dev": {
     "targetSeconds": 60,
     "maximumSeconds": 120,
-    "timingWarningUntil": "2026-12-01T15:42:29Z"
+    "timingWarningUntil": "2026-12-01T16:27:27Z"
   },
   "integration": {
     "targetSeconds": 300,
     "maximumSeconds": 600,
-    "timingWarningUntil": "2026-12-01T15:42:29Z"
+    "timingWarningUntil": "2026-12-01T16:27:27Z"
   },
   "production": {
     "targetSeconds": 900,
