@@ -41,9 +41,13 @@ export async function updateDiscordImage(fly, before, prepared, { sha, app }) {
       "The Discord image changed outside this release.",
     );
     assert.deepEqual(current.config.mounts, prepared.mounts);
+    assert(
+      typeof current.instance_id === "string" && current.instance_id.length > 0,
+    );
     // Preserve the complete current configuration, including credentials and
     // durable storage. This path cannot provision a machine or a volume.
     current = await fly(path, {
+      current_version: current.instance_id,
       config: { ...current.config, image: prepared.image },
       skip_launch: true,
     });
