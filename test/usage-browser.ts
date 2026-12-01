@@ -262,7 +262,19 @@ try {
         /October 2026/,
       );
       assert(await page.getByText("$3.06", { exact: true }).isHidden());
+      const saveAlert = page.getByRole("button", {
+        name: "Save alert",
+        exact: true,
+      });
+      assert(await saveAlert.isDisabled());
+      assert.equal(await page.locator(".usage-alert-form .hint").count(), 0);
+      assert.equal(await page.locator(".usage-alert-state").innerText(), "Off");
       await audit("cost-estimates");
+      await page
+        .getByRole("button", { name: "Estimate breakdown", exact: true })
+        .click();
+      await page.getByText("Paid by Lux", { exact: true }).waitFor();
+      await audit("estimate-breakdown");
       await page
         .getByRole("button", { name: "Recorded history", exact: true })
         .click();
@@ -273,12 +285,15 @@ try {
         .click();
       const threshold = page.getByLabel("Alert threshold (USD)");
       await threshold.fill("25");
+      assert(await saveAlert.isEnabled());
+      await threshold.fill("25.00");
+      assert(await saveAlert.isEnabled());
       let releaseSave!: () => void;
       saveHold = new Promise<void>((done) => {
         releaseSave = done;
       });
       await page
-        .getByRole("button", { name: "Save cost alert", exact: true })
+        .getByRole("button", { name: "Save alert", exact: true })
         .click();
       assert(
         await page
@@ -293,6 +308,13 @@ try {
         .filter({ hasText: "Cost alert saved." })
         .waitFor();
       assert.equal(alerts.at(-1), 2500);
+      assert(await saveAlert.isDisabled());
+      assert.equal(await page.locator(".usage-alert-state").innerText(), "On");
+      await threshold.fill("25");
+      assert(
+        await saveAlert.isDisabled(),
+        "Equivalent amounts must remain unchanged",
+      );
       await audit("alert-saved");
       await page.reload();
       await page.locator("[data-usage-ready]").waitFor();
@@ -303,13 +325,18 @@ try {
         r.url().endsWith("/api/account/cost-alert"),
       );
       await page
-        .getByRole("button", { name: "Save cost alert", exact: true })
+        .getByRole("button", { name: "Save alert", exact: true })
         .click();
       await saved;
       await page
-        .getByRole("button", { name: "Save cost alert", exact: true })
+        .getByRole("button", { name: "Save alert", exact: true })
         .waitFor();
       assert.equal(alerts.at(-1), null);
+      await page.waitForFunction(
+        () =>
+          document.querySelector(".usage-alert-state")?.textContent === "Off",
+      );
+      assert(await saveAlert.isDisabled());
       await threshold.fill("0");
       assert.equal(
         await threshold.evaluate((el: HTMLInputElement) => el.validity.valid),
@@ -317,13 +344,13 @@ try {
       );
       const count = alerts.length;
       await page
-        .getByRole("button", { name: "Save cost alert", exact: true })
+        .getByRole("button", { name: "Save alert", exact: true })
         .click();
       assert.equal(alerts.length, count);
       failSave = true;
       await threshold.fill("26");
       await page
-        .getByRole("button", { name: "Save cost alert", exact: true })
+        .getByRole("button", { name: "Save alert", exact: true })
         .click();
       await page
         .getByRole("alert")
@@ -398,7 +425,14 @@ try {
       await page
         .getByText("No recorded runs this month.", { exact: true })
         .waitFor();
+      assert(await page.getByText("Paid by Lux", { exact: true }).isHidden());
+      assert(await saveAlert.isDisabled());
       await audit("empty-sources");
+      await page
+        .getByRole("button", { name: "Estimate breakdown", exact: true })
+        .click();
+      await page.getByText("Paid by Lux", { exact: true }).waitFor();
+      await audit("empty-breakdown");
       await context.close();
     }
   costs = estimate();

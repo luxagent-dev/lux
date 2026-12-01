@@ -98,16 +98,23 @@ export function UsagePage({
         savedThreshold === null ? "" : (savedThreshold / 100).toFixed(2),
       );
   }, [savedThreshold]);
+  const thresholdCents =
+    threshold === "" ? null : Math.round(Number(threshold) * 100);
+  const alertChanged =
+    savedThreshold !== undefined && thresholdCents !== savedThreshold;
   async function saveAlert(event: FormEvent) {
     event.preventDefault();
+    if (saving || !alertChanged) return;
     setSaving(true);
     setSaveError("");
     setSaved(false);
     try {
-      await request("/api/account/cost-alert", "PUT", {
-        thresholdCents:
-          threshold === "" ? null : Math.round(Number(threshold) * 100),
-      });
+      const alert = await request<AccountCost["alert"]>(
+        "/api/account/cost-alert",
+        "PUT",
+        { thresholdCents },
+      );
+      setCosts((current) => current && { ...current, alert });
       setSaved(true);
       await load();
     } catch (cause) {
@@ -197,192 +204,219 @@ export function UsagePage({
             </span>
           </Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel className="usage-detail-panel cost-summary">
-            <h2>{monthLabel(costs.monthly.month)}</h2>
-            <Table>
-              <Table.Header>
-                <Table.Row>
-                  <Table.Head>Use</Table.Head>
-                  <Table.Head>Estimate</Table.Head>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                <Table.Row>
-                  <Table.Cell>
-                    Model use{" "}
-                    <small>
-                      {state.prepaid
-                        ? "Credits or your OpenAI account"
-                        : "Your OpenAI account"}
-                    </small>
-                  </Table.Cell>
-                  <Table.Cell>
-                    {dollars(costs.monthly.modelEstimatedMicros)}
-                  </Table.Cell>
-                </Table.Row>
-                <Table.Row>
-                  <Table.Cell>
-                    Workers <small>Paid by Lux</small>
-                  </Table.Cell>
-                  <Table.Cell>
-                    {dollars(costs.monthly.workerEstimatedMicros)}
-                  </Table.Cell>
-                </Table.Row>
-                {costs.monthly.sandboxEstimatedMicros > 0 && (
-                  <Table.Row>
-                    <Table.Cell>Sandbox use</Table.Cell>
-                    <Table.Cell>
-                      {dollars(costs.monthly.sandboxEstimatedMicros)}
-                    </Table.Cell>
-                  </Table.Row>
+            <div className="usage-cost-content">
+              <section className="usage-cost-overview">
+                <div className="usage-cost-heading">
+                  <h2>{monthLabel(costs.monthly.month)}</h2>
+                  <span>{dollars(monthlyTotal)}</span>
+                </div>
+                {costs.bySource.sources.length === 0 && (
+                  <p className="hint">No recorded runs this month.</p>
                 )}
-              </Table.Body>
-            </Table>
-            <p className="hint">
-              Estimates cover runs started in this UTC month. They are not
-              invoice charges.
-            </p>
-            <section className="cost-sources">
-              <h3>Use by source</h3>
-              {costs.bySource.sources.length ? (
-                <Table>
-                  <Table.Header>
-                    <Table.Row>
-                      <Table.Head>Source</Table.Head>
-                      <Table.Head>Runs</Table.Head>
-                      <Table.Head>Estimate</Table.Head>
-                    </Table.Row>
-                  </Table.Header>
-                  <Table.Body>
-                    {costs.bySource.sources.map((item) => (
-                      <Table.Row key={item.source}>
-                        <Table.Cell>{sourceLabel(item.source)}</Table.Cell>
-                        <Table.Cell>{item.runs}</Table.Cell>
-                        <Table.Cell>
-                          {dollars(
-                            item.modelEstimatedMicros +
-                              item.workerEstimatedMicros +
-                              item.sandboxEstimatedMicros,
+                <Collapsible.Root className="usage-estimate-breakdown">
+                  <Collapsible.DefaultTrigger>
+                    Estimate breakdown
+                  </Collapsible.DefaultTrigger>
+                  <Collapsible.DefaultPanel className="usage-estimate-details">
+                    <div className="usage-estimate-content">
+                      <Table>
+                        <Table.Header>
+                          <Table.Row>
+                            <Table.Head>Use</Table.Head>
+                            <Table.Head>Estimate</Table.Head>
+                          </Table.Row>
+                        </Table.Header>
+                        <Table.Body>
+                          <Table.Row>
+                            <Table.Cell>
+                              Model use{" "}
+                              <small>
+                                {state.prepaid
+                                  ? "Credits or your OpenAI account"
+                                  : "Your OpenAI account"}
+                              </small>
+                            </Table.Cell>
+                            <Table.Cell>
+                              {dollars(costs.monthly.modelEstimatedMicros)}
+                            </Table.Cell>
+                          </Table.Row>
+                          <Table.Row>
+                            <Table.Cell>
+                              Workers <small>Paid by Lux</small>
+                            </Table.Cell>
+                            <Table.Cell>
+                              {dollars(costs.monthly.workerEstimatedMicros)}
+                            </Table.Cell>
+                          </Table.Row>
+                          {costs.monthly.sandboxEstimatedMicros > 0 && (
+                            <Table.Row>
+                              <Table.Cell>Sandbox use</Table.Cell>
+                              <Table.Cell>
+                                {dollars(costs.monthly.sandboxEstimatedMicros)}
+                              </Table.Cell>
+                            </Table.Row>
                           )}
-                        </Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table>
-              ) : (
-                <p>No recorded runs this month.</p>
-              )}
-            </section>
-            {state.hosted && (
-              <form
-                onSubmit={(event) => void saveAlert(event)}
-                className="usage-alert-form"
-              >
-                <h3>Monthly cost alert</h3>
-                <Input
-                  label="Alert threshold (USD)"
-                  type="number"
-                  min="0.01"
-                  max="1000000"
-                  step="0.01"
-                  value={threshold}
-                  onValueChange={(value) => {
-                    setThreshold(value);
-                    setSaved(false);
-                  }}
-                />
-                <p className="hint">
-                  Leave blank to turn off the alert. Connected destinations
-                  receive one alert per month. The alert does not stop runs.
-                </p>
-                {costs.alert.alertedMonth === `${costs.monthly.month}-01` &&
-                  costs.alert.thresholdCents !== null && (
-                    <p>
-                      Monthly alert reached: $
-                      {(costs.alert.thresholdCents / 100).toFixed(2)}.
+                        </Table.Body>
+                      </Table>
+                      <p className="hint">
+                        Estimates for runs started in this UTC month; not
+                        invoice charges.
+                      </p>
+                      {costs.bySource.sources.length > 0 && (
+                        <section className="cost-sources">
+                          <h3>Use by source</h3>
+                          <Table>
+                            <Table.Header>
+                              <Table.Row>
+                                <Table.Head>Source</Table.Head>
+                                <Table.Head>Runs</Table.Head>
+                                <Table.Head>Estimate</Table.Head>
+                              </Table.Row>
+                            </Table.Header>
+                            <Table.Body>
+                              {costs.bySource.sources.map((item) => (
+                                <Table.Row key={item.source}>
+                                  <Table.Cell>
+                                    {sourceLabel(item.source)}
+                                  </Table.Cell>
+                                  <Table.Cell>{item.runs}</Table.Cell>
+                                  <Table.Cell>
+                                    {dollars(
+                                      item.modelEstimatedMicros +
+                                        item.workerEstimatedMicros +
+                                        item.sandboxEstimatedMicros,
+                                    )}
+                                  </Table.Cell>
+                                </Table.Row>
+                              ))}
+                            </Table.Body>
+                          </Table>
+                        </section>
+                      )}
+                    </div>
+                  </Collapsible.DefaultPanel>
+                </Collapsible.Root>
+              </section>
+              {state.hosted && (
+                <form
+                  onSubmit={(event) => void saveAlert(event)}
+                  className="usage-alert-form"
+                >
+                  <div className="usage-alert-heading">
+                    <h3>Monthly cost alert</h3>
+                    <span className="usage-alert-state">
+                      {costs.alert.thresholdCents === null ? "Off" : "On"}
+                    </span>
+                  </div>
+                  <div className="usage-alert-row">
+                    <Input
+                      label="Alert threshold (USD)"
+                      type="number"
+                      min="0.01"
+                      max="1000000"
+                      step="0.01"
+                      value={threshold}
+                      disabled={saving}
+                      onValueChange={(value) => {
+                        setThreshold(value);
+                        setSaved(false);
+                      }}
+                    />
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      disabled={saving || !alertChanged}
+                    >
+                      <span>{saving ? "Saving…" : "Save alert"}</span>
+                    </Button>
+                  </div>
+                  {costs.alert.alertedMonth === `${costs.monthly.month}-01` &&
+                    costs.alert.thresholdCents !== null && (
+                      <p>
+                        Monthly alert reached: $
+                        {(costs.alert.thresholdCents / 100).toFixed(2)}.
+                      </p>
+                    )}
+                  {saved && <p role="status">Cost alert saved.</p>}
+                  {saveError && (
+                    <p role="alert" className="form-error">
+                      {saveError}
                     </p>
                   )}
-                <Button type="submit" variant="secondary" disabled={saving}>
-                  <span>{saving ? "Saving…" : "Save cost alert"}</span>
-                </Button>
-                {saved && <p role="status">Cost alert saved.</p>}
-                {saveError && (
-                  <p role="alert" className="form-error">
-                    {saveError}
-                  </p>
-                )}
-              </form>
-            )}
-            <Collapsible.Root>
-              <Collapsible.DefaultTrigger>
-                Recorded history
-              </Collapsible.DefaultTrigger>
-              <Collapsible.DefaultPanel className="usage-history">
-                <h3>Across all recorded runs</h3>
-                <dl>
-                  <div>
-                    <dt>Model provider estimates</dt>
-                    <dd>{dollars(costs.modelEstimatedMicros)}</dd>
-                  </div>
-                  <div>
-                    <dt>Worker estimates</dt>
-                    <dd>{dollars(costs.workerEstimatedMicros)}</dd>
-                  </div>
-                </dl>
-                {(costs.unknownSessions > 0 ||
-                  costs.unknownAttempts > 0 ||
-                  costs.pendingSessions > 0 ||
-                  costs.pendingAttempts > 0) && (
-                  <ul>
-                    {costs.unknownSessions > 0 && (
-                      <li>
-                        {costs.unknownSessions} model sessions lack a complete
-                        estimate.
-                      </li>
-                    )}
-                    {costs.unknownAttempts > 0 && (
-                      <li>
-                        {costs.unknownAttempts} worker attempts lack a complete
-                        estimate.
-                      </li>
-                    )}
-                    {costs.pendingSessions > 0 && (
-                      <li>
-                        {costs.pendingSessions} model sessions have pending
-                        usage.
-                      </li>
-                    )}
-                    {costs.pendingAttempts > 0 && (
-                      <li>
-                        {costs.pendingAttempts} worker estimates are still
-                        changing.
-                      </li>
-                    )}
-                  </ul>
-                )}
-                {costs.reconciliations.length > 0 && (
-                  <section className="cost-reconciliations">
-                    <h3>Provider bill records</h3>
-                    {costs.reconciliations.map((item) => (
-                      <p
-                        key={`${item.provider}-${item.period_start}-${item.scope}`}
-                      >
-                        {item.provider === "fly" ? "Fly" : "OpenAI"} ·{" "}
-                        {item.scope} · {item.period_start} to {item.period_end}:{" "}
-                        {dollars(item.actual_usd_micros)}
-                        {item.period_estimated_usd_micros !== null
-                          ? ` billed; ${dollars(item.period_estimated_usd_micros)} estimated for recorded workers; ${dollars(Math.abs(item.unallocated_usd_micros || 0))} ${item.unallocated_usd_micros && item.unallocated_usd_micros < 0 ? "above" : "below"} the bill`
-                          : " billed"}
-                        {` · Source: ${item.source}`}
+                </form>
+              )}
+              <Collapsible.Root>
+                <Collapsible.DefaultTrigger>
+                  Recorded history
+                </Collapsible.DefaultTrigger>
+                <Collapsible.DefaultPanel className="usage-history">
+                  <h3>Across all recorded runs</h3>
+                  <dl>
+                    <div>
+                      <dt>Model provider estimates</dt>
+                      <dd>{dollars(costs.modelEstimatedMicros)}</dd>
+                    </div>
+                    <div>
+                      <dt>Worker estimates</dt>
+                      <dd>{dollars(costs.workerEstimatedMicros)}</dd>
+                    </div>
+                  </dl>
+                  {(costs.unknownSessions > 0 ||
+                    costs.unknownAttempts > 0 ||
+                    costs.pendingSessions > 0 ||
+                    costs.pendingAttempts > 0) && (
+                    <ul>
+                      {costs.unknownSessions > 0 && (
+                        <li>
+                          {costs.unknownSessions} model sessions lack a complete
+                          estimate.
+                        </li>
+                      )}
+                      {costs.unknownAttempts > 0 && (
+                        <li>
+                          {costs.unknownAttempts} worker attempts lack a
+                          complete estimate.
+                        </li>
+                      )}
+                      {costs.pendingSessions > 0 && (
+                        <li>
+                          {costs.pendingSessions} model sessions have pending
+                          usage.
+                        </li>
+                      )}
+                      {costs.pendingAttempts > 0 && (
+                        <li>
+                          {costs.pendingAttempts} worker estimates are still
+                          changing.
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                  {costs.reconciliations.length > 0 && (
+                    <section className="cost-reconciliations">
+                      <h3>Provider bill records</h3>
+                      {costs.reconciliations.map((item) => (
+                        <p
+                          key={`${item.provider}-${item.period_start}-${item.scope}`}
+                        >
+                          {item.provider === "fly" ? "Fly" : "OpenAI"} ·{" "}
+                          {item.scope} · {item.period_start} to{" "}
+                          {item.period_end}: {dollars(item.actual_usd_micros)}
+                          {item.period_estimated_usd_micros !== null
+                            ? ` billed; ${dollars(item.period_estimated_usd_micros)} estimated for recorded workers; ${dollars(Math.abs(item.unallocated_usd_micros || 0))} ${item.unallocated_usd_micros && item.unallocated_usd_micros < 0 ? "above" : "below"} the bill`
+                            : " billed"}
+                          {` · Source: ${item.source}`}
+                        </p>
+                      ))}
+                      <p className="hint">
+                        Bill records cover a provider scope and period, not a
+                        single run.
                       </p>
-                    ))}
-                    <p className="hint">
-                      Bill records cover a provider scope and period, not a
-                      single run.
-                    </p>
-                  </section>
-                )}
-              </Collapsible.DefaultPanel>
-            </Collapsible.Root>
+                    </section>
+                  )}
+                </Collapsible.DefaultPanel>
+              </Collapsible.Root>
+            </div>
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       )}
