@@ -65,6 +65,20 @@ export async function materializeDeployableOutput(
   const configs = [];
   const copied = new Set();
   const resolvedSources = new Map();
+  const directoryFiles = new Map();
+  const runtimeFiles = async (folder) => {
+    if (directoryFiles.has(folder)) return directoryFiles.get(folder);
+    const files = [];
+    for (const name of (await readdir(folder)).sort()) {
+      const file = join(folder, name);
+      if ((await stat(file)).isDirectory())
+        for (const child of await runtimeFiles(file))
+          files.push(`${name}/${child}`);
+      else files.push(name);
+    }
+    directoryFiles.set(folder, files);
+    return files;
+  };
   const copyRuntime = async (source, destination, ancestors = []) => {
     const original = await realpath(source);
     assert(inside(root, original), "Runtime file escapes the build workspace.");
@@ -119,13 +133,30 @@ export async function materializeDeployableOutput(
         inside(root, original),
         "Runtime file escapes the build workspace.",
       );
-      if (inside(output, original)) continue;
-      const destination = join(output, "runtime-files", source);
-      if (!copied.has(source)) {
+      const destination = inside(output, original)
+        ? original
+        : join(output, "runtime-files", source);
+      if (!inside(output, original) && !copied.has(source)) {
         await copyRuntime(resolve(root, source), destination);
         copied.add(source);
       }
-      config.filePathMap[target] = relative(root, destination);
+      if ((await stat(destination)).isDirectory()) {
+        // Directory aliases from Turbopack must become individual mapped files.
+        // A directory-valued mapping is omitted during provider assembly.
+        delete config.filePathMap[target];
+        for (const child of await runtimeFiles(destination)) {
+          const mappedTarget = safeRuntimePath(`${target}/${child}`);
+          const mappedSource = safeRuntimePath(
+            relative(root, join(destination, child)),
+          );
+          assert(
+            !config.filePathMap[mappedTarget] ||
+              config.filePathMap[mappedTarget] === mappedSource,
+            "Runtime file mappings conflict.",
+          );
+          config.filePathMap[mappedTarget] = mappedSource;
+        }
+      } else config.filePathMap[target] = relative(root, destination);
     }
     await writeFile(file, JSON.stringify(config, null, 2) + "\n");
   }
@@ -168,6 +199,10 @@ export async function outputHash(directory = ".vercel/output", nodeMajor) {
             assert(
               inside(output, await realpath(resolve(root, source))),
               "Runtime reference escapes deployable output.",
+            );
+            assert(
+              (await stat(resolve(root, source))).isFile(),
+              "Runtime references must map individual files.",
             );
           }
           if (nodeMajor && config.runtime?.startsWith("nodejs"))
