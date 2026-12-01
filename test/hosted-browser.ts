@@ -1,4 +1,5 @@
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { caseValues } from "../scripts/test-cases.mjs";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyModelCommands } from "./model-command-journey.ts";
@@ -25,6 +26,7 @@ import { settleReservation } from "../src/account-allowances.ts";
 import { verifyAdmin } from "./admin-browser.ts";
 
 const clerk = clerkBuildFixture();
+const journey = caseValues("journey", ["all", "core", "token", "named"])[0];
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
   url && /^\/lux_test_[a-z0-9_]+$/.test(new URL(url).pathname),
@@ -173,11 +175,11 @@ async function verify() {
     ]);
     return context;
   };
-  if (process.env.LUX_NAMED_KEYS_ONLY === "1")
+  if (process.env.LUX_NAMED_KEYS_ONLY === "1" || journey === "named")
     return verifyNamedKeys({ origin, pool, context: signedInContext });
   // The full hosted workflow runs in the first pass. Local mode repeats only
   // its distinct private-network contract, with the same real app and verifier.
-  if (process.env.LUX_TOKEN_JOURNEY_ONLY === "1")
+  if (process.env.LUX_TOKEN_JOURNEY_ONLY === "1" || journey === "token")
     return verifyApiTokenJourney({ origin, pool, context: signedInContext });
   if (process.env.LUX_BROWSER_LOCAL === "1") {
     const context = await signedInContext();
@@ -1595,10 +1597,14 @@ async function verify() {
   );
   // Each journey owns distinct accounts, contexts, provider fixtures and receipts.
   // Await both cleanup paths before the shared browser and database pool close.
-  const journeys = await Promise.allSettled([
-    verifyApiTokenJourney({ origin, pool, context: signedInContext }),
-    verifyNamedKeys({ origin, pool, context: signedInContext }),
-  ]);
+  const journeys = await Promise.allSettled(
+    journey === "core"
+      ? []
+      : [
+          verifyApiTokenJourney({ origin, pool, context: signedInContext }),
+          verifyNamedKeys({ origin, pool, context: signedInContext }),
+        ],
+  );
   for (const journey of journeys)
     if (journey.status === "rejected") throw journey.reason;
 }
@@ -1606,6 +1612,8 @@ try {
   await verify();
   if (
     process.env.LUX_NAMED_KEYS_ONLY !== "1" &&
+    process.env.LUX_TOKEN_JOURNEY_ONLY !== "1" &&
+    !["named", "token"].includes(journey) &&
     process.env.LUX_BROWSER_LOCAL !== "1" &&
     process.env.LUX_ADMIN_BROWSER_ONLY !== "1"
   ) {

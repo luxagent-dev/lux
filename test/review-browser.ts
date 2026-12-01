@@ -1,3 +1,4 @@
+import { caseValues } from "../scripts/test-cases.mjs";
 import { checkPage, profileUi } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
@@ -245,12 +246,11 @@ let browser = cliOnly
     );
 const reports: any[] = [];
 try {
-  for (const width of cliOnly
-    ? []
-    : process.argv.includes("--desktop")
-      ? [1440]
-      : [390, 1440])
-    for (const theme of ["light", "dark"] as const) {
+  for (const width of caseValues(
+    "width",
+    cliOnly ? [] : process.argv.includes("--desktop") ? [1440] : [390, 1440],
+  ))
+    for (const theme of caseValues("theme", ["light", "dark"] as const)) {
       reset();
       if (headingOnly) pulls[0].title = longTitle;
       empty = false;

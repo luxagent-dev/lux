@@ -1,3 +1,4 @@
+import { restoreDiscordImage } from "./ci-images.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -7,6 +8,7 @@ if (selection.devSha) {
   assert.equal(selection.owner, process.env.GITHUB_RUN_ID);
   assert.equal(selection.sha, process.env.RELEASE_SHA);
   if (process.argv[2] === "prepare") {
+    await restoreDiscordImage(selection.integrationRunId);
     execFileSync(process.execPath, ["scripts/discord-release.mjs", "prepare"], {
       stdio: "inherit",
       timeout: 9 * 60 * 1000,

@@ -16,17 +16,17 @@ on:
         description: Failed preparation workflow run to return to pending
         type: string
         required: false
-concurrency:
-  group: lux-queue-control
-  queue: max
 permissions:
   contents: read
 jobs:
   control:
+    concurrency:
+      group: lux-queue-control
+      queue: max
     if: >-
       vars.QUEUE_ENABLED == 'true' &&
-      (github.event_name != 'pull_request_target' || github.event.pull_request.base.ref == 'main') &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.name != 'Check' || github.event.workflow_run.pull_requests[0].base.ref == 'main')
+      (github.event_name != 'pull_request_target' || (github.event.pull_request.base.ref == 'main' && (github.event.action != 'labeled' || contains(fromJSON('["queue:ready","queue:retry"]'), github.event.label.name)))) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.name != 'Check' || (github.event.workflow_run.pull_requests[0].base.ref == 'main' && !startsWith(github.event.workflow_run.pull_requests[0].head.ref, 'lux-queue/batch/')))
     runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     environment: Queue control

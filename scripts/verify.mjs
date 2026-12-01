@@ -8,7 +8,18 @@ import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 const sourceSha = checkedSourceSha();
 const suite = process.argv[2] || "all";
 const localWorker = process.argv.includes("--local-worker");
-if (!["all", "core", "runtime", "unit", "browser"].includes(suite))
+if (
+  ![
+    "all",
+    "core",
+    "runtime",
+    "unit",
+    "browser",
+    "hosted",
+    "worker",
+    "services",
+  ].includes(suite)
+)
   throw new Error("Unknown validation suite.");
 if (localWorker && ["browser", "unit"].includes(suite))
   throw new Error("Use --local-worker with all, core, or runtime.");
@@ -176,6 +187,31 @@ async function sequence(list) {
   }
 }
 async function workerLane(prerequisite) {
+  if (process.env.LUX_CI_IMAGE_REGISTRY === "true") {
+    await run(
+      ["node", ["scripts/ci-images.mjs", "load-worker"]],
+      "test-results/worker-build.log",
+    );
+    if (!failureCode && suite !== "services") {
+      const image = execFileSync(
+        engine,
+        [
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
+        ],
+        { encoding: "utf8" },
+      ).trim();
+      await run([
+        "node",
+        ["test/local-infrastructure.ts"],
+        { LUX_RUNTIME: "local", LUX_WORKER_IMAGE: image },
+      ]);
+    }
+    return;
+  }
   let cached = false;
   if (process.env.LUX_CI_PRODUCTION_BUILD === "true") {
     try {
@@ -275,6 +311,15 @@ try {
   // only package files and src; tests and web builds do not change those inputs.
   await sequence(preflight);
   if (!failureCode) {
+    if (suite === "hosted") {
+      const prepared =
+        process.env.LUX_CI_PRODUCTION_BUILD === "true"
+          ? reuseProductionBuild()
+          : run(hosted[0]);
+      lanes.push(prepared.then(() => sequence(hosted.slice(1))));
+    }
+    if (["worker", "services"].includes(suite))
+      lanes.push(workerLane(Promise.resolve()));
     if (["all", "core", "runtime"].includes(suite)) {
       const productionBuild =
         process.env.LUX_CI_PRODUCTION_BUILD === "true"

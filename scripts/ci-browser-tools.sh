@@ -9,7 +9,10 @@ if [[ "$(uname -s)" == Darwin ]]; then
 fi
 
 missing=()
-tools=(ffmpeg:ffmpeg)
+tools=()
+if [[ "${1:-full}" != container ]]; then
+  tools+=(ffmpeg:ffmpeg)
+fi
 if [[ "${1:-full}" != browser ]]; then
   tools+=(podman:podman pasta:passt slirp4netns:slirp4netns)
 fi
@@ -28,6 +31,9 @@ if [[ ${#missing[@]} -gt 0 ]]; then
   "${apt[@]}" install --no-install-recommends -y "${missing[@]}"
 fi
 
+if [[ "${1:-full}" == container ]]; then
+  exit 0
+fi
 node node_modules/playwright/cli.js install --only-shell chromium
 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 smoke='import {chromium} from "playwright"; const browser = await chromium.launch(); await browser.close();'

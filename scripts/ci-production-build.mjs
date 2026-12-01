@@ -110,7 +110,8 @@ async function main() {
     });
     execFileSync("tar", ["-xzf", "next-build.tgz"], { stdio: "inherit" });
     await reuseProductionBuild();
-    await restoreWorkerCache();
+    if (process.env.LUX_CI_IMAGE_REGISTRY !== "true")
+      await restoreWorkerCache();
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

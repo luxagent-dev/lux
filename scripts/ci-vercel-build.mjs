@@ -1,8 +1,10 @@
+import { assertBuildRef } from "./ci-build-ref.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
   mkdir,
+  appendFile,
   copyFile,
   mkdtemp,
   readFile,
@@ -314,12 +316,21 @@ async function create() {
     "Production build credentials are required.",
   );
   assert.equal(process.env.GITHUB_ACTIONS, "true");
-  assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+  assertBuildRef();
   assert.equal(identity.sha, process.env.CANDIDATE);
   run("git", ["diff", "--exit-code", "HEAD"]);
   run("vercel", ["pull", "--yes", "--environment=production"], {
     stdio: "inherit",
   });
+  if (process.env.LUX_EXPECTED_PUBLIC_CONFIGURATION) {
+    assert.equal(
+      publicEnvironmentHash(
+        parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
+      ),
+      process.env.LUX_EXPECTED_PUBLIC_CONFIGURATION,
+      "Public configuration changed after cache selection.",
+    );
+  }
   await rm(".vercel/output", { recursive: true, force: true });
   const started = Date.now();
   run("vercel", ["build", "--prod"], {
@@ -372,10 +383,24 @@ async function create() {
   await writeFile("vercel-build.json", JSON.stringify(receipt, null, 2) + "\n");
   console.log(`Deployable production build saved for ${identity.sha}.`);
 }
+async function configure() {
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assertBuildRef();
+  assert.equal(productionBuildIdentity().sha, process.env.CANDIDATE);
+  run("vercel", ["pull", "--yes", "--environment=production"], {
+    stdio: "inherit",
+  });
+  const publicSha = publicEnvironmentHash(
+    parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
+  );
+  assert(process.env.GITHUB_OUTPUT);
+  await appendFile(process.env.GITHUB_OUTPUT, `public-sha=${publicSha}\n`);
+}
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  assert.equal(process.argv[2], "create");
-  await create();
+  if (process.argv[2] === "create") await create();
+  else if (process.argv[2] === "configure") await configure();
+  else throw Error("Choose configure or create.");
 }

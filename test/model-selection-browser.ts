@@ -1,3 +1,4 @@
+import { caseValues } from "../scripts/test-cases.mjs";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
@@ -136,8 +137,8 @@ try {
       },
     });
   });
-  for (const width of [390, 1440])
-    for (const theme of ["light", "dark"] as const) {
+  for (const width of caseValues("width", [390, 1440]))
+    for (const theme of caseValues("theme", ["light", "dark"] as const)) {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme });
       // Save/reopen/preflight every original choice once. Other sizes/themes
@@ -321,24 +322,32 @@ try {
       2,
     ),
   );
-  try {
-    const cli = await promisify(execFile)(
-      "bun",
-      ["run", "--silent", "lint:ui", "--json"],
-      {
-        env: { ...process.env, LUX_UI_URL: `${app.origin}/#agent/${agent.id}` },
-        timeout: 60000,
-        maxBuffer: 2e6,
-      },
-    );
-    await writeFile(`${output}/lintapple-cli.json`, cli.stdout);
-  } catch (e) {
-    await writeFile(
-      `${output}/lintapple-cli.json`,
-      String((e as { stdout?: string }).stdout),
-    );
-    findings.push(e as Error);
-  }
+  if (
+    !process.env.LUX_TEST_CASE ||
+    (caseValues("width", [390, 1440])[0] === 1440 &&
+      caseValues("theme", ["light", "dark"])[0] === "dark")
+  )
+    try {
+      const cli = await promisify(execFile)(
+        "bun",
+        ["run", "--silent", "lint:ui", "--json"],
+        {
+          env: {
+            ...process.env,
+            LUX_UI_URL: `${app.origin}/#agent/${agent.id}`,
+          },
+          timeout: 60000,
+          maxBuffer: 2e6,
+        },
+      );
+      await writeFile(`${output}/lintapple-cli.json`, cli.stdout);
+    } catch (e) {
+      await writeFile(
+        `${output}/lintapple-cli.json`,
+        String((e as { stdout?: string }).stdout),
+      );
+      findings.push(e as Error);
+    }
   console.log(
     `Model selection: ${reports.length} states; ${findings.length} UI checks need review.`,
   );

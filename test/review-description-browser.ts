@@ -1,3 +1,4 @@
+import { caseValues } from "../scripts/test-cases.mjs";
 import { checkPage, profileUi } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import {
@@ -85,8 +86,8 @@ const browser = await chromium.launch(
 );
 const reports: any[] = [];
 try {
-  for (const width of [320, 390, 1440])
-    for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of caseValues("width", [320, 390, 1440]))
+    for (const colorScheme of caseValues("theme", ["light", "dark"] as const)) {
       const context = await browser.newContext({
         viewport: { width, height: 900 },
         colorScheme,

@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile, mkdir, readdir } from "node:fs/promises";
+import { globSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { caseTasks } from "./test-cases.mjs";
+import { balancedTestShards } from "./test-shards.mjs";
+import { productionBuildIdentity } from "./ci-production-build.mjs";
+
+export const workerCases = ["pause", "continuation", "lifecycle", "report"];
+export const partitionCounts = { unit: 4, browser: 8, hosted: 3 };
+const estimates = JSON.parse(
+  await readFile(new URL("ci-test-durations.json", import.meta.url), "utf8"),
+);
+export async function fullInventory() {
+  const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
+  const files = (name) =>
+    [
+      ...new Set(
+        (scripts[name].match(/test\/[^\s]+\.ts/g) || []).flatMap((path) =>
+          globSync(path),
+        ),
+      ),
+    ].sort();
+  return {
+    unit: files("test"),
+    browser: files("test:browser"),
+    hosted: files("test:hosted-browser"),
+  };
+}
+export function partitionPlan(inventory, counts = partitionCounts) {
+  const partitions = [];
+  for (const suite of ["unit", "browser", "hosted"]) {
+    assert(inventory[suite]?.length, `Empty ${suite} inventory.`);
+    const tasks = caseTasks(suite, inventory[suite]);
+    const duration = Object.fromEntries(
+      tasks.map((task) => [
+        task.id,
+        (estimates[suite]?.[task.file] || 1000) * task.weight,
+      ]),
+    );
+    const groups = balancedTestShards(
+      tasks.map((task) => task.id),
+      duration,
+      counts[suite],
+    );
+    for (const [index, ids] of groups.entries()) {
+      assert(ids.length, `Empty ${suite} partition.`);
+      partitions.push({ suite, shard: index + 1, tasks: ids });
+    }
+  }
+  for (const suite of ["prepare", "contracts", "security", "local"])
+    partitions.push({ suite, shard: 1, tasks: [suite] });
+  for (const [index, task] of ["worker", "discord"].entries())
+    partitions.push({ suite: "images", shard: index + 1, tasks: [task] });
+  for (const [index, task] of workerCases.entries())
+    partitions.push({ suite: "worker", shard: index + 1, tasks: [task] });
+  return partitions;
+}
+export function verifyPartitions(plan, receipts, identity) {
+  assert.equal(
+    receipts.length,
+    plan.length,
+    "Missing or duplicate CI partitions.",
+  );
+  const seen = new Set();
+  for (const receipt of receipts) {
+    for (const key of ["sourceSha", "runId", "runAttempt"])
+      assert.equal(receipt[key], identity[key], `CI partition ${key} changed.`);
+    assert.equal(receipt.passed, true, "A required CI partition failed.");
+    const key = `${receipt.suite}/${receipt.shard}`;
+    assert(!seen.has(key), "Duplicate CI partition.");
+    seen.add(key);
+    const expected = plan.find(
+      (p) => p.suite === receipt.suite && p.shard === receipt.shard,
+    );
+    assert(expected, "Unknown CI partition.");
+    assert.deepEqual(
+      [...receipt.tasks].sort(),
+      [...expected.tasks].sort(),
+      "CI case coverage changed.",
+    );
+  }
+}
+export function partitionIdentity() {
+  const identity = productionBuildIdentity();
+  return {
+    sourceSha: identity.sha,
+    runId: identity.runId,
+    runAttempt: identity.runAttempt,
+  };
+}
+export async function savePartition(suite, shard, passed) {
+  const plan = partitionPlan(await fullInventory());
+  const partition = plan.find((p) => p.suite === suite && p.shard === shard);
+  assert(partition, "Unknown CI partition.");
+  let tasks = partition.tasks;
+  if (["unit", "browser", "hosted"].includes(suite)) {
+    const actual = JSON.parse(
+      await readFile(`test-results/suite-${suite}.json`, "utf8"),
+    );
+    assert.equal(actual.sourceSha, partitionIdentity().sourceSha);
+    assert.equal(actual.passed, true);
+    assert.equal(actual.databasesRemoved, true);
+    assert.equal(actual.shard.index, shard);
+    tasks = actual.tasks;
+  }
+  const read = async (path) => JSON.parse(await readFile(path, "utf8"));
+  const proofs = {};
+  if (passed && suite === "worker") {
+    const worker = await read("test-results/worker-cases.json");
+    assert.equal(worker.sourceSha, partitionIdentity().sourceSha);
+    assert.equal(worker.passed, true);
+    assert.equal(worker.workersRemoved, true);
+    assert.deepEqual(worker.cases, tasks);
+    proofs.worker = worker;
+  }
+  if (passed && suite === "unit") {
+    const owns = (file) => partition.tasks.includes(`test/${file}.test.ts`);
+    if (owns("managed-payments"))
+      assert.equal(
+        (proofs.payments = await read(
+          "test-results/managed-payments/receipt.json",
+        )).passed,
+        true,
+      );
+    if (owns("managed-cleanup"))
+      assert.equal(
+        (proofs.cleanup = await read(
+          "test-results/managed-cleanup/receipt.json",
+        )).passed,
+        true,
+      );
+    if (owns("payment-choice")) {
+      proofs.admission = await read("test-results/payment-choice/receipt.json");
+      assert.equal(proofs.admission.prepaidStartsBlocked, true);
+      assert.equal(proofs.admission.ownKeyStartsWithManagedApi, true);
+    }
+    if (owns("prepaid-settlement"))
+      assert.equal(
+        (proofs.settlement = await read(
+          "test-results/prepaid-settlement/receipt.json",
+        )).laterRunSettled,
+        true,
+      );
+  }
+  if (passed && suite === "prepare") {
+    const contract = await read("test-results/release-contract.json");
+    assert.equal(contract.sourceSha, partitionIdentity().sourceSha);
+    assert.equal(contract.passed, true);
+    proofs.packagedContract = contract;
+  }
+  if (passed && suite === "contracts") {
+    proofs.trace = await read("test-results/agent-traces/receipt.json");
+    assert(
+      proofs.trace.runId && proofs.trace.checks.includes("No browser errors"),
+    );
+    proofs.review = await read("artifacts/reviews/lintapple.json");
+  }
+  if (passed && suite === "security") {
+    proofs.security = await read("test-results/ci-security.json");
+    assert.equal(proofs.security.sourceSha, partitionIdentity().sourceSha);
+    assert.equal(proofs.security.passed, true);
+  }
+  if (passed && suite === "local") {
+    proofs.local = await read("test-results/local-browser.json");
+    assert.equal(proofs.local.passed, true);
+    assert.equal(
+      (await read("test-results/checked-worker.json")).sha,
+      partitionIdentity().sourceSha,
+    );
+  }
+  await mkdir("test-results", { recursive: true });
+  await writeFile(
+    "test-results/ci-partition.json",
+    JSON.stringify(
+      { ...partitionIdentity(), suite, shard, tasks, passed, proofs },
+      null,
+      2,
+    ) + "\n",
+  );
+}
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  const [mode, suite, shard] = process.argv.slice(2);
+  if (mode === "plan") {
+    await mkdir("test-results", { recursive: true });
+    const inventory = await fullInventory();
+    await writeFile(
+      "test-results/ci-plan.json",
+      JSON.stringify(inventory, null, 2) + "\n",
+    );
+    console.log(JSON.stringify(partitionPlan(inventory)));
+  } else if (mode === "receipt") {
+    await savePartition(
+      suite,
+      Number(shard),
+      process.env.CI_PARTITION_RESULT === "success",
+    );
+  } else if (mode === "verify") {
+    const directory = ".cache/ci-results";
+    const receipts = [];
+    for (const name of await readdir(directory))
+      receipts.push(
+        JSON.parse(
+          await readFile(join(directory, name, "ci-partition.json"), "utf8"),
+        ),
+      );
+    verifyPartitions(
+      partitionPlan(await fullInventory()),
+      receipts,
+      partitionIdentity(),
+    );
+    const identity = productionBuildIdentity();
+    await writeFile(
+      "receipt.json",
+      JSON.stringify(
+        {
+          sha: identity.sha,
+          tree: identity.tree,
+          runId: Number(identity.runId),
+          runAttempt: Number(identity.runAttempt),
+          queueAttempt: Number(process.env.QUEUE_ATTEMPT || "1"),
+          partitions: receipts,
+          passed: true,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    await writeFile(
+      "test-results/verification.json",
+      JSON.stringify({
+        sourceSha: identity.sha,
+        suite: "all",
+        stages: receipts.map((r) => ({
+          command: r.suite,
+          args: r.tasks,
+          state: "passed",
+          exitCode: 0,
+        })),
+      }) + "\n",
+    );
+  } else throw Error("Choose plan, receipt, or verify.");
+}

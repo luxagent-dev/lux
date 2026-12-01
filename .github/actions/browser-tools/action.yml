@@ -3,7 +3,7 @@ description: Restore Chromium and Ubuntu packages seeded by main
 inputs:
   mode:
     default: full
-    description: full or browser
+    description: full, browser, or container
 runs:
   using: composite
   steps:
@@ -24,6 +24,7 @@ runs:
           apt-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('scripts/ci-browser-tools.sh') }}
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       id: browser
+      if: inputs.mode != 'container'
       with:
         path: ${{ steps.image.outputs.browser-cache }}
         key: ${{ runner.os }}-${{ runner.arch }}-chromium-${{ hashFiles('node_modules/playwright-core/browsers.json') }}
@@ -46,7 +47,7 @@ runs:
         path: ${{ runner.temp }}/lux-apt-cache/*.deb
         key: ${{ steps.apt.outputs.cache-primary-key }}
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: github.ref == 'refs/heads/main' && steps.browser.outputs.cache-hit != 'true'
+      if: inputs.mode != 'container' && github.ref == 'refs/heads/main' && steps.browser.outputs.cache-hit != 'true'
       with:
         path: ${{ steps.image.outputs.browser-cache }}
         key: ${{ steps.browser.outputs.cache-primary-key }}
