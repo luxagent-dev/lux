@@ -65,6 +65,7 @@ export function Repairs({
   onChange?: () => void;
   configure?: () => void;
 }) {
+  const editingSettings = !findingId && !configure;
   const [status, setStatus] = useState<Status>();
   const [settings, setSettings] = useState<RepairSettings>();
   const [installations, setInstallations] = useState<
@@ -73,7 +74,6 @@ export function Repairs({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pollError, setPollError] = useState("");
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [observedAt, setObservedAt] = useState(Date.now);
   const generation = useRef(0);
   const loadVersion = useRef(0);
@@ -86,7 +86,7 @@ export function Repairs({
   useEffect(() => {
     let current = true;
     setRepositories([]);
-    if (!installationId) return;
+    if (!editingSettings || !installationId) return;
     void request<{ repositories: { full_name: string }[] }>(
       "/api/reviews/repositories",
       "POST",
@@ -100,7 +100,7 @@ export function Repairs({
     return () => {
       current = false;
     };
-  }, [installationId, request]);
+  }, [installationId, request, editingSettings]);
   const list = (value: string) =>
     value
       .split(",")
@@ -136,7 +136,6 @@ export function Repairs({
     mutating.current = false;
     setSettings(undefined);
     setCostDollars(undefined);
-    setSettingsOpen(false);
     setError("");
     setPollError("");
     void load().catch((cause) => {
@@ -147,18 +146,19 @@ export function Repairs({
             : "Could not load fix settings.",
         );
     });
-    void request<{ installations: typeof installations }>(
-      "/api/deployments/github",
-    )
-      .then((value) => {
-        if (current) setInstallations(value.installations);
-      })
-      .catch(() => {});
+    if (editingSettings)
+      void request<{ installations: typeof installations }>(
+        "/api/deployments/github",
+      )
+        .then((value) => {
+          if (current) setInstallations(value.installations);
+        })
+        .catch(() => {});
     return () => {
       current = false;
       generation.current++;
     };
-  }, [projectId, request, load]);
+  }, [projectId, request, load, editingSettings]);
   const act = async (fn: () => Promise<unknown>) => {
     let reading = false;
     const scope = generation.current;
@@ -282,7 +282,7 @@ export function Repairs({
         </LinkButton>
       </LayerCard>
     );
-  if (configure)
+  if (configure && !findingId)
     return (
       <section className="agent-fix-summary">
         <div className="agent-section-heading">
@@ -323,11 +323,7 @@ export function Repairs({
         </Button>
       ) : null}
       {settings ? (
-        <Collapsible.Root
-          className="disclosure fix-settings-disclosure"
-          open={!findingId || settingsOpen}
-          onOpenChange={setSettingsOpen}
-        >
+        <div className="fix-settings-disclosure">
           {findingId ? (
             <>
               <div className="fix-heading">
@@ -343,17 +339,14 @@ export function Repairs({
                   ) : null}
                   {heading}
                 </h3>
-                {phase === "ready" || phase === "setup" || settingsOpen ? (
-                  <Collapsible.Trigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        className="fix-settings-trigger"
-                      />
-                    }
+                {phase === "ready" || phase === "setup" ? (
+                  <Button
+                    variant="ghost"
+                    className="fix-settings-trigger"
+                    onClick={configure}
                   >
                     Project settings
-                  </Collapsible.Trigger>
+                  </Button>
                 ) : null}
               </div>
               {(phase === "ready" || active) && status ? (
@@ -418,7 +411,7 @@ export function Repairs({
               ) : null}
             </>
           ) : null}
-          <Collapsible.DefaultPanel>
+          {!findingId ? (
             <form
               className="repair-settings"
               onSubmit={(event) => {
@@ -582,8 +575,8 @@ export function Repairs({
                 ) : null}
               </div>
             </form>
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
+          ) : null}
+        </div>
       ) : !error ? (
         <p>Loading fix settings…</p>
       ) : null}

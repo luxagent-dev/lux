@@ -236,7 +236,7 @@ export async function verifyNamedKeys({
       await page
         .getByRole("button", { name: "Save settings", exact: true })
         .click();
-      await page.locator("#agent-settings").waitFor({ state: "hidden" });
+      await page.locator("#editor").waitFor({ state: "hidden" });
       assert.equal(
         (await api("GET", `/agents/${agent.id}`)).providerKeyId,
         "acme",
