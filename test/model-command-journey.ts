@@ -69,9 +69,7 @@ export async function verifyModelCommands(page: Page, store: PostgresStore) {
         await page.evaluate((theme) => {
           document.documentElement.dataset.mode = theme;
         }, colorScheme);
-        await page
-          .getByRole("button", { name: "Command", exact: true })
-          .click();
+        await page.keyboard.press("Control+k");
         const input = page.getByRole("textbox", { name: "Advanced command" });
         const execute = async (text: string, expected: string) => {
           await input.fill(text);
