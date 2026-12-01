@@ -1,6 +1,5 @@
 "use client";
 
-import { authUrl } from "../app/auth-redirect";
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
   sortAgents,
@@ -128,6 +127,7 @@ import {
   Disclosure,
   ControlTooltip,
   StatusBadge,
+  SessionNotice,
   RunButton,
   containTabFocus,
   useInertBackground,
@@ -301,6 +301,7 @@ export function Dashboard({
   const [keyProvider, setKeyProvider] = useState<ProviderId>("openai");
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
+      if (sessionRef.current === "expired") return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
           return;
@@ -336,7 +337,10 @@ export function Dashboard({
   const csrf = useRef<string | undefined>(initialState?.csrf);
   const stateRevision = useRef<string | undefined>(initialState?.revision);
   const initialRead = useRef(Boolean(initialState || initialError));
-  const signInPending = useRef(false);
+  const [session, setSession] = useState<"ready" | "expired">(
+    initialError === "Sign in to continue." ? "expired" : "ready",
+  );
+  const sessionRef = useRef(session);
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
   );
@@ -351,6 +355,13 @@ export function Dashboard({
       data?: unknown,
       headers?: Record<string, string>,
     ) => {
+      // Ready + 401 -> expired. Expired requests stay local until sign-in
+      // reloads the workspace. Permission and service errors keep ready state.
+      const requireSession = () => {
+        if (sessionRef.current === "expired")
+          throw new Error("Sign in to continue.");
+      };
+      requireSession();
       const response = await fetch(path, {
         method,
         headers: {
@@ -360,12 +371,23 @@ export function Dashboard({
         },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
-      if (response.status === 401 && !signInPending.current) {
-        signInPending.current = true;
-        const { pathname, search, hash } = window.location;
-        window.location.replace(authUrl("/sign-in", pathname + search + hash));
+      if (response.status === 401) {
+        sessionRef.current = "expired";
+        setSession("expired");
+        setDialog(undefined);
+        setEditor(undefined);
+        setQuickStartOpen(false);
+        setRegressionEditorId(undefined);
+        setPreflightAgent("");
+        preflightRef.current = "";
+        setConfirmation((current) => {
+          current?.resolve(false);
+          return undefined;
+        });
+        throw new Error("Sign in to continue.");
       }
       const result = (await response.json()) as T & { error?: string };
+      requireSession();
       if (!response.ok) throw new Error(result.error || "Request failed.");
       return result;
     },
@@ -756,7 +778,9 @@ export function Dashboard({
   if (!state)
     return (
       <main className="boot-screen">
-        {notice.message ? (
+        {session === "expired" ? (
+          <SessionNotice />
+        ) : notice.message ? (
           <>
             <Banner title={notice.message} variant="error" />
             <Button
@@ -796,6 +820,7 @@ export function Dashboard({
   return (
     <HistoryProvider scope={state?.csrf || "loading"}>
       <Sidebar.Provider
+        key={session}
         className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
@@ -810,6 +835,7 @@ export function Dashboard({
           accountAction={accountAction}
         />
         <main
+          data-session-expired={session === "expired" || undefined}
           className={`app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`}
         >
           {["run", "finding", "agent"].includes(route.name) ? (
@@ -826,7 +852,9 @@ export function Dashboard({
             </header>
           ) : null}
           <div className="page-shell">
-            {notice.message ? (
+            {session === "expired" ? (
+              <SessionNotice />
+            ) : notice.message ? (
               <Banner
                 id="notice"
                 variant={notice.variant}
@@ -866,7 +894,7 @@ export function Dashboard({
                 ) : null}
               </section>
             )}
-            {route.name === "agents" ? (
+            {route.name === "agents" && session === "ready" ? (
               <QuickStart
                 request={request}
                 refresh={refresh}
@@ -1623,6 +1651,8 @@ function SkeletonView() {
 
 type AgentOrganizationAction = "archive" | "restore" | "up" | "down" | "delete";
 type AgentListItem = Agent & {
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   latestRun?: RunSummary;
   projectName?: string;
   projectOrigin?: string;
@@ -1675,6 +1705,7 @@ function AgentsView({
       setOrganizing(false);
     }
   };
+  const customOrder = sortAgents(state.agents, "custom", "active");
   const row = (agent: AgentListItem) => (
     <AgentRow
       key={agent.id}
@@ -1689,6 +1720,16 @@ function AgentsView({
       organize={(action) => void organize(agent, action)}
       organizationBusy={organizing}
       reorder={agentSort === "custom" && agentView === "active"}
+      canMoveUp={
+        state.bounded
+          ? agent.canMoveUp !== false
+          : agent.id !== customOrder[0]?.id
+      }
+      canMoveDown={
+        state.bounded
+          ? agent.canMoveDown !== false
+          : agent.id !== customOrder.at(-1)?.id
+      }
     />
   );
   const noMatches = (
@@ -1698,7 +1739,7 @@ function AgentsView({
           ? "No matching agents"
           : agentView === "archived"
             ? "No archived agents"
-            : "No active agents"
+            : "No agents outside the archive"
       }
       action={
         search || projectFilter ? (
@@ -1721,7 +1762,11 @@ function AgentsView({
       <div className="agent-organization-controls">
         <Select
           aria-label="Agent view"
-          items={{ active: "Active", archived: "Archived", all: "All agents" }}
+          items={{
+            active: "Not archived",
+            archived: "Archived",
+            all: "All agents",
+          }}
           value={agentView}
           onValueChange={(value) => {
             setAgentView((value || "active") as AgentStatus);
@@ -1798,7 +1843,11 @@ function AgentRow({
   organize,
   organizationBusy,
   reorder,
+  canMoveUp,
+  canMoveDown,
 }: {
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   organize: (action: AgentOrganizationAction) => void;
   organizationBusy: boolean;
   reorder: boolean;
@@ -1889,10 +1938,16 @@ function AgentRow({
               </DropdownMenu.Item>
               {reorder && !agent.archivedAt ? (
                 <>
-                  <DropdownMenu.Item onClick={() => organize("up")}>
+                  <DropdownMenu.Item
+                    disabled={!canMoveUp}
+                    onClick={() => organize("up")}
+                  >
                     Move up
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item onClick={() => organize("down")}>
+                  <DropdownMenu.Item
+                    disabled={!canMoveDown}
+                    onClick={() => organize("down")}
+                  >
                     Move down
                   </DropdownMenu.Item>
                 </>

@@ -509,6 +509,45 @@ pre {
 #notice {
   margin-bottom: 20px;
 }
+#notice.session-notice {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  margin-bottom: 16px;
+  align-items: center;
+}
+.session-notice > div {
+  justify-content: center;
+  padding-top: 0;
+}
+.session-notice-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+}
+.session-notice-message a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  border-radius: 2px;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.boot-screen:has(.session-notice) {
+  display: block;
+  padding: 24px 16px;
+}
+.app-main[data-session-expired] #new-agent,
+.app-main[data-session-expired] .agent-list-row button {
+  opacity: 0.4;
+}
 .toolbar {
   display: grid;
   grid-template-columns: minmax(0, 250px) minmax(0, 180px);
