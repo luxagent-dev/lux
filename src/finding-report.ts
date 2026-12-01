@@ -154,8 +154,11 @@ export async function saveAttachments(
 }
 export async function findingReport(store: Storage, findingId: string) {
   const finding = await store.get("finding", findingId);
+  const selected = finding.reportAttachments ?? [];
   const available = new Set(
-    (await store.forRun("evidence", finding.runId, false)).map((e) => e.id),
+    selected.length
+      ? (await store.forRun("evidence", finding.runId, false)).map((e) => e.id)
+      : [],
   );
   return {
     version: 1,
@@ -163,9 +166,7 @@ export async function findingReport(store: Storage, findingId: string) {
     attachments: await reportAttachments(
       store,
       finding,
-      (finding.reportAttachments ?? []).filter((item) =>
-        available.has(item.evidenceId),
-      ),
+      selected.filter((item) => available.has(item.evidenceId)),
     ),
   };
 }

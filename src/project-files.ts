@@ -36,6 +36,29 @@ export type FileMetadata = {
 const context = (store: PostgresStore, projectId: string, id: string) =>
   `${store.owner}:${projectId.toLowerCase()}:file:${id.toLowerCase()}`;
 const columns = "id,name,size,sha256";
+type StoredFile = FileMetadata & { project_id: string; value: string };
+
+function decodeFile(store: PostgresStore, row: StoredFile) {
+  fileNameSchema.parse(row.name);
+  const contentBase64 = openRecord(
+    row.value,
+    context(store, row.project_id, row.id),
+  );
+  const bytes = Buffer.from(contentBase64, "base64");
+  ensure(
+    bytes.length === row.size &&
+      createHash("sha256").update(bytes).digest("hex") === row.sha256,
+    "File integrity check failed.",
+    503,
+  );
+  return {
+    id: row.id,
+    name: row.name,
+    size: row.size,
+    sha256: row.sha256,
+    contentBase64,
+  };
+}
 
 export async function listProjectFiles(
   store: PostgresStore,
@@ -59,25 +82,7 @@ export async function readProjectFile(store: PostgresStore, id: string) {
   ).rows[0];
   ensure(row, "File not found.", 404);
   await store.get("project", row.project_id);
-  fileNameSchema.parse(row.name);
-  const contentBase64 = openRecord(
-    row.value,
-    context(store, row.project_id, id),
-  );
-  const bytes = Buffer.from(contentBase64, "base64");
-  ensure(
-    bytes.length === row.size &&
-      createHash("sha256").update(bytes).digest("hex") === row.sha256,
-    "File integrity check failed.",
-    503,
-  );
-  return {
-    id: row.id as string,
-    name: row.name as string,
-    size: row.size as number,
-    sha256: row.sha256 as string,
-    contentBase64,
-  };
+  return decodeFile(store, row);
 }
 export async function uploadProjectFile(
   store: PostgresStore,
@@ -174,17 +179,29 @@ export async function resolveInputFiles(
   projectId: string,
   ids: string[] = [],
 ) {
-  await requireSelectedInputFiles(store, projectId, ids);
-  return Promise.all(
-    ids.map(async (id) => {
-      const file = await readProjectFile(store, id);
-      return {
-        type: "inline" as const,
-        path: `/workspace/inputs/${id}/${file.name}`,
-        data: file.contentBase64,
-      };
-    }),
+  if (!ids.length) return [];
+  z.array(z.string().uuid()).parse(ids);
+  await store.get("project", projectId);
+  const rows = await store.query(
+    `SELECT ${columns},project_id,value FROM lux_files WHERE owner=$1 AND project_id=$2 AND id=ANY($3::uuid[])`,
+    [store.owner, projectId, ids],
   );
+  ensure(
+    rows.rowCount === ids.length,
+    "A selected file was removed. Update the agent's selection.",
+    409,
+  );
+  const files = new Map(
+    (rows.rows as StoredFile[]).map((row) => [row.id, row]),
+  );
+  return ids.map((id) => {
+    const file = decodeFile(store, files.get(id.toLowerCase())!);
+    return {
+      type: "inline" as const,
+      path: `/workspace/inputs/${id}/${file.name}`,
+      data: file.contentBase64,
+    };
+  });
 }
 
 export async function reencryptFiles(store: PostgresStore) {
