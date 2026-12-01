@@ -227,6 +227,25 @@ test(
         `[Running: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
       );
       assert.equal(messages.get(messages.get(channel)![0]!.id)?.length || 0, 0);
+      // Activity needs summaries even when the private blob is unavailable.
+      const summaryId = randomUUID();
+      await store.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'evidence',$2,$3)",
+        [
+          owner,
+          summaryId,
+          JSON.stringify({
+            id: summaryId,
+            runId: run.id,
+            kind: "browser",
+            phase: "explore",
+            createdAt: new Date().toISOString(),
+            action: { action: "navigate" },
+            observation: { url: "https://1sc.dev/sign-in" },
+            blob: { key: "unreadable", hash: "unreadable" },
+          }),
+        ],
+      );
       await store.insert("event", {
         runId: run.id,
         message: "Opened sign-in",

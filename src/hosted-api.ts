@@ -37,6 +37,7 @@ import {
 } from "./finding-reading.ts";
 import {
   findingReproduction,
+  findingRecording,
   recordingResponse,
 } from "./finding-reproduction.ts";
 import { listApiCredentials, saveApiCredential } from "./api-credentials.ts";
@@ -748,15 +749,15 @@ async function handleHostedAPI(
   if (reproductionMatch && method === "GET") {
     const id = reproductionMatch[1]!;
     const workspace = await storeForFindingMember(store, owner, userId, id);
-    const reproduction = await findingReproduction(workspace, id);
     if (reproductionMatch[2] === "recording") {
-      ensure(!reproduction.detail.expired, "Evidence expired.", 410);
+      const reproduction = await findingRecording(workspace, id);
+      ensure(!reproduction.expired, "Evidence expired.", 410);
       return recordingResponse(
         reproduction.recording,
         request.headers.get("range"),
       );
     }
-    return send(reproduction.detail);
+    return send((await findingReproduction(workspace, id)).detail);
   }
   if (
     path === "/api/findings/workflow" &&
@@ -793,21 +794,7 @@ async function handleHostedAPI(
     return send(await saveFindingWorkflow(workspace, await jsonBody(request)));
   }
   if (path === "/api/findings/notifications" && method === "GET") {
-    const workspaces = await findingWorkspaces(store, userId, inviteEmail);
-    const items = await Promise.all(
-      workspaces.map(async ({ owner: workspaceOwner }) =>
-        findingNotifications(
-          new PostgresStore(workspaceOwner, store.pool),
-          userId,
-        ),
-      ),
-    );
-    return send(
-      items
-        .flat()
-        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-        .slice(0, 100),
-    );
+    return send(await findingNotifications(store, userId));
   }
   if (path === "/api/findings/notifications/read" && method === "POST") {
     const input = z
