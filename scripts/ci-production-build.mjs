@@ -10,7 +10,7 @@ async function hash(path) {
   for await (const chunk of createReadStream(path)) value.update(chunk);
   return value.digest("hex");
 }
-function identity() {
+export function productionBuildIdentity() {
   const git = (ref) =>
     execFileSync("git", ["rev-parse", ref], {
       encoding: "utf8",
@@ -44,13 +44,46 @@ export async function validateProductionBuild(receipt, expected, archive) {
 }
 export async function reuseProductionBuild() {
   const receipt = JSON.parse(await readFile("next-build.json", "utf8"));
-  await validateProductionBuild(receipt, identity(), "next-build.tgz");
+  await validateProductionBuild(
+    receipt,
+    productionBuildIdentity(),
+    "next-build.tgz",
+  );
   assert.equal(
     (await readFile(".next/BUILD_ID", "utf8")).trim(),
     receipt.buildId,
     "Restored production build is incomplete.",
   );
   return receipt;
+}
+export async function saveProductionBuild() {
+  const buildId = (await readFile(".next/BUILD_ID", "utf8")).trim();
+  assert(buildId, "Production build is incomplete.");
+  execFileSync(
+    "tar",
+    [
+      "--dereference",
+      "--exclude=.next/cache",
+      "-czf",
+      "next-build.tgz",
+      ".next",
+      "dist",
+    ],
+    { stdio: "inherit" },
+  );
+  await writeFile(
+    "next-build.json",
+    JSON.stringify(
+      {
+        ...productionBuildIdentity(),
+        passed: true,
+        buildId,
+        archiveSha256: await hash("next-build.tgz"),
+      },
+      null,
+      2,
+    ) + "\n",
+  );
 }
 async function main() {
   const operation = process.argv[2];
@@ -59,36 +92,14 @@ async function main() {
     const result = spawnSync("bun", ["run", "build"], { stdio: "inherit" });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, "Production build failed.");
-    const buildId = (await readFile(".next/BUILD_ID", "utf8")).trim();
-    assert(buildId, "Production build is incomplete.");
-    execFileSync(
-      "tar",
-      [
-        "--dereference",
-        "--exclude=.next/cache",
-        "-czf",
-        "next-build.tgz",
-        ".next",
-        "dist",
-      ],
-      { stdio: "inherit" },
-    );
-    await writeFile(
-      "next-build.json",
-      JSON.stringify(
-        {
-          ...identity(),
-          passed: true,
-          buildId,
-          archiveSha256: await hash("next-build.tgz"),
-        },
-        null,
-        2,
-      ) + "\n",
-    );
+    await saveProductionBuild();
   } else {
     const receipt = JSON.parse(await readFile("next-build.json", "utf8"));
-    await validateProductionBuild(receipt, identity(), "next-build.tgz");
+    await validateProductionBuild(
+      receipt,
+      productionBuildIdentity(),
+      "next-build.tgz",
+    );
     await rm(".next", {
       recursive: true,
       force: true,
