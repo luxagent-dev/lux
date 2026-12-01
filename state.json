@@ -7241,11 +7241,19 @@
       "number": 619,
       "head": "395b62d71d76635bc30fac8a751e57c88a91c2eb",
       "devSha": "395b62d71d76635bc30fac8a751e57c88a91c2eb",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-01T13:04:43.704Z",
       "requestedAt": "2026-12-01T13:04:17.000Z",
       "separateRelease": true,
-      "checkId": 142660438855
+      "checkId": 142660438855,
+      "base": "1de539839981c46e39b2f69efab6ccec37c62875",
+      "candidate": {
+        "sha": "5fa02f8bff69bdc3b91ce510cbb0806d382161b1",
+        "tree": "f5302f6509aa28eaf99060cea929225c845bfb31",
+        "base": "1de539839981c46e39b2f69efab6ccec37c62875",
+        "head": "395b62d71d76635bc30fac8a751e57c88a91c2eb",
+        "branch": "lux-queue/candidate/619-395b62d71d76-1de539839981"
+      }
     }
   ],
   "release": null,
