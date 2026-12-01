@@ -1,3 +1,4 @@
+import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyModelCommands } from "./model-command-journey.ts";
@@ -23,6 +24,7 @@ import { PostgresStore } from "../src/postgres.ts";
 import { settleReservation } from "../src/account-allowances.ts";
 import { verifyAdmin } from "./admin-browser.ts";
 
+const clerk = clerkBuildFixture();
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
   url && /^\/lux_test_[a-z0-9_]+$/.test(new URL(url).pathname),
@@ -49,7 +51,7 @@ function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
       v: 2,
       sub,
       sid: `sess_${sub}`,
-      iss: "https://clerk.lux.test",
+      iss: clerk.issuer,
       azp: origin,
       iat: now,
       nbf: now - 5,
@@ -87,7 +89,7 @@ const child = spawn(
       S3_BUCKET: process.env.S3_BUCKET || "lux-test",
       AWS_REGION: "us-east-1",
       LUX_CSRF_SECRET: secret,
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishableKey,
       CLERK_SECRET_KEY: "sk_live_local_only",
       CLERK_WEBHOOK_SIGNING_SECRET:
         "whsec_" + Buffer.alloc(32, 3).toString("base64"),
@@ -142,7 +144,7 @@ async function verify() {
   // Hold the external browser SDK: real Clerk sign-in, renewal and sign-out
   // require a configured Clerk instance and a separate live acceptance check.
   const holdClerk = async (context: import("playwright").BrowserContext) => {
-    await context.route("https://clerk.lux.test/**", async (route) => {
+    await context.route(`${clerk.issuer}/**`, async (route) => {
       await externalSDK;
       await route.abort();
     });

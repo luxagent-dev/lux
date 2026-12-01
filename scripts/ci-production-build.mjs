@@ -57,7 +57,7 @@ export async function reuseProductionBuild() {
   );
   return receipt;
 }
-export async function saveProductionBuild() {
+export async function saveProductionBuild({ clerkPublishableKey } = {}) {
   const buildId = (await readFile(".next/BUILD_ID", "utf8")).trim();
   assert(buildId, "Production build is incomplete.");
   execFileSync(
@@ -79,6 +79,7 @@ export async function saveProductionBuild() {
         ...productionBuildIdentity(),
         passed: true,
         buildId,
+        publicConfiguration: { clerkPublishableKey },
         archiveSha256: await hash("next-build.tgz"),
       },
       null,

@@ -188,12 +188,23 @@ async function create() {
     },
   });
   run("git", ["diff", "--exit-code", "HEAD"]);
-  await saveProductionBuild();
+  const publicConfiguration = parseEnv(
+    await readFile(".vercel/.env.production.local", "utf8"),
+  );
+  const clerkPublishableKey =
+    publicConfiguration.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  assert.match(
+    clerkPublishableKey || "",
+    /^pk_(live|test)_/,
+    "Production Clerk public configuration must be readable.",
+  );
+  await saveProductionBuild({ clerkPublishableKey });
   const next = await json("next-build.json");
   const receipt = {
     ...identity,
     passed: true,
     buildId: next.buildId,
+    publicConfiguration: next.publicConfiguration,
     projectId,
     orgId,
     environment: "production",
