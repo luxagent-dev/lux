@@ -72,3 +72,70 @@ for (const validate of [false, true])
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+test("the scheduled controller reconciles finished CI before admitting the requested snapshot", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lux-schedule-reconcile-"));
+  const client = new URL("../scripts/queue-github.mjs", import.meta.url).href;
+  const controller = new URL("../scripts/queue.mjs", import.meta.url).pathname;
+  await writeFile(join(dir, "event.json"), "{}");
+  await writeFile(
+    join(dir, "transport.mjs"),
+    `
+import{GithubQueue}from ${JSON.stringify(client)};
+const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40),d='d'.repeat(40);
+const state={version:1,release:null,deployed:null,entries:[{number:10,head:b,devSha:b,phase:'testing',base:a,candidate:{sha:b,tree:'2'.repeat(40)}}]};
+const pulls=[{number:10,head:{ref:'lux-queue/batch/'+b,sha:b},base:{ref:'main'},labels:[{name:'queue:ready'}],draft:false}];
+Object.assign(GithubQueue.prototype,{
+load:async()=>state,save:async()=>{},status:async()=>{},main:async()=>a,tree:async sha=>sha===a?'1'.repeat(40):sha===b?'2'.repeat(40):'3'.repeat(40),
+pull:async n=>({number:n,head:n===10?b:c,headRef:'lux-queue/batch/'+(n===10?b:c),state:'open',draft:false,base:'main',repository:'gholtzap/lux',files:[]}),
+integration:async()=>({status:'completed',conclusion:'failure',runId:123}),ready:async()=>true,
+candidate:async()=>({sha:d,tree:'3'.repeat(40),base:a,head:c,branch:'candidate'}),dispatch:async()=>{},
+api:async(path,method='GET',body)=>{
+if(path==='/git/ref/heads/dev')return{object:{sha:c}};
+if(path.startsWith('/git/ref/heads/lux-queue/batch/'))return null;
+if(path==='/git/refs'||path.endsWith('/labels'))return{};
+if(path==='/pulls'&&method==='POST'){const p={number:11,head:{ref:body.head,sha:c},base:{ref:'main'},labels:[],draft:false};pulls.push(p);return p;}
+if(path.startsWith('/pulls?'))return pulls;
+throw Error('Unexpected '+method+' '+path);
+},dispatchRelease:async()=>{throw Error('No validated release exists');}
+});
+`,
+  );
+  try {
+    const requestedAt = "2026-12-01T21:00:00.000Z";
+    await promisify(execFile)(
+      process.execPath,
+      ["--import", join(dir, "transport.mjs"), controller, "schedule"],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_REPOSITORY: "gholtzap/lux",
+          GITHUB_REF: "refs/heads/main",
+          GITHUB_EVENT_NAME: "workflow_dispatch",
+          GITHUB_EVENT_PATH: join(dir, "event.json"),
+          LUX_BATCH_RELEASE_ENABLED: "true",
+          QUEUE_PRODUCTION_HOLD: "false",
+          QUEUE_RELEASE_ENABLED: "true",
+          QUEUE_LIVE_ACCEPTANCE_ENABLED: "false",
+          QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: "100",
+          RELEASE_REQUESTED_AT: requestedAt,
+        },
+        timeout: 10000,
+      },
+    );
+    const selection = JSON.parse(
+      await readFile(join(dir, "batch-selection.json"), "utf8"),
+    );
+    assert.equal(selection.state, "submitted");
+    const state = JSON.parse(
+      await readFile(join(dir, "queue-receipt.json"), "utf8"),
+    );
+    assert.equal(state.entries[0].phase, "failed");
+    assert.equal(state.entries[1].phase, "testing");
+    assert.equal(state.entries[1].requestedAt, requestedAt);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
