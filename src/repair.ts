@@ -159,14 +159,18 @@ export async function repairStatus(store: Storage, projectId: string) {
     settings: repairSettingsSchema.parse(
       project.repairSettings || { enabled: false },
     ),
-    attempts: runs.map((r) => ({
-      id: r.id,
-      state: r.state,
-      error: r.error,
-      publicationPending: r.repairPublishing && !r.repairResult,
-      repair: r.repair,
-      result: r.repairResult,
-    })),
+    attempts: runs
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((r) => ({
+        id: r.id,
+        state: r.state,
+        createdAt: r.createdAt,
+        maxMinutes: r.snapshot.agent.maxMinutes,
+        error: r.error,
+        publicationPending: r.repairPublishing && !r.repairResult,
+        repair: r.repair,
+        result: r.repairResult,
+      })),
     reviewUrl: "#reviews",
   };
 }
