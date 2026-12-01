@@ -286,7 +286,7 @@ test(
       );
       assert.deepEqual(
         bulkResult.agentModels.skipped.map((a: { id: string }) => a.id).sort(),
-        excluded.sort(),
+        excluded.toSorted(),
       );
       assert(
         bulkResult.agentModels.skipped.every(
