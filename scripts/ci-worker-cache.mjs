@@ -16,8 +16,25 @@ const execute = (command, args, options = {}) =>
     timeout: 60000,
     ...options,
   });
-export function workerInputs(sha, cwd = process.cwd()) {
+export function workerDependencyInputs(sha, cwd = process.cwd()) {
   assert.match(sha, /^[a-f0-9]{40}$/);
+  const recipe = execute("git", ["show", `${sha}:Dockerfile.worker`], { cwd });
+  // Additional inputs or source-dependent build commands require a normal build.
+  if (
+    !/COPY src \.\/src\nUSER node\nCMD \["node","src\/worker.ts"\]\s*$/.test(
+      recipe,
+    ) ||
+    recipe
+      .split("\n")
+      .filter((line) => line.startsWith("WORKDIR "))
+      .join("\n") !== "WORKDIR /app" ||
+    recipe
+      .split("\n")
+      .filter((line) => line.startsWith("COPY "))
+      .join("\n") !==
+      "COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun\nCOPY package.json bun.lock ./\nCOPY src ./src"
+  )
+    return null;
   const entries = execute(
     "git",
     [
@@ -28,7 +45,6 @@ export function workerInputs(sha, cwd = process.cwd()) {
       "Dockerfile.worker",
       "package.json",
       "bun.lock",
-      "src",
       ".dockerignore",
       ".containerignore",
     ],
@@ -36,7 +52,6 @@ export function workerInputs(sha, cwd = process.cwd()) {
   );
   for (const path of ["Dockerfile.worker", "package.json", "bun.lock"])
     assert(entries.includes(`\t${path}\n`), `Missing worker input ${path}.`);
-  assert(entries.includes("\tsrc/"), "Worker source is missing.");
   return createHash("sha256").update(entries).digest("hex");
 }
 export async function validateWorkerCache(
@@ -98,9 +113,20 @@ export async function restoreWorkerCache() {
   if (process.env.GITHUB_ACTIONS !== "true" || !process.env.GH_TOKEN) return;
   const sourceSha = checkedSourceSha();
   assert(sourceSha);
-  const inputs = workerInputs(sourceSha);
+  const inputs = workerDependencyInputs(sourceSha);
   await rm(directory, { recursive: true, force: true });
   await mkdir(directory, { recursive: true });
+  if (!inputs) {
+    await writeFile(
+      statePath,
+      JSON.stringify({
+        state: "miss",
+        sourceSha,
+        reason: "unsupported-recipe",
+      }) + "\n",
+    );
+    return;
+  }
   const runs = api(
     "actions/workflows/queue-integration.yml/runs?per_page=10",
   ).workflow_runs;
@@ -134,7 +160,7 @@ export async function restoreWorkerCache() {
         receipt.sha,
       ]);
     }
-    if (workerInputs(receipt.sha) !== inputs) continue;
+    if (workerDependencyInputs(receipt.sha) !== inputs) continue;
     const acceptance = `queue-acceptance-runtime-0-${receipt.sha}`;
     const worker = `queue-worker-${receipt.sha}`;
     if (
@@ -173,7 +199,7 @@ export async function restoreWorkerCache() {
       ) + "\n",
     );
     console.log(
-      `Restored unchanged worker inputs from runtime validation ${run.id}.`,
+      `Restored worker dependencies from runtime validation ${run.id}.`,
     );
     return;
   }
@@ -188,7 +214,7 @@ async function loadWorkerCache(tag) {
   const state = await read(statePath);
   assert.equal(state.state, "validated");
   assert.equal(state.sourceSha, checkedSourceSha());
-  assert.equal(state.inputs, workerInputs(state.sourceSha));
+  assert.equal(state.inputs, workerDependencyInputs(state.sourceSha));
   await validateWorkerCache(state, state.expected, state.archive);
   const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
   assert.equal(engine, "podman");
@@ -209,7 +235,9 @@ async function loadWorkerCache(tag) {
     process.env.LUX_WORKER_PLATFORM || `linux/${process.arch}`,
   );
   assert.match(image.Id, /^(?:sha256:)?[a-f0-9]{64}$/);
-  // Only source metadata changes. The filesystem is the verified, identical input tree.
+  assert.equal(image.Config.WorkingDir, "/app");
+  // Remove the complete old source tree, including deleted files, before copying
+  // this candidate. Dependency layers and the production command remain inherited.
   execute(
     engine,
     [
@@ -222,7 +250,10 @@ async function loadWorkerCache(tag) {
       "-",
       ".",
     ],
-    { input: `FROM ${image.Id}\n`, stdio: ["pipe", "inherit", "inherit"] },
+    {
+      input: `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY src /app/src\nUSER node\n`,
+      stdio: ["pipe", "inherit", "inherit"],
+    },
   );
   await rm(directory, { recursive: true, force: true });
   await writeFile(
