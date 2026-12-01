@@ -342,6 +342,18 @@ async function installSeccomp() {
   }
   process.env.LUX_WORKER_SECCOMP = `${volume.Mountpoint}/chromium-seccomp.json`;
 }
+// Both startup branches must settle before main() can stop local containers.
+export async function serviceReadiness(
+  database: () => Promise<void>,
+  evidence: () => Promise<void>,
+) {
+  const results = await Promise.allSettled([
+    Promise.resolve().then(database),
+    Promise.resolve().then(evidence),
+  ]);
+  for (const result of results)
+    if (result.status === "rejected") throw result.reason;
+}
 export async function services(saved: Config) {
   await podman(["info"]);
   // Persistent volumes keep records and encrypted evidence across stop/start.
@@ -426,137 +438,151 @@ export async function services(saved: Config) {
         180000,
       );
   };
-  await start(
-    "database",
-    [
-      "-p",
-      `127.0.0.1:${saved.databasePort}:5432`,
-      "-v",
-      `${instance}-database:/var/lib/postgresql/data`,
-      "-e",
-      "POSTGRES_USER",
-      "-e",
-      "POSTGRES_PASSWORD",
-      "-e",
-      "POSTGRES_DB",
-      postgresImage,
-    ],
-    {
-      POSTGRES_USER: "lux",
-      POSTGRES_PASSWORD: saved.password,
-      POSTGRES_DB: "lux_local",
-    },
-  );
-  await start(
-    "evidence",
-    [
-      "-p",
-      `127.0.0.1:${saved.storagePort}:9000`,
-      "-v",
-      `${instance}-evidence:/data`,
-      "-e",
-      "MINIO_ROOT_USER",
-      "-e",
-      "MINIO_ROOT_PASSWORD",
-      "-e",
-      "MINIO_KMS_SECRET_KEY",
-      storageImage,
-      "server",
-      "/data",
-      "--console-address",
-      ":9001",
-    ],
-    {
-      MINIO_ROOT_USER: "luxlocal",
-      MINIO_ROOT_PASSWORD: saved.password,
-      MINIO_KMS_SECRET_KEY: `lux-local:${saved.storageKey}`,
-    },
-  );
-  const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    connectionTimeoutMillis: 1000,
-  });
-  try {
-    await until(
-      async () => {
-        await pool.query("SELECT 1");
-        return true;
-      },
-      60000,
-      "PostgreSQL did not start.",
-    );
-    if (
-      !(
-        await pool.query(
-          "SELECT 1 FROM pg_database WHERE datname='lux_test_local'",
-        )
-      ).rowCount
-    )
-      await pool.query("CREATE DATABASE lux_test_local");
-  } finally {
-    await pool.end();
-  }
-  const s3 = new S3Client({
-    region: "us-east-1",
-    endpoint: process.env.AWS_ENDPOINT_URL_S3,
-    forcePathStyle: true,
-    credentials: { accessKeyId: "luxlocal", secretAccessKey: saved.password },
-    maxAttempts: 1,
-  });
-  try {
-    await until(
-      async () =>
-        (
-          await fetch(`${process.env.AWS_ENDPOINT_URL_S3}/minio/health/ready`, {
-            signal: AbortSignal.timeout(1000),
-          })
-        ).ok,
-      60000,
-      "Evidence storage did not start.",
-    );
-    // Readiness can precede authenticated bucket access during startup.
-    await until(
-      async () => {
-        try {
-          await s3.send(new HeadBucketCommand({ Bucket: "lux-evidence" }));
-        } catch (error) {
-          if (
-            (error as { $metadata?: { httpStatusCode?: number } }).$metadata
-              ?.httpStatusCode !== 404
-          )
-            throw error;
-          await s3.send(new CreateBucketCommand({ Bucket: "lux-evidence" }));
-        }
-        await s3.send(
-          new PutBucketEncryptionCommand({
-            Bucket: "lux-evidence",
-            ServerSideEncryptionConfiguration: {
-              Rules: [
-                {
-                  ApplyServerSideEncryptionByDefault: {
-                    SSEAlgorithm: "AES256",
-                  },
-                },
-              ],
-            },
-          }),
+  await serviceReadiness(
+    async () => {
+      await start(
+        "database",
+        [
+          "-p",
+          `127.0.0.1:${saved.databasePort}:5432`,
+          "-v",
+          `${instance}-database:/var/lib/postgresql/data`,
+          "-e",
+          "POSTGRES_USER",
+          "-e",
+          "POSTGRES_PASSWORD",
+          "-e",
+          "POSTGRES_DB",
+          postgresImage,
+        ],
+        {
+          POSTGRES_USER: "lux",
+          POSTGRES_PASSWORD: saved.password,
+          POSTGRES_DB: "lux_local",
+        },
+      );
+      const pool = new Pool({
+        connectionString: process.env.DATABASE_URL,
+        connectionTimeoutMillis: 1000,
+      });
+      try {
+        await until(
+          async () => {
+            await pool.query("SELECT 1");
+            return true;
+          },
+          60000,
+          "PostgreSQL did not start.",
         );
-        return true;
-      },
-      60000,
-      "Evidence bucket setup did not finish.",
-    );
-    // MinIO does not support the multipart-abort rule in infra/s3.yaml.
-  } catch (error) {
-    console.error("Evidence storage setup failed.", {
-      code: error instanceof Error ? error.name : "Unknown",
-      status: (error as { $metadata?: { httpStatusCode?: number } }).$metadata
-        ?.httpStatusCode,
-    });
-    throw error;
-  } finally {
-    s3.destroy();
-  }
+        if (
+          !(
+            await pool.query(
+              "SELECT 1 FROM pg_database WHERE datname='lux_test_local'",
+            )
+          ).rowCount
+        )
+          await pool.query("CREATE DATABASE lux_test_local");
+      } finally {
+        await pool.end();
+      }
+    },
+    async () => {
+      await start(
+        "evidence",
+        [
+          "-p",
+          `127.0.0.1:${saved.storagePort}:9000`,
+          "-v",
+          `${instance}-evidence:/data`,
+          "-e",
+          "MINIO_ROOT_USER",
+          "-e",
+          "MINIO_ROOT_PASSWORD",
+          "-e",
+          "MINIO_KMS_SECRET_KEY",
+          storageImage,
+          "server",
+          "/data",
+          "--console-address",
+          ":9001",
+        ],
+        {
+          MINIO_ROOT_USER: "luxlocal",
+          MINIO_ROOT_PASSWORD: saved.password,
+          MINIO_KMS_SECRET_KEY: `lux-local:${saved.storageKey}`,
+        },
+      );
+      const s3 = new S3Client({
+        region: "us-east-1",
+        endpoint: process.env.AWS_ENDPOINT_URL_S3,
+        forcePathStyle: true,
+        credentials: {
+          accessKeyId: "luxlocal",
+          secretAccessKey: saved.password,
+        },
+        maxAttempts: 1,
+      });
+      try {
+        await until(
+          async () =>
+            (
+              await fetch(
+                `${process.env.AWS_ENDPOINT_URL_S3}/minio/health/ready`,
+                {
+                  signal: AbortSignal.timeout(1000),
+                },
+              )
+            ).ok,
+          60000,
+          "Evidence storage did not start.",
+        );
+        // Readiness can precede authenticated bucket access during startup.
+        await until(
+          async () => {
+            try {
+              await s3.send(new HeadBucketCommand({ Bucket: "lux-evidence" }));
+            } catch (error) {
+              if (
+                (error as { $metadata?: { httpStatusCode?: number } }).$metadata
+                  ?.httpStatusCode !== 404
+              )
+                throw error;
+              await s3.send(
+                new CreateBucketCommand({ Bucket: "lux-evidence" }),
+              );
+            }
+            await s3.send(
+              new PutBucketEncryptionCommand({
+                Bucket: "lux-evidence",
+                ServerSideEncryptionConfiguration: {
+                  Rules: [
+                    {
+                      ApplyServerSideEncryptionByDefault: {
+                        SSEAlgorithm: "AES256",
+                      },
+                    },
+                  ],
+                },
+              }),
+            );
+            return true;
+          },
+          60000,
+          "Evidence bucket setup did not finish.",
+        );
+        // MinIO does not support the multipart-abort rule in infra/s3.yaml.
+      } catch (error) {
+        console.error("Evidence storage setup failed.", {
+          code: error instanceof Error ? error.name : "Unknown",
+          status: (error as { $metadata?: { httpStatusCode?: number } })
+            .$metadata?.httpStatusCode,
+        });
+        throw error;
+      } finally {
+        s3.destroy();
+      }
+    },
+  );
   await command(["scripts/migrate.ts"]);
 }
 export async function until(
