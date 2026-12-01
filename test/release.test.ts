@@ -47,6 +47,9 @@ test("release checks access, prepares the tested image, then promotes the saved 
     LUX_RELEASE_API_TOKEN: "lux_local_test",
     LUX_RELEASE_PAYMENT_METHOD: "customer_key",
     LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: "25",
+    ACTIONS_ID_TOKEN_REQUEST_URL:
+      "https://token.actions.githubusercontent.com/token",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "local-request-token",
   };
   await writeFile(event, "{}");
   await writeFile(
@@ -79,11 +82,15 @@ child.execFileSync=(command,args)=>{
     if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],${JSON.stringify(digest)});
     return '';
   }
-  assert.notEqual(process.env.RELEASE_TEST_MODE,'promote','Promotion must not build or deploy');
+  if(args[0]!=='curl')assert.notEqual(process.env.RELEASE_TEST_MODE,'promote','Promotion must not build or deploy');
   assert.equal(command,'vercel');
   if(args[0]==='pull') {
     fs.writeFileSync('.vercel/.env.production.local','NEXT_PUBLIC_TEST='+(process.env.CHANGED_PUBLIC_ENV?'different':'production'));
     return '';
+  }
+  if(args[0]==='curl') {
+    if(process.env.FAIL_MIGRATION)throw Error('Deliberate migration failure');
+    return JSON.stringify({passed:true,sha:${JSON.stringify(sha)},schemaVersion:38,runId:'123',runAttempt:'1'});
   }
   assert.equal(args[0],'deploy');assert(args.includes('--prebuilt'));assert(args.includes('--archive=tgz'));assert(!args.includes('--scope'));
   assert(!args.some(a=>a.startsWith('FLY_IMAGE=')));assert(args.includes('luxExecution=openai_hosted'));
@@ -91,6 +98,7 @@ child.execFileSync=(command,args)=>{
 };syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{
   const url=new URL(input);
+  if(url.origin==='https://token.actions.githubusercontent.com')return Response.json({value:'header.payload.signature'});
   if(url.origin==='https://api.github.com'){
     const p=url.pathname;
     assert.equal(options.headers.authorization,'Bearer read-only');
@@ -151,9 +159,6 @@ globalThis.fetch=async(input,options={})=>{
     await assert.rejects(
       run("release.mjs", "prepare", { CHANGED_PUBLIC_ENV: "1" }),
     );
-    await assert.rejects(
-      run("release.mjs", "prepare", { FAIL_MIGRATION: "1" }),
-    );
     await run("release.mjs", "prepare");
     const prepared = JSON.parse(
       await readFile(join(directory, "release-receipt.json"), "utf8"),
@@ -161,6 +166,9 @@ globalThis.fetch=async(input,options={})=>{
     assert.equal(prepared.promoted, false);
     assert.equal(prepared.execution, "openai_hosted");
     assert.equal(prepared.buildArtifact.outputSha256, build.outputSha256);
+    await assert.rejects(
+      run("release.mjs", "promote", { FAIL_MIGRATION: "1" }),
+    );
     const promotionStartedAt = Date.now();
     await run("release.mjs", "promote");
     const receipt = JSON.parse(
@@ -170,6 +178,8 @@ globalThis.fetch=async(input,options={})=>{
     assert(Date.parse(receipt.promotedAt) <= Date.now());
     assert.equal(receipt.execution, "openai_hosted");
     assert.equal(receipt.canonicalVerified, true);
+    assert.equal(receipt.migration.passed, true);
+    assert.equal(receipt.migration.sha, sha);
     assert.equal(receipt.checkRunId, 123);
     await writeFile(
       join(directory, "release-receipt.json"),
