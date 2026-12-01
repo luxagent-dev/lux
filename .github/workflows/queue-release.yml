@@ -47,6 +47,10 @@ jobs:
           path: release-selection.json
           retention-days: 90
   deploy:
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     needs: select
     if: needs.select.outputs.selected == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
     runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'ubuntu-24.04' }}

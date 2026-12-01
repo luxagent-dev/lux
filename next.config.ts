@@ -3,9 +3,15 @@ const config: NextConfig = {
   agentRules: false,
   deploymentId: process.env.LUX_DEPLOYMENT_ID,
   typescript: { tsconfigPath: "tsconfig.production.json" },
-  outputFileTracingIncludes: { "/*": ["./dist/native-browser.cjs"] },
+  outputFileTracingIncludes: {
+    "/*": ["./dist/native-browser.cjs"],
+    "/api/release/migrate": ["./migrations/*.sql"],
+  },
   // Missing keys must not provision an unclaimed Clerk application.
-  env: { NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: "true" },
+  env: {
+    NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: "true",
+    LUX_BUILD_SOURCE_SHA: process.env.LUX_BUILD_SOURCE_SHA || "",
+  },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async headers() {
     return [
