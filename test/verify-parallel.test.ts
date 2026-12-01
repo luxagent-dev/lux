@@ -447,15 +447,13 @@ test("the independent unit lane owns one complete trace browser check", async ()
     );
   assert.equal(traces(unit).length, 1);
   assert.equal(traces(browser).length, 0);
-  assert(
-    unit.events.indexOf("check run test") <
-      unit.events.indexOf("test/traces-browser.ts"),
-  );
+  const build = unit.events.indexOf("check run build:local");
+  assert(build >= 0 && build < unit.events.indexOf("test/traces-browser.ts"));
 });
 
-// The full CLI policy audit must remain mandatory after unit work releases its
-// memory. A failed audit cannot be hidden by successful unit or browser checks.
-test("unit validation runs the complete review CLI audit after tests", async () => {
+// The full CLI audit follows its owned browser fixtures. Independent unit
+// processes can start or finish in either order; a failed audit still fails CI.
+test("unit validation runs the complete review CLI audit after its browser fixtures", async () => {
   const environment = {
     LUX_CI_REVIEW_CLI_LANE: "unit",
     LUX_CI_TRACE_LANE: "unit",
@@ -468,13 +466,24 @@ test("unit validation runs the complete review CLI audit after tests", async () 
       stage.args.includes("--cli-only"),
   );
   assert.equal(audits.length, 1);
+  const browserStage = result.receipt.stages.findIndex(
+    (stage: any) => stage.args[1] === "browser-unit",
+  );
   assert(
-    result.events.indexOf("check run test") <
-      result.events.indexOf("test/review-browser.ts --cli-only"),
+    browserStage >= 0 &&
+      browserStage <
+        result.receipt.stages.findIndex((stage: any) =>
+          stage.args.includes("--cli-only"),
+        ),
   );
   const failed = await verify("review-cli-fails", "unit", false, environment);
   assert.equal(failed.status, 13, failed.stderr);
-  assert.equal(failed.receipt.stages.at(-1).state, "failed");
+  assert.equal(
+    failed.receipt.stages.find((stage: any) =>
+      stage.args.includes("--cli-only"),
+    )?.state,
+    "failed",
+  );
 });
 
 // Independent unit/browser fixtures must overlap without dropping either owner.
