@@ -84,13 +84,21 @@ try {
             body: client.outputFiles[0]!.text,
           });
         });
+        await context.route(/\.css(?:\?|$)/, async (route) => {
+          await hydrate;
+          await route.continue();
+        });
         const page = await context.newPage();
         page.setDefaultTimeout(15000);
         await page.goto(app.origin + "/", { waitUntil: "commit" });
-        const settings = page.getByRole("button", {
-          name: "Settings",
-          exact: true,
-        });
+        const settings =
+          width === 390
+            ? page
+                .getByRole("navigation", { name: "Mobile navigation" })
+                .getByRole("button", { name: "Settings", exact: true })
+            : page.locator(
+                'button[data-sidebar="menu-button"][aria-label="Settings"]',
+              );
         await settings.waitFor();
         assert(
           await settings.isDisabled(),
