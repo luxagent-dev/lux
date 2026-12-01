@@ -6,7 +6,6 @@ import {
   authorizationRequest,
   consentTicket,
 } from "../../../src/agent-oauth";
-import { permissionLabels } from "../../../src/customer-permissions";
 import { requireActiveAccount } from "../../../src/customer-account";
 import { csrf } from "../../../src/hosted-api";
 import { OAuthConsent } from "../../../web/agent-connection";
@@ -55,9 +54,7 @@ export default async function Page({
         callback={new URL(authorization.redirect).origin}
         ticket={consentTicket(owner, authorization)}
         csrf={csrf(owner)}
-        permissions={authorization.scopes.map(
-          (scope) => permissionLabels[scope as keyof typeof permissionLabels],
-        )}
+        scopes={authorization.scopes}
       />
     </AuthProvider>
   );
