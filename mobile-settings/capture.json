@@ -1,0 +1,41 @@
+{
+  "before": "2b31f024151f32c2a3332121da08858b82418f3d",
+  "after": "a868397f3596c9dd4615de2807383ad591d824b1",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "deviceScaleFactor": 2,
+  "browser": "System Google Chrome",
+  "systemColorScheme": "dark",
+  "renderedTheme": "dark",
+  "input": "Same synthetic Shop project, completed Checkout flow agent run, hosted/operator flags, and no-network Sign out account-action slot.",
+  "action": "Focus Settings and press Enter. Before leaves focus on the trigger; after focuses Close in the sheet.",
+  "reasonForPortrait": "The change affects a phone layout.",
+  "source": "test/mobile-settings-journey.ts, invoked by test/workspace-navigation-browser.ts",
+  "limits": [
+    "Real Clerk sign-out is not simulated by the layout fixture."
+  ],
+  "transitions": [
+    [
+      "closed",
+      "Settings trigger",
+      "settings"
+    ],
+    [
+      "settings",
+      "Close, Escape, outside press, route change, or desktop resize",
+      "closed"
+    ],
+    [
+      "settings",
+      "Select destination",
+      "selecting"
+    ],
+    [
+      "selecting",
+      "Sheet close animation completes",
+      "closed; open destination after focus is restored"
+    ]
+  ]
+}

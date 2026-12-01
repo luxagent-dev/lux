@@ -1,0 +1,416 @@
+{
+  "command": "node test/workspace-navigation-browser.ts",
+  "fixture": "Real Dashboard with synthetic hosted/operator flags and a no-network Sign out button. Lux keeps its dark theme under both system color schemes. Portrait evidence is required for this mobile sheet.",
+  "expected": "Settings opens above stable tabs, aligns labels, contains and restores focus, hands focus to destinations, and remains reachable on short or zoomed phones.",
+  "receipts": [
+    {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "colorScheme": "dark",
+      "geometry": {
+        "x": 16,
+        "y": 161,
+        "right": 374,
+        "bottom": 768,
+        "actionLabelX": 73,
+        "signoutLabelX": 73,
+        "noHorizontalOverflow": true
+      },
+      "unchangedTabs": [
+        {
+          "x": 4,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 82,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 160,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 238,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 316,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        }
+      ],
+      "navigationFindings": [],
+      "otherFindings": [],
+      "passed": true
+    },
+    {
+      "viewport": {
+        "width": 390,
+        "height": 660
+      },
+      "colorScheme": "dark",
+      "geometry": {
+        "x": 16,
+        "y": 32,
+        "right": 374,
+        "bottom": 584,
+        "actionLabelX": 73,
+        "signoutLabelX": 73,
+        "noHorizontalOverflow": true
+      },
+      "unchangedTabs": [
+        {
+          "x": 4,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 82,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 160,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 238,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 316,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        }
+      ],
+      "navigationFindings": [],
+      "otherFindings": [],
+      "passed": true
+    },
+    {
+      "viewport": {
+        "width": 320,
+        "height": 568
+      },
+      "colorScheme": "dark",
+      "geometry": {
+        "x": 16,
+        "y": 32,
+        "right": 304,
+        "bottom": 492,
+        "actionLabelX": 73,
+        "signoutLabelX": 73,
+        "noHorizontalOverflow": true
+      },
+      "unchangedTabs": [
+        {
+          "x": 4,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        },
+        {
+          "x": 68,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        },
+        {
+          "x": 132,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        },
+        {
+          "x": 196,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        },
+        {
+          "x": 260,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        }
+      ],
+      "navigationFindings": [],
+      "otherFindings": [],
+      "passed": true
+    },
+    {
+      "viewport": {
+        "width": 180,
+        "height": 844
+      },
+      "colorScheme": "dark",
+      "geometry": {
+        "x": 16,
+        "y": 55,
+        "right": 164,
+        "bottom": 646,
+        "actionLabelX": 33,
+        "signoutLabelX": 33,
+        "noHorizontalOverflow": true
+      },
+      "unchangedTabs": [
+        {
+          "x": 4,
+          "y": 662,
+          "width": 82,
+          "height": 54
+        },
+        {
+          "x": 94,
+          "y": 662,
+          "width": 82,
+          "height": 54
+        },
+        {
+          "x": 4,
+          "y": 724,
+          "width": 82,
+          "height": 54
+        },
+        {
+          "x": 94,
+          "y": 724,
+          "width": 82,
+          "height": 54
+        },
+        {
+          "x": 4,
+          "y": 786,
+          "width": 82,
+          "height": 54
+        }
+      ],
+      "navigationFindings": [],
+      "otherFindings": [],
+      "passed": true
+    },
+    {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "colorScheme": "light",
+      "geometry": {
+        "x": 16,
+        "y": 161,
+        "right": 374,
+        "bottom": 768,
+        "actionLabelX": 73,
+        "signoutLabelX": 73,
+        "noHorizontalOverflow": true
+      },
+      "unchangedTabs": [
+        {
+          "x": 4,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 82,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 160,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 238,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 316,
+          "y": 786,
+          "width": 70,
+          "height": 54
+        }
+      ],
+      "navigationFindings": [],
+      "otherFindings": [],
+      "passed": true
+    },
+    {
+      "viewport": {
+        "width": 390,
+        "height": 660
+      },
+      "colorScheme": "light",
+      "geometry": {
+        "x": 16,
+        "y": 32,
+        "right": 374,
+        "bottom": 584,
+        "actionLabelX": 73,
+        "signoutLabelX": 73,
+        "noHorizontalOverflow": true
+      },
+      "unchangedTabs": [
+        {
+          "x": 4,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 82,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 160,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 238,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        },
+        {
+          "x": 316,
+          "y": 602,
+          "width": 70,
+          "height": 54
+        }
+      ],
+      "navigationFindings": [],
+      "otherFindings": [],
+      "passed": true
+    },
+    {
+      "viewport": {
+        "width": 320,
+        "height": 568
+      },
+      "colorScheme": "light",
+      "geometry": {
+        "x": 16,
+        "y": 32,
+        "right": 304,
+        "bottom": 492,
+        "actionLabelX": 73,
+        "signoutLabelX": 73,
+        "noHorizontalOverflow": true
+      },
+      "unchangedTabs": [
+        {
+          "x": 4,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        },
+        {
+          "x": 68,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        },
+        {
+          "x": 132,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        },
+        {
+          "x": 196,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        },
+        {
+          "x": 260,
+          "y": 510,
+          "width": 56,
+          "height": 54
+        }
+      ],
+      "navigationFindings": [],
+      "otherFindings": [],
+      "passed": true
+    },
+    {
+      "viewport": {
+        "width": 180,
+        "height": 844
+      },
+      "colorScheme": "light",
+      "geometry": {
+        "x": 16,
+        "y": 55,
+        "right": 164,
+        "bottom": 646,
+        "actionLabelX": 33,
+        "signoutLabelX": 33,
+        "noHorizontalOverflow": true
+      },
+      "unchangedTabs": [
+        {
+          "x": 4,
+          "y": 662,
+          "width": 82,
+          "height": 54
+        },
+        {
+          "x": 94,
+          "y": 662,
+          "width": 82,
+          "height": 54
+        },
+        {
+          "x": 4,
+          "y": 724,
+          "width": 82,
+          "height": 54
+        },
+        {
+          "x": 94,
+          "y": 724,
+          "width": 82,
+          "height": 54
+        },
+        {
+          "x": 4,
+          "y": 786,
+          "width": 82,
+          "height": 54
+        }
+      ],
+      "navigationFindings": [],
+      "otherFindings": [],
+      "passed": true
+    }
+  ],
+  "passed": true
+}
