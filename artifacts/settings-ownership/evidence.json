@@ -9,7 +9,12 @@
     },
     "theme": "light",
     "steps": ["Open the Checkout tests agent.", "Choose Edit agent settings."],
-    "data": "Synthetic Fieldwork project and local agent. No paid provider calls or cloud resources."
+    "data": "Synthetic Fieldwork project and local agent. No paid provider calls or cloud resources.",
+    "crops": {
+      "before": [455, 176, 985, 784],
+      "after": [327, 15, 1113, 945]
+    },
+    "cropReason": "The settings dialogs are vertical. Crops preserve the native scale and show each complete dialog; the source viewport, theme, account, and action match."
   },
   "result": "Agent assignment and runtime settings now share one editor. Project fixes have one project editor; deployment and channel connections live in Connections.",
   "checkedStates": [
