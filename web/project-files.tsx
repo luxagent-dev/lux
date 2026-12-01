@@ -23,18 +23,11 @@ export function ProjectFiles({
   const [files, setFiles] = useState<FileMetadata[]>();
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
-  const [pending, setPending] = useState<{
-    fileId: string;
-    name: string;
-    contentBase64: string;
-  }>();
-  const picker = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   useEffect(() => {
     const current = ++generation.current;
     setFiles(undefined);
     setError("");
-    setPending(undefined);
     setBusy(false);
     void request<FileMetadata[]>(`/api/projects/${projectId}/files`)
       .then((value) => {
@@ -48,72 +41,9 @@ export function ProjectFiles({
       setBusy(false);
     };
   }, [projectId, request, reload, setBusy]);
-  const upload = async (data: NonNullable<typeof pending>) => {
-    const current = generation.current;
-    setBusy(true);
-    setError("");
-    setPending(data);
-    try {
-      const file = await request<FileMetadata>(
-        `/api/projects/${projectId}/files`,
-        "PUT",
-        data,
-      );
-      if (generation.current !== current) return;
-      setFiles((files) => [
-        ...(files || []).filter((item) => item.id !== file.id),
-        file,
-      ]);
-      if (selected.length < 4 && !selected.includes(file.id))
-        change([...selected, file.id]);
-      setPending(undefined);
-      if (picker.current) picker.current.value = "";
-    } catch (error) {
-      if (generation.current === current)
-        setError(error instanceof Error ? error.message : "Upload failed.");
-    } finally {
-      if (generation.current === current) setBusy(false);
-    }
-  };
+  if (!error && !selected.length && !files?.length) return null;
   return (
-    <fieldset className="setup-section">
-      <legend>Files (up to 4 per run)</legend>
-      <label htmlFor="agent-file-upload">Upload file (1 MiB maximum)</label>
-      <input
-        id="agent-file-upload"
-        ref={picker}
-        type="file"
-        disabled={busy || !files}
-        onChange={async (event) => {
-          const file = event.currentTarget.files?.[0];
-          if (!file) return;
-          if (file.size > 1048576) {
-            setError("Choose a file of at most 1 MiB.");
-            event.currentTarget.value = "";
-            return;
-          }
-          const current = generation.current;
-          setBusy(true);
-          let bytes: Uint8Array;
-          try {
-            bytes = new Uint8Array(await file.arrayBuffer());
-          } catch {
-            if (generation.current === current) {
-              setBusy(false);
-              setError("Could not read file.");
-            }
-            return;
-          }
-          if (generation.current !== current) return;
-          let binary = "";
-          for (const byte of bytes) binary += String.fromCharCode(byte);
-          await upload({
-            fileId: crypto.randomUUID(),
-            name: file.name,
-            contentBase64: btoa(binary),
-          });
-        }}
-      />
+    <fieldset className="setup-section" aria-label="Files">
       {files?.map((file) => (
         <div key={file.id} className="file-selection">
           <Checkbox
@@ -195,16 +125,7 @@ export function ProjectFiles({
       {error ? (
         <div role="alert">
           {error}{" "}
-          {pending ? (
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => void upload(pending)}
-            >
-              Retry upload
-            </Button>
-          ) : !files ? (
+          {!files ? (
             <Button
               type="button"
               variant="secondary"

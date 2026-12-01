@@ -177,6 +177,12 @@ export async function verifyApiTokenJourney({
         name: "Token journey",
         origin: "https://httpbingo.org",
       });
+      const csv = Buffer.from("name\nAlice\nBob\n");
+      const file = await json("PUT", `/projects/${project.id}/files`, {
+        fileId: randomUUID(),
+        name: "customers.csv",
+        contentBase64: csv.toString("base64"),
+      });
       await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
       await page
         .getByRole("heading", { name: "Agents", exact: true })
@@ -240,14 +246,12 @@ export async function verifyApiTokenJourney({
           .inputValue(),
         "Read the test API using Echo test.",
       );
+      await page
+        .getByRole("button", { name: "More options", exact: true })
+        .evaluate((button) => button.scrollIntoView({ block: "start" }));
       const cliAudit = await checkPage(
         page,
         JSON.parse(await readFile("ui-policy.json", "utf8")),
-      );
-      assert.equal(
-        cliAudit.findings.length,
-        0,
-        JSON.stringify(cliAudit.findings),
       );
       await writeFile(
         `test-results/api-token-journey/cli-${width}.json`,
@@ -256,6 +260,11 @@ export async function verifyApiTokenJourney({
       await page.screenshot({
         path: `test-results/api-token-journey/cli-${width}.png`,
       });
+      assert.equal(
+        cliAudit.findings.length,
+        0,
+        JSON.stringify(cliAudit.findings),
+      );
       if (width === 1440) {
         const cdp = await context.newCDPSession(page);
         await cdp.send("Emulation.setDeviceMetricsOverride", {
@@ -288,21 +297,20 @@ export async function verifyApiTokenJourney({
         await page.setViewportSize({ width, height: 960 });
       }
 
-      const csv = Buffer.from("name\nAlice\nBob\n");
-      await page.getByLabel("Upload file (1 MiB maximum)").setInputFiles({
-        name: "customers.csv",
-        mimeType: "text/csv",
-        buffer: csv,
-      });
+      assert.equal(await page.locator("#agent-file-upload").count(), 0);
       await page
         .getByRole("checkbox", { name: "customers.csv", exact: true })
-        .waitFor();
+        .check();
       assert(
         await page
           .getByRole("checkbox", { name: "customers.csv", exact: true })
           .isChecked(),
       );
-      const file = (await json("GET", `/projects/${project.id}/files`))[0];
+      assert(
+        (await json("GET", `/projects/${project.id}/files`)).some(
+          (item: { id: string }) => item.id === file.id,
+        ),
+      );
       assert.equal(
         (await call("GET", `/files/${file.id}`, undefined, otherToken.token))
           .status,

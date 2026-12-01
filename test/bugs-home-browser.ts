@@ -124,7 +124,7 @@ try {
     })
     .waitFor();
   await audit("failed");
-  app.store.insert("finding", {
+  const finding = app.store.insert("finding", {
     projectId: project.id,
     runId: run.id,
     title: "Saved document loses text",
@@ -137,6 +137,8 @@ try {
     evidenceIds: [],
     status: "confirmed",
     fingerprint: "home-fixture",
+    queueState: "in_progress",
+    priority: "high",
   });
   await page.goto(app.origin + "/#findings");
   await page.getByText("Saved document loses text", { exact: true }).waitFor();
@@ -159,6 +161,64 @@ try {
       await audit(`populated-${width}-${colorScheme}`);
     }
   }
+  // Severity, workflow, and priority describe different facts. Cards expose the
+  // first two, while Manage retains the editable priority and state.
+  for (const [severity, bars] of [
+    ["low", 1],
+    ["medium", 2],
+    ["high", 3],
+    ["critical", 4],
+  ] as const) {
+    app.store.update("finding", finding.id, { severity });
+    await page.reload();
+    const card = page.locator(`[data-finding-id="${finding.id}"]`);
+    await card
+      .getByText(`${severity[0]!.toUpperCase()}${severity.slice(1)} severity`, {
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(
+      await card
+        .locator('.finding-severity-meter [data-active="true"]')
+        .count(),
+      bars,
+    );
+    assert(await card.getByText("In progress", { exact: true }).isVisible());
+    assert.equal(await card.locator("time").count(), 0);
+    assert.equal(
+      await card.getByText("High priority", { exact: true }).count(),
+      0,
+    );
+  }
+  await page.route("**/api/findings/search", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.workflow = body.workflow.map((state: { key: string; name: string }) =>
+      state.key === "in_progress"
+        ? { ...state, name: "Reviewing changes" }
+        : state,
+    );
+    await route.fulfill({ json: body });
+  });
+  await page.reload();
+  const card = page.locator(`[data-finding-id="${finding.id}"]`);
+  await card.getByText("Reviewing changes", { exact: true }).waitFor();
+  await card.getByRole("button", { name: "Manage", exact: true }).click();
+  assert.match(
+    await page
+      .getByRole("combobox", { name: "Priority", exact: true })
+      .innerText(),
+    /High/,
+  );
+  assert.match(
+    await page
+      .getByRole("combobox", { name: "State", exact: true })
+      .innerText(),
+    /Reviewing changes/,
+  );
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await audit("severity-and-configured-workflow");
+  await page.unroute("**/api/findings/search");
   // A queue with closed bugs still needs its filters to retrieve those bugs.
   await page.route("**/api/findings/search", (route) =>
     route.fulfill({
@@ -290,6 +350,7 @@ try {
           "completed",
           "failed",
           "populated",
+          "four severity levels and configured workflow labels",
           "native fix check",
         ],
         reports: reports.length,
