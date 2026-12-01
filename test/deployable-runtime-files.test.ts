@@ -2,9 +2,17 @@
 // referenced files change after validation; paths escape the artifact or copy secrets.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  copyFile,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import {
   materializeDeployableOutput,
   outputHash,
@@ -20,7 +28,7 @@ test("a sparse provider build carries its exact runtime files into the archive",
     await mkdir(join(root, ".next/node_modules/package"), { recursive: true });
     await writeFile(
       join(root, ".next/node_modules/package/index.js"),
-      "runtime package",
+      "module.exports = 'runtime package';",
     );
     await mkdir(join(output, "functions/app.func"), { recursive: true });
     await writeFile(join(root, ".next/server/app.js"), "compiled application");
@@ -48,15 +56,25 @@ test("a sparse provider build carries its exact runtime files into the archive",
     assert.equal(await outputHash(output), before);
     const map = JSON.parse(await readFile(config, "utf8")).filePathMap;
     assert.equal(map[".env.example"], undefined);
+    assert.equal(map["node_modules/package"], undefined);
     assert.equal(
       await readFile(join(root, map["app.js"]), "utf8"),
       "compiled application",
     );
     assert.equal(
-      await readFile(
-        join(root, map["node_modules/package"], "index.js"),
-        "utf8",
-      ),
+      await readFile(join(root, map["node_modules/package/index.js"]), "utf8"),
+      "module.exports = 'runtime package';",
+    );
+    // The provider assembles mapped files, rather than recursively copying a
+    // directory-valued alias. Exercise the resulting Node dependency lookup.
+    const assembled = join(root, "assembled");
+    for (const [target, source] of Object.entries(map)) {
+      const destination = join(assembled, target);
+      await mkdir(dirname(destination), { recursive: true });
+      await copyFile(join(root, String(source)), destination);
+    }
+    assert.equal(
+      createRequire(join(assembled, "handler.cjs"))("package"),
       "runtime package",
     );
     await writeFile(join(root, map["app.js"]), "changed application");

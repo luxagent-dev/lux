@@ -17,7 +17,6 @@ import {
   runCostLimit,
   hasCompleteRunCost,
 } from "../src/run-limits.ts";
-import { permissionLabels } from "../src/customer-permissions.ts";
 import {
   useCallback,
   useEffect,
@@ -27,7 +26,6 @@ import {
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
@@ -42,7 +40,6 @@ import type {
   Preflight,
   RequestFn,
   State,
-  TokenRecord,
 } from "./model.ts";
 import { date, navigate } from "./model.ts";
 import { DialogFrame, type RunStartPhase } from "./ui.tsx";
@@ -646,161 +643,7 @@ export function OpenAISettingsDialog({
   );
 }
 
-export function TokenDialog({
-  operator = false,
-  request,
-  close,
-}: {
-  request: RequestFn;
-  close: () => void;
-  operator?: boolean;
-}) {
-  const tokenScopes = Object.entries(permissionLabels).filter(
-    ([scope]) => scope !== "observe" || operator,
-  );
-  const [tokens, setTokens] = useState<TokenRecord[]>([]);
-  const [name, setName] = useState("");
-  const [days, setDays] = useState("7");
-  const [scopes, setScopes] = useState<string[]>(["read"]);
-  const [newToken, setNewToken] = useState("");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const active = useRef(true);
-  const load = useCallback(
-    () => request<TokenRecord[]>("/api/tokens").then(setTokens),
-    [request],
-  );
-  useEffect(() => {
-    active.current = true;
-    void load().catch((cause) =>
-      setError(
-        cause instanceof Error ? cause.message : "Could not load tokens.",
-      ),
-    );
-    return () => {
-      active.current = false;
-      setNewToken("");
-    };
-  }, [load]);
-  const create = async (event: FormEvent) => {
-    event.preventDefault();
-    setSaving(true);
-    setError("");
-    try {
-      const result = await request<{ id: string; token: string }>(
-        "/api/tokens",
-        "POST",
-        { name, expiresInDays: Number(days), scopes },
-      );
-      if (!active.current) await request(`/api/tokens/${result.id}`, "DELETE");
-      else setNewToken(result.token);
-      await load();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Token creation failed.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-  const revoke = async (id: string) => {
-    await request(`/api/tokens/${id}`, "DELETE");
-    await load();
-  };
-  return (
-    <Dialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-      disablePointerDismissal={saving}
-    >
-      <DialogFrame
-        id="token-editor"
-        title="API tokens"
-        description="Save a new token before closing this window."
-        onClose={close}
-        wide
-      >
-        <form id="token-form" onSubmit={(event) => void create(event)}>
-          <div className="field-row">
-            <Input
-              id="token-name"
-              label="Token name"
-              required
-              maxLength={100}
-              autoComplete="off"
-              value={name}
-              onValueChange={setName}
-            />
-            <Input
-              id="token-days"
-              label="Expires in days"
-              type="number"
-              min={1}
-              max={90}
-              required
-              value={days}
-              onValueChange={setDays}
-            />
-          </div>
-          <Checkbox.Group
-            legend="Permissions"
-            value={scopes}
-            onValueChange={setScopes}
-          >
-            {tokenScopes.map(([value, label]) => (
-              <Checkbox.Item key={value} value={value} label={label} />
-            ))}
-          </Checkbox.Group>
-          <Button id="create-token" type="submit" disabled={saving}>
-            Create token
-          </Button>
-          {error ? (
-            <p id="token-error" className="form-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <Input
-            id="new-token"
-            label="New token (shown once)"
-            readOnly
-            autoComplete="off"
-            spellCheck={false}
-            value={newToken}
-          />
-        </form>
-        <div id="token-list" className="record-list">
-          {tokens.length ? (
-            tokens.map((token) => (
-              <LayerCard key={token.id} className="record-row">
-                <div>
-                  <strong>{token.name}</strong>
-                  <p>
-                    {token.scopes.join(", ")} ·{" "}
-                    {token.revoked_at
-                      ? "Revoked"
-                      : `Expires ${date(token.expires_at)}`}
-                  </p>
-                </div>
-                {!token.revoked_at ? (
-                  <Button
-                    variant="secondary"
-                    onClick={() => void revoke(token.id)}
-                  >
-                    Revoke
-                  </Button>
-                ) : null}
-              </LayerCard>
-            ))
-          ) : (
-            <p>No tokens.</p>
-          )}
-        </div>
-      </DialogFrame>
-    </Dialog.Root>
-  );
-}
+export { TokenDialog } from "./token-dialog.tsx";
 
 export function WorkspaceDialog({
   state,

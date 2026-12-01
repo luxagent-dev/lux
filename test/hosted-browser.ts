@@ -905,13 +905,14 @@ async function verify() {
     .getByRole("button", { name: "Close Connections", exact: true })
     .click();
   await openSetting("API tokens");
+  await page.getByRole("button", { name: "New token", exact: true }).click();
   await page
     .getByLabel("Token name", { exact: true })
     .fill("Browser access test");
   await page.getByRole("button", { name: "Create token", exact: true }).click();
   await page.waitForFunction(() =>
     (
-      document.getElementById("new-token") as HTMLInputElement
+      document.getElementById("new-token") as HTMLTextAreaElement
     )?.value.startsWith("lux_"),
   );
   const customerToken = await page
@@ -920,8 +921,15 @@ async function verify() {
   assert.match(customerToken, /^lux_[A-Za-z0-9_-]{43}$/);
   const tokenList = await context.request.get(`${origin}/api/tokens`);
   assert(!(await tokenList.text()).includes(customerToken));
-  await page.getByRole("button", { name: "Revoke", exact: true }).click();
-  await page.getByText(/Browser access test.*Revoked/).waitFor();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await openSetting("API tokens");
+  const browserToken = page
+    .locator(".token-row")
+    .filter({ hasText: "Browser access test" });
+  await browserToken
+    .getByRole("button", { name: "Revoke", exact: true })
+    .click();
+  await browserToken.getByText("Revoked", { exact: true }).waitFor();
   assert.equal(
     (
       await fetch(`${origin}/api/v1/account`, {
