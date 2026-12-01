@@ -1,3 +1,4 @@
+import { updateDiscordImage } from "./discord-image.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -41,21 +42,53 @@ async function service() {
 const preparing = process.argv[2] === "prepare";
 const prepared = process.argv.includes("--prepared-image");
 const before = await service();
-const config = (await fly(`/machines/${before.id}`)).config;
-const result = spawnSync(
-  process.execPath,
-  [
-    "scripts/discord-deploy.ts",
-    ...(preparing ? ["--prepare-only"] : prepared ? ["--prepared-image"] : []),
-  ],
-  {
-    stdio: "inherit",
-    env: { ...process.env, ...config.env },
-    timeout: 15 * 60 * 1000,
-  },
-);
-assert.equal(result.status, 0, "Discord deployment did not complete.");
-if (preparing) process.exit(0);
+let checked;
+try {
+  checked = JSON.parse(await readFile("discord-image.json", "utf8"));
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
+if (checked?.inputs) {
+  assert.equal(checked.kind, "discord");
+  assert.equal(checked.sha, checkedSourceSha());
+  assert.equal(checked.runId, process.env.QUEUE_INTEGRATION_RUN_ID);
+  if (preparing) {
+    await writeFile(
+      "discord-image.json",
+      JSON.stringify(
+        { ...checked, machineId: before.id, mounts: before.config.mounts },
+        null,
+        2,
+      ) + "\n",
+    );
+    process.exit(0);
+  }
+  assert(prepared, "Use the checked-image deployment path.");
+  await updateDiscordImage(fly, before, checked, {
+    sha: checkedSourceSha(),
+    app,
+  });
+} else {
+  const config = (await fly(`/machines/${before.id}`)).config;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "scripts/discord-deploy.ts",
+      ...(preparing
+        ? ["--prepare-only"]
+        : prepared
+          ? ["--prepared-image"]
+          : []),
+    ],
+    {
+      stdio: "inherit",
+      env: { ...process.env, ...config.env },
+      timeout: 15 * 60 * 1000,
+    },
+  );
+  assert.equal(result.status, 0, "Discord deployment did not complete.");
+  if (preparing) process.exit(0);
+}
 const after = await service();
 assert.equal(after.id, before.id);
 assert.equal(after.state, "started");

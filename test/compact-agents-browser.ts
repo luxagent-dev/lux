@@ -1,3 +1,4 @@
+import { caseValues } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -74,8 +75,11 @@ try {
     runs.push(run);
   }
   for (const bounded of [true, false])
-    for (const width of [390, 1440])
-      for (const colorScheme of ["light", "dark"] as const) {
+    for (const width of caseValues("width", [390, 1440]))
+      for (const colorScheme of caseValues("theme", [
+        "light",
+        "dark",
+      ] as const)) {
         if (before && (!bounded || colorScheme === "light")) continue;
         const page = await browser.newPage({
           viewport: { width, height: width === 390 ? 844 : 900 },

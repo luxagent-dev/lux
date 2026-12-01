@@ -26,6 +26,9 @@ const validationSuites: Record<string, { suite: string; worker: boolean }> = {
   test: { suite: "all", worker: true },
   "test-core": { suite: "core", worker: true },
   "test-runtime": { suite: "runtime", worker: true },
+  "test-hosted": { suite: "hosted", worker: false },
+  "test-worker": { suite: "worker", worker: true },
+  "test-services": { suite: "services", worker: true },
   "test-unit": { suite: "unit", worker: false },
   "test-browser": { suite: "browser", worker: false },
 };
@@ -730,6 +733,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
     else await buildWorker();
     if (stopping) return;
     if (testing) {
+      if (validation?.suite === "worker") return;
       // The isolated worker fixture ran as soon as its image was ready. These
       // checks restart shared services, so they must wait for the whole gate.
       await command(["test/local-persistence.ts"]);
