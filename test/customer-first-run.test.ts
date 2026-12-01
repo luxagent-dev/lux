@@ -53,10 +53,14 @@ test(
           url = new URL(request.url);
         if (url.hostname !== "api.openai.com")
           return originalFetch(input, init);
-        if (url.pathname.includes("/models/"))
+        if (/^\/v1\/models(?:\/|$)/.test(url.pathname))
           return request.headers.get("authorization") ===
             "Bearer sk-test-first-customer"
-            ? Response.json({ id: MODEL })
+            ? Response.json(
+                url.pathname === "/v1/models"
+                  ? { object: "list", data: [], has_more: false }
+                  : { id: MODEL },
+              )
             : Response.json(
                 {
                   error: {

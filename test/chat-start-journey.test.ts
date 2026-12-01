@@ -67,6 +67,8 @@ test(
           "No paid model session or worker may be created",
         );
         assert.equal(new URL(request.url).hostname, "api.openai.com");
+        if (new URL(request.url).pathname === "/v1/models")
+          return Response.json({ object: "list", data: [], has_more: false });
         assert.match(new URL(request.url).pathname, /^\/v1\/models\//);
         modelLookups++;
         return Response.json({

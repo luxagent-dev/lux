@@ -89,7 +89,9 @@ test(
           assert.equal(body.agent.model, MODEL);
           assert.equal(
             body.environment.env.LUX_TARGET_APP_API,
-            "private-target-value",
+            sessionId === "blocked-repair-session"
+              ? undefined
+              : "private-target-value",
           );
           assert.equal(body.environment.env.LUX_TARGET_UNUSED_MCP, undefined);
           assert(!JSON.stringify(body).includes("private-unused-mcp"));

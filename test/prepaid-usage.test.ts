@@ -212,7 +212,7 @@ test(
       );
       await assert.rejects(
         enqueue(store, agent.id, false, undefined, undefined, "customer_key"),
-        /OpenAI key/i,
+        /OpenAI billing key/i,
       );
       const unfunded = await store.insert(
         "agent",

@@ -82,6 +82,11 @@ test(
         const request = new Request(input, init);
         if (
           request.method === "GET" &&
+          request.url === "https://api.openai.com/v1/models"
+        )
+          return Response.json({ object: "list", data: [], has_more: false });
+        if (
+          request.method === "GET" &&
           request.url.startsWith("https://api.openai.com/v1/models/")
         )
           return Response.json({

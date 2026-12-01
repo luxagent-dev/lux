@@ -268,6 +268,7 @@ export function Dashboard({
   const notify = (message: string) =>
     setNoticeState({ message, variant: "default" });
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
@@ -903,6 +904,7 @@ export function Dashboard({
                 <div className="search-field">
                   <MagnifyingGlassIcon />
                   <Input
+                    ref={searchInput}
                     aria-label="Search"
                     type="search"
                     value={search}
@@ -979,6 +981,12 @@ export function Dashboard({
                     queueFinding={queueFinding}
                     search={search}
                     setSearch={setSearch}
+                    clearSearch={() => {
+                      setSearch("");
+                      setProjectFilter("");
+                      setRunPage(1);
+                      searchInput.current?.focus();
+                    }}
                     projectFilter={projectFilter}
                     setProjectFilter={setProjectFilter}
                     runPage={runPage}
@@ -1552,6 +1560,7 @@ function WorkspaceView(props: {
   queueFinding?: FindingQueueDetail;
   search: string;
   setSearch: (value: string) => void;
+  clearSearch: () => void;
   projectFilter: string;
   setProjectFilter: (value: string) => void;
   runPage: number;
@@ -1630,9 +1639,8 @@ type AgentListItem = Agent & {
 function AgentsView({
   state,
   search,
-  setSearch,
+  clearSearch,
   projectFilter,
-  setProjectFilter,
   runPage,
   setRunPage,
   openEditor,
@@ -1703,15 +1711,7 @@ function AgentsView({
       }
       action={
         search || projectFilter ? (
-          <Button
-            onClick={() => {
-              setSearch("");
-              setProjectFilter("");
-              setRunPage(1);
-            }}
-          >
-            Clear search
-          </Button>
+          <Button onClick={clearSearch}>Clear search</Button>
         ) : undefined
       }
     />
