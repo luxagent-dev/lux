@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
   mkdir,
+  copyFile,
   mkdtemp,
   readFile,
   readdir,
@@ -11,7 +12,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -41,8 +42,99 @@ export function publicEnvironmentHash(environment) {
     .map((key) => [key, environment[key]]);
   return createHash("sha256").update(JSON.stringify(values)).digest("hex");
 }
+function safeRuntimePath(path) {
+  assert.equal(typeof path, "string");
+  assert(!isAbsolute(path) && !path.includes("\\") && !path.includes("\0"));
+  assert(
+    !path
+      .split("/")
+      .some((part) => part === ".." || /^\.env(?:\.|$)/.test(part)),
+    "Runtime file paths must stay inside the artifact and exclude environment files.",
+  );
+  return path;
+}
+function inside(directory, file) {
+  const path = relative(directory, file);
+  return path !== ".." && !path.startsWith("../") && !isAbsolute(path);
+}
+export async function materializeDeployableOutput(
+  directory = ".vercel/output",
+) {
+  const output = await realpath(directory);
+  const root = resolve(output, "../..");
+  const configs = [];
+  const copied = new Set();
+  const resolvedSources = new Map();
+  const copyRuntime = async (source, destination, ancestors = []) => {
+    const original = await realpath(source);
+    assert(inside(root, original), "Runtime file escapes the build workspace.");
+    assert(
+      !ancestors.includes(original),
+      "Runtime directory contains a cycle.",
+    );
+    safeRuntimePath(relative(root, source));
+    if ((await stat(original)).isDirectory()) {
+      await mkdir(destination, { recursive: true });
+      for (const name of await readdir(original))
+        await copyRuntime(join(source, name), join(destination, name), [
+          ...ancestors,
+          original,
+        ]);
+    } else {
+      assert((await stat(original)).isFile(), "Unsupported runtime file.");
+      await mkdir(dirname(destination), { recursive: true });
+      await copyFile(original, destination);
+    }
+  };
+  const collect = async (folder, ancestors = []) => {
+    const actual = await realpath(folder);
+    assert(
+      !ancestors.includes(actual),
+      "Build output contains a directory cycle.",
+    );
+    for (const name of await readdir(folder)) {
+      const file = join(folder, name);
+      if ((await stat(file)).isDirectory())
+        await collect(file, [...ancestors, actual]);
+      else if (name === ".vc-config.json") configs.push(file);
+    }
+  };
+  await collect(output);
+  for (const file of configs) {
+    const config = await json(file);
+    if (!config.filePathMap) continue;
+    for (const [target, source] of Object.entries(config.filePathMap)) {
+      // Vercel's extra tracing retains this documentation template even when
+      // Next excludes environment files. The application never reads it.
+      if (target === ".env.example" && source === ".env.example") {
+        delete config.filePathMap[target];
+        continue;
+      }
+      safeRuntimePath(target);
+      safeRuntimePath(source);
+      const original =
+        resolvedSources.get(source) || (await realpath(resolve(root, source)));
+      resolvedSources.set(source, original);
+      assert(
+        inside(root, original),
+        "Runtime file escapes the build workspace.",
+      );
+      if (inside(output, original)) continue;
+      const destination = join(output, "runtime-files", source);
+      if (!copied.has(source)) {
+        await copyRuntime(resolve(root, source), destination);
+        copied.add(source);
+      }
+      config.filePathMap[target] = relative(root, destination);
+    }
+    await writeFile(file, JSON.stringify(config, null, 2) + "\n");
+  }
+}
 export async function outputHash(directory = ".vercel/output", nodeMajor) {
   const hash = createHash("sha256");
+  const output = await realpath(directory);
+  const root = resolve(output, "../..");
+  const checkedReferences = new Set();
   const visit = async (folder, relative, ancestors) => {
     const actual = await realpath(folder);
     assert(
@@ -60,9 +152,25 @@ export async function outputHash(directory = ".vercel/output", nodeMajor) {
           !/^\.env(?:\.|$)/.test(name),
           "Environment files must not enter build artifacts.",
         );
-        if (nodeMajor && name === ".vc-config.json") {
+        if (name === ".vc-config.json") {
           const config = await json(file);
-          if (config.runtime?.startsWith("nodejs"))
+          for (const [target, source] of Object.entries(
+            config.filePathMap || {},
+          )) {
+            safeRuntimePath(target);
+            safeRuntimePath(source);
+            if (checkedReferences.has(source)) continue;
+            assert(
+              inside(output, resolve(root, source)),
+              "Runtime reference is outside the deployable output.",
+            );
+            checkedReferences.add(source);
+            assert(
+              inside(output, await realpath(resolve(root, source))),
+              "Runtime reference escapes deployable output.",
+            );
+          }
+          if (nodeMajor && config.runtime?.startsWith("nodejs"))
             assert.equal(
               config.runtime,
               `nodejs${nodeMajor}.x`,
@@ -152,7 +260,7 @@ export async function restoreDeployableBuild(expected) {
       archive,
     );
     await rm(".vercel/output", { recursive: true, force: true });
-    run("tar", ["-xzf", archive]);
+    run("tar", ["--same-permissions", "-xzf", archive]);
     await verifyDeployableOutput(receipt);
     await writeFile(
       "vercel-build.json",
@@ -177,22 +285,36 @@ async function create() {
   run("vercel", ["pull", "--yes", "--environment=production"], {
     stdio: "inherit",
   });
+  await rm(".vercel/output", { recursive: true, force: true });
   const started = Date.now();
   run("vercel", ["build", "--prod"], {
     stdio: "inherit",
     env: {
       ...process.env,
       LUX_CI_PREBUILD: "true",
-      LUX_DEPLOYMENT_ID: identity.sha,
+      LUX_BUILD_SOURCE_SHA: identity.sha,
+      LUX_DEPLOYMENT_ID: identity.sha.slice(0, 32),
     },
   });
   run("git", ["diff", "--exit-code", "HEAD"]);
-  await saveProductionBuild();
+  const publicConfiguration = parseEnv(
+    await readFile(".vercel/.env.production.local", "utf8"),
+  );
+  const clerkPublishableKey =
+    publicConfiguration.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  assert.match(
+    clerkPublishableKey || "",
+    /^pk_(live|test)_/,
+    "Production Clerk public configuration must be readable.",
+  );
+  await saveProductionBuild({ clerkPublishableKey });
+  await materializeDeployableOutput();
   const next = await json("next-build.json");
   const receipt = {
     ...identity,
     passed: true,
     buildId: next.buildId,
+    publicConfiguration: next.publicConfiguration,
     projectId,
     orgId,
     environment: "production",

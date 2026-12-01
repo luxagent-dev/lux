@@ -43,7 +43,7 @@ export function AgentSettingsDialog({
   const [budget, setBudget] = useState((agent.maxCostCents / 100).toFixed(2));
   const [state, setState] = useState<SaveState>({ phase: "editing" });
   const saving = state.phase === "saving";
-  const blocked = disabled || saving;
+  const blocked = saving;
   const closeEditor = () => {
     if (!saving) close();
   };
@@ -88,8 +88,11 @@ export function AgentSettingsDialog({
                 ...current,
                 providerKeyId,
                 ...(model !== original.model ? { model } : {}),
-                ...(execution !== original.execution ? { execution } : {}),
-                ...(Math.round(Number(budget) * 100) !== original.maxCostCents
+                ...(!disabled && execution !== original.execution
+                  ? { execution }
+                  : {}),
+                ...(!disabled &&
+                Math.round(Number(budget) * 100) !== original.maxCostCents
                   ? { maxCostCents: Math.round(Number(budget) * 100) }
                   : {}),
               });
@@ -140,7 +143,7 @@ export function AgentSettingsDialog({
             <select
               aria-label="Execution"
               value={execution}
-              disabled={blocked}
+              disabled={disabled || saving}
               onChange={(event) =>
                 setExecution(event.target.value as Execution)
               }
@@ -160,12 +163,13 @@ export function AgentSettingsDialog({
             step="0.01"
             required
             value={budget}
-            disabled={blocked}
+            disabled={disabled || saving}
             onChange={(event) => setBudget(event.target.value)}
           />
           {disabled ? (
             <p className="hint">
-              Settings cannot change while a run is active.
+              Model and billing account changes apply to future runs. Stop the
+              current run to change execution or limits.
             </p>
           ) : null}
           <p className="hint">

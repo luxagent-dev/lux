@@ -32,7 +32,7 @@ try {
       viewport: { width, height: 900 },
     });
     await context.route("**/_next/static/**/*.js", (route) => route.abort());
-    await context.route("https://clerk.lux.test/**", (route) => route.abort());
+    await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
     await context.addCookies([
       {
         name: "__session",
@@ -153,7 +153,7 @@ try {
           colorScheme,
         });
         try {
-          await context.route("https://clerk.lux.test/**", (route) =>
+          await context.route(`${app.clerkIssuer}/**`, (route) =>
             route.abort(),
           );
           const page = await context.newPage();

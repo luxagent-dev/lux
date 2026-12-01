@@ -53,9 +53,7 @@ try {
       try {
         // Clerk's external login is not mocked as a successful login. Verify
         // the redirect contract, then use the real server session verifier.
-        await context.route("https://clerk.lux.test/**", (route) =>
-          route.abort(),
-        );
+        await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
         const page = await context.newPage();
         for (const hash of ["", "#home", "#unknown"]) {
           await page.goto(app.origin + "/" + hash);

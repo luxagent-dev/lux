@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Popover } from "@cloudflare/kumo/components/popover";
@@ -57,6 +57,29 @@ type Connection = {
   configured: boolean;
   installations: { installation_id: number; account_login: string }[];
 };
+type ConnectionState = { attempt: number } & (
+  | { phase: "loading" }
+  | { phase: "ready"; value: Connection }
+  | { phase: "failed"; error: string }
+);
+type ConnectionEvent =
+  | { type: "retry" }
+  | { type: "loaded"; attempt: number; value: Connection }
+  | { type: "failed"; attempt: number; error: string };
+function connectionTransition(
+  state: ConnectionState,
+  event: ConnectionEvent,
+): ConnectionState {
+  if (event.type === "retry")
+    return state.phase === "failed"
+      ? { phase: "loading", attempt: state.attempt + 1 }
+      : state;
+  if (state.phase !== "loading" || state.attempt !== event.attempt)
+    return state;
+  return event.type === "loaded"
+    ? { phase: "ready", attempt: state.attempt, value: event.value }
+    : { phase: "failed", attempt: state.attempt, error: event.error };
+}
 type Repository = { id: number; full_name: string };
 export function Reviews({
   request,
@@ -65,7 +88,13 @@ export function Reviews({
   request: RequestFn;
   location: ReviewLocation;
 }) {
-  const [connection, setConnection] = useState<Connection>();
+  const [connectionState, connectionEvent] = useReducer(connectionTransition, {
+    phase: "loading",
+    attempt: 0,
+  });
+  const connection =
+    connectionState.phase === "ready" ? connectionState.value : undefined;
+  const connectionAttempt = connectionState.attempt;
   const [chosenInstallation, setInstallation] = useState(0);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [chosenRepository, setRepository] = useState("");
@@ -93,17 +122,26 @@ export function Reviews({
     void request<Connection>("/api/reviews")
       .then((value) => {
         if (current) {
-          setConnection(value);
+          connectionEvent({
+            type: "loaded",
+            attempt: connectionAttempt,
+            value,
+          });
           setInstallation(value.installations[0]?.installation_id || 0);
         }
       })
       .catch((e) => {
-        if (current) setError(e.message);
+        if (current)
+          connectionEvent({
+            type: "failed",
+            attempt: connectionAttempt,
+            error: e.message,
+          });
       });
     return () => {
       current = false;
     };
-  }, [request]);
+  }, [request, connectionAttempt]);
   useEffect(() => {
     let current = true;
     setRepositories([]);
@@ -170,7 +208,12 @@ export function Reviews({
   return (
     <section className="review-workspace" aria-label="Pull request reviews">
       <header className="review-source">
-        <h1>Review queue</h1>
+        <div className="review-source-heading">
+          <h1>Review queue</h1>
+          {connectionState.phase === "loading" && (
+            <p role="status">Loading GitHub connections…</p>
+          )}
+        </div>
         {connection?.installations.length ? (
           <Popover
             modal
@@ -328,10 +371,21 @@ export function Reviews({
               </p>
             )}
           </div>
-        ) : !error ? (
-          <p>Loading GitHub connections…</p>
         ) : null}
       </header>
+      {connectionState.phase === "failed" && (
+        <div className="review-connection-error">
+          <p role="alert" className="form-error">
+            {connectionState.error}
+          </p>
+          <Button
+            variant="secondary"
+            onClick={() => connectionEvent({ type: "retry" })}
+          >
+            Try again
+          </Button>
+        </div>
+      )}
       {(error || routeError) && (
         <p role="alert" className="form-error">
           {error || routeError}

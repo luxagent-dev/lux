@@ -77,7 +77,7 @@ function ChatDestination({
         <p>
           {status?.configured
             ? status.channelName
-              ? `Connected to ${status.workspaceName} · ${status.channelName}. New confirmed bugs appear here.${kind === "slack" && !status.needsReconnect ? " Mention Lux here to run a saved agent." : ""}`
+              ? `${status.workspaceName} · ${status.channelName}`
               : `Connected to ${status.target}.`
             : loadError
               ? "Connection status unavailable."
@@ -103,6 +103,9 @@ function ChatDestination({
           className="connection-controls"
           label={`Manage ${name} alerts`}
         >
+          {kind === "slack" && !status.needsReconnect ? (
+            <p>Mention Lux in this channel to run a saved agent.</p>
+          ) : null}
           <Select
             label="Notification choice"
             value={choice}
