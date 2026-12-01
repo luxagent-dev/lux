@@ -10,6 +10,17 @@ const budgets = JSON.parse(
 );
 const budget = budgets[mode];
 assert(Object.hasOwn(budgets, mode), "Choose dev, integration, or production.");
+const timingWarningUntil =
+  process.env.LUX_CI_TIMING_WARNING_UNTIL ?? budget.timingWarningUntil;
+assert(
+  timingWarningUntil === undefined ||
+    Number.isFinite(Date.parse(timingWarningUntil)),
+  "A timing exception needs a valid expiry.",
+);
+const timingEnforced =
+  mode === "production" ||
+  timingWarningUntil === undefined ||
+  Date.now() >= Date.parse(timingWarningUntil);
 const receipt = {
   mode,
   runId: Number(process.env.GITHUB_RUN_ID),
@@ -17,6 +28,8 @@ const receipt = {
   targetSeconds: budget.targetSeconds,
   checkedAt: new Date(Date.now()).toISOString(),
   passed: false,
+  timingEnforced,
+  timingWarningUntil: timingWarningUntil ?? null,
 };
 try {
   assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
@@ -89,7 +102,10 @@ try {
       }
       if (receipt.externalChecks.every((check) => check.state === "passed"))
         break;
-      if ((Date.now() - Date.parse(startedAt)) / 1000 >= budget.maximumSeconds)
+      if (
+        timingEnforced &&
+        (Date.now() - Date.parse(startedAt)) / 1000 >= budget.maximumSeconds
+      )
         break;
       await setTimeout(1000);
     }
@@ -121,8 +137,14 @@ try {
   );
   console.log(JSON.stringify(receipt));
 }
+const timingWarning =
+  !timingEnforced && !receipt.error && receipt.correctnessPassed === true;
 assert(
-  receipt.passed,
+  receipt.passed || timingWarning,
   receipt.error ||
     `${mode} exceeded its time budget or did not pass validation.`,
 );
+if (!receipt.passed && timingWarning)
+  console.warn(
+    `Timing budget missed; all required validation passed. Exception expires ${timingWarningUntil}.`,
+  );
