@@ -70,21 +70,6 @@ try {
   Object.assign(receipt, timingPolicy(workflowBudgets[mode]), {
     budgetPolicySha: run.head_sha,
   });
-  // The operator authorized this one legacy workflow to finish the upgrade.
-  // Keep its timing miss visible; functional failures still fail below. This
-  // cannot relax the replacement workflow or the production release deadline.
-  const bootstrap =
-    mode === "integration" && budgets[mode].bootstrapTimingWarning;
-  if (
-    bootstrap &&
-    bootstrap.workflowSha === run.head_sha &&
-    Date.now() < Date.parse(bootstrap.until)
-  )
-    Object.assign(receipt, {
-      timingEnforced: false,
-      timingWarningUntil: bootstrap.until,
-      bootstrapWorkflowSha: bootstrap.workflowSha,
-    });
   let startedAt = run.created_at;
   let sourceSha =
     mode === "dev" ? process.env.CI_HEAD_SHA || run.head_sha : run.head_sha;

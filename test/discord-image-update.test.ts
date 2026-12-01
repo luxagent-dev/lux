@@ -41,6 +41,7 @@ function transport(machine = initial(), failure = "") {
       else if (body) {
         assert.equal(path, "/machines/machine1");
         assert.equal(body.skip_launch, true);
+        assert.equal(body.current_version, current.instance_id);
         assert.deepEqual(
           { ...body.config, image: "old-image" },
           machine.config,
