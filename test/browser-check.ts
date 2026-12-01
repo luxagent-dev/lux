@@ -1699,10 +1699,13 @@ try {
   });
   await mobile.goto(`${app.origin}/#agents`);
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
-  const menu = mobile.getByRole("navigation", { name: "Mobile navigation" });
+  const menu = mobile.getByRole("navigation", {
+    name: "Mobile navigation",
+    includeHidden: true,
+  });
   // The Settings tab opens the settings list directly; there is no More menu.
   assert.equal(await menu.getByRole("button", { name: "More" }).count(), 0);
-  for (const name of ["Fixes", "Agents", "Reviews", "Command", "Settings"]) {
+  for (const name of ["Fixes", "Agents", "Reviews", "Settings"]) {
     const tab = menu.getByRole("button", { name, exact: true });
     const box = (await tab.boundingBox())!;
     assert(
@@ -1710,7 +1713,10 @@ try {
       `${name} needs room for touch.`,
     );
   }
-  const menuTrigger = menu.getByRole("button", { name: "Settings" });
+  const menuTrigger = menu.getByRole("button", {
+    name: "Settings",
+    includeHidden: true,
+  });
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
   assert(
     (await menuTrigger.boundingBox())!.height >= 44,
@@ -1735,53 +1741,49 @@ try {
       return box.left >= 0 && box.right <= innerWidth && box.top >= 0;
     }),
   );
-  await menu.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  const settingsDialog = mobile.getByRole("dialog", {
+    name: "Settings",
+    exact: true,
+  });
+  await settingsDialog.waitFor();
   await mobile.waitForFunction(() => {
-    const shell = document.querySelector(".mobile-menu-shell")!;
-    shell.getBoundingClientRect();
-    return shell
+    const dialog = document.querySelector(".mobile-settings-dialog")!;
+    dialog.getBoundingClientRect();
+    return dialog
       .getAnimations({ subtree: true })
       .every((animation) => animation.playState === "finished");
   });
-  const settingsLayout = await menu
-    .locator(".mobile-menu-shell")
-    .evaluate((shell) => {
-      const panel = shell.querySelector<HTMLElement>(".mobile-menu-panel")!;
-      const box = shell.getBoundingClientRect();
-      const panelBox = panel.getBoundingClientRect();
-      const contentHeight = Math.max(
-        ...[...panel.children].map(
-          (child) =>
-            child.getBoundingClientRect().bottom -
-            panelBox.top +
-            panel.scrollTop,
-        ),
-      );
-      return {
-        height: box.height,
-        contentHeight,
-        chromeHeight: box.height - panelBox.height,
-        fitsViewport:
-          box.left >= 0 &&
-          box.right <= innerWidth &&
-          box.top >= 0 &&
-          box.bottom <= innerHeight,
-        fitsContent:
-          box.height <=
-          Math.min(
-            innerHeight - 32,
-            contentHeight + box.height - panelBox.height + 24,
-          ),
-        noHorizontalOverflow: panel.scrollWidth <= panel.clientWidth,
-      };
-    });
+  const settingsLayout = await settingsDialog.evaluate((dialog) => {
+    const panel = dialog.querySelector<HTMLElement>(".mobile-menu-panel")!;
+    const box = dialog.getBoundingClientRect();
+    const panelBox = panel.getBoundingClientRect();
+    const contentHeight = Math.max(
+      ...[...panel.children].map(
+        (child) =>
+          child.getBoundingClientRect().bottom - panelBox.top + panel.scrollTop,
+      ),
+    );
+    return {
+      height: box.height,
+      contentHeight,
+      chromeHeight: box.height - panelBox.height,
+      fitsViewport:
+        box.left >= 0 &&
+        box.right <= innerWidth &&
+        box.top >= 0 &&
+        box.bottom <= innerHeight,
+      fitsContent:
+        box.height <= contentHeight + box.height - panelBox.height + 24,
+      noHorizontalOverflow: panel.scrollWidth <= panel.clientWidth,
+    };
+  });
   assert(settingsLayout.fitsViewport, "Settings must fit the phone viewport.");
   assert(
     settingsLayout.fitsContent,
     "Settings must fit their content without excess empty space.",
   );
   assert(settingsLayout.noHorizontalOverflow);
-  const settingsButtons = menu.locator(".mobile-menu-panel button");
+  const settingsButtons = settingsDialog.getByRole("button");
   for (const button of await settingsButtons.all()) {
     await button.scrollIntoViewIfNeeded();
     assert(
@@ -1821,7 +1823,10 @@ try {
   await mobile.keyboard.press("Escape");
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
   await menuTrigger.click();
-  await menu.getByRole("button", { name: "Workspace" }).click();
+  await mobile
+    .getByRole("dialog", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Workspace" })
+    .click();
   await mobile.getByRole("button", { name: "Close Workspace" }).click();
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
 
@@ -1895,7 +1900,10 @@ try {
   await mobile.goto(`${app.origin}/?mobile-settings#agents`);
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
   await menuTrigger.click();
-  await menu.getByRole("button", { name: "Connections" }).click();
+  await mobile
+    .getByRole("dialog", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Connections" })
+    .click();
   await mobile.getByText("Test workspace · bugs").waitFor();
   await mobile.getByText("Issue workspace", { exact: false }).waitFor();
   await mobile.getByText("Not connected. Choose a Discord channel").waitFor();

@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { checkedSourceSha } from "./checked-source.mjs";
+
+const directory = "test-results/worker-cache";
+const statePath = "test-results/ci-worker-cache.json";
+const repository = "gholtzap/lux";
+const execute = (command, args, options = {}) =>
+  execFileSync(command, args, {
+    encoding: "utf8",
+    timeout: 60000,
+    ...options,
+  });
+export function workerInputs(sha, cwd = process.cwd()) {
+  assert.match(sha, /^[a-f0-9]{40}$/);
+  const entries = execute(
+    "git",
+    [
+      "ls-tree",
+      "-r",
+      sha,
+      "--",
+      "Dockerfile.worker",
+      "package.json",
+      "bun.lock",
+      "src",
+      ".dockerignore",
+      ".containerignore",
+    ],
+    { cwd },
+  );
+  for (const path of ["Dockerfile.worker", "package.json", "bun.lock"])
+    assert(entries.includes(`\t${path}\n`), `Missing worker input ${path}.`);
+  assert(entries.includes("\tsrc/"), "Worker source is missing.");
+  return createHash("sha256").update(entries).digest("hex");
+}
+export async function validateWorkerCache(
+  { receipt, verification, budget },
+  expected,
+  archive,
+) {
+  assert.match(receipt.sha, /^[a-f0-9]{40}$/);
+  assert.match(receipt.archiveSha256, /^[a-f0-9]{64}$/);
+  assert.match(receipt.workerId, /^(?:sha256:)?[a-f0-9]{64}$/);
+  assert.equal(receipt.runId, expected.runId);
+  assert.equal(receipt.runAttempt, expected.runAttempt);
+  assert.equal(verification.sourceSha, receipt.sha);
+  assert.equal(budget.sourceSha, receipt.sha);
+  assert.equal(
+    budget.correctnessPassed,
+    true,
+    "Cached runtime validation did not pass.",
+  );
+  assert(
+    verification.stages.length > 0 &&
+      verification.stages.every(
+        (stage) => stage.state === "passed" && stage.exitCode === 0,
+      ),
+  );
+  assert(
+    verification.stages.some((stage) =>
+      stage.args.includes("test/local-infrastructure.ts"),
+    ),
+    "Real worker validation is required.",
+  );
+  if (archive) {
+    const hash = createHash("sha256");
+    for await (const part of createReadStream(archive)) hash.update(part);
+    assert.equal(
+      hash.digest("hex"),
+      receipt.archiveSha256,
+      "Cached worker archive changed.",
+    );
+  }
+}
+const read = async (path) => JSON.parse(await readFile(path, "utf8"));
+const api = (path) =>
+  JSON.parse(execute("gh", ["api", `repos/${repository}/${path}`]));
+const download = (runId, name, path) =>
+  execute("gh", [
+    "run",
+    "download",
+    String(runId),
+    "-R",
+    repository,
+    "--name",
+    name,
+    "--dir",
+    path,
+  ]);
+
+export async function restoreWorkerCache() {
+  if (process.env.GITHUB_ACTIONS !== "true" || !process.env.GH_TOKEN) return;
+  const sourceSha = checkedSourceSha();
+  assert(sourceSha);
+  const inputs = workerInputs(sourceSha);
+  await rm(directory, { recursive: true, force: true });
+  await mkdir(directory, { recursive: true });
+  const runs = api(
+    "actions/workflows/queue-integration.yml/runs?per_page=10",
+  ).workflow_runs;
+  for (const run of runs.filter(
+    (run) =>
+      run.status === "completed" &&
+      run.event === "workflow_dispatch" &&
+      run.head_branch === "main",
+  )) {
+    const artifacts = api(
+      `actions/runs/${run.id}/artifacts?per_page=100`,
+    ).artifacts;
+    const artifact = artifacts.find(
+      (item) => !item.expired && /^queue-receipt-[a-f0-9]{40}$/.test(item.name),
+    );
+    if (!artifact) continue;
+    const attempt = resolve(directory, String(run.id));
+    await download(run.id, artifact.name, attempt);
+    const receipt = await read(`${attempt}/receipt.json`);
+    assert.equal(receipt.sha, artifact.name.slice("queue-receipt-".length));
+    try {
+      execute("git", ["cat-file", "-e", `${receipt.sha}^{commit}`], {
+        stdio: "ignore",
+      });
+    } catch {
+      execute("git", [
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "origin",
+        receipt.sha,
+      ]);
+    }
+    if (workerInputs(receipt.sha) !== inputs) continue;
+    const acceptance = `queue-acceptance-runtime-0-${receipt.sha}`;
+    const worker = `queue-worker-${receipt.sha}`;
+    if (
+      ![acceptance, worker].every((name) =>
+        artifacts.some((item) => item.name === name && !item.expired),
+      )
+    )
+      continue;
+    await download(run.id, acceptance, `${attempt}/acceptance`);
+    const verification = await read(
+      `${attempt}/acceptance/test-results/verification.json`,
+    );
+    const budget = await read(
+      `${attempt}/acceptance/test-results/ci-budget.json`,
+    );
+    const validation = { receipt, verification, budget };
+    const expected = { runId: run.id, runAttempt: run.run_attempt };
+    await validateWorkerCache(validation, expected);
+    await download(run.id, worker, `${attempt}/image`);
+    assert.deepEqual(await read(`${attempt}/image/receipt.json`), receipt);
+    const archive = `${attempt}/image/worker.oci`;
+    await validateWorkerCache(validation, expected, archive);
+    await writeFile(
+      statePath,
+      JSON.stringify(
+        {
+          state: "validated",
+          sourceSha,
+          inputs,
+          archive,
+          expected,
+          ...validation,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    console.log(
+      `Restored unchanged worker inputs from runtime validation ${run.id}.`,
+    );
+    return;
+  }
+  await rm(directory, { recursive: true, force: true });
+  await writeFile(
+    statePath,
+    JSON.stringify({ state: "miss", sourceSha, inputs }) + "\n",
+  );
+}
+
+async function loadWorkerCache(tag) {
+  const state = await read(statePath);
+  assert.equal(state.state, "validated");
+  assert.equal(state.sourceSha, checkedSourceSha());
+  assert.equal(state.inputs, workerInputs(state.sourceSha));
+  await validateWorkerCache(state, state.expected, state.archive);
+  const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
+  assert.equal(engine, "podman");
+  execute(engine, ["load", "--input", state.archive], { stdio: "inherit" });
+  const [image] = JSON.parse(
+    execute(engine, ["image", "inspect", state.receipt.workerId]),
+  );
+  assert.equal(
+    image.Id.replace(/^sha256:/, ""),
+    state.receipt.workerId.replace(/^sha256:/, ""),
+  );
+  assert.equal(
+    image.Config.Labels["org.opencontainers.image.revision"],
+    state.receipt.sha,
+  );
+  assert.equal(
+    `${image.Os}/${image.Architecture}`,
+    process.env.LUX_WORKER_PLATFORM || `linux/${process.arch}`,
+  );
+  assert.match(image.Id, /^(?:sha256:)?[a-f0-9]{64}$/);
+  // Only source metadata changes. The filesystem is the verified, identical input tree.
+  execute(
+    engine,
+    [
+      "build",
+      "--label",
+      `org.opencontainers.image.revision=${state.sourceSha}`,
+      "-t",
+      tag,
+      "-f",
+      "-",
+      ".",
+    ],
+    { input: `FROM ${image.Id}\n`, stdio: ["pipe", "inherit", "inherit"] },
+  );
+  await rm(directory, { recursive: true, force: true });
+  await writeFile(
+    statePath,
+    JSON.stringify({ ...state, state: "loaded" }, null, 2) + "\n",
+  );
+}
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  assert.equal(process.argv[2], "load");
+  assert(process.argv[3]);
+  await loadWorkerCache(process.argv[3]);
+}
