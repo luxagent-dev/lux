@@ -94,6 +94,7 @@ test(
       }
     >();
     let failDelete = false;
+    let cleanupSession: string | undefined;
     let loseCreateReply = false;
     let failCredential = false;
     let holdSession:
@@ -188,6 +189,21 @@ test(
         if (path === "/v1/agents/sessions")
           return Response.json({
             data: [...sessions.values()],
+            has_more: false,
+          });
+        if (
+          cleanupSession &&
+          path === `/v1/agents/sessions/${cleanupSession}/turns`
+        )
+          return Response.json({
+            data: [
+              {
+                id: "cleanup-turn",
+                session_id: cleanupSession,
+                status: "completed",
+                usage: null,
+              },
+            ],
             has_more: false,
           });
         if (
@@ -289,7 +305,33 @@ test(
       assert(!JSON.stringify(running).includes(token.value));
       await command(store, run.id, "stop");
       failDelete = true;
-      await dispatchVanilla(1, false, api);
+      // Cleanup reuse failures: an idle turn is fetched twice, secrets are
+      // decrypted per consumer, or a cached result skips deletion on a retry.
+      cleanupSession = running.sessionId;
+      const beforeTurns = calls.filter((call) =>
+        call.path.endsWith("/turns"),
+      ).length;
+      const query = PostgresStore.prototype.query;
+      let secretReads = 0;
+      const tracking = t.mock.method(
+        PostgresStore.prototype,
+        "query",
+        function (this: PostgresStore, sql: string, values: unknown[] = []) {
+          if (sql.includes("SELECT name,value FROM lux_secrets")) secretReads++;
+          return query.call(this, sql, values);
+        },
+      );
+      try {
+        await dispatchVanilla(1, false, api);
+        assert.equal(
+          calls.filter((call) => call.path.endsWith("/turns")).length -
+            beforeTurns,
+          1,
+        );
+        assert.equal(secretReads, 1);
+      } finally {
+        tracking.mock.restore();
+      }
       const pending = await store.get("run", run.id);
       assert(!evaluateRunCleanup(pending, null, [], []).cleanupComplete);
       assert.notEqual(pending.state, "stopped");
