@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Agent, Project } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
@@ -149,8 +148,8 @@ export function GitHubDeployments({
       `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
     );
   return (
-    <LayerCard className="chat-destination">
-      <div>
+    <section className="chat-destination deployment-settings">
+      <div className="deployment-heading">
         <h3>Run after deployment</h3>
         <p>
           Start a saved agent after a successful production deployment on
@@ -237,6 +236,7 @@ export function GitHubDeployments({
               ) : (
                 <Select
                   label="Agent"
+                  placeholder="Choose an agent"
                   value={agent}
                   onValueChange={(value) => setAgent(value || "")}
                   items={Object.fromEntries(
@@ -275,11 +275,6 @@ export function GitHubDeployments({
                 Enable production runs
               </Button>
             </form>
-          ) : null}
-          {settings.installations.length ? (
-            <Button variant="secondary" onClick={connect}>
-              Add GitHub repository access
-            </Button>
           ) : null}
           {settings.rules.map((rule) => (
             <div key={rule.id} className="deployment-rule">
@@ -336,31 +331,38 @@ export function GitHubDeployments({
               </div>
             </div>
           ))}
-          {settings.installations.map((item) => (
-            <Disclosure
-              key={item.installation_id}
-              label={`Manage ${item.account_login} access`}
-            >
-              <p className="hint">
-                Disconnecting this account removes its deployment rules from
-                Lux. You can also remove the Lux app in GitHub.
-              </p>
-              <Button
-                variant="secondary-destructive"
-                disabled={busy}
-                onClick={() =>
-                  void act(async () => {
-                    await request(
-                      `/api/deployments/github/installations/${item.installation_id}`,
-                      "DELETE",
-                    );
-                  })
-                }
-              >
-                Disconnect {item.account_login}
+          {settings.installations.length ? (
+            <div className="deployment-access">
+              <Button variant="secondary" onClick={connect}>
+                Add GitHub repository access
               </Button>
-            </Disclosure>
-          ))}
+              {settings.installations.map((item) => (
+                <Disclosure
+                  key={item.installation_id}
+                  label={`Manage ${item.account_login} access`}
+                >
+                  <p className="hint">
+                    Disconnecting this account removes its deployment rules from
+                    Lux. You can also remove the Lux app in GitHub.
+                  </p>
+                  <Button
+                    variant="secondary-destructive"
+                    disabled={busy}
+                    onClick={() =>
+                      void act(async () => {
+                        await request(
+                          `/api/deployments/github/installations/${item.installation_id}`,
+                          "DELETE",
+                        );
+                      })
+                    }
+                  >
+                    Disconnect {item.account_login}
+                  </Button>
+                </Disclosure>
+              ))}
+            </div>
+          ) : null}
         </>
       ) : null}
       {error ? (
@@ -368,6 +370,6 @@ export function GitHubDeployments({
           {error}
         </p>
       ) : null}
-    </LayerCard>
+    </section>
   );
 }
