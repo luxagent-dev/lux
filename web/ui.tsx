@@ -30,9 +30,17 @@ const inertBackground = new WeakMap<
   { count: number; previous: boolean }
 >();
 
-const subscribeToDate = () => () => {};
-const clientDate = () => true;
-const serverDate = () => false;
+const subscribeToClient = () => () => {};
+const clientSnapshot = () => true;
+const serverSnapshot = () => false;
+
+export function useClientReady() {
+  return useSyncExternalStore(
+    subscribeToClient,
+    clientSnapshot,
+    serverSnapshot,
+  );
+}
 
 export function SessionNotice() {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
@@ -65,7 +73,7 @@ export function SessionNotice() {
 }
 
 export function LocalDate({ value }: { value: string }) {
-  const local = useSyncExternalStore(subscribeToDate, clientDate, serverDate);
+  const local = useClientReady();
   return (
     <time dateTime={value}>
       {local

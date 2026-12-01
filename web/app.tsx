@@ -131,6 +131,7 @@ import {
   RunButton,
   containTabFocus,
   useInertBackground,
+  useClientReady,
   type RunStartPhase,
   type RunStartProgress,
 } from "./ui.tsx";
@@ -1412,6 +1413,7 @@ function MobileNavigation({
   accountAction?: ReactElement;
 }) {
   const { isMobile } = useSidebar();
+  const ready = useClientReady();
   const [view, setView] = useState<
     | { name: "closed" }
     | { name: "settings" }
@@ -1453,7 +1455,7 @@ function MobileNavigation({
                 <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
               </button>
             ))}
-            <Dialog.Trigger type="button">
+            <Dialog.Trigger type="button" disabled={!ready}>
               <GearIcon />
               <span>Settings</span>
             </Dialog.Trigger>
@@ -1516,6 +1518,7 @@ function WorkspaceSettings({
   accountAction?: ReactElement;
 }) {
   const { isMobile, setOpenMobile } = useSidebar();
+  const ready = useClientReady();
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   useInertBackground(menu);
   const select = (action: SettingsAction) => {
@@ -1530,6 +1533,7 @@ function WorkspaceSettings({
             icon={GearIcon}
             tooltip="Settings"
             aria-label="Settings"
+            disabled={!ready}
           >
             Settings
           </Sidebar.MenuButton>
