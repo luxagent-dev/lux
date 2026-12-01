@@ -317,6 +317,21 @@ try {
       const failedReads = statusReads;
       await page.clock.runFor(11000);
       assert.equal(statusReads, failedReads);
+      const retryResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" &&
+          new URL(response.url()).pathname ===
+            `/api/projects/${project.id}/repairs`,
+      );
+      await panel
+        .getByRole("button", { name: "Retry status", exact: true })
+        .click();
+      assert.equal((await retryResponse).status(), 503);
+      await panel.locator(".fix-status-error button:enabled").waitFor();
+      assert.equal(await panel.locator(".fix-live-indicator").count(), 0);
+      const retriedReads = statusReads;
+      await page.clock.runFor(11000);
+      assert.equal(statusReads, retriedReads);
       failStatus = false;
       await panel
         .getByRole("button", { name: "Retry status", exact: true })
@@ -443,6 +458,7 @@ try {
               "active polling",
               "hidden-page pause",
               "status failure and recovery",
+              "failed manual status retry remains stopped",
               "publication pending",
               "published PR keeps polling through cleanup",
               "published PR retains cleanup errors",
