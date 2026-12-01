@@ -144,6 +144,25 @@ try {
     ordered.items.map((item: { name: string }) => item.name),
     ["Zulu", "Alpha"],
   );
+  assert.equal(ordered.items[0].canMoveUp, false);
+  assert.equal(ordered.items[0].canMoveDown, true);
+  assert.equal(ordered.items[1].canMoveUp, true);
+  assert.equal(ordered.items[1].canMoveDown, true);
+  const finalPage = await search({
+    agentSort: "custom",
+    agentStatus: "active",
+    cursor: ordered.nextCursor,
+  });
+  assert.equal(finalPage.items[0].name, "Beta");
+  assert.equal(finalPage.items[0].canMoveDown, false);
+  const filtered = await search({
+    agentSort: "custom",
+    agentStatus: "active",
+    search: "Alpha",
+  });
+  assert.equal(filtered.items.length, 1);
+  assert.equal(filtered.items[0].canMoveUp, true);
+  assert.equal(filtered.items[0].canMoveDown, true);
   await request(`/agents/${agents[0]!.id}/organization`, move, full, moveKey);
   assert.deepEqual(
     (await search({ agentSort: "custom", agentStatus: "active" })).items,

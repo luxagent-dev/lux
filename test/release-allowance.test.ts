@@ -2,6 +2,48 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { requireAcceptanceAllowance } from "../scripts/release-allowance.mjs";
+// Failures: opting out still reserves money; a hold is ignored; historical
+// paid reservations disappear; changing the setting changes an active release.
+test("deployment-only admission needs no paid allowance and still honors a hold", async () => {
+  const { batchReleaseAdmission, batchAcceptanceUsedMicros } =
+    await import("../scripts/release-allowance.mjs");
+  const state = { entries: [], release: null, deployed: null };
+  const env = { QUEUE_LIVE_ACCEPTANCE_ENABLED: "false" };
+  assert.equal(batchReleaseAdmission(state, env).state, "ready");
+  assert.equal(
+    batchReleaseAdmission(state, { ...env, QUEUE_PRODUCTION_HOLD: "true" })
+      .state,
+    "held",
+  );
+  const paid = {
+    owner: "old",
+    devSha: "dev",
+    acceptanceReservedMicros: 250000,
+  };
+  assert.equal(batchAcceptanceUsedMicros({ ...state, deployed: paid }), 250000);
+  assert.equal(
+    batchAcceptanceUsedMicros({
+      ...state,
+      deployed: {
+        ...paid,
+        owner: "free",
+        liveAcceptance: false,
+        acceptanceReservedMicros: 0,
+      },
+    }),
+    0,
+  );
+  assert.throws(() =>
+    batchAcceptanceUsedMicros({
+      ...state,
+      deployed: {
+        ...paid,
+        liveAcceptance: false,
+        acceptance: { runId: "paid" },
+      },
+    }),
+  );
+});
 test("paid acceptance requires an explicit allowance and completed recovery needs none", () => {
   for (const allowance of [
     "",

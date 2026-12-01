@@ -16,6 +16,11 @@ assert.equal(
 assert.equal(release.sha, process.env.RELEASE_SHA);
 assert.equal(release.mainSha, process.env.RELEASE_MAIN_SHA);
 assert.equal(
+  process.env.LUX_RELEASE_LIVE_ACCEPTANCE !== "false",
+  release.liveAcceptance !== false,
+  "The selected live acceptance mode changed.",
+);
+assert.equal(
   release.integrationRunId,
   Number(process.env.QUEUE_INTEGRATION_RUN_ID),
 );
@@ -58,6 +63,7 @@ if (!recovered && Number(process.env.GITHUB_RUN_ATTEMPT) > 1)
 if (
   recovered &&
   !complete &&
+  release.liveAcceptance !== false &&
   !recovered.acceptance?.runId &&
   Number(process.env.GITHUB_RUN_ATTEMPT) > 1
 )
