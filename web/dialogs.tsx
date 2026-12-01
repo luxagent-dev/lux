@@ -1,6 +1,7 @@
 import { providerKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
+import { ModelLabel } from "./model-label.tsx";
 import {
   DEFAULT_MODEL,
   MODEL_IDS,
@@ -861,13 +862,20 @@ export function WorkspaceDialog({
                 label="Default model"
                 value={defaultModel}
                 onValueChange={(value) => setDefaultModel(value as ModelId)}
+                renderValue={(value) => <ModelLabel model={value as ModelId} />}
                 items={Object.fromEntries(
                   MODEL_IDS.map((id) => [
                     id,
                     `${MODELS[id].name} (${PROVIDERS[modelProvider(id)]})`,
                   ]),
                 )}
-              />
+              >
+                {MODEL_IDS.map((id) => (
+                  <Select.Option key={id} value={id}>
+                    <ModelLabel model={id} />
+                  </Select.Option>
+                ))}
+              </Select>
             </div>
             <Button type="submit">Save default model</Button>
           </form>

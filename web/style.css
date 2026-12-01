@@ -21,6 +21,33 @@
   --font-weight-bold: 500;
 }
 
+.model-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.model-provider-mark {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+/* The supplied OpenAI artboard includes clear space around the mark. */
+.model-provider-mark-openai {
+  transform: scale(2);
+}
+.model-provider-mark-dark {
+  display: none;
+}
+:root[data-mode="dark"] .model-provider-mark-light {
+  display: none;
+}
+:root[data-mode="dark"] .model-provider-mark-dark {
+  display: block;
+}
+
 /* Preserve the original dark workspace. Map the same roles to Kumo controls. */
 :root[data-mode="dark"] {
   --color-subtle: #939399;
