@@ -582,7 +582,7 @@ export const customerGuide = {
       "POST",
       "/findings/search",
       "read",
-      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
+      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
     ],
     [
       "GET",
