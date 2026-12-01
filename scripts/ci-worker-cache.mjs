@@ -16,9 +16,23 @@ const execute = (command, args, options = {}) =>
     timeout: 60000,
     ...options,
   });
+// Blobless checkouts may fetch objects while reading historical files. Keep
+// the same transient authentication on reads as on the explicit source fetch.
+const history = (args, options = {}) =>
+  execute(
+    "git",
+    [
+      "-c",
+      "credential.helper=",
+      "-c",
+      "credential.https://github.com.helper=!gh auth git-credential",
+      ...args,
+    ],
+    options,
+  );
 export function workerDependencyInputs(sha, cwd = process.cwd()) {
   assert.match(sha, /^[a-f0-9]{40}$/);
-  const recipe = execute("git", ["show", `${sha}:Dockerfile.worker`], { cwd });
+  const recipe = history(["show", `${sha}:Dockerfile.worker`], { cwd });
   // Additional inputs or source-dependent build commands require a normal build.
   if (
     !/COPY src \.\/src\nUSER node\nCMD \["node","src\/worker.ts"\]\s*$/.test(
@@ -35,8 +49,7 @@ export function workerDependencyInputs(sha, cwd = process.cwd()) {
       "COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun\nCOPY package.json bun.lock ./\nCOPY src ./src"
   )
     return null;
-  const entries = execute(
-    "git",
+  const entries = history(
     [
       "ls-tree",
       "-r",
@@ -53,7 +66,7 @@ export function workerDependencyInputs(sha, cwd = process.cwd()) {
   for (const path of ["Dockerfile.worker", "package.json", "bun.lock"])
     assert(entries.includes(`\t${path}\n`), `Missing worker input ${path}.`);
   const manifest = JSON.parse(
-    execute("git", ["show", `${sha}:package.json`], { cwd }),
+    history(["show", `${sha}:package.json`], { cwd }),
   );
   // This install ignores lifecycle scripts and the worker starts Node directly.
   // UI test commands cannot change dependencies. The current manifest is copied
@@ -166,16 +179,12 @@ export async function restoreWorkerCache() {
     const receipt = await read(`${attempt}/receipt.json`);
     assert.equal(receipt.sha, artifact.name.slice("queue-receipt-".length));
     try {
-      execute("git", ["cat-file", "-e", `${receipt.sha}^{commit}`], {
+      history(["cat-file", "-e", `${receipt.sha}^{commit}`], {
         stdio: "ignore",
       });
     } catch {
       try {
-        execute("git", [
-          "-c",
-          "credential.helper=",
-          "-c",
-          "credential.https://github.com.helper=!gh auth git-credential",
+        history([
           "fetch",
           "--no-tags",
           "--no-write-fetch-head",
@@ -189,7 +198,16 @@ export async function restoreWorkerCache() {
         continue;
       }
     }
-    if (workerDependencyInputs(receipt.sha) !== inputs) continue;
+    let cachedInputs;
+    try {
+      cachedInputs = workerDependencyInputs(receipt.sha);
+    } catch {
+      console.log(
+        `Skipped cached worker ${run.id}: source inputs are unavailable.`,
+      );
+      continue;
+    }
+    if (cachedInputs !== inputs) continue;
     const acceptance = `queue-acceptance-runtime-0-${receipt.sha}`;
     const worker = `queue-worker-${receipt.sha}`;
     if (

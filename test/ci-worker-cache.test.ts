@@ -362,27 +362,35 @@ test("real cache restoration skips unavailable history and rebased images", asyn
     await writeFile(join(root, "Dockerfile.worker"), recipe);
     await writeFile(join(root, "package.json"), "{}");
     await writeFile(join(root, "bun.lock"), "fixture");
-    git("add", ".");
-    git(
-      "-c",
-      "user.name=CI",
-      "-c",
-      "user.email=ci@example.test",
-      "-c",
-      "core.hooksPath=/dev/null",
-      "commit",
-      "--quiet",
-      "-m",
-      "Fixture",
+    const commit = () => {
+      git("add", ".");
+      git(
+        "-c",
+        "user.name=CI",
+        "-c",
+        "user.email=ci@example.test",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "commit",
+        "--quiet",
+        "-m",
+        "Fixture",
+      );
+      return git("rev-parse", "HEAD");
+    };
+    const historicalSha = commit();
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ scripts: { test: "current UI check" } }),
     );
-    const sha = git("rev-parse", "HEAD");
+    const sha = commit();
     await mkdir(join(root, "bin"));
     const hash = createHash("sha256").update("image").digest("hex");
     await writeFile(
       join(root, "bin/gh"),
       `#!${process.execPath}
 const fs=require('node:fs'),path=require('node:path'),a=process.argv.slice(2);
-const sha=${JSON.stringify(sha)},hash=${JSON.stringify(hash)};
+const sha=${JSON.stringify(historicalSha)},hash=${JSON.stringify(hash)};
 const receipt=id=>({sha:id===1?'d'.repeat(40):sha,tree:'a'.repeat(40),workerId:'b'.repeat(64),archiveSha256:hash,runId:id,runAttempt:1});
 if(a[0]==='api'){
  if(a[1].includes('/workflows/'))console.log(JSON.stringify({workflow_runs:[1,2,3].map(id=>({id,status:'completed',event:'workflow_dispatch',head_branch:'main',run_attempt:1}))}));
@@ -403,9 +411,22 @@ if(a[0]==='api'){
       GITHUB_SHA: sha,
     };
     delete environment.NODE_TEST_CONTEXT;
+    const hook = join(root, "history-auth.mjs");
+    await writeFile(
+      hook,
+      `import{createRequire,syncBuiltinESMExports}from'node:module';
+const child=createRequire(import.meta.url)('node:child_process'),execute=child.execFileSync;
+child.execFileSync=(command,args,options)=>{
+ const show=args.indexOf('show');
+ if(command==='git'&&show>=0&&args[show+1]===${JSON.stringify(historicalSha + ":package.json")}&&(!args.includes('credential.https://github.com.helper=!gh auth git-credential')||process.env.BLOB_UNAVAILABLE))throw new Error('Private promisor blob needs authenticated history access');
+ return execute(command,args,options);
+};syncBuiltinESMExports();`,
+    );
     const result = spawnSync(
       process.execPath,
       [
+        "--import",
+        hook,
         "--input-type=module",
         "-e",
         `import{restoreWorkerCache}from${JSON.stringify(resolve("scripts/ci-worker-cache.mjs"))};await restoreWorkerCache();`,
@@ -418,6 +439,35 @@ if(a[0]==='api'){
     );
     assert.equal(state.state, "validated");
     assert.equal(state.receipt.runId, 3);
+    assert.equal(state.receipt.sha, historicalSha);
+    assert.equal(state.sourceSha, sha);
+    const unavailable = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        hook,
+        "--input-type=module",
+        "-e",
+        `import{restoreWorkerCache}from${JSON.stringify(resolve("scripts/ci-worker-cache.mjs"))};await restoreWorkerCache();`,
+      ],
+      {
+        cwd: root,
+        env: { ...environment, BLOB_UNAVAILABLE: "1" },
+        encoding: "utf8",
+        timeout: 15000,
+      },
+    );
+    assert.equal(
+      unavailable.status,
+      0,
+      unavailable.stdout + unavailable.stderr,
+    );
+    assert.equal(
+      JSON.parse(
+        await readFile(join(root, "test-results/ci-worker-cache.json"), "utf8"),
+      ).state,
+      "miss",
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
