@@ -225,6 +225,31 @@ try {
         name: "Search fixes",
         exact: true,
       });
+      const site = page.getByRole("combobox", { name: "Filter by site" });
+      const siteBox = (await site.boundingBox())!;
+      const searchBox = (await page
+        .locator(".fix-feed-filters .search-field")
+        .boundingBox())!;
+      const toolbarBox = (await page
+        .locator(".fix-feed-toolbar")
+        .boundingBox())!;
+      assert(Math.abs(siteBox.y - searchBox.y) < 1);
+      assert(
+        Math.abs(
+          searchBox.x + searchBox.width - toolbarBox.x - toolbarBox.width,
+        ) < 1,
+      );
+      assert(searchBox.width >= (width === 390 ? 250 : 280));
+      if (width === 390) {
+        assert(siteBox.height >= 44);
+        assert(searchBox.height >= 44);
+      }
+      await site.focus();
+      await page.keyboard.press("Tab");
+      assert(
+        await search.evaluate((input) => document.activeElement === input),
+        "Tab moves from site selection to search.",
+      );
       await search.fill("no matching delivery address");
       await page
         .getByText("No fixes match these filters.", { exact: true })
