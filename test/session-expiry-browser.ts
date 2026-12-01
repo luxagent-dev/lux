@@ -7,12 +7,12 @@ import { createLux } from "./local-server.ts";
 
 // Browser failures: initial or expired session stays on an API error; redirect
 // loses the review path, query or hash; non-JSON 401 misses recovery; permission
-// and service errors incorrectly redirect. Sign-in itself is not simulated.
+// and service errors incorrectly redirect. The sign-in form is not exercised.
 const directory = await mkdtemp(join(tmpdir(), "lux-session-expiry-"));
 const app = await createLux({ directory, port: 0, worker: false });
 const output = "test-results/session-expiry";
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch();
 const results: unknown[] = [];
 try {
   for (const viewport of [
