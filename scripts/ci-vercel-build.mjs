@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
   mkdir,
+  copyFile,
   mkdtemp,
   readFile,
   readdir,
@@ -11,7 +12,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -41,8 +42,73 @@ export function publicEnvironmentHash(environment) {
     .map((key) => [key, environment[key]]);
   return createHash("sha256").update(JSON.stringify(values)).digest("hex");
 }
+function safeRuntimePath(path) {
+  assert.equal(typeof path, "string");
+  assert(!isAbsolute(path) && !path.includes("\\") && !path.includes("\0"));
+  assert(
+    !path
+      .split("/")
+      .some((part) => part === ".." || /^\.env(?:\.|$)/.test(part)),
+    "Runtime file paths must stay inside the artifact and exclude environment files.",
+  );
+  return path;
+}
+function inside(directory, file) {
+  const path = relative(directory, file);
+  return path !== ".." && !path.startsWith("../") && !isAbsolute(path);
+}
+export async function materializeDeployableOutput(
+  directory = ".vercel/output",
+) {
+  const output = await realpath(directory);
+  const root = resolve(output, "../..");
+  const configs = [];
+  const copied = new Set();
+  const collect = async (folder, ancestors = []) => {
+    const actual = await realpath(folder);
+    assert(
+      !ancestors.includes(actual),
+      "Build output contains a directory cycle.",
+    );
+    for (const name of await readdir(folder)) {
+      const file = join(folder, name);
+      if ((await stat(file)).isDirectory())
+        await collect(file, [...ancestors, actual]);
+      else if (name === ".vc-config.json") configs.push(file);
+    }
+  };
+  await collect(output);
+  for (const file of configs) {
+    const config = await json(file);
+    if (!config.filePathMap) continue;
+    for (const [target, source] of Object.entries(config.filePathMap)) {
+      safeRuntimePath(target);
+      safeRuntimePath(source);
+      const original = await realpath(resolve(root, source));
+      assert(
+        inside(root, original),
+        "Runtime file escapes the build workspace.",
+      );
+      assert(
+        (await stat(original)).isFile(),
+        "Runtime references must identify files.",
+      );
+      if (inside(output, original)) continue;
+      const destination = join(output, "runtime-files", source);
+      if (!copied.has(source)) {
+        await mkdir(dirname(destination), { recursive: true });
+        await copyFile(original, destination);
+        copied.add(source);
+      }
+      config.filePathMap[target] = relative(root, destination);
+    }
+    await writeFile(file, JSON.stringify(config, null, 2) + "\n");
+  }
+}
 export async function outputHash(directory = ".vercel/output", nodeMajor) {
   const hash = createHash("sha256");
+  const output = await realpath(directory);
+  const root = resolve(output, "../..");
   const visit = async (folder, relative, ancestors) => {
     const actual = await realpath(folder);
     assert(
@@ -60,9 +126,23 @@ export async function outputHash(directory = ".vercel/output", nodeMajor) {
           !/^\.env(?:\.|$)/.test(name),
           "Environment files must not enter build artifacts.",
         );
-        if (nodeMajor && name === ".vc-config.json") {
+        if (name === ".vc-config.json") {
           const config = await json(file);
-          if (config.runtime?.startsWith("nodejs"))
+          for (const [target, source] of Object.entries(
+            config.filePathMap || {},
+          )) {
+            safeRuntimePath(target);
+            safeRuntimePath(source);
+            assert(
+              inside(output, resolve(root, source)),
+              "Runtime reference is outside the deployable output.",
+            );
+            assert(
+              inside(output, await realpath(resolve(root, source))),
+              "Runtime reference escapes deployable output.",
+            );
+          }
+          if (nodeMajor && config.runtime?.startsWith("nodejs"))
             assert.equal(
               config.runtime,
               `nodejs${nodeMajor}.x`,
@@ -199,6 +279,7 @@ async function create() {
     "Production Clerk public configuration must be readable.",
   );
   await saveProductionBuild({ clerkPublishableKey });
+  await materializeDeployableOutput();
   const next = await json("next-build.json");
   const receipt = {
     ...identity,
