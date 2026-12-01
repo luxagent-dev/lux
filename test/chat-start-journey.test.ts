@@ -22,6 +22,7 @@ import { prepareChatRun, startChatRun } from "../src/chat-run.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import { slackChatPreview } from "../src/chat-preview.ts";
 import { renderDiscord } from "../src/discord-components.ts";
+import { executeDiscordCommand } from "../src/discord-commands.ts";
 
 test(
   "one saved review starts once on Slack and Discord despite concurrent clicks",
@@ -143,7 +144,32 @@ test(
             ? `${Math.floor(stamp / 1000)}.123456`
             : String((BigInt(stamp) - 1420070400000n) << 22n);
         const input = { kind, ...identity, messageId, text: "test Dailyo" };
-        const preview = await prepareChatRun(input);
+        // The home menu reviews /state, including list presentation fields.
+        // Starting must accept that review, and concurrent clicks must replay it.
+        const menu =
+          kind === "discord"
+            ? await executeDiscordCommand(
+                {
+                  origin: "https://lux.example",
+                  async request<T>(path: string) {
+                    const response = await hostedAPI(
+                      new Request(`https://lux.example/api/v1${path}`),
+                      owner,
+                      access,
+                      store,
+                    );
+                    assert.equal(response.status, 200);
+                    return (await response.json()) as T;
+                  },
+                },
+                { name: "agents", argument: "" },
+                messageId,
+              )
+            : undefined;
+        const preview =
+          menu?.card?.kind === "chat-preview"
+            ? { kind: "preview" as const, agent: menu.card.agent }
+            : await prepareChatRun(input);
         assert.equal(preview.kind, "preview");
         if (preview.kind !== "preview") throw Error("Missing review");
         const card =
@@ -163,6 +189,15 @@ test(
               );
         assert.doesNotMatch(JSON.stringify(card), /Estimated cost/);
         assert.match(JSON.stringify(card), /Projected cost limit/);
+        if (kind === "discord") {
+          assert.equal(menu?.card?.kind, "chat-preview");
+          assert.match(
+            JSON.stringify(card),
+            new RegExp(
+              `lux:chat-start:${messageId}:${saved.agent.id}:${preview.agent.revision}`,
+            ),
+          );
+        }
         const [first, second] = await Promise.all([
           startChatRun(
             input,
@@ -330,6 +365,8 @@ test(
           concurrentClicks: 2,
           createdRuns: 1,
           staleApprovalRejected: true,
+          previewSource:
+            kind === "discord" ? "home menu /state" : "saved agent",
           modelSessions: 0,
           costLimit: { amountMicros: cost.budgetMicros, kind: cost.budgetKind },
           card,

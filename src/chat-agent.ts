@@ -1,32 +1,43 @@
 import { createHash } from "node:crypto";
+import { agentSchema, projectSchema } from "./domain.ts";
 import type { Agent, Project } from "./domain.ts";
 import type { ChatAgent } from "./chat-run.ts";
 
 export function chatAgentRevision(agent: Agent, project: Project) {
-  const settings = { ...agent } as Record<string, unknown>;
-  for (const key of [
-    "createdAt",
-    "updatedAt",
-    "lastRunAt",
-    "nextRunAt",
-    "scheduleDisabledReason",
-    "scheduledMonth",
-    "scheduledRuns",
-    "scheduledRunsTotal",
-    "scheduledReservedMinutes",
-    "scheduledCostCapacityCents",
-    "skippedScheduledRuns",
-    "lastScheduleSkipReason",
-  ])
-    delete settings[key];
-  const target = { ...project } as Record<string, unknown>;
-  delete target.createdAt;
-  delete target.updatedAt;
-  delete target.findingRevision;
+  // API list decorations and live counters are not approved configuration.
+  // Pick saved fields without parsing: legacy records must not gain defaults.
+  const settings = configuration(agent, [
+    ...Object.keys(agentSchema.shape),
+    "id",
+    "archivedAt",
+    "nativeRegression",
+    "regression",
+  ]);
+  const target = configuration(project, [
+    ...Object.keys(projectSchema.shape),
+    "id",
+    "repairSettings",
+  ]);
   return createHash("sha256")
-    .update(JSON.stringify([settings, target]))
+    .update(
+      JSON.stringify([settings, target], (_key, value) =>
+        value && typeof value === "object" && !Array.isArray(value)
+          ? Object.fromEntries(
+              Object.keys(value)
+                .sort()
+                .map((key) => [key, value[key]]),
+            )
+          : value,
+      ),
+    )
     .digest("hex")
     .slice(0, 12);
+}
+
+function configuration(record: object, fields: string[]) {
+  return Object.fromEntries(
+    Object.entries(record).filter(([key]) => fields.includes(key)),
+  );
 }
 
 export function chatAgentOption(agent: Agent, project: Project): ChatAgent {
