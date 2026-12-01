@@ -135,6 +135,107 @@ test("worker dependency reuse rejects changed recipes, manifests and archives", 
   }
 });
 
+// Linux Podman must reopen its recipe as a file; a subprocess pipe is not a
+// regular /dev/stdin file. Exercise the actual cache-load CLI and its cleanup.
+test("worker cache loading gives the builder a readable recipe file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-worker-cache-load-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "--quiet");
+    await writeFile(
+      join(root, "Dockerfile.worker"),
+      await readFile("Dockerfile.worker"),
+    );
+    await writeFile(join(root, "package.json"), "{}");
+    await writeFile(join(root, "bun.lock"), "fixture");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=CI",
+      "-c",
+      "user.email=ci@example.test",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "commit",
+      "--quiet",
+      "-m",
+      "Fixture",
+    );
+    const sha = git("rev-parse", "HEAD");
+    const id = "b".repeat(64);
+    await mkdir(join(root, "bin"));
+    await mkdir(join(root, "test-results/worker-cache"), { recursive: true });
+    const archive = join(root, "test-results/worker-cache/image.oci");
+    await writeFile(archive, "image");
+    const receipt = {
+      sha,
+      workerId: id,
+      archiveSha256: createHash("sha256").update("image").digest("hex"),
+      runId: 1,
+      runAttempt: 1,
+    };
+    await writeFile(
+      join(root, "test-results/ci-worker-cache.json"),
+      JSON.stringify({
+        state: "validated",
+        sourceSha: sha,
+        inputs: workerDependencyInputs(sha, root),
+        archive,
+        receipt,
+        expected: { runId: 1, runAttempt: 1 },
+        budget: { sourceSha: sha, correctnessPassed: true },
+        verification: {
+          sourceSha: sha,
+          stages: [
+            {
+              args: ["test/local-infrastructure.ts"],
+              state: "passed",
+              exitCode: 0,
+            },
+          ],
+        },
+      }),
+    );
+    await writeFile(
+      join(root, "bin/podman"),
+      `#!${process.execPath}
+const fs=require('node:fs'),a=process.argv.slice(2);
+if(a[0]==='image')console.log(JSON.stringify([{Id:${JSON.stringify(id)},Os:'linux',Architecture:'amd64',Config:{WorkingDir:'/app',Labels:{'org.opencontainers.image.revision':${JSON.stringify(sha)}}}}]));
+if(a[0]==='build'){const recipe=a[a.indexOf('-f')+1];if(recipe==='-')throw Error('Builder requires a reopenable recipe file.');fs.writeFileSync('built-recipe',fs.readFileSync(recipe));}
+`,
+      { mode: 0o755 },
+    );
+    const environment: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${join(root, "bin")}:${process.env.PATH}`,
+      GITHUB_SHA: sha,
+      LUX_CONTAINER_ENGINE: "podman",
+      LUX_WORKER_PLATFORM: "linux/amd64",
+    };
+    delete environment.NODE_TEST_CONTEXT;
+    const result = spawnSync(
+      process.execPath,
+      [resolve("scripts/ci-worker-cache.mjs"), "load", "fixture-worker"],
+      { cwd: root, env: environment, encoding: "utf8", timeout: 15000 },
+    );
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(
+      await readFile(join(root, "built-recipe"), "utf8"),
+      /COPY src \/app\/src/,
+    );
+    assert.equal(
+      JSON.parse(
+        await readFile(join(root, "test-results/ci-worker-cache.json"), "utf8"),
+      ).state,
+      "loaded",
+    );
+    await assert.rejects(readFile(archive));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 // A deleted candidate ref is an unavailable cache input, not a reason to fetch
 // private history without credentials or prevent normal validation.
 test("real cache restoration skips unavailable history and rebased images", async () => {
