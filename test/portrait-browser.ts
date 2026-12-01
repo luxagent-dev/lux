@@ -1,6 +1,13 @@
 import { checkPage, profileUi } from "./ui-audit.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  writeFile,
+  rm,
+  copyFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -10,20 +17,20 @@ const directory = await mkdtemp(join(tmpdir(), "lux-portrait-"));
 const output = "artifacts/reviews/portrait";
 const measure = profileUi(output);
 await mkdir(output, { recursive: true });
-for (const phase of ["before", "after"])
-  execFileSync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "color=c=0x28485a:s=390x844:d=8",
-    "-pix_fmt",
-    "yuv420p",
-    "-y",
-    join(directory, phase + ".mp4"),
-  ]);
+execFileSync("ffmpeg", [
+  "-hide_banner",
+  "-loglevel",
+  "error",
+  "-f",
+  "lavfi",
+  "-i",
+  "color=c=0x28485a:s=390x844:d=8",
+  "-pix_fmt",
+  "yuv420p",
+  "-y",
+  join(directory, "before.mp4"),
+]);
+await copyFile(join(directory, "before.mp4"), join(directory, "after.mp4"));
 const app = await portraitPreview(directory, directory);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;

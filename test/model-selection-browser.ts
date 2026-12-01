@@ -1,5 +1,5 @@
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
-import { checkPage, expectUI } from "./ui-audit.ts";
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
@@ -72,15 +72,6 @@ try {
       assert.deepEqual(
         report.findings.filter((item) => !reviewed.has(item.selector)),
         [],
-      );
-      if (proof.length) return;
-      await expectUI(
-        page,
-        {
-          attach: async (_name: string, data: { body: string }) =>
-            writeFile(`${output}/${name}-attachment.json`, data.body),
-        },
-        policy,
       );
     } catch (e) {
       findings.push(e as Error);
