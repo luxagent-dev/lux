@@ -5911,3 +5911,170 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     min-height: 44px;
   }
 }
+
+/* Token management, creation, and the one-time secret are separate tasks. */
+#token-editor .dialog-heading {
+  padding: 20px 24px;
+  align-items: center;
+}
+#token-editor .dialog-body {
+  padding-top: 0;
+  padding-bottom: 16px;
+}
+.token-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 16px 0;
+}
+.token-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--color-kumo-line);
+}
+.token-row:last-child {
+  border-bottom: 0;
+}
+.token-identity {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.token-row strong {
+  color: var(--text-color-kumo-default);
+}
+.token-row button {
+  align-self: start;
+}
+.token-row p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-color-kumo-subtle);
+}
+.token-row .token-scopes,
+.token-revoke-error {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.token-scopes::first-letter {
+  text-transform: uppercase;
+}
+.token-revoked {
+  padding-top: 8px;
+  font-size: 12px;
+  color: var(--text-color-kumo-subtle);
+}
+.token-load-error {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.token-load-error p {
+  margin: 0;
+}
+#token-editor #token-form {
+  padding-top: 20px;
+}
+.token-fields {
+  display: grid;
+  gap: 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+#token-editor [data-kumo-part="item-label"] {
+  min-height: 36px;
+  align-items: center;
+}
+#token-editor fieldset fieldset > div:last-child {
+  gap: 0;
+}
+.token-result {
+  display: grid;
+  gap: 16px;
+  padding-top: 24px;
+}
+.token-result h3,
+.token-result p {
+  margin: 0;
+}
+.token-result button {
+  justify-self: start;
+}
+.token-secret {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 8px;
+  background: var(--color-kumo-base);
+  color: var(--text-color-kumo-default);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.token-secret:focus-within {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: 2px;
+}
+.token-result-meta {
+  display: grid;
+  gap: 4px;
+  color: var(--text-color-kumo-subtle);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .lux-dialog:has(#token-editor) {
+    width: calc(100vw - 32px);
+    max-height: calc(100dvh - 32px);
+  }
+  #token-editor {
+    max-height: calc(100dvh - 32px);
+  }
+  #token-editor .dialog-heading {
+    padding: 12px 16px;
+  }
+  #token-editor .dialog-body {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  #token-editor .dialog-footer {
+    padding: 12px 16px;
+  }
+  #token-editor button {
+    min-height: 44px;
+  }
+  #token-editor [data-kumo-part="item-label"] {
+    min-height: 40px;
+  }
+  #token-editor #token-form {
+    padding-top: 16px;
+  }
+  .token-toolbar > button {
+    width: 100%;
+  }
+}
+.token-secret textarea {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+}
+.token-row .token-revoke-error {
+  color: var(--color-kumo-danger);
+}
+:root[data-mode="light"] #token-editor {
+  --color-kumo-danger: #a52a2a;
+  --text-color-kumo-subtle: #666666;
+}

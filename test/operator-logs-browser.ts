@@ -101,6 +101,9 @@ try {
           : page.getByRole("menuitem", { name: "API tokens", exact: true });
       await tokens.click();
       await page
+        .getByRole("button", { name: "New token", exact: true })
+        .click();
+      await page
         .getByRole("checkbox", {
           name: "Read platform logs (operators only)",
           exact: true,
@@ -114,7 +117,7 @@ try {
       assert.deepEqual(tokenReport.findings, []);
       await page
         .getByRole("dialog")
-        .getByRole("button", { name: "Close API tokens", exact: true })
+        .getByRole("button", { name: "Close Create token", exact: true })
         .click();
       operator = false;
       await page.reload();
