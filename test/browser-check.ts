@@ -1415,6 +1415,7 @@ try {
     role: "Tester",
     strictBrowserScope: true,
     requireCleanup: true,
+    systemPrompt: "Use keyboard navigation.",
   });
   await page.goto(`${app.origin}/#agent/${source.id}`);
   await page.getByRole("button", { name: "Copy agent", exact: true }).click();
@@ -1422,9 +1423,12 @@ try {
   assert.equal(await page.getByLabel("Run frequency").textContent(), "Manual");
   assert.equal(
     await page.getByRole("combobox", { name: "Project" }).textContent(),
-    `${sourceProject.name} · ${sourceProject.origin}`,
+    sourceProject.origin,
   );
-  assert.equal(await page.locator("#f-task").inputValue(), source.task);
+  assert.equal(
+    await page.locator("#f-task").inputValue(),
+    `${source.task}\n\n${source.systemPrompt}`,
+  );
   await page.getByRole("button", { name: /^Limit test scope/ }).click();
   assert.equal(
     await page.getByLabel("Additional approved origins").inputValue(),
@@ -1461,7 +1465,7 @@ try {
   assert.equal(app.store.list("agent").length, 1);
   await choose(
     page.getByRole("combobox", { name: "Project" }),
-    `${sourceProject.name} · ${sourceProject.origin}`,
+    sourceProject.origin,
   );
   await page.locator("#f-task").fill("Only the copy changes.");
   await page.getByRole("button", { name: /^Agent options/ }).click();

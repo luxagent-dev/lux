@@ -11,9 +11,10 @@ import { checkPage } from "./ui-audit.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-files-ui-"));
 const app = await createLux({ directory, worker: false, port: 0 });
+const origin = "https://trainrot.vercel.app";
 const project = app.store.insert(
   "project",
-  projectSchema.parse({ origin: "https://example.test" }),
+  projectSchema.parse({ name: origin, origin }),
 );
 const browser = await chromium.launch();
 const output = "test-results/project-files";
@@ -27,26 +28,23 @@ try {
         viewport: { width, height: 960 },
         colorScheme,
       });
-      let upload:
-        | { fileId: string; name: string; contentBase64: string }
-        | undefined;
-      let failed = false;
-      let releaseFirstUpload!: () => void;
-      const firstUploadGate = new Promise<void>((resolve) => {
-        releaseFirstUpload = resolve;
-      });
-      const initial = {
+      const files = [
+        "customers.csv",
+        "expected-results.json",
+        "checkout-scenarios.txt",
+        "import-invalid.csv",
+        "customer-export-production-regression-november.csv",
+      ].map((name) => ({
         id: randomUUID(),
-        name: "old.csv",
-        size: 0,
-        sha256: createHash("sha256").update("").digest("hex"),
-      };
-      const files: {
-        id: string;
-        name: string;
-        size: number;
-        sha256: string;
-      }[] = [initial];
+        name,
+        size: csv.length,
+        sha256: createHash("sha256").update(csv).digest("hex"),
+      }));
+      let failedLoad = true;
+      let releaseDelete!: () => void;
+      const deletion = new Promise<void>((resolve) => {
+        releaseDelete = resolve;
+      });
       await page.route("**/api/state*", async (route) => {
         const response = await route.fetch();
         await route.fulfill({
@@ -55,98 +53,74 @@ try {
         });
       });
       await page.route(`**/api/projects/${project.id}/files`, async (route) => {
-        const method = route.request().method();
-        if (method === "GET") return route.fulfill({ json: files });
-        const data = route.request().postDataJSON();
-        assert(data);
-        if (method === "DELETE") {
-          files.splice(
-            files.findIndex((file) => file.id === data.fileId),
-            1,
-          );
-          return route.fulfill({ json: { removed: true } });
+        if (route.request().method() === "GET") {
+          if (failedLoad) {
+            return route.fulfill({
+              status: 503,
+              json: { error: "Could not load files." },
+            });
+          }
+          return route.fulfill({ json: files });
         }
-        if (!failed) {
-          failed = true;
-          upload = data;
-          await firstUploadGate;
-          return route.fulfill({
-            status: 503,
-            json: { error: "Upload interrupted." },
-          });
-        }
-        assert.deepEqual(
-          data,
-          upload,
-          "Retry must preserve the upload ID and bytes",
+        assert.equal(
+          route.request().method(),
+          "DELETE",
+          "The editor must not upload files",
         );
-        assert(data);
-        assert.deepEqual(Buffer.from(data.contentBase64, "base64"), csv);
-        const metadata = {
-          id: data.fileId,
-          name: data.name,
-          size: csv.length,
-          sha256: createHash("sha256").update(csv).digest("hex"),
-        };
-        files.push(metadata);
-        return route.fulfill({ json: metadata });
+        await deletion;
+        const data = route.request().postDataJSON();
+        files.splice(
+          files.findIndex((file) => file.id === data.fileId),
+          1,
+        );
+        return route.fulfill({ json: { removed: true } });
       });
       await page.route("**/api/files/*", (route) =>
         route.fulfill({
-          json: { ...files.at(-1), contentBase64: csv.toString("base64") },
+          json: { ...files[0], contentBase64: csv.toString("base64") },
         }),
       );
       await page.goto(app.origin + "/#agents");
       await openManualAgentEditor(page);
+      assert.equal(
+        await page
+          .getByRole("combobox", { name: "Project", exact: true })
+          .innerText(),
+        origin,
+      );
+      assert.equal(await page.locator("#agent-file-upload").count(), 0);
       const task = page.locator("#editor").getByLabel("What should Lux test?");
       await task.fill("Import both customers and export their rows.");
+      const draft = await task.inputValue();
       await page
-        .getByRole("checkbox", { name: "old.csv", exact: true })
+        .getByRole("alert")
+        .filter({ hasText: "Could not load files." })
         .waitFor();
-      const uploadRequest = page.waitForRequest(
-        (request) =>
-          request.method() === "PUT" && request.url().endsWith("/files"),
-      );
-      await page.getByLabel("Upload file (1 MiB maximum)").setInputFiles({
-        name: "customers.csv",
-        mimeType: "text/csv",
-        buffer: csv,
-      });
-      await uploadRequest;
-      assert(await page.locator("#save-editor").isDisabled());
-      assert(await page.locator("#save-run-editor").isDisabled());
-      releaseFirstUpload();
+      failedLoad = false;
       await page
-        .getByRole("button", { name: "Retry upload", exact: true })
-        .waitFor();
-      const interruptedAudit = await checkPage(page, policy);
-      await writeFile(
-        `${output}/interrupted-${width}-${colorScheme}.json`,
-        JSON.stringify(interruptedAudit, null, 2),
-      );
-      assert.equal(
-        interruptedAudit.findings.length,
-        0,
-        JSON.stringify(interruptedAudit.findings),
-      );
-      await page
-        .getByRole("button", { name: "Retry upload", exact: true })
+        .getByRole("group", { name: "Files", exact: true })
+        .getByRole("button", { name: "Retry", exact: true })
         .click();
+      await page
+        .getByRole("checkbox", { name: "customers.csv", exact: true })
+        .waitFor();
+      for (const file of files.slice(0, 4))
+        await page
+          .getByRole("checkbox", { name: file.name, exact: true })
+          .check();
+      assert(
+        await page
+          .getByRole("checkbox", { name: files[4]!.name, exact: true })
+          .isDisabled(),
+      );
       const selected = page.getByRole("checkbox", {
         name: "customers.csv",
         exact: true,
       });
-      await selected.waitFor();
-      assert(await selected.isChecked());
       await selected.focus();
       await selected.press("Space");
-      assert(!(await selected.isChecked()));
       await selected.press("Space");
       assert(await selected.isChecked());
-      assert.equal(
-        await task.inputValue(),
-        "Import both customers and export their rows.",
-      );
       const download = page.waitForEvent("download");
       await page
         .getByRole("button", { name: "Download customers.csv", exact: true })
@@ -154,16 +128,24 @@ try {
       const downloaded = await download;
       assert.equal(downloaded.suggestedFilename(), "customers.csv");
       assert.deepEqual(await readFile((await downloaded.path())!), csv);
+      const removing = page.waitForRequest(
+        (request) => request.method() === "DELETE",
+      );
       await page
-        .getByRole("button", { name: "Remove old.csv", exact: true })
+        .getByRole("button", { name: "Remove import-invalid.csv", exact: true })
         .click();
+      await removing;
+      assert(await page.locator("#save-editor").isDisabled());
+      releaseDelete();
       await page
-        .getByRole("checkbox", { name: "old.csv", exact: true })
+        .getByRole("checkbox", { name: "import-invalid.csv", exact: true })
         .waitFor({ state: "hidden" });
-      await page
-        .getByRole("button", { name: "More options", exact: true })
-        .click();
-      await page.getByLabel("Agent name").fill(`Files ${width} ${colorScheme}`);
+      assert(
+        !(await page
+          .getByRole("checkbox", { name: files.at(-1)!.name, exact: true })
+          .isDisabled()),
+      );
+      assert.equal(await task.inputValue(), draft);
       const audit = await checkPage(page, policy);
       await writeFile(
         `${output}/audit-${width}-${colorScheme}.json`,
@@ -175,12 +157,15 @@ try {
       });
       await page.locator("#save-editor").click();
       await page.locator("#editor").waitFor({ state: "hidden" });
+      const saved = app.store
+        .list("agent")
+        .find((agent) => agent.inputFiles?.includes(files[0]!.id))!;
       assert.deepEqual(
-        app.store
-          .list("agent")
-          .find((agent) => agent.name === `Files ${width} ${colorScheme}`)!
-          .inputFiles,
-        [upload!.fileId],
+        [...saved.inputFiles!].sort(),
+        files
+          .slice(0, 3)
+          .map((file) => file.id)
+          .sort(),
       );
       await page.unrouteAll({ behavior: "wait" });
       await page.close();
@@ -191,12 +176,14 @@ try {
       {
         passed: true,
         viewports: [390, 1440],
-        themes: ["dark"],
         preferredColorSchemes: ["light", "dark"],
-        uploadRetrySameId: true,
+        theme: "dark",
+        noUploadControl: true,
+        projectLabelNotRepeated: true,
         selectedFilesSaved: true,
         downloadedBytesMatch: true,
         draftPreserved: true,
+        selectionLimit: 4,
       },
       null,
       2,

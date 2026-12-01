@@ -1,3 +1,4 @@
+import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "./agent-brief.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import type { NativeCheck } from "./native-execution.ts";
 import type {
@@ -228,7 +229,12 @@ const agentFields = {
       "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
     ),
   name: short.default("Find any bug"),
-  task: z.string().trim().min(1).max(12000).default(DEFAULT_TEST.task),
+  task: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_AGENT_BRIEF_LENGTH)
+    .default(DEFAULT_TEST.task),
   systemPrompt: z.string().trim().max(12000).optional(),
   role: short.default("Customer"),
   expectations: z.array(contractExpectationSchema).max(100).default([]),
@@ -329,6 +335,7 @@ export const agentSchema = z
   .refine(hasTestSurface, "Add a test path or MCP tool.")
   .superRefine((agent, ctx) => {
     validateExpectations(agent, ctx);
+    validateAgentBrief(agent, ctx);
     const loginError = loginScopeError(agent);
     if (loginError)
       ctx.addIssue({ code: "custom", path: ["rules"], message: loginError });
@@ -359,6 +366,7 @@ export const agentDraftSchema = z
   .refine(hasTestSurface, "Add a test path or MCP tool.")
   .superRefine((agent, ctx) => {
     validateExpectations(agent, ctx);
+    validateAgentBrief(agent, ctx);
     const loginError = loginScopeError(agent);
     if (loginError)
       ctx.addIssue({ code: "custom", path: ["rules"], message: loginError });
@@ -368,6 +376,17 @@ export const agentDraftSchema = z
       ctx.addIssue({ code: "custom", message: (error as Error).message });
     }
   });
+function validateAgentBrief(
+  agent: { task: string; systemPrompt?: string },
+  ctx: z.RefinementCtx,
+) {
+  if (agentBrief(agent).length > MAX_AGENT_BRIEF_LENGTH)
+    ctx.addIssue({
+      code: "custom",
+      path: ["task"],
+      message: "Keep the complete test brief within 24,002 characters.",
+    });
+}
 function validateExpectations(
   agent: {
     expectations: ContractExpectation[];
