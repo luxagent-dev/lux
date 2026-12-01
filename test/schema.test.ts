@@ -14,6 +14,9 @@ test("production builds compile and migrate before release", () => {
     ["bun", ["run", "migrate"]],
   ]);
   assert.deepEqual(deploymentCommands("preview"), [["bun", ["run", "build"]]]);
+  assert.deepEqual(deploymentCommands("production", true), [
+    ["bun", ["run", "build"]],
+  ]);
 });
 
 test("the runtime rejects and rechecks an old database schema", async () => {

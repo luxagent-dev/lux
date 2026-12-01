@@ -21,10 +21,9 @@ permissions:
   actions: read
 jobs:
   prepare:
+    environment: Production
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
-    env:
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
     steps:
       - name: Validate the candidate identity
         env:
@@ -55,8 +54,15 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - uses: ./.github/actions/dependencies
+      - name: Install the pinned deployment builder
+        run: bun add --global vercel@66.6.0
       - name: Build the exact production application before test fanout
-        run: node scripts/ci-production-build.mjs create
+        run: node scripts/ci-vercel-build.mjs create
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: queue-app-${{ inputs.candidate }}
@@ -64,6 +70,13 @@ jobs:
             next-build.tgz
             next-build.json
           retention-days: 1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: queue-deployable-${{ inputs.candidate }}
+          path: |
+            vercel-build.tgz
+            vercel-build.json
+          retention-days: 3
   unit:
     strategy:
       fail-fast: false

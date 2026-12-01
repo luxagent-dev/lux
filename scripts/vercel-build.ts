@@ -1,17 +1,23 @@
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-export function deploymentCommands(environment: string | undefined) {
+export function deploymentCommands(
+  environment: string | undefined,
+  prebuild = false,
+) {
   return [
     ["bun", ["run", "build"]] as const,
-    ...(environment === "production"
+    ...(environment === "production" && !prebuild
       ? ([["bun", ["run", "migrate"]]] as const)
       : []),
   ];
 }
 
 export async function deploy(environment = process.env.VERCEL_ENV) {
-  for (const [command, args] of deploymentCommands(environment)) {
+  for (const [command, args] of deploymentCommands(
+    environment,
+    process.env.LUX_CI_PREBUILD === "true",
+  )) {
     const code = await new Promise<number>((resolve, reject) => {
       const child = spawn(command, args, { stdio: "inherit" });
       child.once("error", reject);

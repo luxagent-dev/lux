@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { parseEnv } from "node:util";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import {
+  productionBuildIdentity,
+  saveProductionBuild,
+  validateProductionBuild,
+} from "./ci-production-build.mjs";
+
+const run = (command, args, options = {}) =>
+  execFileSync(command, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    timeout: 5 * 60 * 1000,
+    ...options,
+  });
+const json = async (file) => JSON.parse(await readFile(file, "utf8"));
+const digestFile = async (file) => {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+};
+export function publicEnvironmentHash(environment) {
+  const values = Object.keys(environment)
+    .filter((key) => key.startsWith("NEXT_PUBLIC_"))
+    .sort()
+    .map((key) => [key, environment[key]]);
+  return createHash("sha256").update(JSON.stringify(values)).digest("hex");
+}
+export async function outputHash(directory = ".vercel/output", nodeMajor) {
+  const hash = createHash("sha256");
+  const visit = async (folder, relative, ancestors) => {
+    const actual = await realpath(folder);
+    assert(
+      !ancestors.includes(actual),
+      "Build output contains a directory cycle.",
+    );
+    for (const name of (await readdir(folder)).sort()) {
+      const file = join(folder, name),
+        path = relative ? `${relative}/${name}` : name;
+      const info = await stat(file);
+      if (info.isDirectory()) await visit(file, path, [...ancestors, actual]);
+      else {
+        assert(info.isFile(), "Build output contains a non-file entry.");
+        assert(
+          !/^\.env(?:\.|$)/.test(name),
+          "Environment files must not enter build artifacts.",
+        );
+        if (nodeMajor && name === ".vc-config.json") {
+          const config = await json(file);
+          if (config.runtime?.startsWith("nodejs"))
+            assert.equal(
+              config.runtime,
+              `nodejs${nodeMajor}.x`,
+              "Build and function Node versions differ.",
+            );
+        }
+        hash.update(`${path}\0${info.mode & 0o777}\0${info.size}\0`);
+        for await (const chunk of createReadStream(file)) hash.update(chunk);
+        hash.update("\0");
+      }
+    }
+  };
+  await visit(directory, "", []);
+  return hash.digest("hex");
+}
+export async function verifyDeployableOutput(
+  receipt,
+  directory = ".vercel/output",
+) {
+  assert.equal(
+    (await json(join(directory, "config.json"))).version,
+    3,
+    "Unsupported Vercel build output.",
+  );
+  assert.equal(
+    await outputHash(directory, receipt.nodeMajor),
+    receipt.outputSha256,
+    "The checked deployable output changed.",
+  );
+}
+export async function validateDeployableBuild(receipt, expected, archive) {
+  await validateProductionBuild(receipt, expected, archive);
+  for (const key of ["projectId", "orgId"])
+    assert.equal(
+      receipt[key],
+      expected[key],
+      `Deployable build ${key} mismatch.`,
+    );
+  assert.equal(receipt.environment, "production");
+  for (const key of ["outputSha256", "publicEnvironmentSha256"])
+    assert.match(receipt[key] || "", /^[a-f0-9]{64}$/);
+}
+export async function verifyProductionEnvironment(receipt) {
+  const project = await json(".vercel/project.json");
+  assert.equal(project.projectId, receipt.projectId);
+  assert.equal(project.orgId, receipt.orgId);
+  const environment = parseEnv(
+    await readFile(".vercel/.env.production.local", "utf8"),
+  );
+  assert.equal(
+    publicEnvironmentHash(environment),
+    receipt.publicEnvironmentSha256,
+    "Production public configuration changed after validation. Build and validate it again.",
+  );
+}
+export async function restoreDeployableBuild(expected) {
+  const workflow = JSON.parse(
+    run("gh", ["api", `repos/gholtzap/lux/actions/runs/${expected.runId}`]),
+  );
+  assert.equal(
+    workflow.conclusion,
+    "success",
+    "The source integration has not passed.",
+  );
+  assert.equal(workflow.event, "workflow_dispatch");
+  assert.equal(workflow.head_branch, "main");
+  assert.equal(workflow.path, ".github/workflows/queue-integration.yml");
+  await mkdir("test-results", { recursive: true });
+  const directory = await mkdtemp("test-results/vercel-release-");
+  try {
+    run("gh", [
+      "run",
+      "download",
+      String(expected.runId),
+      "--repo",
+      "gholtzap/lux",
+      "--name",
+      `queue-deployable-${expected.sha}`,
+      "--dir",
+      directory,
+    ]);
+    const receipt = await json(join(directory, "vercel-build.json"));
+    const archive = join(directory, "vercel-build.tgz");
+    await validateDeployableBuild(
+      receipt,
+      { ...expected, runAttempt: String(workflow.run_attempt) },
+      archive,
+    );
+    await rm(".vercel/output", { recursive: true, force: true });
+    run("tar", ["-xzf", archive]);
+    await verifyDeployableOutput(receipt);
+    await writeFile(
+      "vercel-build.json",
+      JSON.stringify(receipt, null, 2) + "\n",
+    );
+    return receipt;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+async function create() {
+  const identity = productionBuildIdentity();
+  const { VERCEL_PROJECT_ID: projectId, VERCEL_ORG_ID: orgId } = process.env;
+  assert(
+    projectId && orgId && process.env.VERCEL_TOKEN,
+    "Production build credentials are required.",
+  );
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+  assert.equal(identity.sha, process.env.CANDIDATE);
+  run("git", ["diff", "--exit-code", "HEAD"]);
+  run("vercel", ["pull", "--yes", "--environment=production"], {
+    stdio: "inherit",
+  });
+  const started = Date.now();
+  run("vercel", ["build", "--prod"], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      LUX_CI_PREBUILD: "true",
+      LUX_DEPLOYMENT_ID: identity.sha,
+    },
+  });
+  run("git", ["diff", "--exit-code", "HEAD"]);
+  await saveProductionBuild();
+  const next = await json("next-build.json");
+  const receipt = {
+    ...identity,
+    passed: true,
+    buildId: next.buildId,
+    projectId,
+    orgId,
+    environment: "production",
+    outputSha256: await outputHash(),
+    publicEnvironmentSha256: publicEnvironmentHash(
+      parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
+    ),
+    buildSeconds: (Date.now() - started) / 1000,
+  };
+  await verifyProductionEnvironment(receipt);
+  await verifyDeployableOutput(receipt);
+  run("tar", [
+    "--dereference",
+    "-czf",
+    "vercel-build.tgz",
+    ".vercel/output",
+    ".vercel/project.json",
+  ]);
+  receipt.archiveSha256 = await digestFile("vercel-build.tgz");
+  await writeFile("vercel-build.json", JSON.stringify(receipt, null, 2) + "\n");
+  console.log(`Deployable production build saved for ${identity.sha}.`);
+}
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  assert.equal(process.argv[2], "create");
+  await create();
+}
