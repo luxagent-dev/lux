@@ -1,0 +1,28 @@
+{
+  "baseCommit": "45b773c751fa46d04cbce0daac28a68d105ad546",
+  "implementationCommit": "fb2f2fb0ad75a50f118cb22615f26c11ad2c5dd7",
+  "sourceBlobs": {
+    "web/dialogs.tsx": "9ebdc547d3b40924a4d8b1a15ffac82fcfed2f6d",
+    "web/style.css": "22a6c0ffb66774de3d46201b5435484783e18003",
+    "web/model-label.tsx": "2d12c738777e73a2af5d5d408d24d8ef0d5180ac",
+    "test/model-brand-icons-browser.ts": "49fa024fc1720783bea9b35694c634574a27791d"
+  },
+  "capture": {
+    "viewport": "390x844",
+    "theme": "dark",
+    "deviceScaleFactor": 2,
+    "crop": "Workspace model field",
+    "fixture": "Real app with synthetic account API responses. No provider usage or workers."
+  },
+  "verification": {
+    "viewports": ["390x844", "1440x1000"],
+    "themes": ["dark", "light"],
+    "functionalPassed": true,
+    "selectedStateFindings": 0,
+    "beforeMenuFindings": 142,
+    "afterMenuFindings": 138,
+    "uiPassed": false,
+    "limit": "Open-menu audits report unresolved focus, ARIA and occluded-text contrast findings on both builds. No full UI pass is claimed."
+  },
+  "command": "node scripts/build-web.mjs && node test/model-brand-icons-browser.ts"
+}

@@ -299,9 +299,14 @@ export async function immediateDiscordResponse(
 // visible only to the person using them. Each still calls the same Lux endpoint
 // as its text command.
 export function directDiscordCommand(command: string) {
-  return ["home", "default-model", "keys", "default-key", "limits"].includes(
-    parseDiscordCommand(command).name,
-  );
+  return [
+    "home",
+    "default-model",
+    "default-model-draft",
+    "keys",
+    "default-key",
+    "limits",
+  ].includes(parseDiscordCommand(command).name);
 }
 
 type ChannelMessage = {
@@ -1152,7 +1157,8 @@ export async function runDiscordBot() {
         ensure(!secretInput(command), "Keep credentials in Lux settings.");
         const inPlace =
           interaction.isStringSelectMenu() ||
-          (interaction.isButton() && command === "default-model reset");
+          (interaction.isButton() &&
+            parseDiscordCommand(command).name === "default-model");
         if (inPlace) await interaction.deferUpdate();
         else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {

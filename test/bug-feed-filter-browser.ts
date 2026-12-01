@@ -33,8 +33,12 @@ try {
   const fixtures: { project: Project; run: Run; evidence: Evidence }[] = [];
   const start = Date.now() - 3600000;
   for (const origin of [
-    "https://northstar.example.test",
+    "https://www.northstar.example.test",
     "https://partners-enterprise-warehouse-operations.example.test",
+    "http://northstar.example.test",
+    "https://api.northstar.example.test",
+    "https://docs.northstar.example.test",
+    "https://northstar.example.test:8443",
   ]) {
     const project = app.store.insert(
       "project",
@@ -62,7 +66,8 @@ try {
     fixtures.push({ project, run, evidence });
   }
   for (let i = 0; i < 28; i++) {
-    const { project, run, evidence } = fixtures[i >= 25 && i < 27 ? 1 : 0]!;
+    const { project, run, evidence } =
+      fixtures[i >= 25 && i < 27 ? 1 : i % 2 ? 2 : 0]!;
     const finding = app.store.insert("finding", {
       projectId: project.id,
       runId: run.id,
@@ -91,6 +96,7 @@ try {
       const page = await browser.newPage({
         viewport: { width, height: width <= 390 ? 844 : 900 },
         colorScheme,
+        hasTouch: width <= 390,
         deviceScaleFactor: 2,
         reducedMotion: "reduce",
       });
@@ -150,12 +156,53 @@ try {
           amount,
         );
       const select = async (site: string) => {
-        await page.getByRole("combobox", { name: "Filter by site" }).click();
-        await page.getByRole("option", { name: site, exact: true }).click();
+        const picker = page.getByRole("combobox", { name: "Filter by site" });
+        const option = page.getByRole("option", { name: site, exact: true });
+        if (width <= 390) {
+          await picker.tap();
+          await option.tap();
+        } else {
+          await picker.click();
+          await option.click();
+        }
       };
       try {
         await page.goto(app.origin + "/#feed");
         await count(20);
+        const picker = page.getByRole("combobox", { name: "Filter by site" });
+        if (width <= 390) await picker.tap();
+        else {
+          await picker.focus();
+          await page.keyboard.press("Enter");
+        }
+        await page
+          .getByRole("option", { name: "All sites", exact: true })
+          .waitFor();
+        await page.screenshot({
+          path: `${output}/${width}-${colorScheme}-sites.png`,
+        });
+        const siteLabels = await page.getByRole("option").allTextContents();
+        assert.equal(
+          siteLabels.filter(
+            (label) => label.trim() === "northstar.example.test",
+          ).length,
+          1,
+        );
+        assert(!siteLabels.some((label) => label.trim().startsWith("www.")));
+        for (const name of [
+          "api.northstar.example.test",
+          "docs.northstar.example.test",
+          "northstar.example.test:8443",
+        ])
+          assert(siteLabels.some((label) => label.trim() === name));
+        // Keep the open-popup report separate: contrast behind the popup cannot
+        // be measured. The closed and selected states use the strict audit below.
+        const menuReport = await checkPage(page, policy);
+        await writeFile(
+          `${output}/${width}-${colorScheme}-menu-ui.json`,
+          JSON.stringify(menuReport, null, 2),
+        );
+        await page.keyboard.press("Escape");
         next = "fail";
         await select("northstar.example.test");
         await page.locator('.bug-feed > [role="alert"]').waitFor();
@@ -185,7 +232,7 @@ try {
         await count(20);
         assert(
           (await page.locator(".fix-page-url").allTextContents()).every((url) =>
-            url.startsWith("northstar."),
+            /^(www\.)?northstar\./.test(url),
           ),
         );
         await audit("retry-recovered");
@@ -195,8 +242,7 @@ try {
           (response) =>
             response.url().endsWith("/api/findings/search") &&
             response.request().postDataJSON().search === "address" &&
-            response.request().postDataJSON().projectId ===
-              fixtures[0]!.project.id,
+            response.request().postDataJSON().site === "northstar.example.test",
         );
         await search.fill("address");
         await held.ready;
@@ -292,6 +338,8 @@ try {
           colorScheme,
           passed: true,
           scenarios: [
+            "normalized-site-menu",
+            "www-and-apex-results-across-pages",
             "failed-site-filter",
             "retry",
             "pending-filter",
@@ -316,6 +364,12 @@ try {
           "node --import ./test/offline-openai.ts test/bug-feed-filter-browser.ts",
         synthetic: true,
         noPaidCalls: true,
+        uiCoverage: {
+          strict:
+            "Closed, loading, error, retry, selected, pagination, reviewed, and empty states.",
+          openMenu:
+            "Raw menu-ui.json reports retained separately. The base version also reports background-control tooltip, keyboard, state, and unmeasured-contrast findings while the popup is open.",
+        },
         checks,
       },
       null,

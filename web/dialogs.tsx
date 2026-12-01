@@ -1,6 +1,7 @@
 import { providerKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
+import { ModelLabel } from "./model-label.tsx";
 import {
   DEFAULT_MODEL,
   MODEL_IDS,
@@ -467,7 +468,7 @@ export function OpenAISettingsDialog({
     >
       <DialogFrame
         id="openai-editor"
-        title="Provider keys"
+        title="AI provider keys"
         description={
           catalog.state === "loading"
             ? "Loading key status…"
@@ -476,7 +477,7 @@ export function OpenAISettingsDialog({
               : selected
                 ? selected.validated
                   ? selected.isDefault
-                    ? "Default billing account."
+                    ? undefined
                     : "Key validated."
                   : "Your saved key needs validation."
                 : `No ${PROVIDERS[provider]} key selected.`
@@ -647,6 +648,7 @@ export { TokenDialog } from "./token-dialog.tsx";
 
 export function WorkspaceDialog({
   state,
+  openProjectFixSettings,
   request,
   close,
   refresh,
@@ -654,6 +656,7 @@ export function WorkspaceDialog({
   confirmChoice,
 }: {
   state: State;
+  openProjectFixSettings: (projectId: string) => void;
   request: RequestFn;
   close: () => void;
   refresh: () => Promise<void>;
@@ -861,13 +864,20 @@ export function WorkspaceDialog({
                 label="Default model"
                 value={defaultModel}
                 onValueChange={(value) => setDefaultModel(value as ModelId)}
+                renderValue={(value) => <ModelLabel model={value as ModelId} />}
                 items={Object.fromEntries(
                   MODEL_IDS.map((id) => [
                     id,
                     `${MODELS[id].name} (${PROVIDERS[modelProvider(id)]})`,
                   ]),
                 )}
-              />
+              >
+                {MODEL_IDS.map((id) => (
+                  <Select.Option key={id} value={id}>
+                    <ModelLabel model={id} />
+                  </Select.Option>
+                ))}
+              </Select>
             </div>
             <Button type="submit">Save default model</Button>
           </form>
@@ -934,6 +944,12 @@ export function WorkspaceDialog({
                         <p>{project.origin}</p>
                       </div>
                       <div className="actions">
+                        <Button
+                          variant="secondary"
+                          onClick={() => openProjectFixSettings(project.id)}
+                        >
+                          Fix settings
+                        </Button>
                         {state.hosted
                           ? credentials.map((name) => (
                               <Button

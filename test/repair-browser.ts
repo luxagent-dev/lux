@@ -144,7 +144,7 @@ try {
         .getByRole("button", { name: "Configure fixes", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "Automatic fixes", exact: true })
+        .getByRole("heading", { name: "Project fix settings", exact: true })
         .first()
         .waitFor();
       await page.getByRole("button", { name: "Refresh fixes" }).waitFor();
@@ -229,6 +229,8 @@ try {
       );
       await audit("draft");
       attempts = [];
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
       await page.goto(app.origin + `/#finding/${finding.id}`);
       const panel = page.locator(".finding-fix-panel");
       await panel
@@ -245,6 +247,25 @@ try {
         .getByRole("button", { name: "Project settings", exact: true })
         .click();
       await page.getByLabel("Projected cost limit per fix (USD)").fill("0.75");
+      const savedCost = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          response.url().endsWith(`/api/projects/${project.id}/repairs`),
+      );
+      await page
+        .getByRole("button", { name: "Save fix settings", exact: true })
+        .click();
+      await savedCost;
+      await page.waitForFunction(
+        () =>
+          !document.querySelector(
+            '#project-fix-settings button[type="submit"]:disabled',
+          ),
+      );
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await panel.getByText("$0.75", { exact: true }).waitFor();
+      assert.equal(await panel.locator("form").count(), 0);
       await page.clock.install();
       await create.click();
       await panel
@@ -255,14 +276,9 @@ try {
         reports.filter((r) => r.state === "finding-ready").length,
       );
       assert.equal(
-        await page
-          .getByLabel("Projected cost limit per fix (USD)")
-          .inputValue(),
-        "0.75",
+        await page.getByLabel("Projected cost limit per fix (USD)").count(),
+        0,
       );
-      await panel
-        .getByRole("button", { name: "Project settings", exact: true })
-        .click();
       await panel.locator(".fix-live-indicator").waitFor();
       await page.emulateMedia({ reducedMotion: "reduce" });
       assert.equal(

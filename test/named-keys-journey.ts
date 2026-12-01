@@ -89,7 +89,7 @@ export async function verifyNamedKeys({
           .click();
         await page
           .getByRole(width === 390 ? "button" : "menuitem", {
-            name: /^Provider keys(?:\s|$)/,
+            name: /^AI provider keys(?:\s|$)/,
           })
           .click();
         await page
@@ -162,7 +162,7 @@ export async function verifyNamedKeys({
         .getByRole("button", { name: "Validate and save", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "Provider keys", exact: true })
+        .getByRole("heading", { name: "AI provider keys", exact: true })
         .waitFor({ state: "hidden" });
       await openKeys();
       await page.getByLabel("Saved key", { exact: true }).selectOption("acme");
@@ -170,14 +170,15 @@ export async function verifyNamedKeys({
         .getByRole("button", { name: "Use as default", exact: true })
         .click();
       await page
-        .getByText("Default billing account.", { exact: true })
-        .waitFor();
+        .getByLabel("Saved key", { exact: true })
+        .getByRole("option", { name: "Acme production (default)", exact: true })
+        .waitFor({ state: "attached" });
       await page.getByLabel("Key name", { exact: true }).fill("Acme workspace");
       await page
         .getByRole("button", { name: "Save name", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "Provider keys", exact: true })
+        .getByRole("heading", { name: "AI provider keys", exact: true })
         .waitFor({ state: "hidden" });
       const catalog = await api("GET", "/account/provider-keys");
       assert(
@@ -235,7 +236,7 @@ export async function verifyNamedKeys({
       await page
         .getByRole("button", { name: "Save settings", exact: true })
         .click();
-      await page.locator("#agent-settings").waitFor({ state: "hidden" });
+      await page.locator("#editor").waitFor({ state: "hidden" });
       assert.equal(
         (await api("GET", `/agents/${agent.id}`)).providerKeyId,
         "acme",
@@ -347,7 +348,7 @@ export async function verifyNamedKeys({
       );
       await audit("protected-key");
       await page
-        .getByRole("button", { name: "Close Provider keys", exact: true })
+        .getByRole("button", { name: "Close AI provider keys", exact: true })
         .click();
       await pool.query(
         "UPDATE lux_records SET data=data||jsonb_build_object('state','stopped','completedAt',now()::text) WHERE owner=$1 AND kind='run'",
@@ -361,7 +362,7 @@ export async function verifyNamedKeys({
         .getByRole("button", { name: "Remove key", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "Provider keys", exact: true })
+        .getByRole("heading", { name: "AI provider keys", exact: true })
         .waitFor({ state: "hidden" });
       assert(
         !(await api("GET", "/account/provider-keys")).keys.some(

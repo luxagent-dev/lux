@@ -36,11 +36,11 @@ import {
 } from "../src/product-contracts.ts";
 import type { SoftwarePlan } from "../src/software-plan.ts";
 import {
+  terminalRun,
   suggestedAgentName,
   weekDays,
   type RequestFn,
   type State,
-  type WebhookStatus,
 } from "./model.ts";
 import { DialogFrame, Disclosure } from "./ui.tsx";
 import { previewSchedule } from "../src/schedule.ts";
@@ -49,8 +49,10 @@ import {
   MODEL_IDS,
   MODELS,
   modelProvider,
+  modelRates,
   type ModelId,
 } from "../src/models.ts";
+import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -72,6 +74,7 @@ type ScopeRow = {
 type Draft = {
   model?: ModelId;
   providerKeyId?: string | null;
+  execution?: Execution;
   projectId: string;
   projectOrigin: string;
   projectName: string;
@@ -160,6 +163,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     // A new agent omits its model so the account default applies.
     model: source?.model,
     providerKeyId: source?.providerKeyId,
+    execution: source?.execution,
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
     projectOrigin: "",
@@ -248,7 +252,7 @@ const titleFor = (editor: EditorState) =>
           : editor.copy
             ? "Copy agent"
             : editor.id
-              ? "Edit agent"
+              ? "Agent settings"
               : "Create agent";
 
 const actionFor = (editor: EditorState) =>
@@ -261,7 +265,7 @@ const actionFor = (editor: EditorState) =>
         : editor.copy
           ? "Create copy"
           : editor.id
-            ? "Save assignment"
+            ? "Save settings"
             : "Create agent";
 
 export function EditorDialog({
@@ -289,8 +293,18 @@ export function EditorDialog({
   ) => Promise<boolean>;
   onCreated: (agentId: string) => void;
 }) {
+  const editingExisting =
+    editor.type === "agent" && Boolean(editor.id) && !editor.copy;
+  const runActive =
+    editingExisting &&
+    state.runs.some(
+      (run) => run.agentId === editor.id && !terminalRun(run.state),
+    );
   const [defaults] = useState(() => draftFor(editor, state));
   const [draft, setDraft] = useState(defaults);
+  const selectedModel =
+    draft.model || (state.defaultModel as ModelId) || DEFAULT_MODEL;
+  const rates = modelRates(selectedModel);
   const [error, setError] = useState("");
   const [scopeError, setScopeError] = useState("");
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -301,29 +315,12 @@ export function EditorDialog({
   const [optionsOpen, setOptionsOpen] = useState(
     Boolean(editor.id || editor.copy || editor.rerun),
   );
-  const [alertStatuses, setAlertStatuses] = useState<WebhookStatus[]>();
-  const [alertError, setAlertError] = useState("");
   const [contractPreview, setContractPreview] =
     useState<ImportedContract | null>(null);
   const [selectedGoals, setSelectedGoals] = useState<number[]>([]);
   const [contractError, setContractError] = useState("");
   const [workflowName, setWorkflowName] = useState("");
   const [workflowText, setWorkflowText] = useState("");
-  useEffect(() => {
-    if ((editor.type !== "agent" && editor.type !== "setup") || !optionsOpen)
-      return;
-    let active = true;
-    void request<WebhookStatus[]>("/api/account/webhooks")
-      .then((statuses) => {
-        if (active) setAlertStatuses(statuses);
-      })
-      .catch(() => {
-        if (active) setAlertError("Could not load alert channels.");
-      });
-    return () => {
-      active = false;
-    };
-  }, [editor.type, optionsOpen, request]);
   const projectItems = useMemo(
     () =>
       Object.fromEntries(
@@ -416,11 +413,52 @@ export function EditorDialog({
     setScopeOpen(true);
   };
 
-  async function save(runNow: boolean, connectKind?: "slack" | "discord") {
+  async function save(runNow: boolean) {
     if (saving || filesBusy) return;
     setSaving(true);
     setError("");
     try {
+      if (
+        editor.type === "agent" &&
+        editor.id &&
+        !editor.copy &&
+        !editor.rerun
+      ) {
+        const {
+          model: _originalModel,
+          providerKeyId: _originalKey,
+          execution: _originalExecution,
+          maxCostDollars: _originalCost,
+          ...original
+        } = defaults;
+        const { model, providerKeyId, execution, maxCostDollars, ...edited } =
+          draft;
+        const runtimeChanged =
+          model !== defaults.model ||
+          providerKeyId !== defaults.providerKeyId ||
+          execution !== defaults.execution ||
+          maxCostDollars !== defaults.maxCostDollars;
+        if (
+          JSON.stringify(original) === JSON.stringify(edited) &&
+          (runtimeChanged || runActive)
+        ) {
+          const current = await request<Agent>(`/api/agents/${editor.id}`);
+          await request(`/api/agents/${editor.id}`, "PUT", {
+            ...current,
+            ...(model !== defaults.model ? { model } : {}),
+            ...(providerKeyId !== defaults.providerKeyId
+              ? { providerKeyId }
+              : {}),
+            ...(execution !== defaults.execution ? { execution } : {}),
+            ...(maxCostDollars !== defaults.maxCostDollars
+              ? { maxCostCents: Math.round(Number(maxCostDollars) * 100) }
+              : {}),
+          });
+          await refresh();
+          close();
+          return;
+        }
+      }
       if (editor.type === "credential") {
         await request(
           `/api/projects/${draft.projectId}/${draft.credentialKind === "login" ? "login-credentials" : draft.credentialKind === "api" ? "api-tokens" : "credentials"}`,
@@ -563,6 +601,7 @@ export function EditorDialog({
         mode: maxFindings === 1 ? "first" : "coverage",
         model: draft.model,
         providerKeyId: draft.providerKeyId,
+        execution: draft.execution,
         maxFindings,
         maxMinutes,
         maxActions,
@@ -628,14 +667,7 @@ export function EditorDialog({
       await refresh();
       close();
       const created = editor.type === "setup" || !editor.id || editor.copy;
-      if (created || connectKind)
-        window.location.hash = `agent/${savedAgent.id}`;
-      if (connectKind) {
-        window.location.assign(
-          `/api/integrations/notifications/${connectKind}/start?${new URLSearchParams({ agentId: savedAgent.id })}`,
-        );
-        return;
-      }
+      if (created) window.location.hash = `agent/${savedAgent.id}`;
       if (runNow) start(savedAgent.id);
       else if (created) onCreated(savedAgent.id);
     } catch (cause) {
@@ -690,7 +722,7 @@ export function EditorDialog({
     <Dialog.Root
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !saving) close();
       }}
       disablePointerDismissal={saving}
     >
@@ -698,10 +730,16 @@ export function EditorDialog({
         id="editor"
         title={titleFor(editor)}
         onClose={close}
+        closeDisabled={saving}
         wide={editor.type === "agent" || editor.type === "setup"}
         footer={
           <>
-            <Button type="button" variant="secondary" onClick={close}>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={saving}
+              onClick={close}
+            >
               Cancel
             </Button>
             {!editor.rerun ? (
@@ -883,21 +921,18 @@ export function EditorDialog({
                   change={(ids) => update("inputFiles", ids)}
                 />
               ) : null}
-              {state.hosted ? (
+              {state.hosted || editingExisting ? (
                 <>
                   <label className="model-choice">
                     Model
                     <select
                       aria-label="Model"
-                      value={draft.model || state.defaultModel || DEFAULT_MODEL}
+                      value={selectedModel}
                       disabled={saving}
                       onChange={(event) => {
                         const next = event.target.value as ModelId;
                         if (
-                          modelProvider(next) !==
-                          modelProvider(
-                            draft.model || (state.defaultModel as ModelId),
-                          )
+                          modelProvider(next) !== modelProvider(selectedModel)
                         )
                           update("providerKeyId", null);
                         update("model", next);
@@ -910,23 +945,50 @@ export function EditorDialog({
                       ))}
                     </select>
                   </label>
-                  <ProviderKeySelect
-                    model={draft.model || (state.defaultModel as ModelId)}
-                    value={draft.providerKeyId}
-                    change={(value) => update("providerKeyId", value)}
-                    request={request}
-                    disabled={saving}
-                  />
+                  {state.hosted ? (
+                    <ProviderKeySelect
+                      model={selectedModel}
+                      value={draft.providerKeyId}
+                      change={(value) => update("providerKeyId", value)}
+                      request={request}
+                      disabled={saving}
+                    />
+                  ) : null}
                 </>
+              ) : null}
+              <label className="model-choice">
+                Execution
+                <select
+                  aria-label="Execution"
+                  value={draft.execution || "openai_hosted"}
+                  disabled={saving || runActive}
+                  onChange={(event) =>
+                    update("execution", event.target.value as Execution)
+                  }
+                >
+                  {EXECUTION_IDS.map((id) => (
+                    <option key={id} value={id}>
+                      {EXECUTIONS[id]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {runActive ? (
+                <p className="hint">
+                  Model and billing account changes apply to future runs. Stop
+                  the current run to change the assignment, execution, or
+                  limits.
+                </p>
               ) : null}
               <Input
                 id="f-maxCostDollars"
-                label={marker("Projected cost limit (USD)", true)}
+                label="Projected cost limit (USD)"
                 type="number"
                 min={0.01}
                 max={1000}
                 step={0.01}
                 value={draft.maxCostDollars}
+                disabled={saving || runActive}
                 onValueChange={(value) => update("maxCostDollars", value)}
                 description={
                   <>
@@ -940,6 +1002,15 @@ export function EditorDialog({
                   </>
                 }
               />
+              <Disclosure className="agent-model-rates" label="Model rates">
+                <p className="hint">
+                  ${rates.input / 1000000} input and ${rates.output / 1000000}{" "}
+                  output per million tokens.
+                </p>
+                {rates.pricingNote ? (
+                  <p className="hint">{rates.pricingNote}.</p>
+                ) : null}
+              </Disclosure>
               <Collapsible.Root
                 open={optionsOpen}
                 onOpenChange={setOptionsOpen}
@@ -1232,47 +1303,6 @@ export function EditorDialog({
                       alone sends alerts.
                     </p>
                   </section>
-                  {!editor.rerun ? (
-                    <section className="setup-section">
-                      <h3>Bug alerts</h3>
-                      <p>
-                        Send selected agent alerts to a channel. Lux saves this
-                        agent before it opens the channel picker.
-                      </p>
-                      {alertError ? (
-                        <p className="form-error" role="alert">
-                          {alertError}
-                        </p>
-                      ) : alertStatuses ? (
-                        <div className="chat-actions">
-                          {(["slack", "discord"] as const).map((kind) => (
-                            <Button
-                              key={kind}
-                              type="button"
-                              variant="secondary"
-                              disabled={saving || filesBusy}
-                              onClick={() => {
-                                const form = document.getElementById(
-                                  "editor-form",
-                                ) as HTMLFormElement | null;
-                                if (form?.reportValidity())
-                                  void save(false, kind);
-                              }}
-                            >
-                              {alertStatuses.some(
-                                (status) =>
-                                  status.kind === kind && status.configured,
-                              )
-                                ? `Change ${kind === "slack" ? "Slack" : "Discord"} channel`
-                                : `Connect ${kind === "slack" ? "Slack" : "Discord"}`}
-                            </Button>
-                          ))}
-                        </div>
-                      ) : (
-                        <p>Loading alert channels…</p>
-                      )}
-                    </section>
-                  ) : null}
                   <AgentOptions
                     defaults={defaults}
                     draft={draft}

@@ -1,5 +1,5 @@
 import { FindingReports, type BugFeedItem } from "./finding-reports.tsx";
-import { failureSurface } from "../src/finding-reading.ts";
+import { projectSite } from "../src/site.ts";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -79,7 +79,7 @@ export function BugFeed({
       void request<BugFeedResult>("/api/findings/search", "POST", {
         actionableOnly: true,
         search: query,
-        projectId: site || undefined,
+        site: site || undefined,
         feedStatus: status,
         page,
         pageSize: 20,
@@ -141,10 +141,10 @@ export function BugFeed({
             items={{
               "": "All sites",
               ...Object.fromEntries(
-                (projects || []).map((p) => [
-                  p.id,
-                  failureSurface(p.origin).label.replace(/\/$/, ""),
-                ]),
+                (projects || []).map((p) => {
+                  const site = projectSite(p.origin);
+                  return [site, site];
+                }),
               ),
             }}
           />

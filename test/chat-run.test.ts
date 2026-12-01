@@ -217,6 +217,88 @@ test("legacy saved agents can appear in a stable preview", () => {
   assert.doesNotMatch(JSON.stringify(discord.components), /chat-start/);
 });
 
+// Approval risks not all exercised by the database journey: arbitrary API
+// decorations, nested object key order, or operational counters invalidate a
+// review; filtering too broadly hides a real configuration or regression edit.
+test("chat approval hashes saved configuration independently of presentation", () => {
+  const agent = {
+    id: randomUUID(),
+    name: "Docs",
+    task: "Check access.",
+    model: "gpt-6.2-sol",
+    maxCostCents: 25,
+    maxMinutes: 15,
+    rules: [
+      {
+        path: "/*",
+        methods: ["GET", "HEAD"],
+        effect: "resource",
+        purpose: "test",
+      },
+    ],
+  } as Agent;
+  const project = {
+    id: randomUUID(),
+    origin: "https://example.test",
+    mcps: [],
+  } as unknown as Project;
+  const revision = chatAgentRevision(agent, project);
+  assert.equal(
+    chatAgentRevision(
+      {
+        ...agent,
+        canMoveUp: true,
+        canMoveDown: false,
+        projectOrigin: project.origin,
+        latestRun: { state: "queued" },
+        listOrder: 10,
+        lastRunAt: 123,
+        queuedStartError: "Previous request ended",
+      } as Agent,
+      { ...project, credentialNames: ["login"] } as Project,
+    ),
+    revision,
+  );
+  assert.equal(
+    chatAgentRevision(
+      {
+        ...agent,
+        rules: [
+          {
+            purpose: "test",
+            effect: "resource",
+            methods: ["GET", "HEAD"],
+            path: "/*",
+          },
+        ],
+      },
+      project,
+    ),
+    revision,
+  );
+  for (const change of [
+    { task: "Check billing." },
+    { model: "gpt-6-luna" },
+    { maxCostCents: 50 },
+    { maxMinutes: 30 },
+    { archivedAt: "2026-12-01T00:00:00Z" },
+    { nativeRegression: { findingId: randomUUID() } },
+    { rules: [{ ...agent.rules[0], methods: ["POST"] }] },
+  ])
+    assert.notEqual(
+      chatAgentRevision({ ...agent, ...change } as Agent, project),
+      revision,
+    );
+  assert.notEqual(
+    chatAgentRevision(agent, { ...project, origin: "https://other.test" }),
+    revision,
+  );
+  assert.notEqual(
+    chatAgentRevision(agent, { ...project, notes: "New target instructions" }),
+    revision,
+  );
+});
+
 test("monthly source costs rate model sessions once and include worker use", async () => {
   const slack = randomUUID();
   const legacy = randomUUID();

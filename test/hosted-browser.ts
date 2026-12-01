@@ -530,7 +530,7 @@ async function verify() {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
       .getByRole("menuitem", {
-        name: name === "Provider keys" ? /^Provider keys(?:\s|$)/ : name,
+        name: name === "AI provider keys" ? /^AI provider keys(?:\s|$)/ : name,
         exact: true,
       })
       .click();
@@ -926,7 +926,7 @@ async function verify() {
   await page
     .getByRole("button", { name: "Close Connections", exact: true })
     .click();
-  await openSetting("API tokens");
+  await openSetting("Lux API tokens");
   await page.getByRole("button", { name: "New token", exact: true }).click();
   await page
     .getByLabel("Token name", { exact: true })
@@ -944,7 +944,7 @@ async function verify() {
   const tokenList = await context.request.get(`${origin}/api/tokens`);
   assert(!(await tokenList.text()).includes(customerToken));
   await page.getByRole("button", { name: "Done", exact: true }).click();
-  await openSetting("API tokens");
+  await openSetting("Lux API tokens");
   const browserToken = page
     .locator(".token-row")
     .filter({ hasText: "Browser access test" });
@@ -961,7 +961,7 @@ async function verify() {
     401,
   );
   await page
-    .getByRole("button", { name: "Close API tokens", exact: true })
+    .getByRole("button", { name: "Close Lux API tokens", exact: true })
     .click();
   assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
   await openSetting("Add project");
@@ -1066,6 +1066,8 @@ async function verify() {
     .locator("#editor")
     .getByLabel("What should Lux test?")
     .fill("Check the home page.");
+  await page.locator("#save-editor").click();
+  await page.locator("#connections-dialog").waitFor();
   await page.getByRole("button", { name: "Connect Slack" }).click();
   await page.waitForURL((url) =>
     url.pathname.endsWith("/api/integrations/notifications/slack/start"),
@@ -1106,15 +1108,20 @@ async function verify() {
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
   await choose(page.getByLabel("Run frequency"), "Hourly");
-  await page.getByRole("button", { name: "Connect Slack" }).waitFor();
-  await page.getByRole("button", { name: "Connect Discord" }).waitFor();
+  assert.equal(
+    await page
+      .locator("#editor")
+      .getByRole("button", { name: "Connect Slack" })
+      .count(),
+    0,
+  );
   await page
-    .getByRole("heading", { name: "Bug alerts" })
+    .getByRole("group", { name: "Send notifications for" })
     .scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/agent-alert-setup-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page
-    .getByRole("button", { name: "Connect Slack" })
+    .getByRole("group", { name: "Send notifications for" })
     .scrollIntoViewIfNeeded();
   assert(
     await page
@@ -1158,7 +1165,7 @@ async function verify() {
   );
   await page.getByRole("button", { name: "Run now", exact: true }).click();
   await page
-    .getByRole("heading", { name: "Provider keys", exact: true })
+    .getByRole("heading", { name: "AI provider keys", exact: true })
     .waitFor();
   await page
     .getByText("Usage is billed to your OpenAI account.", { exact: true })
@@ -1341,7 +1348,7 @@ async function verify() {
     throw error;
   }
   await page.keyboard.press("Escape");
-  await openSetting("Provider keys");
+  await openSetting("AI provider keys");
   assert.equal(await page.getByLabel(/OpenAI API key/).inputValue(), "");
   await page.getByRole("button", { name: "Remove key", exact: true }).click();
   await page
@@ -1349,7 +1356,7 @@ async function verify() {
     .filter({ hasText: "Stop OpenAI runs" })
     .waitFor();
   await page
-    .getByRole("button", { name: "Close Provider keys", exact: true })
+    .getByRole("button", { name: "Close AI provider keys", exact: true })
     .click();
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();

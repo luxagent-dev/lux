@@ -1,0 +1,16 @@
+{
+  "openai-black.svg": {
+    "url": "https://cdn.openai.com/brand/openai-logos.zip",
+    "archivePath": "OpenAI-logos/SVGs/OAI_OpenAI-Blossom_Black.svg"
+  },
+  "openai-white.svg": {
+    "url": "https://cdn.openai.com/brand/openai-logos.zip",
+    "archivePath": "OpenAI-logos/SVGs/OAI_OpenAI-Blossom_White.svg"
+  },
+  "claude.svg": {
+    "url": "https://claude.ai/favicon.svg"
+  },
+  "gemini.png": {
+    "url": "https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png"
+  }
+}

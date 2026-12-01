@@ -1,3 +1,4 @@
+import { projectSite, siteHost } from "../src/site.ts";
 import { organizeAgent } from "../src/agent-organization.ts";
 import { futureModelSettings } from "../src/agent-model-settings.ts";
 import { sortAgents } from "../src/agent-order.ts";
@@ -375,10 +376,21 @@ export async function createLux(
               feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
               search: z.string().default(""),
               projectId: z.string().optional(),
+              site: z.string().optional(),
             })
             .passthrough()
             .parse(await body(request));
           const findings = await store.list("finding");
+          const projects = await store.list("project");
+          const siteProjects = new Set(
+            projects
+              .filter(
+                (project) =>
+                  !query.site ||
+                  projectSite(project.origin) === siteHost(query.site),
+              )
+              .map((project) => project.id),
+          );
           const items = findings
             .sort(
               (a, b) =>
@@ -398,7 +410,8 @@ export async function createLux(
             )
             .filter(
               (finding) =>
-                !query.projectId || finding.projectId === query.projectId,
+                (!query.projectId || finding.projectId === query.projectId) &&
+                (!query.site || siteProjects.has(finding.projectId)),
             )
             .filter(
               (finding) =>
@@ -441,7 +454,7 @@ export async function createLux(
             pageSize: query.pageSize,
             total: items.length,
             workflow: defaultWorkflow,
-            projects: await store.list("project"),
+            projects,
           });
         }
         const groupingId = path.match(

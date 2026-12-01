@@ -21,6 +21,33 @@
   --font-weight-bold: 500;
 }
 
+.model-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.model-provider-mark {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+/* The supplied OpenAI artboard includes clear space around the mark. */
+.model-provider-mark-openai {
+  transform: scale(2);
+}
+.model-provider-mark-dark {
+  display: none;
+}
+:root[data-mode="dark"] .model-provider-mark-light {
+  display: none;
+}
+:root[data-mode="dark"] .model-provider-mark-dark {
+  display: block;
+}
+
 /* Preserve the original dark workspace. Map the same roles to Kumo controls. */
 :root[data-mode="dark"] {
   --color-subtle: #939399;
@@ -1577,6 +1604,13 @@ pre {
 #workspace-form {
   display: grid;
   gap: 16px;
+}
+#openai-form .model-choice,
+#openai-form .hint {
+  margin: 0;
+}
+#editor-form .model-choice {
+  margin: 0;
 }
 .workspace-model-form,
 .workspace-retention-form {
@@ -5372,25 +5406,15 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-#agent-settings-form {
-  display: grid;
-  gap: 16px;
-}
-#agent-settings-form .model-choice {
-  margin: 0;
-}
-#agent-settings-form .hint {
-  margin: 0;
-}
-#agent-fix-settings .repair-panel {
+#project-fix-settings .repair-panel {
   border: 0;
   background: transparent;
   padding: 0;
 }
-#agent-fix-settings .repair-panel > h3 {
+#project-fix-settings .repair-panel > h3 {
   display: none;
 }
-#agent-fix-settings .repair-settings {
+#project-fix-settings .repair-settings {
   padding-left: 0;
   border-left: 0;
 }
@@ -5428,16 +5452,13 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
 }
 .agent-detail-view [data-kumo-component="Button"] > .contents,
-#agent-settings [data-kumo-component="Button"] > .contents,
-#agent-fix-settings [data-kumo-component="Button"] > .contents {
+#project-fix-settings [data-kumo-component="Button"] > .contents {
   display: inline-flex;
 }
-#agent-settings-form > .hint {
-  background: var(--color-kumo-base);
-}
-#agent-fix-settings [data-kumo-component="Button"] > .contents,
-#agent-fix-settings [data-kumo-component="LinkButton"] > .contents,
-#agent-fix-settings a > .contents {
+
+#project-fix-settings [data-kumo-component="Button"] > .contents,
+#project-fix-settings [data-kumo-component="LinkButton"] > .contents,
+#project-fix-settings a > .contents {
   display: inline-flex;
 }
 

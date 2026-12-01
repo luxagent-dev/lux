@@ -106,7 +106,7 @@ try {
             .click();
           await page
             .getByRole(width === 390 ? "button" : "menuitem", {
-              name: /^Provider keys(?:\s|$)/,
+              name: /^AI provider keys(?:\s|$)/,
             })
             .click();
           await page
@@ -119,7 +119,7 @@ try {
           .click();
         await page
           .getByRole(width === 390 ? "button" : "menuitem", {
-            name: /^Provider keys(?:\s|$)/,
+            name: /^AI provider keys(?:\s|$)/,
           })
           .click();
         await page
@@ -166,6 +166,18 @@ try {
             fullPage: true,
           });
           assert.deepEqual(report.findings, []);
+          const gaps = await page.locator("#openai-form").evaluate((form) => {
+            const rows = [...form.children]
+              .filter((row) => row.querySelector("input, select"))
+              .map((row) => row.getBoundingClientRect());
+            return rows
+              .slice(1)
+              .map((row, index) => row.top - rows[index]!.bottom);
+          });
+          assert(
+            gaps.every((gap) => gap === 16),
+            JSON.stringify({ state, gaps }),
+          );
         };
         await audit("new");
         await page
@@ -201,6 +213,13 @@ try {
           await page.getByLabel(new RegExp(`${label} API key`)).inputValue(),
           "",
         );
+        assert.equal(
+          await page
+            .getByText("Default billing account.", { exact: true })
+            .count(),
+          0,
+        );
+        await audit("saved");
         await page
           .getByRole("button", { name: "Remove key", exact: true })
           .click();
@@ -217,7 +236,7 @@ try {
     ),
   );
   console.log(
-    "Provider keys: load recovery, save retry, busy controls, and removal passed for all providers, sizes and themes.",
+    "AI provider keys: load recovery, save retry, busy controls, and removal passed for all providers, sizes and themes.",
   );
 } finally {
   await browser.close();

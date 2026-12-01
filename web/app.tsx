@@ -9,7 +9,6 @@ import {
 
 import { GeneratedFiles } from "./generated-files.tsx";
 import { AgentLatestResult } from "./agent-results.tsx";
-import { AgentSettingsDialog } from "./agent-settings.tsx";
 
 import { runFinished } from "../src/run-transitions.ts";
 
@@ -204,11 +203,6 @@ const ConnectionsDialog = lazy(() =>
     default: module.ConnectionsDialog,
   })),
 );
-const DeploymentDialog = lazy(() =>
-  import("./chat-settings.tsx").then((module) => ({
-    default: module.DeploymentDialog,
-  })),
-);
 const EditorDialog = lazy(() =>
   import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
 );
@@ -241,7 +235,7 @@ type DialogName =
   | "openai"
   | "billing"
   | "integrations"
-  | "deployment"
+  | "fixes"
   | "connections";
 
 export function Dashboard({
@@ -326,8 +320,15 @@ export function Dashboard({
   const closeConnections = () => {
     setDialog(undefined);
     setAlertAgentId(undefined);
+    setDeploymentAgentId(undefined);
   };
   const [deploymentAgentId, setDeploymentAgentId] = useState<string>();
+  const [fixProjectId, setFixProjectId] = useState<string>();
+  const [fixesRevision, setFixesRevision] = useState(0);
+  const openProjectFixSettings = (projectId: string) => {
+    setFixProjectId(projectId);
+    setDialog("fixes");
+  };
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const [reviewBillingKey, setReviewBillingKey] = useState(false);
@@ -548,7 +549,7 @@ export function Dashboard({
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
-      setDialog(agentId ? "deployment" : "integrations");
+      setDialog("integrations");
       notify("GitHub connected. Review the deployment rule.");
       window.history.replaceState(
         null,
@@ -1025,6 +1026,7 @@ export function Dashboard({
                     act={act}
                     refresh={refresh}
                     openEditor={openEditor}
+                    editorOpen={Boolean(editor)}
                     start={start}
                     startProgress={
                       preflightAgent
@@ -1048,7 +1050,7 @@ export function Dashboard({
                             );
                           } else {
                             setDeploymentAgentId(id);
-                            setDialog("deployment");
+                            setDialog("integrations");
                           }
                         })
                         .catch((cause) =>
@@ -1059,6 +1061,8 @@ export function Dashboard({
                           ),
                         );
                     }}
+                    openProjectFixSettings={openProjectFixSettings}
+                    fixesRevision={fixesRevision}
                     resumeLinearFindingId={resumeLinearFindingId}
                     clearResumeLinearFinding={() =>
                       setResumeLinearFindingId(undefined)
@@ -1128,6 +1132,7 @@ export function Dashboard({
         {dialog === "workspace" ? (
           <DeferredContent close={() => setDialog(undefined)}>
             <WorkspaceDialog
+              openProjectFixSettings={openProjectFixSettings}
               state={state}
               request={request}
               close={() => setDialog(undefined)}
@@ -1183,23 +1188,32 @@ export function Dashboard({
               close={closeConnections}
               notify={notify}
               agentId={alertAgentId}
+              deploymentAgentId={deploymentAgentId}
             />
           </DeferredContent>
         ) : null}
-        {dialog === "deployment" && deploymentAgentId ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <DeploymentDialog
-              request={request}
-              agents={state?.agents || []}
-              projects={state?.projects || []}
-              agentId={deploymentAgentId}
-              close={() => {
-                setDialog(undefined);
-                setDeploymentAgentId(undefined);
-              }}
-              notify={notify}
-            />
-          </DeferredContent>
+        {dialog === "fixes" && fixProjectId ? (
+          <Dialog.Root
+            open
+            onOpenChange={(open) => {
+              if (!open) setDialog(undefined);
+            }}
+          >
+            <DialogFrame
+              id="project-fix-settings"
+              title="Project fix settings"
+              description={`Applies to every agent in ${state.projects.find((project) => project.id === fixProjectId)?.name || "this project"}.`}
+              onClose={() => setDialog(undefined)}
+            >
+              <DeferredContent close={() => setDialog(undefined)}>
+                <Repairs
+                  projectId={fixProjectId}
+                  request={request}
+                  onChange={() => setFixesRevision((value) => value + 1)}
+                />
+              </DeferredContent>
+            </DialogFrame>
+          </Dialog.Root>
         ) : null}
         {preflightAgent ? (
           <DeferredContent
@@ -1372,12 +1386,12 @@ function workspaceSettingsActions(
             select: () => setDialog("connections"),
           },
           {
-            label: "API tokens",
+            label: "Lux API tokens",
             icon: <ShieldCheckIcon />,
             select: () => setDialog("tokens"),
           },
           {
-            label: "Provider keys",
+            label: "AI provider keys",
             icon: <KeyIcon />,
             select: () => setDialog("openai"),
           },
@@ -1593,6 +1607,7 @@ function WorkspaceView(props: {
   act: (action: () => Promise<void>) => Promise<void>;
   refresh: (forceQueueFinding?: boolean) => Promise<void>;
   openEditor: (editor: EditorState) => void;
+  editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
   startProgress?: RunStartProgress;
   notify: (message: string) => void;
@@ -1603,6 +1618,8 @@ function WorkspaceView(props: {
     destructive?: boolean,
   ) => Promise<boolean>;
   openDeploymentConnection: (agentId: string) => void;
+  openProjectFixSettings: (projectId: string) => void;
+  fixesRevision: number;
   resumeLinearFindingId?: string;
   clearResumeLinearFinding: () => void;
 }) {
@@ -1992,10 +2009,10 @@ function AgentView({
   confirmChoice,
   startProgress,
   openDeploymentConnection,
+  editorOpen,
+  openProjectFixSettings,
+  fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [fixesOpen, setFixesOpen] = useState(false);
-  const [fixesVersion, setFixesVersion] = useState(0);
   const agent = state.agents.find((item) => item.id === id);
   if (!agent) return <SkeletonView />;
   const runs = state.runs.filter((run) => run.agentId === id);
@@ -2046,7 +2063,7 @@ function AgentView({
             <Button
               variant="secondary"
               disabled={
-                settingsOpen || settingsDisabled || Boolean(agent.archivedAt)
+                editorOpen || settingsDisabled || Boolean(agent.archivedAt)
               }
               onClick={() => start(id, true)}
             >
@@ -2055,7 +2072,7 @@ function AgentView({
           ) : null}
           <RunButton
             agentId={id}
-            disabled={settingsOpen || Boolean(agent.archivedAt)}
+            disabled={editorOpen || Boolean(agent.archivedAt)}
             progress={startProgress}
             onClick={() => start(id)}
           />
@@ -2153,7 +2170,7 @@ function AgentView({
                 <Button
                   aria-label="Edit agent settings"
                   variant="ghost"
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={() => openEditor({ type: "agent", id })}
                 >
                   Edit
                 </Button>
@@ -2195,14 +2212,14 @@ function AgentView({
                 ["Schedule", scheduleText(agent)],
               ]}
             />
-            <Button
-              variant="ghost"
-              onClick={() => openEditor({ type: "agent", id })}
-            >
-              {agent.regression || agent.nativeRegression
-                ? "Edit test settings"
-                : "Edit assignment"}
-            </Button>
+            {agent.regression || agent.nativeRegression ? (
+              <Button
+                variant="ghost"
+                onClick={() => openEditor({ type: "agent", id })}
+              >
+                Edit test settings
+              </Button>
+            ) : null}
             {state.hosted ? (
               <Button
                 variant="ghost"
@@ -2258,10 +2275,10 @@ function AgentView({
           </section>
           <DeferredContent>
             <Repairs
-              key={fixesVersion}
+              key={fixesRevision}
               projectId={agent.projectId}
               request={request}
-              configure={() => setFixesOpen(true)}
+              configure={() => openProjectFixSettings(agent.projectId)}
             />
           </DeferredContent>
           <Button
@@ -2273,38 +2290,6 @@ function AgentView({
           </Button>
         </aside>
       </div>
-      {settingsOpen ? (
-        <AgentSettingsDialog
-          agent={agent}
-          hosted={state.hosted}
-          disabled={settingsDisabled}
-          request={request}
-          saved={() => act(async () => {})}
-          close={() => setSettingsOpen(false)}
-        />
-      ) : null}
-      {fixesOpen ? (
-        <Dialog.Root
-          open
-          onOpenChange={(open) => {
-            if (!open) setFixesOpen(false);
-          }}
-        >
-          <DialogFrame
-            id="agent-fix-settings"
-            title="Automatic fixes"
-            onClose={() => setFixesOpen(false)}
-          >
-            <DeferredContent>
-              <Repairs
-                projectId={agent.projectId}
-                request={request}
-                onChange={() => setFixesVersion((value) => value + 1)}
-              />
-            </DeferredContent>
-          </DialogFrame>
-        </Dialog.Root>
-      ) : null}
     </div>
   );
 }
@@ -2583,6 +2568,8 @@ function FindingView({
   notify,
   resumeLinearFindingId,
   clearResumeLinearFinding,
+  openProjectFixSettings,
+  fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & {
   id: string;
   queueFinding: FindingQueueDetail;
@@ -2763,7 +2750,8 @@ function FindingView({
             canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent>
                 <Repairs
-                  key={finding.id}
+                  key={`${finding.id}-${fixesRevision}`}
+                  configure={() => openProjectFixSettings(finding.projectId)}
                   projectId={finding.projectId}
                   findingId={finding.id}
                   request={request}

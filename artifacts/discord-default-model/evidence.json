@@ -1,0 +1,25 @@
+{
+  "base": "9a6de0cf",
+  "inputs": {
+    "model": "claude-sonnet-5-5",
+    "execution": "local_worker",
+    "maxMinutes": 7,
+    "maxCostCents": 25
+  },
+  "coverage": "HTML rendering of actual base and PR Discord component payloads; browser controls -> componentCommand -> executeDiscordCommand -> LuxDiscordAPI HTTP -> production hostedAPI/customerRequest -> disposable PostgreSQL.",
+  "nativeDiscordDeliveryVerified": false,
+  "paidCalls": 0,
+  "cases": 16,
+  "findings": [],
+  "transitions": [
+    ["saved", "choose another provider", "needs-model", "no API write"],
+    ["needs-model", "choose model", "selected draft", "no API write"],
+    ["selected draft", "Save changes", "saved", "PATCH only model"],
+    ["any", "Lux default", "saved", "PATCH model:null; preserve other defaults"]
+  ],
+  "portraitReason": "Matches the phone screenshot and model/provider form approved by the user.",
+  "repeatableChecks": [
+    "node --test test/discord-home.test.ts test/discord.test.ts test/discord-forms.test.ts test/discord-slash.test.ts",
+    "LUX_TEST_DATABASE_URL=postgresql://127.0.0.1:55483/lux_test_discord_model node --test test/model-defaults.test.ts test/chat-commands.test.ts"
+  ]
+}

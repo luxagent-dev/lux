@@ -334,6 +334,96 @@ try {
   receipts.push(
     "Reviewed filters use workflow state; expired evidence has an explicit fallback.",
   );
+  const siteFindings: { id: string; projectId: string; origin: string }[] = [];
+  for (const origin of [
+    "https://www.store.example",
+    "http://store.example",
+    "https://api.store.example",
+    "https://docs.store.example",
+    "https://store.example:8443",
+    "https://www.store.example:8443",
+    "https://store.example.evil.test",
+  ]) {
+    const target = await store.insert(
+      "project",
+      projectSchema.parse({ origin }),
+    );
+    const item = await store.insert("finding", {
+      ...finding,
+      projectId: target.id,
+      title: `Site filter ${origin}`,
+      fingerprint: `site-${origin}`,
+    });
+    siteFindings.push({ id: item.id, projectId: target.id, origin });
+  }
+  const siteQuery = { site: "store.example", pageSize: 1, includeClosed: true };
+  const ids: string[] = [];
+  for (let page = 1; page <= 3; page++) {
+    const response = await api("/findings/search", "POST", {
+      ...siteQuery,
+      page,
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.total, 3);
+    assert.equal(result.items.length, 1);
+    ids.push(result.items[0].id);
+  }
+  assert.deepEqual(
+    new Set(ids),
+    new Set([finding.id, ...siteFindings.slice(0, 2).map((f) => f.id)]),
+  );
+  for (const site of [
+    "api.store.example",
+    "docs.store.example",
+    "store.example:8443",
+    "missing.example",
+  ]) {
+    const result = await (
+      await api("/findings/search", "POST", { site, includeClosed: true })
+    ).json();
+    const expected = siteFindings.filter(
+      (f) => new URL(f.origin).host.replace(/^www\./, "") === site,
+    );
+    assert.deepEqual(
+      new Set(result.items.map((f: any) => f.id)),
+      new Set(expected.map((f) => f.id)),
+    );
+    assert.equal(result.total, expected.length);
+  }
+  const exactProject = await (
+    await api("/findings/search", "POST", {
+      ...siteQuery,
+      projectId: project.id,
+    })
+  ).json();
+  assert.deepEqual(
+    exactProject.items.map((f: any) => f.id),
+    [finding.id],
+  );
+  const siteTool = await callCustomerTool(
+    "lux_post_findings_search",
+    { body: { site: "WWW.Store.Example", includeClosed: true } },
+    access,
+    undefined,
+    (req, _owner, a) => hostedAPI(req, _owner, a, store),
+  );
+  assert.equal(siteTool.isError, false);
+  assert.equal(JSON.parse(siteTool.content[0]!.text!).result.total, 3);
+  const foreignSite = await hostedAPI(
+    new Request("https://lux.example.test/api/findings/search", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ site: "store.example", includeClosed: true }),
+    }),
+    foreign,
+    { ...access, owner: foreign },
+    new PostgresStore(foreign, isolated),
+  );
+  assert.equal((await foreignSite.json()).total, 0);
+  receipts.push(
+    "Site filters combine www and bare hosts across protocols and pages, preserve subdomains and ports, intersect project filters, and share the API/MCP contract without crossing workspaces.",
+  );
   await mkdir("test-results/fix-feed-api", { recursive: true });
   await writeFile(
     "test-results/fix-feed-api/receipt.json",

@@ -1,6 +1,7 @@
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { modelCommandResult } from "./model-command.ts";
 import { DEFAULT_MODEL } from "./models.ts";
+import { discordModelSelectionSchema } from "./discord-model-selection.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
 import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
 import type { ProviderId } from "./models.ts";
@@ -323,6 +324,15 @@ export async function executeDiscordCommand(
   requestId: string,
 ): Promise<CommandResult> {
   const { name, argument } = input;
+  if (name === "default-model-draft") {
+    return {
+      text: "Default model for new agents.",
+      card: {
+        kind: "default-model-draft",
+        selection: discordModelSelectionSchema.parse(JSON.parse(argument)),
+      },
+    };
+  }
   const id = requestId;
   const key = (step: string) => `discord-${requestId}-${step}`;
   const noArgument = () =>
