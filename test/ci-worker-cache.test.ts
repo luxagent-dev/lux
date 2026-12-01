@@ -14,6 +14,17 @@ import {
 
 test("worker dependency reuse rejects changed recipes, manifests and archives", async () => {
   const recipe = await readFile("Dockerfile.worker", "utf8");
+  const manifest = {
+    type: "module",
+    dependencies: { example: "1" },
+    scripts: { test: "first" },
+  };
+  const contents = (path: string) =>
+    path === "Dockerfile.worker"
+      ? recipe
+      : path === "package.json"
+        ? JSON.stringify(manifest)
+        : path;
   const root = await mkdtemp(join(tmpdir(), "lux-worker-cache-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -27,10 +38,7 @@ test("worker dependency reuse rejects changed recipes, manifests and archives", 
       "src/worker.ts",
       ".containerignore",
     ])
-      await writeFile(
-        join(root, path),
-        path === "Dockerfile.worker" ? recipe : path,
-      );
+      await writeFile(join(root, path), contents(path));
     const commit = () => {
       git("add", ".");
       git(
@@ -54,18 +62,31 @@ test("worker dependency reuse rejects changed recipes, manifests and archives", 
     await writeFile(join(root, "scripts/check.mjs"), "changed CI");
     const ciOnly = commit();
     assert.equal(workerDependencyInputs(ciOnly, root), inputs);
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ ...manifest, scripts: { test: "new browser fixture" } }),
+    );
+    assert.equal(
+      workerDependencyInputs(commit(), root),
+      inputs,
+      "Ignored lifecycle and test scripts do not change worker dependencies",
+    );
+    await writeFile(join(root, "package.json"), contents("package.json"));
+    commit();
     for (const path of [
       "Dockerfile.worker",
       "package.json",
       "bun.lock",
       ".containerignore",
     ]) {
-      await writeFile(join(root, path), "changed " + path);
-      assert.notEqual(workerDependencyInputs(commit(), root), inputs, path);
       await writeFile(
         join(root, path),
-        path === "Dockerfile.worker" ? recipe : path,
+        path === "package.json"
+          ? JSON.stringify({ ...manifest, dependencies: { example: "2" } })
+          : "changed " + path,
       );
+      assert.notEqual(workerDependencyInputs(commit(), root), inputs, path);
+      await writeFile(join(root, path), contents(path));
       assert.equal(workerDependencyInputs(commit(), root), inputs);
     }
     await writeFile(
@@ -223,6 +244,10 @@ if(a[0]==='build'){const recipe=a[a.indexOf('-f')+1];if(recipe==='-')throw Error
     assert.match(
       await readFile(join(root, "built-recipe"), "utf8"),
       /COPY src \/app\/src/,
+    );
+    assert.match(
+      await readFile(join(root, "built-recipe"), "utf8"),
+      /COPY package.json \/app\/package.json/,
     );
     assert.equal(
       JSON.parse(

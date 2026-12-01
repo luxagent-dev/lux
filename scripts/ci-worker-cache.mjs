@@ -52,7 +52,24 @@ export function workerDependencyInputs(sha, cwd = process.cwd()) {
   );
   for (const path of ["Dockerfile.worker", "package.json", "bun.lock"])
     assert(entries.includes(`\t${path}\n`), `Missing worker input ${path}.`);
-  return createHash("sha256").update(entries).digest("hex");
+  const manifest = JSON.parse(
+    execute("git", ["show", `${sha}:package.json`], { cwd }),
+  );
+  // This install ignores lifecycle scripts and the worker starts Node directly.
+  // UI test commands cannot change dependencies. The current manifest is copied
+  // into the rebased image below so even those commands never remain stale.
+  if (
+    recipe.includes(
+      "bun install --frozen-lockfile --production --ignore-scripts",
+    ) &&
+    !/\b(?:bun|npm|pnpm|yarn)\s+(?:run|exec|test)\b/.test(recipe)
+  )
+    delete manifest.scripts;
+  return createHash("sha256")
+    .update(entries.replace(/^.*\tpackage\.json\n/m, ""))
+    .update("\npackage.json:")
+    .update(JSON.stringify(manifest))
+    .digest("hex");
 }
 export async function validateWorkerCache(
   { receipt, verification, budget },
@@ -273,7 +290,7 @@ async function loadWorkerCache(tag) {
   const recipe = resolve(directory, "Containerfile");
   await writeFile(
     recipe,
-    `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY src /app/src\nUSER node\n`,
+    `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY package.json /app/package.json\nCOPY src /app/src\nUSER node\n`,
   );
   execute(
     engine,
