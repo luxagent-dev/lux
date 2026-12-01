@@ -231,9 +231,27 @@ async function workerLane(prerequisite) {
       { LUX_RUNTIME: "local", LUX_WORKER_IMAGE: image },
     ]);
   })();
-  // Export is independent of validation, but both must finish successfully.
-  // run() cancels sibling process groups and preserves the first failure.
-  await Promise.all([archive, nativeChecks]);
+  // These browser fixtures own separate local apps and data. Start after image
+  // loading releases its memory; hosted/native fixtures can finish alongside
+  // them instead of leaving the existing runtime job idle during browser waits.
+  const browserChecks =
+    suite === "runtime" && process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
+      ? sequence([
+          ["bun", ["run", "build:local"]],
+          [
+            "node",
+            [
+              "scripts/test-suite.mjs",
+              "browser-unit",
+              "--concurrency=2",
+              ...runtimeBrowserFiles,
+            ],
+          ],
+        ])
+      : Promise.resolve();
+  // Every lane must finish. run() cancels sibling process groups and preserves
+  // the first failure, including a failed independent browser fixture.
+  await Promise.all([archive, nativeChecks, browserChecks]);
   if (process.env.LUX_CI_WORKER_EXPORT === "true" && !failureCode)
     await writeFile(
       "test-results/prepared-worker.json",
@@ -303,26 +321,6 @@ try {
     }
     if (suite === "browser") lanes.push(sequence(browser));
     await Promise.all(lanes);
-    if (
-      suite === "runtime" &&
-      !failureCode &&
-      process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
-    ) {
-      // The native/hosted browser checks release their memory before these
-      // independent fixtures start. Every delegated file has exactly one owner.
-      await sequence([
-        ["bun", ["run", "build:local"]],
-        [
-          "node",
-          [
-            "scripts/test-suite.mjs",
-            "browser-unit",
-            "--concurrency=2",
-            ...runtimeBrowserFiles,
-          ],
-        ],
-      ]);
-    }
     if (suite === "all" && !failureCode) {
       // Keep the complete single-host command within the same CPU budget as
       // the isolated CI jobs. Core work must not starve browser assertions.

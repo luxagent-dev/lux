@@ -29,7 +29,7 @@ const touch=x=>fs.writeFileSync(path.join(root,x),'yes');
 const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
 (async()=>{
  if(role==='node'){
-  mark(args.join(' '));if(mode==='unit-browser-overlap'&&args.includes('browser-unit')){if(!exists('unit-active'))process.exit(25);touch('browser-overlap');}if(mode==='preflight-fails')process.exit(6);
+  mark(args.join(' '));if(mode==='runtime-delegated-overlap'&&args.includes('browser-unit')){if(!exists('hosted-active')||!exists('native-started'))process.exit(26);touch('delegated-started');}if(mode==='unit-browser-overlap'&&args.includes('browser-unit')){if(!exists('unit-active'))process.exit(25);touch('browser-overlap');}if(mode==='preflight-fails')process.exit(6);
   if(mode==='review-cli-fails'&&args.includes('--cli-only'))process.exit(13);
   if(args[0]==='test/local-infrastructure.ts'){
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
@@ -38,6 +38,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    if(mode==='runtime-browser-overlap'&&!exists('hosted-active'))process.exit(24);
    touch('native-started');mark('native-started');
    if(mode==='native-fails')process.exit(11);
+   if(mode==='runtime-delegated-overlap')await wait('delegated-started');
    if(mode.startsWith('archive-'))await wait('archive-finished');
    await new Promise(r=>setTimeout(r,40));touch('native-finished');mark('native-finished');
   }
@@ -61,6 +62,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
  if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
  if(mode==='runtime-browser-overlap'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await wait('native-finished');fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
  if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await wait('worker-finished');touch('production-build-finished');mark('production-build-finished');}
+ if(mode==='runtime-delegated-overlap'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await wait('delegated-started');await wait('native-finished');fs.unlinkSync(path.join(root,'hosted-active'));}
  if(mode==='unit-fails')process.exit(7);
  if(args.join(' ')==='run test'&&mode.startsWith('native-')){
   await wait('native-finished');mark('unit-finished');
@@ -493,4 +495,12 @@ test("unit browser checks overlap tests and runtime owns the delegated heavy bro
         event.includes("test/model-selection-browser.ts"),
     ),
   );
+});
+
+test("runtime-owned browser checks overlap independent hosted and native fixtures after image load", async () => {
+  const result = await verify("runtime-delegated-overlap", "runtime", true, {
+    LUX_CI_REVIEW_CLI_LANE: "unit",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert(result.receipt.stages.every((stage: any) => stage.exitCode === 0));
 });
