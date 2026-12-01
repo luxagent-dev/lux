@@ -158,8 +158,11 @@ try {
         `--test-random-seed=${seed}`,
       ],
     });
-    stream.on("test:fail", () => {
+    stream.on("test:fail", (data) => {
       code ||= 1;
+      // Keep the actual assertion when a later job timeout prevents reporters
+      // from writing their final summary and XML.
+      console.error(data.details.error);
     });
     const xml = createWriteStream(
       `test-results/${kind === "browser" && explicitFiles.length ? "browser" : `suite-${kind}`}.xml`,

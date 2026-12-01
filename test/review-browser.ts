@@ -22,7 +22,9 @@ for (const option of process.argv.slice(2))
   assert(options.has(option), `Unknown review browser option: ${option}`);
 const directory = await mkdtemp(join(tmpdir(), "lux-reviews-"));
 const output = "artifacts/reviews/ui";
-const measure = profileUi(output);
+const measure = profileUi(
+  process.argv.includes("--cli-only") ? join(output, "cli") : output,
+);
 const headingOnly = process.argv.includes("--heading-only");
 const tooltipsOnly = process.argv.includes("--tooltips-only");
 const recordFindings = process.argv.includes("--record-findings");
