@@ -10,10 +10,15 @@ export function controlsQueue(name, event) {
   }
   if (name === "workflow_run") {
     const run = event.workflow_run;
-    if (["Queue integration", "Queued production release"].includes(run?.name))
-      return true;
+    if (
+      [
+        ".github/workflows/queue-integration.yml",
+        ".github/workflows/queue-release.yml",
+      ].includes(run?.path)
+    )
+      return run.head_branch === "main";
     return (
-      run?.name === "Check" &&
+      run?.path === ".github/workflows/check.yml" &&
       ((run.event === "push" && run.head_branch === "main") ||
         run.pull_requests?.some(
           (p) =>

@@ -719,7 +719,12 @@ The local scheduler runs only while start:local runs. Workers have independent h
   process.on("SIGTERM", shutdown);
   try {
     if (action === "stop") return;
-    await services(saved);
+    if (validation?.worker && process.env.LUX_CI_IMAGE_REGISTRY === "true")
+      await serviceReadiness(
+        () => services(saved),
+        () => command(["scripts/ci-images.mjs", "prefetch-worker"]),
+      );
+    else await services(saved);
     if (stopping) return;
     const testing = Boolean(validation);
     if (action === "preflight" && process.env.LUX_TEST_PLAN)
