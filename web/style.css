@@ -1578,6 +1578,10 @@ pre {
   display: grid;
   gap: 16px;
 }
+#openai-form .model-choice,
+#openai-form .hint {
+  margin: 0;
+}
 .workspace-model-form,
 .workspace-retention-form {
   display: grid;
