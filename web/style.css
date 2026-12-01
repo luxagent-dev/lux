@@ -417,7 +417,7 @@ pre {
   bottom: 4px;
   left: 4px;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .mobile-menu-bar button {
@@ -431,7 +431,7 @@ pre {
   border: 0;
   border-radius: 28px;
   background: transparent;
-  color: var(--color-kumo-subtle);
+  color: var(--text-color-kumo-subtle);
   cursor: pointer;
   font-size: 12px;
 }
@@ -5382,10 +5382,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   .mobile-menu-bar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .page-shell,
-  .review-page .page-shell {
-    padding-bottom: 218px;
-  }
 }
 
 @media (max-width: 300px) {
@@ -5409,12 +5405,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     padding-left: 8px;
   }
 }
-@media (max-width: 180px) {
-  :root {
-    --mobile-menu-height: 186px;
-  }
-}
-
 @media (max-width: 900px) {
   .repair-panel button,
   .repair-panel [data-kumo-part="default-trigger"] {
