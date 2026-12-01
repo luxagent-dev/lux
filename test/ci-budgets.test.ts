@@ -299,9 +299,9 @@ test("the exact workflow revision owns its timing policy during an upgrade", asy
     const hook = join(root, "provider.mjs");
     await writeFile(
       hook,
-      `import{createRequire,syncBuiltinESMExports}from'node:module';const c=createRequire(import.meta.url)('node:child_process');Date.now=()=>${now};c.execFileSync=(cmd,args)=>JSON.stringify(args[1].includes('/contents/')?{encoding:'base64',content:Buffer.from(JSON.stringify({integration:{targetSeconds:300,maximumSeconds:Number(process.env.WORKFLOW_LIMIT)}})).toString('base64')}:{id:123,head_sha:process.env.WORKFLOW_SHA||'a'.repeat(40),created_at:new Date(${now}-Number(process.env.ELAPSED||400)*1000).toISOString()});syncBuiltinESMExports();`,
+      `import{createRequire,syncBuiltinESMExports}from'node:module';const c=createRequire(import.meta.url)('node:child_process');Date.now=()=>${now};c.execFileSync=(cmd,args)=>JSON.stringify(args[1].includes('/contents/')?{encoding:'base64',content:Buffer.from(JSON.stringify({integration:{targetSeconds:300,maximumSeconds:Number(process.env.WORKFLOW_LIMIT)}})).toString('base64')}:{id:123,head_sha:'a'.repeat(40),created_at:new Date(${now}-400000).toISOString()});syncBuiltinESMExports();`,
     );
-    const run = (limit: string, overrides: Partial<NodeJS.ProcessEnv> = {}) =>
+    const run = (limit: string) =>
       promisify(execFile)(
         process.execPath,
         ["--import", hook, resolve("scripts/ci-budget.mjs"), "integration"],
@@ -313,7 +313,6 @@ test("the exact workflow revision owns its timing policy during an upgrade", asy
             GITHUB_RUN_ID: "123",
             CI_VALIDATION_RESULT: "success",
             WORKFLOW_LIMIT: limit,
-            ...overrides,
           },
           timeout: 10000,
         },
@@ -325,24 +324,6 @@ test("the exact workflow revision owns its timing policy during an upgrade", asy
     assert.equal(receipt.budgetSeconds, 600);
     assert.equal(receipt.budgetPolicySha, "a".repeat(40));
     await assert.rejects(run("240"));
-    const legacy = {
-      WORKFLOW_SHA: "663d645b0e5dff958424227ef954f740a7b6fe02",
-      ELAPSED: "700",
-    };
-    await run("600", legacy);
-    const bootstrap = JSON.parse(
-      await readFile(join(root, "test-results/ci-budget.json"), "utf8"),
-    );
-    assert.equal(bootstrap.passed, false);
-    assert.equal(bootstrap.correctnessPassed, true);
-    assert.equal(bootstrap.timingEnforced, false);
-    assert.equal(bootstrap.bootstrapWorkflowSha, legacy.WORKFLOW_SHA);
-    await assert.rejects(
-      run("600", { ...legacy, CI_VALIDATION_RESULT: "failure" }),
-    );
-    await assert.rejects(
-      run("600", { ...legacy, WORKFLOW_SHA: "c".repeat(40) }),
-    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

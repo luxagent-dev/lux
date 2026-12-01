@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { setTimeout } from "node:timers/promises";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 
 export function validateImageReceipt(receipt, expected) {
@@ -60,6 +61,34 @@ function command(args, input) {
     );
   return result.stdout.trim();
 }
+async function pullImage(image, authfile) {
+  const deadline = Date.now() + 60000;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const remaining = deadline - Date.now();
+    assert(remaining > 0, "The registry read deadline expired.");
+    const result = spawnSync(
+      "podman",
+      ["pull", "--authfile", authfile, image],
+      {
+        encoding: "utf8",
+        timeout: remaining,
+        maxBuffer: 8 * 1024 * 1024,
+      },
+    );
+    const transient = result.stderr?.match(
+      /HTTP status:\s*(429|500|502|503|504)\b/i,
+    );
+    if (result.status === 0 || result.error || !transient || attempt === 1)
+      return result;
+    // Only the idempotent registry read repeats. Neither an image build nor a
+    // test is retried, and authentication/integrity errors remain immediate.
+    console.warn(
+      `Registry read returned HTTP ${transient[1]}; making its second and final transfer attempt.`,
+    );
+    await setTimeout(Math.min(1000, Math.max(0, deadline - Date.now())));
+  }
+  throw Error("The registry read did not finish.");
+}
 export function imageRepository(kind) {
   if (kind === "worker") return "ghcr.io/gholtzap/lux-ci-worker";
   assert.match(process.env.FLY_APP || "", /^[a-z0-9-]+$/);
@@ -75,6 +104,54 @@ export function dependencyCacheHit(result) {
     `Worker dependency lookup failed; refusing an unverified cache fallback. ${error.slice(-1500)}`,
   );
   return false;
+}
+export async function prefetchWorkerDependencies() {
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assertBuildRef();
+  assert.equal(process.platform, "linux");
+  const started = Date.now();
+  const identity = productionBuildIdentity();
+  assert.equal(identity.sha, process.env.CANDIDATE);
+  if (process.env.LUX_CI_COLD_CACHE === "true")
+    return { state: "cold", cacheOnly: true };
+  const inputs = workerDependencyInputs(identity.sha);
+  if (!inputs) return { state: "unsupported", cacheOnly: true };
+  assert(process.env.GH_TOKEN, "The worker registry credential is required.");
+  const directory = await mkdtemp(join(tmpdir(), "lux-ci-prefetch-"));
+  const authfile = join(directory, "auth.json");
+  try {
+    const login = spawnSync(
+      "podman",
+      [
+        "login",
+        "--authfile",
+        authfile,
+        "--username",
+        "gholtzap",
+        "--password-stdin",
+        "ghcr.io",
+      ],
+      { input: process.env.GH_TOKEN, encoding: "utf8", timeout: 15000 },
+    );
+    assert.equal(
+      login.status,
+      0,
+      "Worker prefetch registry authentication failed.",
+    );
+    const result = await pullImage(
+      `${imageRepository("worker")}:deps-${inputs}`,
+      authfile,
+    );
+    return {
+      state: dependencyCacheHit(result) ? "hit" : "miss",
+      cacheOnly: true,
+      inputs,
+      elapsedMs: Date.now() - started,
+    };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 export function obsoleteWorkerImages(
   versions,
@@ -190,11 +267,7 @@ export async function buildImage(kind) {
       const result =
         process.env.LUX_CI_COLD_CACHE === "true"
           ? null
-          : spawnSync(
-              "podman",
-              ["pull", "--authfile", authfile, dependencyTag],
-              { encoding: "utf8" },
-            );
+          : await pullImage(dependencyTag, authfile);
       cacheHit = dependencyCacheHit(result);
       if (!cacheHit) {
         command([
@@ -221,7 +294,12 @@ export async function buildImage(kind) {
           join(directory, "dependency-digest"),
           dependencyTag,
         ]);
-        command(["pull", "--authfile", authfile, dependencyTag]);
+        const pulled = await pullImage(dependencyTag, authfile);
+        assert.equal(
+          pulled.status,
+          0,
+          `The published dependency image could not be read. ${pulled.stderr?.slice(-1500)}`,
+        );
       }
       // Pin the dependency manifest itself. A mutable cache tag is never the
       // worker artifact, and each candidate copies its complete fresh source.
@@ -301,7 +379,12 @@ export async function loadWorkerImage() {
       ],
       process.env.GH_TOKEN,
     );
-    command(["pull", "--authfile", authfile, receipt.image]);
+    const pulled = await pullImage(receipt.image, authfile);
+    assert.equal(
+      pulled.status,
+      0,
+      `The checked worker image could not be read. ${pulled.stderr?.slice(-1500)}`,
+    );
     const [image] = JSON.parse(command(["image", "inspect", receipt.image]));
     assert.equal(
       image.Config.Labels["org.opencontainers.image.revision"],
@@ -341,6 +424,7 @@ export async function restoreDiscordImage(runId) {
   ).artifacts;
   const identity = productionBuildIdentity();
   const name = `queue-image-discord-${identity.sha}`;
+  await mkdir("test-results", { recursive: true });
   const directory = await mkdtemp("test-results/discord-image-");
   try {
     if (!artifacts.some((a) => a.name === name && !a.expired)) {
@@ -417,7 +501,9 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   if (process.argv[2] === "build") await buildImage(process.argv[3]);
+  else if (process.argv[2] === "prefetch-worker")
+    console.log(JSON.stringify(await prefetchWorkerDependencies()));
   else if (process.argv[2] === "load-worker")
     console.log(await loadWorkerImage());
-  else throw Error("Choose build or load-worker.");
+  else throw Error("Choose build, prefetch-worker, or load-worker.");
 }
