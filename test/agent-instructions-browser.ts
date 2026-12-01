@@ -31,7 +31,13 @@ try {
       await page
         .getByLabel("Agent name")
         .fill(`Checkout ${width} ${colorScheme}`);
-      await page.getByText("Agent options", { exact: false }).first().click();
+      const agentOptions = page.getByRole("button", { name: /^Agent options/ });
+      if ((await agentOptions.getAttribute("aria-expanded")) !== "true")
+        await agentOptions.click();
+      await page
+        .getByLabel("Time limit (minutes)")
+        .waitFor({ state: "visible" });
+      assert.equal(await agentOptions.getAttribute("aria-expanded"), "true");
       assert.equal(
         await page.getByLabel("Stop rule", { exact: true }).count(),
         0,
