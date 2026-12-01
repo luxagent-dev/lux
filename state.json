@@ -7425,11 +7425,19 @@
       "number": 653,
       "head": "630337fd33fc0f0a009d6a80280233a2f51eaddb",
       "devSha": "630337fd33fc0f0a009d6a80280233a2f51eaddb",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-01T16:41:11.583Z",
       "requestedAt": "2026-12-01T16:40:45.000Z",
       "separateRelease": true,
-      "checkId": 142809506048
+      "checkId": 142809506048,
+      "base": "06e30293785a5a0ec1be6cd54f5b353a80ebaa97",
+      "candidate": {
+        "sha": "c699bd899a68a68518e00c00ce10cb36ee2725ce",
+        "tree": "6e6427520c51b288b37d1df1aff43ccc5383e96e",
+        "base": "06e30293785a5a0ec1be6cd54f5b353a80ebaa97",
+        "head": "630337fd33fc0f0a009d6a80280233a2f51eaddb",
+        "branch": "lux-queue/candidate/653-630337fd33fc-06e30293785a"
+      }
     }
   ],
   "release": null,
