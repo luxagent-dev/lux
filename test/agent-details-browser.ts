@@ -301,10 +301,12 @@ try {
   await emptyPage
     .getByRole("button", { name: "Edit agent settings", exact: true })
     .click();
-  assert(
+  assert.equal(
     await emptyPage
       .getByRole("combobox", { name: "Model", exact: true })
       .isDisabled(),
+    false,
+    "Future-run model settings stay editable while the current run finishes.",
   );
   await emptyPage.keyboard.press("Escape");
   await seedRunState(app.store, active.id, "failed");
