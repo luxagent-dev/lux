@@ -183,7 +183,7 @@ async function create() {
     env: {
       ...process.env,
       LUX_CI_PREBUILD: "true",
-      LUX_DEPLOYMENT_ID: identity.sha,
+      LUX_DEPLOYMENT_ID: identity.sha.slice(0, 32),
     },
   });
   run("git", ["diff", "--exit-code", "HEAD"]);
