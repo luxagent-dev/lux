@@ -104,6 +104,12 @@ export async function materializeDeployableOutput(
     const config = await json(file);
     if (!config.filePathMap) continue;
     for (const [target, source] of Object.entries(config.filePathMap)) {
+      // Vercel's extra tracing retains this documentation template even when
+      // Next excludes environment files. The application never reads it.
+      if (target === ".env.example" && source === ".env.example") {
+        delete config.filePathMap[target];
+        continue;
+      }
       safeRuntimePath(target);
       safeRuntimePath(source);
       const original =
@@ -279,6 +285,7 @@ async function create() {
   run("vercel", ["pull", "--yes", "--environment=production"], {
     stdio: "inherit",
   });
+  await rm(".vercel/output", { recursive: true, force: true });
   const started = Date.now();
   run("vercel", ["build", "--prod"], {
     stdio: "inherit",
