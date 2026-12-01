@@ -1,6 +1,6 @@
 import { runFinished } from "./run-transitions.ts";
 import { ensure } from "./domain.ts";
-import type { Snapshot } from "./domain.ts";
+import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
@@ -10,7 +10,7 @@ import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
 export type RepairRequest = RepairRequestInput & { findingId: string };
 export async function prepareRepair(
-  store: Storage,
+  store: PostgresStore,
   input: RepairRequest,
   injected?: RepairGithub,
 ): Promise<RepairPreparation> {
@@ -41,9 +41,13 @@ export async function prepareRepair(
     project.repairSettings || { enabled: false },
   );
   ensure(settings.enabled, "Enable draft fixes for this project first.", 409);
-  const previous = (await store.list("run"))
-    .filter((r) => r.repair?.findingId === finding.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const previous = (
+    await store.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+     AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
+      [store.owner, finding.id],
+    )
+  ).rows[0]?.data as Run | undefined;
   ensure(
     !previous || input.feedback || input.retry,
     "This finding already has a fix attempt. Open that attempt before starting another.",
@@ -78,8 +82,7 @@ export async function prepareRepair(
       409,
     );
   }
-  const api =
-    injected || (await repairGithub(store as PostgresStore, settings));
+  const api = injected || (await repairGithub(store, settings));
   // A new version of an open fix keeps the repository and base branch of its PR.
   const repository = previous?.repairResult
     ? previous.repair!.repository
