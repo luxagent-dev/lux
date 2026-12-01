@@ -7793,6 +7793,15 @@
         "cleanupComplete": true,
         "passed": true
       }
+    },
+    {
+      "number": 679,
+      "head": "90d99c95afe3d645c113e180b712831bcb47900e",
+      "devSha": "90d99c95afe3d645c113e180b712831bcb47900e",
+      "phase": "queued",
+      "queuedAt": "2026-12-01T23:52:36.778Z",
+      "requestedAt": "2026-12-01T23:52:08.000Z",
+      "separateRelease": false
     }
   ],
   "release": null,
