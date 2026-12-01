@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { restoreWorkerCache } from "./ci-worker-cache.mjs";
 
 async function hash(path) {
   const value = createHash("sha256");
@@ -56,7 +57,7 @@ export async function reuseProductionBuild() {
   );
   return receipt;
 }
-export async function saveProductionBuild() {
+export async function saveProductionBuild({ clerkPublishableKey } = {}) {
   const buildId = (await readFile(".next/BUILD_ID", "utf8")).trim();
   assert(buildId, "Production build is incomplete.");
   execFileSync(
@@ -78,6 +79,7 @@ export async function saveProductionBuild() {
         ...productionBuildIdentity(),
         passed: true,
         buildId,
+        publicConfiguration: { clerkPublishableKey },
         archiveSha256: await hash("next-build.tgz"),
       },
       null,
@@ -108,6 +110,7 @@ async function main() {
     });
     execFileSync("tar", ["-xzf", "next-build.tgz"], { stdio: "inherit" });
     await reuseProductionBuild();
+    await restoreWorkerCache();
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

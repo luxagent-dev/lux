@@ -1,4 +1,4 @@
-import { checkPage, expectUI } from "./ui-audit.ts";
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -72,21 +72,14 @@ try {
         const response = await page.goto(url + path);
         assert.equal(response?.status(), name === "error" ? 400 : 200);
         const report = await checkPage(page, policy);
-        const id = `${width}-${theme}-${name}`;
-        await expectUI(
-          page,
-          {
-            attach: async (_name: string, data: { body: string }) =>
-              writeFile(`${output}/${id}-attachment.json`, data.body),
-          },
-          policy,
-        );
+        const id: string = `${width}-${theme}-${name}`;
         await writeFile(
           `${output}/${id}.json`,
           JSON.stringify(report, null, 2),
         );
         await page.screenshot({ path: `${output}/${id}.png`, fullPage: true });
         reports.push({ name: id, findings: report.findings });
+        assert.deepEqual(report.findings, [], id);
       }
     }
   await writeFile(

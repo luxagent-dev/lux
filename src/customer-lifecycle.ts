@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ensure, prepareProject, projectSchema } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
+import type { Run, Resource } from "./domain.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { command, usageLedger } from "./hosted-runs.ts";
 import {
@@ -30,28 +31,60 @@ export function hostedProject(input: unknown) {
 }
 
 export async function runCleanup(store: PostgresStore, id: string) {
-  const worker =
-    (
-      await store.query(
-        "SELECT state,machine_id,expires_at FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-        [store.owner, id],
-      )
-    ).rows[0] || null;
-  const resources = await store.forRun("resource", id);
-  const sessions = (
-    await store.query(
-      "SELECT session_id,closed FROM lux_sessions WHERE owner=$1 AND run_id=$2",
-      [store.owner, id],
-    )
-  ).rows;
-  const run = await store.get("run", id);
-  return {
-    worker,
-    resources,
-    sessions,
-    cleanupComplete: evaluateRunCleanup(run, worker, sessions, resources)
-      .cleanupComplete,
-  };
+  return (await runsCleanup(store, [await store.get("run", id)]))[0]!;
+}
+
+export async function runsCleanup(store: PostgresStore, runs: Run[]) {
+  if (!runs.length) return [];
+  const ids = runs.map((run) => run.id);
+  const workerRows = await store.query(
+    "SELECT run_id,state,machine_id,expires_at FROM lux_jobs WHERE owner=$1 AND run_id=ANY($2::uuid[])",
+    [store.owner, ids],
+  );
+  const resourceRows = await store.query(
+    "SELECT data FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'runId'=ANY($2::text[]) ORDER BY sequence",
+    [store.owner, ids],
+  );
+  const sessionRows = await store.query(
+    "SELECT run_id,session_id,closed FROM lux_sessions WHERE owner=$1 AND run_id=ANY($2::uuid[])",
+    [store.owner, ids],
+  );
+  const workers = new Map<
+    string,
+    { state: string; machine_id: string | null; expires_at: Date }
+  >();
+  for (const row of workerRows.rows) {
+    const { run_id, state, machine_id, expires_at } = row;
+    workers.set(run_id, { state, machine_id, expires_at });
+  }
+  const resourcesByRun = new Map<string, Resource[]>();
+  for (const { data } of resourceRows.rows) {
+    const resource = data as Resource;
+    const group = resourcesByRun.get(resource.runId) || [];
+    group.push(resource);
+    resourcesByRun.set(resource.runId, group);
+  }
+  const sessionsByRun = new Map<
+    string,
+    { session_id: string; closed: boolean }[]
+  >();
+  for (const { run_id, session_id, closed } of sessionRows.rows) {
+    const group = sessionsByRun.get(run_id) || [];
+    group.push({ session_id, closed });
+    sessionsByRun.set(run_id, group);
+  }
+  return runs.map((run) => {
+    const worker = workers.get(run.id) || null;
+    const resources = resourcesByRun.get(run.id) || [];
+    const sessions = sessionsByRun.get(run.id) || [];
+    return {
+      worker,
+      resources,
+      sessions,
+      cleanupComplete: evaluateRunCleanup(run, worker, sessions, resources)
+        .cleanupComplete,
+    };
+  });
 }
 
 export async function testReport(store: PostgresStore, id: string) {

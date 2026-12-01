@@ -44,7 +44,7 @@ test("file uploads reject paths and noncanonical or oversized content", () => {
 test(
   "project files round-trip binary bytes through the authenticated API",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
-  async () => {
+  async (t) => {
     const source = new URL(process.env.LUX_TEST_DATABASE_URL!);
     assert.match(source.pathname, /^\/lux_test_[a-z0-9_]+$/);
     const schema = `files_${randomUUID().replaceAll("-", "")}`;
@@ -118,6 +118,44 @@ test(
       const selected = await resolveInputFiles(store, project.id, [fileId]);
       assert.equal(selected[0]!.path, `/workspace/inputs/${fileId}/${name}`);
       assert.deepEqual(Buffer.from(selected[0]!.data, "base64"), bytes);
+      // Batch failures: order changes, a missing/foreign file is accepted, or
+      // loading each selected file repeats the same project lookup.
+      const secondId = randomUUID();
+      await call("PUT", url, {
+        fileId: secondId,
+        name: "second.txt",
+        contentBase64: Buffer.from("second").toString("base64"),
+      });
+      let selectionReads = 0;
+      const query = store.query.bind(store);
+      const tracking = t.mock.method(
+        store,
+        "query",
+        (sql: string, values: unknown[] = []) => {
+          if (/^SELECT/i.test(sql.trim())) selectionReads++;
+          return query(sql, values);
+        },
+      );
+      try {
+        const ordered = await resolveInputFiles(store, project.id, [
+          secondId,
+          fileId,
+        ]);
+        assert.deepEqual(
+          ordered.map((file) => file.path),
+          [
+            `/workspace/inputs/${secondId}/second.txt`,
+            `/workspace/inputs/${fileId}/${name}`,
+          ],
+        );
+        assert.equal(selectionReads, 2);
+        await assert.rejects(() =>
+          resolveInputFiles(store, project.id, [fileId, randomUUID()]),
+        );
+      } finally {
+        tracking.mock.restore();
+      }
+      await call("DELETE", url, { fileId: secondId });
       await assert.rejects(() =>
         resolveInputFiles(store, another.id, [fileId]),
       );

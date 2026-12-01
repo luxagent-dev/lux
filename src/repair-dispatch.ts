@@ -1,39 +1,54 @@
 import { reviewFeedback } from "./review-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
+import type { Finding, Run } from "./domain.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
 export async function enqueueAutomaticRepairs(store: PostgresStore) {
   if ((await activeRunCount(store)) > 0) return 0;
-  const findings = (await store.list("finding"))
-    .filter(
-      (f) =>
-        ["confirmed", "suspected"].includes(f.status) &&
-        !f.duplicateOf &&
-        !f.repairAutoAttemptedAt,
+  const findings = (
+    await store.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+     AND data->>'status' IN ('confirmed','suspected')
+     AND coalesce(data->>'duplicateOf','')='' AND coalesce(data->>'repairAutoAttemptedAt','')=''
+     ORDER BY sequence DESC LIMIT 20`,
+      [store.owner],
     )
-    .slice(0, 20);
-  const runs = await store.list("run");
+  ).rows.map(({ data }) => data as Finding);
+  if (!findings.length) return 0;
+  const history = await store.query(
+    `SELECT f.id,source.data AS source,
+      EXISTS(SELECT 1 FROM lux_records r WHERE r.owner=$1 AND r.kind='run'
+        AND r.data#>>'{repair,findingId}'=f.id) AS attempted,
+      (SELECT count(*)::int FROM lux_records r WHERE r.owner=$1 AND r.kind='run'
+        AND r.data ? 'repair' AND r.data#>>'{snapshot,project,id}'=f.project_id
+        AND (r.data->>'createdAt')::timestamptz>$5::timestamptz) AS recent
+     FROM unnest($2::text[],$3::uuid[],$4::text[]) AS f(id,run_id,project_id)
+     LEFT JOIN lux_records source ON source.owner=$1 AND source.kind='run' AND source.id=f.run_id`,
+    [
+      store.owner,
+      findings.map((f) => f.id),
+      findings.map((f) => f.runId),
+      findings.map((f) => f.projectId),
+      new Date(Date.now() - 86400000).toISOString(),
+    ],
+  );
+  const byFinding = new Map(history.rows.map((row) => [row.id, row]));
   const active = await store.active();
   let queued = 0;
   for (const finding of findings) {
+    const related = byFinding.get(finding.id)!;
     const project = await store.get("project", finding.projectId);
     const settings = project.repairSettings;
     if (
       !settings?.enabled ||
       !project.repairEnabledAt ||
       finding.createdAt < project.repairEnabledAt ||
-      runs.some((r) => r.repair?.findingId === finding.id) ||
+      related.attempted ||
       active.some((r) => r.snapshot.project.id === project.id)
     )
       continue;
-    const source = runs.find((r) => r.id === finding.runId);
+    const source = related.source as Run | null;
     if (!source || !["completed", "stopped"].includes(source.state)) continue;
-    const recent = runs.filter(
-      (r) =>
-        r.repair &&
-        r.snapshot.project.id === project.id &&
-        Date.parse(r.createdAt) > Date.now() - 86400000,
-    );
-    if (recent.length >= 3) continue;
+    if (related.recent >= 3) continue;
     await store.update("finding", finding.id, {
       repairAutoAttemptedAt: new Date().toISOString(),
     });
@@ -56,17 +71,22 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
 import { repairGithub } from "./repair-github.ts";
 export async function enqueueRepairFeedback(store: PostgresStore) {
   if ((await activeRunCount(store)) > 0) return;
-  const runs = await store.list("run");
-  const seen = new Set<string>();
-  for (const run of runs) {
-    if (!run.repair || seen.has(run.repair.findingId)) continue;
-    seen.add(run.repair.findingId);
-    if (
-      !run.repairResult ||
-      run.repair.revision >= 3 ||
-      !["completed", "stopped"].includes(run.state)
+  // Choose the latest attempt before filtering; an unfinished or failed retry
+  // must prevent an older published attempt from receiving more feedback.
+  const runs = (
+    await store.query(
+      `SELECT data FROM (
+       SELECT DISTINCT ON (data#>>'{repair,findingId}') data,sequence
+       FROM lux_records WHERE owner=$1 AND kind='run' AND data ? 'repair'
+       ORDER BY data#>>'{repair,findingId}',sequence DESC
+     ) latest WHERE data ? 'repairResult'
+       AND (data#>>'{repair,revision}')::int<3
+       AND data->>'state' IN ('completed','stopped') ORDER BY sequence DESC`,
+      [store.owner],
     )
-      continue;
+  ).rows.map((row) => row.data as Run);
+  for (const run of runs) {
+    if (!run.repair || !run.repairResult) continue;
     const project = await store.get("project", run.snapshot.project.id);
     if (!project.repairSettings?.enabled) continue;
     const api = await repairGithub(store, project.repairSettings);
@@ -102,7 +122,7 @@ export async function enqueueRepairFeedback(store: PostgresStore) {
     });
     try {
       await enqueue(store, run.agentId, false, undefined, "api", undefined, {
-        findingId: run.repair.findingId,
+        findingId: run.repair!.findingId,
         feedback,
         sha: run.repairResult.commit,
       });

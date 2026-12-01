@@ -441,8 +441,9 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       session.status,
       session.usage,
     );
+    let turn;
     if (session.status === "idle") {
-      const turn = await api.latestTurn(run.sessionId);
+      turn = await api.latestTurn(run.sessionId);
       if (turn)
         await recordModelUsage(
           store,
@@ -460,23 +461,20 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
     }
     try {
       try {
-        const turn = await api.latestTurn(run.sessionId);
-        if (run.execution === "openai_hosted" && turn)
-          await retainNativeArtifacts(
-            store,
-            run,
-            api,
-            turn.id,
-            await modelTraceSecrets(store, run, api.apiKey),
-            false,
-          );
+        if (session.status !== "idle")
+          turn = await api.latestTurn(run.sessionId);
+        let secrets: string[] | undefined;
+        if (run.execution === "openai_hosted" && turn) {
+          secrets = await modelTraceSecrets(store, run, api.apiKey);
+          await retainNativeArtifacts(store, run, api, turn.id, secrets, false);
+        }
         await api.observe?.(session, true);
         await captureProviderDiagnostics(
           store,
           run,
           api,
           run.sessionId,
-          await modelTraceSecrets(store, run, api.apiKey),
+          secrets ?? (await modelTraceSecrets(store, run, api.apiKey)),
         );
       } catch (error) {
         if (cleanupAttempts < 3) throw error;

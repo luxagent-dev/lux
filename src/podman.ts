@@ -44,6 +44,9 @@ export function localInstance() {
 }
 export class Podman implements WorkerHost {
   async list(): Promise<WorkerMachine[]> {
+    return this.inspectMatches();
+  }
+  private async inspectMatches(id?: string): Promise<WorkerMachine[]> {
     const ids = await podman([
       "ps",
       "-aq",
@@ -51,6 +54,7 @@ export class Podman implements WorkerHost {
       `label=lux_instance=${localInstance()}`,
       "--filter",
       "label=lux_role=worker",
+      ...(id ? ["--filter", `id=${id}`] : []),
     ]);
     if (!ids) return [];
     const rows = JSON.parse(await podman(["inspect", ...ids.split(/\s+/)])) as {
@@ -79,7 +83,9 @@ export class Podman implements WorkerHost {
   async get(id: string) {
     ensure(/^[a-f0-9]{12,64}$/.test(id), "Invalid container ID.", 400);
     return (
-      (await this.list()).find((machine) => machine.id.startsWith(id)) || null
+      (await this.inspectMatches(id)).find((machine) =>
+        machine.id.startsWith(id),
+      ) || null
     );
   }
   async create(

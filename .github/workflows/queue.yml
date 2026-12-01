@@ -49,6 +49,7 @@ jobs:
           QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
           QUEUE_RELEASE_ENABLED: ${{ vars.QUEUE_RELEASE_ENABLED }}
           QUEUE_PRODUCTION_HOLD: ${{ vars.QUEUE_PRODUCTION_HOLD }}
+          QUEUE_LIVE_ACCEPTANCE_ENABLED: ${{ vars.QUEUE_LIVE_ACCEPTANCE_ENABLED }}
           QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()

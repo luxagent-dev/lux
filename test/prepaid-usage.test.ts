@@ -212,7 +212,7 @@ test(
       );
       await assert.rejects(
         enqueue(store, agent.id, false, undefined, undefined, "customer_key"),
-        /OpenAI key/i,
+        { code: "openai_key_required", status: 409 },
       );
       const unfunded = await store.insert(
         "agent",
