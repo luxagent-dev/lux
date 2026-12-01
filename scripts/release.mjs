@@ -161,6 +161,7 @@ Object.assign(receipt, {
   canonicalProjectId: alias.projectId,
   canonicalDeploymentId: alias.deploymentId,
   canonicalVerified: true,
+  canonicalStatus: response.status,
 });
 await saveReceipt();
 console.log(

@@ -258,7 +258,7 @@ async function updateActivity(
   };
   const [events, evidence] = await Promise.all([
     store.forRun("event", run.id),
-    store.forRun("evidence", run.id),
+    store.forRun("evidence", run.id, false),
   ]);
   const activity = recordedRunActivity(displayActivity(events, evidence));
   // Empty -> recorded: create history; recorded -> recorded: update unless the

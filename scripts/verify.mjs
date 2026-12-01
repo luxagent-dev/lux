@@ -3,6 +3,7 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { openSync, closeSync } from "node:fs";
 import { checkedSourceSha } from "./checked-source.mjs";
 import { reuseProductionBuild } from "./ci-production-build.mjs";
+import { unitBrowserFiles } from "./ci-browser-lanes.mjs";
 
 const sourceSha = checkedSourceSha();
 const suite = process.argv[2] || "all";
@@ -37,7 +38,16 @@ const hosted = [
 ];
 const browser = [
   ["bun", ["run", "build:local"]],
-  ["bun", ["run", "test:browser"]],
+  [
+    "bun",
+    [
+      "run",
+      "test:browser",
+      ...(process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
+        ? ["--split-lanes"]
+        : []),
+    ],
+  ],
   ...(process.env.LUX_CI_TRACE_LANE === "unit"
     ? []
     : [["node", ["test/traces-browser.ts"]]]),
@@ -165,11 +175,33 @@ async function sequence(list) {
     await run(command);
   }
 }
-async function workerLane(hostedChecks) {
-  await run(worker, "test-results/worker-build.log");
+async function workerLane(prerequisite) {
+  let cached = false;
+  if (process.env.LUX_CI_PRODUCTION_BUILD === "true") {
+    try {
+      cached =
+        JSON.parse(await readFile("test-results/ci-worker-cache.json", "utf8"))
+          .state === "validated";
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  await run(
+    cached
+      ? [
+          "node",
+          [
+            "scripts/ci-worker-cache.mjs",
+            "load",
+            process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
+          ],
+        ]
+      : worker,
+    "test-results/worker-build.log",
+  );
   if (failureCode || !localWorker) return;
-  // Build the image in parallel, then release the hosted browser lane's CPU
-  // and memory before starting real browser workers on the same runner.
+  // Combined local gates retain their memory ordering. The dedicated runtime
+  // job has no unit tests and its native fixture owns an isolated schema.
   const image = execFileSync(
     engine,
     [
@@ -189,7 +221,7 @@ async function workerLane(hostedChecks) {
         ])
       : Promise.resolve();
   const nativeChecks = (async () => {
-    await hostedChecks;
+    await prerequisite;
     if (failureCode) return;
     // This fixture owns an isolated schema and only consumes the worker image.
     // Service-restart checks stay in local.ts after every lane has completed.
@@ -237,7 +269,7 @@ try {
         ...quality.map((check) => run(check)),
         ...(suite === "runtime" ? [] : [run(tests)]),
         hostedChecks,
-        workerLane(hostedChecks),
+        workerLane(suite === "runtime" ? productionBuild : hostedChecks),
       );
     }
     if (suite === "unit")
@@ -251,7 +283,18 @@ try {
               ]
             : []),
           ...(process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
-            ? [["node", ["test/review-browser.ts", "--cli-only"]]]
+            ? [
+                [
+                  "node",
+                  [
+                    "scripts/test-suite.mjs",
+                    "browser-unit",
+                    "--concurrency=2",
+                    ...unitBrowserFiles,
+                  ],
+                ],
+                ["node", ["test/review-browser.ts", "--cli-only"]],
+              ]
             : []),
         ]),
       );

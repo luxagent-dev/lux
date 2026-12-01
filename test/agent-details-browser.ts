@@ -8,6 +8,7 @@ import { seedRunState } from "./run-fixture.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkPage } from "./ui-audit.ts";
+import { repairSettingsSchema } from "../src/repair-plan.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-agent-details-"));
 const app = await createLux({ directory, worker: false, port: 0 });
@@ -80,12 +81,12 @@ try {
     await page.route("**/api/projects/*/repairs", (route) =>
       route.fulfill({
         json: {
-          settings: {
+          settings: repairSettingsSchema.parse({
             enabled: false,
             repository: "acme/shop",
             maxMinutes: 5,
             maxCostCents: 100,
-          },
+          }),
           attempts: [],
           reviewUrl: null,
         },

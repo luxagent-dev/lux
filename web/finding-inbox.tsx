@@ -557,6 +557,7 @@ export function FindingInbox({
           key={workspaceOwner}
           variant="inbox"
           items={queue?.items || []}
+          workflow={queue?.workflow}
           focusFallback={() =>
             inbox.current
               ?.querySelector<HTMLInputElement>('input[type="search"]')

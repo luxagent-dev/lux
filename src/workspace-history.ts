@@ -286,9 +286,23 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
     const origins = new Map(
       projects.rows.map((project) => [project.id, project.origin]),
     );
+    // Availability follows the saved workspace order, before search, project
+    // filters or pagination. Fetch only its two edges, never the full list.
+    const bounds = (
+      await store.query(
+        `SELECT
+        (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
+         ORDER BY COALESCE((data->>'listOrder')::numeric,0),data->>'createdAt' DESC,id DESC LIMIT 1) AS first,
+        (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
+         ORDER BY COALESCE((data->>'listOrder')::numeric,0) DESC,data->>'createdAt',id LIMIT 1) AS last`,
+        [store.owner],
+      )
+    ).rows[0];
     for (const row of rows)
       row.data = {
         ...row.data,
+        canMoveUp: !row.data.archivedAt && row.data.id !== bounds.first,
+        canMoveDown: !row.data.archivedAt && row.data.id !== bounds.last,
         projectOrigin: origins.get(row.data.projectId),
         projectName: names.get(row.data.projectId),
         ...(byAgent.has(row.data.id)

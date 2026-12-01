@@ -35,6 +35,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
    if(mode==='native-warm-image'&&!exists('production-build-finished'))process.exit(22);
    if(mode==='native-browser-contention'&&exists('hosted-active'))process.exit(23);
+   if(mode==='runtime-browser-overlap'&&!exists('hosted-active'))process.exit(24);
    touch('native-started');mark('native-started');
    if(mode==='native-fails')process.exit(11);
    if(mode.startsWith('archive-'))await wait('archive-finished');
@@ -56,6 +57,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
  }
  mark('check '+args.join(' '));touch('checks-started');
  if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
+ if(mode==='runtime-browser-overlap'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await wait('native-finished');fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
  if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await wait('worker-finished');touch('production-build-finished');mark('production-build-finished');}
  if(mode==='unit-fails')process.exit(7);
  if(args.join(' ')==='run test'&&mode.startsWith('native-')){
@@ -275,6 +277,16 @@ test("warm worker images wait for the production build before native browser che
       2,
     ) + "\n",
   );
+});
+test("isolated runtime checks overlap hosted checks and propagate native failure", async () => {
+  const result = await verify("runtime-browser-overlap", "runtime", true);
+  assert.equal(result.status, 0, result.stderr);
+  assert(
+    result.events.indexOf("native-finished") <
+      result.events.indexOf("hosted-finished"),
+  );
+  const failed = await verify("native-fails", "runtime", true);
+  assert.equal(failed.status, 11, failed.stderr);
 });
 test("native failure and late unit failure keep the complete gate failed", async () => {
   for (const [mode, expected] of [

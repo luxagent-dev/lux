@@ -21,6 +21,7 @@ jobs:
       sha: ${{ steps.select.outputs.sha }}
       mainSha: ${{ steps.select.outputs.mainSha }}
       integrationRunId: ${{ steps.select.outputs.integrationRunId }}
+      liveAcceptance: ${{ steps.select.outputs.liveAcceptance }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +39,7 @@ jobs:
           QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
           QUEUE_PRODUCTION_HOLD: ${{ vars.QUEUE_PRODUCTION_HOLD }}
           QUEUE_COMBINE_PENDING_RELEASES: ${{ vars.QUEUE_COMBINE_PENDING_RELEASES }}
+          QUEUE_LIVE_ACCEPTANCE_ENABLED: ${{ vars.QUEUE_LIVE_ACCEPTANCE_ENABLED }}
           QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
@@ -55,6 +57,7 @@ jobs:
       RELEASE_MAIN_SHA: ${{ needs.select.outputs.mainSha }}
       QUEUE_INTEGRATION_RUN_ID: ${{ needs.select.outputs.integrationRunId }}
       QUEUE_RELEASE: "true"
+      LUX_RELEASE_LIVE_ACCEPTANCE: ${{ needs.select.outputs.liveAcceptance }}
       LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
     steps:
       - uses: actions/checkout@v4
@@ -140,7 +143,7 @@ jobs:
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       - name: Verify the released application and final billing
-        if: steps.recover.outputs.completed != 'true'
+        if: steps.recover.outputs.completed != 'true' && needs.select.outputs.liveAcceptance != 'false'
         working-directory: source
         run: |
           node ../control/scripts/release-progress.mjs accepting

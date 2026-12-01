@@ -1,16 +1,19 @@
 import { reviewFeedback } from "./review-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
+import type { Finding } from "./domain.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
 export async function enqueueAutomaticRepairs(store: PostgresStore) {
   if ((await activeRunCount(store)) > 0) return 0;
-  const findings = (await store.list("finding"))
-    .filter(
-      (f) =>
-        ["confirmed", "suspected"].includes(f.status) &&
-        !f.duplicateOf &&
-        !f.repairAutoAttemptedAt,
+  const findings = (
+    await store.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+     AND data->>'status' IN ('confirmed','suspected')
+     AND coalesce(data->>'duplicateOf','')='' AND coalesce(data->>'repairAutoAttemptedAt','')=''
+     ORDER BY sequence DESC LIMIT 20`,
+      [store.owner],
     )
-    .slice(0, 20);
+  ).rows.map(({ data }) => data as Finding);
+  if (!findings.length) return 0;
   const runs = await store.list("run");
   const active = await store.active();
   let queued = 0;
