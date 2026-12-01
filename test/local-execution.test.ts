@@ -82,7 +82,7 @@ test(
         const request = new Request(input, init);
         if (
           request.method === "GET" &&
-          request.url.startsWith("https://api.openai.com/v1/models/")
+          /^https:\/\/api\.openai\.com\/v1\/models(?:\/|$)/.test(request.url)
         )
           return Response.json({
             id: request.url.split("/").at(-1),

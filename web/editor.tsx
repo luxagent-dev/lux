@@ -1,3 +1,4 @@
+import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { CliSelection } from "./cli-selection.tsx";
 import { ProjectFiles } from "./project-files.tsx";
@@ -83,7 +84,6 @@ type Draft = {
   mcps: string;
   agentName: string;
   task: string;
-  systemPrompt: string;
   expectations: ContractExpectation[];
   role: string;
   rules: ScopeRow[];
@@ -174,8 +174,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
-    task: source?.task ?? DEFAULT_TEST.task,
-    systemPrompt: source?.systemPrompt ?? "",
+    task: source ? agentBrief(source) : DEFAULT_TEST.task,
     expectations: source?.expectations ?? [],
     role: source?.role ?? "Customer",
     rules,
@@ -330,7 +329,9 @@ export function EditorDialog({
       Object.fromEntries(
         state.projects.map((project) => [
           project.id,
-          `${project.name} · ${project.origin}`,
+          project.name && project.name !== project.origin
+            ? `${project.name} · ${project.origin}`
+            : project.origin,
         ]),
       ),
     [state.projects],
@@ -537,7 +538,7 @@ export function EditorDialog({
       const agent = {
         name: draft.agentName.trim() || suggestedAgentName(draft.task),
         task: draft.task.trim() || DEFAULT_TEST.task,
-        systemPrompt: draft.systemPrompt.trim() || undefined,
+        systemPrompt: "",
         expectations: draft.expectations,
         role,
         strictBrowserScope: draft.strictBrowserScope,
@@ -859,6 +860,18 @@ export function EditorDialog({
                   change={(names) => update("apiCredentials", names)}
                 />
               ) : null}
+              <section className="setup-section">
+                <InputArea
+                  id="f-task"
+                  maxLength={MAX_AGENT_BRIEF_LENGTH}
+                  autoFocus={editor.type !== "setup"}
+                  label={marker("What should Lux test?", false)}
+                  rows={5}
+                  value={draft.task}
+                  onValueChange={(value) => update("task", value)}
+                  placeholder="Check that a user cannot sign in with the wrong password."
+                />
+              </section>
               {state.hosted && editor.type === "agent" && draft.projectId ? (
                 <ProjectFiles
                   key={draft.projectId}
@@ -870,27 +883,6 @@ export function EditorDialog({
                   change={(ids) => update("inputFiles", ids)}
                 />
               ) : null}
-              <section className="setup-section">
-                <InputArea
-                  id="f-task"
-                  autoFocus={editor.type !== "setup"}
-                  label={marker("What should Lux test?", false)}
-                  rows={3}
-                  value={draft.task}
-                  onValueChange={(value) => update("task", value)}
-                  placeholder="Check that a user cannot sign in with the wrong password."
-                />
-                <Disclosure label="Additional instructions">
-                  <InputArea
-                    id="f-systemPrompt"
-                    label="Instructions"
-                    rows={3}
-                    maxLength={12000}
-                    value={draft.systemPrompt}
-                    onValueChange={(value) => update("systemPrompt", value)}
-                  />
-                </Disclosure>
-              </section>
               {state.hosted ? (
                 <>
                   <label className="model-choice">

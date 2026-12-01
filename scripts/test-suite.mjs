@@ -1,7 +1,7 @@
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { run } from "node:test";
@@ -14,8 +14,15 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
 const sourceSha = checkedSourceSha();
 const kind = process.argv[2];
-assert(["unit", "browser"].includes(kind));
-const explicitFiles = process.argv.slice(3);
+assert(["unit", "browser", "hosted"].includes(kind));
+const arguments_ = process.argv.slice(3);
+const concurrencyOptions = arguments_.filter((value) =>
+  value.startsWith("--concurrency="),
+);
+assert(concurrencyOptions.length <= 1, "Supply concurrency once.");
+const explicitFiles = arguments_.filter(
+  (value) => !value.startsWith("--concurrency="),
+);
 const inventory = explicitFiles.length
   ? explicitFiles
   : JSON.parse(
@@ -65,8 +72,11 @@ const started = performance.now();
 const environment = { ...process.env };
 // A nested Node test context must never turn this real test command into a no-op.
 delete environment.NODE_TEST_CONTEXT;
+// An explicit suite command takes precedence over environment defaults.
 const requestedConcurrency = Number(
-  process.env.LUX_TEST_CONCURRENCY || Math.min(2, availableParallelism()),
+  concurrencyOptions[0]?.slice("--concurrency=".length) ??
+    process.env.LUX_TEST_CONCURRENCY ??
+    Math.min(2, availableParallelism()),
 );
 assert(
   Number.isInteger(requestedConcurrency) &&
@@ -79,13 +89,22 @@ const concurrency =
     ? 1
     : requestedConcurrency;
 const namespace = `lux_test_ci_${randomBytes(8).toString("hex")}_`;
-const isolated = kind === "unit" && Boolean(environment.LUX_TEST_DATABASE_URL);
+assert(
+  kind !== "hosted" || environment.LUX_TEST_DATABASE_URL,
+  "Hosted browser checks require a disposable database.",
+);
+const isolated =
+  ["unit", "hosted"].includes(kind) &&
+  Boolean(environment.LUX_TEST_DATABASE_URL);
 if (isolated) {
   assert.match(
     new URL(environment.LUX_TEST_DATABASE_URL).pathname,
     /^\/lux_test_[a-z0-9_]+$/,
   );
   environment.LUX_TEST_DATABASE_NAMESPACE = namespace;
+  environment.LUX_TEST_DATABASE_FILES = JSON.stringify(
+    files.map((file) => resolve(file)),
+  );
 }
 const cancellation = new AbortController();
 let interrupted = false;
