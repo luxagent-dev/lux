@@ -3,7 +3,7 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { openSync, closeSync } from "node:fs";
 import { checkedSourceSha } from "./checked-source.mjs";
 import { reuseProductionBuild } from "./ci-production-build.mjs";
-import { unitBrowserFiles } from "./ci-browser-lanes.mjs";
+import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 
 const sourceSha = checkedSourceSha();
 const suite = process.argv[2] || "all";
@@ -272,15 +272,17 @@ try {
         workerLane(suite === "runtime" ? productionBuild : hostedChecks),
       );
     }
-    if (suite === "unit")
+    if (suite === "unit") {
+      if (
+        process.env.LUX_CI_TRACE_LANE === "unit" ||
+        process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
+      )
+        await run(["bun", ["run", "build:local"]]);
       lanes.push(
+        run(tests),
         sequence([
-          tests,
           ...(process.env.LUX_CI_TRACE_LANE === "unit"
-            ? [
-                ["bun", ["run", "build:local"]],
-                ["node", ["test/traces-browser.ts"]],
-              ]
+            ? [["node", ["test/traces-browser.ts"]]]
             : []),
           ...(process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
             ? [
@@ -298,8 +300,29 @@ try {
             : []),
         ]),
       );
+    }
     if (suite === "browser") lanes.push(sequence(browser));
     await Promise.all(lanes);
+    if (
+      suite === "runtime" &&
+      !failureCode &&
+      process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
+    ) {
+      // The native/hosted browser checks release their memory before these
+      // independent fixtures start. Every delegated file has exactly one owner.
+      await sequence([
+        ["bun", ["run", "build:local"]],
+        [
+          "node",
+          [
+            "scripts/test-suite.mjs",
+            "browser-unit",
+            "--concurrency=2",
+            ...runtimeBrowserFiles,
+          ],
+        ],
+      ]);
+    }
     if (suite === "all" && !failureCode) {
       // Keep the complete single-host command within the same CPU budget as
       // the isolated CI jobs. Core work must not starve browser assertions.

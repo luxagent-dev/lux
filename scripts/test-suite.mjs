@@ -1,6 +1,6 @@
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
-import { unitBrowserFiles } from "./ci-browser-lanes.mjs";
+import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -44,7 +44,9 @@ const delegated =
   kind === "browser" &&
   splitLanes &&
   process.env.LUX_CI_REVIEW_CLI_LANE === "unit"
-    ? unitBrowserFiles.filter((file) => inventory.includes(file))
+    ? [...unitBrowserFiles, ...runtimeBrowserFiles].filter((file) =>
+        inventory.includes(file),
+      )
     : [];
 let files = inventory.filter((file) => !delegated.includes(file));
 let shard = null;

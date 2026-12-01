@@ -13,11 +13,18 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { unitBrowserFiles } from "../scripts/ci-browser-lanes.mjs";
+import {
+  unitBrowserFiles,
+  runtimeBrowserFiles,
+} from "../scripts/ci-browser-lanes.mjs";
 
-test("the real browser runners retain the full inventory across both CI lanes", async () => {
+test("the real browser runners retain the full inventory across all three CI lanes", async () => {
   const root = await mkdtemp(join(tmpdir(), "lux-browser-lanes-"));
-  const files = [...unitBrowserFiles, "test/unrelated-browser.ts"];
+  const files = [
+    ...unitBrowserFiles,
+    ...runtimeBrowserFiles,
+    "test/unrelated-browser.ts",
+  ];
   try {
     await mkdir(join(root, "test"));
     await symlink(resolve("node_modules"), join(root, "node_modules"));
@@ -56,6 +63,8 @@ test("the real browser runners retain the full inventory across both CI lanes", 
     assert.equal(browser.status, 0, browser.stdout + browser.stderr);
     const owned = run("browser-unit", unitBrowserFiles);
     assert.equal(owned.status, 0, owned.stdout + owned.stderr);
+    const runtime = run("browser-unit", runtimeBrowserFiles);
+    assert.equal(runtime.status, 0, runtime.stdout + runtime.stderr);
     assert.deepEqual(
       (await readFile(join(root, "executed"), "utf8"))
         .trim()
@@ -66,7 +75,10 @@ test("the real browser runners retain the full inventory across both CI lanes", 
     const receipt = JSON.parse(
       await readFile(join(root, "test-results/suite-browser.json"), "utf8"),
     );
-    assert.deepEqual(receipt.delegated, unitBrowserFiles);
+    assert.deepEqual(receipt.delegated, [
+      ...unitBrowserFiles,
+      ...runtimeBrowserFiles,
+    ]);
     assert.equal(receipt.concurrency, 2);
     const failed = run("browser-unit", unitBrowserFiles, {
       LANE_FAILURE: unitBrowserFiles[0]!,

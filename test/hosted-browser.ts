@@ -671,10 +671,45 @@ async function verify() {
     const reloaded = page.waitForResponse(
       (r) => r.url().endsWith("/api/account") && r.request().method() === "GET",
     );
+    // Keep the post-save reload pending so a second edit cannot race the
+    // response that restores the saved limit. This failed on hosted CI.
+    let finishReload!: () => void;
+    const reloadGate = new Promise<void>((resolve) => {
+      finishReload = resolve;
+    });
+    let reloadHandled: Promise<void> | undefined;
+    const deferReload = (route: import("playwright").Route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      reloadHandled = (async () => {
+        const response = await route.fetch();
+        await reloadGate;
+        await route.fulfill({ response });
+      })();
+      return reloadHandled;
+    };
+    await page.route("**/api/account", deferReload);
     await page
       .getByRole("button", { name: "Save limits", exact: true })
       .click();
-    assert.equal((await saved).status(), 200);
+    try {
+      assert.equal((await saved).status(), 200);
+      assert.equal(
+        await page
+          .getByRole("spinbutton", { name: "Monthly minutes", exact: true })
+          .isDisabled(),
+        true,
+      );
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Save limits", exact: true })
+          .isDisabled(),
+        true,
+      );
+    } finally {
+      finishReload();
+      await reloadHandled;
+      await page.unroute("**/api/account", deferReload);
+    }
     assert.equal((await reloaded).status(), 200);
     await page.waitForFunction((expected) => {
       const input =

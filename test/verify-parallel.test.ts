@@ -29,7 +29,7 @@ const touch=x=>fs.writeFileSync(path.join(root,x),'yes');
 const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
 (async()=>{
  if(role==='node'){
-  mark(args.join(' '));if(mode==='preflight-fails')process.exit(6);
+  mark(args.join(' '));if(mode==='unit-browser-overlap'&&args.includes('browser-unit')){if(!exists('unit-active'))process.exit(25);touch('browser-overlap');}if(mode==='preflight-fails')process.exit(6);
   if(mode==='review-cli-fails'&&args.includes('--cli-only'))process.exit(13);
   if(args[0]==='test/local-infrastructure.ts'){
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
@@ -56,6 +56,8 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   await new Promise(r=>setTimeout(r,80));touch('worker-finished');mark('worker-finished');return;
  }
  mark('check '+args.join(' '));touch('checks-started');
+ if(mode==='unit-browser-overlap'&&args.join(' ')==='run test'){touch('unit-active');await wait('browser-overlap');}
+
  if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
  if(mode==='runtime-browser-overlap'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await wait('native-finished');fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
  if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await wait('worker-finished');touch('production-build-finished');mark('production-build-finished');}
@@ -471,4 +473,24 @@ test("unit validation runs the complete review CLI audit after tests", async () 
   const failed = await verify("review-cli-fails", "unit", false, environment);
   assert.equal(failed.status, 13, failed.stderr);
   assert.equal(failed.receipt.stages.at(-1).state, "failed");
+});
+
+// Independent unit/browser fixtures must overlap without dropping either owner.
+test("unit browser checks overlap tests and runtime owns the delegated heavy browser files", async () => {
+  const environment = {
+    LUX_CI_REVIEW_CLI_LANE: "unit",
+    LUX_CI_TRACE_LANE: "unit",
+  };
+  const unit = await verify("unit-browser-overlap", "unit", false, environment);
+  assert.equal(unit.status, 0, unit.stderr);
+  assert(unit.events.some((event: string) => event.includes("browser-unit")));
+  const runtime = await verify("pass", "runtime", true, environment);
+  assert.equal(runtime.status, 0, runtime.stderr);
+  assert(
+    runtime.events.some(
+      (event: string) =>
+        event.includes("browser-unit") &&
+        event.includes("test/model-selection-browser.ts"),
+    ),
+  );
 });
