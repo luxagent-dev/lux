@@ -238,6 +238,7 @@ try {
         name: "Create draft fix",
         exact: true,
       });
+      await create.waitFor();
       assert.equal(await create.locator('svg[aria-hidden="true"]').count(), 1);
       await audit("finding-ready");
       await panel
