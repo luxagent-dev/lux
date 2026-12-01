@@ -2528,6 +2528,19 @@ ol.reproduction-steps li {
   margin: 0;
   font-size: 18px;
 }
+.review-source-heading > [role="status"] {
+  margin: 8px 0 0;
+  color: var(--color-kumo-default);
+}
+.review-connection-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.review-connection-error > p {
+  margin: 0;
+}
 .review-source-trigger {
   min-width: 0;
   max-width: 50%;
