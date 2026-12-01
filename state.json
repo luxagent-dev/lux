@@ -7325,7 +7325,7 @@
       "number": 646,
       "head": "c886f796da72111200917931d69460bf92e1bd06",
       "devSha": "c886f796da72111200917931d69460bf92e1bd06",
-      "phase": "releasing",
+      "phase": "release-failed",
       "queuedAt": "2026-12-01T15:37:04.585Z",
       "requestedAt": "2026-12-01T15:36:26.000Z",
       "separateRelease": true,
@@ -7341,43 +7341,46 @@
       "integrationRunId": 46681428093,
       "integrationConclusion": "success",
       "mainSha": "06e30293785a5a0ec1be6cd54f5b353a80ebaa97",
-      "mergedAt": "2026-12-01T15:49:38.095Z"
+      "mergedAt": "2026-12-01T15:49:38.095Z",
+      "release": {
+        "requestedAt": "2026-12-01T15:36:26.000Z",
+        "requestTimeSource": "release-request",
+        "owner": "46684068819",
+        "sha": "56102c6803975b4c6348a6c48b1dd7844bc5c3d5",
+        "mainSha": "06e30293785a5a0ec1be6cd54f5b353a80ebaa97",
+        "tree": "287eed2eec37ab19ee3a54967b2b4d88ea210ee1",
+        "integrationRunId": 46681428093,
+        "liveAcceptance": false,
+        "devSha": "c886f796da72111200917931d69460bf92e1bd06",
+        "acceptanceReservedMicros": 0,
+        "prs": [
+          646
+        ],
+        "heads": [
+          "c886f796da72111200917931d69460bf92e1bd06"
+        ],
+        "selectedAt": "2026-12-01T15:52:38.282Z",
+        "phase": "failed",
+        "receipt": {
+          "error": "The release failed before paid acceptance."
+        },
+        "outcome": {
+          "owner": "46684068819",
+          "sha": "56102c6803975b4c6348a6c48b1dd7844bc5c3d5",
+          "mainSha": "06e30293785a5a0ec1be6cd54f5b353a80ebaa97",
+          "tree": "287eed2eec37ab19ee3a54967b2b4d88ea210ee1",
+          "attempt": 1,
+          "phase": "promoting",
+          "at": "2026-12-01T15:54:44.092Z"
+        },
+        "cleanupComplete": true,
+        "passed": false,
+        "alertId": 142776230001,
+        "abandonedAt": "2026-12-01T15:55:34.285Z"
+      }
     }
   ],
-  "release": {
-    "requestedAt": "2026-12-01T15:36:26.000Z",
-    "requestTimeSource": "release-request",
-    "owner": "46684068819",
-    "sha": "56102c6803975b4c6348a6c48b1dd7844bc5c3d5",
-    "mainSha": "06e30293785a5a0ec1be6cd54f5b353a80ebaa97",
-    "tree": "287eed2eec37ab19ee3a54967b2b4d88ea210ee1",
-    "integrationRunId": 46681428093,
-    "liveAcceptance": false,
-    "devSha": "c886f796da72111200917931d69460bf92e1bd06",
-    "acceptanceReservedMicros": 0,
-    "prs": [
-      646
-    ],
-    "heads": [
-      "c886f796da72111200917931d69460bf92e1bd06"
-    ],
-    "selectedAt": "2026-12-01T15:52:38.282Z",
-    "phase": "failed",
-    "receipt": {
-      "error": "The release failed before paid acceptance."
-    },
-    "outcome": {
-      "owner": "46684068819",
-      "sha": "56102c6803975b4c6348a6c48b1dd7844bc5c3d5",
-      "mainSha": "06e30293785a5a0ec1be6cd54f5b353a80ebaa97",
-      "tree": "287eed2eec37ab19ee3a54967b2b4d88ea210ee1",
-      "attempt": 1,
-      "phase": "promoting",
-      "at": "2026-12-01T15:54:44.092Z"
-    },
-    "cleanupComplete": true,
-    "passed": false
-  },
+  "release": null,
   "deployed": {
     "requestedAt": "2026-11-29T07:39:42.000Z",
     "requestTimeSource": "release-request",
