@@ -260,7 +260,7 @@ export async function restoreDeployableBuild(expected) {
       archive,
     );
     await rm(".vercel/output", { recursive: true, force: true });
-    run("tar", ["-xzf", archive]);
+    run("tar", ["--same-permissions", "-xzf", archive]);
     await verifyDeployableOutput(receipt);
     await writeFile(
       "vercel-build.json",
