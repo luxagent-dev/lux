@@ -29,6 +29,7 @@ import {
   apiCredentialDeleteSchema,
 } from "./api-credentials.ts";
 import { historyQuerySchema } from "./workspace-history.ts";
+import { connectionRequestInput } from "./device-connection-inputs.ts";
 import { logSearchSchema } from "./operational-log-inputs.ts";
 import { browserDiagnosticSchema } from "./browser-diagnostic-inputs.ts";
 import {
@@ -166,6 +167,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /findings/views/search": findingViewWorkspaceSchema,
   "PUT /findings/views/{id}": findingViewInputSchema,
   "DELETE /findings/views/{id}": findingViewWorkspaceSchema,
+  "POST /connection-requests": connectionRequestInput,
   "PUT /projects/{id}/files": uploadSchema,
   "DELETE /projects/{id}/files": deleteFileSchema,
   "POST /operator/logs/search": logSearchSchema,

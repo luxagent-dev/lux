@@ -159,6 +159,10 @@ import {
   readActionApproval,
 } from "./action-approvals.ts";
 import {
+  createConnectionRequest,
+  getConnectionRequest,
+} from "./device-connections.ts";
+import {
   ensure,
   UserError,
   MODEL,
@@ -629,11 +633,21 @@ async function handleHostedAPI(
   )?.[1];
   if (approvalGrant && method === "DELETE")
     return send(await endActionGrant(store, approvalGrant));
+  if (path === "/api/connection-requests" && method === "POST")
+    return send(
+      await createConnectionRequest(store, await jsonBody(request)),
+      201,
+    );
+  const connectionRequestId = path.match(
+    /^\/api\/connection-requests\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (connectionRequestId && method === "GET")
+    return send(await getConnectionRequest(store, connectionRequestId, access));
   if (path === "/api/connections" && method === "GET") {
     return send(
       (
         await store.query(
-          "SELECT id,name,redirect_uri,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_agent_connections WHERE owner=$1 AND code_used AND expires_at>now() ORDER BY created_at DESC",
+          "SELECT id,name,device_name,mcp_verified_at,redirect_uri,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_agent_connections WHERE owner=$1 AND code_used AND expires_at>now() ORDER BY created_at DESC LIMIT 20",
           [owner],
         )
       ).rows,
