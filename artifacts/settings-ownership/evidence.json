@@ -100,7 +100,7 @@
     "contracts": "node test/product-contract-browser.ts",
     "deferredViews": "node test/deferred-browser.ts",
     "modelCatalog": "node test/model-selection-browser.ts",
-    "hostedCustomer": "LUX_TEST_DATABASE_URL=<disposable PostgreSQL 17 database> LUX_TEST_CASE=customer node test/hosted-browser.ts"
+    "hostedCustomer": "LUX_TEST_DATABASE_URL=<disposable PostgreSQL 17 database> LUX_TEST_CASE='{\"journey\":\"customer\"}' node test/hosted-browser.ts"
   },
   "verificationResult": "passed",
   "hostedEnvironment": "Production Next.js build, disposable PostgreSQL 17.12, synthetic Clerk/provider fixtures. Customer journey only."
