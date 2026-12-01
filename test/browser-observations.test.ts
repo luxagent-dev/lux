@@ -129,6 +129,9 @@ test(
       env: {
         PATH: process.env.PATH!,
         HOME: process.env.HOME!,
+        ...(process.env.PLAYWRIGHT_BROWSERS_PATH
+          ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }
+          : {}),
         LUX_BROWSER_RUN_ID: queued.id,
         LUX_LOCAL_RUN_DIRECTORY: directory,
         LUX_BROWSER_OUTPUT_DIR: join(directory, "outputs"),
