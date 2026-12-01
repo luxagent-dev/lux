@@ -7,6 +7,7 @@ import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { scheduleDue } from "../src/schedule.ts";
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 const output = "test-results/agent-organization";
 await mkdir(output, { recursive: true });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
@@ -169,15 +170,31 @@ try {
           assert(app.store.get("agent", agents[2]!.id).nextRunAt! > Date.now());
           await choose("Agent view", "Active");
           await action("Beta account recovery", "Delete");
+          await page.getByRole("alertdialog").waitFor();
           const confirmationReport = await checkPage(page, policy);
+          const contrastProof = await reviewUnmeasuredContrast(
+            page,
+            confirmationReport.findings,
+          );
+          await page.screenshot({
+            path: `${output}/${boundedHistory ? "bounded" : "local"}-${width}-${colorScheme}-delete-confirmation.png`,
+            fullPage: true,
+          });
           reports.push({
             boundedHistory,
             width,
             colorScheme,
             state: "delete confirmation",
             ...confirmationReport,
+            contrastProof,
           });
-          assert.deepEqual(confirmationReport.findings, []);
+          const proved = new Set(contrastProof.map((proof) => proof.selector));
+          assert.deepEqual(
+            confirmationReport.findings.filter(
+              (finding) => !proved.has(finding.selector),
+            ),
+            [],
+          );
           await page
             .getByRole("alertdialog")
             .getByRole("button", { name: "Delete agent", exact: true })

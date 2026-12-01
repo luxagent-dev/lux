@@ -7,6 +7,7 @@ import { chromium, type Page } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { checkPage } from "./ui-audit.ts";
+import { verifyMobileSettings } from "./mobile-settings-journey.ts";
 
 // Runs and All findings are destinations, so they belong in the main
 // navigation on desktop and in the mobile menu, not in Settings.
@@ -23,7 +24,8 @@ await mkdir(output, { recursive: true });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipts: unknown[] = [];
 // Only the navigation surfaces are in scope; other page findings are recorded.
-const navigation = ".lux-sidebar, [role=menu], .mobile-menu";
+const navigation =
+  ".lux-sidebar, [role=menu], .mobile-menu, .mobile-settings-dialog";
 const audit = async (page: Page, state: string, width: number) => {
   const report = await checkPage(page, policy);
   const inScope = await page.evaluate(
@@ -136,8 +138,12 @@ try {
     await nav.getByRole("button", { name: "More", exact: true }).count(),
     0,
   );
-  for (const name of ["Fixes", "Agents", "Reviews", "Command", "Settings"])
+  for (const name of ["Fixes", "Agents", "Reviews", "Settings"])
     await nav.getByRole("button", { name, exact: true }).waitFor();
+  assert.equal(
+    await nav.getByRole("button", { name: "Command", exact: true }).count(),
+    0,
+  );
   await audit(mobile, "mobile-navigation", 390);
   await mobile.getByRole("link", { name: "All findings", exact: true }).click();
   await mobile
@@ -147,7 +153,7 @@ try {
   await mobile.getByRole("link", { name: "Runs", exact: true }).click();
   await mobile.getByRole("heading", { name: "Runs", exact: true }).waitFor();
   await nav.getByRole("button", { name: "Settings", exact: true }).click();
-  const panel = nav.locator(".mobile-menu-panel");
+  const panel = mobile.locator(".mobile-menu-panel");
   await panel.getByRole("heading", { name: "Settings", exact: true }).waitFor();
   await audit(mobile, "mobile-settings", 390);
   for (const name of ["Run history", "All findings"])
@@ -155,6 +161,9 @@ try {
       await panel.getByRole("button", { name, exact: true }).count(),
       0,
     );
+  await mobile.close();
+  await desktop.close();
+  receipts.push(...(await verifyMobileSettings(browser, app.origin, output)));
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
