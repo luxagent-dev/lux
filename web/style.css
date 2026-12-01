@@ -4138,6 +4138,12 @@ textarea,
 .fix-feed-page .page-shell {
   max-width: 1168px;
 }
+.fix-feed-page .page-top {
+  align-items: center;
+}
+.fix-feed-page .page-top h1 {
+  margin-bottom: 0;
+}
 .bug-feed {
   max-width: none;
 }
@@ -4371,6 +4377,9 @@ textarea,
   display: none;
 }
 @media (max-width: 900px) {
+  .fix-feed-page .page-top .primary-action {
+    min-height: 44px;
+  }
   .fix-feed-toolbar {
     flex-direction: column;
     align-items: stretch;
