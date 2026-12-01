@@ -65,6 +65,17 @@ export function imageRepository(kind) {
   assert.match(process.env.FLY_APP || "", /^[a-z0-9-]+$/);
   return `registry.fly.io/${process.env.FLY_APP}`;
 }
+export function dependencyCacheHit(result) {
+  if (result === null) return false;
+  if (result.status === 0) return true;
+  const error =
+    result.error?.message || result.stderr || "Unknown Podman error";
+  assert(
+    /manifest unknown|manifest.*not found|name unknown|404/i.test(error),
+    `Worker dependency lookup failed; refusing an unverified cache fallback. ${error.slice(-1500)}`,
+  );
+  return false;
+}
 export function obsoleteWorkerImages(
   versions,
   protectedDigests,
@@ -181,18 +192,11 @@ export async function buildImage(kind) {
           ? null
           : spawnSync(
               "podman",
-              ["manifest", "inspect", "--authfile", authfile, dependencyTag],
+              ["pull", "--authfile", authfile, dependencyTag],
               { encoding: "utf8" },
             );
-      if (result?.status === 0) cacheHit = true;
-      else {
-        assert(
-          /manifest unknown|manifest.*not found|name unknown|404/i.test(
-            result?.stderr ||
-              "manifest unknown: requested cold dependency build",
-          ),
-          "Worker dependency lookup failed; refusing an unverified cache fallback.",
-        );
+      cacheHit = dependencyCacheHit(result);
+      if (!cacheHit) {
         command([
           "build",
           "--authfile",
@@ -217,11 +221,11 @@ export async function buildImage(kind) {
           join(directory, "dependency-digest"),
           dependencyTag,
         ]);
+        command(["pull", "--authfile", authfile, dependencyTag]);
       }
       // Pin the dependency manifest itself. A mutable cache tag is never the
       // worker artifact, and each candidate copies its complete fresh source.
       // RepoDigests supplies the registry's canonical manifest digest.
-      command(["pull", "--authfile", authfile, dependencyTag]);
       const [dependency] = JSON.parse(
         command(["image", "inspect", dependencyTag]),
       );

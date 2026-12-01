@@ -2,7 +2,28 @@
 // or a receipt from another integration attempt is reused for a release.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateImageReceipt } from "../scripts/ci-images.mjs";
+import {
+  validateImageReceipt,
+  dependencyCacheHit,
+} from "../scripts/ci-images.mjs";
+
+test("dependency lookup accepts a pulled image and rebuilds only a missing manifest", () => {
+  assert.equal(dependencyCacheHit(null), false);
+  assert.equal(dependencyCacheHit({ status: 0, stderr: "" }), true);
+  assert.equal(
+    dependencyCacheHit({ status: 125, stderr: "manifest unknown: not found" }),
+    false,
+  );
+  for (const stderr of [
+    "unauthorized",
+    "TLS handshake timeout",
+    "connection refused",
+  ])
+    assert.throws(
+      () => dependencyCacheHit({ status: 125, stderr }),
+      /lookup failed/,
+    );
+});
 
 test("image handoff accepts only an immutable digest bound to this exact build", () => {
   const identity = {

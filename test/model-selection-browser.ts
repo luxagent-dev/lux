@@ -354,6 +354,11 @@ try {
   if (findings.length)
     throw new AggregateError(findings, "Model UI findings remain.");
 } finally {
+  // Polling may leave an intercepted state request in flight after the last
+  // assertion. Drain its handler before closing the page it continues on.
+  for (const context of browser.contexts())
+    for (const page of context.pages())
+      await page.unrouteAll({ behavior: "wait" });
   await browser.close();
   await app.close();
   await rm(directory, { recursive: true, force: true });
