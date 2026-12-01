@@ -52,7 +52,25 @@ export function workerDependencyInputs(sha, cwd = process.cwd()) {
   );
   for (const path of ["Dockerfile.worker", "package.json", "bun.lock"])
     assert(entries.includes(`\t${path}\n`), `Missing worker input ${path}.`);
-  return createHash("sha256").update(entries).digest("hex");
+  const manifest = JSON.parse(
+    execute("git", ["show", `${sha}:package.json`], { cwd }),
+  );
+  // This install ignores lifecycle scripts and the worker starts Node directly.
+  // UI test commands cannot change dependencies. The current manifest is copied
+  // into the rebased image below so even those commands never remain stale.
+  // Only this audited dependency-only Dockerfile.worker may ignore scripts.
+  // Any recipe edit retains the full manifest until its behavior is reviewed.
+  // Match bytes rather than partially interpreting Dockerfile or shell syntax.
+  if (
+    createHash("sha256").update(recipe).digest("hex") ===
+    "7a1bb13cfe92f76febc05d4d7c5075f42b0fb06ae006bf0947de9c48c14e3981"
+  )
+    delete manifest.scripts;
+  return createHash("sha256")
+    .update(entries.replace(/^.*\tpackage\.json\n/m, ""))
+    .update("\npackage.json:")
+    .update(JSON.stringify(manifest))
+    .digest("hex");
 }
 export async function validateWorkerCache(
   { receipt, verification, budget },
@@ -273,7 +291,7 @@ async function loadWorkerCache(tag) {
   const recipe = resolve(directory, "Containerfile");
   await writeFile(
     recipe,
-    `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY src /app/src\nUSER node\n`,
+    `FROM ${image.Id}\nUSER root\nRUN node -e 'require("node:fs").rmSync("/app/src",{recursive:true})'\nCOPY package.json /app/package.json\nCOPY src /app/src\nUSER node\n`,
   );
   execute(
     engine,
