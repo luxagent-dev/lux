@@ -236,6 +236,18 @@ if (["controller", "schedule"].includes(mode)) {
       "true",
       "Scheduled releases are not enabled.",
     );
+    // A previous completion may not have been processed yet. Reconcile its
+    // durable state before deciding whether this request must wait.
+    if (
+      state.entries.some(
+        (entry) =>
+          ["testing", "merging"].includes(entry.phase) &&
+          (!queue.batchOnly || entry.devSha),
+      )
+    )
+      await queue.advance({
+        held: process.env.QUEUE_PRODUCTION_HOLD === "true",
+      });
     const scheduled = process.env.GITHUB_EVENT_NAME === "schedule";
     const validateWhileHeld = process.env.BATCH_VALIDATE_WHILE_HELD === "true";
     const selected =
