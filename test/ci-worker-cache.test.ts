@@ -94,6 +94,29 @@ test("worker dependency reuse rejects changed recipes, manifests and archives", 
       "current source replaces old source",
     );
     assert.equal(workerDependencyInputs(commit(), root), inputs);
+    await writeFile(
+      join(root, "Dockerfile.worker"),
+      recipe.replace(
+        "COPY src ./src",
+        "RUN npm --prefix /app run prepare-sdk\nCOPY src ./src",
+      ),
+    );
+    const consumingScripts = workerDependencyInputs(commit(), root);
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        ...manifest,
+        scripts: { test: "changed", "prepare-sdk": "new build behavior" },
+      }),
+    );
+    assert.notEqual(
+      workerDependencyInputs(commit(), root),
+      consumingScripts,
+      "Commands with package-manager options still consume scripts",
+    );
+    await writeFile(join(root, "Dockerfile.worker"), recipe);
+    await writeFile(join(root, "package.json"), contents("package.json"));
+    assert.equal(workerDependencyInputs(commit(), root), inputs);
     const archive = join(root, "worker.oci");
     await writeFile(archive, "immutable image");
     const receipt = {

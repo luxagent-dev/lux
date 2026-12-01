@@ -58,11 +58,21 @@ export function workerDependencyInputs(sha, cwd = process.cwd()) {
   // This install ignores lifecycle scripts and the worker starts Node directly.
   // UI test commands cannot change dependencies. The current manifest is copied
   // into the rebased image below so even those commands never remain stale.
+  const scriptIndependentCommands = new Set([
+    "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ffmpeg && rm -rf /var/lib/apt/lists/*",
+    "RUN bun install --frozen-lockfile --production --ignore-scripts && rm -rf /root/.bun/install/cache",
+    "RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*",
+  ]);
+  const commands = recipe
+    .replace(/\\\r?\n/g, " ")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line.startsWith("RUN "));
+  // Unknown build commands retain the complete manifest. Do not try to infer
+  // whether an arbitrary shell command can consume a package script.
   if (
-    recipe.includes(
-      "bun install --frozen-lockfile --production --ignore-scripts",
-    ) &&
-    !/\b(?:bun|npm|pnpm|yarn)\s+(?:run|exec|test)\b/.test(recipe)
+    commands.length === 3 &&
+    commands.every((command) => scriptIndependentCommands.has(command))
   )
     delete manifest.scripts;
   return createHash("sha256")
