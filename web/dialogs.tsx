@@ -827,6 +827,7 @@ export function WorkspaceDialog({
   const [concurrent, setConcurrent] = useState("");
   const [minutes, setMinutes] = useState("");
   const [retentionDays, setRetentionDays] = useState("30");
+  const [limitsPhase, setLimitsPhase] = useState<"idle" | "saving">("idle");
   const [defaultModel, setDefaultModel] = useState<ModelId>(
     (state.defaultModel as ModelId | undefined) || DEFAULT_MODEL,
   );
@@ -852,6 +853,10 @@ export function WorkspaceDialog({
   }, [load]);
   const saveLimits = async (event: FormEvent) => {
     event.preventDefault();
+    if (limitsPhase === "saving") return;
+    // Idle -> saving -> idle after the saved account and workspace reload.
+    // Keep edits locked until both finish so a stale reload cannot erase them.
+    setLimitsPhase("saving");
     setError("");
     try {
       await request("/api/account", "PUT", {
@@ -865,6 +870,8 @@ export function WorkspaceDialog({
       setError(
         cause instanceof Error ? cause.message : "Could not save usage limits.",
       );
+    } finally {
+      setLimitsPhase("idle");
     }
   };
   const saveRetention = async (event: FormEvent) => {
@@ -951,6 +958,7 @@ export function WorkspaceDialog({
         {state.hosted ? (
           <form
             id="workspace-form"
+            aria-busy={limitsPhase === "saving"}
             onSubmit={(event) => void saveLimits(event)}
           >
             <h3>Usage limits</h3>
@@ -962,6 +970,7 @@ export function WorkspaceDialog({
             <div className="field-row">
               <Input
                 id="account-concurrent"
+                disabled={limitsPhase === "saving"}
                 label="Concurrent runs"
                 type="number"
                 min={1}
@@ -972,6 +981,7 @@ export function WorkspaceDialog({
               />
               <Input
                 id="account-minutes"
+                disabled={limitsPhase === "saving"}
                 label="Monthly minutes"
                 type="number"
                 min={1}
@@ -987,7 +997,9 @@ export function WorkspaceDialog({
               {account?.allowance.concurrent_runs || 2} concurrent runs. Ask the
               operator for a higher allowance.
             </p>
-            <Button type="submit">Save limits</Button>
+            <Button type="submit" disabled={limitsPhase === "saving"}>
+              Save limits
+            </Button>
           </form>
         ) : null}
         {state.hosted ? (

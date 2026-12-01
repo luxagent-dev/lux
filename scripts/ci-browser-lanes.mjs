@@ -1,4 +1,4 @@
-// These independent review fixtures fit the unit job's measured spare capacity.
+// Independent fixtures share the existing jobs' measured spare capacity.
 // Both schedulers use this inventory so delegated files have one required owner.
 export const unitBrowserFiles = [
   "test/review-browser.ts",
@@ -6,4 +6,11 @@ export const unitBrowserFiles = [
   "test/portrait-browser.ts",
   "test/review-responsive-browser.ts",
   "test/run-review-browser.ts",
+];
+export const runtimeBrowserFiles = [
+  "test/model-selection-browser.ts",
+  "test/usage-browser.ts",
+  "test/browser-check.ts",
+  "test/agent-organization-browser.ts",
+  "test/compact-agents-browser.ts",
 ];
