@@ -75,7 +75,7 @@ try {
         }),
       );
     const rules = api("/rules/branches/dev");
-    for (let poll = 0; poll < 60; poll++) {
+    for (let poll = 0; poll < 120; poll++) {
       const checks = api(
         `/commits/${process.env.CI_HEAD_SHA}/check-runs?per_page=100`,
       ).check_runs;
@@ -91,7 +91,7 @@ try {
         break;
       if ((Date.now() - Date.parse(startedAt)) / 1000 >= budget.maximumSeconds)
         break;
-      await setTimeout(2000);
+      await setTimeout(1000);
     }
     if (receipt.externalChecks.some((check) => check.state !== "passed"))
       correctnessPassed = false;
