@@ -64,6 +64,7 @@ export async function materializeDeployableOutput(
   const root = resolve(output, "../..");
   const configs = [];
   const copied = new Set();
+  const resolvedSources = new Map();
   const copyRuntime = async (source, destination, ancestors = []) => {
     const original = await realpath(source);
     assert(inside(root, original), "Runtime file escapes the build workspace.");
@@ -105,7 +106,9 @@ export async function materializeDeployableOutput(
     for (const [target, source] of Object.entries(config.filePathMap)) {
       safeRuntimePath(target);
       safeRuntimePath(source);
-      const original = await realpath(resolve(root, source));
+      const original =
+        resolvedSources.get(source) || (await realpath(resolve(root, source)));
+      resolvedSources.set(source, original);
       assert(
         inside(root, original),
         "Runtime file escapes the build workspace.",
@@ -125,6 +128,7 @@ export async function outputHash(directory = ".vercel/output", nodeMajor) {
   const hash = createHash("sha256");
   const output = await realpath(directory);
   const root = resolve(output, "../..");
+  const checkedReferences = new Set();
   const visit = async (folder, relative, ancestors) => {
     const actual = await realpath(folder);
     assert(
@@ -149,10 +153,12 @@ export async function outputHash(directory = ".vercel/output", nodeMajor) {
           )) {
             safeRuntimePath(target);
             safeRuntimePath(source);
+            if (checkedReferences.has(source)) continue;
             assert(
               inside(output, resolve(root, source)),
               "Runtime reference is outside the deployable output.",
             );
+            checkedReferences.add(source);
             assert(
               inside(output, await realpath(resolve(root, source))),
               "Runtime reference escapes deployable output.",
