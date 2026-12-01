@@ -5,6 +5,7 @@ import type { Page } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { MODEL_IDS } from "../src/models.ts";
+import { Runner } from "../src/runner.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
@@ -34,6 +35,9 @@ export async function verifyModelCommands(page: Page, store: PostgresStore) {
     )
   ).rows[0].settings;
   const receipts: unknown[] = [];
+  const run = await new Runner(store).startRun(agent.id);
+  await store.update("run", run.id, { state: "blocked" });
+  const originalRun = await store.get("run", run.id);
   const audit = async (name: string) => {
     const report = await checkPage(page, policy);
     // The modal can prevent automatic background measurement on wrapped text.
@@ -96,6 +100,7 @@ export async function verifyModelCommands(page: Page, store: PostgresStore) {
         assert.equal(changed.model, "claude-sonnet-5-5");
         assert.equal(changed.maxMinutes, 3);
         assert.equal(changed.maxCostCents, 25);
+        assert.deepEqual(await store.get("run", run.id), originalRun);
         await audit(`${width}-${colorScheme}-agent-model`);
         await execute(
           "default-model gemini-4-hydrogen",
@@ -151,6 +156,7 @@ export async function verifyModelCommands(page: Page, store: PostgresStore) {
             "LUX_TEST_DATABASE_URL=<disposable database> node test/hosted-browser.ts",
           paidCalls: 0,
           models: MODEL_IDS.length,
+          modelChangedDuringBlockedRun: true,
           receipts,
         },
         null,
@@ -164,7 +170,7 @@ export async function verifyModelCommands(page: Page, store: PostgresStore) {
     );
     await store.query("DELETE FROM lux_records WHERE owner=$1 AND id=ANY($2)", [
       store.owner,
-      [agent.id, project.id],
+      [agent.id, project.id, run.id],
     ]);
     await page.evaluate(() => {
       document.documentElement.dataset.mode = "dark";
