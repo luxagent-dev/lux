@@ -89,6 +89,19 @@ export function validateReleaseReceipts(release, receipt, acceptance) {
   }
   assert.equal(receipt.promoted, true);
   assert.equal(receipt.canonicalVerified, true);
+  if (release.liveAcceptance === false) {
+    assert.equal(
+      acceptance,
+      undefined,
+      "Deployment-only release has paid acceptance evidence.",
+    );
+    assert.equal(receipt.canonicalURL, "https://luxagent.dev");
+    assert.equal(receipt.canonicalStatus, 200);
+    assert(receipt.canonicalProjectId);
+    assert(receipt.deploymentId);
+    assert.equal(receipt.canonicalDeploymentId, receipt.deploymentId);
+    return;
+  }
   assert.equal(acceptance.sha, release.sha);
   for (const key of [
     "passed",
