@@ -45,7 +45,7 @@ try {
       page.setDefaultTimeout(15000);
       await page.goto(app.origin);
       await page
-        .getByRole("button", { name: "Command", exact: true })
+        .getByRole("button", { name: "Settings", exact: true })
         .waitFor();
       const openSettings = async () => {
         await page
@@ -92,7 +92,7 @@ try {
       assert.equal(new URL(page.url()).pathname, "/admin");
       await page.goto(app.origin);
       await page
-        .getByRole("button", { name: "Command", exact: true })
+        .getByRole("button", { name: "Settings", exact: true })
         .waitFor();
       await openSettings();
       const tokens =
@@ -119,7 +119,7 @@ try {
       operator = false;
       await page.reload();
       await page
-        .getByRole("button", { name: "Command", exact: true })
+        .getByRole("button", { name: "Settings", exact: true })
         .waitFor();
       await openSettings();
       assert.equal(await page.getByText("Admin", { exact: true }).count(), 0);

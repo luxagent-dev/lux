@@ -1,7 +1,8 @@
 import { ensure, loginCredentialsSchema } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
-import { runCleanup } from "./customer-lifecycle.ts";
+import { runsCleanup } from "./customer-lifecycle.ts";
+import type { Run } from "./domain.ts";
 
 export const LOGIN_CREDENTIAL = "login";
 
@@ -41,15 +42,19 @@ export async function saveLogin(
       "Stop this project's runs and wait for worker cleanup before changing its login credentials.",
       409,
     );
-    for (const run of (await store.list("run")).filter(
-      (run) => run.snapshot.project.id === projectId,
-    )) {
-      ensure(
-        (await runCleanup(store, run.id)).cleanupComplete,
-        "Finish resource and session cleanup before changing login credentials.",
-        409,
-      );
-    }
+    const runs = (
+      await store.query(
+        "SELECT data FROM lux_records WHERE owner=$1 AND kind='run' AND data#>>'{snapshot,project,id}'=$2",
+        [store.owner, projectId],
+      )
+    ).rows.map(({ data }) => data as Run);
+    ensure(
+      (await runsCleanup(store, runs)).every(
+        (report) => report.cleanupComplete,
+      ),
+      "Finish resource and session cleanup before changing login credentials.",
+      409,
+    );
     if (login)
       await store.query(
         "INSERT INTO lux_secrets VALUES($1,$2,$3,$4) ON CONFLICT(owner,project_id,name) DO UPDATE SET value=EXCLUDED.value",

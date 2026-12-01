@@ -67,6 +67,11 @@
   ],
   "exceptions": [
     {
+      "selector": ".fix-feed-filters [role=\"combobox\"] > span:first-child",
+      "rules": ["content-clipping"],
+      "reason": "Selected site names intentionally use ellipsis to keep the site picker beside search. The full name remains available in the site menu. Browser checks cover long names, preserved search text, and non-overlapping controls at 320px, 390px, and desktop widths."
+    },
+    {
       "selector": ".review-heading .truncated-text-label",
       "rules": ["content-clipping"],
       "reason": "The requested review title and PR link use ellipsis. Hover and keyboard focus show the full text, with Escape dismissal and viewport bounds checked by the review browser tests."

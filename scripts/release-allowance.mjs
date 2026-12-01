@@ -22,14 +22,16 @@ export function requireAcceptanceAllowance(
 }
 
 // Admission is derived from operator configuration, never a second stored flag.
-// Held -> ready only when the hold is cleared and an allowance is configured.
-/** @param {{QUEUE_PRODUCTION_HOLD?:string,QUEUE_ACCEPTANCE_ALLOWANCE_CENTS?:string}} env */
+// Held -> ready when the hold clears and paid acceptance is disabled or funded.
+/** @param {{QUEUE_PRODUCTION_HOLD?:string,QUEUE_ACCEPTANCE_ALLOWANCE_CENTS?:string,QUEUE_LIVE_ACCEPTANCE_ENABLED?:string}} env */
 export function releaseAdmission(env = process.env) {
   if (env.QUEUE_PRODUCTION_HOLD === "true")
     return {
       state: "held",
       reason: "Production is on hold (QUEUE_PRODUCTION_HOLD=true).",
     };
+  if (env.QUEUE_LIVE_ACCEPTANCE_ENABLED === "false")
+    return { state: "ready", liveAcceptance: false };
   try {
     return {
       state: "ready",
@@ -53,6 +55,14 @@ export function batchAcceptanceUsedMicros(state) {
     state.deployed,
   ]) {
     if (!release?.devSha) continue;
+    if (release.liveAcceptance === false) {
+      assert.equal(release.acceptanceReservedMicros, 0);
+      assert(
+        !release.acceptance,
+        "Deployment-only releases cannot contain paid evidence.",
+      );
+      continue;
+    }
     const reserved =
       release.acceptanceReservedMicros ?? legacyAcceptanceRunLimitMicros;
     assert(
@@ -137,10 +147,11 @@ export function batchAcceptanceUsedMicros(state) {
   return total;
 }
 
-/** @param {{QUEUE_PRODUCTION_HOLD?:string,QUEUE_ACCEPTANCE_ALLOWANCE_CENTS?:string}} env */
+/** @param {{QUEUE_PRODUCTION_HOLD?:string,QUEUE_ACCEPTANCE_ALLOWANCE_CENTS?:string,QUEUE_LIVE_ACCEPTANCE_ENABLED?:string}} env */
 export function batchReleaseAdmission(state, env = process.env) {
   const admission = releaseAdmission(env);
-  if (admission.state === "held") return admission;
+  if (admission.state === "held" || admission.liveAcceptance === false)
+    return admission;
   const approvedMicros = admission.allowanceCents * 10000;
   assert(Number.isSafeInteger(approvedMicros));
   const usedMicros = batchAcceptanceUsedMicros(state);

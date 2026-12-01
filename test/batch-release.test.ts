@@ -278,6 +278,34 @@ test("production selection waits for a checked batch and selects its artifact", 
   assert.equal(state.entries[0].phase, "merged");
 });
 
+test("deployment-only selection pins the mode with no paid reservation across retries", async () => {
+  const state: any = emptyState();
+  state.entries.push({
+    number: 1,
+    head: "batch",
+    devSha: "batch",
+    phase: "merged",
+    candidate: { sha: "checked", tree: "tree" },
+    mainSha: "main",
+    integrationRunId: 2,
+  });
+  const cloud = { save: async () => {} };
+  const queue = new Queue(cloud, state, {
+    batchOnly: true,
+    liveAcceptance: false,
+  });
+  const release = await queue.selectRelease("owner");
+  assert.equal(release?.liveAcceptance, false);
+  assert.equal(release?.acceptanceReservedMicros, 0);
+  assert.equal(
+    await new Queue(cloud, state, {
+      batchOnly: true,
+      liveAcceptance: true,
+    }).selectRelease("owner"),
+    release,
+  );
+});
+
 test("an unexpected integration tree fails before CI is dispatched", async () => {
   const state: any = emptyState();
   let dispatched = false;
