@@ -476,7 +476,7 @@ export function OpenAISettingsDialog({
               : selected
                 ? selected.validated
                   ? selected.isDefault
-                    ? "Default billing account."
+                    ? undefined
                     : "Key validated."
                   : "Your saved key needs validation."
                 : `No ${PROVIDERS[provider]} key selected.`

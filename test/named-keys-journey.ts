@@ -170,8 +170,9 @@ export async function verifyNamedKeys({
         .getByRole("button", { name: "Use as default", exact: true })
         .click();
       await page
-        .getByText("Default billing account.", { exact: true })
-        .waitFor();
+        .getByLabel("Saved key", { exact: true })
+        .getByRole("option", { name: "Acme production (default)", exact: true })
+        .waitFor({ state: "attached" });
       await page.getByLabel("Key name", { exact: true }).fill("Acme workspace");
       await page
         .getByRole("button", { name: "Save name", exact: true })
