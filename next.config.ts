@@ -7,6 +7,7 @@ const config: NextConfig = {
     "/*": ["./dist/native-browser.cjs"],
     "/api/release/migrate": ["./migrations/*.sql"],
   },
+  outputFileTracingExcludes: { "/*": ["./.env*", "./test-results/**"] },
   // Missing keys must not provision an unclaimed Clerk application.
   env: {
     NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: "true",
