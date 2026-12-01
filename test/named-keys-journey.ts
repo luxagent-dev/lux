@@ -1,3 +1,4 @@
+import { caseValues } from "../scripts/test-cases.mjs";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // Real browser -> Next/Clerk -> customer API -> PostgreSQL; only vendor HTTP is
 // synthetic. Exercises named-key management, agent choice and a temporary run choice.
@@ -25,12 +26,20 @@ export async function verifyNamedKeys({
   );
   const policy = JSON.parse(await readFile("ui-policy.json", "utf8")),
     receipts: unknown[] = [];
-  for (const [provider, model, label] of [
+  const providers = [
     ["openai", "gpt-6-luna", "OpenAI"],
     ["anthropic", "claude-sonnet-5-5", "Anthropic"],
     ["google", "gemini-4-hydrogen", "Google"],
-  ] as const)
-    for (const width of [390, 1440]) {
+  ] as const;
+  const selectedProviders = caseValues(
+    "provider",
+    providers.map((value) => value[0]),
+  );
+  const widths = caseValues("width", [390, 1440]);
+  for (const [provider, model, label] of providers.filter((value) =>
+    selectedProviders.includes(value[0]),
+  ))
+    for (const width of widths) {
       const user = "user_named_" + randomUUID(),
         owner = "clerk:" + user,
         ctx = await context(user);
@@ -362,7 +371,12 @@ export async function verifyNamedKeys({
       await ctx.close();
       lifecycles++;
     }
-  assert.equal(receipts.length, 62);
+  assert.equal(lifecycles, selectedProviders.length * widths.length);
+  assert.equal(
+    receipts.length,
+    lifecycles * 10 +
+      (selectedProviders.includes("openai") && widths.includes(1440) ? 2 : 0),
+  );
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

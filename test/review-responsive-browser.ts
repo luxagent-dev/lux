@@ -1,5 +1,5 @@
+import { copyMediaFixture } from "./media-fixture.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,19 +9,7 @@ import { checkPage } from "./ui-audit.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-review-responsive-"));
 const output = "test-results/review-responsive";
 await mkdir(output, { recursive: true });
-execFileSync("ffmpeg", [
-  "-hide_banner",
-  "-loglevel",
-  "error",
-  "-f",
-  "lavfi",
-  "-i",
-  "color=c=0x28485a:s=1280x900",
-  "-frames:v",
-  "1",
-  "-y",
-  join(directory, "example.png"),
-]);
+await copyMediaFixture("responsive.png", join(directory, "example.png"));
 const app = await portraitPreview(directory, directory);
 const browser = await chromium.launch();
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));

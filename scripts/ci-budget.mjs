@@ -8,28 +8,32 @@ const mode = process.argv[2] || "integration";
 const budgets = JSON.parse(
   readFileSync(new URL("ci-budgets.json", import.meta.url), "utf8"),
 );
-const budget = budgets[mode];
 assert(Object.hasOwn(budgets, mode), "Choose dev, integration, or production.");
-const timingWarningUntil =
-  process.env.LUX_CI_TIMING_WARNING_UNTIL ?? budget.timingWarningUntil;
-assert(
-  timingWarningUntil === undefined ||
-    Number.isFinite(Date.parse(timingWarningUntil)),
-  "A timing exception needs a valid expiry.",
-);
-const timingEnforced =
-  mode === "production" ||
-  timingWarningUntil === undefined ||
-  Date.now() >= Date.parse(timingWarningUntil);
+function timingPolicy(budget) {
+  assert(Number.isFinite(budget.maximumSeconds) && budget.maximumSeconds > 0);
+  const timingWarningUntil =
+    process.env.LUX_CI_TIMING_WARNING_UNTIL ?? budget.timingWarningUntil;
+  assert(
+    timingWarningUntil === undefined ||
+      Number.isFinite(Date.parse(timingWarningUntil)),
+    "A timing exception needs a valid expiry.",
+  );
+  return {
+    budgetSeconds: budget.maximumSeconds,
+    targetSeconds: budget.targetSeconds,
+    timingWarningUntil: timingWarningUntil ?? null,
+    timingEnforced:
+      mode === "production" ||
+      timingWarningUntil === undefined ||
+      Date.now() >= Date.parse(timingWarningUntil),
+  };
+}
 const receipt = {
   mode,
   runId: Number(process.env.GITHUB_RUN_ID),
-  budgetSeconds: budget.maximumSeconds,
-  targetSeconds: budget.targetSeconds,
+  ...timingPolicy(budgets[mode]),
   checkedAt: new Date(Date.now()).toISOString(),
   passed: false,
-  timingEnforced,
-  timingWarningUntil: timingWarningUntil ?? null,
 };
 try {
   assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
@@ -41,6 +45,46 @@ try {
       { encoding: "utf8", timeout: 15000 },
     ),
   );
+  assert.match(run.head_sha, /^[a-f0-9]{40}$/);
+  const policyFile = JSON.parse(
+    execFileSync(
+      "gh",
+      [
+        "api",
+        `repos/gholtzap/lux/contents/scripts/ci-budgets.json?ref=${run.head_sha}`,
+      ],
+      { encoding: "utf8", timeout: 15000 },
+    ),
+  );
+  assert.equal(policyFile.encoding, "base64");
+  assert(
+    typeof policyFile.content === "string" && policyFile.content.length < 32768,
+  );
+  const workflowBudgets = JSON.parse(
+    Buffer.from(policyFile.content, "base64").toString(),
+  );
+  assert(
+    Object.hasOwn(workflowBudgets, mode),
+    "The running workflow has no timing policy.",
+  );
+  Object.assign(receipt, timingPolicy(workflowBudgets[mode]), {
+    budgetPolicySha: run.head_sha,
+  });
+  // The operator authorized this one legacy workflow to finish the upgrade.
+  // Keep its timing miss visible; functional failures still fail below. This
+  // cannot relax the replacement workflow or the production release deadline.
+  const bootstrap =
+    mode === "integration" && budgets[mode].bootstrapTimingWarning;
+  if (
+    bootstrap &&
+    bootstrap.workflowSha === run.head_sha &&
+    Date.now() < Date.parse(bootstrap.until)
+  )
+    Object.assign(receipt, {
+      timingEnforced: false,
+      timingWarningUntil: bootstrap.until,
+      bootstrapWorkflowSha: bootstrap.workflowSha,
+    });
   let startedAt = run.created_at;
   let sourceSha =
     mode === "dev" ? process.env.CI_HEAD_SHA || run.head_sha : run.head_sha;
@@ -103,8 +147,8 @@ try {
       if (receipt.externalChecks.every((check) => check.state === "passed"))
         break;
       if (
-        timingEnforced &&
-        (Date.now() - Date.parse(startedAt)) / 1000 >= budget.maximumSeconds
+        receipt.timingEnforced &&
+        (Date.now() - Date.parse(startedAt)) / 1000 >= receipt.budgetSeconds
       )
         break;
       await setTimeout(1000);
@@ -124,7 +168,7 @@ try {
     elapsedSeconds,
     correctnessPassed,
     passed:
-      correctnessPassed !== false && elapsedSeconds < budget.maximumSeconds,
+      correctnessPassed !== false && elapsedSeconds < receipt.budgetSeconds,
   });
 } catch (error) {
   receipt.error = error.message;
@@ -138,7 +182,9 @@ try {
   console.log(JSON.stringify(receipt));
 }
 const timingWarning =
-  !timingEnforced && !receipt.error && receipt.correctnessPassed === true;
+  !receipt.timingEnforced &&
+  !receipt.error &&
+  receipt.correctnessPassed === true;
 assert(
   receipt.passed || timingWarning,
   receipt.error ||
@@ -146,5 +192,5 @@ assert(
 );
 if (!receipt.passed && timingWarning)
   console.warn(
-    `Timing budget missed; all required validation passed. Exception expires ${timingWarningUntil}.`,
+    `Timing budget missed; all required validation passed. Exception expires ${receipt.timingWarningUntil}.`,
   );

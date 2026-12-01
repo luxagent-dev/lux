@@ -398,43 +398,47 @@ test("separate runtime, unit and browser jobs retain every required command", as
   assert.equal(failed.receipt.stages.at(-1).state, "failed");
 });
 
-test("production integration requires independent browser and unit jobs plus the checked runtime", async () => {
-  const workflow = parse(
+test("production integration requires every partition before issuing its source receipt", async () => {
+  const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  const suites = workflow.jobs.test.strategy.matrix.include.map(
-    (entry: { suite: string }) => entry.suite,
+  assert.equal(jobs.unit.needs, undefined);
+  assert.equal(jobs.browser.needs, undefined);
+  assert.equal(jobs.hosted.needs, undefined);
+  assert.equal(jobs.hosted.env.LUX_CI_WAIT_FOR_BUILD, "true");
+  assert.equal(jobs.test.needs, undefined);
+  assert.equal(jobs.test.env.LUX_CI_WAIT_FOR_WORKER, "true");
+  assert.deepEqual(jobs.unit.strategy.matrix.shard, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(
+    jobs.browser.strategy.matrix.shard,
+    [1, 2, 3, 4, 5, 6, 7, 8],
   );
-  assert(suites.includes("runtime"));
-  assert(!suites.includes("unit"));
-  assert.equal(workflow.jobs.test.needs, "prepare");
-  assert.equal(workflow.jobs.unit.needs, undefined);
-  assert.deepEqual(workflow.jobs.unit.strategy.matrix.include, [
-    { suite: "unit", shard: 0 },
-  ]);
-  assert.deepEqual(workflow.jobs.unit.steps, workflow.jobs.test.steps);
-  assert.equal(workflow.jobs.unit.env.LUX_CI_TRACE_LANE, "unit");
-  assert.deepEqual(workflow.jobs.test.strategy.matrix.include, [
-    { suite: "runtime", shard: 0 },
-  ]);
-  assert.equal(workflow.jobs.browser.needs, undefined);
-  assert.deepEqual(workflow.jobs.browser.strategy.matrix.include, [
-    { suite: "browser", shard: 1 },
-  ]);
-  assert.deepEqual(workflow.jobs.browser.steps, workflow.jobs.test.steps);
-  assert.deepEqual(workflow.jobs.browser.env, workflow.jobs.unit.env);
-  assert.equal(workflow.jobs.test.env.LUX_BROWSER_SHARDS, 1);
-  assert.equal(workflow.jobs.unit.env.LUX_CI_REVIEW_CLI_LANE, "unit");
-  const browserParallelism = workflow.jobs.test.steps.find(
-    (step: { name?: string }) => step.name === "Use two isolated browser files",
+  assert.deepEqual(jobs.test.strategy.matrix.shard, [1, 2, 3, 4]);
+  assert.deepEqual(
+    [...jobs.gate.needs].sort(),
+    [
+      "prepare",
+      "unit",
+      "browser",
+      "hosted",
+      "test",
+      "local",
+      "contracts",
+      "images",
+      "security",
+    ].sort(),
   );
-  assert.match(browserParallelism.if, /matrix.suite == 'browser'/);
-  assert.match(browserParallelism.run, /LUX_TEST_CONCURRENCY=2/);
-  const receipts = workflow.jobs.test.steps.find(
-    (step: { name?: string }) =>
-      step.name === "Require payment and cleanup receipts",
+  assert.equal(jobs.gate.if, "always()");
+  assert(
+    jobs.gate.steps.some(
+      (step: any) => step.run === "node scripts/ci-partitions.mjs verify",
+    ),
   );
-  assert.match(receipts.if, /matrix.suite == 'unit'/);
+  assert(
+    jobs.prepare.steps.some(
+      (step: any) => step.run === "node scripts/ci-release-contract.mjs",
+    ),
+  );
 });
 
 test("manual main validation cannot check another branch or bypass queued candidate admission", async () => {

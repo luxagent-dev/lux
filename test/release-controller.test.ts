@@ -78,6 +78,7 @@ test("the protected controller reconciles success, blocks unknown cleanup, and r
           env: {
             ...process.env,
             GITHUB_ACTIONS: "true",
+            GITHUB_EVENT_NAME: "workflow_dispatch",
             GITHUB_REPOSITORY: "gholtzap/lux",
             GITHUB_REF: "refs/heads/main",
             GITHUB_EVENT_PATH: join(dir, "event.json"),

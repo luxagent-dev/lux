@@ -99,6 +99,7 @@ async function run(
     browser?: string;
     repairFails?: boolean;
     browserOnly?: boolean;
+    containerOnly?: boolean;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-tools-"));
@@ -142,7 +143,11 @@ async function run(
       "/bin/bash",
       [
         resolve("scripts/ci-browser-tools.sh"),
-        ...(options.browserOnly ? ["browser"] : []),
+        ...(options.browserOnly
+          ? ["browser"]
+          : options.containerOnly
+            ? ["container"]
+            : []),
       ],
       {
         env: {
@@ -199,4 +204,12 @@ test("browser-only jobs do not install container networking tools", async () => 
   const result = await run({ missing: true, browserOnly: true });
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.calls, /apt-get.*(passt|podman|slirp)/);
+});
+
+// Image builders require Podman and networking, but no host-side browser.
+test("container-only setup preserves required tools without installing Chromium", async () => {
+  const result = await run({ missing: true, containerOnly: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.calls, /install.*passt/);
+  assert.doesNotMatch(result.calls, /playwright|browser|sysctl/);
 });

@@ -1,0 +1,133 @@
+{
+  "command": "node scripts/create-test-media.mjs",
+  "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "fixtures": {
+    "review.mp4": {
+      "input": "color=c=0x28485a:s=640x400:d=2",
+      "sha256": "6d1654baf72a5131ad7850d0b673de85cd98387b4598fd8d3c92a38ff1eb2810",
+      "media": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 640,
+            "height": 400,
+            "pix_fmt": "yuv420p"
+          }
+        ],
+        "format": {
+          "duration": "2.000000"
+        }
+      }
+    },
+    "review.png": {
+      "input": "color=c=0x28485a:s=640x400",
+      "sha256": "f239f55e94544c62f6c7833e8f3f1fd367a876a2aa3d10ad43963581bc22837d",
+      "media": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "png",
+            "width": 640,
+            "height": 400,
+            "pix_fmt": "rgb24"
+          }
+        ],
+        "format": {}
+      }
+    },
+    "portrait.mp4": {
+      "input": "color=c=0x28485a:s=390x844:d=8",
+      "sha256": "543f063ad4383d1b757d1f80be11b3414a3595ee55ddf8358d3615817855beef",
+      "media": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 390,
+            "height": 844,
+            "pix_fmt": "yuv420p"
+          }
+        ],
+        "format": {
+          "duration": "8.000000"
+        }
+      }
+    },
+    "description.mp4": {
+      "input": "color=c=0x28485a:s=1100x620:d=3",
+      "sha256": "e34aa2d04f5f8a5fb9af8c0f0eede866b057f519ffd53b7827285451c87a66b0",
+      "media": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 1100,
+            "height": 620,
+            "pix_fmt": "yuv420p"
+          }
+        ],
+        "format": {
+          "duration": "3.000000"
+        }
+      }
+    },
+    "description.png": {
+      "input": "color=c=0x28485a:s=300x180",
+      "sha256": "6df54e64d312de885580cb047a1a843039301c9eb65d604b3436ef06aed6ed85",
+      "media": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "png",
+            "width": 300,
+            "height": 180,
+            "pix_fmt": "rgb24"
+          }
+        ],
+        "format": {}
+      }
+    },
+    "responsive.png": {
+      "input": "color=c=0x28485a:s=1280x900",
+      "sha256": "4244d05150c3334c2cbba3f3936414e22baa99f0eff5c7ef4db588fe7fadd247",
+      "media": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "png",
+            "width": 1280,
+            "height": 900,
+            "pix_fmt": "rgb24"
+          }
+        ],
+        "format": {}
+      }
+    },
+    "recording.mp4": {
+      "input": "color=c=0x333333:s=480x320:d=2",
+      "sha256": "b1d5a2222bc6be3d83468e26009677e799371a55fd5b543ff647dbaeeb42d6ac",
+      "media": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 480,
+            "height": 320,
+            "pix_fmt": "yuv420p"
+          }
+        ],
+        "format": {
+          "duration": "2.000000"
+        }
+      }
+    }
+  }
+}

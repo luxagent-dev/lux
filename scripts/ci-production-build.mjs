@@ -1,3 +1,4 @@
+import { createArchive } from "./ci-archive.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -60,18 +61,9 @@ export async function reuseProductionBuild() {
 export async function saveProductionBuild({ clerkPublishableKey } = {}) {
   const buildId = (await readFile(".next/BUILD_ID", "utf8")).trim();
   assert(buildId, "Production build is incomplete.");
-  execFileSync(
-    "tar",
-    [
-      "--dereference",
-      "--exclude=.next/cache",
-      "-czf",
-      "next-build.tgz",
-      ".next",
-      "dist",
-    ],
-    { stdio: "inherit" },
-  );
+  await createArchive("next-build.tgz", [".next", "dist"], {
+    exclude: [".next/cache"],
+  });
   await writeFile(
     "next-build.json",
     JSON.stringify(
@@ -110,7 +102,8 @@ async function main() {
     });
     execFileSync("tar", ["-xzf", "next-build.tgz"], { stdio: "inherit" });
     await reuseProductionBuild();
-    await restoreWorkerCache();
+    if (process.env.LUX_CI_IMAGE_REGISTRY !== "true")
+      await restoreWorkerCache();
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
