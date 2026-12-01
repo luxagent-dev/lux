@@ -1,0 +1,25 @@
+{
+  "before": {
+    "commit": "c886f796da72111200917931d69460bf92e1bd06",
+    "version": "before",
+    "viewports": ["390x672", "1440x900"],
+    "theme": "dark",
+    "deviceScaleFactor": 2,
+    "syntheticProductEndpoints": true,
+    "fakeSecret": true,
+    "portraitReason": "The reported defect occurs in a phone-sized dialog.",
+    "command": "LUX_CAPTURE_ROOT=<checkout> LUX_CAPTURE_VERSION=before node /Users/gavinmini/dev/lux-ui-audit-20261201-tokens/implementation/capture.mjs"
+  },
+  "after": {
+    "commit": "3cb9d142423b1c70a402ff5a00eca73c9f5bfd1a",
+    "version": "after",
+    "viewports": ["390x672", "1440x900"],
+    "theme": "dark",
+    "deviceScaleFactor": 2,
+    "syntheticProductEndpoints": true,
+    "fakeSecret": true,
+    "portraitReason": "The reported defect occurs in a phone-sized dialog.",
+    "command": "LUX_CAPTURE_ROOT=<checkout> LUX_CAPTURE_VERSION=after node /Users/gavinmini/dev/lux-ui-audit-20261201-tokens/implementation/capture.mjs"
+  },
+  "scope": "Mobile token management and one-time secret result; synthetic endpoints, fabricated non-secret value. Actual base and implementation builds; no DOM mocks."
+}
