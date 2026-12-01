@@ -27,10 +27,10 @@ export async function migrateStagedDeployment(url, sha) {
   assert.match(token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   const directory = await mkdtemp("test-results/release-identity-");
   try {
-    const config = join(directory, "request.cfg");
+    const headers = join(directory, "headers");
     await writeFile(
-      config,
-      `header = ${JSON.stringify(`Authorization: Bearer ${token}`)}\nheader = "Content-Type: application/json"\ndata = ${JSON.stringify(JSON.stringify({ sha }))}\n`,
+      headers,
+      `Authorization: Bearer ${token}\nContent-Type: application/json\n`,
       { mode: 0o600 },
     );
     const output = execFileSync(
@@ -48,8 +48,10 @@ export async function migrateStagedDeployment(url, sha) {
         "70",
         "--request",
         "POST",
-        "--config",
-        config,
+        "--header",
+        `@${headers}`,
+        "--data",
+        JSON.stringify({ sha }),
       ],
       {
         encoding: "utf8",
