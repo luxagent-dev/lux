@@ -1,0 +1,22 @@
+{
+  "source": "c048d987e3205c693d8617374f8bc4061d100bc9",
+  "beforeSource": "f2522bc76a74e16ef5e57280b4af53b142c21635",
+  "viewport": {
+    "width": 390,
+    "height": 844,
+    "deviceScaleFactor": 2
+  },
+  "synthetic": {
+    "application": "Codex",
+    "callback": "http://127.0.0.1:51016",
+    "scopes": [
+      "read",
+      "write",
+      "run",
+      "credentials",
+      "cleanup"
+    ],
+    "billing": "prepaid"
+  },
+  "capture": "Actual React component and production styles in a browser fixture; no live authorization. Portrait captures show the phone layout."
+}
