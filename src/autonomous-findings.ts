@@ -66,17 +66,29 @@ export async function saveAutonomousFindings(
     run.snapshot.project.origin,
     ...(run.snapshot.agent.additionalOrigins ?? []),
   ]);
+  const observations = new Map<
+    string,
+    { runId: string; kind: string; url?: string }
+  >();
   for (const finding of report.findings) {
     for (const id of finding.evidenceIds || []) {
-      const observation = await store.get("evidence", id);
+      let observation = observations.get(id);
+      if (!observation) {
+        const evidence = await store.get("evidence", id);
+        observation = {
+          runId: evidence.runId,
+          kind: evidence.kind,
+          url: evidence.observation.url,
+        };
+        observations.set(id, observation);
+      }
       ensure(
         observation.runId === run.id && observation.kind !== "trace",
         "Finding evidence must be an observation from this run.",
       );
       ensure(
-        observation.observation.url &&
-          new URL(observation.observation.url, run.snapshot.project.origin)
-            .href ===
+        observation.url &&
+          new URL(observation.url, run.snapshot.project.origin).href ===
             new URL(finding.surface, run.snapshot.project.origin).href,
         "Finding evidence is from a different target.",
       );

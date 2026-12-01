@@ -183,16 +183,28 @@ async function create() {
     env: {
       ...process.env,
       LUX_CI_PREBUILD: "true",
-      LUX_DEPLOYMENT_ID: identity.sha,
+      LUX_BUILD_SOURCE_SHA: identity.sha,
+      LUX_DEPLOYMENT_ID: identity.sha.slice(0, 32),
     },
   });
   run("git", ["diff", "--exit-code", "HEAD"]);
-  await saveProductionBuild();
+  const publicConfiguration = parseEnv(
+    await readFile(".vercel/.env.production.local", "utf8"),
+  );
+  const clerkPublishableKey =
+    publicConfiguration.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  assert.match(
+    clerkPublishableKey || "",
+    /^pk_(live|test)_/,
+    "Production Clerk public configuration must be readable.",
+  );
+  await saveProductionBuild({ clerkPublishableKey });
   const next = await json("next-build.json");
   const receipt = {
     ...identity,
     passed: true,
     buildId: next.buildId,
+    publicConfiguration: next.publicConfiguration,
     projectId,
     orgId,
     environment: "production",

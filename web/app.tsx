@@ -1,6 +1,5 @@
 "use client";
 
-import { authUrl } from "../app/auth-redirect";
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
   sortAgents,
@@ -128,7 +127,9 @@ import {
   Disclosure,
   ControlTooltip,
   StatusBadge,
+  SessionNotice,
   RunButton,
+  containTabFocus,
   useInertBackground,
   type RunStartPhase,
   type RunStartProgress,
@@ -228,7 +229,7 @@ const navigationItems = [
   { path: "runs", label: "Runs", icon: ListChecksIcon },
   { path: "findings", label: "All findings", icon: InboxIcon },
 ] as const;
-// The mobile bar holds the working destinations beside Command and Settings. All
+// The mobile bar holds the working destinations beside Settings. All
 // findings is linked from the Fixes page on phones.
 const mobileBarItems = navigationItems.slice(0, 3);
 
@@ -270,6 +271,7 @@ export function Dashboard({
   const notify = (message: string) =>
     setNoticeState({ message, variant: "default" });
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
@@ -299,6 +301,7 @@ export function Dashboard({
   const [keyProvider, setKeyProvider] = useState<ProviderId>("openai");
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
+      if (sessionRef.current === "expired") return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
           return;
@@ -334,7 +337,10 @@ export function Dashboard({
   const csrf = useRef<string | undefined>(initialState?.csrf);
   const stateRevision = useRef<string | undefined>(initialState?.revision);
   const initialRead = useRef(Boolean(initialState || initialError));
-  const signInPending = useRef(false);
+  const [session, setSession] = useState<"ready" | "expired">(
+    initialError === "Sign in to continue." ? "expired" : "ready",
+  );
+  const sessionRef = useRef(session);
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
   );
@@ -349,6 +355,13 @@ export function Dashboard({
       data?: unknown,
       headers?: Record<string, string>,
     ) => {
+      // Ready + 401 -> expired. Expired requests stay local until sign-in
+      // reloads the workspace. Permission and service errors keep ready state.
+      const requireSession = () => {
+        if (sessionRef.current === "expired")
+          throw new Error("Sign in to continue.");
+      };
+      requireSession();
       const response = await fetch(path, {
         method,
         headers: {
@@ -358,12 +371,23 @@ export function Dashboard({
         },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
-      if (response.status === 401 && !signInPending.current) {
-        signInPending.current = true;
-        const { pathname, search, hash } = window.location;
-        window.location.replace(authUrl("/sign-in", pathname + search + hash));
+      if (response.status === 401) {
+        sessionRef.current = "expired";
+        setSession("expired");
+        setDialog(undefined);
+        setEditor(undefined);
+        setQuickStartOpen(false);
+        setRegressionEditorId(undefined);
+        setPreflightAgent("");
+        preflightRef.current = "";
+        setConfirmation((current) => {
+          current?.resolve(false);
+          return undefined;
+        });
+        throw new Error("Sign in to continue.");
       }
       const result = (await response.json()) as T & { error?: string };
+      requireSession();
       if (!response.ok) throw new Error(result.error || "Request failed.");
       return result;
     },
@@ -754,7 +778,9 @@ export function Dashboard({
   if (!state)
     return (
       <main className="boot-screen">
-        {notice.message ? (
+        {session === "expired" ? (
+          <SessionNotice />
+        ) : notice.message ? (
           <>
             <Banner title={notice.message} variant="error" />
             <Button
@@ -794,30 +820,22 @@ export function Dashboard({
   return (
     <HistoryProvider scope={state?.csrf || "loading"}>
       <Sidebar.Provider
+        key={session}
         className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
         style={{ "--sidebar-width": "204px" } as React.CSSProperties}
       >
         <WorkspaceSidebar section={section}>
-          <ControlTooltip label="Command" portal>
-            <Sidebar.MenuButton
-              icon={MagnifyingGlassIcon}
-              aria-label="Command"
-              onClick={() => setDialog("command")}
-            >
-              Command
-            </Sidebar.MenuButton>
-          </ControlTooltip>
           <WorkspaceSettings actions={settings} accountAction={accountAction} />
         </WorkspaceSidebar>
         <MobileNavigation
-          command={() => setDialog("command")}
           section={section}
           actions={settings}
           accountAction={accountAction}
         />
         <main
+          data-session-expired={session === "expired" || undefined}
           className={`app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`}
         >
           {["run", "finding", "agent"].includes(route.name) ? (
@@ -834,7 +852,9 @@ export function Dashboard({
             </header>
           ) : null}
           <div className="page-shell">
-            {notice.message ? (
+            {session === "expired" ? (
+              <SessionNotice />
+            ) : notice.message ? (
               <Banner
                 id="notice"
                 variant={notice.variant}
@@ -874,7 +894,7 @@ export function Dashboard({
                 ) : null}
               </section>
             )}
-            {route.name === "agents" ? (
+            {route.name === "agents" && session === "ready" ? (
               <QuickStart
                 request={request}
                 refresh={refresh}
@@ -911,6 +931,7 @@ export function Dashboard({
                 <div className="search-field">
                   <MagnifyingGlassIcon />
                   <Input
+                    ref={searchInput}
                     aria-label="Search"
                     type="search"
                     value={search}
@@ -987,6 +1008,12 @@ export function Dashboard({
                     queueFinding={queueFinding}
                     search={search}
                     setSearch={setSearch}
+                    clearSearch={() => {
+                      setSearch("");
+                      setProjectFilter("");
+                      setRunPage(1);
+                      searchInput.current?.focus();
+                    }}
                     projectFilter={projectFilter}
                     setProjectFilter={setProjectFilter}
                     runPage={runPage}
@@ -1376,116 +1403,108 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
-  command,
   section,
   actions,
   accountAction,
 }: {
   section: string;
-  command: () => void;
   actions: SettingsAction[];
   accountAction?: ReactElement;
 }) {
-  const [view, setView] = useState<"closed" | "settings">("closed");
-  const root = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (view === "closed") return;
-    const closeOutside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setView("closed");
-    };
-    const closeEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setView("closed");
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", closeEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("keydown", closeEscape);
-    };
-  }, [view]);
-  useEffect(() => setView("closed"), [section]);
+  const { isMobile } = useSidebar();
+  const [view, setView] = useState<
+    | { name: "closed" }
+    | { name: "settings" }
+    | { name: "selecting"; action: SettingsAction }
+  >({ name: "closed" });
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  useInertBackground(panel);
+  useEffect(() => setView({ name: "closed" }), [section, isMobile]);
   const go = (path: string) => {
-    setView("closed");
+    setView({ name: "closed" });
     navigate(path);
   };
-  const select = (action: SettingsAction) => {
-    setView("closed");
-    action.select();
-  };
   return (
-    <nav ref={root} className="mobile-menu" aria-label="Mobile navigation">
-      <div
-        className="mobile-menu-shell"
-        data-view={view}
-        style={
-          {
-            "--settings-count": actions.length + Number(Boolean(accountAction)),
-          } as React.CSSProperties
+    <Dialog.Root
+      open={view.name === "settings"}
+      onOpenChange={(open) =>
+        setView(open ? { name: "settings" } : { name: "closed" })
+      }
+      onOpenChangeComplete={(open) => {
+        if (!open && view.name === "selecting") {
+          // Let Settings release focus before opening its destination dialog.
+          const action = view.action;
+          setView({ name: "closed" });
+          action.select();
         }
-      >
+      }}
+    >
+      <nav className="mobile-menu" aria-label="Mobile navigation">
+        <div className="mobile-menu-shell">
+          <div className="mobile-menu-bar">
+            {mobileBarItems.map((item) => (
+              <button
+                key={item.path}
+                type="button"
+                aria-current={section === item.path ? "page" : undefined}
+                onClick={() => go(item.path)}
+              >
+                <item.icon />
+                <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
+              </button>
+            ))}
+            <Dialog.Trigger type="button">
+              <GearIcon />
+              <span>Settings</span>
+            </Dialog.Trigger>
+          </div>
+        </div>
+      </nav>
+      <Dialog className="mobile-settings-dialog">
         <div
+          ref={setPanel}
           id="mobile-menu-panel"
           className="mobile-menu-panel"
-          aria-hidden={view === "closed"}
-          inert={view === "closed"}
+          onKeyDown={containTabFocus}
         >
-          {view === "settings" ? (
-            <>
-              <h2>Settings</h2>
-              {actions.map((action) => (
-                <button
-                  className="mobile-menu-row"
-                  key={action.label}
-                  type="button"
-                  onClick={() => select(action)}
-                >
-                  {action.icon}
-                  <span>
-                    {action.label}
-                    {action.detail ? <small>{action.detail}</small> : null}
-                  </span>
-                </button>
-              ))}
-              {accountAction ? (
-                <div className="mobile-menu-account">{accountAction}</div>
-              ) : null}
-            </>
-          ) : null}
+          <div className="mobile-settings-heading">
+            <Dialog.Title>Settings</Dialog.Title>
+            <Dialog.Close
+              aria-label="Close Settings"
+              render={
+                <Button type="button" variant="ghost">
+                  Close
+                </Button>
+              }
+            />
+          </div>
+          <div className="mobile-settings-actions">
+            {actions.map((action) => (
+              <button
+                className="mobile-menu-row"
+                key={action.label}
+                type="button"
+                onClick={() => setView({ name: "selecting", action })}
+              >
+                {action.icon}
+                <span>
+                  {action.label}
+                  {action.detail ? <small>{action.detail}</small> : null}
+                </span>
+              </button>
+            ))}
+            {accountAction ? (
+              <div
+                className="mobile-menu-account"
+                onClick={() => setView({ name: "closed" })}
+              >
+                {accountAction}
+              </div>
+            ) : null}
+          </div>
         </div>
-        <div className="mobile-menu-bar">
-          {mobileBarItems.map((item) => (
-            <button
-              key={item.path}
-              type="button"
-              aria-current={section === item.path ? "page" : undefined}
-              onClick={() => go(item.path)}
-            >
-              <item.icon />
-              <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              setView("closed");
-              command();
-            }}
-          >
-            <MagnifyingGlassIcon />
-            <span>Command</span>
-          </button>
-          <button
-            type="button"
-            aria-expanded={view !== "closed"}
-            aria-controls="mobile-menu-panel"
-            onClick={() => setView(view === "closed" ? "settings" : "closed")}
-          >
-            <GearIcon />
-            <span>Settings</span>
-          </button>
-        </div>
-      </div>
-    </nav>
+      </Dialog>
+    </Dialog.Root>
   );
 }
 
@@ -1560,6 +1579,7 @@ function WorkspaceView(props: {
   queueFinding?: FindingQueueDetail;
   search: string;
   setSearch: (value: string) => void;
+  clearSearch: () => void;
   projectFilter: string;
   setProjectFilter: (value: string) => void;
   runPage: number;
@@ -1631,6 +1651,8 @@ function SkeletonView() {
 
 type AgentOrganizationAction = "archive" | "restore" | "up" | "down" | "delete";
 type AgentListItem = Agent & {
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   latestRun?: RunSummary;
   projectName?: string;
   projectOrigin?: string;
@@ -1638,9 +1660,8 @@ type AgentListItem = Agent & {
 function AgentsView({
   state,
   search,
-  setSearch,
+  clearSearch,
   projectFilter,
-  setProjectFilter,
   runPage,
   setRunPage,
   openEditor,
@@ -1684,6 +1705,7 @@ function AgentsView({
       setOrganizing(false);
     }
   };
+  const customOrder = sortAgents(state.agents, "custom", "active");
   const row = (agent: AgentListItem) => (
     <AgentRow
       key={agent.id}
@@ -1698,6 +1720,16 @@ function AgentsView({
       organize={(action) => void organize(agent, action)}
       organizationBusy={organizing}
       reorder={agentSort === "custom" && agentView === "active"}
+      canMoveUp={
+        state.bounded
+          ? agent.canMoveUp !== false
+          : agent.id !== customOrder[0]?.id
+      }
+      canMoveDown={
+        state.bounded
+          ? agent.canMoveDown !== false
+          : agent.id !== customOrder.at(-1)?.id
+      }
     />
   );
   const noMatches = (
@@ -1707,19 +1739,11 @@ function AgentsView({
           ? "No matching agents"
           : agentView === "archived"
             ? "No archived agents"
-            : "No active agents"
+            : "No agents outside the archive"
       }
       action={
         search || projectFilter ? (
-          <Button
-            onClick={() => {
-              setSearch("");
-              setProjectFilter("");
-              setRunPage(1);
-            }}
-          >
-            Clear search
-          </Button>
+          <Button onClick={clearSearch}>Clear search</Button>
         ) : undefined
       }
     />
@@ -1738,7 +1762,11 @@ function AgentsView({
       <div className="agent-organization-controls">
         <Select
           aria-label="Agent view"
-          items={{ active: "Active", archived: "Archived", all: "All agents" }}
+          items={{
+            active: "Not archived",
+            archived: "Archived",
+            all: "All agents",
+          }}
           value={agentView}
           onValueChange={(value) => {
             setAgentView((value || "active") as AgentStatus);
@@ -1815,7 +1843,11 @@ function AgentRow({
   organize,
   organizationBusy,
   reorder,
+  canMoveUp,
+  canMoveDown,
 }: {
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   organize: (action: AgentOrganizationAction) => void;
   organizationBusy: boolean;
   reorder: boolean;
@@ -1906,10 +1938,16 @@ function AgentRow({
               </DropdownMenu.Item>
               {reorder && !agent.archivedAt ? (
                 <>
-                  <DropdownMenu.Item onClick={() => organize("up")}>
+                  <DropdownMenu.Item
+                    disabled={!canMoveUp}
+                    onClick={() => organize("up")}
+                  >
                     Move up
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item onClick={() => organize("down")}>
+                  <DropdownMenu.Item
+                    disabled={!canMoveDown}
+                    onClick={() => organize("down")}
+                  >
                     Move down
                   </DropdownMenu.Item>
                 </>

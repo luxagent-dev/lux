@@ -502,16 +502,26 @@ export class PostgresStore implements Storage {
       );
       if (evidence.trace?.parts) {
         let body = evidence.observation.body || "";
-        for (const id of evidence.trace.parts) {
-          const part = await this.get("evidence", id);
-          ensure(
-            part.runId === evidence.runId &&
-              part.trace?.fragmentOf === evidence.trace.spanId &&
-              !part.trace.parts,
-            "Invalid trace content reference.",
-            500,
+        for (
+          let offset = 0;
+          offset < evidence.trace.parts.length;
+          offset += 8
+        ) {
+          const parts = await Promise.all(
+            evidence.trace.parts
+              .slice(offset, offset + 8)
+              .map((id) => this.get("evidence", id)),
           );
-          body += part.observation.body || "";
+          for (const part of parts) {
+            ensure(
+              part.runId === evidence.runId &&
+                part.trace?.fragmentOf === evidence.trace.spanId &&
+                !part.trace.parts,
+              "Invalid trace content reference.",
+              500,
+            );
+            body += part.observation.body || "";
+          }
         }
         ensure(
           createHash("sha256").update(body).digest("hex") ===

@@ -142,12 +142,27 @@ export async function createLux(
         );
       if (position?.direction === "newer") records.reverse();
     }
+    const activeAgents =
+      input.kind === "agent"
+        ? sortAgents(store.list("agent"), "custom", "active")
+        : [];
     const rows: HistoryRow[] = records
       .map((row) => {
         const data = JSON.parse(row.data);
         return {
           position: String(row.position),
-          data: input.kind === "run" ? historyRunSummary(data) : data,
+          data:
+            input.kind === "run"
+              ? historyRunSummary(data)
+              : input.kind === "agent"
+                ? {
+                    ...data,
+                    canMoveUp:
+                      !data.archivedAt && data.id !== activeAgents[0]?.id,
+                    canMoveDown:
+                      !data.archivedAt && data.id !== activeAgents.at(-1)?.id,
+                  }
+                : data,
         };
       })
       .filter(

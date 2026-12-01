@@ -33,7 +33,7 @@ export async function checkPage(
     )
       return false;
     for (const popup of document.querySelectorAll(
-      '.kumo-popover-popup, [role="dialog"], [role="menu"], [role="tooltip"]',
+      '.kumo-popover-popup, [role="dialog"], [role="alertdialog"], [role="menu"], [role="tooltip"]',
     )) {
       if (!visible(popup)) continue;
       const scale = getComputedStyle(popup).scale;

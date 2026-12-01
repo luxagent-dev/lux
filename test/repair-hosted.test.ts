@@ -289,6 +289,17 @@ test(
         ).status,
         404,
       );
+      const statusResponse = await request(
+        `/projects/${project.id}/repairs`,
+        "GET",
+      );
+      assert.equal(statusResponse.status, 200);
+      const status = (await statusResponse.json()) as {
+        attempts: { id: string; createdAt: string; maxMinutes: number }[];
+      };
+      const attempt = status.attempts.find((item) => item.id === repair.id)!;
+      assert.equal(attempt.createdAt, repair.createdAt);
+      assert.equal(attempt.maxMinutes, repair.snapshot.agent.maxMinutes);
       await historicalWorker(store, repair);
       const job = (
         await store.query("SELECT * FROM lux_jobs WHERE run_id=$1", [repair.id])

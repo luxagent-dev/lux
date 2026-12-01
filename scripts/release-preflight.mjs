@@ -4,14 +4,15 @@ import { releasePaymentMethod } from "./release-payment.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 
+const liveAcceptance = process.env.LUX_RELEASE_LIVE_ACCEPTANCE !== "false";
 for (const key of [
   "VERCEL_TOKEN",
   "VERCEL_ORG_ID",
   "VERCEL_PROJECT_ID",
-  "LUX_RELEASE_API_TOKEN",
+  ...(liveAcceptance ? ["LUX_RELEASE_API_TOKEN"] : []),
 ])
   assert(process.env[key], `Missing ${key}.`);
-requireAcceptanceAllowance();
+if (liveAcceptance) requireAcceptanceAllowance();
 const paymentMethod = releasePaymentMethod();
 const checks = [
   [
@@ -19,11 +20,15 @@ const checks = [
     `https://api.vercel.com/v9/projects/${encodeURIComponent(process.env.VERCEL_PROJECT_ID)}?teamId=${encodeURIComponent(process.env.VERCEL_ORG_ID)}`,
     process.env.VERCEL_TOKEN,
   ],
-  [
-    "Acceptance account",
-    `https://luxagent.dev/api/v1/account/${paymentMethod === "prepaid" ? "billing" : "openai-key"}`,
-    process.env.LUX_RELEASE_API_TOKEN,
-  ],
+  ...(liveAcceptance
+    ? [
+        [
+          "Acceptance account",
+          `https://luxagent.dev/api/v1/account/${paymentMethod === "prepaid" ? "billing" : "openai-key"}`,
+          process.env.LUX_RELEASE_API_TOKEN,
+        ],
+      ]
+    : []),
 ];
 await Promise.all(
   checks.map(async ([name, url, token]) => {

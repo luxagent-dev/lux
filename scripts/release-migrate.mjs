@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+
+export async function migrateStagedDeployment(url, sha) {
+  assert.match(sha, /^[a-f0-9]{40}$/);
+  const deployment = new URL(url);
+  assert.equal(deployment.protocol, "https:");
+  assert.match(deployment.hostname, /^lux-[a-z0-9-]+\.vercel\.app$/);
+  const requestUrl = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+  assert.equal(requestUrl.protocol, "https:");
+  assert(requestUrl.hostname.endsWith(".actions.githubusercontent.com"));
+  requestUrl.searchParams.set(
+    "audience",
+    `https://luxagent.dev/release-migrations/${sha}`,
+  );
+  const response = await fetch(requestUrl, {
+    headers: {
+      authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}`,
+    },
+    signal: AbortSignal.timeout(10000),
+    redirect: "error",
+  });
+  assert(response.ok, `Release identity request failed (${response.status}).`);
+  const { value: token } = await response.json();
+  assert.match(token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  const directory = await mkdtemp("test-results/release-identity-");
+  try {
+    const config = join(directory, "request.cfg");
+    await writeFile(
+      config,
+      `header = ${JSON.stringify(`Authorization: Bearer ${token}`)}\nheader = "Content-Type: application/json"\ndata = ${JSON.stringify(JSON.stringify({ sha }))}\n`,
+      { mode: 0o600 },
+    );
+    const output = execFileSync(
+      "vercel",
+      [
+        "curl",
+        "/api/release/migrate",
+        "--deployment",
+        url,
+        "--",
+        "--silent",
+        "--show-error",
+        "--fail-with-body",
+        "--max-time",
+        "70",
+        "--request",
+        "POST",
+        "--config",
+        config,
+      ],
+      {
+        encoding: "utf8",
+        timeout: 90000,
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+    const receipt = JSON.parse(output);
+    assert.equal(receipt.passed, true, "Production migration did not pass.");
+    assert.equal(receipt.sha, sha);
+    assert.equal(receipt.runId, process.env.GITHUB_RUN_ID);
+    assert.equal(receipt.runAttempt, process.env.GITHUB_RUN_ATTEMPT || "1");
+    assert(
+      Number.isInteger(receipt.schemaVersion) && receipt.schemaVersion > 0,
+    );
+    return receipt;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
