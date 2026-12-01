@@ -3611,8 +3611,63 @@ ol.reproduction-steps li {
   display: grid;
   gap: 16px;
 }
+.usage-cost-content {
+  display: grid;
+  gap: 24px;
+}
+.usage-cost-overview {
+  display: grid;
+  gap: 8px;
+  max-width: 480px;
+}
+.usage-cost-heading,
+.usage-alert-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+.usage-cost-heading > span {
+  color: var(--text-color-kumo-default);
+  font-size: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.usage-estimate-breakdown {
+  margin-top: 8px;
+}
+.usage-estimate-details {
+  padding: 8px 0;
+}
+.usage-estimate-content {
+  display: grid;
+  gap: 16px;
+}
 .usage-alert-form {
   max-width: 480px;
+  gap: 12px;
+  border-top: 1px solid var(--color-kumo-line);
+  padding-top: 24px;
+}
+.usage-alert-heading h3 {
+  margin: 0;
+}
+.usage-alert-state {
+  color: var(--text-color-kumo-subtle);
+  font-size: 13px;
+}
+.usage-alert-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.usage-alert-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.usage-alert-row > button {
+  flex: none;
+  min-height: 38px;
 }
 .usage-alert-form > button,
 .usage-load-error > button {
