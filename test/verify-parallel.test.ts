@@ -336,7 +336,7 @@ test("separate runtime, unit and browser jobs retain every required command", as
   assert.equal(failed.receipt.stages.at(-1).state, "failed");
 });
 
-test("production integration requires both runtime and unit validation jobs", async () => {
+test("production integration requires independent browser and unit jobs plus the checked runtime", async () => {
   const workflow = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
@@ -352,11 +352,15 @@ test("production integration requires both runtime and unit validation jobs", as
   ]);
   assert.deepEqual(workflow.jobs.unit.steps, workflow.jobs.test.steps);
   assert.equal(workflow.jobs.unit.env.LUX_CI_TRACE_LANE, "unit");
-  assert(suites.includes("browser"));
   assert.deepEqual(workflow.jobs.test.strategy.matrix.include, [
     { suite: "runtime", shard: 0 },
+  ]);
+  assert.equal(workflow.jobs.browser.needs, undefined);
+  assert.deepEqual(workflow.jobs.browser.strategy.matrix.include, [
     { suite: "browser", shard: 1 },
   ]);
+  assert.deepEqual(workflow.jobs.browser.steps, workflow.jobs.test.steps);
+  assert.deepEqual(workflow.jobs.browser.env, workflow.jobs.unit.env);
   assert.equal(workflow.jobs.test.env.LUX_BROWSER_SHARDS, 1);
   assert.equal(workflow.jobs.unit.env.LUX_CI_REVIEW_CLI_LANE, "unit");
   const browserParallelism = workflow.jobs.test.steps.find(
