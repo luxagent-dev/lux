@@ -1,3 +1,4 @@
+import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -22,6 +23,7 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 
+const clerkConfig = clerkBuildFixture();
 const url = process.env.LUX_TEST_DATABASE_URL!;
 assert(
   url && /^\/lux_test_[a-z0-9_]+$/.test(new URL(url).pathname),
@@ -54,7 +56,7 @@ function sessionToken(sub: string) {
       v: 2,
       sub,
       sid: `sess_${sub}`,
-      iss: "https://clerk.lux.test",
+      iss: clerkConfig.issuer,
       azp: origin,
       iat: now,
       nbf: now - 5,
@@ -130,7 +132,7 @@ const child = spawn(
       DATABASE_URL: isolated.toString(),
       LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerkConfig.publishableKey,
       CLERK_SECRET_KEY: "sk_live_local_only",
       CLERK_API_URL: `http://127.0.0.1:${clerkPort}`,
       CLERK_JWT_KEY: publicKey
@@ -231,7 +233,7 @@ try {
   );
   assert.match(signedOut.headers.get("location")!, /sign-in/);
   const context = await browser.newContext();
-  await context.route("https://clerk.lux.test/**", async (route) => {
+  await context.route(`${clerkConfig.issuer}/**`, async (route) => {
     await externalSDK;
     await route.abort();
   });
