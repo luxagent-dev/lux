@@ -48,8 +48,6 @@ try {
         .getByRole("button", { name: "Command", exact: true })
         .waitFor();
       const openSettings = async () => {
-        if (width === 390)
-          await page.getByRole("button", { name: "More", exact: true }).click();
         await page
           .getByRole("button", { name: "Settings", exact: true })
           .click();

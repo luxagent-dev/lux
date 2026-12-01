@@ -29,6 +29,17 @@ export async function preflight(
         : savedAgent.mode,
   };
   const project = await store.get("project", agent.projectId);
+  if (agent.archivedAt) {
+    const checks: PreflightCheck[] = [
+      {
+        label: "Agent",
+        status: "fail",
+        detail: "Restore this agent before running it.",
+      },
+    ];
+    return { agent, project, checks, ready: false };
+  }
+
   const active = await store.active();
   const selfTestActive = activeLuxTest(active);
   const ownRun = active.find((run) => run.agentId === agentId);

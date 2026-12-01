@@ -117,6 +117,11 @@ export class Runner {
       requirePrepaidRunAvailability(selectedPaymentMethod(paymentMethod));
       const savedAgent =
         fix?.snapshot.agent || (await this.store.get("agent", agentId));
+      ensure(
+        !savedAgent.archivedAt,
+        "Restore this agent before running it.",
+        409,
+      );
       agentSchema.parse(savedAgent);
       if (!fix && savedAgent.regression) {
         const project = await this.store.get("project", savedAgent.projectId);

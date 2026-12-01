@@ -1696,7 +1696,17 @@ try {
   await mobile.goto(`${app.origin}/#agents`);
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
   const menu = mobile.getByRole("navigation", { name: "Mobile navigation" });
-  const menuTrigger = menu.getByRole("button", { name: "More" });
+  // The Settings tab opens the settings list directly; there is no More menu.
+  assert.equal(await menu.getByRole("button", { name: "More" }).count(), 0);
+  for (const name of ["Fixes", "Agents", "Reviews", "Command", "Settings"]) {
+    const tab = menu.getByRole("button", { name, exact: true });
+    const box = (await tab.boundingBox())!;
+    assert(
+      box.width >= 44 && box.height >= 44,
+      `${name} needs room for touch.`,
+    );
+  }
+  const menuTrigger = menu.getByRole("button", { name: "Settings" });
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
   assert(
     (await menuTrigger.boundingBox())!.height >= 44,
@@ -1721,7 +1731,6 @@ try {
       return box.left >= 0 && box.right <= innerWidth && box.top >= 0;
     }),
   );
-  await menu.getByRole("button", { name: "Settings" }).click();
   await menu.getByRole("heading", { name: "Settings", exact: true }).waitFor();
   await mobile.waitForFunction(() => {
     const shell = document.querySelector(".mobile-menu-shell")!;
@@ -1805,12 +1814,9 @@ try {
     path: "test-results/navigation-settings-mobile.png",
     animations: "disabled",
   });
-  await menu.getByRole("button", { name: "Back" }).click();
-  await menu.getByRole("button", { name: "Settings" }).click();
   await mobile.keyboard.press("Escape");
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
   await menuTrigger.click();
-  await menu.getByRole("button", { name: "Settings" }).click();
   await menu.getByRole("button", { name: "Workspace" }).click();
   await mobile.getByRole("button", { name: "Close Workspace" }).click();
   assert.equal(await menuTrigger.getAttribute("aria-expanded"), "false");
@@ -1885,7 +1891,6 @@ try {
   await mobile.goto(`${app.origin}/?mobile-settings#agents`);
   await mobile.getByRole("heading", { name: "Agents" }).waitFor();
   await menuTrigger.click();
-  await menu.getByRole("button", { name: "Settings" }).click();
   await menu.getByRole("button", { name: "Connections" }).click();
   await mobile.getByText("Test workspace · bugs").waitFor();
   await mobile.getByText("Issue workspace", { exact: false }).waitFor();

@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,6 +58,38 @@ export async function checkPage(
       })
       .every((animation) => animation.playState === "finished");
   });
+  const clipped = await page
+    .locator('[role="dialog"], [role="alertdialog"], [role="menu"]')
+    .evaluateAll((elements) =>
+      elements.flatMap((element) => {
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        if (
+          !box.width ||
+          !box.height ||
+          style.visibility !== "visible" ||
+          style.display === "none"
+        )
+          return [];
+        return box.left < -1 ||
+          box.top < -1 ||
+          box.right > innerWidth + 1 ||
+          box.bottom > innerHeight + 1
+          ? [
+              {
+                role: element.getAttribute("role"),
+                name: element.getAttribute("aria-label"),
+                bounds: box.toJSON(),
+              },
+            ]
+          : [];
+      }),
+    );
+  assert.deepEqual(
+    clipped,
+    [],
+    "Popups must fit inside the viewport after production CSS processing.",
+  );
   return checker.checkPage(page, policy);
 }
 export const { expectUI } = await import(
