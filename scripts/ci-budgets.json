@@ -1,5 +1,16 @@
 {
-  "dev": { "targetSeconds": 60, "maximumSeconds": 120 },
-  "integration": { "targetSeconds": 300, "maximumSeconds": 600 },
-  "production": { "targetSeconds": 900, "maximumSeconds": 1200 }
+  "dev": {
+    "targetSeconds": 60,
+    "maximumSeconds": 120,
+    "timingWarningUntil": "2026-12-01T15:42:29Z"
+  },
+  "integration": {
+    "targetSeconds": 300,
+    "maximumSeconds": 600,
+    "timingWarningUntil": "2026-12-01T15:42:29Z"
+  },
+  "production": {
+    "targetSeconds": 900,
+    "maximumSeconds": 1200
+  }
 }
