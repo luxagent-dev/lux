@@ -22,9 +22,9 @@ test("worker prefetch caches only dependency layers and preserves strict final-i
     await writeFile(
       join(root, "podman"),
       `#!/usr/bin/env node
-import{appendFileSync}from'node:fs';
+import{appendFileSync,existsSync,writeFileSync}from'node:fs';
 const args=process.argv.slice(2);appendFileSync(process.env.PREFETCH_CALLS,JSON.stringify(args)+'\\n');
-if(args[0]==='pull'&&process.env.PREFETCH_ERROR){console.error(process.env.PREFETCH_ERROR);process.exit(125);}
+if(args[0]==='pull'&&process.env.PREFETCH_ERROR){const once=process.env.PREFETCH_ONCE; if(!once||!existsSync(once)){if(once)writeFileSync(once,'seen');console.error(process.env.PREFETCH_ERROR);process.exit(125);}}
 `,
       { mode: 0o755 },
     );
@@ -66,8 +66,31 @@ if(args[0]==='pull'&&process.env.PREFETCH_ERROR){console.error(process.env.PREFE
       commands[1].at(-1),
       /^ghcr.io\/gholtzap\/lux-ci-worker:deps-[a-f0-9]{64}$/,
     );
+    const recovered = await run({
+      PREFETCH_ERROR:
+        "received unexpected HTTP status: 503 The server is busy.",
+      PREFETCH_ONCE: join(root, "once"),
+    });
+    assert.equal(JSON.parse(recovered.stdout).state, "hit");
+    assert.match(recovered.stderr, /second and final transfer attempt/);
+    const pulls = async () =>
+      (await readFile(calls, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .filter((args) => args[0] === "pull").length;
+    assert.equal(await pulls(), 3);
+    await assert.rejects(
+      run({
+        PREFETCH_ERROR:
+          "received unexpected HTTP status: 503 The server is busy.",
+      }),
+    );
+    assert.equal(await pulls(), 5, "A repeated 503 stops after two reads");
     await run({ PREFETCH_ERROR: "manifest unknown: not found" });
+    assert.equal(await pulls(), 6);
     await assert.rejects(run({ PREFETCH_ERROR: "unauthorized" }));
+    assert.equal(await pulls(), 7, "Credentials are never retried");
     await assert.rejects(run({ PREFETCH_ERROR: "connection refused" }));
     const before = await readFile(calls, "utf8");
     await run({ LUX_CI_COLD_CACHE: "true" });
