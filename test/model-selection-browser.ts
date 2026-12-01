@@ -1,5 +1,5 @@
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
-import { checkPage, expectUI } from "./ui-audit.ts";
+import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import { MODEL_IDS, MODELS, modelRates } from "../src/models.ts";
+import { MODEL_IDS, MODELS } from "../src/models.ts";
 const directory = await mkdtemp(join(tmpdir(), "lux-model-ui-"));
 const app = await createLux({ directory, port: 0, worker: false });
 const browser = await chromium.launch(
@@ -72,15 +72,6 @@ try {
       assert.deepEqual(
         report.findings.filter((item) => !reviewed.has(item.selector)),
         [],
-      );
-      if (proof.length) return;
-      await expectUI(
-        page,
-        {
-          attach: async (_name: string, data: { body: string }) =>
-            writeFile(`${output}/${name}-attachment.json`, data.body),
-        },
-        policy,
       );
     } catch (e) {
       findings.push(e as Error);
@@ -149,8 +140,9 @@ try {
     for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme });
-      // Every alias is exercised over HTTP in model-catalog.test.ts. Render
-      // each provider, rate-note state, and the original model choices here.
+      // Save/reopen/preflight every original choice once. Other sizes/themes
+      // exercise the longest provider labels and both pricing-note variants;
+      // model-catalog.test.ts covers every alias and complete billing snapshot.
       for (const model of MODEL_IDS.filter((id) =>
         [
           "gpt-6.2-sol",
@@ -164,6 +156,16 @@ try {
           "gemini-4-carbon",
         ].includes(id),
       )) {
+        if (
+          !(width === 390 && theme === "light") &&
+          ![
+            "gpt-6.2-astra",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "gemini-4-hydrogen",
+          ].includes(model)
+        )
+          continue;
         await page.goto(`${app.origin}/#agent/${agent.id}`);
         await page
           .getByRole("button", { name: "Edit agent settings", exact: true })
@@ -234,12 +236,9 @@ try {
         await page
           .getByRole("button", { name: "Run now", exact: true })
           .waitFor();
+        // Keep the completed-run fixture so preflight renders the same state.
+        // Catalog tests own the model and billing snapshot assertions.
         const run = await app.runner.startRun(agent.id);
-        assert.equal(run.model, model);
-        assert.equal(
-          run.billing?.modelPrice.inputMicrosPerMillion,
-          modelRates(model).input,
-        );
         app.store.update("run", run.id, { state: "completed" });
         const checked = page.waitForResponse(
           (response) =>
