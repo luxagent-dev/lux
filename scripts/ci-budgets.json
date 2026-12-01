@@ -5,7 +5,11 @@
   },
   "integration": {
     "targetSeconds": 180,
-    "maximumSeconds": 240
+    "maximumSeconds": 240,
+    "bootstrapTimingWarning": {
+      "workflowSha": "663d645b0e5dff958424227ef954f740a7b6fe02",
+      "until": "2026-12-02T00:00:00Z"
+    }
   },
   "production": {
     "targetSeconds": 120,
