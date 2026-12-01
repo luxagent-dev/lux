@@ -35,6 +35,9 @@ assert(
   Array.isArray(inventory) &&
     inventory.every((path) => /^test\/[\w-]+(?:\.test)?\.ts$/.test(path)),
 );
+const estimates = JSON.parse(
+  readFileSync(new URL("ci-test-durations.json", import.meta.url), "utf8"),
+);
 let files = inventory;
 let shard = null;
 if (kind === "browser" && process.env.LUX_BROWSER_SHARD) {
@@ -44,9 +47,7 @@ if (kind === "browser" && process.env.LUX_BROWSER_SHARD) {
     Number.isInteger(index) && index >= 1 && index <= count,
     "Invalid browser shard.",
   );
-  const durations = JSON.parse(
-    readFileSync(new URL("ci-test-durations.json", import.meta.url), "utf8"),
-  ).browser;
+  const durations = estimates.browser;
   files = balancedTestShards(inventory, durations, count)[index - 1];
   assert(files.length > 0, "An empty browser shard cannot validate a release.");
   shard = { index, count };
@@ -59,7 +60,7 @@ const seed = Number(
 // Node 24's native randomization serializes test files. Shuffle the inventory
 // ourselves so replayable file order and bounded process parallelism coexist.
 let randomState = seed;
-const orderedFiles = [...files];
+let orderedFiles = [...files];
 for (let index = orderedFiles.length - 1; index > 0; index--) {
   randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
   const next = randomState % (index + 1);
@@ -68,6 +69,11 @@ for (let index = orderedFiles.length - 1; index > 0; index--) {
     orderedFiles[index],
   ];
 }
+// Browser processes already own separate state. Start long files first so a
+// seeded shuffle cannot leave one expensive check after the other slots empty.
+// Test order inside each file remains seeded, and unit file order stays shuffled.
+if (kind !== "unit")
+  orderedFiles = balancedTestShards(orderedFiles, estimates[kind] || {}, 1)[0];
 const started = performance.now();
 const environment = { ...process.env };
 // A nested Node test context must never turn this real test command into a no-op.
