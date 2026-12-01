@@ -98,9 +98,8 @@ try {
       });
       const openWorkspace = async () => {
         if (width === 390) {
-          await page.getByRole("button", { name: "More", exact: true }).tap();
           await page
-            .locator("#mobile-menu-panel")
+            .getByRole("navigation", { name: "Mobile navigation" })
             .getByRole("button", { name: "Settings", exact: true })
             .tap();
           await page
@@ -126,7 +125,7 @@ try {
       await page.goto(app.origin);
       await page
         .getByRole("button", {
-          name: width === 390 ? "More" : "Settings",
+          name: "Settings",
           exact: true,
         })
         .waitFor();
