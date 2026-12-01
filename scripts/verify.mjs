@@ -37,7 +37,13 @@ const hosted = [
 ];
 const browser = [
   ["bun", ["run", "build:local"]],
-  ["bun", ["run", "test:browser"]],
+  [
+    "bun",
+    ["run", "test:browser"],
+    // Browser assertions spend much of their time awaiting rendering and I/O.
+    // Keep the CI file limit here, including when an older workflow supplies two.
+    process.env.GITHUB_ACTIONS === "true" ? { LUX_TEST_CONCURRENCY: "4" } : {},
+  ],
   ...(process.env.LUX_CI_TRACE_LANE === "unit"
     ? []
     : [["node", ["test/traces-browser.ts"]]]),
@@ -165,11 +171,11 @@ async function sequence(list) {
     await run(command);
   }
 }
-async function workerLane(hostedChecks) {
+async function workerLane(prerequisite) {
   await run(worker, "test-results/worker-build.log");
   if (failureCode || !localWorker) return;
-  // Build the image in parallel, then release the hosted browser lane's CPU
-  // and memory before starting real browser workers on the same runner.
+  // Combined local gates also run unit tests, so keep their browser work serial.
+  // The dedicated runtime job can overlap its isolated native and hosted data.
   const image = execFileSync(
     engine,
     [
@@ -189,7 +195,7 @@ async function workerLane(hostedChecks) {
         ])
       : Promise.resolve();
   const nativeChecks = (async () => {
-    await hostedChecks;
+    await prerequisite;
     if (failureCode) return;
     // This fixture owns an isolated schema and only consumes the worker image.
     // Service-restart checks stay in local.ts after every lane has completed.
@@ -237,7 +243,7 @@ try {
         ...quality.map((check) => run(check)),
         ...(suite === "runtime" ? [] : [run(tests)]),
         hostedChecks,
-        workerLane(hostedChecks),
+        workerLane(suite === "runtime" ? productionBuild : hostedChecks),
       );
     }
     if (suite === "unit")

@@ -119,9 +119,6 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-app-${{ inputs.candidate }}"
           node scripts/ci-production-build.mjs restore
-      - name: Use two isolated browser files
-        if: matrix.suite == 'browser'
-        run: echo 'LUX_TEST_CONCURRENCY=2' >> "$GITHUB_ENV"
       - run: node scripts/local.ts test-${{ matrix.suite }}
         env:
           LUX_CI_WORKER_EXPORT: ${{ matrix.suite == 'runtime' && 'true' || '' }}

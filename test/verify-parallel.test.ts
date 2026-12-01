@@ -35,6 +35,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
    if(mode==='native-warm-image'&&!exists('production-build-finished'))process.exit(22);
    if(mode==='native-browser-contention'&&exists('hosted-active'))process.exit(23);
+   if(mode==='runtime-browser-overlap'&&!exists('hosted-active'))process.exit(24);
    touch('native-started');mark('native-started');
    if(mode==='native-fails')process.exit(11);
    if(mode.startsWith('archive-'))await wait('archive-finished');
@@ -55,7 +56,9 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   await new Promise(r=>setTimeout(r,80));touch('worker-finished');mark('worker-finished');return;
  }
  mark('check '+args.join(' '));touch('checks-started');
+ if(args.join(' ')==='run test:browser')mark('browser-concurrency '+process.env.LUX_TEST_CONCURRENCY);
  if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
+ if(mode==='runtime-browser-overlap'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await wait('native-finished');fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
  if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await wait('worker-finished');touch('production-build-finished');mark('production-build-finished');}
  if(mode==='unit-fails')process.exit(7);
  if(args.join(' ')==='run test'&&mode.startsWith('native-')){
@@ -276,6 +279,17 @@ test("warm worker images wait for the production build before native browser che
     ) + "\n",
   );
 });
+test("the isolated runtime job overlaps hosted and native checks after the build", async () => {
+  const result = await verify("runtime-browser-overlap", "runtime", true);
+  assert.equal(result.status, 0, result.stderr);
+  assert(
+    result.events.indexOf("native-finished") <
+      result.events.indexOf("hosted-finished"),
+  );
+  const failed = await verify("native-fails", "runtime", true);
+  assert.equal(failed.status, 11, failed.stderr);
+  assert.equal(failed.receipt.stages.at(-1).state, "failed");
+});
 test("native failure and late unit failure keep the complete gate failed", async () => {
   for (const [mode, expected] of [
     ["native-fails", 11],
@@ -343,11 +357,6 @@ test("production integration requires both runtime and unit validation jobs", as
   ]);
   assert.equal(workflow.jobs.test.env.LUX_BROWSER_SHARDS, 1);
   assert.equal(workflow.jobs.unit.env.LUX_CI_REVIEW_CLI_LANE, "unit");
-  const browserParallelism = workflow.jobs.test.steps.find(
-    (step: { name?: string }) => step.name === "Use two isolated browser files",
-  );
-  assert.match(browserParallelism.if, /matrix.suite == 'browser'/);
-  assert.match(browserParallelism.run, /LUX_TEST_CONCURRENCY=2/);
   const receipts = workflow.jobs.test.steps.find(
     (step: { name?: string }) =>
       step.name === "Require payment and cleanup receipts",
@@ -459,4 +468,18 @@ test("unit validation runs the complete review CLI audit after tests", async () 
   const failed = await verify("review-cli-fails", "unit", false, environment);
   assert.equal(failed.status, 13, failed.stderr);
   assert.equal(failed.receipt.stages.at(-1).state, "failed");
+});
+
+test("CI browser validation uses four isolated files and local overrides remain available", async () => {
+  const ci = await verify("pass", "browser", false, {
+    GITHUB_ACTIONS: "true",
+    LUX_TEST_CONCURRENCY: "2",
+  });
+  assert.equal(ci.status, 0, ci.stderr);
+  assert(ci.events.includes("browser-concurrency 4"));
+  const local = await verify("pass", "browser", false, {
+    LUX_TEST_CONCURRENCY: "1",
+  });
+  assert.equal(local.status, 0, local.stderr);
+  assert(local.events.includes("browser-concurrency 1"));
 });
