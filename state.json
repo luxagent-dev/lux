@@ -7046,11 +7046,12 @@
       "number": 586,
       "head": "14744e314895b9bfebd2422d247ce180a9408114",
       "devSha": "14744e314895b9bfebd2422d247ce180a9408114",
-      "phase": "queued",
+      "phase": "failed",
       "queuedAt": "2026-12-01T01:57:50.638Z",
       "requestedAt": "2026-12-01T01:57:00.000Z",
       "separateRelease": true,
-      "checkId": 142335937245
+      "checkId": 142335937245,
+      "error": "The submitted pull request head changed or closed. Submit its new head."
     }
   ],
   "release": null,
