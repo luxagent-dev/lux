@@ -101,9 +101,15 @@ try {
       await page.getByText("Final cost may exceed this limit.").count(),
       0,
     );
-    await expectDisclosure(page, "Additional instructions");
-    await page.getByLabel("Instructions", { exact: true }).waitFor();
-    await audit(page, "instructions", width);
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Additional instructions", exact: true })
+        .count(),
+      0,
+    );
+    assert.equal(await page.locator("#f-systemPrompt").count(), 0);
+    await page.locator("#f-task").waitFor();
+    await audit(page, "single-brief", width);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
     await page.keyboard.press("Control+k");

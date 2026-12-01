@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { agentSchema } from "../src/domain.ts";
 import { createLux } from "./local-server.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-instructions-"));
@@ -68,13 +69,13 @@ try {
         path: `${output}/${width}-${colorScheme}-limits.png`,
         fullPage: true,
       });
-      await page.getByText("Additional instructions", { exact: true }).click();
-      await page
-        .getByLabel("Instructions", { exact: true })
-        .fill("Focus on checkout.");
-      await page
-        .getByLabel("Instructions", { exact: true })
-        .scrollIntoViewIfNeeded();
+      const brief = page.locator("#f-task");
+      assert.equal(await page.locator("#f-systemPrompt").count(), 0);
+      await brief.fill(
+        "Test checkout. Use keyboard navigation and capture screenshots of failures.",
+      );
+      const expectedBrief = await brief.inputValue();
+      await brief.scrollIntoViewIfNeeded();
       const report = await checkPage(page, policy);
       reports.push({
         width,
@@ -92,17 +93,62 @@ try {
       const saved = app.store
         .list("agent")
         .find((agent) => agent.name === `Checkout ${width} ${colorScheme}`)!;
-      assert.equal(saved.systemPrompt, "Focus on checkout.");
+      assert.equal(saved.task, expectedBrief);
+      assert.equal(saved.systemPrompt || "", "");
       assert.equal(saved.maxMinutes, 2);
       assert.equal(saved.maxFindings, 1);
       assert.deepEqual(saved.additionalOrigins, ["https://login.example.com"]);
       await page.goto(`${app.origin}/#agent/${saved.id}`);
       await page.getByRole("button", { name: "Edit assignment" }).click();
-      await page.getByText("Additional instructions", { exact: true }).click();
-      assert.equal(
-        await page.getByLabel("Instructions", { exact: true }).inputValue(),
-        "Focus on checkout.",
+      assert.equal(await page.locator("#f-task").inputValue(), expectedBrief);
+      await page
+        .locator("#editor")
+        .getByRole("button", { name: "Cancel", exact: true })
+        .click();
+
+      const legacyTask = "t".repeat(12000);
+      const legacyInstructions = "i".repeat(12000);
+      const legacy = app.store.insert(
+        "agent",
+        agentSchema.parse({
+          ...saved,
+          name: `Legacy ${width} ${colorScheme}`,
+          task: legacyTask,
+          systemPrompt: legacyInstructions,
+        }),
       );
+      await page.goto(`${app.origin}/#agent/${legacy.id}`);
+      await page.getByRole("button", { name: "Edit assignment" }).click();
+      const merged = `${legacyTask}\n\n${legacyInstructions}`;
+      assert.equal(await page.locator("#f-task").inputValue(), merged);
+      assert.equal(
+        await page.locator("#f-task").getAttribute("maxlength"),
+        "24002",
+      );
+      await page.locator("#save-editor").click();
+      await page.locator("#editor").waitFor({ state: "hidden" });
+      assert.equal(app.store.get("agent", legacy.id).task, merged);
+      assert.equal(app.store.get("agent", legacy.id).systemPrompt || "", "");
+      await page.getByRole("button", { name: "Edit assignment" }).click();
+      assert.equal(await page.locator("#f-task").inputValue(), merged);
+      await page
+        .locator("#f-task")
+        .fill("Test sign-in. Include screenshots of reproduced failures.");
+      const edited = await page.locator("#f-task").inputValue();
+      let failSave = true;
+      await page.route(`**/api/agents/${legacy.id}`, (route) =>
+        route.request().method() === "PUT" && failSave
+          ? route.fulfill({ status: 503, json: { error: "Save interrupted." } })
+          : route.continue(),
+      );
+      await page.locator("#save-editor").click();
+      await page.getByText("Save interrupted.", { exact: true }).waitFor();
+      assert.equal(await page.locator("#f-task").inputValue(), edited);
+      failSave = false;
+      await page.locator("#save-editor").click();
+      await page.locator("#editor").waitFor({ state: "hidden" });
+      assert.equal(app.store.get("agent", legacy.id).task, edited);
+      assert.equal(app.store.get("agent", legacy.id).systemPrompt || "", "");
       await page.close();
     }
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));

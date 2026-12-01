@@ -94,7 +94,8 @@ export function parseFormSave(argument: string, agent: Agent) {
     );
     values.task = unchanged
       ? agent.task
-      : parts.filter((part) => part.trim()).join("\n");
+      : parts.filter((part) => part.trim()).join("\n") +
+        agent.task.slice(12000);
     delete values.taskParts;
   }
   if (data.section === "rule") {
