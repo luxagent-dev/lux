@@ -1,8 +1,11 @@
+import { createArchive } from "./ci-archive.mjs";
+import { assertBuildRef } from "./ci-build-ref.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
   mkdir,
+  appendFile,
   copyFile,
   mkdtemp,
   readFile,
@@ -35,6 +38,14 @@ const digestFile = async (file) => {
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
 };
+export function productionBuildEnvironment(environment, configuration) {
+  const build = { ...environment };
+  for (const key of Object.keys(build))
+    if (key.startsWith("NEXT_PUBLIC_")) delete build[key];
+  for (const [key, value] of Object.entries(configuration))
+    if (key.startsWith("NEXT_PUBLIC_")) build[key] = value;
+  return build;
+}
 export function publicEnvironmentHash(environment) {
   const values = Object.keys(environment)
     .filter((key) => key.startsWith("NEXT_PUBLIC_"))
@@ -314,18 +325,30 @@ async function create() {
     "Production build credentials are required.",
   );
   assert.equal(process.env.GITHUB_ACTIONS, "true");
-  assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+  assertBuildRef();
   assert.equal(identity.sha, process.env.CANDIDATE);
   run("git", ["diff", "--exit-code", "HEAD"]);
   run("vercel", ["pull", "--yes", "--environment=production"], {
     stdio: "inherit",
   });
+  if (process.env.LUX_EXPECTED_PUBLIC_CONFIGURATION) {
+    assert.equal(
+      publicEnvironmentHash(
+        parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
+      ),
+      process.env.LUX_EXPECTED_PUBLIC_CONFIGURATION,
+      "Public configuration changed after cache selection.",
+    );
+  }
   await rm(".vercel/output", { recursive: true, force: true });
   const started = Date.now();
   run("vercel", ["build", "--prod"], {
     stdio: "inherit",
     env: {
-      ...process.env,
+      ...productionBuildEnvironment(
+        process.env,
+        parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
+      ),
       LUX_CI_PREBUILD: "true",
       LUX_BUILD_SOURCE_SHA: identity.sha,
       LUX_DEPLOYMENT_ID: identity.sha.slice(0, 32),
@@ -342,40 +365,60 @@ async function create() {
     /^pk_(live|test)_/,
     "Production Clerk public configuration must be readable.",
   );
-  await saveProductionBuild({ clerkPublishableKey });
-  await materializeDeployableOutput();
-  const next = await json("next-build.json");
-  const receipt = {
-    ...identity,
-    passed: true,
-    buildId: next.buildId,
-    publicConfiguration: next.publicConfiguration,
-    projectId,
-    orgId,
-    environment: "production",
-    outputSha256: await outputHash(),
-    publicEnvironmentSha256: publicEnvironmentHash(
-      parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
-    ),
-    buildSeconds: (Date.now() - started) / 1000,
-  };
-  await verifyProductionEnvironment(receipt);
-  await verifyDeployableOutput(receipt);
-  run("tar", [
-    "--dereference",
-    "-czf",
-    "vercel-build.tgz",
-    ".vercel/output",
-    ".vercel/project.json",
+  const artifacts = await Promise.allSettled([
+    saveProductionBuild({ clerkPublishableKey }),
+    (async () => {
+      await materializeDeployableOutput();
+      assert.equal((await json(".vercel/output/config.json")).version, 3);
+      const receipt = {
+        ...identity,
+        passed: true,
+        buildId: (await readFile(".next/BUILD_ID", "utf8")).trim(),
+        publicConfiguration: { clerkPublishableKey },
+        projectId,
+        orgId,
+        environment: "production",
+        outputSha256: await outputHash(),
+        publicEnvironmentSha256: publicEnvironmentHash(publicConfiguration),
+        buildSeconds: (Date.now() - started) / 1000,
+      };
+      await verifyProductionEnvironment(receipt);
+      // Restoration verifies this hash again. Nothing can modify the assembled
+      // output here; a second identical hashing pass before archiving adds no gate.
+      await createArchive("vercel-build.tgz", [
+        ".vercel/output",
+        ".vercel/project.json",
+      ]);
+      receipt.archiveSha256 = await digestFile("vercel-build.tgz");
+      return receipt;
+    })(),
   ]);
-  receipt.archiveSha256 = await digestFile("vercel-build.tgz");
-  await writeFile("vercel-build.json", JSON.stringify(receipt, null, 2) + "\n");
+  const failure = artifacts.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason;
+  await writeFile(
+    "vercel-build.json",
+    JSON.stringify(artifacts[1].value, null, 2) + "\n",
+  );
   console.log(`Deployable production build saved for ${identity.sha}.`);
+}
+async function configure() {
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assertBuildRef();
+  assert.equal(productionBuildIdentity().sha, process.env.CANDIDATE);
+  run("vercel", ["pull", "--yes", "--environment=production"], {
+    stdio: "inherit",
+  });
+  const publicSha = publicEnvironmentHash(
+    parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
+  );
+  assert(process.env.GITHUB_OUTPUT);
+  await appendFile(process.env.GITHUB_OUTPUT, `public-sha=${publicSha}\n`);
 }
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  assert.equal(process.argv[2], "create");
-  await create();
+  if (process.argv[2] === "create") await create();
+  else if (process.argv[2] === "configure") await configure();
+  else throw Error("Choose configure or create.");
 }

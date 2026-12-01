@@ -1,3 +1,4 @@
+import { controlsQueue } from "./queue-events.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
@@ -201,6 +202,16 @@ assert.equal(
 );
 assert.equal(process.env.GITHUB_REPOSITORY, repository);
 assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+if (
+  mode === "controller" &&
+  !controlsQueue(
+    process.env.GITHUB_EVENT_NAME,
+    JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8")),
+  )
+) {
+  console.log("This event does not change queue state.");
+  process.exit(0);
+}
 const cloud = new GithubQueue();
 if (mode === "init") {
   await cloud.init();

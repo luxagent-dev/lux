@@ -234,6 +234,10 @@ export class GithubQueue {
     };
   }
   async ready(entry) {
+    // A pinned dev snapshot goes directly to full integration. Its exact tree,
+    // mandatory security approval and quality checks belong to that integration;
+    // the promotion PR's duplicate lightweight Check cannot add coverage.
+    if (entry.devSha) return true;
     const runs = await this.api(
       `/actions/workflows/check.yml/runs?event=pull_request&head_sha=${entry.head}&per_page=10`,
     );

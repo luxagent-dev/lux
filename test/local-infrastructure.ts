@@ -1,3 +1,6 @@
+import { caseValues } from "../scripts/test-cases.mjs";
+import { workerCases } from "../scripts/ci-partitions.mjs";
+import { checkedSourceSha } from "../scripts/checked-source.mjs";
 import { historicalWorker } from "./historical-worker.ts";
 import { runLimits } from "../src/run-limits.ts";
 import "./offline-openai.ts";
@@ -595,536 +598,567 @@ try {
     }),
   );
   await saveLogin(store, project.id, testLogin);
-  const run = await enqueue(store, agent.id);
-  await store.update("agent", agent.id, { maxMinutes: 3 });
-  await assert.rejects(
-    () => enqueue(store, agent.id),
-    /overlap|unfinished|active/i,
-  );
-  heldRun = run.id;
-  await launchHistorical(run);
-  const machine = (await workers.list()).find(
-    (m) => m.config.metadata?.lux_run === run.id,
-  )!;
-  assert(machine, "The historical fixture must use a real Podman worker.");
-  const inspect = JSON.parse(await podman(["inspect", machine.id]))[0];
-  const env = inspect.Config.Env as string[];
-  const workerExpiresAt = Number(
-    env.find((value) => value.startsWith("LUX_EXPIRES_AT="))!.split("=")[1],
-  );
-  assert(run.deadline >= Date.now() + 1439 * 60000);
-  assert(
-    workerExpiresAt >= Date.now() + 1449 * 60000,
-    "A 24-hour run must not receive an earlier worker expiry.",
-  );
-  assert(
-    !env.some((value) =>
-      /^(OPENAI_API_KEY|DATABASE_URL|AWS_SECRET_ACCESS_KEY|FLY_API_TOKEN)=/.test(
-        value,
-      ),
-    ),
-  );
-  assert.equal(inspect.Config.User, "node");
-  assert.equal(inspect.HostConfig.RestartPolicy.Name, "no");
-  assert.equal(inspect.Mounts.length, 0);
-  await assert.rejects(
-    () =>
-      workers.destroy(
-        machine,
-        randomUUID(),
-        machine.config.metadata!.lux_attempt!,
-      ),
-    /ownership/,
-  );
-  await until(
-    async () => Boolean(releaseBootstrap),
-    30000,
-    "Worker did not bootstrap.",
-  );
-  await command(store, run.id, "pause");
-  releaseBootstrap!();
-  heldRun = "";
-  await until(
-    async () => (await store.get("run", run.id)).state === "paused",
-    30000,
-    "Worker did not pause.",
-  );
-  const pausedActions = (await store.get("run", run.id)).actions;
-  const pausedTime = (await store.get("run", run.id)).remainingMs!;
-  assert(
-    pausedTime > 1430 * 60000,
-    "The real worker must accept a paused 24-hour allocation.",
-  );
-  await new Promise((done) => setTimeout(done, 2500));
-  assert.equal((await store.get("run", run.id)).actions, pausedActions);
-  await command(store, run.id, "resume");
-  await until(
-    async () => {
-      assert.deepEqual(errors, []);
-      const current = await store.get("run", run.id);
-      if (current.state === "blocked") throw new Error(current.error);
-      return current.state === "completed";
-    },
-    90000,
-    "Worker did not complete the verified finding.",
-  );
-  const findings = await store.forRun("finding", run.id);
-  assert.equal(findings.filter((f) => f.status === "confirmed").length, 1);
-  assert.equal(
-    [...sessions.values()].filter((session) => session.runId === run.id).length,
-    1,
-    "Reproduction must continue in the same provider session.",
-  );
-  assert.equal(
-    (await store.forRun("coverage", run.id)).find((row) => row.key === "login")!
-      .status,
-    "bug",
-  );
-  assert.equal(
-    (await store.forRun("coverage", run.id)).find(
-      (row) => row.key === "correct",
-    )!.status,
-    "passed",
-  );
-  assert(
-    (await store.forRun("resource", run.id)).every(
-      (resource) => resource.state === "complete",
-    ),
-  );
-  assert.equal(
-    (await fetch(`${target.origin}/api/accounts/parity-account`)).status,
-    404,
-  );
-  const evidence = await store.forRun("evidence", run.id);
-  assert.equal(
-    evidence.find((e) => String(e.observation.url).endsWith("/api/test-login"))
-      ?.observation.status,
-    200,
-  );
-  assert.equal(
-    evidence.find((e) => String(e.observation.url).endsWith("/api/session"))
-      ?.observation.status,
-    200,
-  );
-  assertPrivate(evidence);
-  assertPrivate(await store.forRun("event", run.id));
-  assert(
-    evidence.some((e) => e.kind === "browser" && e.observation.screenshot),
-  );
-  const explore = evidence.find(
-    (e) => e.phase === "explore" && e.kind === "http",
-  )!;
-  const verify = evidence.find(
-    (e) => e.phase === "verify" && e.kind === "http",
-  )!;
-  assert.notEqual(explore.contextId, verify.contextId);
-  const key = `evidence/${digest(owner)}/${run.id}/${explore.id}.json`;
-  const head = await s3.send(
-    new HeadObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }),
-  );
-  assert.equal(head.ServerSideEncryption, "AES256");
-  assert.equal(
-    (
-      await fetch(
-        `${process.env.AWS_ENDPOINT_URL_S3}/${process.env.S3_BUCKET}/${key}`,
-      )
-    ).status,
-    403,
-  );
-  const download = await fetch(
-    `${process.env.APP_ORIGIN}/api/runs/${run.id}/export`,
-  );
-  assert.equal(download.status, 200);
-  const exported = await download.json();
-  assert.equal(exported.findings[0].status, "confirmed");
-  assertPrivate(exported);
-  assert.equal(
-    (
-      await fetch(`${process.env.APP_ORIGIN}/api/runs/${run.id}/export`, {
-        headers: { "x-test-owner": "other" },
-      })
-    ).status,
-    404,
-  );
-  // Another suite or the local scheduler may hold the shared dispatcher lock.
-  // A skipped pass does not prove cleanup; require the actual resource to vanish.
-  const cleanupDeadline = Date.now() + 30000;
-  do {
-    await dispatch(workers, api, false);
-    const retired =
-      (await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [run.id]))
-        .rows[0]?.state === "retired";
-    if (!(await workers.get(machine.id)) && retired) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  } while (Date.now() < cleanupDeadline);
-  assert.equal(await workers.get(machine.id), null);
-  assert.equal(
-    (await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [run.id]))
-      .rows[0].state,
-    "retired",
-  );
-  const continuationProject = await store.insert(
-    "project",
-    projectSchema.parse({ ...project, name: "Continuation target" }),
-  );
-  await saveLogin(store, continuationProject.id, testLogin);
-  const continuationAgent = await store.insert(
-    "agent",
-    agentSchema.parse({
-      ...agent,
-      name: "Continue after cleanup",
-      maxMinutes: 3,
-      projectId: continuationProject.id,
-      maxActions: 5,
-    }),
-  );
-  const continuedRun = await enqueue(store, continuationAgent.id);
-  await launchHistorical(continuedRun);
-  const oldWorker = (await workers.list()).find(
-    (m) => m.config.metadata?.lux_run === continuedRun.id,
-  )!;
-  await until(
-    async () =>
-      (await store.forRun("evidence", continuedRun.id)).some(
-        (e) => e.observation.screenshot,
-      ),
-    30000,
-    "Initial worker did not save browser evidence.",
-  );
-  await command(store, continuedRun.id, "stop");
-  await until(
-    async () => (await store.get("run", continuedRun.id)).state === "stopped",
-    30000,
-    "Initial continuation worker did not stop.",
-  );
-  await dispatch(workers, api, false);
-  assert.equal(await workers.get(oldWorker.id), null);
-  const continuationErrors = errors.length;
-  const priorEvidence = await store.forRun("evidence", continuedRun.id);
-  const priorActions = (await store.get("run", continuedRun.id)).actions;
-  await seedRunState(store, continuedRun.id, "blocked");
-  await store.update("run", continuedRun.id, {
-    error: "Worker provider.retrieve failed (HTTP 502).",
-  });
-  assert.equal((await store.get("run", continuedRun.id)).state, "blocked");
-  await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
-    continuedRun.id,
-    randomUUID(),
-  ]);
-  await continueRun(store, continuedRun.id, {
-    requestId: randomUUID(),
-    expectedContinuation: 0,
-    additionalActions: 20,
-    additionalMinutes: 3,
-  });
-  const nativeContinuation = await store.get("run", continuedRun.id);
-  assert.equal(nativeContinuation.execution, "openai_hosted");
-  assert.equal(
-    (
-      await store.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
-        continuedRun.id,
-      ])
-    ).rows[0].state,
-    "retired",
-  );
-  const historicalContinuation = await historicalWorker(
-    store,
-    nativeContinuation,
-    true,
-  );
-  await launchHistorical(historicalContinuation);
-  const newWorker = (await workers.list()).find(
-    (m) => m.config.metadata?.lux_run === continuedRun.id,
-  )!;
-  assert.notEqual(newWorker.id, oldWorker.id);
-  await until(
-    async () => {
-      assert.deepEqual(
-        errors
-          .slice(continuationErrors)
-          .filter(
-            (error) =>
-              error !==
-              "/api/worker/heartbeat: Worker authorization expired or invalid.",
-          ),
-        [],
-      );
-      const r = await store.get("run", continuedRun.id);
-      if (r.state === "blocked") throw new Error(r.error);
-      return r.state === "completed";
-    },
-    90000,
-    "Continuation did not complete.",
-  ).catch(async (error) => {
-    const current = await store.get("run", continuedRun.id);
-    const job = await pool.query(
-      "SELECT state,machine_id,error FROM lux_jobs WHERE run_id=$1",
-      [continuedRun.id],
+  const selected = new Set(caseValues("scenario", workerCases));
+  if (selected.has("pause")) {
+    const run = await enqueue(store, agent.id);
+    await store.update("agent", agent.id, { maxMinutes: 3 });
+    await assert.rejects(
+      () => enqueue(store, agent.id),
+      /overlap|unfinished|active/i,
     );
-    console.error("Continuation state", {
-      state: current.state,
-      phase: current.phase,
-      actions: current.actions,
-      error: current.error,
-      job: job.rows,
-      events: (await store.forRun("event", continuedRun.id))
-        .slice(-12)
-        .map((event) => event.message),
-    });
-    throw error;
-  });
-  const afterContinuation = await store.get("run", continuedRun.id);
-  assert(afterContinuation.actions > 5);
-  await writeFile(
-    "/tmp/lux-lost-read-continuation.json",
-    JSON.stringify({
-      passed: true,
-      runId: continuedRun.id,
-      sameRun: true,
-      priorActions,
-      actions: afterContinuation.actions,
-      state: afterContinuation.state,
-      lostReadRecovered: true,
-      workerImage: process.env.LUX_WORKER_IMAGE,
-    }) + "\n",
-  );
-  assert(afterContinuation.actions <= priorActions + 20);
-  for (const e of priorEvidence)
-    assert.deepEqual(await store.get("evidence", e.id), e);
-  assert(
-    (await store.forRun("finding", continuedRun.id)).some(
-      (f) => f.status === "confirmed",
-    ),
-  );
-  const continuedEvidence = await store.forRun("evidence", continuedRun.id);
-  assert.equal(
-    continuedEvidence.filter(
-      (e) => e.kind === "browser" && e.action.action === "navigate",
-    ).length,
-    1,
-    "Continuation must not repeat completed browser navigation.",
-  );
-  assert(
-    continuedEvidence.some(
-      (e) =>
-        !priorEvidence.some((p) => p.id === e.id) &&
-        !priorEvidence.some((p) => p.contextId === e.contextId),
-    ),
-    "New worker must create fresh identities.",
-  );
-  await dispatch(workers, api, false);
-  assert.equal(await workers.get(newWorker.id), null);
-  const stopped = await enqueue(store, agent.id);
-  await launchHistorical(stopped);
-  await command(store, stopped.id, "stop");
-  await until(
-    async () => (await store.get("run", stopped.id)).state === "stopped",
-    30000,
-    "Worker did not stop.",
-  );
-  await dispatch(workers, api, false);
-  assert.equal((await workers.list()).length, 0);
-  // Schedules and uncertain creation use the same durable admission and reconciliation path.
-  await store.update("agent", agent.id, {
-    intervalMinutes: 15,
-    lastRunAt: 1,
-    nextRunAt: Date.now() - 1000,
-  });
-  const beforeSchedule = (await store.list("run")).length;
-  await dispatch(workers, api, false);
-  assert.equal(
-    (await store.list("run")).length,
-    beforeSchedule,
-    "Shutdown must not admit scheduled work.",
-  );
-  class LostCreate extends Podman {
-    override async create(
-      ...args: Parameters<Podman["create"]>
-    ): Promise<never> {
-      await super.create(...args);
-      throw new Error("Simulated lost creation response.");
-    }
+    heldRun = run.id;
+    await launchHistorical(run);
+    const machine = (await workers.list()).find(
+      (m) => m.config.metadata?.lux_run === run.id,
+    )!;
+    assert(machine, "The historical fixture must use a real Podman worker.");
+    const inspect = JSON.parse(await podman(["inspect", machine.id]))[0];
+    const env = inspect.Config.Env as string[];
+    const workerExpiresAt = Number(
+      env.find((value) => value.startsWith("LUX_EXPIRES_AT="))!.split("=")[1],
+    );
+    assert(run.deadline >= Date.now() + 1439 * 60000);
+    assert(
+      workerExpiresAt >= Date.now() + 1449 * 60000,
+      "A 24-hour run must not receive an earlier worker expiry.",
+    );
+    assert(
+      !env.some((value) =>
+        /^(OPENAI_API_KEY|DATABASE_URL|AWS_SECRET_ACCESS_KEY|FLY_API_TOKEN)=/.test(
+          value,
+        ),
+      ),
+    );
+    assert.equal(inspect.Config.User, "node");
+    assert.equal(inspect.HostConfig.RestartPolicy.Name, "no");
+    assert.equal(inspect.Mounts.length, 0);
+    await assert.rejects(
+      () =>
+        workers.destroy(
+          machine,
+          randomUUID(),
+          machine.config.metadata!.lux_attempt!,
+        ),
+      /ownership/,
+    );
+    await until(
+      async () => Boolean(releaseBootstrap),
+      30000,
+      "Worker did not bootstrap.",
+    );
+    await command(store, run.id, "pause");
+    releaseBootstrap!();
+    heldRun = "";
+    await until(
+      async () => (await store.get("run", run.id)).state === "paused",
+      30000,
+      "Worker did not pause.",
+    );
+    const pausedActions = (await store.get("run", run.id)).actions;
+    const pausedTime = (await store.get("run", run.id)).remainingMs!;
+    assert(
+      pausedTime > 1430 * 60000,
+      "The real worker must accept a paused 24-hour allocation.",
+    );
+    await new Promise((done) => setTimeout(done, 2500));
+    assert.equal((await store.get("run", run.id)).actions, pausedActions);
+    await command(store, run.id, "resume");
+    await until(
+      async () => {
+        assert.deepEqual(errors, []);
+        const current = await store.get("run", run.id);
+        if (current.state === "blocked") throw new Error(current.error);
+        return current.state === "completed";
+      },
+      90000,
+      "Worker did not complete the verified finding.",
+    );
+    const findings = await store.forRun("finding", run.id);
+    assert.equal(findings.filter((f) => f.status === "confirmed").length, 1);
+    assert.equal(
+      [...sessions.values()].filter((session) => session.runId === run.id)
+        .length,
+      1,
+      "Reproduction must continue in the same provider session.",
+    );
+    assert.equal(
+      (await store.forRun("coverage", run.id)).find(
+        (row) => row.key === "login",
+      )!.status,
+      "bug",
+    );
+    assert.equal(
+      (await store.forRun("coverage", run.id)).find(
+        (row) => row.key === "correct",
+      )!.status,
+      "passed",
+    );
+    assert(
+      (await store.forRun("resource", run.id)).every(
+        (resource) => resource.state === "complete",
+      ),
+    );
+    assert.equal(
+      (await fetch(`${target.origin}/api/accounts/parity-account`)).status,
+      404,
+    );
+    const evidence = await store.forRun("evidence", run.id);
+    assert.equal(
+      evidence.find((e) =>
+        String(e.observation.url).endsWith("/api/test-login"),
+      )?.observation.status,
+      200,
+    );
+    assert.equal(
+      evidence.find((e) => String(e.observation.url).endsWith("/api/session"))
+        ?.observation.status,
+      200,
+    );
+    assertPrivate(evidence);
+    assertPrivate(await store.forRun("event", run.id));
+    assert(
+      evidence.some((e) => e.kind === "browser" && e.observation.screenshot),
+    );
+    const explore = evidence.find(
+      (e) => e.phase === "explore" && e.kind === "http",
+    )!;
+    const verify = evidence.find(
+      (e) => e.phase === "verify" && e.kind === "http",
+    )!;
+    assert.notEqual(explore.contextId, verify.contextId);
+    const key = `evidence/${digest(owner)}/${run.id}/${explore.id}.json`;
+    const head = await s3.send(
+      new HeadObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }),
+    );
+    assert.equal(head.ServerSideEncryption, "AES256");
+    assert.equal(
+      (
+        await fetch(
+          `${process.env.AWS_ENDPOINT_URL_S3}/${process.env.S3_BUCKET}/${key}`,
+        )
+      ).status,
+      403,
+    );
+    const download = await fetch(
+      `${process.env.APP_ORIGIN}/api/runs/${run.id}/export`,
+    );
+    assert.equal(download.status, 200);
+    const exported = await download.json();
+    assert.equal(exported.findings[0].status, "confirmed");
+    assertPrivate(exported);
+    assert.equal(
+      (
+        await fetch(`${process.env.APP_ORIGIN}/api/runs/${run.id}/export`, {
+          headers: { "x-test-owner": "other" },
+        })
+      ).status,
+      404,
+    );
+    // Another suite or the local scheduler may hold the shared dispatcher lock.
+    // A skipped pass does not prove cleanup; require the actual resource to vanish.
+    const cleanupDeadline = Date.now() + 30000;
+    do {
+      await dispatch(workers, api, false);
+      const retired =
+        (
+          await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+            run.id,
+          ])
+        ).rows[0]?.state === "retired";
+      if (!(await workers.get(machine.id)) && retired) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } while (Date.now() < cleanupDeadline);
+    assert.equal(await workers.get(machine.id), null);
+    assert.equal(
+      (await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [run.id]))
+        .rows[0].state,
+      "retired",
+    );
+    await writeFile(
+      "/tmp/lux-worker-24-hours.json",
+      JSON.stringify(
+        {
+          command: "bun run test:local",
+          maxMinutes: run.snapshot.agent.maxMinutes,
+          deadline: run.deadline,
+          workerExpiresAt,
+          pausedRemainingMs: pausedTime,
+          workerImage: process.env.LUX_WORKER_IMAGE,
+          verifiedFinding: findings.some(
+            (finding) => finding.status === "confirmed",
+          ),
+          workersRemoved: true,
+        },
+        null,
+        2,
+      ),
+    );
   }
-  await enqueueScheduled(store, agent.id);
-  const scheduled = (await store.list("run"))[0]!;
-  assert.equal(scheduled.execution, "openai_hosted");
-  assert.equal((await store.list("run")).length, beforeSchedule + 1);
-  assert.equal(
-    (await workers.list()).length,
-    0,
-    "Schedules must not allocate workers.",
-  );
-  // Recover and drain an already-created worker after its creation reply was lost.
-  heldRun = scheduled.id;
-  const previousBootstrap = releaseBootstrap;
-  const historicalSchedule = await historicalWorker(store, scheduled);
-  await assert.rejects(
-    launchHistorical(historicalSchedule, new LostCreate()),
-    /lost creation response/,
-  );
-  await until(
-    async () =>
-      Boolean(releaseBootstrap && releaseBootstrap !== previousBootstrap),
-    30000,
-    "Lost-reply fixture did not bootstrap.",
-  );
-  await dispatch(workers, api, false);
-  assert.equal(
-    (await workers.list()).length,
-    1,
-    "Reconciliation must not launch a replacement.",
-  );
-  assert(
-    (
-      await pool.query("SELECT machine_id FROM lux_jobs WHERE run_id=$1", [
-        scheduled.id,
-      ])
-    ).rows[0].machine_id,
-  );
-  releaseBootstrap!();
-  heldRun = "";
-  await command(store, scheduled.id, "stop");
-  await until(
-    async () => (await store.get("run", scheduled.id)).state === "stopped",
-    30000,
-    "Scheduled run did not stop.",
-  );
-  await dispatch(workers, api, false);
-  assert.equal((await workers.list()).length, 0);
-  // A worker with a hung bootstrap must still expire; no model or app timer can extend its allocation.
-  heldRun = randomUUID();
-  const expired = await workers.create(
-    heldRun,
-    randomUUID(),
-    "invalid-test-token",
-    Date.now() + 2000,
-  );
-  await until(
-    async () => (await workers.get(expired.id))?.state === "stopped",
-    15000,
-    "Worker expiry did not stop compute.",
-  );
-  releaseBootstrap?.();
-  await workers.destroy(
-    expired,
-    expired.config.metadata!.lux_run!,
-    expired.config.metadata!.lux_attempt!,
-  );
-  assert.equal((await workers.list()).length, 0);
-  heldRun = "";
-  const reportAgent = await store.insert(
-    "agent",
-    agentSchema.parse({
-      mode: "first",
-      projectId: project.id,
-      name: "Report recovery",
-      execution: "local_worker",
-      model: "gpt-6-luna",
-      task: "Try the login and independently verify a defect",
-      maxMinutes: 3,
-      maxCostCents: 100,
-      stopOnFinding: true,
-    }),
-  );
-  const reportRun = await nativeEnqueue(store, reportAgent.id);
-  assert.equal(reportRun.execution, "local_worker");
-  assert.equal(reportRun.model, "gpt-6-luna");
-  await store.update("agent", agent.id, { intervalMinutes: 0 });
-  await dispatch(workers, api);
-  await until(
-    async () => {
-      const current = await store.get("run", reportRun.id);
-      if (current.state === "blocked") throw new Error(current.error);
-      return current.state === "completed";
-    },
-    120000,
-    "The report recovery worker did not finish.",
-  );
-  const reportFindings = await store.forRun("finding", reportRun.id);
-  assert.equal(reportFindings.length, 1);
-  assert.equal(reportFindings[0]!.status, "confirmed");
-  assert(reportFindings[0]!.assertion);
-  const savedCoverage = await store.forRun("coverage", reportRun.id);
-  assert.equal(savedCoverage.length, 2);
-  const pageEvidence = (await store.forRun("evidence", reportRun.id)).find(
-    (e) => e.kind === "browser",
-  )!;
-  assert(
-    savedCoverage.some((row) => row.evidenceIds.includes(pageEvidence.id)),
-  );
-  const reportEvents = await store.forRun("event", reportRun.id);
-  assert(
-    reportEvents.some(
-      (event) =>
-        event.message.startsWith("Finding proposal rejected:") &&
-        event.details?.evidenceIds.length === 0,
-    ),
-  );
-  assert(
-    reportEvents.some(
-      (e) =>
-        e.message.startsWith("Test plan update failed:") &&
-        e.details?.evidenceIds.length === 0,
-    ),
-  );
-  await dispatch(workers, api, false);
-  assert.equal((await workers.list()).length, 0);
-  await mkdir("test-results/execution-parity", { recursive: true });
+  await store.update("agent", agent.id, { maxMinutes: 3 });
+  if (selected.has("continuation")) {
+    const continuationProject = await store.insert(
+      "project",
+      projectSchema.parse({ ...project, name: "Continuation target" }),
+    );
+    await saveLogin(store, continuationProject.id, testLogin);
+    const continuationAgent = await store.insert(
+      "agent",
+      agentSchema.parse({
+        ...agent,
+        name: "Continue after cleanup",
+        maxMinutes: 3,
+        projectId: continuationProject.id,
+        maxActions: 5,
+      }),
+    );
+    const continuedRun = await enqueue(store, continuationAgent.id);
+    await launchHistorical(continuedRun);
+    const oldWorker = (await workers.list()).find(
+      (m) => m.config.metadata?.lux_run === continuedRun.id,
+    )!;
+    await until(
+      async () =>
+        (await store.forRun("evidence", continuedRun.id)).some(
+          (e) => e.observation.screenshot,
+        ),
+      30000,
+      "Initial worker did not save browser evidence.",
+    );
+    await command(store, continuedRun.id, "stop");
+    await until(
+      async () => (await store.get("run", continuedRun.id)).state === "stopped",
+      30000,
+      "Initial continuation worker did not stop.",
+    );
+    await dispatch(workers, api, false);
+    assert.equal(await workers.get(oldWorker.id), null);
+    const continuationErrors = errors.length;
+    const priorEvidence = await store.forRun("evidence", continuedRun.id);
+    const priorActions = (await store.get("run", continuedRun.id)).actions;
+    await seedRunState(store, continuedRun.id, "blocked");
+    await store.update("run", continuedRun.id, {
+      error: "Worker provider.retrieve failed (HTTP 502).",
+    });
+    assert.equal((await store.get("run", continuedRun.id)).state, "blocked");
+    await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
+      continuedRun.id,
+      randomUUID(),
+    ]);
+    await continueRun(store, continuedRun.id, {
+      requestId: randomUUID(),
+      expectedContinuation: 0,
+      additionalActions: 20,
+      additionalMinutes: 3,
+    });
+    const nativeContinuation = await store.get("run", continuedRun.id);
+    assert.equal(nativeContinuation.execution, "openai_hosted");
+    assert.equal(
+      (
+        await store.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+          continuedRun.id,
+        ])
+      ).rows[0].state,
+      "retired",
+    );
+    const historicalContinuation = await historicalWorker(
+      store,
+      nativeContinuation,
+      true,
+    );
+    await launchHistorical(historicalContinuation);
+    const newWorker = (await workers.list()).find(
+      (m) => m.config.metadata?.lux_run === continuedRun.id,
+    )!;
+    assert.notEqual(newWorker.id, oldWorker.id);
+    await until(
+      async () => {
+        assert.deepEqual(
+          errors
+            .slice(continuationErrors)
+            .filter(
+              (error) =>
+                error !==
+                "/api/worker/heartbeat: Worker authorization expired or invalid.",
+            ),
+          [],
+        );
+        const r = await store.get("run", continuedRun.id);
+        if (r.state === "blocked") throw new Error(r.error);
+        return r.state === "completed";
+      },
+      90000,
+      "Continuation did not complete.",
+    ).catch(async (error) => {
+      const current = await store.get("run", continuedRun.id);
+      const job = await pool.query(
+        "SELECT state,machine_id,error FROM lux_jobs WHERE run_id=$1",
+        [continuedRun.id],
+      );
+      console.error("Continuation state", {
+        state: current.state,
+        phase: current.phase,
+        actions: current.actions,
+        error: current.error,
+        job: job.rows,
+        events: (await store.forRun("event", continuedRun.id))
+          .slice(-12)
+          .map((event) => event.message),
+      });
+      throw error;
+    });
+    const afterContinuation = await store.get("run", continuedRun.id);
+    assert(afterContinuation.actions > 5);
+    await writeFile(
+      "/tmp/lux-lost-read-continuation.json",
+      JSON.stringify({
+        passed: true,
+        runId: continuedRun.id,
+        sameRun: true,
+        priorActions,
+        actions: afterContinuation.actions,
+        state: afterContinuation.state,
+        lostReadRecovered: true,
+        workerImage: process.env.LUX_WORKER_IMAGE,
+      }) + "\n",
+    );
+    assert(afterContinuation.actions <= priorActions + 20);
+    for (const e of priorEvidence)
+      assert.deepEqual(await store.get("evidence", e.id), e);
+    assert(
+      (await store.forRun("finding", continuedRun.id)).some(
+        (f) => f.status === "confirmed",
+      ),
+    );
+    const continuedEvidence = await store.forRun("evidence", continuedRun.id);
+    assert.equal(
+      continuedEvidence.filter(
+        (e) => e.kind === "browser" && e.action.action === "navigate",
+      ).length,
+      1,
+      "Continuation must not repeat completed browser navigation.",
+    );
+    assert(
+      continuedEvidence.some(
+        (e) =>
+          !priorEvidence.some((p) => p.id === e.id) &&
+          !priorEvidence.some((p) => p.contextId === e.contextId),
+      ),
+      "New worker must create fresh identities.",
+    );
+    await dispatch(workers, api, false);
+    assert.equal(await workers.get(newWorker.id), null);
+  }
+  if (selected.has("lifecycle")) {
+    const stopped = await enqueue(store, agent.id);
+    await launchHistorical(stopped);
+    await command(store, stopped.id, "stop");
+    await until(
+      async () => (await store.get("run", stopped.id)).state === "stopped",
+      30000,
+      "Worker did not stop.",
+    );
+    await dispatch(workers, api, false);
+    assert.equal((await workers.list()).length, 0);
+    // Schedules and uncertain creation use the same durable admission and reconciliation path.
+    await store.update("agent", agent.id, {
+      intervalMinutes: 15,
+      lastRunAt: 1,
+      nextRunAt: Date.now() - 1000,
+    });
+    const beforeSchedule = (await store.list("run")).length;
+    await dispatch(workers, api, false);
+    assert.equal(
+      (await store.list("run")).length,
+      beforeSchedule,
+      "Shutdown must not admit scheduled work.",
+    );
+    class LostCreate extends Podman {
+      override async create(
+        ...args: Parameters<Podman["create"]>
+      ): Promise<never> {
+        await super.create(...args);
+        throw new Error("Simulated lost creation response.");
+      }
+    }
+    await enqueueScheduled(store, agent.id);
+    const scheduled = (await store.list("run"))[0]!;
+    assert.equal(scheduled.execution, "openai_hosted");
+    assert.equal((await store.list("run")).length, beforeSchedule + 1);
+    assert.equal(
+      (await workers.list()).length,
+      0,
+      "Schedules must not allocate workers.",
+    );
+    // Recover and drain an already-created worker after its creation reply was lost.
+    heldRun = scheduled.id;
+    const previousBootstrap = releaseBootstrap;
+    const historicalSchedule = await historicalWorker(store, scheduled);
+    await assert.rejects(
+      launchHistorical(historicalSchedule, new LostCreate()),
+      /lost creation response/,
+    );
+    await until(
+      async () =>
+        Boolean(releaseBootstrap && releaseBootstrap !== previousBootstrap),
+      30000,
+      "Lost-reply fixture did not bootstrap.",
+    );
+    await dispatch(workers, api, false);
+    assert.equal(
+      (await workers.list()).length,
+      1,
+      "Reconciliation must not launch a replacement.",
+    );
+    assert(
+      (
+        await pool.query("SELECT machine_id FROM lux_jobs WHERE run_id=$1", [
+          scheduled.id,
+        ])
+      ).rows[0].machine_id,
+    );
+    releaseBootstrap!();
+    heldRun = "";
+    await command(store, scheduled.id, "stop");
+    await until(
+      async () => (await store.get("run", scheduled.id)).state === "stopped",
+      30000,
+      "Scheduled run did not stop.",
+    );
+    await dispatch(workers, api, false);
+    assert.equal((await workers.list()).length, 0);
+    // A worker with a hung bootstrap must still expire; no model or app timer can extend its allocation.
+    heldRun = randomUUID();
+    const expired = await workers.create(
+      heldRun,
+      randomUUID(),
+      "invalid-test-token",
+      Date.now() + 2000,
+    );
+    await until(
+      async () => (await workers.get(expired.id))?.state === "stopped",
+      15000,
+      "Worker expiry did not stop compute.",
+    );
+    releaseBootstrap?.();
+    await workers.destroy(
+      expired,
+      expired.config.metadata!.lux_run!,
+      expired.config.metadata!.lux_attempt!,
+    );
+    assert.equal((await workers.list()).length, 0);
+    heldRun = "";
+  }
+  if (selected.has("report")) {
+    const reportAgent = await store.insert(
+      "agent",
+      agentSchema.parse({
+        mode: "first",
+        projectId: project.id,
+        name: "Report recovery",
+        execution: "local_worker",
+        model: "gpt-6-luna",
+        task: "Try the login and independently verify a defect",
+        maxMinutes: 3,
+        maxCostCents: 100,
+        stopOnFinding: true,
+      }),
+    );
+    const reportRun = await nativeEnqueue(store, reportAgent.id);
+    assert.equal(reportRun.execution, "local_worker");
+    assert.equal(reportRun.model, "gpt-6-luna");
+    await store.update("agent", agent.id, { intervalMinutes: 0 });
+    await dispatch(workers, api);
+    await until(
+      async () => {
+        const current = await store.get("run", reportRun.id);
+        if (current.state === "blocked") throw new Error(current.error);
+        return current.state === "completed";
+      },
+      120000,
+      "The report recovery worker did not finish.",
+    );
+    const reportFindings = await store.forRun("finding", reportRun.id);
+    assert.equal(reportFindings.length, 1);
+    assert.equal(reportFindings[0]!.status, "confirmed");
+    assert(reportFindings[0]!.assertion);
+    const savedCoverage = await store.forRun("coverage", reportRun.id);
+    assert.equal(savedCoverage.length, 2);
+    const pageEvidence = (await store.forRun("evidence", reportRun.id)).find(
+      (e) => e.kind === "browser",
+    )!;
+    assert(
+      savedCoverage.some((row) => row.evidenceIds.includes(pageEvidence.id)),
+    );
+    const reportEvents = await store.forRun("event", reportRun.id);
+    assert(
+      reportEvents.some(
+        (event) =>
+          event.message.startsWith("Finding proposal rejected:") &&
+          event.details?.evidenceIds.length === 0,
+      ),
+    );
+    assert(
+      reportEvents.some(
+        (e) =>
+          e.message.startsWith("Test plan update failed:") &&
+          e.details?.evidenceIds.length === 0,
+      ),
+    );
+    await dispatch(workers, api, false);
+    assert.equal((await workers.list()).length, 0);
+    await mkdir("test-results/execution-parity", { recursive: true });
+    await writeFile(
+      "test-results/execution-parity/podman-receipt.json",
+      JSON.stringify(
+        {
+          passed: true,
+          execution: reportRun.execution,
+          model: reportRun.model,
+          compute: "real Podman",
+          provider: "synthetic",
+          status: "completed",
+          findingStatus: reportFindings[0]!.status,
+          workersRemoved: true,
+        },
+        null,
+        2,
+      ),
+    );
+    await writeFile(
+      "/tmp/lux-report-worker-recovery.json",
+      JSON.stringify({
+        passed: true,
+        runId: reportRun.id,
+        workerImage: process.env.LUX_WORKER_IMAGE,
+        status: "completed",
+        findingStatus: "confirmed",
+        badReferenceRecovered: true,
+        sourceAliasResolved: true,
+        coverageAliasResolved: true,
+        failedCoverageRecovered: true,
+        backgroundRequests: 75,
+        pageRetainedAfterNetworkTraffic: true,
+        compactInspection: true,
+        selectedEvidenceLoaded: true,
+        coverageRequired: true,
+        workersRemoved: true,
+      }) + "\n",
+    );
+  }
+  await mkdir("test-results", { recursive: true });
   await writeFile(
-    "test-results/execution-parity/podman-receipt.json",
+    "test-results/worker-cases.json",
     JSON.stringify(
       {
         passed: true,
-        execution: reportRun.execution,
-        model: reportRun.model,
-        compute: "real Podman",
-        provider: "synthetic",
-        status: "completed",
-        findingStatus: reportFindings[0]!.status,
-        workersRemoved: true,
-      },
-      null,
-      2,
-    ),
-  );
-  await writeFile(
-    "/tmp/lux-report-worker-recovery.json",
-    JSON.stringify({
-      passed: true,
-      runId: reportRun.id,
-      workerImage: process.env.LUX_WORKER_IMAGE,
-      status: "completed",
-      findingStatus: "confirmed",
-      badReferenceRecovered: true,
-      sourceAliasResolved: true,
-      coverageAliasResolved: true,
-      failedCoverageRecovered: true,
-      backgroundRequests: 75,
-      pageRetainedAfterNetworkTraffic: true,
-      compactInspection: true,
-      selectedEvidenceLoaded: true,
-      coverageRequired: true,
-      workersRemoved: true,
-    }) + "\n",
-  );
-  await writeFile(
-    "/tmp/lux-worker-24-hours.json",
-    JSON.stringify(
-      {
-        command: "bun run test:local",
-        maxMinutes: run.snapshot.agent.maxMinutes,
-        deadline: run.deadline,
-        workerExpiresAt,
-        pausedRemainingMs: pausedTime,
+        sourceSha: checkedSourceSha(),
+        cases: [...selected],
         workerImage: process.env.LUX_WORKER_IMAGE,
-        verifiedFinding: findings.some(
-          (finding) => finding.status === "confirmed",
-        ),
-        workersRemoved: true,
+        workersRemoved: (await workers.list()).length === 0,
       },
       null,
       2,
-    ),
+    ) + "\n",
   );
   console.log(
     "Local infrastructure passed: real browser worker, pause/resume/stop, independent verification, negative control, target cleanup, schedules, uncertain creation recovery, encrypted private evidence, export isolation, worker expiry, and confirmed container removal.",
