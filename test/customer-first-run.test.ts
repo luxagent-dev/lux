@@ -56,11 +56,7 @@ test(
         if (/^\/v1\/models(?:\/|$)/.test(url.pathname))
           return request.headers.get("authorization") ===
             "Bearer sk-test-first-customer"
-            ? Response.json(
-                url.pathname === "/v1/models"
-                  ? { object: "list", data: [], has_more: false }
-                  : { id: MODEL },
-              )
+            ? Response.json({ id: MODEL })
             : Response.json(
                 {
                   error: {
