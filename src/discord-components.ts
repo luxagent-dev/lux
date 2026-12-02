@@ -993,7 +993,7 @@ export function renderDiscord(
               : bugs.length
                 ? `**${bugs.length} confirmed bug${bugs.length === 1 ? "" : "s"}**`
                 : suspected.length
-                  ? `**${suspected.length} suspected issue${suspected.length === 1 ? "" : "s"}**\n${suspected
+                  ? `**${suspected.length} reported bug${suspected.length === 1 ? "" : "s"}**\n${suspected
                       .slice(0, 5)
                       .map((f) => clean(f.title, 150))
                       .join("\n")}`

@@ -2,6 +2,7 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -23,7 +24,14 @@ type Saved = {
   cursor?: string;
   result: Page<unknown>;
 };
-const HistoryContext = createContext(new Map<string, Saved>());
+const historyCache = () => ({
+  pages: new Map<string, Saved>(),
+  pending: new Map<
+    string,
+    { request: RequestFn; value: Promise<Page<unknown>> }
+  >(),
+});
+const HistoryContext = createContext(historyCache());
 export function HistoryProvider({
   scope,
   children,
@@ -31,11 +39,41 @@ export function HistoryProvider({
   scope: string;
   children: ReactNode;
 }) {
-  const cache = useMemo(() => new Map<string, Saved>(), [scope]);
+  const cache = useMemo(historyCache, [scope]);
   return (
     <HistoryContext.Provider value={cache}>{children}</HistoryContext.Provider>
   );
 }
+
+// Matching reads share only the in-flight promise, within this workspace and
+// revision. Settled or failed reads leave the map so explicit retries stay fresh.
+export function useHistoryRequest(request: RequestFn, revision?: string) {
+  const { pending } = useContext(HistoryContext);
+  return useCallback(
+    <T,>(query: Record<string, unknown>): Promise<Page<T>> => {
+      const key = JSON.stringify([
+        revision,
+        Object.fromEntries(
+          Object.entries(query).sort(([a], [b]) => a.localeCompare(b)),
+        ),
+      ]);
+      const existing = pending.get(key);
+      if (existing?.request === request)
+        return existing.value as Promise<Page<T>>;
+      const value: Promise<Page<T>> = request<Page<T>>(
+        "/api/history/search",
+        "POST",
+        query,
+      ).finally(() => {
+        if (pending.get(key)?.value === value) pending.delete(key);
+      });
+      pending.set(key, { request, value });
+      return value;
+    },
+    [request, revision, pending],
+  );
+}
+
 export function PagedHistory<T>({
   kind,
   request,
@@ -55,8 +93,19 @@ export function PagedHistory<T>({
   children: (items: T[]) => ReactNode;
   empty?: ReactNode;
 }) {
-  const cache = useContext(HistoryContext);
-  const key = JSON.stringify({ kind, ...query });
+  const { pages: cache } = useContext(HistoryContext);
+  const requestPage = useHistoryRequest(request, revision);
+  const search = typeof query.search === "string" ? query.search : "";
+  const [settledSearch, setSettledSearch] = useState(search);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledSearch(search), 150);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const key = JSON.stringify({
+    kind,
+    ...query,
+    ...(typeof query.search === "string" ? { search: settledSearch } : {}),
+  });
   const [saved, setSaved] = useState<Saved | undefined>(() => cache.get(key));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -67,11 +116,12 @@ export function PagedHistory<T>({
   const sequence = useRef(0);
   const load = async (number: number, cursor?: string) => {
     const current = ++sequence.current;
+    if (number === 1) cursor = undefined;
     attempt.current = { number, cursor };
     setPending(true);
     setError("");
     try {
-      const result = await request<Page<T>>("/api/history/search", "POST", {
+      const result = await requestPage<T>({
         kind,
         ...JSON.parse(key),
         pageSize: 25,

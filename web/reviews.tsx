@@ -21,21 +21,21 @@ import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
 import { oldestReviewFirst } from "../src/review-order.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
 import {
-  IconChevronDownOutline18 as ChevronDown,
-  IconChevronLeftOutline18 as Previous,
-  IconChevronRightOutline18 as Next,
-  IconUnorderedListOutline18 as QueueIcon,
-  IconRefresh2Outline18 as Refresh,
-  IconTrashOutline18 as Trash,
-  IconCheckOutline18 as Check,
-  IconDescendingSortingOutline18 as Later,
-  IconCircleInfoOutline18 as Info,
-  IconFiles2Outline18 as Copy,
-  IconAlarmClockOutline18 as History,
-  IconXmarkOutline18 as Close,
-  IconDesktopArrowDownOutline18 as Download,
-  IconGear2Outline18 as Gear,
-} from "nucleo-ui-essential-outline-18";
+  DownIcon as ChevronDown,
+  PreviousIcon as Previous,
+  NextIcon as Next,
+  ListIcon as QueueIcon,
+  RefreshIcon as Refresh,
+  ClosePullRequestIcon,
+  CheckIcon as Check,
+  MoveBackIcon as Later,
+  InfoIcon as Info,
+  CopyIcon as Copy,
+  HistoryIcon as History,
+  CloseIcon as Close,
+  DownloadIcon as Download,
+  SettingsIcon as Gear,
+} from "./icons.tsx";
 
 function QueuePreview({ kind, src }: { kind: "image" | "video"; src: string }) {
   const [failed, setFailed] = useState(false);
@@ -934,7 +934,7 @@ function ReviewSession({
                 Move to back
               </DropdownMenu.Item>
               <DropdownMenu.Item
-                icon={<Trash />}
+                icon={<ClosePullRequestIcon />}
                 disabled={unavailable}
                 onClick={() => open("deny")}
               >

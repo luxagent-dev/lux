@@ -292,6 +292,7 @@ test(
             findings: [
               {
                 title: "Apartment missing after reload",
+                severity: "medium",
                 surface: project.origin,
                 impact: "Incomplete delivery address",
                 expected: "Apartment persists",

@@ -76,7 +76,7 @@ if (
   );
   const selected = new Set(
     balancedTestShards(
-      tasks.map((task) => task.id),
+      tasks.map((task) => task.id).sort(),
       taskDurations,
       count,
     )[index - 1],
@@ -114,6 +114,10 @@ if (kind !== "unit")
   orderedFiles = balancedTestShards(orderedFiles, executionDurations, 1)[0];
 const started = performance.now();
 const environment = { ...process.env };
+// Fixtures own their disposable connection strings. Never inherit the local
+// control server's dedicated runtime or migration credentials into test workers.
+delete environment.LUX_RUNTIME_DATABASE_URL;
+delete environment.LUX_MIGRATION_DATABASE_URL;
 // A nested Node test context must never turn this real test command into a no-op.
 delete environment.NODE_TEST_CONTEXT;
 // The scheduler owns these controls. Nested runner fixtures must not inherit

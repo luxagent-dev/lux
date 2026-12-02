@@ -1,11 +1,11 @@
 import { FindingReports, type BugFeedItem } from "./finding-reports.tsx";
 import { projectSite } from "../src/site.ts";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
-import { IconMagnifierOutline18 as MagnifyingGlassIcon } from "nucleo-ui-essential-outline-18";
+import { SearchIcon as MagnifyingGlassIcon } from "./icons.tsx";
 import type { RequestFn } from "./model.ts";
 
 export type FixFeedView = {
@@ -61,10 +61,13 @@ export function BugFeed({
 }) {
   const { query, site, page, status } = view;
   const key = JSON.stringify([query, site, page, status]);
+  const seeded =
+    !query && !site && page === 1 && status === "needs_review"
+      ? initialFeed
+      : undefined;
+  const initialRead = useRef(seeded ? { key, revision, request } : undefined);
   const [response, setResponse] = useState<FeedState>(() =>
-    initialFeed && !query && !site && page === 1 && status === "needs_review"
-      ? { state: "ready", key, feed: initialFeed }
-      : { state: "loading", key },
+    seeded ? { state: "ready", key, feed: seeded } : { state: "loading", key },
   );
   const feed =
     response.key === key && "feed" in response ? response.feed : undefined;
@@ -73,6 +76,17 @@ export function BugFeed({
   const projects = feedProjects(response);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    // A matching server page stays ready through hydration and effect replay.
+    // Any query, revision, request owner or retry change starts a normal read.
+    const initial = initialRead.current;
+    if (
+      initial?.key === key &&
+      initial.revision === revision &&
+      initial.request === request &&
+      retry === 0
+    )
+      return;
+    initialRead.current = undefined;
     let current = true;
     setResponse((value) => beginFeedRequest(value, key));
     const timer = window.setTimeout(() => {

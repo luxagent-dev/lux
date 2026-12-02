@@ -33,10 +33,15 @@ export const mcpOperations = customerGuide.operations.map(
       "/operator/logs/search",
       "/history/search",
       "/findings/search",
+      "/findings/{id}/github-issue",
+      "/findings/views/search",
       "/findings/team",
       "/findings/workflow",
     ].includes(path!);
-    if ((method === "POST" && !readPost) || method === "PATCH") {
+    if (
+      (method === "POST" && !readPost && path !== "/diagnostics/browser") ||
+      method === "PATCH"
+    ) {
       properties.idempotencyKey = {
         type: "string",
         minLength: 16,

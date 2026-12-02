@@ -134,6 +134,7 @@ const child = spawn(
       LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerkConfig.publishableKey,
+      LUX_DEPLOYMENT_ID: clerkConfig.deploymentId,
       CLERK_SECRET_KEY: "sk_live_local_only",
       CLERK_API_URL: `http://127.0.0.1:${clerkPort}`,
       CLERK_JWT_KEY: publicKey

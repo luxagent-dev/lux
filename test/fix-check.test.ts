@@ -403,37 +403,44 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.goto(f.origin + "/#findings");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("link", { name: /Login failure/ }).click();
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("button", { name: "Verify fix", exact: true }).click();
     await page
-      .getByRole("heading", { name: "Checking the fix", level: 2 })
+      .getByRole("button", { name: "More finding actions", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Verify", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Start verification", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Verifying the finding", level: 2 })
       .waitFor();
     const run = f.store.list("run")[0]!;
     assert.equal(run.fixCheck?.findingId, f.finding.id);
     await page.goto(f.origin + "/#findings");
     await page.getByRole("link", { name: /Login failure/ }).click();
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page
-      .getByRole("button", { name: "Verify fix", exact: true })
-      .waitFor();
+      .getByRole("button", { name: "More finding actions", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Verify", exact: true }).waitFor();
     assert.equal(
       await page
-        .getByRole("button", { name: "Verify fix", exact: true })
+        .getByRole("button", { name: "Verify", exact: true })
         .isDisabled(),
       true,
     );
     await complete(f.runner, run);
     await page.reload();
-    await page.getByText("Fixed", { exact: true }).first().waitFor();
+    await page.getByText("Not reproduced", { exact: true }).first().waitFor();
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
       true,
     );
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page
-      .getByRole("link", { name: "Latest fix check", exact: true })
+      .getByRole("button", { name: "More finding actions", exact: true })
+      .click();
+    await page
+      .getByRole("link", { name: "Latest verification", exact: true })
       .click();
     await page.getByRole("heading", { name: "Assertion result" }).waitFor();
     assert.equal(f.requests.length, 2);
@@ -521,7 +528,7 @@ test("Fix review binds the saved procedure and limits without replaying it", asy
     f.store.update("run", f.source.id, {
       snapshot: {
         ...f.source.snapshot,
-        agent: { ...f.source.snapshot.agent, maxMinutes: 5 },
+        agent: { ...f.source.snapshot.agent, maxMinutes: 2 },
       },
     });
     assert.notEqual(

@@ -1,3 +1,5 @@
+import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
+import { date } from "./model.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Button } from "@cloudflare/kumo/components/button";
 import {
@@ -8,12 +10,16 @@ import {
   type ReactNode,
 } from "react";
 import {
-  IconChevronDownOutline18 as Down,
-  IconChevronRightOutline18 as Right,
-  IconVideoOutline18 as Video,
-} from "nucleo-ui-essential-outline-18";
+  DownIcon as Down,
+  NextIcon as Right,
+  VideoIcon as Video,
+} from "./icons.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
-import { failureSurface, findingReviewLabel } from "../src/finding-reading.ts";
+import {
+  failureSurface,
+  findingReviewLabel,
+  findingVerificationLabel,
+} from "../src/finding-reading.ts";
 import type { FindingQueue, RequestFn } from "./model.ts";
 import { DialogFrame, StatusBadge } from "./ui.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
@@ -32,8 +38,10 @@ export type BugFeedItem = Pick<
   hasRecording?: boolean;
   severity?: Finding["severity"];
   status?: Finding["status"];
+  verificationRunId?: string;
   actual?: string;
   queueState?: Finding["queueState"];
+  snoozedUntil?: string;
 };
 
 const severityLevels = {
@@ -220,7 +228,7 @@ export function FindingReports({
           open={expanded || key === groups.keys().next().value}
         >
           <summary>
-            <Down strokeWidth={1} />
+            <Down />
             <DayHeading>{group.label}</DayHeading>
             <span>{group.items.length}</span>
           </summary>
@@ -279,15 +287,27 @@ export function FindingReports({
                   {item.impact || item.actual ? (
                     <p>{item.impact || item.actual}</p>
                   ) : null}
+                  {isFindingSnoozed(item) ? (
+                    <p className="finding-snooze-until">
+                      Snoozed until {date(item.snoozedUntil!)}.
+                    </p>
+                  ) : null}
                   <div className="finding-report-footer">
-                    {variant === "inbox" || item.status === "suspected" ? (
+                    {variant === "inbox" ||
+                    item.status === "suspected" ||
+                    item.verificationRunId ? (
                       <div className="finding-report-meta">
                         <div className="finding-report-classification">
                           {variant === "inbox" && item.severity ? (
                             <FindingSeverity severity={item.severity} />
                           ) : null}
-                          {item.status === "suspected" ? (
-                            <span>Needs verification</span>
+                          {item.status === "suspected" ||
+                          item.verificationRunId ? (
+                            <span>
+                              {findingVerificationLabel(item) === "verified"
+                                ? "Verified"
+                                : "Reported"}
+                            </span>
                           ) : null}
                         </div>
                         {variant === "inbox" && workflowState ? (
@@ -304,11 +324,7 @@ export function FindingReports({
                           reproductionTrigger.current = event.currentTarget;
                           setViewer({ state: "loading", id: item.id });
                         }}
-                        icon={
-                          item.hasRecording ? (
-                            <Video strokeWidth={1} />
-                          ) : undefined
-                        }
+                        icon={item.hasRecording ? <Video /> : undefined}
                       >
                         {item.hasRecording
                           ? "Watch reproduction"
@@ -321,7 +337,7 @@ export function FindingReports({
                         href={`#finding/${item.id}`}
                       >
                         {findingReviewLabel(item)}
-                        <Right strokeWidth={1} />
+                        <Right />
                       </a>
                     </div>
                   </div>

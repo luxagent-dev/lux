@@ -6,7 +6,8 @@ import {
   readdir,
   appendFile,
 } from "node:fs/promises";
-import { globSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { dependencyPlan, testInventory } from "./ci-plan.mjs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { caseTasks, caseDurations } from "./test-cases.mjs";
@@ -39,20 +40,74 @@ export const partitionCounts = configuredPartitionCounts(
 const estimates = JSON.parse(
   await readFile(new URL("ci-test-durations.json", import.meta.url), "utf8"),
 );
-export async function fullInventory() {
-  const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
-  const files = (name) =>
-    [
-      ...new Set(
-        (scripts[name].match(/test\/[^\s]+\.ts/g) || []).flatMap((path) =>
-          globSync(path),
-        ),
-      ),
-    ].sort();
+/** @param {{root?: string, env?: Record<string, string | undefined>, selectUi?: boolean}} options */
+export async function fullInventory({
+  root = process.cwd(),
+  env = process.env,
+  selectUi = true,
+} = {}) {
+  const { unit, browser, hosted, ui } = testInventory(root);
+  let selectedUi = ui;
+  if (env.CANDIDATE) {
+    assert.match(
+      env.CANDIDATE,
+      /^[a-f0-9]{40}$/,
+      "Invalid integration candidate.",
+    );
+    const git = (...args) =>
+      execFileSync("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    assert.equal(
+      git("rev-parse", "HEAD"),
+      env.CANDIDATE,
+      "Integration candidate differs from checked source.",
+    );
+    // Only the upgraded trusted workflow enables graph selection. Older
+    // workflows have no dependencies in their gate and retain full UI coverage.
+    if (
+      selectUi &&
+      env.LUX_CI_UI_SCOPE === "candidate" &&
+      env.VALIDATE_MAIN !== "true" &&
+      env.LUX_CI_DIAGNOSTIC !== "true"
+    ) {
+      // The admitted queue candidate is a two-parent merge. A root, ordinary
+      // commit, or shallow/missing base cannot justify omitting UI coverage.
+      const parents = git("show", "-s", "--format=%P", "HEAD")
+        .split(" ")
+        .filter(Boolean);
+      if (parents.length === 2) {
+        let changed;
+        try {
+          assert.match(parents[0], /^[a-f0-9]{40}$/);
+          git("cat-file", "-e", `${parents[0]}^{commit}`);
+          changed = execFileSync(
+            "git",
+            [
+              "diff",
+              "--no-renames",
+              "--name-only",
+              "-z",
+              parents[0],
+              env.CANDIDATE,
+            ],
+            { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+          )
+            .split("\0")
+            .filter(Boolean);
+        } catch {
+          // Missing history or an unreadable diff requires the full UI suite.
+        }
+        if (changed) selectedUi = dependencyPlan({ root, changed }).ui;
+      }
+    }
+  }
   return {
-    unit: files("test"),
-    browser: files("test:browser"),
-    hosted: files("test:hosted-browser"),
+    unit,
+    browser: [...new Set([...browser, ...selectedUi])].sort(),
+    hosted,
   };
 }
 export function partitionPlan(inventory, counts = partitionCounts) {
@@ -62,7 +117,7 @@ export function partitionPlan(inventory, counts = partitionCounts) {
     const tasks = caseTasks(suite, inventory[suite]);
     const duration = caseDurations(tasks, estimates[suite]);
     const groups = balancedTestShards(
-      tasks.map((task) => task.id),
+      tasks.map((task) => task.id).sort(),
       duration,
       counts[suite],
     );
@@ -113,7 +168,11 @@ export function partitionIdentity() {
   };
 }
 export async function savePartition(suite, shard, passed) {
-  const plan = partitionPlan(await fullInventory());
+  // Non-browser partition ownership is independent of optional UI selection.
+  // In particular, the security job keeps its dependency-free receipt writer.
+  const plan = partitionPlan(
+    await fullInventory({ selectUi: suite === "browser" }),
+  );
   const partition = plan.find((p) => p.suite === suite && p.shard === shard);
   assert(partition, "Unknown CI partition.");
   let tasks = partition.tasks;

@@ -12,7 +12,7 @@ import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
 test(
   "expired evidence drains fairly within request and time budgets",
   { skip: !process.env.LUX_TEST_DATABASE_URL, timeout: 60000 },
-  async () => {
+  async (t) => {
     const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
     assert.match(url.pathname, /^\/lux_test_/);
     const admin = new Pool({ connectionString: url.toString() });
@@ -25,8 +25,19 @@ test(
     process.env.AWS_SECRET_ACCESS_KEY = "local-test";
     process.env.S3_BUCKET = "lux-test";
     const pool = database();
+    const failures: any[] = [];
+    t.mock.method(console, "error", (line: unknown) => {
+      if (typeof line === "string" && line.startsWith("{")) {
+        const event = JSON.parse(line);
+        if (
+          event.message === "Evidence storage deletion needs another attempt."
+        )
+          failures.push(event);
+      }
+    });
     let requests = 0,
       delayMs = 0;
+    let partial = false;
     const failedPrefix = `evidence/${digest("test:failed")}/`;
     const storage = createServer(async (request, response) => {
       assert.equal(request.method, "POST");
@@ -40,10 +51,17 @@ test(
       assert(keys.length > 0 && keys.length <= 100);
       if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
       if (keys.some((key) => key.startsWith(failedPrefix)))
-        return response.writeHead(403).end();
+        return response
+          .writeHead(403, {
+            "content-type": "application/xml",
+            "x-amz-request-id": "fixture-storage-failure",
+          })
+          .end(
+            "<Error><Code>AccessDenied</Code><Message>Storage deletion denied by injected policy</Message><RequestId>fixture-storage-failure</RequestId></Error>",
+          );
       response.writeHead(200, { "content-type": "application/xml" });
       response.end(
-        `<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${keys.map((key) => `<Deleted><Key>${key}</Key></Deleted>`).join("")}</DeleteResult>`,
+        `<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${keys.map((key, index) => (partial && index === 0 ? `<Error><Key>${key}</Key><Code>AccessDenied</Code><Message>Injected partial rejection</Message></Error>` : `<Deleted><Key>${key}</Key></Deleted>`)).join("")}</DeleteResult>`,
       );
     });
     await new Promise<void>((resolve) =>
@@ -64,7 +82,7 @@ test(
             JSON.stringify({
               id: runId,
               state: "completed",
-              completedAt: "2026-01-01T00:00:00Z",
+              completedAt: new Date(Date.now() - 90 * 86400000).toISOString(),
             }),
           ],
         );
@@ -75,6 +93,14 @@ test(
       };
       await seed("test:failed", 300);
       await seed("test:healthy", 10050);
+      await seed("test:long-retention", 1);
+      await pool.query(
+        "INSERT INTO lux_evidence_retention(owner,days) VALUES('test:long-retention',180)",
+      );
+      await seed("test:active", 1);
+      await pool.query(
+        "UPDATE lux_records SET data=data || '{\"state\":\"running\"}'::jsonb WHERE owner='test:active' AND kind='run'",
+      );
       const before = requests;
       const first = await deleteExpiredEvidence(20, Date.now() + 5000);
       assert(
@@ -85,6 +111,21 @@ test(
         requests - before <= 20,
         "SDK retries must fit the request allowance",
       );
+      assert.equal(failures.length, 1);
+      assert.equal(failures[0].owner, "test:failed");
+      assert.match(failures[0].runId, /^[a-f0-9-]{36}$/);
+      assert.equal(failures[0].error.name, "AccessDenied");
+      assert.equal(
+        failures[0].error.message,
+        "Storage deletion denied by injected policy",
+      );
+      assert(failures[0].error.stack.includes("AccessDenied"));
+      assert.equal(failures[0].detail.storageStatus, 403);
+      assert.equal(
+        failures[0].detail.storageRequestId,
+        "fixture-storage-failure",
+      );
+      assert(failures[0].detail.evidenceIds.length > 0);
       let invocations = 1,
         deleted = first;
       const started = performance.now();
@@ -110,6 +151,37 @@ test(
         ).rows[0].n,
         300,
       );
+      for (const owner of ["test:long-retention", "test:active"])
+        assert.equal(
+          (
+            await pool.query(
+              "SELECT count(*)::int n FROM lux_records WHERE owner=$1 AND kind='evidence'",
+              [owner],
+            )
+          ).rows[0].n,
+          1,
+        );
+      await seed("test:partial", 2);
+      partial = true;
+      assert.equal(await deleteExpiredEvidence(20, Date.now() + 5000), 1);
+      const partialFailure = failures.find(
+        (event) => event.owner === "test:partial",
+      );
+      assert.equal(partialFailure.detail.rejected[0].code, "AccessDenied");
+      assert.equal(partialFailure.detail.rejected.length, 1);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int n FROM lux_records WHERE owner='test:partial' AND kind='evidence'",
+          )
+        ).rows[0].n,
+        1,
+      );
+      partial = false;
+      await pool.query(
+        "UPDATE lux_records SET evidence_cleanup_attempted_at=NULL WHERE owner='test:partial' AND kind='evidence'",
+      );
+      assert.equal(await deleteExpiredEvidence(20, Date.now() + 5000), 1);
       await pool.query(
         "UPDATE lux_records SET evidence_cleanup_attempted_at=NULL WHERE kind='evidence'",
       );
@@ -133,6 +205,10 @@ test(
             workloadEvidencePerDay: 10000,
             deleted,
             failedAccountRetained: 300,
+            customRetentionRetained: 1,
+            activeRunEvidenceRetained: 1,
+            deletionFailure: failures[0],
+            partialFailure,
             invocations,
             elapsedMs,
             boundedDeadlineMs: boundedMs,

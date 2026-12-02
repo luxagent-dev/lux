@@ -1,3 +1,11 @@
+import { SnoozeField } from "./finding-snooze.tsx";
+import { FindingViews } from "./finding-views.tsx";
+import {
+  findingViewHash,
+  findingViewLocation,
+  findingViewQuerySchema,
+  type FindingViewQuery,
+} from "../src/finding-view-inputs.ts";
 import {
   useCallback,
   useEffect,
@@ -13,11 +21,11 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import {
-  IconFilterOutline18 as FilterIcon,
-  IconChevronDownOutline18 as Down,
-  IconMagnifierOutline18 as SearchIcon,
-  IconXmarkOutline18 as RemoveIcon,
-} from "nucleo-ui-essential-outline-18";
+  FilterIcon,
+  DownIcon as Down,
+  SearchIcon,
+  CloseIcon as RemoveIcon,
+} from "./icons.tsx";
 import { FindingReports } from "./finding-reports.tsx";
 import { DialogFrame } from "./ui.tsx";
 import { DeferredContent } from "./deferred.tsx";
@@ -46,6 +54,7 @@ type Changes = {
   state?: string;
   priority?: string;
   assigneeId?: string | null;
+  snoozedUntil?: string | null;
 };
 type Panel =
   | { kind: "filters"; draft: Filters }
@@ -95,9 +104,9 @@ export function FindingInbox({
   >([]);
   const [queue, setQueue] = useState<FindingQueue>();
   const [filters, setFilters] = useState<Filters>(noFilters);
-  const [status, setStatus] = useState<"needs_review" | "reviewed" | "all">(
-    "needs_review",
-  );
+  const [status, setStatus] = useState<
+    "needs_review" | "reviewed" | "snoozed" | "all"
+  >("needs_review");
   const [panel, setPanel] = useState<Panel | null>(null),
     [settings, setSettings] = useState(false);
   const [selecting, setSelecting] = useState(false),
@@ -121,6 +130,73 @@ export function FindingInbox({
     };
   }, []);
   const refresh = () => setRevision((v) => v + 1);
+  const linkWorkspace = useRef("");
+  const [locationReady, setLocationReady] = useState(false);
+  const [locationError, setLocationError] = useState("");
+  const applyView = (query: FindingViewQuery) => {
+    setSearch(query.search);
+    setProjectId(query.projectId || "");
+    setFilters({
+      state: query.state || "",
+      priority: query.priority || "",
+      severity: query.severity || "",
+      assignee: query.assigneeId === "" ? "unassigned" : query.assigneeId || "",
+      unreadOnly: query.unreadOnly,
+    });
+    setStatus(
+      query.snooze === "snoozed"
+        ? "snoozed"
+        : query.feedStatus ||
+            (query.snooze === "active" ? "needs_review" : "all"),
+    );
+    setPage(1);
+    setSelected([]);
+  };
+  useEffect(() => {
+    const read = () => {
+      try {
+        setLocationError("");
+        const view = findingViewLocation(window.location.hash);
+        if (view) {
+          linkWorkspace.current = view.workspaceOwner || "";
+          if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
+          applyView(view.query);
+        }
+      } catch (cause) {
+        setLocationError(
+          cause instanceof Error ? cause.message : "Could not open this view.",
+        );
+      }
+      setLocationReady(true);
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+    // External navigation supplies a complete filter snapshot.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const viewQuery = findingViewQuerySchema.parse({
+    search,
+    projectId: projectId || undefined,
+    state: filters.state || undefined,
+    priority: filters.priority || undefined,
+    severity: filters.severity || undefined,
+    assigneeId:
+      filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
+    unreadOnly: filters.unreadOnly,
+    feedStatus: status === "all" || status === "snoozed" ? undefined : status,
+    snooze:
+      status === "all" ? "all" : status === "snoozed" ? "snoozed" : "active",
+  });
+  const viewHash = workspaceOwner
+    ? findingViewHash(viewQuery, workspaceOwner)
+    : "";
+  useEffect(() => {
+    if (!locationReady || locationError || !viewHash || !workspaceOwner) return;
+    const url = new URL(window.location.href);
+    url.hash = viewHash;
+    window.history.replaceState(null, "", url);
+  }, [locationReady, locationError, viewHash, workspaceOwner]);
   const loadWorkspaces = useCallback(async () => {
     const values = await request<FindingWorkspace[]>(
       "/api/findings/workspaces",
@@ -135,8 +211,8 @@ export function FindingInbox({
     if (!alive.current) return;
     setWorkspaces(values);
     setWorkspaceOwner((current) =>
-      values.some((w) => w.owner === current)
-        ? current
+      linkWorkspace.current || values.some((w) => w.owner === current)
+        ? linkWorkspace.current || current
         : (
             values.find(
               (w) => w.owner === localStorage.getItem("lux-finding-workspace"),
@@ -175,7 +251,7 @@ export function FindingInbox({
     };
   }, [request, workspaceOwner]);
   useEffect(() => {
-    if (!workspaceOwner) return;
+    if (!workspaceOwner || !locationReady || locationError) return;
     const attempt = ++sequence.current;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -191,7 +267,14 @@ export function FindingInbox({
             ? ""
             : filters.assignee || undefined,
         unreadOnly: filters.unreadOnly,
-        feedStatus: status === "all" ? undefined : status,
+        feedStatus:
+          status === "all" || status === "snoozed" ? undefined : status,
+        snooze:
+          status === "all"
+            ? "all"
+            : status === "snoozed"
+              ? "snoozed"
+              : "active",
         includeClosed: status === "all",
         workspaceOwner,
         page,
@@ -221,6 +304,8 @@ export function FindingInbox({
     filters,
     status,
     workspaceOwner,
+    locationReady,
+    locationError,
     page,
     revision,
   ]);
@@ -294,6 +379,14 @@ export function FindingInbox({
   const workflow = Object.fromEntries(
     (queue?.workflow || []).map((s) => [s.key, s.name]),
   );
+  const filterLabel = (key: keyof Filters, value: string | boolean) =>
+    key === "state"
+      ? workflow[String(value)] || String(value)
+      : key === "assignee"
+        ? assignees[String(value)] || String(value)
+        : key === "unreadOnly"
+          ? "Unread"
+          : String(value)[0]!.toUpperCase() + String(value).slice(1);
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -306,6 +399,7 @@ export function FindingInbox({
             priority: finding?.priority || "normal",
             state: finding?.queueState || "triage",
             assigneeId: finding?.assigneeId || null,
+            snoozedUntil: finding?.snoozedUntil || null,
           }
         : {};
     open({ kind, ids: [...ids], draft, base: { ...draft } }, event);
@@ -390,6 +484,20 @@ export function FindingInbox({
       aria-label="All findings"
       data-inbox-ready={queue ? true : undefined}
     >
+      {locationError ? (
+        <div className="inbox-feedback" role="alert">
+          <p>{locationError}</p>
+          <Button
+            onClick={() => {
+              setLocationError("");
+              clear();
+              setStatus("needs_review");
+            }}
+          >
+            Reset view
+          </Button>
+        </div>
+      ) : null}
       <header className="page-top">
         <h1>All findings</h1>
         <div className="finding-inbox-heading-actions">
@@ -410,15 +518,16 @@ export function FindingInbox({
             onClick={(e) => open({ kind: "options" }, e)}
           >
             Options
-            <Down strokeWidth={1} />
+            <Down />
           </Button>
         </div>
       </header>
       <div className="finding-inbox-toolbar">
         <div className="search-field">
-          <SearchIcon strokeWidth={1} />
+          <SearchIcon />
           <Input
             aria-label="Search findings"
+            maxLength={200}
             type="search"
             placeholder="Search findings"
             value={search}
@@ -444,10 +553,18 @@ export function FindingInbox({
           variant="secondary"
           onClick={(e) => open({ kind: "filters", draft: { ...filters } }, e)}
           disabled={busy}
-          icon={<FilterIcon strokeWidth={1} />}
+          icon={<FilterIcon />}
         >
           Filters{active.length ? ` (${active.length})` : ""}
         </Button>
+        <FindingViews
+          key={workspaceOwner}
+          request={request}
+          workspaceOwner={workspaceOwner}
+          query={viewQuery}
+          filtered={hasFilters || status !== "needs_review"}
+          apply={applyView}
+        />
       </div>
       <div
         className="finding-inbox-tabs"
@@ -458,6 +575,7 @@ export function FindingInbox({
           [
             ["needs_review", "Needs review"],
             ["reviewed", "Reviewed"],
+            ["snoozed", "Snoozed"],
             ["all", "All"],
           ] as const
         ).map(([key, label]) => (
@@ -497,7 +615,7 @@ export function FindingInbox({
           {active.map(([key, value]) => (
             <Button
               key={key}
-              aria-label={`Remove ${key === "unreadOnly" ? "unread" : key} filter`}
+              aria-label={`Remove ${key === "unreadOnly" ? "unread" : key} filter${key === "unreadOnly" ? "" : `: ${filterLabel(key, value)}`}`}
               variant="secondary"
               onClick={() =>
                 changeFilters({
@@ -506,14 +624,8 @@ export function FindingInbox({
                 })
               }
             >
-              {key === "state"
-                ? workflow[String(value)] || value
-                : key === "assignee"
-                  ? assignees[String(value)] || value
-                  : key === "unreadOnly"
-                    ? "Unread"
-                    : String(value)[0]!.toUpperCase() + String(value).slice(1)}
-              <RemoveIcon strokeWidth={1} />
+              {filterLabel(key, value)}
+              <RemoveIcon />
             </Button>
           ))}
           <Button variant="ghost" onClick={clear}>
@@ -606,6 +718,8 @@ export function FindingInbox({
                 Clear search and filters
               </Button>
             </>
+          ) : status === "snoozed" ? (
+            <p>No snoozed findings.</p>
           ) : status === "reviewed" ? (
             <p>No reviewed findings yet.</p>
           ) : hasFindings ? (
@@ -721,7 +835,11 @@ export function FindingInbox({
                     </a>
                   ) : null}
                   <Button
-                    disabled={busy || !Object.keys(changes).length}
+                    disabled={
+                      busy ||
+                      !Object.keys(changes).length ||
+                      changes.snoozedUntil === ""
+                    }
                     onClick={() => void perform(panel.ids, changes)}
                   >
                     {busy
@@ -840,6 +958,7 @@ export function FindingInbox({
                     setSelecting(false);
                     setMembers([]);
                     clear();
+                    linkWorkspace.current = "";
                     setWorkspaceOwner(String(v || ""));
                     setPage(1);
                   }}
@@ -873,6 +992,7 @@ export function FindingInbox({
                       variant="ghost"
                       onClick={() => void openNotification(n)}
                     >
+                      {n.kind === "snooze_due" ? "Snooze ended: " : ""}
                       {n.title}
                       {!n.readAt ? (
                         <span
@@ -931,6 +1051,18 @@ export function FindingInbox({
                             ...panel.draft,
                             assigneeId: v === "unassigned" ? null : String(v),
                           },
+                        })
+                      }
+                    />
+                  ) : null}
+                  {panel.kind === "manage" ? (
+                    <SnoozeField
+                      value={panel.draft.snoozedUntil ?? null}
+                      disabled={busy}
+                      onChange={(snoozedUntil) =>
+                        setPanel({
+                          ...panel,
+                          draft: { ...panel.draft, snoozedUntil },
                         })
                       }
                     />

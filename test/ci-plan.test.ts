@@ -9,11 +9,13 @@ import {
   readFile,
   rm,
   rename,
+  copyFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
+import { fullInventory } from "../scripts/ci-partitions.mjs";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-plan-"));
@@ -24,7 +26,9 @@ async function fixture() {
       type: "module",
       scripts: {
         test: "node --test test/*.test.ts",
-        "test:browser": "node --test test/app-browser.ts",
+        "test:browser": "node --test test/session-expiry-browser.ts",
+        "test:ui": "node --test test/layout-browser.ts",
+        "test:hosted-browser": "node --test test/api-http.ts",
       },
     }),
   );
@@ -33,7 +37,12 @@ async function fixture() {
     join(root, "src/consumer.ts"),
     'export { value } from "./value.ts";\n',
   );
-  await writeFile(join(root, "web/app.tsx"), "export const html = 1;\n");
+  await writeFile(join(root, "src/backend.ts"), "export const backend = 1;\n");
+  await writeFile(join(root, "src/ui-value.ts"), "export const ui = 1;\n");
+  await writeFile(
+    join(root, "web/app.tsx"),
+    'export { ui } from "../src/ui-value.ts";\n',
+  );
   await writeFile(
     join(root, "test/value.test.ts"),
     'import test from "node:test"; import assert from "node:assert/strict"; import {value} from "../src/consumer.ts"; test("value",()=>assert.equal(value,1));\n',
@@ -42,7 +51,9 @@ async function fixture() {
     join(root, "test/unrelated.test.ts"),
     'import test from "node:test";test("other",()=>{});\n',
   );
-  await writeFile(join(root, "test/app-browser.ts"), "export {};\n");
+  await writeFile(join(root, "test/session-expiry-browser.ts"), "export {};\n");
+  await writeFile(join(root, "test/layout-browser.ts"), "export {};\n");
+  await writeFile(join(root, "test/api-http.ts"), "export {};\n");
   execFileSync("git", ["init", "--quiet"], { cwd: root });
   execFileSync("git", ["add", "."], { cwd: root });
   execFileSync(
@@ -85,7 +96,9 @@ test("PR selection follows transitive imports and includes browser runtime consu
   const f = await fixture();
   try {
     assert.deepEqual(f.plan("src/value.ts").unit, ["test/value.test.ts"]);
-    assert.deepEqual(f.plan("web/app.tsx").browser, ["test/app-browser.ts"]);
+    assert.deepEqual(f.plan("web/app.tsx").browser, [
+      "test/session-expiry-browser.ts",
+    ]);
     assert.deepEqual(f.plan("test/unrelated.test.ts").unit, [
       "test/unrelated.test.ts",
     ]);
@@ -229,5 +242,181 @@ test("blobless checkout selection needs no old blobs or saved credentials", asyn
   } finally {
     await f.close();
     await rm(clone, { recursive: true, force: true });
+  }
+});
+
+// Failures: optional layout selection hides a critical journey, misses a shared
+// UI import, trusts mutable/missing history, or accepts the wrong candidate.
+test("UI selection follows rendered dependencies while backend changes keep only critical browsers", async () => {
+  const f = await fixture();
+  try {
+    assert.deepEqual(f.plan("src/backend.ts").ui, []);
+    for (const changed of [
+      "web/app.tsx",
+      "src/ui-value.ts",
+      "test/layout-browser.ts",
+    ])
+      assert.deepEqual(f.plan(changed).ui, ["test/layout-browser.ts"]);
+    for (const changed of [
+      "web/styles.css",
+      "public/logo.svg",
+      "app/page.tsx",
+      "bun.lock",
+      "src/deleted.ts",
+      ".github/workflows/check.yml",
+    ])
+      assert.deepEqual(f.plan(changed).ui, ["test/layout-browser.ts"]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("integration selection keeps complete core, unit and hosted inventories and validates its immutable base", async () => {
+  for (const changed of ["src/backend.ts", "src/ui-value.ts"]) {
+    const f = await fixture();
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: f.root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    try {
+      git("config", "user.name", "CI");
+      git("config", "user.email", "ci@example.test");
+      const base = git("rev-parse", "HEAD");
+      git("checkout", "-b", "feature");
+      await writeFile(join(f.root, changed), "export const changed = 2;\n");
+      git("add", ".");
+      git("commit", "-m", "Change");
+      git("checkout", "-b", "integration", base);
+      git("merge", "--no-ff", "-m", "Candidate", "feature");
+      const candidate = git("rev-parse", "HEAD");
+      const expected =
+        changed === "src/backend.ts"
+          ? ["test/session-expiry-browser.ts"]
+          : ["test/layout-browser.ts", "test/session-expiry-browser.ts"];
+      const inventory = await fullInventory({
+        root: f.root,
+        env: { CANDIDATE: candidate, LUX_CI_UI_SCOPE: "candidate" },
+      });
+      assert.deepEqual(inventory.browser, expected);
+      assert.deepEqual(inventory.unit, [
+        "test/unrelated.test.ts",
+        "test/value.test.ts",
+      ]);
+      assert.deepEqual(inventory.hosted, ["test/api-http.ts"]);
+      for (const env of [
+        {},
+        { CANDIDATE: candidate },
+        {
+          CANDIDATE: candidate,
+          LUX_CI_UI_SCOPE: "candidate",
+          VALIDATE_MAIN: "true",
+        },
+        {
+          CANDIDATE: candidate,
+          LUX_CI_UI_SCOPE: "candidate",
+          LUX_CI_DIAGNOSTIC: "true",
+        },
+      ])
+        assert.deepEqual((await fullInventory({ root: f.root, env })).browser, [
+          "test/layout-browser.ts",
+          "test/session-expiry-browser.ts",
+        ]);
+      await assert.rejects(
+        () =>
+          fullInventory({
+            root: f.root,
+            env: { CANDIDATE: base, LUX_CI_UI_SCOPE: "candidate" },
+          }),
+        /candidate|source/i,
+      );
+      await assert.rejects(
+        () =>
+          fullInventory({
+            root: f.root,
+            env: { CANDIDATE: "invalid", LUX_CI_UI_SCOPE: "candidate" },
+          }),
+        /candidate/i,
+      );
+      if (changed === "src/backend.ts") {
+        // Execute the selected retained journey through the real scheduler.
+        // Its assertion must fail even when no optional layouts were selected.
+        await writeFile(
+          join(f.root, "test/session-expiry-browser.ts"),
+          `import assert from 'node:assert/strict';assert.equal(process.env.CANDIDATE,${JSON.stringify(candidate)});assert.fail('retained core failure');`,
+        );
+        const env: NodeJS.ProcessEnv = {
+          ...process.env,
+          GITHUB_SHA: candidate,
+          CANDIDATE: candidate,
+        };
+        delete env.NODE_TEST_CONTEXT;
+        const child = spawnSync(
+          process.execPath,
+          [resolve("scripts/test-suite.mjs"), "browser", ...inventory.browser],
+          { cwd: f.root, env, encoding: "utf8" },
+        );
+        assert.equal(child.status, 1, child.stdout + child.stderr);
+        assert.match(child.stdout + child.stderr, /retained core failure/);
+        const receipt = JSON.parse(
+          await readFile(
+            join(f.root, "test-results/suite-browser.json"),
+            "utf8",
+          ),
+        );
+        assert.equal(receipt.passed, false);
+        assert.equal(receipt.sourceSha, candidate);
+        assert.deepEqual(receipt.tasks, ["test/session-expiry-browser.ts"]);
+      }
+      // A shallow checkout cannot justify dropping optional UI checks.
+      await writeFile(join(f.root, ".git/shallow"), candidate + "\n");
+      assert.deepEqual(
+        (
+          await fullInventory({
+            root: f.root,
+            env: { CANDIDATE: candidate, LUX_CI_UI_SCOPE: "candidate" },
+          })
+        ).browser,
+        ["test/layout-browser.ts", "test/session-expiry-browser.ts"],
+      );
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("the previous dependency-free workflow can compute its complete UI inventory", async () => {
+  const f = await fixture();
+  try {
+    await mkdir(join(f.root, "scripts"));
+    for (const name of [
+      "ci-partitions.mjs",
+      "ci-plan.mjs",
+      "test-cases.mjs",
+      "test-shards.mjs",
+      "ci-production-build.mjs",
+      "ci-archive.mjs",
+      "ci-worker-cache.mjs",
+      "checked-source.mjs",
+      "ci-test-durations.json",
+    ])
+      await copyFile(resolve("scripts", name), join(f.root, "scripts", name));
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import {fullInventory} from './scripts/ci-partitions.mjs';console.log(JSON.stringify(await fullInventory({env:{}})));`,
+      ],
+      { cwd: f.root, encoding: "utf8" },
+    );
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout).browser, [
+      "test/layout-browser.ts",
+      "test/session-expiry-browser.ts",
+    ]);
+  } finally {
+    await f.close();
   }
 });

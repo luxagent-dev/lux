@@ -2,7 +2,7 @@
 // missing configuration silently selects a fake domain; private config leaks.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
@@ -22,7 +22,18 @@ test("signed test sessions use the checked artifact's public Clerk domain", asyn
         },
       }),
     );
+    await mkdir(join(root, ".next"));
+    await writeFile(
+      join(root, ".next/required-server-files.json"),
+      JSON.stringify({
+        config: {
+          deploymentId: "checked-release-id",
+          env: { PRIVATE_KEY: "must-not-copy" },
+        },
+      }),
+    );
     const config = clerkBuildFixture(root, true);
+    assert.equal(config.deploymentId, "checked-release-id");
     assert.equal(config.publishableKey, key);
     assert.equal(config.issuer, "https://clerk.production.example");
     assert.equal(JSON.stringify(config).includes("must-not-copy"), false);

@@ -62,6 +62,7 @@ try {
       throw new Error("The fixture failure was not reproduced");
     report.findings.push({
       title: "Invalid credentials return success",
+      severity: "high",
       surface: observation.observation.url,
       impact:
         "Callers treat rejected credentials as successful authentication.",

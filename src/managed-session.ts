@@ -13,7 +13,11 @@ export type ManagedSession = Pick<
   | "usage"
   | "required_actions"
   | "error"
-> & { agent: { id: string; model: string; instructions: string | null } };
+> & {
+  agent: { id: string; model: string; instructions: string | null };
+  budgetReached?: boolean;
+  budgetCents?: number;
+};
 export type ManagedUsage = TokenUsage & {
   cache_write_5m_tokens?: number;
   cache_write_1h_tokens?: number;

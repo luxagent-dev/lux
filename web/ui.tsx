@@ -6,6 +6,8 @@ import {
   useState,
   useId,
   useSyncExternalStore,
+  forwardRef,
+  type ComponentProps,
   type ReactElement,
   type ReactNode,
   type KeyboardEvent,
@@ -16,14 +18,35 @@ import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { authUrl } from "../app/auth-redirect";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
-import {
-  IconXmarkOutline18 as XIcon,
-  IconHalfDottedCirclePlayOutline18 as PlayIcon,
-} from "nucleo-ui-essential-outline-18";
+import { Collapsible as KumoCollapsible } from "@cloudflare/kumo/components/collapsible";
+import { DownIcon, CloseIcon as XIcon, PlayIcon } from "./icons.tsx";
+
+const DisclosureTrigger = forwardRef<
+  HTMLButtonElement,
+  ComponentProps<typeof KumoCollapsible.DefaultTrigger>
+>(function DisclosureTrigger({ children, className }, ref) {
+  return (
+    <KumoCollapsible.Trigger
+      ref={ref}
+      className={
+        className
+          ? `lux-disclosure-trigger ${className}`
+          : "lux-disclosure-trigger"
+      }
+    >
+      <span>{children}</span>
+      <DownIcon />
+    </KumoCollapsible.Trigger>
+  );
+});
+
+export const Collapsible = {
+  ...KumoCollapsible,
+  DefaultTrigger: DisclosureTrigger,
+};
 
 const inertBackground = new WeakMap<
   Element,
@@ -255,7 +278,16 @@ export function ControlTooltip({
 
 // UI copy: name the object, state, or action. Add help for a constraint or consequence.
 const badgeVariant = (value: string) => {
-  if (["completed", "confirmed", "passed", "active", "fixed"].includes(value))
+  if (
+    [
+      "completed",
+      "confirmed",
+      "verified",
+      "passed",
+      "active",
+      "fixed",
+    ].includes(value)
+  )
     return "success" as const;
   if (["failed", "critical", "high", "open"].includes(value))
     return "error" as const;
@@ -282,7 +314,10 @@ export function StatusBadge({
   value: string;
   className?: string;
 }) {
-  const label = value.replaceAll("_", " ");
+  const label = (value === "suspected" ? "reported" : value).replaceAll(
+    "_",
+    " ",
+  );
   return (
     <Badge
       className={`badge ${className}`}

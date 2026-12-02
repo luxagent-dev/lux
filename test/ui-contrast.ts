@@ -103,7 +103,7 @@ export async function reviewUnmeasuredContrast(
 }
 
 // Kumo's display:contents labels have no measurable box. Prove that a label
-// inherits its real button's text color, then measure that unobstructed button.
+// inherits its real control's text color, then measure that unobstructed control.
 export async function reviewBoxlessControlContrast(
   page: Page,
   findings: { rule: string; status?: string; selector: string }[],
@@ -118,7 +118,7 @@ export async function reviewBoxlessControlContrast(
       const inherited = await label.evaluate((el) => {
         const style = getComputedStyle(el);
         return (
-          el.parentElement?.tagName === "BUTTON" &&
+          !!el.parentElement?.matches("button,a[href]") &&
           style.display === "contents" &&
           style.color === getComputedStyle(el.parentElement).color &&
           style.opacity === "1" &&

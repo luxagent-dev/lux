@@ -87,11 +87,13 @@ test(
       const bySource = await runSourceCosts(store);
       const query = PostgresStore.prototype.query;
       let modelReads = 0;
+      let workerReads = 0;
       const tracking = t.mock.method(
         PostgresStore.prototype,
         "query",
         function (this: PostgresStore, sql: string, values: unknown[] = []) {
           if (sql.includes("FROM lux_model_usage")) modelReads++;
+          if (sql.includes("FROM lux_reservations")) workerReads++;
           return query.call(this, sql, values);
         },
       );
@@ -101,9 +103,33 @@ test(
           8000,
         );
         assert.equal(modelReads, 0);
+        assert.equal(
+          (await monthlyCost(store, bySource)).workerEstimatedMicros,
+          3000,
+        );
+        assert.equal(
+          workerReads,
+          0,
+          "Supplied source totals already include worker estimates",
+        );
       } finally {
         tracking.mock.restore();
       }
+      // Provider totals must remain unmarked while source charges retain markup.
+      await store.query(
+        "UPDATE lux_records SET data=data || $3::jsonb WHERE owner=$1 AND id=$2",
+        [store.owner, run, { billing: { usageVersion: 1, markupPercent: 50 } }],
+      );
+      const marked = await runSourceCosts(store);
+      assert.equal(marked.sources[0]!.workerEstimatedMicros, 4500);
+      assert.equal(
+        (await monthlyCost(store, marked)).workerEstimatedMicros,
+        3000,
+      );
+      await store.query(
+        "UPDATE lux_records SET data=data-'billing' WHERE owner=$1 AND id=$2",
+        [store.owner, run],
+      );
       await store.query(
         "UPDATE lux_model_usage SET updated_at=now() WHERE owner=$1 AND run_id=$2",
         [store.owner, oldRun],

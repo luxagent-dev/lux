@@ -1,0 +1,186 @@
+{
+  "scope": "Hosted browser source reduction; application source and API/HTTP test files unchanged",
+  "suiteContract": {
+    "selector": "LUX_TEST_CASE",
+    "journeys": ["customer", "token", "named"],
+    "default": "all runs those three",
+    "legacySelectorsRetained": [
+      "LUX_NAMED_KEYS_ONLY",
+      "LUX_TOKEN_JOURNEY_ONLY"
+    ],
+    "localContractRetained": "LUX_BROWSER_LOCAL used by scripts/local.ts:773"
+  },
+  "counts": {
+    "hostedBrowserCasesBefore": 11,
+    "hostedBrowserCasesAfter": 3,
+    "namedFullLifecyclesBefore": 6,
+    "namedFullLifecyclesAfter": 1,
+    "namedLayoutAuditsBefore": 62,
+    "namedLayoutAuditsAfter": 7,
+    "modelCommandBrowserStateAuditsBefore": 24,
+    "modelCommandBrowserStateAuditsAfter": 0,
+    "tokenFullLifecyclesBefore": 2,
+    "tokenFullLifecyclesAfter": 1,
+    "tokenNativeRunsBefore": 4,
+    "tokenNativeRunsAfter": 2,
+    "namedStates": [
+      "add-key",
+      "create-agent",
+      "agent-choice",
+      "recover-key-choice",
+      "run-override",
+      "changed-key-review",
+      "protected-key"
+    ],
+    "source": [
+      {
+        "file": "test/hosted-browser.ts",
+        "beforeLines": 1777,
+        "afterLines": 1122
+      },
+      {
+        "file": "test/named-keys-journey.ts",
+        "beforeLines": 401,
+        "afterLines": 342
+      },
+      {
+        "file": "test/api-token-journey.ts",
+        "beforeLines": 700,
+        "afterLines": 685
+      },
+      {
+        "file": "test/model-command-journey.ts",
+        "beforeLines": 181,
+        "afterLines": 0
+      },
+      {
+        "file": "test/admin-browser.ts",
+        "beforeLines": 182,
+        "afterLines": 0
+      }
+    ]
+  },
+  "preservedBrowserFailures": [
+    "Invalid provider key keeps editable draft and retry saves",
+    "Account limits save stays disabled until reload completes",
+    "Stale workspace state cannot replace just-saved project",
+    "Stale Usage response cannot replace current run or close its menu",
+    "Unvalidated saved key can recover by choosing a different billing account without admitting a run",
+    "Key rotation after preflight forces new review without admitting unintended run",
+    "Temporary payer override keeps original agent payer",
+    "Live run protects selected provider credential",
+    "Customer can create/save/start/stop a real admitted native run"
+  ],
+  "preservedHTTPContracts": [
+    "Next Clerk signature/expiry/authorized-party/pending-session rejection",
+    "Forged middleware headers cannot authenticate",
+    "Anonymous operator/admin redirect and forged-metadata customer admin denial",
+    "Lux API token shown once and revoked token denied",
+    "Cross-account run/export access denied",
+    "Target token and input-file privacy and cleanup",
+    "REST/MCP/CLI generated output bytes remain available after provider session deletion"
+  ],
+  "removalMapping": [
+    {
+      "removed": "3 providers x 2 widths full named-key browser matrix",
+      "coveredBy": [
+        "test/named-provider-keys.test.ts:21",
+        "test/provider-key-lifecycle.test.ts:25",
+        "test/model-selection.test.ts:20"
+      ]
+    },
+    {
+      "removed": "Advanced model command 2 widths x 2 themes browser journey and helper",
+      "coveredBy": [
+        "test/model-commands.test.ts:32",
+        "test/model-defaults.test.ts:18",
+        "test/model-selection.test.ts:20"
+      ]
+    },
+    {
+      "removed": "Second complete token/file/native-provider/MCP/CLI lifecycle at 390",
+      "coveredBy": [
+        "One desktop copy of test/api-token-journey.ts",
+        "test/api-credentials.test.ts:85",
+        "test/vault-delivery.test.ts:39",
+        "test/project-files.test.ts:44"
+      ]
+    },
+    {
+      "removed": "Slack/Discord destination/mention/test/disconnect browser sequence",
+      "coveredBy": [
+        "test/hosted.test.ts",
+        "test/chat-alerts.test.ts",
+        "test/chat-connection.test.ts"
+      ]
+    },
+    {
+      "removed": "Blocked continuation and copy-agent browser branches",
+      "coveredBy": [
+        "test/continuation.test.ts:68",
+        "test/customer.test.ts:479",
+        "test/hosted-session.test.ts:28"
+      ]
+    },
+    {
+      "removed": "Account deletion webhook browser duplicate",
+      "coveredBy": [
+        "test/deletion-webhook-http.ts",
+        "test/deleted-account-cleanup.test.ts:23",
+        "test/deleted-account-recovery-http.ts"
+      ]
+    },
+    {
+      "removed": "Operator log 2 widths x 2 themes full search journey and helper",
+      "coveredBy": [
+        "test/operator-logs.test.ts:19",
+        "test/operational-logs.test.ts",
+        "Cheap raw production Next guards in customer journey"
+      ],
+      "coverageRemoved": "Operator log UI layout and expanded details are no longer in recurring browser gate"
+    },
+    {
+      "removed": "History 10k records raw HTTP block parked inside browser fixture",
+      "coveredBy": [
+        "test/bounded-workspace.test.ts:10",
+        "test/workspace-history.test.ts"
+      ],
+      "coverageRemoved": "Separate production Next 10k-state capacity probe; handler/PostgreSQL behavior proof remains"
+    },
+    {
+      "removed": "Public pages repeated paths/links/element counts/layout under phone/desktop/system themes",
+      "coveredBy": [
+        "Existing small signed-in pricing-to-home browser navigation remains"
+      ],
+      "coverageRemoved": "Marketing/static page content and layout assertions; no security or lifecycle contract removed"
+    },
+    {
+      "removed": "Customer internal phone screenshot switches and duplicated mocked quickstart presentation probes",
+      "coveredBy": [
+        "Root-owned phone smoke and UI-on-change suite",
+        "test/customer-first-run.test.ts:16",
+        "test/customer.test.ts"
+      ],
+      "coverageRemoved": "Repeated presentation-only assertions; customer save/start/stop remains real"
+    }
+  ],
+  "checksRun": [
+    {
+      "command": "bun run check",
+      "result": "passed; 609 files at final hosted source revision"
+    },
+    {
+      "command": "bunx oxlint --deny-warnings test/hosted-browser.ts test/named-keys-journey.ts test/api-token-journey.ts",
+      "result": "passed"
+    },
+    {
+      "command": "bun fmt --no-script test/hosted-browser.ts test/named-keys-journey.ts test/api-token-journey.ts",
+      "result": "passed"
+    },
+    {
+      "command": "git diff --check",
+      "result": "passed"
+    }
+  ],
+  "notRun": "Production build and PostgreSQL hosted browser execution delegated to root; root owns scheduler, manifest, package commands and CI"
+}

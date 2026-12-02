@@ -79,12 +79,12 @@ test(
       await executeChatCommand({
         ...input,
         messageId: "execution-settings",
-        text: `configure ${agent.id} {"model":"gpt-6-luna","execution":"local_worker"}`,
+        text: `configure ${agent.id} {"model":"gpt-6-luna","execution":"openai_hosted"}`,
       });
       assert.equal((await store.get("agent", agent.id)).model, "gpt-6-luna");
       assert.equal(
         (await store.get("agent", agent.id)).execution,
-        "local_worker",
+        "openai_hosted",
       );
       await saveConnectedWebhook(
         store,

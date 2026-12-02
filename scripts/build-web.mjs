@@ -22,6 +22,11 @@ const options = {
   target: "es2023",
   minify: !watching,
   define: {
+    "process.env.LUX_BUILD_SOURCE_SHA": JSON.stringify(
+      process.env.LUX_BUILD_SOURCE_SHA ||
+        process.env.VERCEL_GIT_COMMIT_SHA ||
+        "local",
+    ),
     "process.env.NODE_ENV": JSON.stringify(
       watching ? "development" : "production",
     ),
