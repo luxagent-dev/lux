@@ -1,0 +1,54 @@
+{
+  "scope": "Run Activity selector sizing and padding",
+  "synthetic": true,
+  "paidCalls": 0,
+  "capturedBase": "4477b339714af5e24e7c3d52df722b9ada9301fb",
+  "capture": "System Google Chrome, deviceScaleFactor 2, real compiled UI and offline repository fixture. No DOM mock styles. The portrait crop shows the phone control from the supplied screenshot.",
+  "viewports": ["390x844", "1440x900"],
+  "before": [
+    {
+      "viewportWidth": 390,
+      "frameWidth": 360,
+      "tabListWidth": 180.609375,
+      "tabHeight": 44,
+      "horizontalPadding": "0px 2px",
+      "pageScrollHeight": 844
+    },
+    {
+      "viewportWidth": 1440,
+      "frameWidth": 1164,
+      "tabListWidth": 223.140625,
+      "tabHeight": 32,
+      "horizontalPadding": "0px 10px",
+      "pageScrollHeight": 900
+    }
+  ],
+  "after": [
+    {
+      "viewportWidth": 390,
+      "frameWidth": 235.140625,
+      "tabListWidth": 235.140625,
+      "tabHeight": 44,
+      "horizontalPadding": "0px 12px",
+      "pageScrollHeight": 844
+    },
+    {
+      "viewportWidth": 1440,
+      "frameWidth": 235.140625,
+      "tabListWidth": 235.140625,
+      "tabHeight": 32,
+      "horizontalPadding": "0px 12px",
+      "pageScrollHeight": 900
+    }
+  ],
+  "checks": {
+    "red": "The new browser assertion failed on the base frame width before the CSS change.",
+    "green": "node --import ./test/offline-openai.ts test/run-review-browser.ts passed after the CSS change.",
+    "static": "bun run --parallel --no-exit-on-error lint format:check check passed.",
+    "interactions": "All three tabs exercised with mouse, emulated touch, and ArrowRight/Enter; 200% text checked for page overflow.",
+    "lintapple": "Timeline and Trace have zero findings at both viewports, before and after. Evidence retains the same three existing filter control-gap findings.",
+    "light": "Additionally inspected forced light styling at 320, 390, and 1440px. The product forces dark; forced light reveals contrast findings outside this sizing change and does not support a page-wide pass."
+  },
+  "reproduce": "bun install --frozen-lockfile; node scripts/build-web.mjs; node --import ./test/offline-openai.ts test/run-review-browser.ts",
+  "screenshots": ["before.png", "after.png"]
+}

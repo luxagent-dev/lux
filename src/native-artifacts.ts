@@ -49,21 +49,39 @@ async function retainArtifactPass(
   // retaining screenshots or recordings in the cache.
   const evidenceBodies = new Map<string, string>();
   const recordingPaths = new Set<string>();
-  for (const finding of findings) {
-    for (const id of finding.evidenceIds) {
-      if (evidenceBodies.has(id)) continue;
-      const source = await store.get("evidence", id);
-      const body = String(source.observation.body || "");
-      evidenceBodies.set(id, body);
-      for (const path of body.match(
-        /\/workspace\/outputs\/[A-Za-z0-9_./-]+\.(?:mp4|webm)/gi,
-      ) || [])
-        recordingPaths.add(path);
+  let bodiesLoaded = false;
+  // Unread -> loaded when a possible recording or a retained output needs
+  // finding links. Repeated output links reuse this pass's immutable bodies.
+  const loadBodies = async () => {
+    if (bodiesLoaded) return;
+    for (const finding of findings) {
+      for (const id of finding.evidenceIds) {
+        if (evidenceBodies.has(id)) continue;
+        const source = await store.get("evidence", id);
+        const body = String(source.observation.body || "");
+        evidenceBodies.set(id, body);
+        for (const path of body.match(
+          /\/workspace\/outputs\/[A-Za-z0-9_./-]+\.(?:mp4|webm)/gi,
+        ) || [])
+          recordingPaths.add(path);
+      }
     }
-  }
+    bodiesLoaded = true;
+  };
   let recordings = saved.filter(
     (item) => item.observation.hasRecording || item.observation.recording,
   ).length;
+  if (
+    recordings < 2 &&
+    artifacts.some(
+      (artifact) =>
+        /\.(mp4|webm)$/i.test(artifact.path) &&
+        artifact.size_bytes <= MAX_RECORDING_BYTES &&
+        !artifact.path.startsWith("/workspace/outputs/files/") &&
+        !saved.some((item) => item.observation.artifactId === artifact.id),
+    )
+  )
+    await loadBodies();
   for (const artifact of artifacts
     .filter(
       (a) =>
@@ -83,6 +101,7 @@ async function retainArtifactPass(
     if (recording && recordings++ >= 2) continue;
     const maxBytes = recording ? MAX_RECORDING_BYTES : 120000;
     if (artifact.size_bytes > maxBytes) continue;
+    await loadBodies();
     const bytes = await api.artifactFile(
       run.sessionId!,
       turnId,
