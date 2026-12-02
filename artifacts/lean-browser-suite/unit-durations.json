@@ -3,1038 +3,1058 @@
   "workflowSha": null,
   "files": [
     {
-      "file": "test/anthropic-agents.test.ts",
-      "elapsedMs": 652.241625,
-      "passed": true
-    },
-    {
-      "file": "test/operator-logs.test.ts",
-      "elapsedMs": 1119.451708,
-      "passed": true
-    },
-    {
-      "file": "test/state-revision.test.ts",
-      "elapsedMs": 1171.209083,
-      "passed": true
-    },
-    {
-      "file": "test/chat-commands.test.ts",
-      "elapsedMs": 1196.120458,
-      "passed": true
-    },
-    {
-      "file": "test/continuation.test.ts",
-      "elapsedMs": 1589.187583,
-      "passed": true
-    },
-    {
-      "file": "test/chat-alerts.test.ts",
-      "elapsedMs": 498.811791,
-      "passed": true
-    },
-    {
-      "file": "test/login-credentials.test.ts",
-      "elapsedMs": 1713.325167,
-      "passed": true
-    },
-    {
-      "file": "test/autonomous-findings.test.ts",
-      "elapsedMs": 653.986584,
-      "passed": true
-    },
-    {
-      "file": "test/model-defaults.test.ts",
-      "elapsedMs": 1151.934291,
-      "passed": true
-    },
-    {
-      "file": "test/cli-install.test.ts",
-      "elapsedMs": 289.1145,
-      "passed": true
-    },
-    {
-      "file": "test/artifact-inventory.test.ts",
-      "elapsedMs": 927.353417,
-      "passed": true
-    },
-    {
       "file": "test/ci-image-retention.test.ts",
-      "elapsedMs": 163.757375,
-      "passed": true
-    },
-    {
-      "file": "test/discord-slash.test.ts",
-      "elapsedMs": 638.621667,
-      "passed": true
-    },
-    {
-      "file": "test/finding-queue-contracts.test.ts",
-      "elapsedMs": 561.198958,
-      "passed": true
-    },
-    {
-      "file": "test/ci-browser-lanes.test.ts",
-      "elapsedMs": 862.293375,
-      "passed": true
-    },
-    {
-      "file": "test/project-files.test.ts",
-      "elapsedMs": 1290.693667,
-      "passed": true
-    },
-    {
-      "file": "test/discord-finding-presentation.test.ts",
-      "elapsedMs": 278.205375,
-      "passed": true
-    },
-    {
-      "file": "test/local-relay.test.ts",
-      "elapsedMs": 327.465584,
-      "passed": true
-    },
-    {
-      "file": "test/finding-history.test.ts",
-      "elapsedMs": 1725.7235,
-      "passed": true
-    },
-    {
-      "file": "test/ci-security.test.ts",
-      "elapsedMs": 204.494958,
-      "passed": true
-    },
-    {
-      "file": "test/run-list.test.ts",
-      "elapsedMs": 151.177042,
-      "passed": true
-    },
-    {
-      "file": "test/discord-suggestions.test.ts",
-      "elapsedMs": 552.931833,
-      "passed": true
-    },
-    {
-      "file": "test/managed-cleanup.test.ts",
-      "elapsedMs": 2049.827,
-      "passed": true
-    },
-    {
-      "file": "test/chat-connection.test.ts",
-      "elapsedMs": 622.541625,
-      "passed": true
-    },
-    {
-      "file": "test/ci-artifact.test.ts",
-      "elapsedMs": 186.200375,
-      "passed": true
-    },
-    {
-      "file": "test/ci-archive.test.ts",
-      "elapsedMs": 169.789625,
-      "passed": true
-    },
-    {
-      "file": "test/native-browser.test.ts",
-      "elapsedMs": 2468.780333,
-      "passed": true
-    },
-    {
-      "file": "test/ci-test-scheduling.test.ts",
-      "elapsedMs": 494.790208,
-      "passed": true
-    },
-    {
-      "file": "test/native-execution.test.ts",
-      "elapsedMs": 750.948042,
-      "passed": true
-    },
-    {
-      "file": "test/ci-build-ref.test.ts",
-      "elapsedMs": 253.666125,
-      "passed": true
-    },
-    {
-      "file": "test/browser-verification.test.ts",
-      "elapsedMs": 1513.582458,
-      "passed": true
-    },
-    {
-      "file": "test/run-diagnostics.test.ts",
-      "elapsedMs": 1169.995042,
-      "passed": true
-    },
-    {
-      "file": "test/ci-images.test.ts",
-      "elapsedMs": 206.69425,
-      "passed": true
-    },
-    {
-      "file": "test/core.test.ts",
-      "elapsedMs": 2491.641,
-      "passed": true
-    },
-    {
-      "file": "test/queue.test.ts",
-      "elapsedMs": 164.250333,
-      "passed": true
-    },
-    {
-      "file": "test/browser-mcp-http.test.ts",
-      "elapsedMs": 259.617541,
-      "passed": true
-    },
-    {
-      "file": "test/chat-run.test.ts",
-      "elapsedMs": 871.550042,
-      "passed": true
-    },
-    {
-      "file": "test/ci-local-validation.test.ts",
-      "elapsedMs": 1460.606917,
-      "passed": true
-    },
-    {
-      "file": "test/discord-forms.test.ts",
-      "elapsedMs": 664.628542,
-      "passed": true
-    },
-    {
-      "file": "test/reviews.test.ts",
-      "elapsedMs": 742.545333,
-      "passed": true
-    },
-    {
-      "file": "test/named-provider-keys.test.ts",
-      "elapsedMs": 1936.358125,
-      "passed": true
-    },
-    {
-      "file": "test/default-start.test.ts",
-      "elapsedMs": 640.874833,
-      "passed": true
-    },
-    {
-      "file": "test/batch-release-controller.test.ts",
-      "elapsedMs": 272.669875,
-      "passed": true
-    },
-    {
-      "file": "test/run-overlap.test.ts",
-      "elapsedMs": 918.734708,
-      "passed": true
-    },
-    {
-      "file": "test/efficient-admission.test.ts",
-      "elapsedMs": 964.874333,
-      "passed": true
-    },
-    {
-      "file": "test/generated-files.test.ts",
-      "elapsedMs": 1027.504209,
-      "passed": true
-    },
-    {
-      "file": "test/ci-browser-tools.test.ts",
-      "elapsedMs": 918.121167,
-      "passed": true
-    },
-    {
-      "file": "test/control-imports.test.ts",
-      "elapsedMs": 792.859334,
-      "passed": true
-    },
-    {
-      "file": "test/execution-settings.test.ts",
-      "elapsedMs": 419.563542,
-      "passed": true
-    },
-    {
-      "file": "test/cost-alerts.test.ts",
-      "elapsedMs": 579.1845,
-      "passed": true
-    },
-    {
-      "file": "test/discord-image-update.test.ts",
-      "elapsedMs": 143.641833,
-      "passed": true
-    },
-    {
-      "file": "test/traces.test.ts",
-      "elapsedMs": 588.86375,
-      "passed": true
-    },
-    {
-      "file": "test/queue-events.test.ts",
-      "elapsedMs": 171.311709,
-      "passed": true
-    },
-    {
-      "file": "test/ci-vercel-build.test.ts",
-      "elapsedMs": 183.340458,
-      "passed": true
-    },
-    {
-      "file": "test/discord-finding-threads.test.ts",
-      "elapsedMs": 615.629791,
-      "passed": true
-    },
-    {
-      "file": "test/prepaid.test.ts",
-      "elapsedMs": 433.6045,
-      "passed": true
-    },
-    {
-      "file": "test/ci-partitions.test.ts",
-      "elapsedMs": 154.532958,
-      "passed": true
-    },
-    {
-      "file": "test/release-optional-preflight.test.ts",
-      "elapsedMs": 193.854958,
-      "passed": true
-    },
-    {
-      "file": "test/test-cases.test.ts",
-      "elapsedMs": 166.807291,
-      "passed": true
-    },
-    {
-      "file": "test/native-repair.test.ts",
-      "elapsedMs": 870.407084,
-      "passed": true
-    },
-    {
-      "file": "test/discord-verification.test.ts",
-      "elapsedMs": 435.134958,
-      "passed": true
-    },
-    {
-      "file": "test/repair-hosted.test.ts",
-      "elapsedMs": 913.429333,
-      "passed": true
-    },
-    {
-      "file": "test/fly.test.ts",
-      "elapsedMs": 759.181541,
-      "passed": true
-    },
-    {
-      "file": "test/google-agents.test.ts",
-      "elapsedMs": 421.731041,
-      "passed": true
-    },
-    {
-      "file": "test/customer-first-run.test.ts",
-      "elapsedMs": 1663.275375,
-      "passed": true
-    },
-    {
-      "file": "test/ci-plan.test.ts",
-      "elapsedMs": 4421.078833,
-      "passed": true
-    },
-    {
-      "file": "test/queue-submit.test.ts",
-      "elapsedMs": 321.49075,
-      "passed": true
-    },
-    {
-      "file": "test/release-migrations.test.ts",
-      "elapsedMs": 478.967709,
-      "passed": true
-    },
-    {
-      "file": "test/checked-source.test.ts",
-      "elapsedMs": 385.737583,
-      "passed": true
-    },
-    {
-      "file": "test/deleted-account-recovery.test.ts",
-      "elapsedMs": 897.286125,
-      "passed": true
-    },
-    {
-      "file": "test/discord-run-threads.test.ts",
-      "elapsedMs": 592.734542,
-      "passed": true
-    },
-    {
-      "file": "test/agent-brief.test.ts",
-      "elapsedMs": 198.1285,
-      "passed": true
-    },
-    {
-      "file": "test/discord-create-form.test.ts",
-      "elapsedMs": 472.59275,
-      "passed": true
-    },
-    {
-      "file": "test/operational-logs.test.ts",
-      "elapsedMs": 250.100709,
-      "passed": true
-    },
-    {
-      "file": "test/model-selection.test.ts",
-      "elapsedMs": 1660.258834,
-      "passed": true
-    },
-    {
-      "file": "test/chat-fix-action.test.ts",
-      "elapsedMs": 914.305542,
-      "passed": true
-    },
-    {
-      "file": "test/retry-preparation.test.ts",
-      "elapsedMs": 482.509417,
-      "passed": true
-    },
-    {
-      "file": "test/queue-recover.test.ts",
-      "elapsedMs": 285.017417,
-      "passed": true
-    },
-    {
-      "file": "test/deleted-account-cleanup.test.ts",
-      "elapsedMs": 962.483042,
-      "passed": true
-    },
-    {
-      "file": "test/card-start.test.ts",
-      "elapsedMs": 914.283834,
-      "passed": true
-    },
-    {
-      "file": "test/discord-image-preparation.test.ts",
-      "elapsedMs": 2515.215125,
-      "passed": true
-    },
-    {
-      "file": "test/batch-status.test.ts",
-      "elapsedMs": 286.8195,
-      "passed": true
-    },
-    {
-      "file": "test/workspace-history.test.ts",
-      "elapsedMs": 1682.264333,
-      "passed": true
-    },
-    {
-      "file": "test/product-contracts.test.ts",
-      "elapsedMs": 1318.905458,
-      "passed": true
-    },
-    {
-      "file": "test/run-transitions.test.ts",
-      "elapsedMs": 582.552791,
-      "passed": true
-    },
-    {
-      "file": "test/offline-openai.test.ts",
-      "elapsedMs": 189.046125,
-      "passed": true
-    },
-    {
-      "file": "test/codex-sandbox.test.ts",
-      "elapsedMs": 357.319167,
-      "passed": true
-    },
-    {
-      "file": "test/cli.test.ts",
-      "elapsedMs": 1151.328667,
-      "passed": true
-    },
-    {
-      "file": "test/prepaid-usage.test.ts",
-      "elapsedMs": 1115.51825,
-      "passed": true
-    },
-    {
-      "file": "test/cli-selection.test.ts",
-      "elapsedMs": 158.809916,
-      "passed": true
-    },
-    {
-      "file": "test/fix-check.test.ts",
-      "elapsedMs": 5299.063166,
-      "passed": true
-    },
-    {
-      "file": "test/autonomous-journey.test.ts",
-      "elapsedMs": 1596.577958,
-      "passed": true
-    },
-    {
-      "file": "test/ci-budgets.test.ts",
-      "elapsedMs": 873.4065,
-      "passed": true
-    },
-    {
-      "file": "test/provider.test.ts",
-      "elapsedMs": 258.416584,
-      "passed": true
-    },
-    {
-      "file": "test/finding-steps.test.ts",
-      "elapsedMs": 112.561,
-      "passed": true
-    },
-    {
-      "file": "test/agent-connection.test.ts",
-      "elapsedMs": 944.716667,
-      "passed": true
-    },
-    {
-      "file": "test/batch-held-recovery.test.ts",
-      "elapsedMs": 668.76825,
-      "passed": true
-    },
-    {
-      "file": "test/ci-local-host.test.ts",
-      "elapsedMs": 1742.399291,
-      "passed": true
-    },
-    {
-      "file": "test/queue-controller.test.ts",
-      "elapsedMs": 157.808625,
-      "passed": true
-    },
-    {
-      "file": "test/verify-parallel.test.ts",
-      "elapsedMs": 15158.169958,
-      "passed": true
-    },
-    {
-      "file": "test/ci-test-shards.test.ts",
-      "elapsedMs": 122.51075,
-      "passed": true
-    },
-    {
-      "file": "test/model-catalog.test.ts",
-      "elapsedMs": 1037.678083,
-      "passed": true
-    },
-    {
-      "file": "test/release-setup-recovery.test.ts",
-      "elapsedMs": 749.753042,
-      "passed": true
-    },
-    {
-      "file": "test/hosted.test.ts",
-      "elapsedMs": 13558.211417,
-      "passed": true
-    },
-    {
-      "file": "test/agent-instructions.test.ts",
-      "elapsedMs": 351.016584,
-      "passed": true
-    },
-    {
-      "file": "test/batch-release.test.ts",
-      "elapsedMs": 151.464917,
-      "passed": true
-    },
-    {
-      "file": "test/operation-backlog.test.ts",
-      "elapsedMs": 984.231208,
-      "passed": true
-    },
-    {
-      "file": "test/start-craft.test.ts",
-      "elapsedMs": 562.9795,
-      "passed": true
-    },
-    {
-      "file": "test/observability.test.ts",
-      "elapsedMs": 1177.466959,
-      "passed": true
-    },
-    {
-      "file": "test/bounded-workspace.test.ts",
-      "elapsedMs": 2550.465084,
-      "passed": true
-    },
-    {
-      "file": "test/account-openai.test.ts",
-      "elapsedMs": 1073.92975,
-      "passed": true
-    },
-    {
-      "file": "test/payment-choice.test.ts",
-      "elapsedMs": 1070.470875,
-      "passed": true
-    },
-    {
-      "file": "test/queue-worker.test.ts",
-      "elapsedMs": 291.911625,
-      "passed": true
-    },
-    {
-      "file": "test/browser-observations.test.ts",
-      "elapsedMs": 1350.823541,
-      "passed": true
-    },
-    {
-      "file": "test/release-controller.test.ts",
-      "elapsedMs": 275.93625,
-      "passed": true
-    },
-    {
-      "file": "test/repair.test.ts",
-      "elapsedMs": 10251.916125,
-      "passed": true
-    },
-    {
-      "file": "test/local-cli.test.ts",
-      "elapsedMs": 3601.095417,
-      "passed": true
-    },
-    {
-      "file": "test/finding-text.test.ts",
-      "elapsedMs": 197.770459,
-      "passed": true
-    },
-    {
-      "file": "test/local-service-startup.test.ts",
-      "elapsedMs": 245.576375,
-      "passed": true
-    },
-    {
-      "file": "test/named-key-commands.test.ts",
-      "elapsedMs": 3328.383292,
-      "passed": true
-    },
-    {
-      "file": "test/release-acceptance.test.ts",
-      "elapsedMs": 2304.084042,
-      "passed": true
-    },
-    {
-      "file": "test/release.test.ts",
-      "elapsedMs": 819.879625,
-      "passed": true
-    },
-    {
-      "file": "test/finding-reading.test.ts",
-      "elapsedMs": 287.674709,
-      "passed": true
-    },
-    {
-      "file": "test/codex-local.test.ts",
-      "elapsedMs": 7545.738917,
-      "passed": true
-    },
-    {
-      "file": "test/release-diagnostics.test.ts",
-      "elapsedMs": 375.929292,
-      "passed": true
-    },
-    {
-      "file": "test/artifact-evidence-bodies.test.ts",
-      "elapsedMs": 1254.129792,
-      "passed": true
-    },
-    {
-      "file": "test/discord-refresh.test.ts",
-      "elapsedMs": 622.011084,
-      "passed": true
-    },
-    {
-      "file": "test/deployable-runtime-files.test.ts",
-      "elapsedMs": 209.641667,
-      "passed": true
-    },
-    {
-      "file": "test/release-preparation.test.ts",
-      "elapsedMs": 1084.115375,
-      "passed": true
-    },
-    {
-      "file": "test/release-audit.test.ts",
-      "elapsedMs": 950.462792,
-      "passed": true
-    },
-    {
-      "file": "test/billing-configuration.test.ts",
-      "elapsedMs": 639.247875,
-      "passed": true
-    },
-    {
-      "file": "test/slack-run-threads.test.ts",
-      "elapsedMs": 736.896584,
-      "passed": true
-    },
-    {
-      "file": "test/postgres-active.test.ts",
-      "elapsedMs": 831.783417,
-      "passed": true
-    },
-    {
-      "file": "test/local.test.ts",
-      "elapsedMs": 847.428541,
-      "passed": true
-    },
-    {
-      "file": "test/linear.test.ts",
-      "elapsedMs": 586.917375,
-      "passed": true
-    },
-    {
-      "file": "test/github-deployments.test.ts",
-      "elapsedMs": 1113.578708,
-      "passed": true
-    },
-    {
-      "file": "test/cli-evaluation.test.ts",
-      "elapsedMs": 205.140834,
-      "passed": true
-    },
-    {
-      "file": "test/pre-push.test.ts",
-      "elapsedMs": 1308.2565,
+      "elapsedMs": 384.163167,
       "passed": true
     },
     {
       "file": "test/access-verification-workflow.test.ts",
-      "elapsedMs": 153.722584,
+      "elapsedMs": 398.153792,
       "passed": true
     },
     {
-      "file": "test/costs.test.ts",
-      "elapsedMs": 1095.20875,
+      "file": "test/agent-instructions.test.ts",
+      "elapsedMs": 408.91825,
       "passed": true
     },
     {
-      "file": "test/podman-inspection.test.ts",
-      "elapsedMs": 1002.508875,
-      "passed": true
-    },
-    {
-      "file": "test/batch-budget.test.ts",
-      "elapsedMs": 189.401541,
-      "passed": true
-    },
-    {
-      "file": "test/software.test.ts",
-      "elapsedMs": 547.172125,
-      "passed": true
-    },
-    {
-      "file": "test/request-rates.test.ts",
-      "elapsedMs": 193.505,
-      "passed": true
-    },
-    {
-      "file": "test/queued-release.test.ts",
-      "elapsedMs": 420.369167,
-      "passed": true
-    },
-    {
-      "file": "test/guard-workflows.test.ts",
-      "elapsedMs": 1535.175208,
-      "passed": true
-    },
-    {
-      "file": "test/release-lifecycle.test.ts",
-      "elapsedMs": 141.884,
-      "passed": true
-    },
-    {
-      "file": "test/vault-delivery.test.ts",
-      "elapsedMs": 1324.849042,
-      "passed": true
-    },
-    {
-      "file": "test/schedule.test.ts",
-      "elapsedMs": 466.133292,
-      "passed": true
-    },
-    {
-      "file": "test/run-transitions-postgres.test.ts",
-      "elapsedMs": 689.487958,
-      "passed": true
-    },
-    {
-      "file": "test/api-credentials.test.ts",
-      "elapsedMs": 839.265083,
-      "passed": true
-    },
-    {
-      "file": "test/queue-register.test.ts",
-      "elapsedMs": 180.014209,
-      "passed": true
-    },
-    {
-      "file": "test/discord-failure-summary.test.ts",
-      "elapsedMs": 526.139333,
-      "passed": true
-    },
-    {
-      "file": "test/advanced-command.test.ts",
-      "elapsedMs": 113.433208,
-      "passed": true
-    },
-    {
-      "file": "test/schema.test.ts",
-      "elapsedMs": 735.340792,
-      "passed": true
-    },
-    {
-      "file": "test/ci-test-isolation.test.ts",
-      "elapsedMs": 4303.203333,
-      "passed": true
-    },
-    {
-      "file": "test/persistent-exploration.test.ts",
-      "elapsedMs": 838.114125,
-      "passed": true
-    },
-    {
-      "file": "test/surface-contract.test.ts",
-      "elapsedMs": 2808.834792,
-      "passed": true
-    },
-    {
-      "file": "test/customer-target.test.ts",
-      "elapsedMs": 209.426666,
-      "passed": true
-    },
-    {
-      "file": "test/regression-tests.test.ts",
-      "elapsedMs": 9533.190792,
-      "passed": true
-    },
-    {
-      "file": "test/ci-release-flow.test.ts",
-      "elapsedMs": 166.025459,
-      "passed": true
-    },
-    {
-      "file": "test/release-migration-client.test.ts",
-      "elapsedMs": 421.918042,
-      "passed": true
-    },
-    {
-      "file": "test/google-accounts.test.ts",
-      "elapsedMs": 795.44075,
-      "passed": true
-    },
-    {
-      "file": "test/managed-payments.test.ts",
-      "elapsedMs": 875.584666,
-      "passed": true
-    },
-    {
-      "file": "test/prepaid-fees.test.ts",
-      "elapsedMs": 488.330542,
-      "passed": true
-    },
-    {
-      "file": "test/service-errors.test.ts",
-      "elapsedMs": 750.79225,
-      "passed": true
-    },
-    {
-      "file": "test/discord-home.test.ts",
-      "elapsedMs": 435.40925,
-      "passed": true
-    },
-    {
-      "file": "test/discord-schedule.test.ts",
-      "elapsedMs": 439.495084,
-      "passed": true
-    },
-    {
-      "file": "test/ci-production-build.test.ts",
-      "elapsedMs": 154.111916,
-      "passed": true
-    },
-    {
-      "file": "test/ci-worker-prefetch.test.ts",
-      "elapsedMs": 3269.075125,
-      "passed": true
-    },
-    {
-      "file": "test/anthropic-traces.test.ts",
-      "elapsedMs": 717.2235,
-      "passed": true
-    },
-    {
-      "file": "test/local-execution.test.ts",
-      "elapsedMs": 961.352333,
-      "passed": true
-    },
-    {
-      "file": "test/prepaid-settlement.test.ts",
-      "elapsedMs": 874.338625,
-      "passed": true
-    },
-    {
-      "file": "test/review-hosted.test.ts",
-      "elapsedMs": 816.513375,
-      "passed": true
-    },
-    {
-      "file": "test/ui-presentation.test.ts",
-      "elapsedMs": 208.39075,
-      "passed": true
-    },
-    {
-      "file": "test/evidence-deletion.test.ts",
-      "elapsedMs": 743.596583,
-      "passed": true
-    },
-    {
-      "file": "test/queue-github.test.ts",
-      "elapsedMs": 2225.359833,
-      "passed": true
-    },
-    {
-      "file": "test/discord-image-restore.test.ts",
-      "elapsedMs": 206.335375,
-      "passed": true
-    },
-    {
-      "file": "test/release-allowance.test.ts",
-      "elapsedMs": 108.613791,
-      "passed": true
-    },
-    {
-      "file": "test/operational-heartbeat.test.ts",
-      "elapsedMs": 1662.539375,
-      "passed": true
-    },
-    {
-      "file": "test/queued-start.test.ts",
-      "elapsedMs": 930.984833,
-      "passed": true
-    },
-    {
-      "file": "test/ci-required-checks.test.ts",
-      "elapsedMs": 104.452959,
-      "passed": true
-    },
-    {
-      "file": "test/efficient-reads.test.ts",
-      "elapsedMs": 936.095625,
-      "passed": true
-    },
-    {
-      "file": "test/evidence-maintenance.test.ts",
-      "elapsedMs": 3928.613083,
-      "passed": true
-    },
-    {
-      "file": "test/browser-observation-runner.test.ts",
-      "elapsedMs": 743.41725,
-      "passed": true
-    },
-    {
-      "file": "test/network-tls.test.ts",
-      "elapsedMs": 749.161125,
-      "passed": true
-    },
-    {
-      "file": "test/provider-accounts.test.ts",
-      "elapsedMs": 807.080459,
-      "passed": true
-    },
-    {
-      "file": "test/customer.test.ts",
-      "elapsedMs": 1057.889084,
-      "passed": true
-    },
-    {
-      "file": "test/chat-start-journey.test.ts",
-      "elapsedMs": 1075.528541,
-      "passed": true
-    },
-    {
-      "file": "test/browser-observation-state.test.ts",
-      "elapsedMs": 156.583916,
-      "passed": true
-    },
-    {
-      "file": "test/ci-worker-cache.test.ts",
-      "elapsedMs": 3180.942292,
-      "passed": true
-    },
-    {
-      "file": "test/attachments.test.ts",
-      "elapsedMs": 1148.589625,
-      "passed": true
-    },
-    {
-      "file": "test/provider-key-lifecycle.test.ts",
-      "elapsedMs": 1204.296292,
+      "file": "test/run-transitions.test.ts",
+      "elapsedMs": 767.014667,
       "passed": true
     },
     {
       "file": "test/billing.test.ts",
-      "elapsedMs": 523.231625,
+      "elapsedMs": 772.414333,
       "passed": true
     },
     {
-      "file": "test/discord.test.ts",
-      "elapsedMs": 501.334875,
+      "file": "test/billing-configuration.test.ts",
+      "elapsedMs": 496.575083,
       "passed": true
     },
     {
-      "file": "test/hosted-browser-access.test.ts",
-      "elapsedMs": 146.8745,
+      "file": "test/reviews.test.ts",
+      "elapsedMs": 1027.782708,
       "passed": true
     },
     {
-      "file": "test/account-allowances.test.ts",
-      "elapsedMs": 825.758792,
+      "file": "test/deleted-account-cleanup.test.ts",
+      "elapsedMs": 1125.494917,
       "passed": true
     },
     {
-      "file": "test/worker-lifecycle.test.ts",
-      "elapsedMs": 8214.981916,
+      "file": "test/discord-finding-threads.test.ts",
+      "elapsedMs": 686.951209,
       "passed": true
     },
     {
-      "file": "test/hosted-session.test.ts",
-      "elapsedMs": 1000.444042,
+      "file": "test/deployable-runtime-files.test.ts",
+      "elapsedMs": 203.533875,
+      "passed": true
+    },
+    {
+      "file": "test/efficient-reads.test.ts",
+      "elapsedMs": 1181.61875,
+      "passed": true
+    },
+    {
+      "file": "test/discord-home.test.ts",
+      "elapsedMs": 618.45025,
+      "passed": true
+    },
+    {
+      "file": "test/guard-workflows.test.ts",
+      "elapsedMs": 1894.671125,
+      "passed": true
+    },
+    {
+      "file": "test/ci-archive.test.ts",
+      "elapsedMs": 169.340125,
+      "passed": true
+    },
+    {
+      "file": "test/login-credentials.test.ts",
+      "elapsedMs": 1551.037042,
+      "passed": true
+    },
+    {
+      "file": "test/ci-production-build.test.ts",
+      "elapsedMs": 283.446,
+      "passed": true
+    },
+    {
+      "file": "test/cost-alerts.test.ts",
+      "elapsedMs": 702.844417,
+      "passed": true
+    },
+    {
+      "file": "test/release-allowance.test.ts",
+      "elapsedMs": 208.068208,
+      "passed": true
+    },
+    {
+      "file": "test/queue-github.test.ts",
+      "elapsedMs": 2267.021458,
+      "passed": true
+    },
+    {
+      "file": "test/chat-fix-action.test.ts",
+      "elapsedMs": 926.28325,
+      "passed": true
+    },
+    {
+      "file": "test/run-diagnostics.test.ts",
+      "elapsedMs": 977.729375,
       "passed": true
     },
     {
       "file": "test/clerk-build-fixture.test.ts",
-      "elapsedMs": 155.438334,
+      "elapsedMs": 222.391583,
       "passed": true
     },
     {
-      "file": "test/finding-queue.test.ts",
-      "elapsedMs": 488.097458,
+      "file": "test/queue-submit.test.ts",
+      "elapsedMs": 335.374084,
       "passed": true
     },
     {
-      "file": "test/provider-billing.test.ts",
-      "elapsedMs": 1423.321,
+      "file": "test/cli.test.ts",
+      "elapsedMs": 1245.481417,
       "passed": true
     },
     {
-      "file": "test/regression-hosted.test.ts",
-      "elapsedMs": 1768.525917,
+      "file": "test/chat-commands.test.ts",
+      "elapsedMs": 1100.252958,
       "passed": true
     },
     {
-      "file": "test/provider-recovery.test.ts",
-      "elapsedMs": 18448.268333,
+      "file": "test/offline-openai.test.ts",
+      "elapsedMs": 302.999125,
       "passed": true
     },
     {
-      "file": "test/sqlite-contention.test.ts",
-      "elapsedMs": 5827.801291,
+      "file": "test/release-preparation.test.ts",
+      "elapsedMs": 987.439625,
+      "passed": true
+    },
+    {
+      "file": "test/prepaid.test.ts",
+      "elapsedMs": 568.295125,
+      "passed": true
+    },
+    {
+      "file": "test/card-start.test.ts",
+      "elapsedMs": 931.554541,
+      "passed": true
+    },
+    {
+      "file": "test/default-start.test.ts",
+      "elapsedMs": 678.197333,
+      "passed": true
+    },
+    {
+      "file": "test/run-list.test.ts",
+      "elapsedMs": 192.714,
+      "passed": true
+    },
+    {
+      "file": "test/chat-start-journey.test.ts",
+      "elapsedMs": 1479.982625,
+      "passed": true
+    },
+    {
+      "file": "test/finding-steps.test.ts",
+      "elapsedMs": 145.785958,
+      "passed": true
+    },
+    {
+      "file": "test/ci-test-shards.test.ts",
+      "elapsedMs": 130.131625,
+      "passed": true
+    },
+    {
+      "file": "test/ui-presentation.test.ts",
+      "elapsedMs": 265.853459,
+      "passed": true
+    },
+    {
+      "file": "test/release-controller.test.ts",
+      "elapsedMs": 267.884083,
+      "passed": true
+    },
+    {
+      "file": "test/repair-hosted.test.ts",
+      "elapsedMs": 934.076375,
+      "passed": true
+    },
+    {
+      "file": "test/batch-release.test.ts",
+      "elapsedMs": 251.415375,
+      "passed": true
+    },
+    {
+      "file": "test/project-files.test.ts",
+      "elapsedMs": 1019.127792,
+      "passed": true
+    },
+    {
+      "file": "test/ci-test-isolation.test.ts",
+      "elapsedMs": 4814.889125,
+      "passed": true
+    },
+    {
+      "file": "test/costs.test.ts",
+      "elapsedMs": 990.530584,
+      "passed": true
+    },
+    {
+      "file": "test/customer-first-run.test.ts",
+      "elapsedMs": 1799.021375,
+      "passed": true
+    },
+    {
+      "file": "test/finding-text.test.ts",
+      "elapsedMs": 113.717292,
+      "passed": true
+    },
+    {
+      "file": "test/account-allowances.test.ts",
+      "elapsedMs": 939.051459,
+      "passed": true
+    },
+    {
+      "file": "test/ci-local-validation.test.ts",
+      "elapsedMs": 1241.22075,
+      "passed": true
+    },
+    {
+      "file": "test/browser-observation-state.test.ts",
+      "elapsedMs": 178.912333,
+      "passed": true
+    },
+    {
+      "file": "test/chat-connection.test.ts",
+      "elapsedMs": 472.492417,
+      "passed": true
+    },
+    {
+      "file": "test/customer.test.ts",
+      "elapsedMs": 1022.726292,
+      "passed": true
+    },
+    {
+      "file": "test/release.test.ts",
+      "elapsedMs": 578.629875,
+      "passed": true
+    },
+    {
+      "file": "test/ci-artifact.test.ts",
+      "elapsedMs": 120.094375,
+      "passed": true
+    },
+    {
+      "file": "test/prepaid-usage.test.ts",
+      "elapsedMs": 984.282041,
+      "passed": true
+    },
+    {
+      "file": "test/persistent-exploration.test.ts",
+      "elapsedMs": 841.6085,
+      "passed": true
+    },
+    {
+      "file": "test/linear.test.ts",
+      "elapsedMs": 383.943209,
+      "passed": true
+    },
+    {
+      "file": "test/queue-worker.test.ts",
+      "elapsedMs": 240.034375,
+      "passed": true
+    },
+    {
+      "file": "test/provider-accounts.test.ts",
+      "elapsedMs": 830.517917,
+      "passed": true
+    },
+    {
+      "file": "test/ci-worker-prefetch.test.ts",
+      "elapsedMs": 3370.254458,
+      "passed": true
+    },
+    {
+      "file": "test/sqlite-trace-lookup.test.ts",
+      "elapsedMs": 219.747625,
+      "passed": true
+    },
+    {
+      "file": "test/anthropic-traces.test.ts",
+      "elapsedMs": 743.503625,
       "passed": true
     },
     {
       "file": "test/model-commands.test.ts",
-      "elapsedMs": 6401.497708,
+      "elapsedMs": 8464.447209,
+      "passed": true
+    },
+    {
+      "file": "test/ci-required-checks.test.ts",
+      "elapsedMs": 182.314625,
+      "passed": true
+    },
+    {
+      "file": "test/regression-tests.test.ts",
+      "elapsedMs": 9628.042417,
+      "passed": true
+    },
+    {
+      "file": "test/local-service-startup.test.ts",
+      "elapsedMs": 234.029709,
+      "passed": true
+    },
+    {
+      "file": "test/managed-cleanup.test.ts",
+      "elapsedMs": 1773.965958,
+      "passed": true
+    },
+    {
+      "file": "test/native-browser.test.ts",
+      "elapsedMs": 2211.652833,
+      "passed": true
+    },
+    {
+      "file": "test/discord-failure-summary.test.ts",
+      "elapsedMs": 460.205583,
+      "passed": true
+    },
+    {
+      "file": "test/review-hosted.test.ts",
+      "elapsedMs": 891.921333,
+      "passed": true
+    },
+    {
+      "file": "test/provider.test.ts",
+      "elapsedMs": 372.279042,
+      "passed": true
+    },
+    {
+      "file": "test/execution-settings.test.ts",
+      "elapsedMs": 293.8665,
+      "passed": true
+    },
+    {
+      "file": "test/generated-files.test.ts",
+      "elapsedMs": 979.607667,
+      "passed": true
+    },
+    {
+      "file": "test/finding-queue.test.ts",
+      "elapsedMs": 661.847708,
+      "passed": true
+    },
+    {
+      "file": "test/codex-sandbox.test.ts",
+      "elapsedMs": 402.753875,
+      "passed": true
+    },
+    {
+      "file": "test/hosted-session.test.ts",
+      "elapsedMs": 1129.07025,
+      "passed": true
+    },
+    {
+      "file": "test/google-accounts.test.ts",
+      "elapsedMs": 805.796625,
+      "passed": true
+    },
+    {
+      "file": "test/ci-vercel-build.test.ts",
+      "elapsedMs": 216.324792,
+      "passed": true
+    },
+    {
+      "file": "test/run-overlap.test.ts",
+      "elapsedMs": 862.216792,
+      "passed": true
+    },
+    {
+      "file": "test/discord-create-form.test.ts",
+      "elapsedMs": 605.158791,
+      "passed": true
+    },
+    {
+      "file": "test/discord-image-restore.test.ts",
+      "elapsedMs": 233.347209,
+      "passed": true
+    },
+    {
+      "file": "test/operator-logs.test.ts",
+      "elapsedMs": 945.455417,
+      "passed": true
+    },
+    {
+      "file": "test/verify-parallel.test.ts",
+      "elapsedMs": 15042.226125,
+      "passed": true
+    },
+    {
+      "file": "test/release-diagnostics.test.ts",
+      "elapsedMs": 256.203709,
+      "passed": true
+    },
+    {
+      "file": "test/local-relay.test.ts",
+      "elapsedMs": 218.686083,
+      "passed": true
+    },
+    {
+      "file": "test/model-selection.test.ts",
+      "elapsedMs": 1691.280791,
+      "passed": true
+    },
+    {
+      "file": "test/repair-feedback-budget.test.ts",
+      "elapsedMs": 863.975042,
+      "passed": true
+    },
+    {
+      "file": "test/managed-payments.test.ts",
+      "elapsedMs": 1048.634958,
+      "passed": true
+    },
+    {
+      "file": "test/network-tls.test.ts",
+      "elapsedMs": 802.204833,
+      "passed": true
+    },
+    {
+      "file": "test/queue-recover.test.ts",
+      "elapsedMs": 229.109541,
+      "passed": true
+    },
+    {
+      "file": "test/ci-worker-cache.test.ts",
+      "elapsedMs": 3362.417208,
+      "passed": true
+    },
+    {
+      "file": "test/native-repair.test.ts",
+      "elapsedMs": 1018.767542,
+      "passed": true
+    },
+    {
+      "file": "test/surface-contract.test.ts",
+      "elapsedMs": 3481.383459,
+      "passed": true
+    },
+    {
+      "file": "test/release-migration-client.test.ts",
+      "elapsedMs": 470.305792,
+      "passed": true
+    },
+    {
+      "file": "test/codex-local.test.ts",
+      "elapsedMs": 7033.521333,
+      "passed": true
+    },
+    {
+      "file": "test/ci-local-host.test.ts",
+      "elapsedMs": 2089.145875,
+      "passed": true
+    },
+    {
+      "file": "test/test-cases.test.ts",
+      "elapsedMs": 128.6185,
+      "passed": true
+    },
+    {
+      "file": "test/evidence-deletion.test.ts",
+      "elapsedMs": 833.694917,
+      "passed": true
+    },
+    {
+      "file": "test/fix-check.test.ts",
+      "elapsedMs": 5152.106125,
+      "passed": true
+    },
+    {
+      "file": "test/batch-status.test.ts",
+      "elapsedMs": 249.902208,
+      "passed": true
+    },
+    {
+      "file": "test/worker-lifecycle.test.ts",
+      "elapsedMs": 9638.026375,
+      "passed": true
+    },
+    {
+      "file": "test/chat-run.test.ts",
+      "elapsedMs": 777.991041,
+      "passed": true
+    },
+    {
+      "file": "test/schedule.test.ts",
+      "elapsedMs": 593.881792,
+      "passed": true
+    },
+    {
+      "file": "test/ci-release-flow.test.ts",
+      "elapsedMs": 204.516333,
+      "passed": true
+    },
+    {
+      "file": "test/bounded-workspace.test.ts",
+      "elapsedMs": 2191.924583,
+      "passed": true
+    },
+    {
+      "file": "test/discord-forms.test.ts",
+      "elapsedMs": 581.586208,
+      "passed": true
+    },
+    {
+      "file": "test/release-migrations.test.ts",
+      "elapsedMs": 573.093292,
+      "passed": true
+    },
+    {
+      "file": "test/product-contracts.test.ts",
+      "elapsedMs": 1113.347291,
+      "passed": true
+    },
+    {
+      "file": "test/named-key-commands.test.ts",
+      "elapsedMs": 3186.348792,
+      "passed": true
+    },
+    {
+      "file": "test/browser-verification.test.ts",
+      "elapsedMs": 1406.206375,
+      "passed": true
+    },
+    {
+      "file": "test/agent-connection.test.ts",
+      "elapsedMs": 1112.657334,
+      "passed": true
+    },
+    {
+      "file": "test/release-acceptance.test.ts",
+      "elapsedMs": 2158.144,
+      "passed": true
+    },
+    {
+      "file": "test/queued-start.test.ts",
+      "elapsedMs": 1246.311208,
+      "passed": true
+    },
+    {
+      "file": "test/observability.test.ts",
+      "elapsedMs": 346.406083,
+      "passed": true
+    },
+    {
+      "file": "test/discord-refresh.test.ts",
+      "elapsedMs": 528.070333,
+      "passed": true
+    },
+    {
+      "file": "test/queue-register.test.ts",
+      "elapsedMs": 209.372333,
+      "passed": true
+    },
+    {
+      "file": "test/prepaid-settlement.test.ts",
+      "elapsedMs": 956.949584,
+      "passed": true
+    },
+    {
+      "file": "test/prepaid-fees.test.ts",
+      "elapsedMs": 601.513958,
+      "passed": true
+    },
+    {
+      "file": "test/discord-image-preparation.test.ts",
+      "elapsedMs": 2661.8135,
+      "passed": true
+    },
+    {
+      "file": "test/discord-schedule.test.ts",
+      "elapsedMs": 504.996875,
+      "passed": true
+    },
+    {
+      "file": "test/autonomous-journey.test.ts",
+      "elapsedMs": 1718.029666,
+      "passed": true
+    },
+    {
+      "file": "test/postgres-active.test.ts",
+      "elapsedMs": 737.998667,
+      "passed": true
+    },
+    {
+      "file": "test/efficient-admission.test.ts",
+      "elapsedMs": 987.212625,
+      "passed": true
+    },
+    {
+      "file": "test/podman-inspection.test.ts",
+      "elapsedMs": 963.429542,
+      "passed": true
+    },
+    {
+      "file": "test/google-agents.test.ts",
+      "elapsedMs": 476.226459,
+      "passed": true
+    },
+    {
+      "file": "test/ci-test-scheduling.test.ts",
+      "elapsedMs": 400.70325,
+      "passed": true
+    },
+    {
+      "file": "test/ci-images.test.ts",
+      "elapsedMs": 265.6315,
+      "passed": true
+    },
+    {
+      "file": "test/batch-release-controller.test.ts",
+      "elapsedMs": 338.281375,
+      "passed": true
+    },
+    {
+      "file": "test/browser-observation-runner.test.ts",
+      "elapsedMs": 979.804791,
+      "passed": true
+    },
+    {
+      "file": "test/retention-status.test.ts",
+      "elapsedMs": 640.407,
+      "passed": true
+    },
+    {
+      "file": "test/attachments.test.ts",
+      "elapsedMs": 1235.213625,
+      "passed": true
+    },
+    {
+      "file": "test/pre-push.test.ts",
+      "elapsedMs": 1277.267,
+      "passed": true
+    },
+    {
+      "file": "test/named-provider-keys.test.ts",
+      "elapsedMs": 1578.712666,
+      "passed": true
+    },
+    {
+      "file": "test/anthropic-agents.test.ts",
+      "elapsedMs": 404.306125,
+      "passed": true
+    },
+    {
+      "file": "test/local-execution.test.ts",
+      "elapsedMs": 1053.234375,
+      "passed": true
+    },
+    {
+      "file": "test/advanced-command.test.ts",
+      "elapsedMs": 177.942542,
+      "passed": true
+    },
+    {
+      "file": "test/continuation.test.ts",
+      "elapsedMs": 1304.611958,
+      "passed": true
+    },
+    {
+      "file": "test/request-rates.test.ts",
+      "elapsedMs": 211.926625,
+      "passed": true
+    },
+    {
+      "file": "test/discord-verification.test.ts",
+      "elapsedMs": 460.397375,
+      "passed": true
+    },
+    {
+      "file": "test/run-transitions-postgres.test.ts",
+      "elapsedMs": 712.199291,
+      "passed": true
+    },
+    {
+      "file": "test/autonomous-findings.test.ts",
+      "elapsedMs": 585.903542,
+      "passed": true
+    },
+    {
+      "file": "test/cli-evaluation.test.ts",
+      "elapsedMs": 316.117333,
+      "passed": true
+    },
+    {
+      "file": "test/control-imports.test.ts",
+      "elapsedMs": 957.917208,
+      "passed": true
+    },
+    {
+      "file": "test/model-catalog.test.ts",
+      "elapsedMs": 952.556375,
+      "passed": true
+    },
+    {
+      "file": "test/discord-suggestions.test.ts",
+      "elapsedMs": 587.08725,
+      "passed": true
+    },
+    {
+      "file": "test/software.test.ts",
+      "elapsedMs": 604.972083,
+      "passed": true
+    },
+    {
+      "file": "test/release-lifecycle.test.ts",
+      "elapsedMs": 137.238125,
+      "passed": true
+    },
+    {
+      "file": "test/native-execution.test.ts",
+      "elapsedMs": 525.018333,
+      "passed": true
+    },
+    {
+      "file": "test/provider-key-lifecycle.test.ts",
+      "elapsedMs": 1230.444042,
+      "passed": true
+    },
+    {
+      "file": "test/cli-selection.test.ts",
+      "elapsedMs": 210.116583,
+      "passed": true
+    },
+    {
+      "file": "test/queue-events.test.ts",
+      "elapsedMs": 160.121083,
+      "passed": true
+    },
+    {
+      "file": "test/discord.test.ts",
+      "elapsedMs": 538.195542,
+      "passed": true
+    },
+    {
+      "file": "test/model-defaults.test.ts",
+      "elapsedMs": 914.123459,
+      "passed": true
+    },
+    {
+      "file": "test/slack-run-threads.test.ts",
+      "elapsedMs": 584.370542,
+      "passed": true
+    },
+    {
+      "file": "test/regression-hosted.test.ts",
+      "elapsedMs": 2031.673333,
+      "passed": true
+    },
+    {
+      "file": "test/chat-alerts.test.ts",
+      "elapsedMs": 472.917375,
+      "passed": true
+    },
+    {
+      "file": "test/queued-release.test.ts",
+      "elapsedMs": 442.764458,
+      "passed": true
+    },
+    {
+      "file": "test/queue.test.ts",
+      "elapsedMs": 124.106875,
+      "passed": true
+    },
+    {
+      "file": "test/start-craft.test.ts",
+      "elapsedMs": 455.358791,
+      "passed": true
+    },
+    {
+      "file": "test/provider-billing.test.ts",
+      "elapsedMs": 1597.112042,
+      "passed": true
+    },
+    {
+      "file": "test/api-credentials.test.ts",
+      "elapsedMs": 885.732375,
+      "passed": true
+    },
+    {
+      "file": "test/finding-history.test.ts",
+      "elapsedMs": 1288.512833,
+      "passed": true
+    },
+    {
+      "file": "test/ci-plan.test.ts",
+      "elapsedMs": 4426.819209,
+      "passed": true
+    },
+    {
+      "file": "test/core.test.ts",
+      "elapsedMs": 2198.164042,
+      "passed": true
+    },
+    {
+      "file": "test/fly.test.ts",
+      "elapsedMs": 791.242542,
+      "passed": true
+    },
+    {
+      "file": "test/ci-build-ref.test.ts",
+      "elapsedMs": 150.6515,
+      "passed": true
+    },
+    {
+      "file": "test/cli-install.test.ts",
+      "elapsedMs": 209.64025,
+      "passed": true
+    },
+    {
+      "file": "test/schema.test.ts",
+      "elapsedMs": 721.175708,
+      "passed": true
+    },
+    {
+      "file": "test/finding-queue-contracts.test.ts",
+      "elapsedMs": 482.368708,
+      "passed": true
+    },
+    {
+      "file": "test/discord-run-threads.test.ts",
+      "elapsedMs": 583.3615,
+      "passed": true
+    },
+    {
+      "file": "test/ci-budgets.test.ts",
+      "elapsedMs": 684.225125,
+      "passed": true
+    },
+    {
+      "file": "test/retry-preparation.test.ts",
+      "elapsedMs": 448.860959,
+      "passed": true
+    },
+    {
+      "file": "test/ci-security.test.ts",
+      "elapsedMs": 122.489709,
+      "passed": true
+    },
+    {
+      "file": "test/discord-finding-presentation.test.ts",
+      "elapsedMs": 239.433625,
+      "passed": true
+    },
+    {
+      "file": "test/customer-target.test.ts",
+      "elapsedMs": 195.307,
+      "passed": true
+    },
+    {
+      "file": "test/queue-controller.test.ts",
+      "elapsedMs": 220.740959,
+      "passed": true
+    },
+    {
+      "file": "test/browser-mcp-http.test.ts",
+      "elapsedMs": 223.011042,
+      "passed": true
+    },
+    {
+      "file": "test/batch-budget.test.ts",
+      "elapsedMs": 160.513208,
+      "passed": true
+    },
+    {
+      "file": "test/operation-backlog.test.ts",
+      "elapsedMs": 778.682167,
+      "passed": true
+    },
+    {
+      "file": "test/run-bookkeeping.test.ts",
+      "elapsedMs": 707.306083,
+      "passed": true
+    },
+    {
+      "file": "test/discord-image-update.test.ts",
+      "elapsedMs": 107.143375,
+      "passed": true
+    },
+    {
+      "file": "test/agent-brief.test.ts",
+      "elapsedMs": 186.870334,
+      "passed": true
+    },
+    {
+      "file": "test/release-audit.test.ts",
+      "elapsedMs": 610.914583,
+      "passed": true
+    },
+    {
+      "file": "test/ci-partitions.test.ts",
+      "elapsedMs": 101.735792,
+      "passed": true
+    },
+    {
+      "file": "test/vault-delivery.test.ts",
+      "elapsedMs": 990.790792,
+      "passed": true
+    },
+    {
+      "file": "test/local.test.ts",
+      "elapsedMs": 603.449667,
+      "passed": true
+    },
+    {
+      "file": "test/operational-logs.test.ts",
+      "elapsedMs": 174.784625,
+      "passed": true
+    },
+    {
+      "file": "test/release-optional-preflight.test.ts",
+      "elapsedMs": 206.362209,
+      "passed": true
+    },
+    {
+      "file": "test/evidence-maintenance.test.ts",
+      "elapsedMs": 4160.525,
+      "passed": true
+    },
+    {
+      "file": "test/sqlite-contention.test.ts",
+      "elapsedMs": 5836.312125,
+      "passed": true
+    },
+    {
+      "file": "test/traces.test.ts",
+      "elapsedMs": 587.069416,
+      "passed": true
+    },
+    {
+      "file": "test/browser-observations.test.ts",
+      "elapsedMs": 1056.060875,
+      "passed": true
+    },
+    {
+      "file": "test/artifact-evidence-bodies.test.ts",
+      "elapsedMs": 920.436,
+      "passed": true
+    },
+    {
+      "file": "test/state-revision.test.ts",
+      "elapsedMs": 899.913542,
+      "passed": true
+    },
+    {
+      "file": "test/hosted-browser-access.test.ts",
+      "elapsedMs": 160.721209,
+      "passed": true
+    },
+    {
+      "file": "test/account-openai.test.ts",
+      "elapsedMs": 988.831667,
+      "passed": true
+    },
+    {
+      "file": "test/checked-source.test.ts",
+      "elapsedMs": 306.680084,
+      "passed": true
+    },
+    {
+      "file": "test/release-setup-recovery.test.ts",
+      "elapsedMs": 545.743666,
+      "passed": true
+    },
+    {
+      "file": "test/artifact-inventory.test.ts",
+      "elapsedMs": 725.825541,
+      "passed": true
+    },
+    {
+      "file": "test/payment-choice.test.ts",
+      "elapsedMs": 935.499625,
+      "passed": true
+    },
+    {
+      "file": "test/local-cli.test.ts",
+      "elapsedMs": 2979.730583,
+      "passed": true
+    },
+    {
+      "file": "test/operational-heartbeat.test.ts",
+      "elapsedMs": 1662.817917,
+      "passed": true
+    },
+    {
+      "file": "test/service-errors.test.ts",
+      "elapsedMs": 648.775125,
+      "passed": true
+    },
+    {
+      "file": "test/github-deployments.test.ts",
+      "elapsedMs": 933.22425,
+      "passed": true
+    },
+    {
+      "file": "test/discord-slash.test.ts",
+      "elapsedMs": 382.471209,
+      "passed": true
+    },
+    {
+      "file": "test/batch-held-recovery.test.ts",
+      "elapsedMs": 536.23275,
+      "passed": true
+    },
+    {
+      "file": "test/ci-browser-tools.test.ts",
+      "elapsedMs": 929.330375,
+      "passed": true
+    },
+    {
+      "file": "test/deleted-account-recovery.test.ts",
+      "elapsedMs": 720.580334,
+      "passed": true
+    },
+    {
+      "file": "test/ci-browser-lanes.test.ts",
+      "elapsedMs": 583.237792,
+      "passed": true
+    },
+    {
+      "file": "test/finding-reading.test.ts",
+      "elapsedMs": 222.06125,
+      "passed": true
+    },
+    {
+      "file": "test/workspace-history.test.ts",
+      "elapsedMs": 1205.778959,
+      "passed": true
+    },
+    {
+      "file": "test/repair.test.ts",
+      "elapsedMs": 9102.817458,
+      "passed": true
+    },
+    {
+      "file": "test/provider-recovery.test.ts",
+      "elapsedMs": 18360.892542,
+      "passed": true
+    },
+    {
+      "file": "test/hosted.test.ts",
+      "elapsedMs": 12592.315833,
       "passed": true
     },
     {
       "file": "test/software-lifetime.test.ts",
-      "elapsedMs": 31313.97775,
+      "elapsedMs": 31333.547667,
       "passed": true
     }
   ]

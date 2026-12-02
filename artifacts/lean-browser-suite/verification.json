@@ -18,7 +18,7 @@
     "browserShards": 2,
     "hostedShards": 2,
     "workflowJobs": 21,
-    "unitFiles": 207
+    "unitFiles": 211
   },
   "selection": "Critical browser journeys and all unit/hosted checks always run. The UI supplement is selected transitively against an exact verified candidate first parent. Unknown, deleted, global, shallow, manual, local, diagnostic, or legacy inputs retain the full supplement.",
   "validation": {
@@ -35,16 +35,16 @@
     "hosted": {
       "receipt": "hosted-suite-receipt.json",
       "passed": 10,
-      "elapsedMs": 33014.2935,
+      "elapsedMs": 23980.748084,
       "build": "real Next production build",
       "services": "disposable PostgreSQL 17 + local in-memory S3 + synthetic provider transport"
     },
     "unit": {
       "receipt": "unit-suite-receipt.json",
-      "passed": 621,
+      "passed": 625,
       "skipped": 0,
-      "elapsedMs": 59598.282459,
-      "files": 207,
+      "elapsedMs": 60336.861041,
+      "files": 211,
       "services": "disposable PostgreSQL 17 + local in-memory S3"
     },
     "static": "lint, format and typecheck passed",
@@ -55,11 +55,13 @@
       "states": 16,
       "findings": 0,
       "artifact": "artifacts/reviews/lintapple.json"
-    }
+    },
+    "provider": "provider-validation.json",
+    "orderingFixture": "A merged-source hosted run exposed same-millisecond creation ties in agent-organization-http.ts. Explicit initial listOrder values remove random UUID ordering from the fixture; all assertions and transitions remain."
   },
   "limits": [
     "Browser-only assertions listed as removed in the coverage maps are intentionally no longer guaranteed by those tests. Domain/API tests do not prove UI wiring.",
-    "Local fixture timings are not directly comparable with historical hosted hardware; hosted latency and cost gains await provider measurement.",
+    "Provider browser shards passed with 162 total job-seconds and 94 test-step-seconds in one diagnostic sample. Production branch policy blocked the full hosted/native gate; see provider-validation.json. No new percentile, release latency, or dollar claim is established.",
     "The product ships dark mode. Both OS preferences are checked without enabling an unavailable light theme.",
     "The first expanded local unit attempt used an incomplete S3 environment and failed; the fully configured run passed all 621."
   ],
