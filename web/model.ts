@@ -1,3 +1,4 @@
+import type { Execution } from "../src/execution.ts";
 import type { RunDiagnostics } from "../src/run-diagnostics.ts";
 import { reviewLocation, type ReviewLocation } from "../src/review-route.ts";
 import type {
@@ -66,6 +67,7 @@ export interface State {
   operator?: boolean;
   prepaid?: boolean;
   localTargets?: boolean;
+  availableExecutions?: Execution[];
   ready?: boolean;
   csrf: string;
   model: string;

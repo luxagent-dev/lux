@@ -102,6 +102,10 @@ import {
   isOperator,
 } from "./account-allowances.ts";
 import { localRuntime } from "./runtime.ts";
+import {
+  availableExecutions,
+  requireAvailableExecution,
+} from "./execution-readiness.ts";
 import { saveLogin, LOGIN_CREDENTIAL } from "./login-credentials.ts";
 import {
   findingReport,
@@ -1288,6 +1292,7 @@ async function handleHostedAPI(
       hosted: true,
       operator: isOperator(owner),
       localTargets: localRuntime(),
+      availableExecutions: availableExecutions(),
       ready: missingServices().length === 0,
       projects,
       agents,
@@ -1336,6 +1341,8 @@ async function handleHostedAPI(
     if (method === "PATCH") {
       const { applyToExistingAgents, ...patch } =
         launchDefaultsPatchSchema.parse(await jsonBody(request));
+      if (patch.execution !== undefined)
+        requireAvailableExecution(patch.execution);
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
         const defaults = await patchLaunchDefaults(store, patch);
@@ -1386,6 +1393,7 @@ async function handleHostedAPI(
     if (method === "GET") return send(await launchDefaults(store));
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      requireAvailableExecution(settings.execution);
       await store.query(
         "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
         [owner, JSON.stringify(settings)],
@@ -1408,6 +1416,7 @@ async function handleHostedAPI(
           ...validated,
           agent: await withDefaultModel(store, validated.agent),
         };
+    requireAvailableExecution(input.agent.execution);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1503,6 +1512,7 @@ async function handleHostedAPI(
       })
       .strict()
       .parse(await jsonBody(request));
+    requireAvailableExecution(input.agent.execution);
     ensure(
       !scheduleEnabled(input.agent),
       "Approve a manual software agent first, then edit its schedule.",
@@ -1758,6 +1768,7 @@ async function handleHostedAPI(
     ) {
       const body = agentSchema.parse(await jsonBody(request));
       const input = id ? body : await withDefaultModel(store, body);
+      requireAvailableExecution(input.execution);
       if (access && input.software) {
         const existing = id ? await store.get("agent", id) : undefined;
         ensure(

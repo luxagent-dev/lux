@@ -1,0 +1,307 @@
+{
+  "functionalPassed": true,
+  "states": 67,
+  "reports": [
+    {
+      "name": "390-light-hosted-execution",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 141,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "390-light-local-worker-selected",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 144,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "390-light-unavailable-execution",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 144,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "390-dark-hosted-execution",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 141,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "390-dark-local-worker-selected",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 144,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "390-dark-unavailable-execution",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 144,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "1440-light-hosted-execution",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 141,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "1440-light-local-worker-selected",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 144,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "1440-light-unavailable-execution",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 144,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "1440-dark-hosted-execution",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 141,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "1440-dark-local-worker-selected",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 144,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    },
+    {
+      "name": "1440-dark-unavailable-execution",
+      "findings": [],
+      "suppressed": [],
+      "accessibilityCoverage": {
+        "pageRules": [
+          "accessible-name",
+          "form-label",
+          "label-consistency",
+          "control-state",
+          "keyboard-operation",
+          "target-size",
+          "aria-reference",
+          "icon-button-tooltip",
+          "dialog-focus"
+        ],
+        "interactionRules": "not tested without an interaction plan"
+      },
+      "elements": 144,
+      "controls": 10,
+      "insetControls": 0,
+      "numericElements": 0,
+      "alignmentGroups": 0,
+      "radiusContracts": 0
+    }
+  ],
+  "reportSelection": "Execution settings states from the complete 67-state model suite."
+}

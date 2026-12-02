@@ -35,7 +35,27 @@ try {
       maxMinutes: 1,
     }),
   );
-  const page = await browser.newPage();
+  const page = await browser.newPage({ hasTouch: true });
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      document.documentElement.dataset.mode = matchMedia(
+        "(prefers-color-scheme: dark)",
+      ).matches
+        ? "dark"
+        : "light";
+    });
+  });
+  await page.route("**/api/projects/*/files", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/account/provider-keys", (route) =>
+    route.fulfill({ json: { keys: [] } }),
+  );
+  await page.route("**/api/projects/*/repairs", (route) =>
+    route.fulfill({
+      json: { settings: { enabled: false }, attempts: [], reviewUrl: null },
+    }),
+  );
   const settle = async () => {
     await page.mouse.move(0, 0);
     await page.waitForFunction(async () => {
@@ -62,7 +82,7 @@ try {
     const report = await checkPage(page, policy);
     reports.push({ name, ...report });
     await writeFile(`${output}/${name}.json`, JSON.stringify(report, null, 2));
-    await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
+    await page.screenshot({ path: `${output}/${name}.png`, fullPage: false });
     try {
       const proof = await reviewUnmeasuredContrast(page, report.findings);
       await writeFile(
@@ -96,12 +116,16 @@ try {
     await route.continue();
   });
   let preflightError = false;
+  let localWorkerAvailable = false;
   await page.route("**/api/state*", async (route) => {
     const r = await route.fetch({ maxRetries: 1 });
     await route.fulfill({
       json: {
         ...(await r.json()),
         hosted: true,
+        availableExecutions: localWorkerAvailable
+          ? ["openai_hosted", "local_worker"]
+          : ["openai_hosted"],
         prepaid: true,
         keyPresent: true,
         providerKeys: {
@@ -141,6 +165,9 @@ try {
     for (const theme of caseValues("theme", ["light", "dark"] as const)) {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme });
+      await page.evaluate((mode) => {
+        document.documentElement.dataset.mode = mode;
+      }, theme);
       // Save/reopen/preflight every original choice once. Other sizes/themes
       // exercise the longest provider labels and both pricing-note variants;
       // model-catalog.test.ts covers every alias and complete billing snapshot.
@@ -273,9 +300,22 @@ try {
       await page
         .getByRole("button", { name: "Edit agent settings", exact: true })
         .click();
+      const executionControl = page.getByRole("combobox", {
+        name: "Execution",
+        exact: true,
+      });
       await page
-        .getByRole("combobox", { name: "Execution", exact: true })
-        .selectOption("local_worker");
+        .getByRole("combobox", { name: "Model", exact: true })
+        .scrollIntoViewIfNeeded();
+      await audit(`${width}-${theme}-hosted-execution`);
+      assert.equal(await executionControl.count(), 0);
+      await page.keyboard.press("Escape");
+      localWorkerAvailable = true;
+      await page.reload();
+      await page
+        .getByRole("button", { name: "Edit agent settings", exact: true })
+        .click();
+      await executionControl.selectOption("local_worker");
       await page
         .getByRole("button", { name: "Save settings", exact: true })
         .click();
@@ -300,12 +340,38 @@ try {
         "local_worker",
       );
       await audit(`${width}-${theme}-local-worker-selected`);
+      await page.keyboard.press("Escape");
+      localWorkerAvailable = false;
+      await page.reload();
+      await page
+        .getByRole("button", { name: "Edit agent settings", exact: true })
+        .click();
+      assert.equal(await executionControl.inputValue(), "local_worker");
+      await page
+        .getByText(
+          "Local worker is unavailable here. Choose Hosted sandbox to save this agent.",
+          { exact: true },
+        )
+        .waitFor();
+      assert.equal(
+        await executionControl
+          .locator('option[value="local_worker"]')
+          .getAttribute("disabled"),
+        "",
+      );
+      assert.equal(app.store.get("agent", agent.id).execution, "local_worker");
+      await executionControl.scrollIntoViewIfNeeded();
+      await audit(`${width}-${theme}-unavailable-execution`);
+
       await page
         .getByRole("combobox", { name: "Execution", exact: true })
         .selectOption("openai_hosted");
-      await page
-        .getByRole("button", { name: "Save settings", exact: true })
-        .click();
+      const saveExecution = page.getByRole("button", {
+        name: "Save settings",
+        exact: true,
+      });
+      if (width === 390) await saveExecution.tap();
+      else await saveExecution.click();
       await page.waitForFunction(
         async ({ url, id }) =>
           (await (await fetch(url)).json()).agents.find(
@@ -313,6 +379,14 @@ try {
           )?.execution === "openai_hosted",
         { url: `${app.origin}/api/state`, id: agent.id },
       );
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      if (width === 390) {
+        await page
+          .getByRole("button", { name: "Edit agent settings", exact: true })
+          .tap();
+        assert.equal(await executionControl.count(), 0);
+        await page.keyboard.press("Escape");
+      }
     }
   await writeFile(
     `${output}/report.json`,

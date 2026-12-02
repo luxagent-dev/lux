@@ -117,13 +117,65 @@ test(
       const project = await api("/projects", "POST", {
         origin: "https://example.com",
       });
-      const agent = await api("/agents", "POST", {
+      const localAgent = {
         projectId: project.id,
         model: "gpt-6-luna",
         execution: "local_worker",
         maxMinutes: 1,
         maxActions: 5,
         maxCostCents: 100,
+      };
+      assert.deepEqual((await api("/state")).availableExecutions, [
+        "openai_hosted",
+      ]);
+      await assert.rejects(
+        api("/agents", "POST", localAgent),
+        /Hosted sandbox/,
+      );
+      const hostedAgent = await api("/agents", "POST", {
+        ...localAgent,
+        execution: "openai_hosted",
+      });
+      for (const method of ["PUT", "PATCH"])
+        await assert.rejects(
+          api(
+            `/agents/${hostedAgent.id}`,
+            method,
+            method === "PUT" ? localAgent : { execution: "local_worker" },
+          ),
+          /Hosted sandbox/,
+        );
+      await assert.rejects(
+        api(`/agents/${hostedAgent.id}/copy`, "POST", {
+          execution: "local_worker",
+        }),
+        /Hosted sandbox/,
+      );
+      for (const method of ["PUT", "PATCH"])
+        await assert.rejects(
+          api("/account/launch-defaults", method, {
+            execution: "local_worker",
+          }),
+          /Hosted sandbox/,
+        );
+      await assert.rejects(
+        api("/setup", "POST", {
+          project: { origin: "https://unavailable.example.com" },
+          agent: { execution: "local_worker" },
+        }),
+        /Hosted sandbox/,
+      );
+      assert.equal((await store.list("agent")).length, 1);
+      assert.equal((await store.list("project")).length, 1);
+      assert.equal(
+        (await store.get("agent", hostedAgent.id)).execution,
+        "openai_hosted",
+      );
+      assert.deepEqual(await api("/account/launch-defaults"), {});
+      // A pre-existing saved choice remains explicit; neither reads nor starts
+      // silently change it to paid hosted execution.
+      const agent = await store.update("agent", hostedAgent.id, {
+        execution: "local_worker",
       });
       const operation = mcpOperations.find(
         (op) => op.method === "PUT" && op.path === "/agents/{id}",
@@ -133,7 +185,7 @@ test(
       );
       await assert.rejects(
         api(`/agents/${agent.id}/runs`, "POST", {}),
-        /local Lux/,
+        /Hosted sandbox/,
       );
       assert.equal((await store.list("run")).length, 0);
       assert.equal(
@@ -147,6 +199,11 @@ test(
         LUX_WORKER_ORIGIN: "http://host.containers.internal:3100",
         LUX_WORKER_SECCOMP: "/tmp/chromium-seccomp.json",
       });
+      assert.deepEqual((await api("/state")).availableExecutions, [
+        "openai_hosted",
+        "local_worker",
+      ]);
+      await api(`/agents/${agent.id}`, "PATCH", { execution: "local_worker" });
       const run = await api(`/agents/${agent.id}/runs`, "POST", {});
       assert.equal(run.execution, "local_worker");
       assert.equal(run.model, "gpt-6-luna");
@@ -194,6 +251,14 @@ test(
         (await store.query("SELECT state FROM lux_jobs")).rows[0].state,
         "retired",
       );
+      process.env.LUX_RUNTIME = "hosted";
+      await api(`/agents/${agent.id}`, "PATCH", { execution: "openai_hosted" });
+      assert.equal(
+        (await store.get("agent", agent.id)).execution,
+        "openai_hosted",
+      );
+      assert.equal((await store.get("run", run.id)).execution, "local_worker");
+      process.env.LUX_RUNTIME = "local";
       const stopped = await store.get("run", run.id);
       assert.equal(stopped.state, "stopped");
       assert.equal((await runCost(store, stopped)).worker.estimatedMicros, 0);
@@ -232,6 +297,17 @@ test(
             lostCreationReconciled: true,
             continuationRetainsSelection: true,
             hostedFallbacks: 0,
+            unavailableSettingsRejected: [
+              "create",
+              "put",
+              "patch",
+              "copy",
+              "setup",
+              "launch defaults",
+            ],
+            hostedExecutions: ["openai_hosted"],
+            localExecutions: ["openai_hosted", "local_worker"],
+            legacyChoiceRequiresExplicitChange: true,
           },
           null,
           2,

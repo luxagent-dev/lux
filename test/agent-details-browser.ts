@@ -192,9 +192,12 @@ try {
     await page
       .getByRole("combobox", { name: "Model", exact: true })
       .selectOption("gpt-6-luna");
-    await page
-      .getByRole("combobox", { name: "Execution", exact: true })
-      .selectOption("local_worker");
+    assert.equal(
+      await page
+        .getByRole("combobox", { name: "Execution", exact: true })
+        .count(),
+      0,
+    );
     await page
       .getByLabel("Projected cost limit (USD)", { exact: true })
       .fill("0.75");
@@ -219,7 +222,10 @@ try {
       .click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     assert.equal(app.store.get("agent", agent.id).model, "gpt-6-luna");
-    assert.equal(app.store.get("agent", agent.id).execution, "local_worker");
+    assert.equal(
+      app.store.get("agent", agent.id).execution ?? "openai_hosted",
+      "openai_hosted",
+    );
     assert.equal(app.store.get("agent", agent.id).maxCostCents, 75);
     app.store.update("agent", agent.id, {
       model: "gpt-6.2-sol",

@@ -1,0 +1,36 @@
+{
+  "baseCommit": "d25f9051",
+  "commands": [
+    "node scripts/build-web.mjs",
+    "node test/model-selection-browser.ts",
+    "LUX_TEST_CASE='{\"width\":390,\"theme\":\"dark\"}' node test/model-selection-browser.ts",
+    "node test/settings-ownership-browser.ts",
+    "node test/agent-details-browser.ts",
+    "LUX_TEST_DATABASE_URL=<disposable PostgreSQL URL> node scripts/test-suite.mjs unit test/local-execution.test.ts test/execution-settings.test.ts test/customer.test.ts test/model-defaults.test.ts test/chat-commands.test.ts test/repair-hosted.test.ts test/model-selection.test.ts",
+    "bun run check",
+    "bun run lint"
+  ],
+  "expected": "Hosted settings omit the execution selector; configured local Lux offers local_worker; an unavailable saved choice stays explicit until the user chooses hosted execution.",
+  "actual": {
+    "apiTests": 10,
+    "apiPassed": 10,
+    "apiSkipped": 0,
+    "modelUIStates": 67,
+    "unresolvedUIFindings": 0,
+    "touchEmulation": "390px dark: tap Save settings during recovery and reopen settings with touch; 14 states passed",
+    "viewports": [390, 1440],
+    "themes": ["light", "dark"]
+  },
+  "fixtures": "Browser state uses synthetic capabilities and SQLite. API uses real PostgreSQL with synthetic provider and compute transports. No paid resources were created.",
+  "screenshots": {
+    "before": "Unchanged main with the same browser fixture and actions, 1440px dark. The regression assertion fails because the execution selector is offered.",
+    "after": "Hosted settings at 1440px dark and 390px light; explicit legacy recovery at 390px dark. Portrait captures verify the phone layout from the reported issue."
+  },
+  "productionFileHashes": {
+    "src/execution-readiness.ts": "8a470c359053aa1cb32934c3d4941bed3fda1b48a25d776b6b7984c67aa34f56",
+    "src/hosted-api.ts": "d61a7e67ba6ff5bebbb58ece0dbaa88e194ca559a689a63b1b4ac4f55c28c9a0",
+    "src/discord-forms.ts": "68e6fc709cd97b6471a106b6b77b8d70cf7aa659ada62bb3d1dab650d4ec8c19",
+    "web/editor.tsx": "172ed2544685fa8bb0c2798d2a089dffb0aef33c103bf9d989c4a8d17d632384",
+    "web/model.ts": "92bc0d21333caddf83246fdc3f014b1bf1fd85924f2d564ee19d060feb096b04"
+  }
+}

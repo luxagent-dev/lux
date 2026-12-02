@@ -239,9 +239,12 @@ try {
       await editor
         .getByRole("combobox", { name: "Model", exact: true })
         .selectOption("gpt-6-luna");
-      await editor
-        .getByRole("combobox", { name: "Execution", exact: true })
-        .selectOption("local_worker");
+      assert.equal(
+        await editor
+          .getByRole("combobox", { name: "Execution", exact: true })
+          .count(),
+        0,
+      );
       await editor
         .getByLabel("Projected cost limit (USD)", { exact: true })
         .fill("0.75");
@@ -251,7 +254,7 @@ try {
       await editor.waitFor({ state: "hidden" });
       const saved = app.store.get("agent", agent.id);
       assert.equal(saved.model, "gpt-6-luna");
-      assert.equal(saved.execution, "local_worker");
+      assert.equal(saved.execution ?? "openai_hosted", "openai_hosted");
       assert.equal(saved.maxCostCents, 75);
       assert.equal(saved.mode, "vanilla");
       assert.equal(saved.task, "Check checkout and discount removal.");

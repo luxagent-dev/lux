@@ -52,7 +52,7 @@ import {
   modelRates,
   type ModelId,
 } from "../src/models.ts";
-import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
+import { EXECUTIONS, type Execution } from "../src/execution.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -305,6 +305,9 @@ export function EditorDialog({
   const selectedModel =
     draft.model || (state.defaultModel as ModelId) || DEFAULT_MODEL;
   const rates = modelRates(selectedModel);
+  const executions = state.availableExecutions ?? ["openai_hosted"];
+  const selectedExecution = draft.execution || "openai_hosted";
+  const executionUnavailable = !executions.includes(selectedExecution);
   const [error, setError] = useState("");
   const [scopeError, setScopeError] = useState("");
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -956,23 +959,43 @@ export function EditorDialog({
                   ) : null}
                 </>
               ) : null}
-              <label className="model-choice">
-                Execution
-                <select
-                  aria-label="Execution"
-                  value={draft.execution || "openai_hosted"}
-                  disabled={saving || runActive}
-                  onChange={(event) =>
-                    update("execution", event.target.value as Execution)
-                  }
-                >
-                  {EXECUTION_IDS.map((id) => (
-                    <option key={id} value={id}>
-                      {EXECUTIONS[id]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {executions.length > 1 || executionUnavailable ? (
+                <label className="model-choice">
+                  Execution
+                  <select
+                    aria-label="Execution"
+                    aria-describedby={
+                      executionUnavailable ? "execution-unavailable" : undefined
+                    }
+                    value={selectedExecution}
+                    disabled={saving || runActive}
+                    onChange={(event) =>
+                      update("execution", event.target.value as Execution)
+                    }
+                  >
+                    {executionUnavailable ? (
+                      <option value={selectedExecution} disabled>
+                        {EXECUTIONS[selectedExecution]} (unavailable)
+                      </option>
+                    ) : null}
+                    {executions.map((id) => (
+                      <option key={id} value={id}>
+                        {EXECUTIONS[id]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {executionUnavailable ? (
+                <p id="execution-unavailable" className="hint">
+                  {EXECUTIONS[selectedExecution]} is unavailable here. Choose
+                  Hosted sandbox to save this agent.
+                </p>
+              ) : selectedExecution === "local_worker" ? (
+                <p className="hint">
+                  Runs in Podman on the computer running this Lux instance.
+                </p>
+              ) : null}
               {runActive ? (
                 <p className="hint">
                   Model and billing account changes apply to future runs. Stop
