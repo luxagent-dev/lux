@@ -17,6 +17,45 @@ test("provider turn errors keep the category and redact credentials", () => {
 const transportError =
   'HTTP 424: {"detail":{"developer_message":"The managed agent session has no active turn"}}';
 
+// Failures: a completed answer is fetched twice or comes from another turn;
+// absent/late final output stops receiving a fresh read; active turns read items.
+test("completed turn answers reuse matching text without keeping stale pages", async (t) => {
+  const api = new AgentsAPI("synthetic");
+  let reads = 0;
+  let status = "completed";
+  let text = "first answer";
+  let answerTurn = "turn";
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (new URL(String(input)).pathname.endsWith("/turns"))
+      return Response.json({ data: [{ id: "turn", status }], has_more: false });
+    reads++;
+    return Response.json({
+      data: [
+        {
+          type: "message",
+          role: "assistant",
+          phase: "final_answer",
+          turn_id: answerTurn,
+          content: [{ type: "output_text", text }],
+        },
+      ],
+      has_more: false,
+    });
+  });
+  assert.equal((await api.latestTurn("session"))?.finalAnswer, "first answer");
+  assert.equal(reads, 1);
+  text = "new answer";
+  assert.equal((await api.latestTurn("session"))?.finalAnswer, "new answer");
+  answerTurn = "older";
+  assert.equal((await api.latestTurn("session"))?.finalAnswer, undefined);
+  answerTurn = "turn";
+  assert.equal(await api.finalAnswer("session", "turn"), "new answer");
+  status = "in_progress";
+  const before = reads;
+  assert.equal((await api.latestTurn("session"))?.finalAnswer, undefined);
+  assert.equal(reads, before);
+});
+
 test("only complete, matching failed tool records identify an inactive turn", async (t) => {
   let status = "completed";
   let hasMore = false;

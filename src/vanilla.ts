@@ -680,7 +680,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   if (!turn) return;
   const answer =
     turn?.status === "completed"
-      ? await api.finalAnswer(run.sessionId, turn.id)
+      ? (turn.finalAnswer ?? (await api.finalAnswer(run.sessionId, turn.id)))
       : "";
   const secrets = await modelTraceSecrets(store, run, api.apiKey);
   const safeAnswer = redact(answer, secrets);
