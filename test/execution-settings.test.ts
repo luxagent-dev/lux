@@ -40,9 +40,17 @@ test("execution and model settings share validation, forms, and chat previews", 
       }),
     /changed/,
   );
-  assert(
-    JSON.stringify(agentForm("model", agent).toJSON()).includes("local_worker"),
-  );
+  const savedEnvironment = { ...process.env };
+  try {
+    process.env.LUX_RUNTIME = "hosted";
+    assert(
+      !JSON.stringify(agentForm("model", agent).toJSON()).includes(
+        "local_worker",
+      ),
+    );
+  } finally {
+    process.env = savedEnvironment;
+  }
   const project = {
     ...projectSchema.parse({ origin: "https://example.com" }),
     id: agent.projectId,

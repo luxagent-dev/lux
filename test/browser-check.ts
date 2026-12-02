@@ -114,9 +114,6 @@ try {
     "editor-model-rates",
   );
   await page
-    .getByRole("combobox", { name: "Execution", exact: true })
-    .selectOption("local_worker");
-  await page
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
   await page.locator("#editor").waitFor({ state: "hidden" });
@@ -125,7 +122,6 @@ try {
   assert.equal(saved.intervalMinutes, 60);
   assert.deepEqual(saved.scheduleWindow, scheduleWindow);
   assert.equal(saved.model, "gpt-6-luna");
-  assert.equal(saved.execution, "local_worker");
   await edit.click();
   assert.equal(
     await page
