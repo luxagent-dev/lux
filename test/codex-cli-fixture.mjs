@@ -63,7 +63,8 @@ try {
     report.findings.push({
       title: "Invalid credentials return success",
       severity: "high",
-      surface: observation.observation.url,
+      surface: null,
+      primaryEvidenceId: observation.id,
       impact:
         "Callers treat rejected credentials as successful authentication.",
       expected: "HTTP 401 for the fixture's invalid credentials",

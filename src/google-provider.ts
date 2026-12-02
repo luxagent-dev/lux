@@ -884,6 +884,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
             mode: "auto",
             tools: [
               "browser",
+              "http_request",
               "read_evidence",
               "register_cleanup",
               "verify_cleanup",

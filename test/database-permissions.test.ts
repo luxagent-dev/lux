@@ -113,7 +113,7 @@ test(
           await control.query(`DROP OWNED BY ${role}`);
         await control.end();
       }
-      await db.pool.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+      await db.pool.query(`DROP DATABASE IF EXISTS ${dbName}`);
       await db.pool.query(`DROP ROLE IF EXISTS ${role}`);
       await db.pool.query(`DROP ROLE IF EXISTS ${ownerName}`);
       await db.close();

@@ -31,9 +31,11 @@ export async function performanceDatabase({
     const close = async () => {
       await pool.end();
       try {
+        // Pool.end() can resolve while sockets are still closing. Ordinary
+        // DROP waits for them instead of killing them and emitting errors.
         await admin.query(
           isolation === "database"
-            ? `DROP DATABASE ${name} WITH (FORCE)`
+            ? `DROP DATABASE ${name}`
             : `DROP SCHEMA ${schema} CASCADE`,
         );
       } finally {
