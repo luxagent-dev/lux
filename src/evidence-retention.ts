@@ -1,4 +1,4 @@
-import { log } from "./operational-logs.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import { deleteEvidenceBatch, listRunEvidence } from "./evidence-bucket.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { evidenceRetentionSchema, ensure } from "./domain.ts";
@@ -81,6 +81,35 @@ async function purgeReplay(store: PostgresStore, runIds: string[]) {
     );
 }
 
+function storageFailure(error: unknown) {
+  const metadata = (
+    error as {
+      $metadata?: { httpStatusCode?: number; requestId?: string };
+    } | null
+  )?.$metadata;
+  return {
+    error,
+    storageStatus: metadata?.httpStatusCode,
+    storageRequestId: metadata?.requestId,
+  };
+}
+function reportDeletionFailure(
+  owner: string,
+  rows: { runId: string; id: string }[],
+  details: Record<string, unknown>,
+) {
+  const runs = [...new Set(rows.map((row) => row.runId))];
+  withLogContext(
+    { owner, ...(runs.length === 1 ? { runId: runs[0] } : {}) },
+    () =>
+      log.error("Evidence storage deletion needs another attempt.", {
+        count: rows.length,
+        evidenceIds: rows.map((row) => row.id),
+        ...details,
+      }),
+  );
+}
+
 // At most 100 objects and one storage request per selected account. Owner-level
 // attempt clocks survive successful deletion, so failed accounts rotate fairly.
 export async function deleteExpiredEvidence(
@@ -144,11 +173,15 @@ export async function deleteExpiredEvidence(
         let confirmed = new Set<string>();
         try {
           requests++;
-          confirmed = await deleteEvidenceBatch(owner, rows, deadline);
-        } catch {
-          log.error("Evidence storage deletion needs another attempt.", {
-            count: rows.length,
-          });
+          const result = await deleteEvidenceBatch(owner, rows, deadline);
+          confirmed = result.confirmed;
+          if (result.rejected.length)
+            reportDeletionFailure(owner, rows, {
+              rejected: result.rejected,
+              storageRequestId: result.requestId,
+            });
+        } catch (error) {
+          reportDeletionFailure(owner, rows, storageFailure(error));
         }
         if (confirmed.size) {
           await store.query(
@@ -266,12 +299,28 @@ export async function sweepExpiredEvidence(
         run.cursor,
         deadline,
       );
-      confirmed = page.rows.length
-        ? await deleteEvidenceBatch(store.owner, page.rows, deadline)
-        : new Set<string>();
+      confirmed = new Set<string>();
+      if (page.rows.length) {
+        const result = await deleteEvidenceBatch(
+          store.owner,
+          page.rows,
+          deadline,
+        );
+        confirmed = result.confirmed;
+        if (result.rejected.length)
+          reportDeletionFailure(store.owner, page.rows, {
+            rejected: result.rejected,
+            storageRequestId: result.requestId,
+          });
+      }
     } catch (error) {
       // Storage failures keep the attempt clock, allowing another run to rotate in.
-      log.error("Evidence prefix cleanup needs another attempt.", error);
+      withLogContext({ owner: store.owner, runId: run.id }, () =>
+        log.error(
+          "Evidence prefix cleanup needs another attempt.",
+          storageFailure(error),
+        ),
+      );
       return 0;
     }
     if (confirmed.size)
