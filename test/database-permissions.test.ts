@@ -79,23 +79,6 @@ test(
       assert.equal(await readFile(output, "utf8"), value);
       runtime = new Pool({ connectionString: saved, max: 1 });
       await requireRestrictedDatabase(runtime);
-      await assert.rejects(
-        new PostgresStore("unsafe", db.pool).list("project"),
-        /runtime|privilege|restricted/i,
-      );
-      const unavailableRuntime = new URL(runtimeUrl);
-      unavailableRuntime.username = "missing_runtime_fixture";
-      await promisify(execFile)(
-        process.execPath,
-        [new URL("../scripts/migrate.ts", import.meta.url).pathname],
-        {
-          env: {
-            ...process.env,
-            LUX_RUNTIME_DATABASE_URL: unavailableRuntime.toString(),
-            LUX_MIGRATION_DATABASE_URL: db.url,
-          },
-        },
-      );
       assert(
         (await runtime.query("SELECT count(*)::int n FROM lux_migrations"))
           .rows[0].n > 0,
@@ -168,6 +151,23 @@ test(
       runtime = database();
       migrations = migrationDatabase();
       await requireRestrictedDatabase(runtime);
+      await assert.rejects(
+        new PostgresStore("unsafe", db.pool).list("project"),
+        /runtime|privilege|restricted/i,
+      );
+      const unavailableRuntime = new URL(runtimeUrl);
+      unavailableRuntime.username = "missing_runtime_fixture";
+      await promisify(execFile)(
+        process.execPath,
+        [new URL("../scripts/migrate.ts", import.meta.url).pathname],
+        {
+          env: {
+            ...process.env,
+            LUX_RUNTIME_DATABASE_URL: unavailableRuntime.toString(),
+            LUX_MIGRATION_DATABASE_URL: db.url,
+          },
+        },
+      );
       assert.notEqual(
         (await runtime.query("SELECT current_user AS name")).rows[0].name,
         (await migrations.query("SELECT current_user AS name")).rows[0].name,
