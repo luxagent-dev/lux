@@ -26,7 +26,14 @@ export function formVersion(agent: Agent, section: FormSection) {
     basics: ["name", "role", "task"],
     instructions: ["systemPrompt"],
     model: ["model", "execution", "providerKeyId"],
-    budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
+    budget: [
+      "maxMinutes",
+      "verificationMaxMinutes",
+      "maxActions",
+      "maxFindings",
+      "maxCostCents",
+      "mode",
+    ],
     guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
     rule: ["rules"],
     schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
@@ -122,7 +129,14 @@ export function parseFormSave(argument: string, agent: Agent) {
     basics: ["name", "role", "task"],
     instructions: ["systemPrompt"],
     model: ["model", "execution", "providerKeyId"],
-    budget: ["maxMinutes", "maxActions", "maxFindings", "maxCostCents", "mode"],
+    budget: [
+      "maxMinutes",
+      "verificationMaxMinutes",
+      "maxActions",
+      "maxFindings",
+      "maxCostCents",
+      "mode",
+    ],
     guardrails: ["strictBrowserScope", "requireCleanup", "additionalOrigins"],
     schedule: ["intervalMinutes", "cronExpression", "scheduleWindow"],
     timing: [
@@ -148,6 +162,7 @@ export function parseFormSave(argument: string, agent: Agent) {
     "This form cannot change other settings.",
   );
   const clearable = new Set([
+    "verificationMaxMinutes",
     "providerKeyId",
     "cronExpression",
     "scheduleStartAt",

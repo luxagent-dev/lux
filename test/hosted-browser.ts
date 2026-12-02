@@ -79,6 +79,8 @@ const child = spawn(
     env: {
       ...process.env,
       DATABASE_URL: url,
+      LUX_RUNTIME_DATABASE_URL: "",
+      LUX_MIGRATION_DATABASE_URL: "",
       OPENAI_API_KEY: "local-test-not-real",
       FLY_APP: "lux-test",
       FLY_API_TOKEN: "local-test",
@@ -333,6 +335,7 @@ async function verify() {
   );
   const page = await context.newPage(),
     errors: string[] = [];
+  const stateEndpoint = /\/api\/state(?:\?.*)?$/;
   const refreshVisiblePage = () =>
     page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const waitForMotion = () =>
@@ -366,7 +369,7 @@ async function verify() {
   };
   page.on("pageerror", (e) => errors.push(e.message));
   let initialStateReads = 0;
-  await page.route("**/api/state", async (route) => {
+  await page.route(stateEndpoint, async (route) => {
     initialStateReads++;
     await route.continue();
   });
@@ -386,7 +389,7 @@ async function verify() {
   );
   assert(await page.getByText("Warning", { exact: true }).isHidden());
   assert(await page.locator("#usage-warning").isHidden());
-  await page.unroute("**/api/state");
+  await page.unroute(stateEndpoint);
   // The server-rendered controls can be visible before routing mounts.
   // Its default hash is an observable readiness boundary for this interaction.
   await page.waitForURL(`${origin}/#feed`, { waitUntil: "domcontentloaded" });
@@ -409,8 +412,13 @@ async function verify() {
   );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
-  await page.waitForFunction(
-    () => document.activeElement?.getAttribute("role") === "menu",
+  await page.waitForFunction(() =>
+    document.querySelector("[role=menu]")?.contains(document.activeElement),
+  );
+  assert(
+    await page
+      .getByRole("menuitem", { name: "Sign out", exact: true })
+      .isDisabled(),
   );
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("End");
@@ -628,9 +636,9 @@ async function verify() {
     oldStateReady = resolve;
   });
   await page.route(
-    "**/api/state",
+    stateEndpoint,
     async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ url: origin + "/api/state" });
       oldStateReady();
       await oldStateHeld;
       await route.fulfill({ response });
@@ -638,7 +646,16 @@ async function verify() {
     { times: 1 },
   );
   await refreshVisiblePage();
-  await oldStateFetched;
+  await Promise.race([
+    oldStateFetched,
+    new Promise((_, reject) => {
+      setTimeout(
+        () =>
+          reject(new Error("The visibility refresh did not reach /api/state.")),
+        15000,
+      ).unref();
+    }),
+  ]);
   const projectSaved = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/projects") &&
@@ -894,7 +911,7 @@ async function verify() {
     usageRequested = resolve;
   });
   await page.route(
-    "**/api/state",
+    stateEndpoint,
     async (route) => {
       const response = await route.fetch();
       usageRequested();
