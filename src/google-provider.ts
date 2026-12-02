@@ -20,11 +20,12 @@ import { executionSignal } from "./execution-scope.ts";
 import { modelPrice, type ModelId } from "./models.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
+import { GOOGLE_RECORD_PREFIX } from "./google-journal.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 export { memoryGoogleJournal } from "./google-journal.ts";
 
 const googleSessionId = (attempt: string) =>
-  "luxg_" + digest(attempt).slice(0, 40);
+  GOOGLE_RECORD_PREFIX.session + digest(attempt).slice(0, 40);
 
 type Step = {
   id?: string;
@@ -687,7 +688,9 @@ export class GoogleAgentsAPI extends AgentsAPI {
     return r as Vault;
   }
   override async vaultCreate(input: Parameters<AgentsAPI["vaultCreate"]>[0]) {
-    const id = "luxgv_" + digest(JSON.stringify(input.metadata)).slice(0, 40);
+    const id =
+      GOOGLE_RECORD_PREFIX.vault +
+      digest(JSON.stringify(input.metadata)).slice(0, 40);
     const existing = await this.journal.get(id);
     if (existing) return { id, metadata: existing.metadata };
     const r: Vault = {
@@ -730,7 +733,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
   }
   override async vaultList(input: Parameters<AgentsAPI["vaultList"]>[0]) {
     return {
-      data: (await this.journal.list(input.metadata))
+      data: (await this.journal.list(input.metadata, "vault"))
         .filter((v) => v.kind === "vault")
         .map((v) => ({ id: v.id, metadata: v.metadata })),
       hasNextPage: () => false,
