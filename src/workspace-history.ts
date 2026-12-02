@@ -205,7 +205,11 @@ const decorateRun = (data: Record<string, unknown>) =>
 
 // Each traversal has an insertion watermark. Pages have bounded rows and bytes;
 // new records appear after refreshing the first page rather than shifting history.
-export async function workspaceHistory(store: PostgresStore, raw: unknown) {
+export async function workspaceHistory(
+  store: PostgresStore,
+  raw: unknown,
+  options: { includeRelated?: boolean } = {},
+) {
   const selection = historySelection(store.owner, raw),
     { input, position } = selection;
   const ceiling =
@@ -265,7 +269,11 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
   ).rows as HistoryRow[];
   if (input.kind === "run")
     for (const row of rows) row.data = decorateRun(row.data);
-  if (input.kind === "agent" && rows.length) {
+  if (
+    input.kind === "agent" &&
+    rows.length &&
+    options.includeRelated !== false
+  ) {
     const latest = (
       await store.query(
         `SELECT ${runSummary} summary FROM unnest($2::text[]) a(agent_id)
@@ -286,6 +294,17 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
     const origins = new Map(
       projects.rows.map((project) => [project.id, project.origin]),
     );
+    for (const row of rows)
+      row.data = {
+        ...row.data,
+        projectOrigin: origins.get(row.data.projectId),
+        projectName: names.get(row.data.projectId),
+        ...(byAgent.has(row.data.id)
+          ? { latestRun: byAgent.get(row.data.id) }
+          : {}),
+      };
+  }
+  if (input.kind === "agent" && rows.length) {
     // Availability follows the saved workspace order, before search, project
     // filters or pagination. Fetch only its two edges, never the full list.
     const bounds = (
@@ -303,14 +322,13 @@ export async function workspaceHistory(store: PostgresStore, raw: unknown) {
         ...row.data,
         canMoveUp: !row.data.archivedAt && row.data.id !== bounds.first,
         canMoveDown: !row.data.archivedAt && row.data.id !== bounds.last,
-        projectOrigin: origins.get(row.data.projectId),
-        projectName: names.get(row.data.projectId),
-        ...(byAgent.has(row.data.id)
-          ? { latestRun: byAgent.get(row.data.id) }
-          : {}),
       };
   }
-  if (input.kind === "project" && rows.length) {
+  if (
+    input.kind === "project" &&
+    rows.length &&
+    options.includeRelated !== false
+  ) {
     const names = await store.query(
       "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY project_id,name LIMIT 1000",
       [store.owner, rows.map((row) => row.data.id)],

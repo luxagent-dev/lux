@@ -1239,8 +1239,16 @@ async function handleHostedAPI(
       openaiKey,
       launch,
     ] = await Promise.all([
-      workspaceHistory(store, { kind: "project", pageSize: 100 }),
-      workspaceHistory(store, { kind: "agent", pageSize: 100 }),
+      workspaceHistory(
+        store,
+        { kind: "project", pageSize: 100 },
+        { includeRelated: false },
+      ),
+      workspaceHistory(
+        store,
+        { kind: "agent", pageSize: 100 },
+        { includeRelated: false },
+      ),
       workspaceHistory(store, { kind: "run", pageSize: 80 }),
       workspaceHistory(store, { kind: "finding", pageSize: 100 }),
       workspaceHistory(store, { kind: "run", pageSize: 20, activeOnly: true }),
