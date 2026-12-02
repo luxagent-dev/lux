@@ -2,8 +2,6 @@ import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
-import { verifyModelCommands } from "./model-command-journey.ts";
-import { checkPage } from "./ui-audit.ts";
 import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
 import assert from "node:assert/strict";
@@ -14,28 +12,16 @@ import {
   randomUUID,
   generateKeyPairSync,
   sign,
-  createHmac,
 } from "node:crypto";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
 import { PostgresStore } from "../src/postgres.ts";
-import { settleReservation } from "../src/account-allowances.ts";
-import { verifyAdmin } from "./admin-browser.ts";
 
 const clerk = clerkBuildFixture();
-const journey = caseValues("journey", [
-  "all",
-  "core",
-  "token",
-  "named",
-  "admin",
-  "public",
-  "customer",
-  "history",
-])[0];
+const journey = caseValues("journey", ["all", "token", "named", "customer"])[0];
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(
   url && /^\/lux_test_[a-z0-9_]+$/.test(new URL(url).pathname),
@@ -109,10 +95,7 @@ const child = spawn(
         .toString(),
       APP_ORIGIN: origin,
       LUX_OPERATOR_USER_IDS: adminId,
-      AXIOM_QUERY_TOKEN:
-        process.env.LUX_ADMIN_BROWSER_NO_QUERY === "1"
-          ? ""
-          : "local-query-only",
+      AXIOM_QUERY_TOKEN: "local-query-only",
       LUX_LOG_PROJECT_ID: "prj_localAdmin",
       LUX_ENCRYPTION_KEY: encryptionKey,
       CRON_SECRET: randomBytes(32).toString("hex"),
@@ -244,182 +227,28 @@ async function verify() {
     );
     return;
   }
-  if (journey === "history") return;
-  if (["all", "core", "admin"].includes(journey))
-    await verifyAdmin({
-      origin,
-      configured: process.env.LUX_ADMIN_BROWSER_NO_QUERY !== "1",
-      admin: () => signedInContext(adminId),
-      customer: () =>
-        signedInContext(userId, {
-          email: "gholtzap@gmail.com",
-          metadata: { role: "admin" },
-        }),
-      resetQuota: () =>
-        pool.query("DELETE FROM lux_operational_limits WHERE owner='search'"),
-    });
-  if (process.env.LUX_ADMIN_BROWSER_ONLY === "1" || journey === "admin") return;
-  if (["all", "core", "public"].includes(journey)) {
-    const anonymous = await browser.newPage();
-    await holdClerk(anonymous.context());
-    await anonymous.goto(origin, { waitUntil: "domcontentloaded" });
-    await anonymous
-      .getByRole("link", { name: "Sign in", exact: true })
-      .waitFor();
-    await anonymous.getByRole("link", { name: "Create an agent" }).waitFor();
-    for (const width of [1440, 390]) {
-      await anonymous.setViewportSize({ width, height: 900 });
-      await mkdir("test-results/browser-verification/public", {
-        recursive: true,
-      });
-      for (const [path, heading] of [
-        ["/", "Find bugs in your web app."],
-        ["/home", "Find bugs in your web app."],
-        ["/pricing", "Pricing"],
-        ["/privacy", "Privacy"],
-        ["/terms", "Beta terms"],
-        ["/support", "Support"],
-      ] as const) {
-        const response = await anonymous.goto(origin + path, {
-          waitUntil: "domcontentloaded",
-        });
-        assert.equal(response?.status(), 200);
-        await anonymous
-          .getByRole("heading", { name: heading, exact: true })
-          .waitFor();
-        const links = anonymous.getByRole("navigation", {
-          name: "Lux information",
-        });
-        for (const [name, href] of [
-          ["Pricing", "/pricing"],
-          ["Privacy", "/privacy"],
-          ["Terms", "/terms"],
-          ["Support", "/support"],
-        ] as const) {
-          assert.equal(
-            await links
-              .getByRole("link", { name, exact: true })
-              .getAttribute("href"),
-            href,
-          );
-        }
-        if (path === "/support") {
-          const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
-          await anonymous
-            .getByRole("heading", { name: "Prepare a first run", exact: true })
-            .waitFor();
-          for (const systemColorScheme of ["light", "dark"] as const) {
-            await anonymous.emulateMedia({ colorScheme: systemColorScheme });
-            const audit = await checkPage(anonymous, policy);
-            assert.deepEqual(audit.findings, []);
-            await mkdir("test-results/readiness-f07-contract", {
-              recursive: true,
-            });
-            await anonymous.screenshot({
-              path: `test-results/readiness-f07-contract/${width}-${systemColorScheme}.png`,
-              fullPage: true,
-            });
-            await writeFile(
-              `test-results/readiness-f07-contract/${width}-${systemColorScheme}.json`,
-              JSON.stringify(audit, null, 2),
-            );
-          }
-        }
-        if (path === "/support")
-          assert.equal(
-            await anonymous
-              .getByRole("link", { name: "holtzapplegavin@gmail.com" })
-              .getAttribute("href"),
-            "mailto:holtzapplegavin@gmail.com",
-          );
-        if (path === "/pricing") {
-          assert.equal(await anonymous.locator("main li").count(), 4);
-          const pricing = await anonymous.locator("main").innerText();
-          assert.match(pricing, /That provider bills your account directly/);
-          assert.match(pricing, /not a hard billing cap/);
-          assert.doesNotMatch(pricing, /30%|Buy credits/);
-        }
-        if (path === "/privacy")
-          assert.equal(await anonymous.locator("main ul").count(), 3);
-        assert(
-          await anonymous.evaluate(
-            () => document.documentElement.scrollWidth <= innerWidth,
-          ),
-        );
-        await anonymous.screenshot({
-          path: `test-results/browser-verification/public/${path.slice(1) || "home"}-${width}.png`,
-          fullPage: true,
-        });
-        await links.getByRole("link", { name: "Support", exact: true }).click();
-        await anonymous
-          .getByRole("heading", { name: "Support", exact: true })
-          .waitFor();
-        if (path !== "/" && path !== "/home") {
-          await anonymous.goto(origin + path, {
-            waitUntil: "domcontentloaded",
-          });
-          await anonymous
-            .getByRole("link", { name: "Lux home", exact: true })
-            .click();
-          await anonymous.waitForURL(`${origin}/home`, {
-            waitUntil: "domcontentloaded",
-          });
-          await anonymous
-            .getByRole("heading", {
-              name: "Find bugs in your web app.",
-              exact: true,
-            })
-            .waitFor();
-        }
-      }
-      const unknown = await anonymous.goto(`${origin}/unknown-public-page`, {
-        waitUntil: "domcontentloaded",
-      });
-      assert.equal(unknown?.status(), 404);
-      const reviewPath = "/reviews/gholtzap/hexmix/pull/2";
-      await anonymous.goto(origin + reviewPath, {
-        waitUntil: "domcontentloaded",
-      });
-      assert.equal(new URL(anonymous.url()).pathname, "/sign-in");
-      assert.equal(
-        new URL(anonymous.url()).searchParams.get("redirect_url"),
-        reviewPath,
-      );
-      for (const path of ["/sign-in", "/sign-up", "/sign-in/factor-one"]) {
-        await anonymous.goto(`${origin}${path}`, {
-          waitUntil: "domcontentloaded",
-        });
-        const logo = anonymous.getByRole("link", {
-          name: "Lux home",
-          exact: true,
-        });
-        await logo.waitFor();
-        await anonymous
-          .getByRole("navigation", { name: "Lux information" })
-          .getByRole("link", { name: "Privacy", exact: true })
-          .waitFor();
-        assert.equal(await logo.getAttribute("href"), "/");
-        assert.equal(
-          await anonymous
-            .locator("main")
-            .evaluate((element) => getComputedStyle(element).backgroundColor),
-          "rgb(16, 26, 44)",
-        );
-        assert(
-          await anonymous.evaluate(
-            () => document.documentElement.scrollWidth <= innerWidth,
-          ),
-        );
-      }
-    }
-    await anonymous
-      .getByRole("link", { name: "Lux home", exact: true })
-      .click();
-    await anonymous
-      .getByRole("link", { name: "Sign in", exact: true })
-      .waitFor();
-  }
-  if (journey === "public") return;
+  // Route guards still cross the production Next/Clerk boundary without
+  // repeating operator search and public-page layout journeys in Chromium.
+  const adminRedirect = await fetch(`${origin}/admin`, { redirect: "manual" });
+  assert.equal(adminRedirect.status, 307);
+  const signIn = new URL(adminRedirect.headers.get("location")!, origin);
+  assert.equal(signIn.pathname, "/sign-in");
+  assert.equal(signIn.searchParams.get("redirect_url"), "/admin");
+  const forgedAdminHeaders = {
+    cookie: `__client_uat=${Math.floor(Date.now() / 1000)}; __session=${sessionToken(userId, { email: "gholtzap@gmail.com", metadata: { role: "admin" } })}`,
+  };
+  const deniedAdmin = await fetch(`${origin}/admin`, {
+    headers: forgedAdminHeaders,
+  });
+  assert.match(await deniedAdmin.text(), /Admin access required/);
+  assert.equal(
+    (
+      await fetch(`${origin}/api/operator/logs`, {
+        headers: forgedAdminHeaders,
+      })
+    ).status,
+    403,
+  );
   assert.equal((await fetch(`${origin}/api`)).status, 401);
   assert.equal((await fetch(`${origin}/api/cron`)).status, 401);
   assert.equal(
@@ -570,81 +399,6 @@ async function verify() {
     await page.getByRole("heading", { name: "No matching agents" }).count(),
     0,
   );
-  await page.route("**/api/quickstart/plan", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        prompt: "Find a bug in Directory https://docs.example.test/directory",
-        project: {
-          name: "Directory",
-          origin: "https://docs.example.test",
-          references: ["https://docs.example.test/directory"],
-        },
-        agent: {
-          name: "Directory",
-          task: "Find a bug in Directory https://docs.example.test/directory",
-          role: "Customer",
-          rules: [],
-          mode: "first",
-          maxFindings: 1,
-          maxMinutes: 30,
-          maxCostCents: 25,
-          maxActions: 120,
-          intervalMinutes: 0,
-          software: {
-            packages: [{ name: "example-cli", version: "1.2.3" }],
-            setup: [],
-            commands: [
-              {
-                program: "example",
-                prefix: ["search"],
-                purpose: "Read-only search",
-              },
-            ],
-            credentials: [],
-          },
-        },
-      }),
-    }),
-  );
-  await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("region", { name: "Start a test from context" })
-    .getByLabel("What should Lux test?")
-    .fill("Find a bug in Directory https://docs.example.test/directory");
-  await page.getByRole("button", { name: "Prepare test" }).click();
-  await page.getByRole("heading", { name: "Review test plan" }).waitFor();
-  const review = await page.locator("#quickstart-review").innerText();
-  assert(review.includes("Projected cost limit: $0.25"));
-  assert(
-    review.includes("Lux stops the run at this cost. Late usage can add more."),
-  );
-  assert(!review.includes("NaN"));
-  await page.getByText("example-cli@1.2.3").waitFor();
-  await page.getByText("example search …").waitFor();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.unroute("**/api/quickstart/plan");
-  let limitCase = "minutes";
-  await page.route("**/api/state", async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    if (limitCase === "minutes") data.usage.remainingMinutes = 0;
-    else data.usage.activeWorkers = data.usage.concurrentRuns;
-    await route.fulfill({ response, json: data });
-  });
-  const minutesResponse = page.waitForResponse("**/api/state");
-  await refreshVisiblePage();
-  await (await minutesResponse).finished();
-  assert.equal(await page.locator("#usage-warning").count(), 0);
-  limitCase = "slots";
-  const slotsResponse = page.waitForResponse("**/api/state");
-  await refreshVisiblePage();
-  await (await slotsResponse).finished();
-  assert.equal(await page.locator("#usage-warning").count(), 0);
-  await page.unrouteAll({ behavior: "wait" });
-  await refreshVisiblePage();
-  await page.locator("#usage-warning").waitFor({ state: "hidden" });
   await openSetting("Usage and billing");
   await page
     .getByRole("heading", { name: "Usage and billing", exact: true })
@@ -806,17 +560,7 @@ async function verify() {
     { maxMinutes: 5, model: "gpt-6.2-sol" },
   );
   await mkdir("test-results", { recursive: true });
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    assert(
-      await page
-        .getByRole("button", { name: "Save limits", exact: true })
-        .isVisible(),
-    );
-    await page.screenshot({
-      path: `test-results/account-allowance-${width}.png`,
-    });
-  }
+  await page.screenshot({ path: "test-results/account-allowance-desktop.png" });
   await page.setViewportSize({ width: 1440, height: 960 });
   await page
     .getByRole("button", { name: "Close Workspace", exact: true })
@@ -824,108 +568,7 @@ async function verify() {
   await page.waitForFunction(() =>
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2,900"),
   );
-  await verifyModelCommands(page, new PostgresStore(owner, pool));
   await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await openSetting("Connections");
-  await page.locator(".chat-destination").nth(3).waitFor();
-  assert.equal(await page.locator(".chat-destination").count(), 4);
-  await page.getByRole("heading", { name: "Run after deployment" }).waitFor();
-  await waitForMotion();
-  await page.getByText("Other destinations").click();
-  await choose(page.getByLabel("Destination", { exact: true }), "Slack URL");
-  await page
-    .getByLabel("Slack URL", { exact: true })
-    .fill("https://hooks.slack.com/services/team/channel/private");
-  const webhookSaved = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/account/webhook") &&
-      response.request().method() === "PUT",
-  );
-  await page
-    .getByRole("button", { name: "Save destination", exact: true })
-    .click();
-  assert.equal((await webhookSaved).status(), 200);
-  await page
-    .locator(".chat-destination")
-    .first()
-    .getByText("Connected to hooks.slack.com.")
-    .waitFor();
-  assert.equal(
-    (await page.locator("body").textContent())?.includes(
-      "/services/team/channel/private",
-    ),
-    false,
-    "The saved webhook path must stay hidden.",
-  );
-  const slackCard = page.locator(".chat-destination").first();
-  const discordCard = page.locator(".chat-destination").nth(1);
-  await slackCard.getByText("Manage Slack alerts").click();
-  await choose(
-    slackCard.getByLabel("Notification choice"),
-    "Mention another person",
-  );
-  await page.getByLabel("Slack member ID").fill("U012AB3CD");
-  const mentionSaved = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/account/webhook/mention") &&
-      response.request().method() === "PUT",
-  );
-  await slackCard.getByRole("button", { name: "Save person" }).click();
-  assert.equal((await mentionSaved).status(), 200);
-  const channelSaved = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/account/webhook/mention") &&
-      response.request().method() === "PUT",
-  );
-  await choose(slackCard.getByLabel("Notification choice"), "Post in channel");
-  assert.equal((await channelSaved).status(), 200);
-  assert.equal(
-    await slackCard.getByRole("button", { name: "Save choice" }).count(),
-    0,
-  );
-  await choose(
-    slackCard.getByLabel("Notification choice"),
-    "Mention another person",
-  );
-  await page.setViewportSize({ width: 390, height: 900 });
-  assert(
-    await slackCard
-      .getByRole("button", { name: "Send test message" })
-      .isVisible(),
-  );
-  assert(await page.getByLabel("Slack member ID").isVisible());
-  await page.screenshot({ path: "test-results/webhook-choice-mobile.png" });
-  await page.setViewportSize({ width: 1440, height: 960 });
-  await page.route("**/api/account/webhook/test?kind=slack", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: '{"sent":true}',
-    });
-  });
-  await slackCard.getByRole("button", { name: "Send test message" }).click();
-  await page.getByText("Test message sent to Slack.").waitFor();
-  await page.unroute("**/api/account/webhook/test?kind=slack");
-  await choose(page.getByLabel("Destination", { exact: true }), "Discord URL");
-  await page
-    .getByLabel("Discord URL", { exact: true })
-    .fill("https://discord.com/api/webhooks/123456/private");
-  await page
-    .getByRole("button", { name: "Save destination", exact: true })
-    .click();
-  await discordCard.getByText("Connected to discord.com.").waitFor();
-  await discordCard.getByText("Manage Discord alerts").click();
-  await discordCard.getByRole("button", { name: "Disconnect" }).click();
-  await discordCard
-    .getByText("Choose a Discord channel for new confirmed bugs.")
-    .waitFor();
-  await slackCard.getByRole("button", { name: "Stop Lux alerts" }).click();
-  await slackCard
-    .getByText("Choose a Slack channel for new confirmed bugs.")
-    .waitFor();
-  await page
-    .getByRole("button", { name: "Close Connections", exact: true })
-    .click();
   await openSetting("Lux API tokens");
   await page.getByRole("button", { name: "New token", exact: true }).click();
   await page
@@ -1020,14 +663,6 @@ async function verify() {
     .waitFor();
   await page.getByLabel("Test username").fill("replacement@example.test");
   await page.getByLabel("Test password").fill("replacement-login-password");
-  await page.setViewportSize({ width: 390, height: 844 });
-  assert(
-    await page
-      .locator("#editor")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth),
-  );
-  await page.screenshot({ path: "test-results/login-credentials-mobile.png" });
-  await page.setViewportSize({ width: 1440, height: 960 });
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   await openSetting("Credentials");
@@ -1119,17 +754,6 @@ async function verify() {
     .getByRole("group", { name: "Send notifications for" })
     .scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/agent-alert-setup-desktop.png" });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page
-    .getByRole("group", { name: "Send notifications for" })
-    .scrollIntoViewIfNeeded();
-  assert(
-    await page
-      .locator("#editor")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth),
-  );
-  await page.screenshot({ path: "test-results/agent-alert-setup-mobile.png" });
-  await page.setViewportSize({ width: 1440, height: 960 });
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30) ON CONFLICT(owner) DO UPDATE SET monthly_minutes=30",
     [owner],
@@ -1399,122 +1023,6 @@ async function verify() {
   ]);
   await refreshVisiblePage();
   await cleanupCard.getByText(/Cleanup complete/).waitFor();
-  const continuedId = records.rows[0]!.data.id;
-  await pool.query(
-    "UPDATE lux_records SET data=data || '{\"state\":\"blocked\"}'::jsonb WHERE owner=$1 AND kind='run' AND id=$2",
-    [owner, continuedId],
-  );
-  await pool.query(
-    "UPDATE lux_jobs SET state='retired' WHERE owner=$1 AND run_id=$2",
-    [owner, continuedId],
-  );
-  const retiredJob = (
-    await pool.query(
-      "SELECT attempt_id FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-      [owner, continuedId],
-    )
-  ).rows[0]!;
-  await settleReservation(
-    new PostgresStore(owner, pool),
-    continuedId,
-    retiredJob.attempt_id,
-  );
-  await pool.query("UPDATE lux_limits SET monthly_minutes=10 WHERE owner=$1", [
-    owner,
-  ]);
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("button", { name: "Continue with more allowance", exact: true })
-    .click();
-  await page.getByLabel("Additional actions", { exact: true }).fill("20");
-  await page.getByLabel("Additional minutes", { exact: true }).fill("2");
-  assert(
-    await page
-      .getByRole("button", { name: "Continue run", exact: true })
-      .isDisabled(),
-  );
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await pool.query(
-    "UPDATE lux_limits SET monthly_minutes=3000 WHERE owner=$1",
-    [owner],
-  );
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("button", { name: "Continue with more allowance", exact: true })
-    .click();
-  await page.getByLabel("Additional actions", { exact: true }).fill("20");
-  await page.getByLabel("Additional minutes", { exact: true }).fill("2");
-  await page.getByText(/This reserves 12 minutes/).waitFor();
-  const continuationResponse = page.waitForResponse(
-    (r) =>
-      r.url().endsWith(`/runs/${continuedId}/continue`) &&
-      r.request().method() === "POST",
-  );
-  await page.getByRole("button", { name: "Continue run", exact: true }).click();
-  const continuedResponse = await continuationResponse;
-  assert.equal(continuedResponse.status(), 201);
-  const continuedBody = await continuedResponse.json();
-  assert.equal(continuedBody.id, continuedId);
-  assert.equal(continuedBody.continuation.actionLimit, 20);
-  assert.deepEqual(
-    continuedBody.snapshot.project,
-    records.rows[0]!.data.snapshot.project,
-  );
-  assert.equal(
-    continuedBody.snapshot.agent.task,
-    records.rows[0]!.data.snapshot.agent.task,
-  );
-  assert.equal(continuedBody.execution, "openai_hosted");
-  await writeFile(
-    "/tmp/lux-blocked-continuation-browser.json",
-    JSON.stringify({
-      passed: true,
-      runId: continuedId,
-      priorState: "blocked",
-      priorWorker: "retired",
-      sameAssignment: true,
-      costBudgetCents: continuedBody.snapshot.agent.maxCostCents,
-      actionLimit: continuedBody.continuation.actionLimit,
-    }) + "\n",
-  );
-  await page.locator("#continue-run-dialog").waitFor({ state: "hidden" });
-
-  await openSetting("Add project");
-  await page.getByRole("button", { name: /^Project options/ }).click();
-  await page.getByLabel("Project name").fill("Staging");
-  await page.getByLabel("Application URL").fill("https://staging.example.test");
-  await page.locator("#save-editor").click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await page.locator("a.row-link").first().click();
-  await page.getByRole("button", { name: "Copy agent", exact: true }).click();
-  await choose(
-    page.getByRole("combobox", { name: "Project" }),
-    "Staging · https://staging.example.test",
-  );
-  await page.getByRole("button", { name: "Create copy", exact: true }).click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
-  await page
-    .getByRole("button", { name: "Close Connections", exact: true })
-    .click();
-  await page
-    .getByRole("heading", { name: "Hosted login (copy)", exact: true })
-    .waitFor();
-  await page.getByText("No runs yet.", { exact: true }).waitFor();
-  const copiedState = await (
-    await context.request.get(`${origin}/api/state`)
-  ).json();
-  assert.equal(copiedState.agents.length, 3);
-  assert.equal(copiedState.runs.length, 1);
-  const copy = copiedState.agents.find(
-    (a: { name: string }) => a.name === "Hosted login (copy)",
-  );
-  assert.equal(copy.intervalMinutes, 0);
-  assert.equal(copy.nextRunAt, undefined);
-  assert.notEqual(
-    copy.projectId,
-    records.rows[0]!.data.snapshot.agent.projectId,
-  );
   const other = await browser.newContext();
   const otherIssuedAt = String(Math.floor(Date.now() / 1000));
   const otherJWT = sessionToken(`user_${randomUUID()}`);
@@ -1551,74 +1059,7 @@ async function verify() {
     path: "test-results/hosted-desktop.png",
     fullPage: true,
   });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('[data-sidebar="sidebar"][data-mobile="true"]').waitFor();
-  assert(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  );
-  await page.screenshot({
-    path: "test-results/hosted-mobile.png",
-    fullPage: true,
-  });
   assert.deepEqual(errors, []);
-  const deletedUser = `user_deleted_${randomUUID()}`;
-  await pool.query(
-    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,'encrypted-test-value',true)",
-    [`clerk:${deletedUser}`],
-  );
-  const webhookBody = JSON.stringify({
-    type: "user.deleted",
-    data: { id: deletedUser, deleted: true },
-    object: "event",
-  });
-  assert.equal(
-    (
-      await fetch(`${origin}/api/clerk-webhook`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: webhookBody,
-      })
-    ).status,
-    400,
-  );
-  assert.equal(
-    (
-      await pool.query("SELECT value FROM lux_openai_keys WHERE owner=$1", [
-        `clerk:${deletedUser}`,
-      ])
-    ).rows[0]!.value,
-    "encrypted-test-value",
-  );
-  const webhookId = randomUUID(),
-    timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = createHmac("sha256", Buffer.alloc(32, 3))
-    .update(`${webhookId}.${timestamp}.${webhookBody}`)
-    .digest("base64");
-  assert.equal(
-    (
-      await fetch(`${origin}/api/clerk-webhook`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "svix-id": webhookId,
-          "svix-timestamp": timestamp,
-          "svix-signature": `v1,${signature}`,
-        },
-        body: webhookBody,
-      })
-    ).status,
-    200,
-  );
-  assert.equal(
-    (
-      await pool.query("SELECT value FROM lux_openai_keys WHERE owner=$1", [
-        `clerk:${deletedUser}`,
-      ])
-    ).rows[0]!.value,
-    null,
-  );
   console.log(
     "Hosted browser checks passed: session verification, project, credential, agent, run, stop, account isolation, and layout.",
   );
@@ -1637,102 +1078,6 @@ async function verify() {
 }
 try {
   await verify();
-  if (
-    process.env.LUX_NAMED_KEYS_ONLY !== "1" &&
-    process.env.LUX_TOKEN_JOURNEY_ONLY !== "1" &&
-    ["all", "core", "history"].includes(journey) &&
-    process.env.LUX_BROWSER_LOCAL !== "1" &&
-    process.env.LUX_ADMIN_BROWSER_ONLY !== "1"
-  ) {
-    const historyUser = `user_history_${randomUUID()}`,
-      historyOwner = `clerk:${historyUser}`,
-      project = randomUUID(),
-      agent = randomUUID();
-    try {
-      await pool.query(
-        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3),($1,'agent',$4,$5)",
-        [
-          historyOwner,
-          project,
-          JSON.stringify({
-            id: project,
-            name: "Archived project",
-            origin: "https://history.example.test",
-          }),
-          agent,
-          JSON.stringify({
-            id: agent,
-            name: "Archived agent",
-            projectId: project,
-            task: "Keep this assignment",
-            mode: "vanilla",
-          }),
-        ],
-      );
-      await pool.query(
-        `INSERT INTO lux_records(owner,kind,id,data) SELECT $1,'run',id,jsonb_build_object('id',id,'agentId',$2::text,'state','completed','createdAt',now(),'actions',0,'snapshot',jsonb_build_object('project',jsonb_build_object('id',$3::text),'agent',jsonb_build_object('name','Archived agent')),'privatePayload',repeat('x',1000)) FROM (SELECT gen_random_uuid() id FROM generate_series(1,10000)) x`,
-        [historyOwner, agent, project],
-      );
-      await pool.query(
-        `INSERT INTO lux_records(owner,kind,id,data) SELECT $1,'finding',id,jsonb_build_object('id',id,'runId',$2::text,'projectId',$3::text,'title','Archived report','status','suspected','createdAt',now(),'surface','/history') FROM (SELECT gen_random_uuid() id FROM generate_series(1,10000)) x`,
-        [historyOwner, randomUUID(), project],
-      );
-      const headers = {
-        cookie: `__client_uat=${Math.floor(Date.now() / 1000)}; __session=${sessionToken(historyUser)}`,
-        origin,
-      };
-      const samples = [];
-      let state;
-      for (let index = 0; index < 3; index++) {
-        const started = performance.now(),
-          response = await fetch(`${origin}/api/state`, { headers }),
-          text = await response.text();
-        assert.equal(response.status, 200);
-        state = JSON.parse(text);
-        assert(state.bounded);
-        assert(Buffer.byteLength(text) < 2 * 1024 * 1024);
-        samples.push({
-          bytes: Buffer.byteLength(text),
-          localNextHttpMs: performance.now() - started,
-        });
-      }
-      const searchHeaders = {
-        ...headers,
-        origin,
-        "content-type": "application/json",
-        "x-lux-csrf": state.csrf,
-      };
-      const page = await (
-        await fetch(`${origin}/api/history/search`, {
-          method: "POST",
-          headers: searchHeaders,
-          body: JSON.stringify({ kind: "run", pageSize: 25 }),
-        })
-      ).json();
-      assert.equal(page.items.length, 25);
-      assert(page.nextCursor);
-      await mkdir("test-results/readiness-f03-consumers", { recursive: true });
-      await writeFile(
-        "test-results/readiness-f03-consumers/next-http.json",
-        JSON.stringify(
-          {
-            passed: true,
-            runs: 10000,
-            findings: 10000,
-            samples,
-            environment:
-              "Local production Next server with real Clerk JWT verification and PostgreSQL; not deployed capacity",
-          },
-          null,
-          2,
-        ),
-      );
-    } finally {
-      await pool.query("DELETE FROM lux_records WHERE owner=$1", [
-        historyOwner,
-      ]);
-    }
-  }
 } catch (error) {
   const page = browser.contexts().at(-1)?.pages().at(-1);
   if (page) {

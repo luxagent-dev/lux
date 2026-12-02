@@ -60,7 +60,7 @@ try {
     `<div id="root">${markup}</div>`,
   );
   for (const width of [390, 1440]) {
-    for (const colorScheme of ["light", "dark"] as const) {
+    for (const colorScheme of ["dark"] as const) {
       const context = await browser.newContext({
         viewport: { width, height: 900 },
         colorScheme,

@@ -1,0 +1,60 @@
+{
+  "files": [
+    "test/portrait-browser.ts",
+    "test/review-description-browser.ts",
+    "test/settings-hydration-browser.ts",
+    "test/bug-feed-hydration-browser.ts"
+  ],
+  "tasks": [
+    "test/portrait-browser.ts#width=390,theme=light",
+    "test/portrait-browser.ts#width=390,theme=dark",
+    "test/portrait-browser.ts#width=1440,theme=light",
+    "test/portrait-browser.ts#width=1440,theme=dark",
+    "test/review-description-browser.ts#width=390,theme=light",
+    "test/review-description-browser.ts#width=390,theme=dark",
+    "test/review-description-browser.ts#width=1440,theme=light",
+    "test/review-description-browser.ts#width=1440,theme=dark",
+    "test/settings-hydration-browser.ts",
+    "test/bug-feed-hydration-browser.ts"
+  ],
+  "taskInventory": [
+    "test/portrait-browser.ts#width=390,theme=light",
+    "test/portrait-browser.ts#width=390,theme=dark",
+    "test/portrait-browser.ts#width=1440,theme=light",
+    "test/portrait-browser.ts#width=1440,theme=dark",
+    "test/review-description-browser.ts#width=390,theme=light",
+    "test/review-description-browser.ts#width=390,theme=dark",
+    "test/review-description-browser.ts#width=1440,theme=light",
+    "test/review-description-browser.ts#width=1440,theme=dark",
+    "test/settings-hydration-browser.ts",
+    "test/bug-feed-hydration-browser.ts"
+  ],
+  "inventory": [
+    "test/portrait-browser.ts",
+    "test/review-description-browser.ts",
+    "test/settings-hydration-browser.ts",
+    "test/bug-feed-hydration-browser.ts"
+  ],
+  "delegated": [],
+  "shard": null,
+  "sourceSha": null,
+  "workflowSha": null,
+  "seed": 874704367,
+  "executionOrder": [
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/9f8242494f77a9dd/case.mjs",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/14b99b061ad78514/case.mjs",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/1598d82a287a3216/case.mjs",
+    "test/settings-hydration-browser.ts",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/5682e082bdf3854f/case.mjs",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/08b6c70c84b37119/case.mjs",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/01639858a56b3e14/case.mjs",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/099568cdb78d4c11/case.mjs",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/32e2515372ebdcb1/case.mjs",
+    "test/bug-feed-hydration-browser.ts"
+  ],
+  "cores": 12,
+  "concurrency": 4,
+  "databasesRemoved": true,
+  "elapsedMs": 7335.237375,
+  "passed": true
+}

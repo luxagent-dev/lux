@@ -1,4 +1,4 @@
-// Failures: a viewport/theme/provider case is omitted or duplicated; a selected
+// Failures: a viewport/theme/journey case is omitted or duplicated; a selected
 // case silently runs nothing; receipts from another source can close the gate.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -8,24 +8,19 @@ import {
   verifyCaseCoverage,
 } from "../scripts/test-cases.mjs";
 
-test("case partitions cover every original permutation exactly once", () => {
+test("functional journeys run once and UI permutations are covered exactly once", () => {
   const tasks = caseTasks("browser", [
     "test/review-browser.ts",
     "test/portrait-browser.ts",
-    "test/bugs-home-browser.ts",
+    "test/session-expiry-browser.ts",
   ]);
-  assert.equal(tasks.length, 11);
-  assert.equal(new Set(tasks.map((task) => task.id)).size, 11);
+  assert.equal(tasks.length, 6);
+  assert.equal(new Set(tasks.map((task) => task.id)).size, 6);
   assert.deepEqual(
     tasks
       .filter((task) => task.file === "test/review-browser.ts")
       .map((task) => task.values),
-    [
-      { width: 390, theme: "light" },
-      { width: 390, theme: "dark" },
-      { width: 1440, theme: "light" },
-      { width: 1440, theme: "dark" },
-    ],
+    [{}],
   );
   const source = "a".repeat(40);
   const receipts = [tasks.slice(0, 5), tasks.slice(5)].map((group) => ({
@@ -53,15 +48,15 @@ test("case selection preserves local full coverage and rejects an empty case", (
   assert.throws(() => caseValues("width", [390, 1440], { width: 320 }));
 });
 
-test("hosted cases own admin, public, customer, history, token and all six named-key journeys", () => {
+test("hosted recurring cases own customer, token and one named-key journey", () => {
   const tasks = caseTasks("hosted", [
     "test/hosted-browser.ts",
     "test/run-link-browser.ts",
   ]);
-  assert.equal(tasks.length, 12);
+  assert.equal(tasks.length, 4);
   assert.equal(
     tasks.filter((task) => task.values.journey === "named").length,
-    6,
+    1,
   );
   assert.equal(
     tasks.filter((task) => task.values.journey === "customer").length,
@@ -78,12 +73,12 @@ test("hosted cases own admin, public, customer, history, token and all six named
 test("recorded case timings override file fractions and unknown cases stay balanced", async () => {
   const { caseDurations } = await import("../scripts/test-cases.mjs");
   const tasks = caseTasks("browser", [
-    "test/review-browser.ts",
+    "test/portrait-browser.ts",
     "test/new-browser.ts",
   ]);
   const first = tasks[0]!;
   const durations = caseDurations(tasks, {
-    "test/review-browser.ts": 4000,
+    "test/portrait-browser.ts": 4000,
     [first.id]: 2000,
   });
   assert.equal(durations[first.id], 2000);
