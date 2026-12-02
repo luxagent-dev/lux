@@ -591,6 +591,8 @@ export interface Run extends RecordBase {
   };
   blockers?: string[];
   vanillaResult?: string;
+  // Absent on sessions started before evidence-based report targets.
+  agentReportVersion?: 2;
   vanillaStartedAt?: string;
   vanillaCheckedAt?: number;
   model?: string;

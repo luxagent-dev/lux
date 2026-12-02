@@ -136,12 +136,21 @@ test(
             }
             const evidence =
               "Two authenticated save/reload attempts preserved street and lost apartment 4B. Both disposable addresses were deleted.";
+            const observation = await store.insert("evidence", {
+              runId: body.metadata.lux_run,
+              phase: "explore",
+              kind: "browser",
+              contextId: "first-customer-session",
+              action: { action: "inspect" },
+              observation: { url: target.origin, body: evidence },
+            });
             report = {
               findings: [
                 {
                   title: "Apartment disappears after saving an address",
                   severity: "high",
-                  surface: target.origin,
+                  surface: null,
+                  primaryEvidenceId: observation.id,
                   impact: "A delivery address loses its apartment number.",
                   expected: "Apartment 4B persists after reload.",
                   actual: "The saved address displays Apartment: None.",

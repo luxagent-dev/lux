@@ -11,7 +11,7 @@ import { observe } from "./observability.ts";
 import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
 import { z } from "zod";
-import { autonomousReportSchema } from "./autonomous-findings.ts";
+import { evidenceReportSchema } from "./autonomous-findings.ts";
 import { nativeBrowserRuntime } from "./native-browser-runtime.ts";
 import type { NativeBrowserAccess } from "./native-browser-runtime.ts";
 import { browserApprovalResponses } from "./hosted-browser-access.ts";
@@ -237,7 +237,7 @@ export class AgentsAPI {
           format: {
             type: "json_schema",
             schema: z.toJSONSchema(
-              access?.reportSchema || autonomousReportSchema,
+              access?.reportSchema || evidenceReportSchema,
             ),
           },
         },
