@@ -22,6 +22,9 @@ import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 export { memoryGoogleJournal } from "./google-journal.ts";
 
+const googleSessionId = (attempt: string) =>
+  "luxg_" + digest(attempt).slice(0, 40);
+
 type Step = {
   id?: string;
   type: string;
@@ -372,7 +375,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
     model: string,
     env: Record<string, unknown> = {},
   ) {
-    const id = "luxg_" + digest(attempt || runId).slice(0, 40);
+    const id = googleSessionId(attempt || runId);
     ensure(
       !(await this.journal.get(id)),
       "Google attempt already exists. Reconcile it before starting another.",
@@ -455,11 +458,10 @@ export class GoogleAgentsAPI extends AgentsAPI {
     return this.normalize(await this.start(r, input));
   }
   override async findAttempt(attempt: string, _since: number) {
-    const matches = await this.journal.list({ lux_attempt: attempt });
-    const r = matches.find((v) => v.kind === "session") as
-      | SessionRecord
-      | undefined;
-    return r ? this.normalize(r) : undefined;
+    const record = await this.journal.get(googleSessionId(attempt));
+    return record?.kind === "session" && record.metadata.lux_attempt === attempt
+      ? this.normalize(record as SessionRecord)
+      : undefined;
   }
   override async message(id: string, message: string) {
     let r = await this.refresh(await this.session(id));
