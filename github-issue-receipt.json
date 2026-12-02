@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "command": "node --import ./test/offline-openai.ts test/finding-github-issue-browser.ts",
+  "source": "Browser and REST -> real hosted handlers -> PostgreSQL. GitHub's destination page is intercepted; no real issue is published.",
+  "checks": [
+    "REST with read scope: authorization, confirmed finding gate, repository normalization and path rejection, sanitized surface, exact prefilled body and private Lux source link.",
+    "1440px dark: retry, suggested repository, live destination changes, invalid path recovery, safe external draft opening, full long-report copy and clipboard-denial fallback.",
+    "1440px light: retry, suggested repository, live destination changes, invalid path recovery, safe external draft opening, full long-report copy and clipboard-denial fallback.",
+    "390px dark: retry, suggested repository, live destination changes, invalid path recovery, safe external draft opening, full long-report copy and clipboard-denial fallback.",
+    "390px light: retry, suggested repository, live destination changes, invalid path recovery, safe external draft opening, full long-report copy and clipboard-denial fallback."
+  ]
+}
