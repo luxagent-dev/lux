@@ -42,13 +42,17 @@ export async function evidenceExpired(store: PostgresStore, runId: string) {
 }
 
 export async function evidenceMaintenanceStatus() {
-  const result = await database().query(`SELECT
-    (SELECT count(*)::int FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${expiredRun}) AS pending,
-    (SELECT min(COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')::timestamptz+make_interval(days=>COALESCE(p.days,30))) FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${expiredRun}) AS oldest_expired_at,
+  const result = await database().query(`WITH backlog AS (
+    SELECT count(*)::int AS pending,
+      min(COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')::timestamptz+make_interval(days=>COALESCE(p.days,30))) AS oldest_expired_at
+    FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
+    LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${expiredRun}
+    ), maintenance AS (SELECT
     COALESCE(sum(attempted_objects),0)::text AS attempted_objects,
     COALESCE(sum(deleted_objects),0)::text AS deleted_objects,
     COALESCE(sum(failed_objects),0)::text AS failed_objects
-    FROM lux_evidence_maintenance`);
+    FROM lux_evidence_maintenance)
+    SELECT * FROM backlog CROSS JOIN maintenance`);
   const row = result.rows[0]!;
   return {
     ...row,
