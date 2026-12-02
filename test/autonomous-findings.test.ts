@@ -17,6 +17,7 @@ import {
 } from "../src/autonomous-findings.ts";
 
 const bug = {
+  severity: "high",
   title: "Saving an address discards the apartment number",
   surface: "https://example.com/addresses",
   impact: "Customers cannot save a complete delivery address.",
@@ -65,6 +66,7 @@ test("the report contract requires actionable facts without a mandatory checklis
     bug.suggestedFix,
   );
   for (const field of [
+    "severity",
     "impact",
     "suggestedFix",
     "evidence",
@@ -100,6 +102,7 @@ test("a completed autonomous report persists once and rejects unrelated targets"
     assert.equal(first.length, 1);
     assert.equal(first[0]!.suggestedFix, bug.suggestedFix);
     assert.equal(first[0]!.impact, bug.impact);
+    assert.equal(first[0]!.severity, "high");
     assert.equal(first[0]!.status, "suspected");
     assert.equal(first[0]!.verification, "Reproduced by the testing agent.");
     const evidence = store.get("evidence", first[0]!.evidenceIds[0]!);
@@ -367,4 +370,86 @@ test("hosted report schema requires evidenceIds but permits textual command evid
       .evidenceIds,
     [],
   );
+});
+
+// Failure cases: a harmless defect consumes the finding limit, reaches the feed
+// or notifications, missing severity becomes medium, or a later recurrence keeps
+// an obsolete severity instead of the current consequence assessment.
+test("harmless content is omitted before the finding limit and severity is assessed each time", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-standard-"));
+  const store = new Store(directory);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin: "https://docs.stripe.com" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({
+        projectId: project.id,
+        mode: "vanilla",
+        maxFindings: 1,
+      }),
+    );
+    const run = await new Runner(store).startRun(agent.id);
+    const typo = {
+      ...bug,
+      title:
+        'Stray closing parenthesis after "List invoices" link on API Search objects page',
+      surface: "https://docs.stripe.com/search",
+      severity: "none",
+      impact:
+        "The sentence reads as a mistake, though the guidance is still understandable. This is a low-severity content defect.",
+      actual: "such as List invoices).",
+      expected: "such as List invoices.",
+      steps: "Open /search and read Data freshness.",
+      suggestedFix: "Remove the stray closing parenthesis.",
+      evidence: "The rendered paragraph contains the unmatched parenthesis.",
+    };
+    const useful = {
+      ...bug,
+      surface: "https://docs.stripe.com/addresses",
+      severity: "low",
+    };
+    const saved = await saveAutonomousFindings(
+      store,
+      run,
+      JSON.stringify({ findings: [typo, useful], blockers: [] }),
+      [],
+    );
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0]!.title, bug.title);
+    assert.equal(saved[0]!.severity, "low");
+    assert.equal(store.forRun("finding", run.id).length, 1);
+    assert.throws(() =>
+      parseAutonomousReport(
+        JSON.stringify({
+          findings: [{ ...useful, severity: undefined }],
+          blockers: [],
+        }),
+      ),
+    );
+    assert.throws(() =>
+      parseAutonomousReport(
+        JSON.stringify({
+          findings: [{ ...useful, severity: "minor" }],
+          blockers: [],
+        }),
+      ),
+    );
+    assert.equal(
+      (
+        await saveAutonomousFindings(
+          store,
+          run,
+          JSON.stringify({ findings: [typo], blockers: [] }),
+          [],
+        )
+      ).length,
+      0,
+    );
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

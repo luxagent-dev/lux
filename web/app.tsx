@@ -6,6 +6,11 @@ import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
 import { FindingSnoozeDialog } from "./finding-snooze.tsx";
 import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
 
+import {
+  VerifyFinding,
+  VerificationSettings,
+} from "./finding-verification.tsx";
+
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
   sortAgents,
@@ -74,7 +79,6 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
   AdminIcon,
-  VerifyFixIcon,
   BugIcon,
   PreviousIcon,
   PullRequestIcon,
@@ -2312,6 +2316,11 @@ function AgentView({
               </Disclosure>
             ) : null}
           </section>
+          <VerificationSettings
+            projectId={agent.projectId}
+            agentId={agent.id}
+            request={request}
+          />
           <DeferredContent>
             <Repairs
               key={fixesRevision}
@@ -2784,7 +2793,8 @@ function FindingView({
                     Linear issue
                   </Button>
                 ) : null}
-                {canVerify && finding.status === "confirmed" ? (
+                {canVerify &&
+                ["confirmed", "suspected"].includes(finding.status) ? (
                   <FindingResolution
                     finding={finding}
                     state={state}
@@ -3260,24 +3270,11 @@ function FindingResolution({
   const active = latest && !terminalRun(latest.state);
   return (
     <>
-      <Button
-        variant="ghost"
-        icon={<VerifyFixIcon />}
-        disabled={Boolean(active)}
-        onClick={() => {
-          closeActions();
-          void act(async () => {
-            const run = await request<Run>(
-              `/api/findings/${finding.id}/verify-fix`,
-              "POST",
-              {},
-            );
-            navigate(`run/${run.id}`);
-          });
-        }}
-      >
-        Verify fix
-      </Button>
+      <VerifyFinding
+        findingId={finding.id}
+        request={request}
+        active={Boolean(active)}
+      />
       {regression ? (
         <LinkButton
           variant="ghost"
@@ -3311,7 +3308,7 @@ function FindingResolution({
           href={`#run/${finding.fixRunId}`}
           onClick={closeActions}
         >
-          Latest fix check
+          Latest verification
         </LinkButton>
       ) : null}
     </>
@@ -3363,22 +3360,22 @@ function RunView(
       ? run.snapshot.agent.regression
         ? `Regression ${regressionOutcome(run)}`
         : run.fixResult?.status === "fixed"
-          ? "Fix verified"
+          ? "Not reproduced"
           : run.fixResult?.status === "still_failing"
             ? "Bug still reproduces"
             : run.state === "failed"
-              ? "Fix check failed"
+              ? "Verification inconclusive"
               : run.state === "blocked"
-                ? "Fix check blocked"
+                ? "Verification inconclusive"
                 : run.state === "paused"
-                  ? "Fix check paused"
+                  ? "Verification paused"
                   : terminalRun(run.state)
-                    ? "Fix check completed"
-                    : "Checking the fix"
+                    ? "Verification inconclusive"
+                    : "Verifying the finding"
       : confirmedCount
-        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} suspected` : ""}`
+        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
         : run.state === "completed" && unconfirmedCount
-          ? `${unconfirmedCount} suspected ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
+          ? `${unconfirmedCount} reported ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
           : run.state === "completed"
             ? "No confirmed bugs found"
             : run.state === "failed"
@@ -4211,9 +4208,7 @@ function RunOverview({
           open={disclosures.observations ?? true}
           onOpenChange={(open) => setDisclosure("observations", open)}
         >
-          <Collapsible.DefaultTrigger>
-            Suspected bugs
-          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultTrigger>Reported bugs</Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel>
             {[...suspected, ...pending].map((finding) => (
               <FindingSummaryCard

@@ -648,7 +648,7 @@ export function chatAlert(
       : event.type === "finding.reopened"
         ? "Bug returned"
         : event.type === "finding.suspected"
-          ? "Suspected issue"
+          ? "Reported bug"
           : "Confirmed bug"
     : event.type === "run.failed"
       ? "Run failed"

@@ -1,4 +1,14 @@
+import { prepareVerification } from "./verification.ts";
+import {
+  agentVerificationDefault,
+  saveAgentVerificationDefault,
+  verificationMinutesSchema,
+} from "./verification-settings.ts";
 import { changeRunBudget } from "./run-budget.ts";
+import {
+  verificationStatus,
+  saveVerificationSettings,
+} from "./verification-settings.ts";
 import {
   organizeAgent,
   agentOrganizationSchema,
@@ -60,7 +70,6 @@ import {
   patchLaunchDefaults,
   withDefaultModel,
 } from "./launch-defaults.ts";
-import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
@@ -173,7 +182,7 @@ import {
   saveOpenAIKey,
   deleteOpenAIKey,
 } from "./account-openai.ts";
-import { findingResolutions, prepareFix, fixReview } from "./fix-check.ts";
+import { findingResolutions, fixReview } from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
@@ -1200,6 +1209,37 @@ async function handleHostedAPI(
       return send(await updateRegression(store, regressionId, input));
     });
   }
+  const verificationAgent = path.match(
+    /^\/api\/agents\/([a-f0-9-]{36})\/verification-defaults$/,
+  )?.[1];
+  if (verificationAgent && ["GET", "PUT"].includes(method)) {
+    if (method === "PUT")
+      await saveAgentVerificationDefault(
+        store,
+        verificationAgent,
+        await jsonBody(request),
+      );
+    return send(
+      await agentVerificationDefault(
+        store,
+        verificationAgent,
+        (await launchDefaults(store)).verificationMaxMinutes,
+      ),
+    );
+  }
+  const verificationProject = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/verification$/,
+  )?.[1];
+  if (verificationProject && method === "GET")
+    return send(await verificationStatus(store, verificationProject));
+  if (verificationProject && method === "PUT")
+    return send(
+      await saveVerificationSettings(
+        store,
+        verificationProject,
+        await jsonBody(request),
+      ),
+    );
   const repairProject = path.match(
     /^\/api\/projects\/([a-f0-9-]{36})\/repairs$/,
   )?.[1];
@@ -1247,11 +1287,15 @@ async function handleHostedAPI(
     /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
   )?.[1];
   if (fixFinding && method === "GET") {
-    const finding = await store.get("finding", fixFinding);
-    const source = await store.get("run", finding.runId);
-    const prepared = await (nativeExecution(source)
-      ? prepareNativeFix(store, fixFinding)
-      : prepareFix(store, fixFinding));
+    const minutes = new URL(request.url).searchParams.get("maxMinutes");
+    const prepared = await prepareVerification(
+      store,
+      fixFinding,
+      await launchDefaults(store),
+      minutes === null
+        ? undefined
+        : verificationMinutesSchema.parse(Number(minutes)),
+    );
     const review = fixReview(prepared);
     return send({
       ...review,
@@ -1277,6 +1321,8 @@ async function handleHostedAPI(
         undefined,
         undefined,
         input.revision,
+        undefined,
+        input.maxMinutes,
       ),
       201,
     );
@@ -1500,11 +1546,15 @@ async function handleHostedAPI(
   if (path === "/api/setup" && method === "POST") {
     const raw = await jsonBody(request);
     const validated = setupSchema.parse(raw);
+    const defaults = validated.start ? await launchDefaults(store) : {};
     const input = validated.start
       ? setupSchema.parse({
           ...validated,
           agent: {
-            ...(await launchDefaults(store)),
+            model: defaults.model,
+            execution: defaults.execution,
+            maxMinutes: defaults.maxMinutes,
+            maxCostCents: defaults.maxCostCents,
             ...(raw as { agent?: object }).agent,
           },
         })

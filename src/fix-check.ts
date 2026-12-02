@@ -1,3 +1,4 @@
+import { verificationLimits } from "./verification-settings.ts";
 import type { NativeFixPreparation } from "./native-execution.ts";
 import { createHash } from "node:crypto";
 import {
@@ -101,6 +102,7 @@ export function findingResolutions<T extends ResolutionFinding>(
     const checkedAt =
       check &&
       (check.fixResult!.observedAt || check.updatedAt || check.createdAt);
+    const verified = valid.find((r) => r.fixResult!.status === "still_failing");
     const fixed = valid.find((r) => r.fixResult!.status === "fixed");
     states.set(id, {
       resolution: check
@@ -109,6 +111,15 @@ export function findingResolutions<T extends ResolutionFinding>(
           : check.fixResult!.status
         : "open",
       fixRunId: attempts[0]?.id,
+      ...(verified
+        ? {
+            verifiedAt:
+              verified.fixResult!.observedAt ||
+              verified.updatedAt ||
+              verified.createdAt,
+            verificationRunId: verified.id,
+          }
+        : {}),
       fixedAt:
         fixed &&
         (fixed.fixResult!.observedAt || fixed.updatedAt || fixed.createdAt),
@@ -189,6 +200,13 @@ export async function prepareFix(
     try {
       const prepared = prepareProcedure(source, finding, evidence, target);
       prepared.check.findingId = original.id;
+      prepared.snapshot.agent = {
+        ...prepared.snapshot.agent,
+        ...verificationLimits(
+          source.snapshot.agent,
+          await store.get("project", original.projectId),
+        ),
+      };
       return prepared;
     } catch (error) {
       reason = error instanceof Error ? error.message : reason;

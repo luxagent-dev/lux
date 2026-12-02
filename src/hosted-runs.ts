@@ -1,3 +1,5 @@
+import { prepareVerification } from "./verification.ts";
+import { launchDefaults } from "./launch-defaults.ts";
 import { selectedProviderKey } from "./provider-key-storage.ts";
 import { modelProvider } from "./models.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
@@ -5,11 +7,7 @@ import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
 import { resumeBudgetRun } from "./run-budget.ts";
-import {
-  nativeExecution,
-  prepareNativeFix,
-  NATIVE_RUN_SQL,
-} from "./native-execution.ts";
+import { nativeExecution, NATIVE_RUN_SQL } from "./native-execution.ts";
 import { prepareRepair } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
@@ -54,7 +52,7 @@ import {
   selectedPaymentMethod,
   runBillingMode,
 } from "./prepaid.ts";
-import { prepareFix, fixReview } from "./fix-check.ts";
+import { fixReview } from "./fix-check.ts";
 import {
   nextEligibleScheduleTime,
   scheduleDue,
@@ -346,6 +344,7 @@ export async function enqueue(
   repairRequest?: RepairRequest,
   expectedFixReview?: string,
   billingKey?: { id?: string; revision?: number },
+  verificationMinutes?: number,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -355,13 +354,12 @@ export async function enqueue(
     const fix = repairRequest
       ? await prepareRepair(store, repairRequest)
       : findingId
-        ? await (async () => {
-            const finding = await store.get("finding", findingId);
-            const source = await store.get("run", finding.runId);
-            return nativeExecution(source)
-              ? prepareNativeFix(store, findingId)
-              : prepareFix(store, findingId);
-          })()
+        ? await prepareVerification(
+            store,
+            findingId,
+            await launchDefaults(store),
+            verificationMinutes,
+          )
         : undefined;
     if (expectedFixReview) {
       ensure(
