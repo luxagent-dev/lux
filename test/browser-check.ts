@@ -763,6 +763,9 @@ try {
   await page.goto(app.origin + "/#usage");
   await page.locator("[data-usage-ready]").waitFor();
   await page.getByRole("button", { name: /^Cost estimates/ }).click();
+  await page
+    .getByRole("button", { name: "Estimate breakdown", exact: true })
+    .click();
   assert((await page.locator(".cost-summary").innerText()).includes("$0.0248"));
   assert((await page.locator(".cost-sources").innerText()).includes("$0.0310"));
   await page.unroute("**/api/state");

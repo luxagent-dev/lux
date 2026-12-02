@@ -452,7 +452,7 @@ try {
   await page.getByText("Repository: example/docs").waitFor();
   assert.equal(githubStarts, 1);
   assert.equal(
-    await page.locator("#deployment-dialog .chat-destination").count(),
+    await page.locator("#connections-dialog .deployment-form").count(),
     1,
   );
   await page.getByText("Agent: Docs reader").waitFor();
@@ -466,15 +466,11 @@ try {
       .innerText(),
     /1 run/,
   );
-  await page
-    .getByRole("button", { name: "Close GitHub deployment runs" })
-    .click();
+  await page.getByRole("button", { name: "Close Connections" }).click();
   await page.getByRole("button", { name: "Run after deployment" }).click();
   await page.getByText("Repository: example/docs").waitFor();
   assert.equal(githubStarts, 1);
-  await page
-    .getByRole("button", { name: "Close GitHub deployment runs" })
-    .click();
+  await page.getByRole("button", { name: "Close Connections" }).click();
   app.store.insert(
     "agent",
     agentSchema.parse({

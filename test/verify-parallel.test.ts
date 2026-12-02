@@ -137,6 +137,8 @@ if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-sta
           GITHUB_SHA: "",
           GITHUB_ACTIONS: "",
           LUX_CONTAINER_ENGINE: "podman",
+          // Exercise the fixture's selected lane, independently of the CI job hosting it.
+          LUX_CI_IMAGE_REGISTRY: "",
           LUX_CI_WORKER_EXPORT: "",
           LUX_CI_TRACE_LANE: "",
           LUX_CI_REVIEW_CLI_LANE: "",

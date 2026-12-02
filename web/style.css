@@ -21,6 +21,33 @@
   --font-weight-bold: 500;
 }
 
+.model-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.model-provider-mark {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+/* The supplied OpenAI artboard includes clear space around the mark. */
+.model-provider-mark-openai {
+  transform: scale(2);
+}
+.model-provider-mark-dark {
+  display: none;
+}
+:root[data-mode="dark"] .model-provider-mark-light {
+  display: none;
+}
+:root[data-mode="dark"] .model-provider-mark-dark {
+  display: block;
+}
+
 /* Preserve the original dark workspace. Map the same roles to Kumo controls. */
 :root[data-mode="dark"] {
   --color-subtle: #939399;
@@ -1577,6 +1604,13 @@ pre {
 #workspace-form {
   display: grid;
   gap: 16px;
+}
+#openai-form .model-choice,
+#openai-form .hint {
+  margin: 0;
+}
+#editor-form .model-choice {
+  margin: 0;
 }
 .workspace-model-form,
 .workspace-retention-form {
@@ -3577,8 +3611,63 @@ ol.reproduction-steps li {
   display: grid;
   gap: 16px;
 }
+.usage-cost-content {
+  display: grid;
+  gap: 24px;
+}
+.usage-cost-overview {
+  display: grid;
+  gap: 8px;
+  max-width: 480px;
+}
+.usage-cost-heading,
+.usage-alert-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+.usage-cost-heading > span {
+  color: var(--text-color-kumo-default);
+  font-size: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.usage-estimate-breakdown {
+  margin-top: 8px;
+}
+.usage-estimate-details {
+  padding: 8px 0;
+}
+.usage-estimate-content {
+  display: grid;
+  gap: 16px;
+}
 .usage-alert-form {
   max-width: 480px;
+  gap: 12px;
+  border-top: 1px solid var(--color-kumo-line);
+  padding-top: 24px;
+}
+.usage-alert-heading h3 {
+  margin: 0;
+}
+.usage-alert-state {
+  color: var(--text-color-kumo-subtle);
+  font-size: 13px;
+}
+.usage-alert-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.usage-alert-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.usage-alert-row > button {
+  flex: none;
+  min-height: 38px;
 }
 .usage-alert-form > button,
 .usage-load-error > button {
@@ -5372,25 +5461,15 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-#agent-settings-form {
-  display: grid;
-  gap: 16px;
-}
-#agent-settings-form .model-choice {
-  margin: 0;
-}
-#agent-settings-form .hint {
-  margin: 0;
-}
-#agent-fix-settings .repair-panel {
+#project-fix-settings .repair-panel {
   border: 0;
   background: transparent;
   padding: 0;
 }
-#agent-fix-settings .repair-panel > h3 {
+#project-fix-settings .repair-panel > h3 {
   display: none;
 }
-#agent-fix-settings .repair-settings {
+#project-fix-settings .repair-settings {
   padding-left: 0;
   border-left: 0;
 }
@@ -5428,16 +5507,13 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
 }
 .agent-detail-view [data-kumo-component="Button"] > .contents,
-#agent-settings [data-kumo-component="Button"] > .contents,
-#agent-fix-settings [data-kumo-component="Button"] > .contents {
+#project-fix-settings [data-kumo-component="Button"] > .contents {
   display: inline-flex;
 }
-#agent-settings-form > .hint {
-  background: var(--color-kumo-base);
-}
-#agent-fix-settings [data-kumo-component="Button"] > .contents,
-#agent-fix-settings [data-kumo-component="LinkButton"] > .contents,
-#agent-fix-settings a > .contents {
+
+#project-fix-settings [data-kumo-component="Button"] > .contents,
+#project-fix-settings [data-kumo-component="LinkButton"] > .contents,
+#project-fix-settings a > .contents {
   display: inline-flex;
 }
 

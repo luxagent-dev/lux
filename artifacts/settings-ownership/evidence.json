@@ -1,0 +1,112 @@
+{
+  "beforeCommit": "280c17da7b8b56e67fa719b5d58d487afe047c18",
+  "afterCodeCommit": "f3845fbce18f189605a853de462863d2e2fe8060",
+  "prBaseCommit": "6644e422f8b7d559b97e3aa9121f401373fccd37",
+  "capture": {
+    "viewport": {
+      "width": 1440,
+      "height": 960
+    },
+    "theme": "light",
+    "steps": ["Open the Checkout tests agent.", "Choose Edit agent settings."],
+    "data": "Synthetic Fieldwork project and local agent. No paid provider calls or cloud resources.",
+    "crops": {
+      "before": [455, 176, 985, 784],
+      "after": [327, 15, 1113, 945]
+    },
+    "cropReason": "The settings dialogs are vertical. Crops preserve the native scale and show each complete dialog; the source viewport, theme, account, and action match."
+  },
+  "result": "Agent assignment and runtime settings now share one editor. Project fixes have one project editor; deployment and channel connections live in Connections.",
+  "checkedStates": [
+    {
+      "width": 1440,
+      "theme": "light",
+      "state": "agent-editor",
+      "findings": 0
+    },
+    {
+      "width": 1440,
+      "theme": "light",
+      "state": "connections-deployments",
+      "findings": 0
+    },
+    {
+      "width": 1440,
+      "theme": "light",
+      "state": "project-fix-settings",
+      "findings": 0
+    },
+    {
+      "width": 1440,
+      "theme": "dark",
+      "state": "agent-editor",
+      "findings": 0
+    },
+    {
+      "width": 1440,
+      "theme": "dark",
+      "state": "connections-deployments",
+      "findings": 0
+    },
+    {
+      "width": 1440,
+      "theme": "dark",
+      "state": "project-fix-settings",
+      "findings": 0
+    },
+    {
+      "width": 390,
+      "theme": "light",
+      "state": "agent-editor",
+      "findings": 0
+    },
+    {
+      "width": 390,
+      "theme": "light",
+      "state": "connections-deployments",
+      "findings": 1
+    },
+    {
+      "width": 390,
+      "theme": "light",
+      "state": "project-fix-settings",
+      "findings": 0
+    },
+    {
+      "width": 390,
+      "theme": "dark",
+      "state": "agent-editor",
+      "findings": 0
+    },
+    {
+      "width": 390,
+      "theme": "dark",
+      "state": "connections-deployments",
+      "findings": 1
+    },
+    {
+      "width": 390,
+      "theme": "dark",
+      "state": "project-fix-settings",
+      "findings": 0
+    }
+  ],
+  "verification": {
+    "quality": "bun run --parallel --no-exit-on-error lint format:check check",
+    "productionBuild": "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_Y2xlcmsubHV4LnRlc3Qk bun run build",
+    "ownership": "node test/settings-ownership-browser.ts",
+    "futureModels": "node test/future-model-browser.ts",
+    "agentDetails": "node test/agent-details-browser.ts",
+    "assignment": "node test/agent-instructions-browser.ts",
+    "start": "node test/start-craft-browser.ts",
+    "fixes": "node test/repair-browser.ts",
+    "connections": "node test/connections-browser.ts",
+    "deploymentShortcuts": "node test/finding-history-browser.ts",
+    "contracts": "node test/product-contract-browser.ts",
+    "deferredViews": "node test/deferred-browser.ts",
+    "modelCatalog": "node test/model-selection-browser.ts",
+    "hostedCustomer": "LUX_TEST_DATABASE_URL=<disposable PostgreSQL 17 database> LUX_TEST_CASE='{\"journey\":\"customer\"}' node test/hosted-browser.ts"
+  },
+  "verificationResult": "passed",
+  "hostedEnvironment": "Production Next.js build, disposable PostgreSQL 17.12, synthetic Clerk/provider fixtures. Customer journey only."
+}
