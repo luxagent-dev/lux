@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "command": "node --import ./test/offline-openai.ts test/finding-views-browser.ts",
+  "source": "Browser -> production finding handlers -> PostgreSQL; synthetic identity and findings; no model calls.",
+  "checks": [
+    "Real REST handlers: bounded filters, idempotent saves, duplicate names, read-only and cross-account denial.",
+    "1440px light: open, reload, share, save failure/retry, rename, delete, focus and Lintapple.",
+    "1440px dark: open, reload, share, save failure/retry, rename, delete, focus and Lintapple.",
+    "768px light: open, reload, share, save failure/retry, rename, delete, focus and Lintapple.",
+    "768px dark: open, reload, share, save failure/retry, rename, delete, focus and Lintapple.",
+    "390px light: open, reload, share, save failure/retry, rename, delete, focus and Lintapple.",
+    "390px dark: open, reload, share, save failure/retry, rename, delete, focus and Lintapple."
+  ]
+}
