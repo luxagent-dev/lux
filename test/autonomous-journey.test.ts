@@ -66,6 +66,7 @@ test(
     };
     const finding = {
       title: "Apartment number disappears after saving",
+      severity: "high",
       surface: "https://example.com/addresses",
       impact: "Customers cannot save a complete delivery address.",
       expected: "Apartment 4B remains after reload.",

@@ -26,7 +26,7 @@ test(
   "a non-superuser migration owner can repeat private CLI provisioning",
   { timeout: 30000 },
   async () => {
-    const db = await performanceDatabase();
+    const db = await performanceDatabase({ isolation: "database" });
     const suffix = randomUUID().replaceAll("-", "");
     const ownerName = `lux_migrate_${suffix}`,
       role = `lux_cli_${suffix}`,
@@ -126,7 +126,7 @@ test(
   "runtime database credentials can save data but cannot migrate or elevate",
   { timeout: 30000 },
   async () => {
-    const db = await performanceDatabase();
+    const db = await performanceDatabase({ isolation: "database" });
     const name = `lux_runtime_${randomUUID().replaceAll("-", "")}`;
     const password = randomBytes(32).toString("hex");
     const runtimeUrl = new URL(db.url);

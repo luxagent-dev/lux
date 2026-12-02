@@ -320,7 +320,13 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.systemPrompt, "Focus on checkout.");
   await s.save(
     "budget",
-    { minutes: "7", actions: "90", findings: "8", costDollars: "1.00" },
+    {
+      minutes: "7",
+      actions: "90",
+      findings: "8",
+      costDollars: "1.00",
+      verificationMinutes: "4",
+    },
     { mode: ["coverage"] },
   );
   assert.equal(s.agent.mode, "coverage");
@@ -328,6 +334,7 @@ test("Every editable agent field has a native form and preserves other fields", 
   assert.equal(s.agent.maxActions, 90);
   assert.equal(s.agent.maxFindings, 8);
   assert.equal(s.agent.maxCostCents, 100);
+  assert.equal(s.agent.verificationMaxMinutes, 4);
   await s.save(
     "guardrails",
     { origins: "https://api.target.test\nhttps://login.target.test" },
@@ -489,6 +496,7 @@ test("Every editable agent field has a native form and preserves other fields", 
       "maxActions",
       "maxCostCents",
       "maxMinutes",
+      "verificationMaxMinutes",
       "scheduleWindow",
       "intervalMinutes",
       "cronExpression",
@@ -632,11 +640,11 @@ test("Discord trimming cannot alter an unchanged task when saving the name or ro
 
 // Money fields must never silently multiply legacy cents, round a fractional cent,
 // reset another limit, or enable recurring runs.
-test("Run limits use four controls and save decimal dollars exactly", async () => {
+test("Run limits fit five controls and save decimal dollars exactly", async () => {
   const s = setup();
   const modal = agentForm("budget", s.agent).toJSON();
   assert.match(modal.custom_id, /form-budget-dollars:/);
-  assert.equal(modal.components.length, 4);
+  assert.equal(modal.components.length, 5);
   for (const [input, cents] of [
     ["0.29", 29],
     [".50", 50],

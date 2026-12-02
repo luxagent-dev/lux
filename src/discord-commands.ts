@@ -778,6 +778,7 @@ export async function executeDiscordCommand(
       cleared.every((key) =>
         [
           "providerKeyId",
+          "verificationMaxMinutes",
           "cronExpression",
           "scheduleStartAt",
           "scheduleEndAt",

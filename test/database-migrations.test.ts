@@ -25,10 +25,11 @@ test(
       max: 1,
       statement_timeout: 800,
     });
+    const pendingUrl = new URL(db.url);
+    pendingUrl.searchParams.set("options", `-c search_path=${schema}`);
     const pending = new Pool({
-      connectionString: db.url,
+      connectionString: pendingUrl.toString(),
       max: 2,
-      options: `-c search_path=${schema}`,
     });
     const results: object[] = [];
     try {

@@ -339,6 +339,16 @@ export function agentForm(
           true,
           COST_LIMIT_NOTICE,
         ),
+        discordField(
+          "verificationMinutes",
+          "Verification time (minutes)",
+          agent.verificationMaxMinutes === undefined
+            ? ""
+            : String(agent.verificationMaxMinutes),
+          4,
+          false,
+          "Uses the account default when empty.",
+        ),
       );
   } else if (section === "rule") {
     ensure(
@@ -697,6 +707,13 @@ export function agentFormCommand(
           : section === "budget"
             ? {
                 maxMinutes: number("minutes", 1, MAX_RUN_MINUTES),
+                ...(get("verificationMinutes") === undefined
+                  ? {}
+                  : {
+                      verificationMaxMinutes: get("verificationMinutes").trim()
+                        ? number("verificationMinutes", 1, MAX_RUN_MINUTES)
+                        : null,
+                    }),
                 maxActions: number("actions", 5, 1000),
                 maxFindings: number("findings", 1, 50),
                 maxCostCents:
