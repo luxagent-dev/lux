@@ -1,9 +1,5 @@
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
-import {
-  IconLinkOutline18 as LinkIcon,
-  IconClipboardOutline18 as CopyIcon,
-  IconInboxArrowDownOutline18 as DownloadIcon,
-} from "nucleo-ui-essential-outline-18";
+import { LinkIcon, CopyIcon, DownloadIcon } from "./icons.tsx";
 import type { Finding } from "../src/domain.ts";
 import { ControlTooltip } from "./ui.tsx";
 import { reproductionSteps } from "../src/finding-steps.ts";
@@ -83,7 +79,7 @@ export function FindingReportActions({
           <Button
             variant="ghost"
             className="finding-report-action"
-            icon={<LinkIcon strokeWidth={1} />}
+            icon={<LinkIcon />}
             aria-label="Copy link"
             onClick={() =>
               void navigator.clipboard.writeText(url.href).then(
@@ -100,7 +96,7 @@ export function FindingReportActions({
         <Button
           variant="ghost"
           className="finding-report-action"
-          icon={<CopyIcon strokeWidth={1} />}
+          icon={<CopyIcon />}
           aria-label="Copy report"
           onClick={() => void copyFindingReport(finding, notify)}
         >
@@ -111,7 +107,7 @@ export function FindingReportActions({
         <LinkButton
           variant="ghost"
           className="finding-report-action"
-          icon={<DownloadIcon strokeWidth={1} />}
+          icon={<DownloadIcon />}
           aria-label="Download report"
           href={`/api/findings/${finding.id}/report`}
         >

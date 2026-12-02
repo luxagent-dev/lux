@@ -1,3 +1,4 @@
+import { PauseIcon } from "./icons.tsx";
 import { useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -11,7 +12,6 @@ import { runCostLimit } from "../src/run-limits.ts";
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 export function PauseButton({ onClick }: { onClick: () => void }) {
-  // Nucleo UI Media Pause, unmodified 2x asset: nucleoapp.com/icon/media-pause.
   return (
     <ControlTooltip label="Pause">
       <Button
@@ -20,15 +20,7 @@ export function PauseButton({ onClick }: { onClick: () => void }) {
         className="run-pause-button"
         aria-label="Pause"
         onClick={onClick}
-        icon={
-          <img
-            className="run-pause-icon"
-            src="/pause-nucleo.png"
-            width="18"
-            height="18"
-            alt=""
-          />
-        }
+        icon={<PauseIcon />}
       />
     </ControlTooltip>
   );

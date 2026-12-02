@@ -10,10 +10,10 @@ import {
   type ReactNode,
 } from "react";
 import {
-  IconChevronDownOutline18 as Down,
-  IconChevronRightOutline18 as Right,
-  IconVideoOutline18 as Video,
-} from "nucleo-ui-essential-outline-18";
+  DownIcon as Down,
+  NextIcon as Right,
+  VideoIcon as Video,
+} from "./icons.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { failureSurface, findingReviewLabel } from "../src/finding-reading.ts";
 import type { FindingQueue, RequestFn } from "./model.ts";
@@ -223,7 +223,7 @@ export function FindingReports({
           open={expanded || key === groups.keys().next().value}
         >
           <summary>
-            <Down strokeWidth={1} />
+            <Down />
             <DayHeading>{group.label}</DayHeading>
             <span>{group.items.length}</span>
           </summary>
@@ -312,11 +312,7 @@ export function FindingReports({
                           reproductionTrigger.current = event.currentTarget;
                           setViewer({ state: "loading", id: item.id });
                         }}
-                        icon={
-                          item.hasRecording ? (
-                            <Video strokeWidth={1} />
-                          ) : undefined
-                        }
+                        icon={item.hasRecording ? <Video /> : undefined}
                       >
                         {item.hasRecording
                           ? "Watch reproduction"
@@ -329,7 +325,7 @@ export function FindingReports({
                         href={`#finding/${item.id}`}
                       >
                         {findingReviewLabel(item)}
-                        <Right strokeWidth={1} />
+                        <Right />
                       </a>
                     </div>
                   </div>

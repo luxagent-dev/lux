@@ -5,8 +5,8 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Link } from "@cloudflare/kumo/components/link";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
-import { IconInboxArrowDownOutline18 as DownloadIcon } from "nucleo-ui-essential-outline-18";
+import { Collapsible } from "./ui.tsx";
+import { DownloadIcon } from "./icons.tsx";
 import { describeTrace, traceContent } from "./trace-model.ts";
 import { date } from "./model.ts";
 import { Disclosure } from "./ui.tsx";
@@ -282,7 +282,7 @@ export function TraceView({
           className="trace-icon-action"
           aria-label="Export trace"
           title="Export trace"
-          icon={<DownloadIcon size={16} strokeWidth={1} aria-hidden="true" />}
+          icon={<DownloadIcon size={16} aria-hidden="true" />}
         >
           <span className="trace-touch-label">Export trace</span>
         </LinkButton>

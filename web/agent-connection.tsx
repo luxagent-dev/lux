@@ -4,13 +4,13 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import {
-  IconWindowPointerOutline18 as AppIcon,
-  IconFiles2Outline18 as FilesIcon,
-  IconHalfDottedCirclePlayOutline18 as RunIcon,
-  IconSlidersOutline18 as AccessIcon,
-  IconClipboardOutline18 as CopyIcon,
-  IconCheckOutline18 as CheckIcon,
-} from "nucleo-ui-essential-outline-18";
+  AppIcon,
+  FilesIcon,
+  PlayIcon as RunIcon,
+  SettingsIcon as AccessIcon,
+  CopyIcon,
+  CheckIcon,
+} from "./icons.tsx";
 import { permissionLabels } from "../src/customer-permissions.ts";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
 import { date, type RequestFn } from "./model.ts";
@@ -98,7 +98,7 @@ export function OAuthConsent({
         <header className="consent-header">
           <div className="consent-relationship" aria-hidden="true">
             <div className="consent-app-tile">
-              <AppIcon strokeWidth={1} />
+              <AppIcon />
             </div>
             <div className="consent-connection-line">
               <span />
@@ -121,7 +121,6 @@ export function OAuthConsent({
                 <li key={id}>
                   <Icon
                     className="consent-permission-icon"
-                    strokeWidth={1}
                     aria-hidden="true"
                   />
                   <div>
@@ -295,9 +294,9 @@ export function AgentConnectionDialog({
                   onClick={() => void copyAddress()}
                 >
                   {copied ? (
-                    <CheckIcon strokeWidth={1} aria-hidden="true" />
+                    <CheckIcon aria-hidden="true" />
                   ) : (
-                    <CopyIcon strokeWidth={1} aria-hidden="true" />
+                    <CopyIcon aria-hidden="true" />
                   )}
                 </Button>
               </ControlTooltip>

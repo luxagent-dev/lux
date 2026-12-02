@@ -14,14 +14,11 @@ import {
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Collapsible } from "./ui.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
-import {
-  IconPlusOutline18 as PlusIcon,
-  IconTrashOutline18 as TrashIcon,
-} from "nucleo-ui-essential-outline-18";
+import { PlusIcon, TrashIcon } from "./icons.tsx";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import type {
