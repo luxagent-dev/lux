@@ -3971,11 +3971,17 @@ ol.reproduction-steps li {
 
 .run-activity-modes {
   margin-top: 16px;
+  width: fit-content;
+  max-width: 100%;
 }
 .run-activity-modes [role="tablist"] {
   display: flex;
   width: fit-content;
+  max-width: 100%;
   gap: 8px;
+}
+.run-activity-modes [role="tab"] {
+  padding-inline: 12px;
 }
 
 .run-trace .evidence-filters {
