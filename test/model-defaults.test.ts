@@ -69,7 +69,7 @@ test(
         (
           await request("PUT", "/account/launch-defaults", {
             model: "gpt-6-luna",
-            execution: "local_worker",
+            execution: "openai_hosted",
             maxMinutes: 7,
             maxCostCents: 25,
           })
@@ -88,7 +88,7 @@ test(
         await (await request("GET", "/account/launch-defaults")).json(),
         {
           model: "claude-sonnet-5-5",
-          execution: "local_worker",
+          execution: "openai_hosted",
           maxMinutes: 7,
           maxCostCents: 25,
         },
@@ -104,7 +104,7 @@ test(
         await (await request("GET", "/account/launch-defaults")).json(),
         {
           model: "gemini-4-hydrogen",
-          execution: "local_worker",
+          execution: "openai_hosted",
           maxMinutes: 9,
           maxCostCents: 25,
         },
@@ -146,7 +146,7 @@ test(
         await request("GET", "/account/launch-defaults")
       ).json();
       assert.deepEqual(saved, {
-        execution: "local_worker",
+        execution: "openai_hosted",
         maxMinutes: 9,
         maxCostCents: 25,
       });

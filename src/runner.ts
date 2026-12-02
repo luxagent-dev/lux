@@ -1,4 +1,4 @@
-import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
+import { prepareVerification } from "./verification.ts";
 import { toolCallPhase } from "./tools.ts";
 import type { NativeFixPreparation } from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
@@ -46,7 +46,7 @@ import type {
   Resource,
   PaymentMethod,
 } from "./domain.ts";
-import { prepareFix, matchingFixEvidence } from "./fix-check.ts";
+import { matchingFixEvidence } from "./fix-check.ts";
 import type { FixPreparation } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
 import { modelPrice } from "./models.ts";
@@ -104,11 +104,7 @@ export class Runner {
     this.executor = new Executor(store);
   }
   async startFix(findingId: string): Promise<Run> {
-    const finding = await this.store.get("finding", findingId);
-    const source = await this.store.get("run", finding.runId);
-    const fix = nativeExecution(source)
-      ? await prepareNativeFix(this.store, findingId)
-      : await prepareFix(this.store, findingId);
+    const fix = await prepareVerification(this.store, findingId);
     return this.startRun(fix.snapshot.agent.id, false, fix);
   }
   async startRun(

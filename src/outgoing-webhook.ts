@@ -1,4 +1,5 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
+import { findingSnoozedUntil } from "./finding-snooze.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -431,6 +432,7 @@ export async function queueReportedFinding(
   )
     return;
   const saved = await store.get("finding", finding.id);
+  if (await findingSnoozedUntil(store, saved)) return;
   const run = await store.get("run", saved.runId);
   const notify =
     !run.snapshot.agent.notificationEvents ||
@@ -951,6 +953,14 @@ export async function deliverPendingWebhooks(
       let summary: string;
       if (delivery.finding_id) {
         const finding = await store.get("finding", delivery.finding_id);
+        const snoozedUntil = await findingSnoozedUntil(store, finding);
+        if (snoozedUntil) {
+          await store.query(
+            "UPDATE lux_webhook_deliveries SET status='pending',attempts=greatest(0,attempts-1),next_attempt_at=$2,locked_at=NULL,updated_at=now() WHERE id=$1",
+            [delivery.id, snoozedUntil],
+          );
+          continue;
+        }
         ensure(
           ["confirmed", "suspected"].includes(finding.status) ||
             (finding.status === "duplicate" && finding.regressionOf),

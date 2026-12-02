@@ -198,6 +198,12 @@ export const runStartSchema = z
   );
 
 const agentFields = {
+  verificationMaxMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_RUN_MINUTES)
+    .optional(),
   providerKeyId: providerKeyIdSchema
     .nullable()
     .optional()
@@ -532,6 +538,9 @@ export const ACTIVE: RunState[] = [
   "blocked",
 ];
 export interface Run extends RecordBase {
+  budgetCents?: number;
+  budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
+  budgetResume?: { requestId: string; requestedAt: string };
   providerKeyId?: string;
   providerKeyRevision?: number;
   providerKeyName?: string;
@@ -549,6 +558,7 @@ export interface Run extends RecordBase {
   repairResult?: RepairResult;
   repairPublishing?: boolean;
   repairFeedbackAttemptedId?: number;
+  repairFeedbackCheckedAt?: number;
   agentId: string;
   source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment";
   scheduled?: boolean;
@@ -838,6 +848,7 @@ export const assertionComparisonSchema = z
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
+  snoozedUntil?: string;
   readBy?: Record<string, string>;
   verificationAutoAttemptedAt?: string;
   verificationRunId?: string;

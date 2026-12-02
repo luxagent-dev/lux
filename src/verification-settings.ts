@@ -1,6 +1,39 @@
+import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import { z } from "zod";
 import type { Storage } from "./storage.ts";
 import type { Agent, Project } from "./domain.ts";
+
+export const verificationMinutesSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(MAX_RUN_MINUTES);
+export const agentVerificationDefaultSchema = z
+  .object({ maxMinutes: verificationMinutesSchema.nullable() })
+  .strict();
+export async function agentVerificationDefault(
+  store: Storage,
+  agentId: string,
+  accountMaxMinutes?: number,
+) {
+  const agent = await store.get("agent", agentId);
+  return {
+    maxMinutes: agent.verificationMaxMinutes ?? null,
+    accountMaxMinutes: accountMaxMinutes ?? null,
+    effectiveMaxMinutes:
+      agent.verificationMaxMinutes ?? accountMaxMinutes ?? agent.maxMinutes,
+  };
+}
+export async function saveAgentVerificationDefault(
+  store: Storage,
+  agentId: string,
+  raw: unknown,
+) {
+  const { maxMinutes } = agentVerificationDefaultSchema.parse(raw);
+  await store.update("agent", agentId, {
+    verificationMaxMinutes: maxMinutes ?? undefined,
+  });
+}
 
 export const verificationSettingsSchema = z
   .object({
@@ -51,7 +84,7 @@ export function verificationLimits(agent: Agent, project: Project) {
     project.verificationSettings || {},
   );
   return {
-    maxMinutes: Math.min(agent.maxMinutes, 3),
+    maxMinutes: agent.maxMinutes,
     maxActions: Math.min(agent.maxActions, 50),
     maxCostCents: Math.min(
       agent.maxCostCents || settings.maxCostCents,

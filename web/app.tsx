@@ -1,4 +1,8 @@
 "use client";
+import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
+import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
+import { FindingSnoozeDialog } from "./finding-snooze.tsx";
+import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
 
 import {
   VerifyFinding,
@@ -31,7 +35,7 @@ import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
 import {
-  CopyLinkButton,
+  FindingReportActions,
   ExternalLink,
   urlLabel,
   webUrl,
@@ -268,8 +272,10 @@ export function Dashboard({
     (message: string) => setNoticeState({ message, variant: "error" }),
     [],
   );
-  const notify = (message: string) =>
-    setNoticeState({ message, variant: "default" });
+  const notify = useCallback(
+    (message: string) => setNoticeState({ message, variant: "default" }),
+    [],
+  );
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [projectFilter, setProjectFilter] = useState("");
@@ -403,6 +409,8 @@ export function Dashboard({
 
   const refresh = useCallback(
     (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
+      // Queued -> workspace read -> current route read -> settled.
+      // Navigation skips obsolete route reads; workspace updates still publish.
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
         try {
@@ -417,20 +425,27 @@ export function Dashboard({
           if (!("unchanged" in next)) {
             stateRevision.current = next.revision;
             csrf.current = next.csrf;
-            if (route.name === "agent" && !stateOnly) {
+            if (
+              route.name === "agent" &&
+              !stateOnly &&
+              routeRef.current === route
+            ) {
               const agent = await request<Agent>(`/api/agents/${route.id}`);
-              const project = await request<State["projects"][number]>(
-                `/api/projects/${agent.projectId}`,
-              );
-              if (routeRef.current !== route) return;
-              next.agents = [
-                ...next.agents.filter((item) => item.id !== agent.id),
-                agent,
-              ];
-              next.projects = [
-                ...next.projects.filter((item) => item.id !== project.id),
-                project,
-              ];
+              if (routeRef.current === route) {
+                const project = await request<State["projects"][number]>(
+                  `/api/projects/${agent.projectId}`,
+                );
+                if (routeRef.current === route) {
+                  next.agents = [
+                    ...next.agents.filter((item) => item.id !== agent.id),
+                    agent,
+                  ];
+                  next.projects = [
+                    ...next.projects.filter((item) => item.id !== project.id),
+                    project,
+                  ];
+                }
+              }
             }
             // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
             setState(next);
@@ -460,6 +475,7 @@ export function Dashboard({
               const version = await request<{ revision: string }>(
                 `/api/runs/${route.id}/revision`,
               );
+              if (routeRef.current !== route) return;
               const nextDetail = await request<Detail>(`/api/runs/${route.id}`);
               if (routeRef.current !== route) return;
               runRevision.current = { id: route.id, value: version.revision };
@@ -610,7 +626,7 @@ export function Dashboard({
     const interval = window.setInterval(poll, 30000);
     const visible = () => {
       if (document.visibilityState === "visible" && !loading.current)
-        void refresh(false, !["finding", "run"].includes(route.name), false);
+        void refresh(false, !["finding", "run"].includes(route.name), true);
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
@@ -2145,6 +2161,7 @@ function AgentView({
             agentId={id}
             request={request}
             revision={state.revision}
+            latestRunId={state.bounded ? undefined : runs[0]?.id || null}
           />
           {state.bounded ? (
             <PagedHistory<RunSummary>
@@ -2278,7 +2295,11 @@ function AgentView({
               </Disclosure>
             ) : null}
           </section>
-          <VerificationSettings projectId={agent.projectId} request={request} />
+          <VerificationSettings
+            projectId={agent.projectId}
+            agentId={agent.id}
+            request={request}
+          />
           <DeferredContent>
             <Repairs
               key={fixesRevision}
@@ -2535,17 +2556,14 @@ function BugFeedEmpty({
   );
 }
 
-// The affected page: project, then a link to the exact URL and a copy control.
+// The affected page: project, then a link to the exact web address.
 function FindingLocation({
   finding,
-  origin,
-  notify,
+  url,
 }: {
   finding: { projectName?: string; surface: string };
-  origin?: string;
-  notify: (message: string) => void;
+  url?: URL;
 }) {
-  const url = webUrl(finding.surface, origin);
   const label = url
     ? urlLabel(url)
     : finding.surface.split(/[?#]/)[0] || finding.surface;
@@ -2559,7 +2577,6 @@ function FindingLocation({
         {prefix}
         {url ? <ExternalLink href={url.href}>{label}</ExternalLink> : label}
       </p>
-      {url ? <CopyLinkButton url={url.href} notify={notify} /> : null}
     </div>
   );
 }
@@ -2611,6 +2628,8 @@ function FindingView({
   const runDetail =
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [linearOpen, setLinearOpen] = useState(false);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [githubIssueOpen, setGithubIssueOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const closeActions = () => {
@@ -2673,82 +2692,105 @@ function FindingView({
         : member.email || member.userId,
     ]),
   );
+  const surfaceUrl = webUrl(
+    finding.surface,
+    state.projects.find((project) => project.id === finding.projectId)?.origin,
+  );
+  const canSnooze =
+    workflow.find((item) => item.key === (finding.queueState || "triage"))
+      ?.category === "open";
+  const hasMoreActions = canSnooze || finding.status === "confirmed";
   return (
     <div className="finding-queue-detail">
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
-          <div>
-            <FindingLocation
-              finding={finding}
-              origin={
-                state.projects.find(
-                  (project) => project.id === finding.projectId,
-                )?.origin
-              }
-              notify={notify}
-            />
-          </div>
-          <Collapsible.Root
-            className="finding-action-menu"
-            open={actionsOpen}
-            onOpenChange={setActionsOpen}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && actionsOpen) {
-                event.preventDefault();
-                closeActions();
-              }
-            }}
-          >
-            <Collapsible.Trigger
-              render={<Button variant="secondary" ref={actionsTrigger} />}
-            >
-              Actions
-            </Collapsible.Trigger>
-            <Collapsible.Panel
-              className="finding-action-list"
-              role="group"
-              aria-label="Finding actions"
-            >
-              <Button
-                variant="ghost"
-                onClick={() => {
+          <FindingLocation finding={finding} url={surfaceUrl} />
+          <FindingReportActions
+            finding={finding}
+            url={surfaceUrl}
+            notify={notify}
+          />
+          {hasMoreActions ? (
+            <Collapsible.Root
+              className="finding-action-menu"
+              open={actionsOpen}
+              onOpenChange={setActionsOpen}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && actionsOpen) {
+                  event.preventDefault();
                   closeActions();
-                  void copyFindingReport(finding, notify);
-                }}
+                }
+              }}
+            >
+              <Collapsible.Trigger
+                render={
+                  <Button
+                    variant="secondary"
+                    className="finding-more-trigger"
+                    aria-label="More finding actions"
+                    ref={actionsTrigger}
+                  />
+                }
               >
-                Copy bug report
-              </Button>
-              <LinkButton
-                variant="ghost"
-                href={`/api/findings/${finding.id}/report`}
-                onClick={closeActions}
+                More
+              </Collapsible.Trigger>
+              <Collapsible.Panel
+                className="finding-action-list"
+                role="group"
+                aria-label="Finding actions"
               >
-                Download report
-              </LinkButton>
-              {finding.status === "confirmed" ? (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    closeActions();
-                    setLinearOpen(true);
-                  }}
-                >
-                  Linear issue
-                </Button>
-              ) : null}
-              {canVerify &&
-              ["confirmed", "suspected"].includes(finding.status) ? (
-                <FindingResolution
-                  finding={finding}
-                  state={state}
-                  request={request}
-                  act={act}
-                  closeActions={closeActions}
-                />
-              ) : null}
-            </Collapsible.Panel>
-          </Collapsible.Root>
+                {canSnooze ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setSnoozeOpen(true);
+                    }}
+                  >
+                    Snooze finding
+                  </Button>
+                ) : null}
+                {finding.status === "confirmed" && !finding.duplicateOf ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setGithubIssueOpen(true);
+                    }}
+                  >
+                    GitHub issue
+                  </Button>
+                ) : null}
+                {finding.status === "confirmed" ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setLinearOpen(true);
+                    }}
+                  >
+                    Linear issue
+                  </Button>
+                ) : null}
+                {canVerify &&
+                ["confirmed", "suspected"].includes(finding.status) ? (
+                  <FindingResolution
+                    finding={finding}
+                    state={state}
+                    request={request}
+                    act={act}
+                    closeActions={closeActions}
+                  />
+                ) : null}
+              </Collapsible.Panel>
+            </Collapsible.Root>
+          ) : null}
         </header>
+        {isFindingSnoozed(finding) ? (
+          <p className="finding-snooze-until">
+            Snoozed until {date(finding.snoozedUntil!)}.
+          </p>
+        ) : null}
         <FindingContent
           finding={finding}
           evidence={runDetail?.evidence}
@@ -2808,6 +2850,28 @@ function FindingView({
             evidence={runDetail.evidence}
             request={request}
             refresh={() => refresh(true)}
+          />
+        ) : null}
+        {githubIssueOpen ? (
+          <FindingGithubIssueDialog
+            key={finding.id}
+            id={finding.id}
+            request={request}
+            close={() => {
+              setGithubIssueOpen(false);
+              requestAnimationFrame(() => actionsTrigger.current?.focus());
+            }}
+          />
+        ) : null}
+        {snoozeOpen ? (
+          <FindingSnoozeDialog
+            finding={finding}
+            request={request}
+            saved={() => refresh(true)}
+            close={() => {
+              setSnoozeOpen(false);
+              requestAnimationFrame(() => actionsTrigger.current?.focus());
+            }}
           />
         ) : null}
         {linearOpen && finding.status === "confirmed" ? (
@@ -2894,8 +2958,11 @@ function FindingView({
                 activity.map((event) => (
                   <div className="queue-activity-row" key={event.id}>
                     <span>
-                      {event.kind.replaceAll("_", " ")}:{" "}
-                      {String(event.toValue ?? "cleared")}
+                      {event.kind === "snoozedUntil"
+                        ? event.toValue
+                          ? `Snoozed until ${date(String(event.toValue))}`
+                          : "Snooze ended"
+                        : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
                     </span>
                     <span className="sub">
                       {event.reason || event.actor || event.actorUserId} ·{" "}
@@ -3255,6 +3322,12 @@ function RunView(
   const setDisclosure = (name: string, open: boolean) =>
     setDisclosures((current) => ({ ...current, [name]: open }));
   const terminal = runFinished(run);
+  const showBudgetRecovery =
+    (!!run.budgetPause &&
+      (run.state === "paused" ||
+        Date.parse(run.budgetPause.expiresAt) <= Date.now())) ||
+    (!!run.budgetCents &&
+      ["queued", "running", "verifying", "pausing"].includes(run.state));
   const confirmedCount = detail.findings.filter(
     (finding) => finding.status === "confirmed",
   ).length;
@@ -3266,18 +3339,18 @@ function RunView(
       ? run.snapshot.agent.regression
         ? `Regression ${regressionOutcome(run)}`
         : run.fixResult?.status === "fixed"
-          ? "Fix verified"
+          ? "Not reproduced"
           : run.fixResult?.status === "still_failing"
             ? "Bug still reproduces"
             : run.state === "failed"
-              ? "Fix check failed"
+              ? "Verification inconclusive"
               : run.state === "blocked"
-                ? "Fix check blocked"
+                ? "Verification inconclusive"
                 : run.state === "paused"
-                  ? "Fix check paused"
+                  ? "Verification paused"
                   : terminalRun(run.state)
-                    ? "Fix check completed"
-                    : "Checking the fix"
+                    ? "Verification inconclusive"
+                    : "Verifying the finding"
       : confirmedCount
         ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
         : run.state === "completed" && unconfirmedCount
@@ -3339,10 +3412,12 @@ function RunView(
     <>
       <div className="detail-head">
         <div>
-          <div className="run-outcome-heading">
-            <h2>{outcome}</h2>
-            <StatusBadge value={run.state} />
-          </div>
+          {!showBudgetRecovery ? (
+            <div className="run-outcome-heading">
+              <h2>{outcome}</h2>
+              <StatusBadge value={run.state} />
+            </div>
+          ) : null}
           <p className="run-target">{run.snapshot.project.origin}</p>
           {run.snapshot.agent.mode === "vanilla" && !detail.cost ? (
             <p>
@@ -3402,12 +3477,10 @@ function RunView(
           detail.evidenceExpired ? (
             <p className="hint">Evidence expired. Start a new run.</p>
           ) : null}
-          {canPause ? (
-            <Button variant="secondary" onClick={() => void control("pause")}>
-              Pause
-            </Button>
+          {canPause && !showBudgetRecovery ? (
+            <PauseButton onClick={() => void control("pause")} />
           ) : null}
-          {canResume ? (
+          {canResume && !run.budgetPause ? (
             <Button
               variant="secondary"
               disabled={Boolean(resumeBlocker)}
@@ -3473,7 +3546,7 @@ function RunView(
           />
         </DeferredContent>
       ) : null}
-      {run.error ||
+      {(!showBudgetRecovery && run.error) ||
       run.state === "blocked" ||
       (run.state === "paused" && resumeBlocker) ? (
         <section
@@ -3523,7 +3596,16 @@ function RunView(
           .
         </p>
       ) : null}
-      {detail.cost ? (
+      {showBudgetRecovery ? (
+        <RunBudgetRecovery
+          run={run}
+          cost={detail.cost}
+          request={request}
+          refresh={() => refresh()}
+          control={control}
+          startNew={() => start(run.agentId)}
+        />
+      ) : detail.cost ? (
         <RunCostSummary
           cost={detail.cost}
           open={disclosures.cost || false}
@@ -4270,29 +4352,6 @@ function RunCleanup({
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
   );
-}
-
-function copyFindingReport(
-  finding: Finding,
-  notify: (message: string) => void,
-) {
-  return navigator.clipboard
-    .writeText(
-      [
-        finding.title,
-        finding.impact ? `Impact: ${finding.impact}` : "",
-        `Expected: ${finding.expected}`,
-        `Actual: ${finding.actual}`,
-        `Surface: ${finding.surface}`,
-        `Steps: ${finding.steps}`,
-        finding.suggestedFix ? `Suggested fix: ${finding.suggestedFix}` : "",
-        `Verification: ${finding.verification || "Pending"}`,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-    )
-    .then(() => notify("Bug report copied."))
-    .catch(() => notify("The browser did not permit clipboard access."));
 }
 
 function FindingAttachments({

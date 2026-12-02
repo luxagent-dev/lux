@@ -39,9 +39,9 @@ test("browser scheduling starts the measured longest file first", async () => {
     await symlink(resolve("node_modules"), join(directory, "node_modules"));
     await writeFile(join(directory, "package.json"), '{"type":"module"}');
     const files = [
-      "test/product-contract-browser.ts",
-      "test/payment-choice-browser.ts",
-      "test/review-browser.ts",
+      "test/browser-check.ts",
+      "test/token-dialog-browser.ts",
+      "test/run-review-browser.ts",
     ];
     for (const file of files)
       await writeFile(
@@ -72,7 +72,7 @@ test("browser scheduling starts the measured longest file first", async () => {
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.equal(actual[0], "test/review-browser.ts");
+    assert.equal(actual[0], "test/run-review-browser.ts");
     assert.deepEqual(actual, result.executionOrder);
     assert.deepEqual([...actual].sort(), [...files].sort());
     assert(result.passed);

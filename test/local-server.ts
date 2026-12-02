@@ -1,9 +1,18 @@
+import { prepareVerification } from "../src/verification.ts";
+import {
+  agentVerificationDefault,
+  saveAgentVerificationDefault,
+  verificationMinutesSchema,
+} from "../src/verification-settings.ts";
+import {
+  launchDefaultsSchema,
+  launchDefaultsPatchSchema,
+} from "../src/launch-defaults.ts";
 import {
   verificationStatus,
   saveVerificationSettings,
 } from "../src/verification-settings.ts";
-import { prepareNativeFix, nativeExecution } from "../src/native-execution.ts";
-import { fixReview, prepareFix } from "../src/fix-check.ts";
+import { fixReview } from "../src/fix-check.ts";
 import { verifyFixInputSchema } from "../src/customer-inputs.ts";
 import { projectSite, siteHost } from "../src/site.ts";
 import { organizeAgent } from "../src/agent-organization.ts";
@@ -106,6 +115,7 @@ export async function createLux(
   const runner = new Runner(store, new AgentsAPI(process.env.OPENAI_API_KEY));
   const csrf = randomBytes(32).toString("base64url");
   let origin = "";
+  let accountDefaults: { verificationMaxMinutes?: number } = {};
   function historyResult(raw: unknown) {
     const selection = historySelection("local-test", raw);
     const { input, position } = selection;
@@ -566,19 +576,71 @@ export async function createLux(
           /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
         )?.[1];
         if (fixFinding && ["GET", "POST"].includes(request.method || "")) {
-          const finding = store.get("finding", fixFinding);
-          const source = store.get("run", finding.runId);
-          const prepared = await (nativeExecution(source)
-            ? prepareNativeFix(store, fixFinding)
-            : prepareFix(store, fixFinding));
+          const input =
+            request.method === "POST"
+              ? verifyFixInputSchema.parse(await body(request))
+              : {};
+          const minutes = new URL(request.url || "/", origin).searchParams.get(
+            "maxMinutes",
+          );
+          const prepared = await prepareVerification(
+            store,
+            fixFinding,
+            accountDefaults,
+            request.method === "POST"
+              ? input.maxMinutes
+              : minutes === null
+                ? undefined
+                : verificationMinutesSchema.parse(Number(minutes)),
+          );
           if (request.method === "GET")
             return send(response, 200, fixReview(prepared));
-          const input = verifyFixInputSchema.parse(await body(request));
           fixReview(prepared, input.revision);
           return send(
             response,
             201,
             await runner.startRun(prepared.snapshot.agent.id, false, prepared),
+          );
+        }
+        if (path === "/api/account/launch-defaults") {
+          if (request.method === "GET")
+            return send(response, 200, accountDefaults);
+          const input = (
+            request.method === "PUT"
+              ? launchDefaultsSchema
+              : launchDefaultsPatchSchema
+          ).parse(await body(request));
+          accountDefaults = launchDefaultsSchema.parse(
+            Object.fromEntries(
+              Object.entries({
+                ...(request.method === "PATCH" ? accountDefaults : {}),
+                ...input,
+              }).filter(([, value]) => value !== null),
+            ),
+          );
+          return send(response, 200, accountDefaults);
+        }
+        const verificationAgent = path.match(
+          /^\/api\/agents\/([a-f0-9-]{36})\/verification-defaults$/,
+        )?.[1];
+        if (
+          verificationAgent &&
+          ["GET", "PUT"].includes(request.method || "")
+        ) {
+          if (request.method === "PUT")
+            await saveAgentVerificationDefault(
+              store,
+              verificationAgent,
+              await body(request),
+            );
+          return send(
+            response,
+            200,
+            await agentVerificationDefault(
+              store,
+              verificationAgent,
+              accountDefaults.verificationMaxMinutes,
+            ),
           );
         }
         const verificationProject = path.match(
@@ -931,6 +993,7 @@ export async function createLux(
       const files: Record<string, [string, string]> = {
         "/": ["web/index.html", "text/html"],
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
+        "/pause-nucleo.png": ["public/pause-nucleo.png", "image/png"],
         "/style.css": ["web/style.css", "text/css"],
         "/app.js": ["dist/web/app.js", "text/javascript"],
         "/logo.png": ["public/logo.png", "image/png"],

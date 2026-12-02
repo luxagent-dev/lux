@@ -1,17 +1,24 @@
+import { UserError } from "../../../src/domain.ts";
 import { sessionRequest } from "../../../src/customer-requests";
 import { after } from "next/server";
 import { flushTelemetry } from "../../../src/observability";
 import { auth, currentUser } from "@clerk/nextjs/server";
-import { hostedAPI, failure } from "../../../src/hosted-api";
+import {
+  hostedAPI,
+  failure,
+  requestDiagnostics,
+} from "../../../src/hosted-api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-async function handle(request: Request) {
+function handle(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
+}
+async function execute(request: Request) {
   after(flushTelemetry);
   try {
     const { userId } = await auth();
-    if (!userId)
-      return Response.json({ error: "Sign in to continue." }, { status: 401 });
+    if (!userId) return failure(new UserError("Sign in to continue.", 401));
     const path = new URL(request.url).pathname;
     const needsUser =
       path === "/api/findings/team/invites/accept" ||

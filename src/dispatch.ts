@@ -1,6 +1,6 @@
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import { recordReconciliation } from "./operation-backlog.ts";
-import { log } from "./operational-logs.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
 import {
   enqueueAutomaticRepairs,
@@ -10,6 +10,7 @@ import { runCostLimit } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore } from "./postgres.ts";
+import { withDatabaseClient } from "./database-client.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { AgentsAPI } from "./provider.ts";
@@ -113,38 +114,32 @@ async function dispatchLocked(
   injectedAPI?: AgentsAPI,
   startWork = true,
 ) {
-  const client = await database().connect();
-  try {
-    // A transaction pins the backend when the database URL uses transaction pooling.
-    await client.query("BEGIN");
-    const locked = (
-      await client.query(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended('lux-dispatch',0)) AS locked",
-      )
-    ).rows[0].locked;
-    if (!locked) return { processed: 0 };
-    // ponytail: one dispatcher at a time; use per-run leases if reconciliation throughput requires it.
-    // Read jobs only after acquiring the lock, so old cleanup cannot retire a continuation.
-    const health = new PostgresStore("__operations__");
-    await recordReconciliation(health, "started");
+  return withDatabaseClient(database(), async (client) => {
     try {
-      const result = await dispatchCurrent(host, injectedAPI, startWork);
-      await recordReconciliation(health, "completed");
-      return result;
-    } catch (error) {
-      await recordReconciliation(health, "failed");
-      throw error;
-    }
-  } finally {
-    try {
+      // A transaction pins the backend when the database URL uses transaction pooling.
+      await client.query("BEGIN");
+      const locked = (
+        await client.query(
+          "SELECT pg_try_advisory_xact_lock(hashtextextended('lux-dispatch',0)) AS locked",
+        )
+      ).rows[0].locked;
+      if (!locked) return { processed: 0 };
+      // ponytail: one dispatcher at a time; use per-run leases if reconciliation throughput requires it.
+      // Read jobs only after acquiring the lock, so old cleanup cannot retire a continuation.
+      const health = new PostgresStore("__operations__");
+      await recordReconciliation(health, "started");
+      try {
+        const result = await dispatchCurrent(host, injectedAPI, startWork);
+        await recordReconciliation(health, "completed");
+        return result;
+      } catch (error) {
+        await recordReconciliation(health, "failed");
+        throw error;
+      }
+    } finally {
       await client.query("ROLLBACK");
-    } catch (error) {
-      client.release(true);
-      // oxlint-disable-next-line no-unsafe-finally -- A failed rollback must reject and discard the connection.
-      throw error;
     }
-    client.release();
-  }
+  });
 }
 
 async function dispatchCurrent(
@@ -212,7 +207,7 @@ async function dispatchCurrent(
       try {
         const repairStore = new PostgresStore(row.owner);
         await enqueueAutomaticRepairs(repairStore);
-        await enqueueRepairFeedback(repairStore);
+        await enqueueRepairFeedback(repairStore, started + 10000);
       } catch (error) {
         log.error("Automatic fix admission needs review.", error);
       }
@@ -570,7 +565,11 @@ async function dispatchCurrent(
         }
       }
       processed++;
-    } catch {
+    } catch (error) {
+      withLogContext(
+        { owner: job.owner, runId: run.id, attemptId: job.attempt_id },
+        () => log.error("Worker reconciliation failed", error),
+      );
       await store.query(
         "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1 AND attempt_id=$2",
         [run.id, job.attempt_id],

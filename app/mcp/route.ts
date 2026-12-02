@@ -3,7 +3,7 @@ import { flushTelemetry } from "../../src/observability";
 import { customerAccount } from "../../src/customer-account";
 import { customerMCP } from "../../src/customer-mcp";
 import { appOrigin, authChallenge } from "../../src/agent-oauth";
-import { failure } from "../../src/hosted-api";
+import { failure, requestDiagnostics } from "../../src/hosted-api";
 import { ensure } from "../../src/domain";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,12 +23,18 @@ function cors(request: Request, response: Response) {
   if (origin && allowedOrigin(request)) {
     response.headers.set("Access-Control-Allow-Origin", origin);
     response.headers.set("Vary", "Origin");
-    response.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate");
+    response.headers.set(
+      "Access-Control-Expose-Headers",
+      "WWW-Authenticate, X-Lux-Request-Id",
+    );
   }
   response.headers.set("Cache-Control", "no-store");
   return response;
 }
-async function handle(request: Request) {
+function handle(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
+}
+async function execute(request: Request) {
   after(flushTelemetry);
   try {
     ensure(

@@ -15,6 +15,11 @@ export type TraceCursor = {
   turnId?: string;
   turnStatus?: string;
 };
+export type RunSelection = {
+  agentId?: string;
+  projectId?: string;
+  repairOnly?: boolean;
+};
 export interface Storage {
   traceCursor(runId: string, sessionId: string): Result<TraceCursor>;
   knownFindings(
@@ -31,6 +36,7 @@ export interface Storage {
   ): Result<Records["finding"][]>;
   findingHistory(projectId: string, rootIds: string[]): Result<FindingHistory>;
   list<K extends keyof Records>(kind: K): Result<Records[K][]>;
+  listRuns(selection: RunSelection): Result<Run[]>;
   get<K extends keyof Records>(kind: K, id: string): Result<Records[K]>;
   insert<K extends keyof Records>(
     kind: K,

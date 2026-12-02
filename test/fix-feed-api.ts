@@ -489,7 +489,46 @@ try {
   assert.equal(reviewResponse.status, 200);
   const review = await reviewResponse.json();
   assert.equal(review.maxCostCents, 25);
-  assert.equal(review.maxMinutes, 3);
+  assert.equal(review.maxMinutes, 60);
+  await api("/account/launch-defaults", "PATCH", {
+    verificationMaxMinutes: 20,
+  });
+  assert.equal(
+    (await (await api(`/findings/${manualFinding.id}/verify-fix`)).json())
+      .maxMinutes,
+    20,
+  );
+  await api(`/agents/${verificationAgent.id}/verification-defaults`, "PUT", {
+    maxMinutes: 12,
+  });
+  assert.equal(
+    (await (await api(`/findings/${manualFinding.id}/verify-fix`)).json())
+      .maxMinutes,
+    12,
+  );
+  const oneCheckReview = await (
+    await api(`/findings/${manualFinding.id}/verify-fix?maxMinutes=8`)
+  ).json();
+  assert.equal(oneCheckReview.maxMinutes, 8);
+  await assert.rejects(
+    api(`/findings/${manualFinding.id}/verify-fix?maxMinutes=0`),
+  );
+  await assert.rejects(
+    api(`/agents/${verificationAgent.id}/verification-defaults`, "PUT", {
+      maxMinutes: 1441,
+    }),
+  );
+  await api(`/agents/${verificationAgent.id}/verification-defaults`, "PUT", {
+    maxMinutes: null,
+  });
+  assert.equal(
+    (
+      await (
+        await api(`/agents/${verificationAgent.id}/verification-defaults`)
+      ).json()
+    ).effectiveMaxMinutes,
+    20,
+  );
   assert.equal(
     (await store.list("run")).filter((r) => r.nativeCheck).length,
     0,
@@ -513,7 +552,7 @@ try {
     /changed/,
   );
   const freshReview = await (
-    await api(`/findings/${manualFinding.id}/verify-fix`)
+    await api(`/findings/${manualFinding.id}/verify-fix?maxMinutes=8`)
   ).json();
   await store.query(
     "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
@@ -545,11 +584,23 @@ try {
     const manual = await (
       await api(`/findings/${manualFinding.id}/verify-fix`, "POST", {
         revision: freshReview.revision,
+        maxMinutes: freshReview.maxMinutes,
       })
     ).json();
     assert(manual.nativeCheck);
+    assert.equal(manual.snapshot.agent.maxMinutes, 8);
     assert.equal(manual.snapshot.agent.maxCostCents, 20);
     assert.equal(manual.snapshot.agent.maxActions, 50);
+    await api("/account/launch-defaults", "PATCH", {
+      verificationMaxMinutes: 35,
+    });
+    assert.equal(
+      (await store.get("run", manual.id)).snapshot.agent.maxMinutes,
+      8,
+    );
+    await api("/account/launch-defaults", "PATCH", {
+      verificationMaxMinutes: 20,
+    });
     await store.update("run", manual.id, { state: "completed" });
     const automaticFinding = await makeReport(
       "Another file download returns 500",
@@ -568,6 +619,7 @@ try {
     assert.equal(checks.length, 1);
     const automatic = checks[0]!;
     assert.equal(automatic.snapshot.agent.maxCostCents, 20);
+    assert.equal(automatic.snapshot.agent.maxMinutes, 20);
     const budget = await (
       await api(`/projects/${verificationProject.id}/verification`)
     ).json();

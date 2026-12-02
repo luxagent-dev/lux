@@ -1,0 +1,56 @@
+{
+  "sourceSha": null,
+  "workflowSha": null,
+  "files": [
+    {
+      "file": ".cache/ci-cases/9f8242494f77a9dd/case.mjs",
+      "elapsedMs": 2494.403083,
+      "passed": true
+    },
+    {
+      "file": ".cache/ci-cases/14b99b061ad78514/case.mjs",
+      "elapsedMs": 2515.773709,
+      "passed": true
+    },
+    {
+      "file": ".cache/ci-cases/1598d82a287a3216/case.mjs",
+      "elapsedMs": 2549.294833,
+      "passed": true
+    },
+    {
+      "file": "test/settings-hydration-browser.ts",
+      "elapsedMs": 4911.012584,
+      "passed": true
+    },
+    {
+      "file": ".cache/ci-cases/08b6c70c84b37119/case.mjs",
+      "elapsedMs": 2504.10525,
+      "passed": true
+    },
+    {
+      "file": ".cache/ci-cases/5682e082bdf3854f/case.mjs",
+      "elapsedMs": 2546.744792,
+      "passed": true
+    },
+    {
+      "file": ".cache/ci-cases/01639858a56b3e14/case.mjs",
+      "elapsedMs": 2503.129083,
+      "passed": true
+    },
+    {
+      "file": "test/bug-feed-hydration-browser.ts",
+      "elapsedMs": 755.141666,
+      "passed": true
+    },
+    {
+      "file": ".cache/ci-cases/099568cdb78d4c11/case.mjs",
+      "elapsedMs": 2384.556666,
+      "passed": true
+    },
+    {
+      "file": ".cache/ci-cases/32e2515372ebdcb1/case.mjs",
+      "elapsedMs": 2309.610083,
+      "passed": true
+    }
+  ]
+}

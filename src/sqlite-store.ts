@@ -9,7 +9,7 @@ import { mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { ACTIVE, ensure, evidenceSummary } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
-import type { TraceCursor } from "./storage.ts";
+import type { TraceCursor, RunSelection } from "./storage.ts";
 import { canTransitionRun, runFinished } from "./run-transitions.ts";
 
 export class Store {
@@ -84,6 +84,22 @@ export class Store {
       .all(kind)
       .map((r) => JSON.parse(String(r.data)) as Records[K]);
   }
+  listRuns(selection: RunSelection): Run[] {
+    return this.db
+      .prepare(`SELECT data FROM records WHERE kind='run'
+      AND (? IS NULL OR json_extract(data,'$.agentId')=?)
+      AND (? IS NULL OR json_extract(data,'$.snapshot.project.id')=?)
+      AND (NOT ? OR json_type(data,'$.repair')='object')
+      ORDER BY rowid DESC`)
+      .all(
+        selection.agentId ?? null,
+        selection.agentId ?? null,
+        selection.projectId ?? null,
+        selection.projectId ?? null,
+        selection.repairOnly ? 1 : 0,
+      )
+      .map((row) => JSON.parse(String(row.data)) as Run);
+  }
   get<K extends keyof Records>(kind: K, id: string): Records[K] {
     const row = this.db
       .prepare("SELECT data FROM records WHERE kind=? AND id=?")
@@ -124,10 +140,12 @@ export class Store {
         Records["evidence"],
         keyof RecordBase
       >;
-      const existing = this.forRun("evidence", evidence.runId).find(
-        (item) => item.trace?.source === evidence.trace!.source,
-      );
-      if (existing) return existing as Records[K];
+      const existing = this.db
+        .prepare(
+          "SELECT id FROM records WHERE kind='evidence' AND json_extract(data,'$.runId')=? AND json_extract(data,'$.trace.source')=? ORDER BY rowid LIMIT 1",
+        )
+        .get(evidence.runId, evidence.trace!.source);
+      if (existing) return this.get(kind, String(existing.id));
     }
     const row = {
       ...data,

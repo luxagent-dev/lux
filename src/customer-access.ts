@@ -69,14 +69,18 @@ export function requiredScope(
     [
       "/history/search",
       "/findings/search",
+      "/findings/views/search",
       "/findings/team",
       "/findings/workflow",
     ].includes(path)
   )
     return "read";
   if (/\/reviews\/(?:search|repositories)$/.test(path)) return "read";
+  if (method === "POST" && /^\/findings\/[^/]+\/github-issue$/.test(path))
+    return "read";
   if (path.endsWith("/reviews/decision")) return "review";
   if (method === "GET") return "read";
+  if (/^\/findings\/views\/[^/]+$/.test(path)) return "write";
   if (path.endsWith("/account/evidence-retention") && method === "PUT")
     return "cleanup";
   if (
@@ -92,7 +96,7 @@ export function requiredScope(
   if (path.endsWith("/queued-start")) return "run";
   if (method === "DELETE" || path.endsWith("/cleanup")) return "cleanup";
   if (
-    /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$/.test(
+    /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$|\/runs\/[^/]+\/budget$/.test(
       path,
     )
   )

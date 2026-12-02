@@ -1,3 +1,4 @@
+import { prepareVerification } from "../src/verification.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -58,7 +59,44 @@ test("verification is opt-in, budgets never reset, and a focused successful repl
       false,
     );
     const prepared = await prepareNativeFix(store, finding.id);
-    assert.equal(prepared.snapshot.agent.maxMinutes, 3);
+    assert.equal(prepared.snapshot.agent.maxMinutes, 60);
+    assert.equal(
+      (
+        await prepareVerification(store, finding.id, {
+          verificationMaxMinutes: 20,
+        })
+      ).snapshot.agent.maxMinutes,
+      20,
+    );
+    store.update("agent", agent.id, { verificationMaxMinutes: 12 });
+    assert.equal(
+      (
+        await prepareVerification(store, finding.id, {
+          verificationMaxMinutes: 20,
+        })
+      ).snapshot.agent.maxMinutes,
+      12,
+    );
+    assert.equal(
+      (
+        await prepareVerification(
+          store,
+          finding.id,
+          { verificationMaxMinutes: 20 },
+          8,
+        )
+      ).snapshot.agent.maxMinutes,
+      8,
+    );
+    store.update("agent", agent.id, { verificationMaxMinutes: undefined });
+    assert.equal(
+      (
+        await prepareVerification(store, finding.id, {
+          verificationMaxMinutes: 20,
+        })
+      ).snapshot.agent.maxMinutes,
+      20,
+    );
     assert.equal(prepared.snapshot.agent.maxActions, 50);
     assert.equal(prepared.snapshot.agent.maxCostCents, 25);
     assert.equal(prepared.snapshot.agent.maxFindings, 1);

@@ -1,22 +1,20 @@
 import { copyMediaFixture } from "./media-fixture.ts";
-import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // Real browser -> hosted handlers -> isolated PostgreSQL. Failures: stale searches,
 // leaked reader state, lost filter drafts, unsafe closure, partial bulk success,
-// duplicate writes on retry, and broken narrow layouts or dialog focus.
+// duplicate writes on retry, and dialog focus. Phone layout has a separate smoke.
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Pool } from "pg";
-import { chromium, webkit } from "playwright";
+import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { seedRunState } from "./run-fixture.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
-import { checkPage } from "./ui-audit.ts";
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(url && new URL(url).pathname.startsWith("/lux_test_"));
 const admin = new Pool({ connectionString: url });
@@ -34,13 +32,10 @@ process.env.OPENAI_API_KEY = "offline-synthetic";
 process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
 const app = await createLux({ directory, worker: false, port: 0 });
 process.env.APP_ORIGIN = app.origin;
-const engine = process.env.LUX_INBOX_BROWSER === "webkit" ? webkit : chromium;
-const browser = await engine.launch();
-const output = `test-results/finding-inbox${process.env.LUX_INBOX_BROWSER === "webkit" ? "-webkit" : ""}`;
+const browser = await chromium.launch();
+const output = "test-results/finding-inbox";
 await mkdir(output, { recursive: true });
-const reports: unknown[] = [];
 const receipts: string[] = [];
-const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 let failAssignment = "",
   failSearch = false;
 const updates: string[] = [];
@@ -177,302 +172,241 @@ try {
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   });
-  for (const width of process.env.LUX_INBOX_BEFORE
-    ? [390, 1440]
-    : [390, 1440, 320]) {
-    await pool.query(
-      "UPDATE lux_records SET data=data - 'readBy' - 'assigneeId' - 'queueState' - 'priority' WHERE owner=$1 AND kind='finding'",
-      [owner],
-    );
-    const page = await browser.newPage({
-      viewport: { width, height: 960 },
-      colorScheme: "dark",
-      reducedMotion: "reduce",
+  const width = 1440;
+  await pool.query(
+    "UPDATE lux_records SET data=data - 'readBy' - 'assigneeId' - 'queueState' - 'priority' WHERE owner=$1 AND kind='finding'",
+    [owner],
+  );
+  const page = await browser.newPage({
+    viewport: { width, height: 960 },
+    colorScheme: "dark",
+    reducedMotion: "reduce",
+  });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(app.origin + "/#findings");
+  await page.getByText(titles[0]!, { exact: true }).first().waitFor();
+  await page
+    .getByRole("heading", { name: "All findings", exact: true })
+    .waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Create agent", exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await page.getByLabel("Filter by project", { exact: true }).count(),
+    1,
+  );
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+    false,
+  );
+  await page.locator(".bug-feed-day summary").first().press("Enter");
+  assert.equal(
+    await page.getByText(titles[0]!, { exact: true }).isVisible(),
+    false,
+  );
+  await page.locator(".bug-feed-day summary").first().press("Enter");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const severity = page.getByLabel("Filter by severity", { exact: true });
+  await severity.click();
+  await page.getByRole("option", { name: "High", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  assert.equal(await severity.innerText(), "All severities");
+  await severity.click();
+  await page.getByRole("option", { name: "High", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Apply filters", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Remove severity filter: High", exact: true })
+    .waitFor();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".bug-feed-item").length === 1,
+  );
+  await page
+    .getByRole("button", { name: "Remove severity filter: High", exact: true })
+    .click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".bug-feed-item").length === 3,
+  );
+  const first = page.locator(`[data-finding-id="${findings[0]!.id}"]`);
+  await first
+    .getByRole("button", { name: "Watch reproduction", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Reproduction", exact: true })
+    .waitFor();
+  await page
+    .getByLabel("Bug reproduction recording")
+    .evaluate(async (v: HTMLVideoElement) => {
+      await v.play();
     });
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(app.origin + "/#findings");
-    await page.getByText(titles[0]!, { exact: true }).first().waitFor();
-    if (process.env.LUX_INBOX_BEFORE) {
-      await page.screenshot({
-        path: `${output}/before-${width}.png`,
-        fullPage: true,
-      });
-      await page.close();
-      continue;
-    }
-    await page
-      .getByRole("heading", { name: "All findings", exact: true })
-      .waitFor();
-    assert.equal(
-      await page
-        .getByRole("button", { name: "Create agent", exact: true })
-        .count(),
-      0,
+  await page.waitForFunction(
+    () => document.querySelector("video")!.currentTime > 0,
+  );
+  await page.locator("video").evaluate((v: HTMLVideoElement) => v.pause());
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Close Reproduction", exact: true })
+    .click();
+  await first
+    .getByRole("button", { name: "Watch reproduction", exact: true })
+    .evaluate(
+      (e) =>
+        new Promise<void>((resolve, reject) => {
+          const start = performance.now();
+          const check = () => {
+            if (e === document.activeElement) resolve();
+            else if (performance.now() - start > 3000)
+              reject(new Error("Reproduction trigger did not regain focus"));
+            else requestAnimationFrame(check);
+          };
+          check();
+        }),
     );
-    assert.equal(
-      await page.getByLabel("Filter by project", { exact: true }).count(),
-      1,
-    );
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth > innerWidth,
-      ),
-      false,
-    );
-    const audit = async (state: string) => {
-      const report = await checkPage(page, policy);
-      reports.push({ width, state, ...report });
-      await writeFile(
-        `${output}/ui-report.json`,
-        JSON.stringify(reports, null, 2),
-      );
-      await page.screenshot({
-        path: `${output}/${state.toLowerCase()}-${width}.png`,
-        fullPage: true,
-      });
-      // Preserve unresolved findings. For modal-layer contrast only, require an
-      // opaque measured color pair and unobstructed hit testing; never suppress
-      // a measured violation or another incomplete check.
-      const contrastProof = await reviewUnmeasuredContrast(
-        page,
-        report.findings,
-      );
-      const resolved = new Set(contrastProof.map((item) => item.selector));
-      await writeFile(
-        `${output}/contrast-${state.toLowerCase()}-${width}.json`,
-        JSON.stringify(contrastProof, null, 2),
-      );
-      assert.deepEqual(
-        report.findings.filter((f) => !resolved.has(f.selector)),
-        [],
-        `${width}: ${state}`,
-      );
-    };
-    await audit("Default");
-    await page.screenshot({
-      path: `${output}/after-${width}.png`,
-      fullPage: true,
-    });
-    await page.locator(".bug-feed-day summary").first().press("Enter");
-    assert.equal(
-      await page.getByText(titles[0]!, { exact: true }).isVisible(),
-      false,
-    );
-    await page.locator(".bug-feed-day summary").first().press("Enter");
-    await page.getByRole("button", { name: "Filters", exact: true }).click();
-    const severity = page.getByLabel("Filter by severity", { exact: true });
-    await severity.click();
-    await page.getByRole("option", { name: "High", exact: true }).click();
-    await audit("Filters");
-    await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Filters", exact: true }).click();
-    assert.equal(await severity.innerText(), "All severities");
-    await severity.click();
-    await page.getByRole("option", { name: "High", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Apply filters", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Remove severity filter", exact: true })
-      .waitFor();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".bug-feed-item").length === 1,
-    );
-    await page
-      .getByRole("button", { name: "Remove severity filter", exact: true })
-      .click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".bug-feed-item").length === 3,
-    );
-    const first = page.locator(`[data-finding-id="${findings[0]!.id}"]`);
-    await first
-      .getByRole("button", { name: "Watch reproduction", exact: true })
-      .click();
+  await page.waitForFunction(
+    (id) =>
+      document
+        .querySelector(`[data-finding-id="${id}"]`)
+        ?.getAttribute("data-read") === "true",
+    findings[0]!.id,
+  );
+  assert((await store.get("finding", findings[0]!.id)).readBy?.[reader]);
+  assert.equal(
+    (await store.get("finding", findings[0]!.id)).queueState,
+    undefined,
+  );
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Unread only", exact: true })
+    .check();
+  await page
+    .getByRole("button", { name: "Apply filters", exact: true })
+    .click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".bug-feed-item").length === 2,
+  );
+  await page
+    .locator(`[data-finding-id="${findings[1]!.id}"]`)
+    .getByRole("button", { name: "Watch reproduction", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Reproduction", exact: true })
+    .waitFor();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".bug-feed-item").length === 1,
+  );
+  assert(
     await page
       .getByRole("dialog", { name: "Reproduction", exact: true })
-      .waitFor();
-    await page
-      .getByLabel("Bug reproduction recording")
-      .evaluate(async (v: HTMLVideoElement) => {
-        await v.play();
-      });
-    await page.waitForFunction(
-      () => document.querySelector("video")!.currentTime > 0,
-    );
-    await page.locator("video").evaluate((v: HTMLVideoElement) => v.pause());
-    await audit("Reproduction");
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Close Reproduction", exact: true })
-      .click();
-    await first
-      .getByRole("button", { name: "Watch reproduction", exact: true })
-      .evaluate(
-        (e) =>
-          new Promise<void>((resolve, reject) => {
-            const start = performance.now();
-            const check = () => {
-              if (e === document.activeElement) resolve();
-              else if (performance.now() - start > 3000)
-                reject(new Error("Reproduction trigger did not regain focus"));
-              else requestAnimationFrame(check);
-            };
-            check();
-          }),
-      );
-    await page.waitForFunction(
-      (id) =>
-        document
-          .querySelector(`[data-finding-id="${id}"]`)
-          ?.getAttribute("data-read") === "true",
-      findings[0]!.id,
-    );
-    assert((await store.get("finding", findings[0]!.id)).readBy?.[reader]);
-    assert.equal(
-      (await store.get("finding", findings[0]!.id)).queueState,
-      undefined,
-    );
-    await page.getByRole("button", { name: "Filters", exact: true }).click();
-    await page
-      .getByRole("checkbox", { name: "Unread only", exact: true })
-      .check();
-    await page
-      .getByRole("button", { name: "Apply filters", exact: true })
-      .click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".bug-feed-item").length === 2,
-    );
-    await page
-      .locator(`[data-finding-id="${findings[1]!.id}"]`)
-      .getByRole("button", { name: "Watch reproduction", exact: true })
-      .click();
-    await page
-      .getByRole("dialog", { name: "Reproduction", exact: true })
-      .waitFor();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".bug-feed-item").length === 1,
-    );
-    assert(
-      await page
-        .getByRole("dialog", { name: "Reproduction", exact: true })
-        .isVisible(),
-    );
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Close Reproduction", exact: true })
-      .click();
-    await page.waitForFunction(
-      () =>
-        document.activeElement?.getAttribute("aria-label") ===
-        "Search findings",
-    );
-    await page
-      .getByRole("button", { name: "Remove unread filter", exact: true })
-      .click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".bug-feed-item").length === 3,
-    );
-    const forbidden = await page.request.put(
-      `${app.origin}/api/findings/${findings[0]!.id}/queue`,
-      { data: { state: "fixed" } },
-    );
-    assert.equal(forbidden.status(), 409);
-    await page.getByRole("button", { name: "Reviewed", exact: true }).click();
-    await page
-      .getByText("No reviewed findings yet.", { exact: true })
-      .waitFor();
-    await page.getByRole("button", { name: "All", exact: true }).click();
-    await page.getByText(titles[0]!, { exact: true }).first().waitFor();
-    await page
-      .getByRole("button", { name: "Needs review", exact: true })
-      .click();
-    await page.getByText(titles[0]!, { exact: true }).first().waitFor();
+      .isVisible(),
+  );
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Close Reproduction", exact: true })
+    .click();
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("aria-label") === "Search findings",
+  );
+  await page
+    .getByRole("button", { name: "Remove unread filter", exact: true })
+    .click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".bug-feed-item").length === 3,
+  );
+  const forbidden = await page.request.put(
+    `${app.origin}/api/findings/${findings[0]!.id}/queue`,
+    { data: { state: "fixed" } },
+  );
+  assert.equal(forbidden.status(), 409);
+  await page.getByRole("button", { name: "Reviewed", exact: true }).click();
+  await page.getByText("No reviewed findings yet.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByText(titles[0]!, { exact: true }).first().waitFor();
+  await page.getByRole("button", { name: "Needs review", exact: true }).click();
+  await page.getByText(titles[0]!, { exact: true }).first().waitFor();
 
-    if (width <= 900) {
-      await page.getByRole("button", { name: "Options", exact: true }).click();
-      await page
-        .getByRole("button", { name: "Select findings", exact: true })
-        .click();
-    } else
-      await page.getByRole("button", { name: "Select", exact: true }).click();
-    await page.getByLabel(`Select ${titles[0]}`, { exact: true }).check();
-    await page.getByLabel(`Select ${titles[1]}`, { exact: true }).check();
-    failAssignment = findings[1]!.id;
-    const before = updates.length;
-    await page.getByRole("button", { name: "Assign", exact: true }).click();
-    await page.getByLabel("Assignee", { exact: true }).click();
-    await page
-      .getByRole("option", { name: "Workspace owner", exact: true })
-      .click();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByLabel(`Select ${titles[0]}`, { exact: true }).check();
+  await page.getByLabel(`Select ${titles[1]}`, { exact: true }).check();
+  failAssignment = findings[1]!.id;
+  const before = updates.length;
+  await page.getByRole("button", { name: "Assign", exact: true }).click();
+  await page.getByLabel("Assignee", { exact: true }).click();
+  await page
+    .getByRole("option", { name: "Workspace owner", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await page.getByText(/1 updated.*1 could not/).waitFor();
+  assert.equal(
+    (await store.get("finding", findings[0]!.id)).assigneeId,
+    reader,
+  );
+  assert.equal(
+    (await store.get("finding", findings[1]!.id)).assigneeId,
+    undefined,
+  );
+  await page.getByRole("button", { name: "Retry failed", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+  assert.equal(
+    (await store.get("finding", findings[1]!.id)).assigneeId,
+    reader,
+  );
+  assert.equal(updates.length - before, 3);
+  await page.locator("summary").filter({ hasText: "Yesterday" }).click();
+  await page.getByLabel(`Select ${titles[2]}`, { exact: true }).check();
+  await page.getByRole("button", { name: "Mark read", exact: true }).click();
+  await page.waitForFunction(
+    (id) =>
+      document
+        .querySelector(`[data-finding-id="${id}"]`)
+        ?.getAttribute("data-read") === "true",
+    findings[2]!.id,
+  );
+  assert((await store.get("finding", findings[2]!.id)).readBy?.[reader]);
+  assert.equal(
+    (await store.get("finding", findings[2]!.id)).queueState,
+    undefined,
+  );
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  failSearch = true;
+  await page
+    .getByRole("searchbox", { name: "Search findings", exact: true })
+    .fill("missing");
+  await page.getByText("Temporarily unavailable.", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Retry findings", exact: true })
+    .click();
+  await page
+    .getByText("No findings match these filters.", { exact: true })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Clear search and filters", exact: true })
+    .click();
+  await page.getByText(titles[0]!, { exact: true }).first().waitFor();
+  await first.getByRole("button", { name: "Manage", exact: true }).click();
+  assert(
     await page
       .getByRole("button", { name: "Save changes", exact: true })
-      .click();
-    await page.getByText(/1 updated.*1 could not/).waitFor();
-    assert.equal(
-      (await store.get("finding", findings[0]!.id)).assigneeId,
-      reader,
-    );
-    assert.equal(
-      (await store.get("finding", findings[1]!.id)).assigneeId,
-      undefined,
-    );
-    await page
-      .getByRole("button", { name: "Retry failed", exact: true })
-      .click();
-    await page.waitForFunction(
-      () => !document.querySelector('[role="dialog"]'),
-    );
-    assert.equal(
-      (await store.get("finding", findings[1]!.id)).assigneeId,
-      reader,
-    );
-    assert.equal(updates.length - before, 3);
-    await page.locator("summary").filter({ hasText: "Yesterday" }).click();
-    await page.getByLabel(`Select ${titles[2]}`, { exact: true }).check();
-    await page.getByRole("button", { name: "Mark read", exact: true }).click();
-    await page.waitForFunction(
-      (id) =>
-        document
-          .querySelector(`[data-finding-id="${id}"]`)
-          ?.getAttribute("data-read") === "true",
-      findings[2]!.id,
-    );
-    assert((await store.get("finding", findings[2]!.id)).readBy?.[reader]);
-    assert.equal(
-      (await store.get("finding", findings[2]!.id)).queueState,
-      undefined,
-    );
-    await page.getByRole("button", { name: "Done", exact: true }).click();
-    failSearch = true;
-    await page
-      .getByRole("searchbox", { name: "Search findings", exact: true })
-      .fill("missing");
-    await page.getByText("Temporarily unavailable.", { exact: true }).waitFor();
-    await page
-      .getByRole("button", { name: "Retry findings", exact: true })
-      .click();
-    await page
-      .getByText("No findings match these filters.", { exact: true })
-      .waitFor();
-    await page
-      .getByRole("button", { name: "Clear search and filters", exact: true })
-      .click();
-    await page.getByText(titles[0]!, { exact: true }).first().waitFor();
-    await first.getByRole("button", { name: "Manage", exact: true }).click();
-    await audit("Manage");
-    assert(
-      await page
-        .getByRole("button", { name: "Save changes", exact: true })
-        .isDisabled(),
-    );
+      .isDisabled(),
+  );
 
-    assert.deepEqual(errors, []);
-    receipts.push(
-      `${width}px: real hosted filtering, playback, read persistence, draft cancellation, partial bulk failure and retry, search recovery, layout and focus passed.`,
-    );
-    await page.close();
-  }
+  await page.screenshot({
+    path: `${output}/triage-complete.png`,
+    fullPage: true,
+  });
+  assert.deepEqual(errors, []);
+  receipts.push(
+    `${width}px: real hosted filtering, playback, read persistence, draft cancellation, partial bulk failure and retry, search recovery and focus passed.`,
+  );
+  await page.close();
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

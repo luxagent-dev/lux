@@ -403,19 +403,23 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.goto(f.origin + "/#findings");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("link", { name: /Login failure/ }).click();
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
+    await page
+      .getByRole("button", { name: "More finding actions", exact: true })
+      .click();
     await page.getByRole("button", { name: "Verify", exact: true }).click();
     await page
       .getByRole("button", { name: "Start verification", exact: true })
       .click();
     await page
-      .getByRole("heading", { name: "Checking the fix", level: 2 })
+      .getByRole("heading", { name: "Verifying the finding", level: 2 })
       .waitFor();
     const run = f.store.list("run")[0]!;
     assert.equal(run.fixCheck?.findingId, f.finding.id);
     await page.goto(f.origin + "/#findings");
     await page.getByRole("link", { name: /Login failure/ }).click();
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
+    await page
+      .getByRole("button", { name: "More finding actions", exact: true })
+      .click();
     await page.getByRole("button", { name: "Verify", exact: true }).waitFor();
     assert.equal(
       await page
@@ -432,7 +436,9 @@ test("Verify fix button starts the saved check and shows its result", async () =
       ),
       true,
     );
-    await page.getByRole("button", { name: "Actions", exact: true }).click();
+    await page
+      .getByRole("button", { name: "More finding actions", exact: true })
+      .click();
     await page
       .getByRole("link", { name: "Latest verification", exact: true })
       .click();
@@ -507,7 +513,7 @@ test("Fix review binds the saved procedure and limits without replaying it", asy
     const prepared = await prepareFix(f.store, f.finding.id);
     const review = fixReview(prepared);
     assert.equal(f.requests.length, before);
-    assert.equal(review.maxMinutes, 3);
+    assert.equal(review.maxMinutes, 10);
     assert.equal(review.maxActions, 40);
     assert.equal(review.sourceRunId, f.source.id);
     assert.equal(

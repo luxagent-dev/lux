@@ -9,6 +9,7 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
+import { agentSchema } from "../src/domain.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { command, continueRun } from "../src/hosted-runs.ts";
 import { runCost } from "../src/costs.ts";
@@ -117,14 +118,17 @@ test(
       const project = await api("/projects", "POST", {
         origin: "https://example.com",
       });
-      const agent = await api("/agents", "POST", {
-        projectId: project.id,
-        model: "gpt-6-luna",
-        execution: "local_worker",
-        maxMinutes: 1,
-        maxActions: 5,
-        maxCostCents: 100,
-      });
+      const agent = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: project.id,
+          model: "gpt-6-luna",
+          execution: "local_worker",
+          maxMinutes: 1,
+          maxActions: 5,
+          maxCostCents: 100,
+        }),
+      );
       const operation = mcpOperations.find(
         (op) => op.method === "PUT" && op.path === "/agents/{id}",
       )!;
@@ -133,7 +137,7 @@ test(
       );
       await assert.rejects(
         api(`/agents/${agent.id}/runs`, "POST", {}),
-        /local Lux/,
+        /Hosted sandbox/,
       );
       assert.equal((await store.list("run")).length, 0);
       assert.equal(

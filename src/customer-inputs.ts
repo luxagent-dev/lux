@@ -1,5 +1,15 @@
+import {
+  verificationMinutesSchema,
+  agentVerificationDefaultSchema,
+} from "./verification-settings.ts";
 import { verificationSettingsSchema } from "./verification-settings.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
+import { githubIssueInputSchema } from "./github-issue-inputs.ts";
+import { runBudgetSchema } from "./run-budget-inputs.ts";
+import {
+  findingViewInputSchema,
+  findingViewWorkspaceSchema,
+} from "./finding-view-inputs.ts";
 import {
   savedProviderKeySchema,
   providerKeyChoiceSchema,
@@ -70,6 +80,7 @@ export const runControlSchema = z
   .strict();
 export const verifyFixInputSchema = z
   .object({
+    maxMinutes: verificationMinutesSchema.optional(),
     revision: z
       .string()
       .regex(/^[a-f0-9]{24}$/)
@@ -78,6 +89,11 @@ export const verifyFixInputSchema = z
   .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /findings/{id}/github-issue": githubIssueInputSchema,
+  "POST /runs/{id}/budget": runBudgetSchema,
+  "POST /findings/views/search": findingViewWorkspaceSchema,
+  "PUT /findings/views/{id}": findingViewInputSchema,
+  "DELETE /findings/views/{id}": findingViewWorkspaceSchema,
   "PUT /projects/{id}/files": uploadSchema,
   "DELETE /projects/{id}/files": deleteFileSchema,
   "POST /operator/logs/search": logSearchSchema,
@@ -120,6 +136,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": verifyFixInputSchema,
   "POST /findings/{id}/repair": repairRequestSchema,
+  "PUT /agents/{id}/verification-defaults": agentVerificationDefaultSchema,
   "PUT /projects/{id}/verification": verificationSettingsSchema,
   "PUT /projects/{id}/repairs": repairSettingsSchema,
   "POST /findings/{id}/regression": empty,

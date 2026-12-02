@@ -1,3 +1,5 @@
+import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
+import { date } from "./model.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Button } from "@cloudflare/kumo/components/button";
 import {
@@ -39,6 +41,7 @@ export type BugFeedItem = Pick<
   verificationRunId?: string;
   actual?: string;
   queueState?: Finding["queueState"];
+  snoozedUntil?: string;
 };
 
 const severityLevels = {
@@ -283,6 +286,11 @@ export function FindingReports({
                   </ItemHeading>
                   {item.impact || item.actual ? (
                     <p>{item.impact || item.actual}</p>
+                  ) : null}
+                  {isFindingSnoozed(item) ? (
+                    <p className="finding-snooze-until">
+                      Snoozed until {date(item.snoozedUntil!)}.
+                    </p>
                   ) : null}
                   <div className="finding-report-footer">
                     {variant === "inbox" ||

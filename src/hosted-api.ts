@@ -1,3 +1,10 @@
+import { prepareVerification } from "./verification.ts";
+import {
+  agentVerificationDefault,
+  saveAgentVerificationDefault,
+  verificationMinutesSchema,
+} from "./verification-settings.ts";
+import { changeRunBudget } from "./run-budget.ts";
 import {
   verificationStatus,
   saveVerificationSettings,
@@ -53,7 +60,7 @@ import {
   logSearchSchema,
   admitOperationalQuery,
 } from "./operator-logs.ts";
-import { withLogContext } from "./operational-logs.ts";
+import { withLogContext, currentLogContext } from "./operational-logs.ts";
 import { log } from "./operational-logs.ts";
 import { agentPatchSchema, agentCopySchema } from "./domain.ts";
 import {
@@ -63,7 +70,6 @@ import {
   patchLaunchDefaults,
   withDefaultModel,
 } from "./launch-defaults.ts";
-import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
@@ -106,6 +112,10 @@ import {
   isOperator,
 } from "./account-allowances.ts";
 import { localRuntime } from "./runtime.ts";
+import {
+  availableExecutions,
+  requireAvailableExecution,
+} from "./execution-readiness.ts";
 import { saveLogin, LOGIN_CREDENTIAL } from "./login-credentials.ts";
 import {
   findingReport,
@@ -171,7 +181,7 @@ import {
   saveOpenAIKey,
   deleteOpenAIKey,
 } from "./account-openai.ts";
-import { findingResolutions, prepareFix, fixReview } from "./fix-check.ts";
+import { findingResolutions, fixReview } from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
@@ -182,6 +192,20 @@ import {
 } from "./schedule.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
+import { githubIssueReport } from "./github-issue.ts";
+import {
+  githubIssueDraft,
+  githubIssueInputSchema,
+} from "./github-issue-inputs.ts";
+import {
+  findingViews,
+  saveFindingView,
+  deleteFindingView,
+} from "./finding-views.ts";
+import {
+  findingViewInputSchema,
+  findingViewWorkspaceSchema,
+} from "./finding-view-inputs.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
 import { accountCost, runCost, runSourceCosts } from "./costs.ts";
 import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
@@ -260,6 +284,29 @@ export async function jsonBody(request: Request, limit = 128000) {
     throw new UserError("Invalid JSON.");
   }
 }
+// Start at the transport boundary, before authentication or body parsing. An
+// internal hostedAPI call inherits this ID instead of inventing a second one.
+export function requestDiagnostics(
+  request: Request,
+  work: () => Response | Promise<Response>,
+) {
+  const requestId = randomUUID();
+  return withLogContext({ requestId, method: request.method }, async () => {
+    let response: Response;
+    try {
+      response = await work();
+    } catch (error) {
+      response = failure(error);
+    }
+    const headers = new Headers(response.headers);
+    headers.set("X-Lux-Request-Id", requestId);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  });
+}
 export function failure(error: unknown) {
   const missingTable =
     typeof error === "object" &&
@@ -279,9 +326,12 @@ export function failure(error: unknown) {
         ? 400
         : 500;
   const serverFailure = status >= 500 && !(cause instanceof OpenAIKeyError);
-  if (serverFailure) log.error("Hosted request failed", cause);
+  if (serverFailure) log.error("Hosted request failed", error);
   return Response.json(
     {
+      ...(currentLogContext()?.requestId
+        ? { requestId: currentLogContext()!.requestId }
+        : {}),
       ...(cause instanceof OpenAIKeyError ||
       cause instanceof ProviderKeyRequiredError ||
       cause instanceof DatabaseMigrationError ||
@@ -314,13 +364,15 @@ export async function hostedAPI(
 ): Promise<Response> {
   const path = new URL(request.url).pathname;
   const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
-  return withLogContext({ owner, requestId: randomUUID() }, () =>
-    observe("api.request", { runId, method: request.method }, async () => {
-      const store = sharedStore || new PostgresStore(owner);
-      await requireCurrentSchema(store);
-      await requireAccountNotDeleted(store);
-      return handleHostedAPI(request, owner, access, store, identity);
-    }),
+  return withLogContext(
+    { owner, requestId: currentLogContext()?.requestId || randomUUID() },
+    () =>
+      observe("api.request", { runId, method: request.method }, async () => {
+        const store = sharedStore || new PostgresStore(owner);
+        await requireCurrentSchema(store);
+        await requireAccountNotDeleted(store);
+        return handleHostedAPI(request, owner, access, store, identity);
+      }),
   );
 }
 async function handleHostedAPI(
@@ -724,6 +776,30 @@ async function handleHostedAPI(
     return send(await setWebhookMention(store, await jsonBody(request, 256)));
   if (path === "/api/findings/workspaces" && method === "GET")
     return send(await findingWorkspaces(store, userId, inviteEmail));
+  const findingViewId = path.match(
+    /^\/api\/findings\/views\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (
+    (path === "/api/findings/views/search" && method === "POST") ||
+    (findingViewId && ["PUT", "DELETE"].includes(method))
+  ) {
+    const input = (
+      method === "PUT" ? findingViewInputSchema : findingViewWorkspaceSchema
+    ).parse(await jsonBody(request));
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      input.workspaceOwner || null,
+      userId,
+      access,
+    );
+    if (!findingViewId) return send(await findingViews(workspace, userId));
+    return send(
+      method === "PUT"
+        ? await saveFindingView(workspace, userId, findingViewId, input)
+        : await deleteFindingView(workspace, userId, findingViewId),
+    );
+  }
   if (path === "/api/findings/search" && method === "POST") {
     const input = await jsonBody(request);
     const workspace = await requireFindingWorkspace(
@@ -1022,6 +1098,21 @@ async function handleHostedAPI(
     if (queueItem[2] === "activity" && method === "GET")
       return send(await findingQueueActivity(workspace, id));
   }
+  const githubIssueId = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
+  )?.[1];
+  if (githubIssueId && ["GET", "POST"].includes(method)) {
+    const workspace = await storeForFindingMember(
+      store,
+      owner,
+      userId,
+      githubIssueId,
+    );
+    const report = await githubIssueReport(workspace, githubIssueId);
+    if (method === "GET") return send(report);
+    const input = githubIssueInputSchema.parse(await jsonBody(request, 1024));
+    return send(githubIssueDraft(report, input.repository));
+  }
   const sharedReport = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/report$/,
   )?.[1];
@@ -1112,6 +1203,24 @@ async function handleHostedAPI(
       return send(await updateRegression(store, regressionId, input));
     });
   }
+  const verificationAgent = path.match(
+    /^\/api\/agents\/([a-f0-9-]{36})\/verification-defaults$/,
+  )?.[1];
+  if (verificationAgent && ["GET", "PUT"].includes(method)) {
+    if (method === "PUT")
+      await saveAgentVerificationDefault(
+        store,
+        verificationAgent,
+        await jsonBody(request),
+      );
+    return send(
+      await agentVerificationDefault(
+        store,
+        verificationAgent,
+        (await launchDefaults(store)).verificationMaxMinutes,
+      ),
+    );
+  }
   const verificationProject = path.match(
     /^\/api\/projects\/([a-f0-9-]{36})\/verification$/,
   )?.[1];
@@ -1172,11 +1281,15 @@ async function handleHostedAPI(
     /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
   )?.[1];
   if (fixFinding && method === "GET") {
-    const finding = await store.get("finding", fixFinding);
-    const source = await store.get("run", finding.runId);
-    const prepared = await (nativeExecution(source)
-      ? prepareNativeFix(store, fixFinding)
-      : prepareFix(store, fixFinding));
+    const minutes = new URL(request.url).searchParams.get("maxMinutes");
+    const prepared = await prepareVerification(
+      store,
+      fixFinding,
+      await launchDefaults(store),
+      minutes === null
+        ? undefined
+        : verificationMinutesSchema.parse(Number(minutes)),
+    );
     const review = fixReview(prepared);
     return send({
       ...review,
@@ -1202,6 +1315,8 @@ async function handleHostedAPI(
         undefined,
         undefined,
         input.revision,
+        undefined,
+        input.maxMinutes,
       ),
       201,
     );
@@ -1256,8 +1371,16 @@ async function handleHostedAPI(
       openaiKey,
       launch,
     ] = await Promise.all([
-      workspaceHistory(store, { kind: "project", pageSize: 100 }),
-      workspaceHistory(store, { kind: "agent", pageSize: 100 }),
+      workspaceHistory(
+        store,
+        { kind: "project", pageSize: 100 },
+        { includeRelated: false },
+      ),
+      workspaceHistory(
+        store,
+        { kind: "agent", pageSize: 100 },
+        { includeRelated: false },
+      ),
       workspaceHistory(store, { kind: "run", pageSize: 80 }),
       workspaceHistory(store, { kind: "finding", pageSize: 100 }),
       workspaceHistory(store, { kind: "run", pageSize: 20, activeOnly: true }),
@@ -1305,6 +1428,7 @@ async function handleHostedAPI(
       hosted: true,
       operator: isOperator(owner),
       localTargets: localRuntime(),
+      availableExecutions: availableExecutions(),
       ready: missingServices().length === 0,
       projects,
       agents,
@@ -1353,6 +1477,8 @@ async function handleHostedAPI(
     if (method === "PATCH") {
       const { applyToExistingAgents, ...patch } =
         launchDefaultsPatchSchema.parse(await jsonBody(request));
+      if (patch.execution !== undefined)
+        requireAvailableExecution(patch.execution);
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
         const defaults = await patchLaunchDefaults(store, patch);
@@ -1403,6 +1529,7 @@ async function handleHostedAPI(
     if (method === "GET") return send(await launchDefaults(store));
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      requireAvailableExecution(settings.execution);
       await store.query(
         "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
         [owner, JSON.stringify(settings)],
@@ -1413,11 +1540,15 @@ async function handleHostedAPI(
   if (path === "/api/setup" && method === "POST") {
     const raw = await jsonBody(request);
     const validated = setupSchema.parse(raw);
+    const defaults = validated.start ? await launchDefaults(store) : {};
     const input = validated.start
       ? setupSchema.parse({
           ...validated,
           agent: {
-            ...(await launchDefaults(store)),
+            model: defaults.model,
+            execution: defaults.execution,
+            maxMinutes: defaults.maxMinutes,
+            maxCostCents: defaults.maxCostCents,
             ...(raw as { agent?: object }).agent,
           },
         })
@@ -1425,6 +1556,7 @@ async function handleHostedAPI(
           ...validated,
           agent: await withDefaultModel(store, validated.agent),
         };
+    requireAvailableExecution(input.agent.execution);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1520,6 +1652,7 @@ async function handleHostedAPI(
       })
       .strict()
       .parse(await jsonBody(request));
+    requireAvailableExecution(input.agent.execution);
     ensure(
       !scheduleEnabled(input.agent),
       "Approve a manual software agent first, then edit its schedule.",
@@ -1775,6 +1908,7 @@ async function handleHostedAPI(
     ) {
       const body = agentSchema.parse(await jsonBody(request));
       const input = id ? body : await withDefaultModel(store, body);
+      requireAvailableExecution(input.execution);
       if (access && input.software) {
         const existing = id ? await store.get("agent", id) : undefined;
         ensure(
@@ -2069,13 +2203,15 @@ async function handleHostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace|diagnostics))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|diagnostics))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
     if (runMatch[2] === "revision" && method === "GET") {
       const result = await store.query(
         `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
+          data->>'nativeLastReconciledAt' AS native_reconciled,
+          data->>'nativeReconciliationFailures' AS native_failures,
           (SELECT max(sequence)::text FROM lux_records
            WHERE owner=$1 AND ((kind='run' AND id=$2) OR
              (kind IN ('event','evidence','finding','coverage','resource')
@@ -2128,6 +2264,8 @@ async function handleHostedAPI(
     }
     if (runMatch[2] === "continue" && method === "POST")
       return send(await continueRun(store, id, await jsonBody(request)), 201);
+    if (runMatch[2] === "budget" && method === "POST")
+      return send(await changeRunBudget(store, id, await jsonBody(request)));
     if (runMatch[2] === "control" && method === "POST") {
       const data = runControlSchema.parse(await jsonBody(request));
       return send(await command(store, id, data.command, data.message));

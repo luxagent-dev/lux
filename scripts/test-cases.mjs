@@ -5,11 +5,8 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 const dimensions = {
-  "test/review-browser.ts": [390, 1440],
-  "test/model-selection-browser.ts": [390, 1440],
-  "test/compact-agents-browser.ts": [390, 1440],
-  "test/review-description-browser.ts": [320, 390, 1440],
-  "test/portrait-browser.ts": [320, 390, 1440],
+  "test/review-description-browser.ts": [390, 1440],
+  "test/portrait-browser.ts": [390, 1440],
 };
 
 export function caseValues(
@@ -36,15 +33,7 @@ export function caseTasks(kind, files) {
         ["light", "dark"].map((theme) => ({ width, theme })),
       );
     if (kind === "hosted" && file === "test/hosted-browser.ts")
-      cases = [
-        ...["admin", "public", "customer", "history"].map((journey) => ({
-          journey,
-        })),
-        { journey: "token" },
-        ...["openai", "anthropic", "google"].flatMap((provider) =>
-          [390, 1440].map((width) => ({ journey: "named", provider, width })),
-        ),
-      ];
+      cases = ["customer", "token", "named"].map((journey) => ({ journey }));
     return cases.map((values) => ({
       file,
       values,

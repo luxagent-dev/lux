@@ -1,3 +1,5 @@
+import { VerificationTimeDefault } from "./verification-time-default.tsx";
+import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -26,11 +28,18 @@ export function VerifyFinding({
   active?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [minutes, setMinutes] = useState("");
+  const [advanced, setAdvanced] = useState(false);
   const [view, setView] = useState<ReviewState>({ state: "loading" });
-  const load = () => {
+  const load = (override?: number) => {
     setView({ state: "loading" });
-    void request<FixReview>(`/api/findings/${findingId}/verify-fix`)
-      .then((review) => setView({ state: "ready", review }))
+    void request<FixReview>(
+      `/api/findings/${findingId}/verify-fix${override === undefined ? "" : `?maxMinutes=${override}`}`,
+    )
+      .then((review) => {
+        setMinutes(String(review.maxMinutes));
+        setView({ state: "ready", review });
+      })
       .catch((error) =>
         setView({
           state: "error",
@@ -73,7 +82,7 @@ export function VerifyFinding({
             ) : view.state === "error" ? (
               <div role="alert">
                 <p>{view.message}</p>
-                <Button onClick={load}>Review again</Button>
+                <Button onClick={() => load()}>Review again</Button>
               </div>
             ) : (
               <>
@@ -83,11 +92,37 @@ export function VerifyFinding({
                     <dt>Projected cost limit</dt>
                     <dd>{money(view.review.maxCostCents || 0)}</dd>
                   </div>
-                  <div>
-                    <dt>Time limit</dt>
-                    <dd>{view.review.maxMinutes} minutes</dd>
-                  </div>
                 </dl>
+                <details
+                  className="verification-advanced"
+                  open={advanced}
+                  onToggle={(event) => setAdvanced(event.currentTarget.open)}
+                >
+                  <summary>Advanced</summary>
+                  <Input
+                    label="Time limit (minutes)"
+                    type="number"
+                    min={1}
+                    max={MAX_RUN_MINUTES}
+                    step={1}
+                    value={minutes}
+                    onValueChange={setMinutes}
+                    disabled={view.state === "starting"}
+                  />
+                  {Number(minutes) !== view.review.maxMinutes ? (
+                    <Button
+                      variant="secondary"
+                      disabled={
+                        !Number.isInteger(Number(minutes)) ||
+                        Number(minutes) < 1 ||
+                        Number(minutes) > MAX_RUN_MINUTES
+                      }
+                      onClick={() => load(Number(minutes))}
+                    >
+                      Update review
+                    </Button>
+                  ) : null}
+                </details>
                 <p className="hint">
                   Delayed provider usage can exceed the projected limit.
                 </p>
@@ -100,14 +135,20 @@ export function VerifyFinding({
                     Cancel
                   </Button>
                   <Button
-                    disabled={view.state === "starting"}
+                    disabled={
+                      view.state === "starting" ||
+                      Number(minutes) !== view.review.maxMinutes
+                    }
                     onClick={() => {
                       const review = view.review;
                       setView({ state: "starting", review });
                       void request<Run>(
                         `/api/findings/${findingId}/verify-fix`,
                         "POST",
-                        { revision: review.revision },
+                        {
+                          revision: review.revision,
+                          maxMinutes: review.maxMinutes,
+                        },
                       )
                         .then((run) => {
                           setOpen(false);
@@ -141,9 +182,11 @@ export function VerifyFinding({
 type Settings = Awaited<ReturnType<typeof verificationStatus>>;
 export function VerificationSettings({
   projectId,
+  agentId,
   request,
 }: {
   projectId: string;
+  agentId: string;
   request: RequestFn;
 }) {
   const [value, setValue] = useState<Settings>();
@@ -300,6 +343,11 @@ export function VerificationSettings({
               </DialogFrame>
             ) : null}
           </Dialog.Root>
+          <VerificationTimeDefault
+            key={agentId}
+            agentId={agentId}
+            request={request}
+          />
         </>
       ) : !error ? (
         <p role="status">Loading verification…</p>
