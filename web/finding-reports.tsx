@@ -15,7 +15,11 @@ import {
   IconVideoOutline18 as Video,
 } from "nucleo-ui-essential-outline-18";
 import type { Evidence, Finding } from "../src/domain.ts";
-import { failureSurface, findingReviewLabel } from "../src/finding-reading.ts";
+import {
+  failureSurface,
+  findingReviewLabel,
+  findingVerificationLabel,
+} from "../src/finding-reading.ts";
 import type { FindingQueue, RequestFn } from "./model.ts";
 import { DialogFrame, StatusBadge } from "./ui.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
@@ -34,6 +38,7 @@ export type BugFeedItem = Pick<
   hasRecording?: boolean;
   severity?: Finding["severity"];
   status?: Finding["status"];
+  verificationRunId?: string;
   actual?: string;
   queueState?: Finding["queueState"];
   snoozedUntil?: string;
@@ -288,14 +293,21 @@ export function FindingReports({
                     </p>
                   ) : null}
                   <div className="finding-report-footer">
-                    {variant === "inbox" || item.status === "suspected" ? (
+                    {variant === "inbox" ||
+                    item.status === "suspected" ||
+                    item.verificationRunId ? (
                       <div className="finding-report-meta">
                         <div className="finding-report-classification">
                           {variant === "inbox" && item.severity ? (
                             <FindingSeverity severity={item.severity} />
                           ) : null}
-                          {item.status === "suspected" ? (
-                            <span>Needs verification</span>
+                          {item.status === "suspected" ||
+                          item.verificationRunId ? (
+                            <span>
+                              {findingVerificationLabel(item) === "verified"
+                                ? "Verified"
+                                : "Reported"}
+                            </span>
                           ) : null}
                         </div>
                         {variant === "inbox" && workflowState ? (

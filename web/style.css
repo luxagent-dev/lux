@@ -6510,3 +6510,61 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     min-height: 44px;
   }
 }
+
+.verification-settings {
+  display: grid;
+  gap: 8px;
+}
+.verification-settings h3,
+.verification-settings p {
+  margin: 0;
+}
+.verification-settings > button {
+  justify-self: start;
+}
+#verification-settings form {
+  display: grid;
+  gap: 16px;
+}
+#verification-settings form > label {
+  display: grid;
+  gap: 8px;
+}
+.verification-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.verification-limits {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+.verification-limits > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.verification-limits dd {
+  margin: 0;
+}
+
+.verification-advanced > summary {
+  cursor: pointer;
+}
+.verification-advanced[open] {
+  display: grid;
+  gap: 16px;
+}
+.verification-advanced > form {
+  display: grid;
+  gap: 8px;
+}
+.verification-advanced > form > button {
+  justify-self: start;
+}
+.verification-advanced .hint {
+  margin: 0;
+}

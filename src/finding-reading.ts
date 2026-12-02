@@ -25,6 +25,7 @@ export function presentFinding<T extends Finding>(finding: T, reader: string) {
   const { readBy, ...visible } = finding;
   return {
     ...visible,
+    verificationStatus: findingVerificationLabel(finding),
     ...(readBy?.[reader] ? { readAt: readBy[reader] } : {}),
   };
 }
@@ -74,4 +75,15 @@ export function findingReviewLabel(
   return finding?.suggestedFix && finding.status !== "suspected"
     ? "Review fix"
     : "Review report";
+}
+
+// Reproduction during the original run is a report. A completed separate check
+// carries verificationRunId; raw legacy statuses stay compatible with clients.
+export function findingVerificationLabel(
+  finding: Partial<Pick<Finding, "status" | "verificationRunId">>,
+) {
+  if (finding.verificationRunId) return "verified";
+  if (["suspected", "confirmed"].includes(finding.status || ""))
+    return "reported";
+  return finding.status || "reported";
 }

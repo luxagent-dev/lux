@@ -1310,11 +1310,11 @@ export function EditorDialog({
                     >
                       <Checkbox.Item
                         value="finding.confirmed"
-                        label="Confirmed bugs"
+                        label="Reproduced during testing"
                       />
                       <Checkbox.Item
                         value="finding.suspected"
-                        label="Suspected issues"
+                        label="Reported bugs"
                       />
                       <Checkbox.Item value="run.failed" label="Failed runs" />
                       <Checkbox.Item value="run.thread" label="Run threads" />

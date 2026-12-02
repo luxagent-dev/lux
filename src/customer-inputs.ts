@@ -1,3 +1,8 @@
+import {
+  verificationMinutesSchema,
+  agentVerificationDefaultSchema,
+} from "./verification-settings.ts";
+import { verificationSettingsSchema } from "./verification-settings.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
 import { githubIssueInputSchema } from "./github-issue-inputs.ts";
 import { runBudgetSchema } from "./run-budget-inputs.ts";
@@ -76,6 +81,7 @@ export const runControlSchema = z
   .strict();
 export const verifyFixInputSchema = z
   .object({
+    maxMinutes: verificationMinutesSchema.optional(),
     revision: z
       .string()
       .regex(/^[a-f0-9]{24}$/)
@@ -132,6 +138,8 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": verifyFixInputSchema,
   "POST /findings/{id}/repair": repairRequestSchema,
+  "PUT /agents/{id}/verification-defaults": agentVerificationDefaultSchema,
+  "PUT /projects/{id}/verification": verificationSettingsSchema,
   "PUT /projects/{id}/repairs": repairSettingsSchema,
   "POST /findings/{id}/regression": empty,
   "PUT /regressions/{id}": regressionSettingsSchema,

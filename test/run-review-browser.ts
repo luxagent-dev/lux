@@ -96,13 +96,13 @@ try {
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
       .getByRole("heading", {
-        name: "2 confirmed bugs, 1 suspected",
+        name: "2 confirmed bugs, 1 reported",
         exact: true,
       })
       .waitFor();
-    // Suspected bugs are listed open, under a plain heading, without a click.
+    // Reported bugs are listed open, under a plain heading, without a click.
     const suspectedToggle = page.getByRole("button", {
-      name: "Suspected bugs",
+      name: "Reported bugs",
       exact: true,
     });
     assert.equal(await suspectedToggle.getAttribute("aria-expanded"), "true");
@@ -112,7 +112,7 @@ try {
     const coupon = page
       .locator(".finding-summary")
       .filter({ hasText: "Coupon may be ignored" });
-    // Suspected bugs are not verified, so they open to the report, as in the feed.
+    // Reported bugs are not verified, so they open to the report, as in the feed.
     assert.equal(
       await coupon
         .getByRole("link", { name: "Review report", exact: true })
@@ -468,7 +468,7 @@ try {
       "Snooze finding",
       "GitHub issue",
       "Linear issue",
-      "Verify fix",
+      "Verify",
       "Save as regression test",
     ]) {
       assert(
@@ -793,7 +793,7 @@ try {
   await page.goto(`${app.origin}/#run/${run.id}`);
   // A completed run with only suspected bugs must not claim it found nothing.
   await page
-    .getByRole("heading", { name: "1 suspected bug to review", exact: true })
+    .getByRole("heading", { name: "1 reported bug to review", exact: true })
     .waitFor();
   assert.equal(
     await page

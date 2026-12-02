@@ -255,7 +255,16 @@ export function ControlTooltip({
 
 // UI copy: name the object, state, or action. Add help for a constraint or consequence.
 const badgeVariant = (value: string) => {
-  if (["completed", "confirmed", "passed", "active", "fixed"].includes(value))
+  if (
+    [
+      "completed",
+      "confirmed",
+      "verified",
+      "passed",
+      "active",
+      "fixed",
+    ].includes(value)
+  )
     return "success" as const;
   if (["failed", "critical", "high", "open"].includes(value))
     return "error" as const;
@@ -282,7 +291,10 @@ export function StatusBadge({
   value: string;
   className?: string;
 }) {
-  const label = value.replaceAll("_", " ");
+  const label = (value === "suspected" ? "reported" : value).replaceAll(
+    "_",
+    " ",
+  );
   return (
     <Badge
       className={`badge ${className}`}

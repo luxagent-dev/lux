@@ -1,3 +1,4 @@
+import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { providerKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
@@ -882,6 +883,7 @@ export function WorkspaceDialog({
             <Button type="submit">Save default model</Button>
           </form>
         ) : null}
+        <VerificationTimeDefault request={request} />
         {state.hosted ? (
           <form
             className="workspace-retention-form"
