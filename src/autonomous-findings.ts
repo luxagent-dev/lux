@@ -1,7 +1,7 @@
 import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
 import { z } from "zod";
-import { ensure, fingerprint, redact } from "./domain.ts";
+import { ensure, fingerprint, inScope, redact, UserError } from "./domain.ts";
 import type { Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export type { BugSuggestion } from "./bug-suggestions.ts";
@@ -32,22 +32,38 @@ export const autonomousReportSchema = z
   })
   .strict();
 
-type ReportFinding = z.infer<typeof autonomousReportSchema>["findings"][number];
+// Existing sessions can still return the previous contract. New sessions cannot
+// write a browser URL: the primary observation owns that fact.
+export const evidenceReportSchema = autonomousReportSchema.extend({
+  findings: z
+    .array(
+      autonomousReportSchema.shape.findings.element.extend({
+        surface: text.regex(/^(?:mcp:|command:\/\/)/).nullable(),
+        primaryEvidenceId: z.string().uuid().nullable(),
+      }),
+    )
+    .max(50),
+});
+
+type Report =
+  | z.infer<typeof autonomousReportSchema>
+  | z.infer<typeof evidenceReportSchema>;
+type ReportFinding = Report["findings"][number];
 function worthwhileAssessment(
   finding: ReportFinding,
 ): finding is ReportFinding & { severity: Finding["severity"] } {
   return finding.severity !== "none";
 }
 
-export function parseAutonomousReport(answer: string) {
+export function parseAutonomousReport(answer: string, version?: 2) {
   const trimmed = answer.trim();
   const fenced = /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(trimmed);
-  return autonomousReportSchema.parse(JSON.parse(fenced?.[1] ?? trimmed));
+  const json: unknown = JSON.parse(fenced?.[1] ?? trimmed);
+  if (version === 2) return evidenceReportSchema.parse(json);
+  return z.union([evidenceReportSchema, autonomousReportSchema]).parse(json);
 }
 
-export function autonomousReportText(
-  report: z.infer<typeof autonomousReportSchema>,
-) {
+export function autonomousReportText(report: Report) {
   const findings = report.findings.filter(worthwhileAssessment);
   return [
     ...(findings.length
@@ -70,76 +86,139 @@ export async function saveAutonomousFindings(
     answer.length <= 100000,
     "The agent report exceeds the storage limit.",
   );
-  const report = parseAutonomousReport(redact(answer, secrets));
+  const report = parseAutonomousReport(
+    redact(answer, secrets),
+    run.agentReportVersion,
+  );
   const origins = new Set([
     run.snapshot.project.origin,
     ...(run.snapshot.agent.additionalOrigins ?? []),
   ]);
   const observations = new Map<
     string,
-    { runId: string; kind: string; url?: string }
+    { runId: string; kind: string; url?: string; method: string }
   >();
-  for (const finding of report.findings.filter(worthwhileAssessment)) {
-    for (const id of finding.evidenceIds || []) {
-      let observation = observations.get(id);
-      if (!observation) {
-        const evidence = await store.get("evidence", id);
-        observation = {
-          runId: evidence.runId,
-          kind: evidence.kind,
-          url: evidence.observation.url,
-        };
-        observations.set(id, observation);
-      }
-      ensure(
-        observation.runId === run.id && observation.kind !== "trace",
-        "Finding evidence must be an observation from this run.",
-      );
-      ensure(
-        observation.url &&
-          new URL(observation.url, run.snapshot.project.origin).href ===
-            new URL(finding.surface, run.snapshot.project.origin).href,
-        "Finding evidence is from a different target.",
-      );
-    }
-    if (finding.surface.startsWith("mcp:")) {
-      const selected = finding.surface.slice(4);
-      ensure(
-        run.snapshot.agent.mcpTools.includes(selected) &&
-          run.snapshot.project.mcps.some((connection) =>
-            connection.tools.some(
-              (tool) => `${connection.name}/${tool}` === selected,
-            ),
-          ),
-        "The finding is outside the authorized MCP tools.",
-      );
-      continue;
-    }
-    if (finding.surface.startsWith("command://")) {
-      const plan = run.snapshot.agent.software;
-      ensure(
-        plan && softwareSurfaces(plan).includes(finding.surface),
-        "The finding is outside the authorized software commands.",
-      );
-      continue;
-    }
-    let url: URL;
-    try {
-      url = new URL(finding.surface);
-    } catch {
-      ensure(false, "The finding has an invalid target URL.");
+  const observationFor = async (id: string) => {
+    let observation = observations.get(id);
+    if (!observation) {
+      const evidence = await store.get("evidence", id);
+      observation = {
+        runId: evidence.runId,
+        kind: evidence.kind,
+        url: evidence.observation.url,
+        method:
+          evidence.kind === "http"
+            ? String(evidence.action.method || "GET")
+            : "GET",
+      };
+      observations.set(id, observation);
     }
     ensure(
-      !url.username && !url.password && origins.has(url.origin),
-      "The finding is outside the authorized target.",
+      observation.runId === run.id && observation.kind !== "trace",
+      "Finding evidence must be an observation from this run.",
     );
+    return observation;
+  };
+  type SavedFinding = z.infer<
+    typeof autonomousReportSchema
+  >["findings"][number] & { severity: Finding["severity"] };
+  const findings: SavedFinding[] = [];
+  for (const [index, input] of report.findings.entries()) {
+    if (!worthwhileAssessment(input)) continue;
+    try {
+      let finding: SavedFinding;
+      if ("primaryEvidenceId" in input) {
+        const { primaryEvidenceId, ...fields } = input;
+        if (fields.surface === null) {
+          ensure(
+            primaryEvidenceId,
+            "Select primary saved browser or HTTP evidence.",
+          );
+          const observation = await observationFor(primaryEvidenceId);
+          ensure(
+            ["browser", "http"].includes(observation.kind) && observation.url,
+            "Primary evidence must be a saved browser or HTTP observation with a target URL.",
+          );
+          ensure(
+            inScope(observation.url, observation.method, run.snapshot, true),
+            "Primary evidence is outside the authorized test scope.",
+          );
+          finding = {
+            ...fields,
+            surface: observation.url,
+            evidenceIds: [
+              ...new Set([primaryEvidenceId, ...fields.evidenceIds]),
+            ],
+          };
+        } else {
+          ensure(
+            primaryEvidenceId === null,
+            "MCP and command findings must use their approved surface without primary browser evidence.",
+          );
+          finding = { ...fields, surface: fields.surface };
+        }
+      } else finding = input;
+      for (const id of finding.evidenceIds) {
+        const observation = await observationFor(id);
+        if ("primaryEvidenceId" in input && input.surface === null) {
+          ensure(
+            observation.url &&
+              ["browser", "http"].includes(observation.kind) &&
+              inScope(observation.url, observation.method, run.snapshot),
+            "Supporting evidence is outside the authorized test scope.",
+          );
+          continue;
+        }
+        ensure(
+          observation.url &&
+            new URL(observation.url, run.snapshot.project.origin).href ===
+              new URL(finding.surface, run.snapshot.project.origin).href,
+          "Finding evidence is from a different target.",
+        );
+      }
+      if (finding.surface.startsWith("mcp:")) {
+        const selected = finding.surface.slice(4);
+        ensure(
+          run.snapshot.agent.mcpTools.includes(selected) &&
+            run.snapshot.project.mcps.some((connection) =>
+              connection.tools.some(
+                (tool) => `${connection.name}/${tool}` === selected,
+              ),
+            ),
+          "The finding is outside the authorized MCP tools.",
+        );
+      } else if (finding.surface.startsWith("command://")) {
+        const plan = run.snapshot.agent.software;
+        ensure(
+          plan && softwareSurfaces(plan).includes(finding.surface),
+          "The finding is outside the authorized software commands.",
+        );
+      } else {
+        let url: URL;
+        try {
+          url = new URL(finding.surface);
+        } catch {
+          ensure(false, "The finding has an invalid target URL.");
+        }
+        ensure(
+          !url.username && !url.password && origins.has(url.origin),
+          "The finding is outside the authorized target.",
+        );
+      }
+      findings.push(finding);
+    } catch (error) {
+      if (error instanceof UserError)
+        throw new UserError(
+          `Finding ${index + 1}: ${error.status === 404 ? "Saved evidence is missing or unavailable." : error.message}`,
+          error.status === 404 ? 400 : error.status,
+        );
+      throw error;
+    }
   }
   return store.transaction(async () => {
     const saved: BugSuggestion[] = [];
     const occurrences = await store.forRun("finding", run.id);
-    for (const input of report.findings
-      .filter(worthwhileAssessment)
-      .slice(0, run.snapshot.agent.maxFindings)) {
+    for (const input of findings.slice(0, run.snapshot.agent.maxFindings)) {
       const fingerprintValue = fingerprint(
         input,
         run.snapshot.project.id,

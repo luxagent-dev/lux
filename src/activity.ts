@@ -139,7 +139,34 @@ export function displayActivity(
   evidence: Evidence[],
 ): Activity[] {
   const byId = new Map(evidence.map((item) => [item.id, item]));
-  return events.map((event) => {
+  const represented = new Set(
+    events
+      .filter((event) =>
+        ["browser", "http_request"].includes(event.details?.tool || ""),
+      )
+      .flatMap((event) => event.details?.evidenceIds || []),
+  );
+  const observations: Activity[] = evidence
+    .filter(
+      (item) =>
+        ["browser", "http"].includes(item.kind) && !represented.has(item.id),
+    )
+    .map((item) => ({
+      id: item.id,
+      runId: item.runId,
+      createdAt: item.createdAt,
+      message: evidenceActivityMessage(
+        item.kind === "http" ? "http_request" : "browser",
+        item,
+      ),
+      details: {
+        tool: item.kind === "http" ? "http_request" : "browser",
+        phase: item.phase,
+        outcome: "recorded",
+        evidenceIds: [item.id],
+      },
+    }));
+  const displayed = events.map((event) => {
     const legacy =
       /^(Browser action|HTTP request|MCP tool call|Software command)(?: \(([^)]*)\))?(?: (\/\S*))? recorded(?:\.|: HTTP (\d+))/.exec(
         event.message,
@@ -184,4 +211,7 @@ export function displayActivity(
       ...(details ? { details } : {}),
     };
   });
+  return [...displayed, ...observations].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
 }
