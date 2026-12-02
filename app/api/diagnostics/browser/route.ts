@@ -1,0 +1,33 @@
+import { auth } from "@clerk/nextjs/server";
+import { after } from "next/server";
+import { ensure } from "../../../../src/domain.ts";
+import { jsonBody, requestDiagnostics } from "../../../../src/hosted-api.ts";
+import { flushLogs } from "../../../../src/operational-logs.ts";
+import { receiveBrowserDiagnostic } from "../../../../src/browser-diagnostics.ts";
+import { PostgresStore } from "../../../../src/postgres.ts";
+import { requireCurrentSchema } from "../../../../src/schema.ts";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export function POST(request: Request) {
+  after(flushLogs);
+  return requestDiagnostics(request, async () => {
+    // Origin + JSON prevent cross-site writes before the app has obtained its
+    // CSRF token. A live session is required; anonymous reports are discarded.
+    ensure(
+      process.env.APP_ORIGIN &&
+        request.headers.get("origin") === process.env.APP_ORIGIN,
+      "Cross-origin reports are not permitted.",
+      403,
+    );
+    const { userId } = await auth();
+    ensure(userId, "Sign in to continue.", 401);
+    const body = await jsonBody(request, 8192);
+    const store = new PostgresStore(`clerk:${userId}`);
+    await requireCurrentSchema(store);
+    return Response.json(await receiveBrowserDiagnostic(body, store), {
+      status: 202,
+      headers: { "Cache-Control": "no-store" },
+    });
+  });
+}
