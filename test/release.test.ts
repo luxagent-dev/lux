@@ -90,7 +90,7 @@ child.execFileSync=(command,args)=>{
   }
   if(args[0]==='curl') {
     if(process.env.FAIL_MIGRATION)throw Error('Deliberate migration failure');
-    return JSON.stringify({passed:true,sha:${JSON.stringify(sha)},schemaVersion:38,runId:'123',runAttempt:'1'});
+    return JSON.stringify({passed:true,sha:${JSON.stringify(sha)},schemaVersion:38,runId:'123',runAttempt:'1',storage:{passed:!process.env.FAIL_STORAGE}});
   }
   assert.equal(args[0],'deploy');assert(args.includes('--prebuilt'));assert(args.includes('--archive=tgz'));assert(!args.includes('--scope'));
   assert(!args.some(a=>a.startsWith('FLY_IMAGE=')));assert(args.includes('luxExecution=openai_hosted'));
@@ -169,6 +169,7 @@ globalThis.fetch=async(input,options={})=>{
     await assert.rejects(
       run("release.mjs", "promote", { FAIL_MIGRATION: "1" }),
     );
+    await assert.rejects(run("release.mjs", "promote", { FAIL_STORAGE: "1" }));
     const promotionStartedAt = Date.now();
     await run("release.mjs", "promote");
     const receipt = JSON.parse(
@@ -179,6 +180,7 @@ globalThis.fetch=async(input,options={})=>{
     assert.equal(receipt.execution, "openai_hosted");
     assert.equal(receipt.canonicalVerified, true);
     assert.equal(receipt.migration.passed, true);
+    assert.equal(receipt.migration.storage.passed, true);
     assert.equal(receipt.migration.sha, sha);
     assert.equal(receipt.checkRunId, 123);
     await writeFile(
