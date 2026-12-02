@@ -359,6 +359,7 @@ class ScriptedAPI extends AgentsAPI {
           "report_finding",
           {
             title: "Invalid source test report",
+            severity: "high",
             surface: "login",
             expected: "The login rejects invalid input",
             basis: "The fixture requires HTTP 401 for invalid credentials",
@@ -383,6 +384,7 @@ class ScriptedAPI extends AgentsAPI {
           "report_finding",
           {
             title: "Invalid credentials return success",
+            severity: "high",
             surface: "/api/login",
             expected: "Invalid credentials must return HTTP 401",
             basis: "The fixture login contract requires HTTP 401",
