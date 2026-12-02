@@ -81,6 +81,7 @@ const server = spawn(
       AWS_REGION: "us-east-1",
       LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishableKey,
+      LUX_DEPLOYMENT_ID: clerk.deploymentId,
       CLERK_SECRET_KEY: "sk_live_local_only",
       CLERK_JWT_KEY: publicKey
         .export({ type: "spki", format: "pem" })

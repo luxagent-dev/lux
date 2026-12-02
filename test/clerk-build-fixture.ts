@@ -23,5 +23,14 @@ export function clerkBuildFixture(
   assert(frontend.endsWith("$"));
   const host = frontend.slice(0, -1);
   assert.match(host, /^[a-z0-9.-]+$/i);
-  return { publishableKey, issuer: `https://${host}` };
+  const deploymentId = checkedBuild
+    ? JSON.parse(
+        readFileSync(
+          resolve(directory, ".next/required-server-files.json"),
+          "utf8",
+        ),
+      ).config?.deploymentId
+    : undefined;
+  assert(deploymentId === undefined || typeof deploymentId === "string");
+  return { publishableKey, issuer: `https://${host}`, deploymentId };
 }

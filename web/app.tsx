@@ -256,7 +256,7 @@ export function Dashboard({
   initialError,
   initialFeed,
 }: {
-  accountAction?: ReactElement<{ disabled?: boolean }>;
+  accountAction?: ReactElement;
   initialState?: State;
   initialError?: string;
   initialFeed?: BugFeedResult;
@@ -1465,7 +1465,7 @@ function MobileNavigation({
 }: {
   section: string;
   actions: SettingsAction[];
-  accountAction?: ReactElement<{ disabled?: boolean }>;
+  accountAction?: ReactElement;
 }) {
   const { isMobile } = useSidebar();
   const ready = useClientReady();
@@ -1570,7 +1570,7 @@ function WorkspaceSettings({
   accountAction,
 }: {
   actions: SettingsAction[];
-  accountAction?: ReactElement<{ disabled?: boolean }>;
+  accountAction?: ReactElement;
 }) {
   const { isMobile, setOpenMobile } = useSidebar();
   const ready = useClientReady();
@@ -1617,10 +1617,7 @@ function WorkspaceSettings({
           {accountAction ? (
             <>
               <DropdownMenu.Separator />
-              <DropdownMenu.Item
-                render={accountAction}
-                disabled={accountAction.props.disabled}
-              />
+              <DropdownMenu.Item render={accountAction} />
             </>
           ) : null}
         </DropdownMenu.Group>
