@@ -6,6 +6,7 @@ import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
+import { modelRates } from "../src/models.ts";
 
 // The core workspace journey owns browser wiring and client state. Domain/API
 // suites own model catalogs, schedule permutations, ownership and billing rules.
@@ -93,9 +94,25 @@ try {
   app.store.update("agent", agent.id, { intervalMinutes: 60, scheduleWindow });
   await page.reload();
   await edit.click();
+  const model = page.getByRole("combobox", { name: "Model", exact: true });
+  const rates = page.locator("#editor-model-rates");
+  await model.selectOption("gpt-6.2-astra");
+  assert(await rates.isVisible());
+  await rates
+    .getByText("Estimates use long-context rates.", { exact: true })
+    .waitFor();
   await page
     .getByRole("combobox", { name: "Model", exact: true })
     .selectOption("gpt-6-luna");
+  const price = modelRates("gpt-6-luna");
+  assert.equal(
+    await rates.textContent(),
+    `$${price.input / 1000000} input and $${price.output / 1000000} output per million tokens.`,
+  );
+  assert.equal(
+    await model.getAttribute("aria-describedby"),
+    "editor-model-rates",
+  );
   await page
     .getByRole("combobox", { name: "Execution", exact: true })
     .selectOption("local_worker");
