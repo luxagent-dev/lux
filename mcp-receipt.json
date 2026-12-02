@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "transport": "Real Streamable HTTP MCP client to production customerMCP, shared operation handlers and isolated PostgreSQL; synthetic identity",
+  "calls": [
+    "lux_put_findings_views_by_id",
+    "lux_post_findings_views_search",
+    "lux_put_findings_by_id_queue",
+    "lux_put_findings_by_id_queue",
+    "lux_post_findings_by_id_github_issue",
+    "lux_delete_findings_views_by_id"
+  ]
+}

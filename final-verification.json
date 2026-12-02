@@ -1,0 +1,58 @@
+{
+  "requestedTarget": "dev",
+  "sourceChecked": "55f0b2a5e694a5adaead18a063a5db24675d5120",
+  "originDev": "1c0565bd2b53c4f31cf69919bb1b8b45dbd42f64",
+  "originMain": "d25f9051d403e67887778cdbb78404d687a282d7",
+  "mergeCommits": {
+    "691": "4477b339714af5e24e7c3d52df722b9ada9301fb",
+    "698": "4f825c93789296a36fcef80cf5865db201051387",
+    "704": "45cb6963d4abee4dd29e3a7360bb4d49c55db5eb"
+  },
+  "originDevContainsEveryMerge": {
+    "691": true,
+    "698": true,
+    "704": true
+  },
+  "ci": "Required Check/test and GitGuardian passed for all three PRs",
+  "combinedJourneys": {
+    "passed": true,
+    "files": [
+      "finding-views-browser.ts",
+      "finding-snooze-browser.ts",
+      "finding-github-issue-browser.ts",
+      "finding-inbox-browser.ts"
+    ],
+    "command": "LUX_TEST_DATABASE_URL=<disposable> node scripts/test-suite.mjs hosted --concurrency=2 test/finding-views-browser.ts test/finding-snooze-browser.ts test/finding-github-issue-browser.ts test/finding-inbox-browser.ts"
+  },
+  "touch": {
+    "passed": true,
+    "mode": "Chromium touch emulation at 390 by 844; actual tap events, not mouse clicks; no physical-device claim",
+    "checks": [
+      "Filter, save, reopen a view",
+      "Choose and save a snooze, open Snoozed",
+      "Open GitHub issue dialog, type repository, tap external draft"
+    ],
+    "github": "Intercepted destination; no issue published"
+  },
+  "mcp": {
+    "passed": true,
+    "transport": "Real Streamable HTTP MCP client to production customerMCP, shared operation handlers and isolated PostgreSQL; synthetic identity",
+    "calls": [
+      "lux_put_findings_views_by_id",
+      "lux_post_findings_views_search",
+      "lux_put_findings_by_id_queue",
+      "lux_put_findings_by_id_queue",
+      "lux_post_findings_by_id_github_issue",
+      "lux_delete_findings_views_by_id"
+    ]
+  },
+  "limitations": [
+    "GitHub destination was intercepted; no live issue was published.",
+    "Touch behavior was checked with Chromium emulation."
+  ],
+  "cleanup": {
+    "taskWorktreesRemoved": true,
+    "nativeTestPostgresStopped": true,
+    "paidResourcesCreated": false
+  }
+}

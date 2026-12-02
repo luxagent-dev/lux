@@ -1,0 +1,10 @@
+{
+  "passed": true,
+  "mode": "Chromium touch emulation at 390 by 844; actual tap events, not mouse clicks; no physical-device claim",
+  "checks": [
+    "Filter, save, reopen a view",
+    "Choose and save a snooze, open Snoozed",
+    "Open GitHub issue dialog, type repository, tap external draft"
+  ],
+  "github": "Intercepted destination; no issue published"
+}
