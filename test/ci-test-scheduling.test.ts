@@ -76,6 +76,34 @@ test("browser scheduling starts the measured longest file first", async () => {
     assert.deepEqual(actual, result.executionOrder);
     assert.deepEqual([...actual].sort(), [...files].sort());
     assert(result.passed);
+    // A package command and the release inventory may list equal-cost files
+    // differently. They must still assign each file to the same shard.
+    const tied = ["test/z-order-browser.ts", "test/a-order-browser.ts"];
+    for (const file of tied)
+      await writeFile(join(directory, file), "export {};\n");
+    for (const order of [tied, [...tied].reverse()]) {
+      execFileSync(
+        process.execPath,
+        [resolve("scripts/test-suite.mjs"), "browser", ...order],
+        {
+          cwd: directory,
+          env: {
+            ...env,
+            LUX_CI_CASES: "true",
+            LUX_TEST_SHARD: "1",
+            LUX_TEST_SHARDS: "2",
+          },
+          stdio: "pipe",
+        },
+      );
+      const receipt = JSON.parse(
+        await readFile(
+          join(directory, "test-results/suite-browser.json"),
+          "utf8",
+        ),
+      );
+      assert.deepEqual(receipt.tasks, ["test/a-order-browser.ts"]);
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

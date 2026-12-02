@@ -117,7 +117,7 @@ export function partitionPlan(inventory, counts = partitionCounts) {
     const tasks = caseTasks(suite, inventory[suite]);
     const duration = caseDurations(tasks, estimates[suite]);
     const groups = balancedTestShards(
-      tasks.map((task) => task.id),
+      tasks.map((task) => task.id).sort(),
       duration,
       counts[suite],
     );

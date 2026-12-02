@@ -76,7 +76,7 @@ if (
   );
   const selected = new Set(
     balancedTestShards(
-      tasks.map((task) => task.id),
+      tasks.map((task) => task.id).sort(),
       taskDurations,
       count,
     )[index - 1],
