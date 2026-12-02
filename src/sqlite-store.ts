@@ -12,13 +12,33 @@ import type { Records, RecordBase, Run } from "./domain.ts";
 import type { TraceCursor, RunSelection } from "./storage.ts";
 import { canTransitionRun, runFinished } from "./run-transitions.ts";
 
+type TransactionScope = { state: "active" | "finished" };
+
 export class Store {
-  db: DatabaseSync;
+  private database: DatabaseSync;
   private transactionQueue = Promise.resolve();
-  private transactionContext = new AsyncLocalStorage<boolean>();
+  private transactionContext = new AsyncLocalStorage<TransactionScope>();
+  private activeTransaction?: TransactionScope;
+  get db(): DatabaseSync {
+    this.requireTransactionAccess();
+    return this.database;
+  }
+  private requireTransactionAccess() {
+    const scope = this.transactionContext.getStore();
+    ensure(
+      !scope || scope.state === "active",
+      "Local database transaction has finished.",
+      503,
+    );
+    ensure(
+      !this.activeTransaction || scope === this.activeTransaction,
+      "Local database is busy. Retry after the current operation finishes.",
+      503,
+    );
+  }
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    this.db = new DatabaseSync(join(directory, "lux.sqlite"));
+    this.database = new DatabaseSync(join(directory, "lux.sqlite"));
     chmodSync(join(directory, "lux.sqlite"), 0o600);
     this.db
       .exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -257,22 +277,37 @@ export class Store {
     );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.transactionContext.getStore()) return fn();
+    const scope = this.transactionContext.getStore();
+    if (scope) {
+      // A detached async callback may retain its context after COMMIT/ROLLBACK.
+      this.requireTransactionAccess();
+      return fn();
+    }
     const prior = this.transactionQueue;
     let release!: () => void;
     this.transactionQueue = new Promise<void>((resolve) => {
       release = resolve;
     });
     await prior;
+    const owner: TransactionScope = { state: "active" };
+    this.activeTransaction = owner;
     try {
-      this.db.exec("BEGIN IMMEDIATE");
-      const result = await this.transactionContext.run(true, fn);
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
+      return await this.transactionContext.run(owner, async () => {
+        let began = false;
+        try {
+          this.db.exec("BEGIN IMMEDIATE");
+          began = true;
+          const result = await fn();
+          this.db.exec("COMMIT");
+          return result;
+        } catch (error) {
+          if (began) this.db.exec("ROLLBACK");
+          throw error;
+        }
+      });
     } finally {
+      owner.state = "finished";
+      this.activeTransaction = undefined;
       release();
     }
   }
