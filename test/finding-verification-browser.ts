@@ -113,6 +113,12 @@ try {
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
         );
+        if (state === "review" || state === "advanced-time") {
+          await page
+            .getByRole("heading", { name: "Verify this finding" })
+            .click();
+          await page.mouse.move(0, 0);
+        }
         await page.screenshot({
           path: `${output}/${width}-${colorScheme}-${state}.png`,
         });

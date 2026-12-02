@@ -429,7 +429,7 @@ test("Verify fix button starts the saved check and shows its result", async () =
     );
     await complete(f.runner, run);
     await page.reload();
-    await page.getByText("Fixed", { exact: true }).first().waitFor();
+    await page.getByText("Not reproduced", { exact: true }).first().waitFor();
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

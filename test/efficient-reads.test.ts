@@ -331,7 +331,7 @@ test(
         for (const workspace of [owner, shared, excluded]) {
           await store.query(
             `INSERT INTO lux_finding_notifications(owner,id,recipient_user_id,finding_id,actor_user_id,kind,created_at)
-        SELECT $1,gen_random_uuid(),$2,$3,'actor','updated',now()+i*interval '1 second' FROM generate_series(1,105) i`,
+        SELECT $1,gen_random_uuid(),$2,$3,'actor','updated',now()-i*interval '1 second' FROM generate_series(1,105) i`,
             [workspace, reader, finding.id],
           );
         }

@@ -40,7 +40,13 @@ export function FindingContent({
         <StatusBadge value={findingVerificationLabel(finding)} />
         <StatusBadge value={finding.severity} />
         {finding.resolution && finding.resolution !== "open" ? (
-          <StatusBadge value={finding.resolution} />
+          <StatusBadge
+            value={
+              finding.resolution === "fixed"
+                ? "not_reproduced"
+                : finding.resolution
+            }
+          />
         ) : null}
       </div>
       {fixFirst && (suggested || fix) ? (
